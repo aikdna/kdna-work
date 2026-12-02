@@ -70,9 +70,13 @@ def main() -> int:
     recorded: dict[str, str] = ledger["modified"]
     update = "--update" in sys.argv
 
-    # --update: regenerate baseline_hashes + modified from git objects.
-    if update:
-        print(f"regenerating ledger from baseline {base[:12]} (needs local objects)...")
+    # --update: update `modified` against self-contained `baseline_hashes`.
+    # Only rebuild `baseline_hashes` from git objects when missing or when
+    # `--rebuild-baseline` is explicitly passed (clean-history clones do not
+    # carry the historical upstream baseline commit).
+    rebuild_baseline = "--rebuild-baseline" in sys.argv
+    if update and (rebuild_baseline or not ledger.get("baseline_hashes")):
+        print(f"regenerating baseline_hashes from {base[:12]} (needs local objects)...")
         baseline_hashes: dict[str, str] = {}
         for path in baseline_files(base):
             h = upstream_hash(base, path)

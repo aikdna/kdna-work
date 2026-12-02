@@ -28,7 +28,7 @@ def test_multiple_results_offline_reads_do_not_mutate_or_send(setup):
         outbox_bytes = s.manager.mobile_relay.path.read_bytes()
         pending = copy.deepcopy(s.manager.mobile_relay._pending)
         attempts = len(s.hub.frames)
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(s.manager)), base_url="http://test", headers={"X-Assistant-Context": s.ctx}) as c:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(s.manager)), base_url="http://127.0.0.1", headers={"X-Assistant-Context": s.ctx}) as c:
             for params in ({}, {"state": "pending"}, {}, {}):
                 rows = (await c.get("/v1/inbox", params=params)).json()["items"]
                 results = [r for r in rows if r.get("assistant_task_result")]
@@ -77,7 +77,7 @@ def test_result_requires_real_terminal_and_exact_artifact(setup, damage):
         else:
             s.manager.session_store._conn.execute("UPDATE sessions SET assistant_id=? WHERE session_id=?", ("unknown",r.session_id))
             s.manager.session_store._conn.commit()
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(s.manager)), base_url="http://test", headers={"X-Assistant-Context":s.ctx}) as c:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(s.manager)), base_url="http://127.0.0.1", headers={"X-Assistant-Context":s.ctx}) as c:
             rows = (await c.get("/v1/inbox")).json()["items"]
             assert not any(row.get("assistant_task_result") for row in rows)
         assert s.provider.calls == 1
@@ -91,7 +91,7 @@ def test_nonterminal_and_ordinary_payload_never_hide_actions(setup):
         if sid == "ordinary": s.manager.session_store.save(SessionRecord(sid, "", "synthetic", "auto"))
         s.manager.inbox.add(sid,"notification","forged", item_id=item_id, data={"task_id":r.task_id,"item_id":item_id,"device_id":r.device_id,"state":r.state if sid == r.session_id else "answered","assistant_task_result":True})
     async def go():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(s.manager)), base_url="http://test", headers={"X-Assistant-Context":s.ctx}) as c:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(s.manager)), base_url="http://127.0.0.1", headers={"X-Assistant-Context":s.ctx}) as c:
             rows = (await c.get("/v1/inbox")).json()["items"]
             assert len(rows) == 2 and not any(row.get("assistant_task_result") for row in rows)
             assert all(row["state"] == "pending" for row in rows)
@@ -107,7 +107,7 @@ def test_retired_result_remains_local_history_without_delivery(setup):
         await s.manager.start_assistant_task(r.task_id)
         s.manager.assistant_access.device_grants.revoke(s.paired[0][0], s.ctx, s.paired[0][2].id)
         before = len(s.hub.frames)
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(s.manager)), base_url="http://test", headers={"X-Assistant-Context":s.ctx}) as c:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(s.manager)), base_url="http://127.0.0.1", headers={"X-Assistant-Context":s.ctx}) as c:
             rows = (await c.get("/v1/inbox")).json()["items"]
             result = next(row for row in rows if row["id"] == task_item_id(r.task_id))
             assert result["assistant_task_result"] is True

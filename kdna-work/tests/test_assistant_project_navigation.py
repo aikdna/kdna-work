@@ -38,7 +38,7 @@ def test_current_source_pending_and_navigation_are_real_ownership(setup, monkeyp
         other_run = s.manager.assistant_project_runtime.jobs[foreign['project_id']]
         other_item = await until(lambda: next(iter(s.manager.inbox.pending(other_run.session_id)), None))
         forged = s.manager.inbox.add(pid+'#not-a-durable-run', 'notification', '伪造来源', data={'source_session':sid})
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(s.manager)), base_url='http://test', headers={'X-Assistant-Context':s.ctx}) as c:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(s.manager)), base_url='http://127.0.0.1', headers={'X-Assistant-Context':s.ctx}) as c:
             plain = (await c.get('/v1/inbox', params={'session_id':sid,'state':'pending'})).json()['items']
             assert [i['id'] for i in plain] == [own.id]
             response = await c.get('/v1/inbox', params={'session_id':sid,'state':'pending','include_owned_projects':'true'})

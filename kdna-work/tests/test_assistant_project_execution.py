@@ -396,7 +396,7 @@ def test_existing_http_approval_reads_and_generic_writes_ws_fail_closed(setup):
         job=start(s,out);run=s.manager.assistant_project_runtime.jobs[out['project_id']]
         item=await until(lambda:next(iter(s.manager.inbox.pending(run.session_id)),None))
         path='/v1/sessions/'+quote(run.session_id,safe='')
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://test',headers={'X-Assistant-Context':s.ctx}) as c:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://127.0.0.1',headers={'X-Assistant-Context':s.ctx}) as c:
             assert (await c.get(path+'/messages')).status_code==200
             assert (await c.get('/v1/inbox')).status_code==200
             response=await c.post(path+'/unattended',json={'unattended':True})

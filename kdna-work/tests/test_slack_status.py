@@ -58,11 +58,9 @@ def _gateway_with(adapter) -> SimpleNamespace:
 # --- endpoint aggregation ----------------------------------------------------
 
 
-def test_status_live_relay_with_teams(client):
+def test_status_live_relay_with_teams(client, monkeypatch):
     client.manager.secrets.put("slack:default", {"mode": "relay", "enabled": True})
-    client.manager.secrets.put(
-        "cloud:auth", {"access_token": "jwt", "account": "rohit@x.com"}
-    )
+    monkeypatch.setattr(client.manager, "_wall_account_id", lambda: "kdna-user-1")
     client.manager.gateway = _gateway_with(
         _StubAdapter("live", {"T1": {"token_ok": True}, "T2": {"token_ok": False}})
     )

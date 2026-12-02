@@ -136,12 +136,11 @@ def test_build_engine_respects_max_iterations(tmp_path):
 
 def test_cloud_endpoints_default_to_disabled():
     """A fresh install must NOT reach any upstream cloud/relay endpoint out of
-    the box: the default build ships cloud DISABLED (empty base URL + empty
-    relay endpoint) so no runtime path touches a third-party broker or AWS
-    relay ingress. Operators opt in explicitly via config.toml."""
+    the box: the default build ships cloud DISABLED (empty relay endpoint and
+    no legacy OpenCoworker Auth0/cloud broker attributes)."""
     from coworker.config import Config
 
     cfg = Config()
-    assert cfg.cloud_base_url == ""
-    assert cfg.cloud_auth_domain == ""
+    assert not hasattr(cfg, "cloud_base_url")
+    assert not hasattr(cfg, "cloud_auth_domain")
     assert cfg.cloud_relay_ws_url == ""

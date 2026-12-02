@@ -20,7 +20,7 @@ def test_http_approval_question_result_original_task_reads_only(setup):
         AssistantTurn(text='保留确认版，合成完成'),
     ]
     async def go():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(s.manager)), base_url='http://test', headers={'X-Assistant-Context': s.ctx}) as c:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(s.manager)), base_url='http://127.0.0.1', headers={'X-Assistant-Context': s.ctx}) as c:
             d = (await c.get('/v1/super-assistant/devices')).json()['devices'][0]
             p = payload(d)
             created = await c.post('/v1/super-assistant/tasks', json=p)

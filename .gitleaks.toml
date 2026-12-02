@@ -1,0 +1,22 @@
+title = "KDNA Work Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Verified non-secret SHA-256 ledgers, RFC-0018 comment text, and synthetic unit test fixtures"
+
+paths = [
+  # Machine-generated SHA-256 baseline file hash ledger (no secrets)
+  '''^scripts/upstream-divergence\.json$''',
+  # Synthetic signed offline-session JWT test vectors
+  '''^kdna-work/tests/fixtures/offline-session/(domestic|overseas)\.json$''',
+  # Unit tests containing intentional dummy tokens / redaction probes
+  '''^kdna-work/tests/test_.*\.py$''',
+  '''^kdna-work/surfaces/gui/src/.*\.test\.tsx?$''',
+]
+
+regexes = [
+  # Prose comment in byte-frozen RFC-0018 decoder (kdna-envelope-aead.mjs:25)
+  '''unique text keys, depth/count/size bounds''',
+]

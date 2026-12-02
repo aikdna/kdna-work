@@ -83,7 +83,7 @@ def test_real_signed_out_wall_allows_only_explicit_resume_with_durable_intent(de
     status.update(signed_in=False, identity_state="UNVERIFIED", user_id="")
     monkeypatch.setenv("COWORKER_API_TOKEN", "local-fixture-token")
     monkeypatch.setenv("KDNWORK_WALL_ENABLED", "1")
-    client = TestClient(create_app(manager), client=("127.0.0.1", 1))
+    client = TestClient(create_app(manager), base_url="http://127.0.0.1", client=("127.0.0.1", 1))
     headers = {"X-Kdna-Work-Token": "local-fixture-token"}
     resume = {**headers, local_development.INTENT_HEADER: "resume"}
     assert client.post(local_development.LEASE_PATH, headers=headers).status_code == 401

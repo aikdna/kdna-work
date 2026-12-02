@@ -70,7 +70,7 @@ def test_concurrent_revoke_and_repair_observation_refusal(setup):
 def test_real_http_dispatch_retry_approval_result_origin_once(setup):
     s=setup; s.provider.turns=[AssistantTurn(tool_calls=[ToolCall('w','write_file',{'path':'sample.txt','content':'approved'})]),AssistantTurn(text='已完成受控文件')]
     async def go():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(s.manager)),base_url='http://test',headers={'X-Assistant-Context':s.ctx}) as c:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(s.manager)),base_url='http://127.0.0.1',headers={'X-Assistant-Context':s.ctx}) as c:
             d=(await c.get('/v1/super-assistant/devices')).json()['devices'][0]; p=payload(d)
             first=await c.post('/v1/super-assistant/tasks',json=p)
             assert first.status_code==200,first.text
@@ -164,7 +164,7 @@ def test_damaged_identity_and_grant_write_failures_never_authorize(setup,monkeyp
 def test_revoke_during_local_task_blocks_result_and_old_request_rebind(setup):
     s=setup;s.provider.block=True
     async def go():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(s.manager)),base_url='http://test',headers={'X-Assistant-Context':s.ctx}) as c:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(s.manager)),base_url='http://127.0.0.1',headers={'X-Assistant-Context':s.ctx}) as c:
             d=(await c.get('/v1/super-assistant/devices')).json()['devices'][0];p=payload(d)
             assert (await c.post('/v1/super-assistant/tasks',json=p)).status_code==200
             await until(s.provider.entered.is_set)

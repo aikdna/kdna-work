@@ -24,7 +24,7 @@ class CountingProvider(StubProvider):
 
 
 def _client(manager):
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(manager)), base_url="http://work")
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(manager)), base_url="http://127.0.0.1")
 
 
 async def _completed(client, task_id):

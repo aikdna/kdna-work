@@ -68,7 +68,7 @@ class CopyWorkbookProvider(ProviderClient):
 
 
 def client_for(manager):
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(manager)), base_url="http://work")
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(manager)), base_url="http://127.0.0.1")
 
 
 def workbook_manager(workspace, state):

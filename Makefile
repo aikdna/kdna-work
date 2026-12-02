@@ -141,6 +141,8 @@ lint:
 	$(PYTHON) scripts/check_session_contract.py
 	$(PYTHON) scripts/check_i18n.py
 	$(PYTHON) scripts/check_upstream_drift.py
+	# scripts/check_engine_tests_sweep.py and scripts/check_declaration_surface_migration.py
+	# run via scripts/run_python_gates.py in `make test` to avoid duplicating full pytest sweeps here.
 	@echo "✓ Python syntax & contract gates passed"
 
 lint-gui:

@@ -45,6 +45,7 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
 
   backend-gates:
     name: Backend lint, contracts & conformance
@@ -112,7 +113,9 @@ jobs:
 
   backend-pytest:
     name: Backend pytest (shard ${{ matrix.shard }}/4)
-    runs-on: ubuntu-latest
+    # Tier-1 official platform (macOS Apple Silicon): exercises native Seatbelt
+    # sandbox-exec, launchd service controls, and APFS delivery snapshot checks.
+    runs-on: macos-15
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -220,7 +223,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, ubuntu-latest]
+        os: [macos-15, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
 
@@ -249,6 +252,11 @@ jobs:
 
       - name: Test kdnawork-stt crate
         run: cargo test --manifest-path kdna-work/stt/Cargo.toml
+
+      - name: Stage stub resource directories for Tauri build script
+        run: |
+          mkdir -p kdna-work/surfaces/gui/src-tauri/binaries/sidecar
+          mkdir -p kdna-work/surfaces/gui/dist
 
       - name: Test src-tauri crate
         run: cargo test --manifest-path kdna-work/surfaces/gui/src-tauri/Cargo.toml
