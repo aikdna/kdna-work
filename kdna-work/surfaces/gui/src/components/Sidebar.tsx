@@ -26,6 +26,7 @@ import {
 import type { SessionInfo } from "../types";
 import { isProjectScoped, shortPersonaName } from "../personaScope";
 import { Icon, type IconName } from "./Icon";
+import { BrandMark } from "./BrandMark";
 // **一条共用的行菜单**（W25 前置 · 第 68 回合）：会话行的 ⋮ 与员工行的 ⋮ 都用这一处。
 import { RowKebab, RowMenuPanel, rowMenuFromAnchor } from "./RowMenu";
 
@@ -1208,7 +1209,7 @@ export function Sidebar(props: Props) {
       {props.onOpenAssistant && <button type="button" data-testid="nav-super-assistant"
         className={"assistant-nav" + (props.assistantActive ? " is-active" : "")}
         aria-current={props.assistantActive ? "page" : undefined} onClick={props.onOpenAssistant}>
-        <span className="assistant-nav-icon" aria-hidden="true"><Icon name="sparkle" size={19} /></span>
+        <span className="assistant-nav-icon" aria-hidden="true"><BrandMark size={20} mode="static" variant="ink" cropped accentCore /></span>
         <span className="assistant-nav-label"><strong>{props.assistantName || t("superAssistant.role")}</strong>
           {props.assistantName && <small>{t("superAssistant.role")}</small>}</span>
       </button>}
@@ -1297,7 +1298,7 @@ export function Sidebar(props: Props) {
           data-testid="nav-employees"
           onClick={props.onOpenEmployees}
         >
-          <Icon name="wrench" size={15} className="shrink-0" />
+          <Icon name="person" size={15} className="shrink-0" />
           <span className="flex-1">{t("shell.employees")}</span>
         </button>
       </div>

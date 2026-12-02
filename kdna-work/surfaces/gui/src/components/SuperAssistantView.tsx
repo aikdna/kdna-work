@@ -3,9 +3,12 @@ import { useTranslation } from "react-i18next";
 import { getAssistantSessions, type SuperAssistantIdentity, type SuperAssistantSnapshot } from "../api";
 import type { SessionInfo } from "../types";
 import { parseSessionTimestamp } from "../timestamps";
+import { setLanguage } from "../i18n";
 import { PageShell, PageTitle } from "./PageShell";
+import { BrandMark } from "./BrandMark";
 import { Icon } from "./Icon";
 import "./SuperAssistantView.css";
+import "./Onboarding.css";
 import type { AssistantPhoneRequests } from "../useAssistantPhoneRequests";
 import type { AssistantTaskRecovery } from "./AssistantTaskDetail";
 import type { AssistantModelConfiguration } from "../useAssistantModelSetup";
@@ -30,43 +33,82 @@ export function AssistantPreferences({settingsRef,phoneOpen=false,snapshot,onSav
   </>;
 }
 
-export function AssistantNameForm({ identity, onSave, onDone }: {
-  identity?: SuperAssistantIdentity | null; onSave: SaveName; onDone?: () => void;
+export function AssistantNameForm({ identity, onSave, onDone, minimal = false }: {
+  identity?: SuperAssistantIdentity | null; onSave: SaveName; onDone?: () => void; minimal?: boolean;
 }) {
   const { t } = useTranslation();
   const [name, setName] = useState(identity?.name || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const trimmed = name.trim();
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy || !name.trim()) return;
+    if (busy || !trimmed) return;
     setBusy(true); setError(false);
-    try { await onSave(name.trim(), identity?.id); onDone?.(); }
+    try { await onSave(trimmed, identity?.id); onDone?.(); }
     catch { setError(true); }
     finally { setBusy(false); }
   };
-  return <form onSubmit={submit} className="assistant-name-form">
-    <label htmlFor="assistant-name">{t("superAssistant.nameLabel")}</label>
-    <input id="assistant-name" autoFocus={!identity} value={name} maxLength={48} autoComplete="off"
-      onChange={(event) => setName(event.target.value)} disabled={busy} required />
-    <p className="text-muted text-body">{t("superAssistant.nameHelp")}</p>
-    {error && <p role="alert" className="text-body">{t("superAssistant.saveError")}</p>}
-    <button type="submit" className="btn btn-primary" disabled={busy || !name.trim()}>
-      {busy ? t("common.loading") : identity ? t("common.save") : t("superAssistant.confirmName")}
-    </button>
+  return <form onSubmit={submit} className={minimal ? "assistant-name-form is-minimal" : "assistant-name-form"}>
+    <label htmlFor="assistant-name" className="sr-only">{t("superAssistant.nameLabel")}</label>
+    <div className="assistant-name-bar">
+      <input id="assistant-name" autoFocus={!identity} value={name} maxLength={48} autoComplete="off"
+        placeholder={t("superAssistant.namePlaceholder")}
+        onChange={(event) => setName(event.target.value)} disabled={busy} required />
+      <button
+        type="submit"
+        className={minimal ? "assistant-name-submit is-icon" : "assistant-name-submit"}
+        aria-label={minimal ? (busy ? t("common.loading") : t("superAssistant.confirmName")) : undefined}
+        disabled={busy || !trimmed}
+      >
+        {minimal ? <Icon name="arrowLeft" size={16} className="assistant-name-arrow" /> : (busy ? t("common.loading") : identity ? t("common.save") : t("superAssistant.confirmName"))}
+      </button>
+    </div>
+    {error && <p role="alert" className="assistant-name-error">{t("superAssistant.saveError")}</p>}
   </form>;
 }
 
-export function SuperAssistantNaming({ onSave, onDone }: { onSave: SaveName; onDone: () => void }) {
-  const { t } = useTranslation();
-  return <div className="assistant-naming" role="dialog" aria-modal="true" aria-labelledby="assistant-naming-title">
-    <div className="assistant-naming-content">
-      <span className="assistant-monogram" aria-hidden="true"><Icon name="sparkle" size={24} /></span>
-      <p className="text-muted text-body">{t("superAssistant.role")}</p>
-      <h1 id="assistant-naming-title">{t("superAssistant.namingTitle")}</h1>
-      <p className="assistant-description">{t("superAssistant.namingDescription")}</p>
-      <AssistantNameForm onSave={onSave} onDone={onDone} />
+export function SuperAssistantNaming({
+  onSave,
+  onDone,
+  showProgress = true,
+}: {
+  onSave: SaveName;
+  onDone: () => void;
+  showProgress?: boolean;
+}) {
+  const { t, i18n } = useTranslation();
+  const isZh = !(i18n?.resolvedLanguage || i18n?.language || "zh").toLowerCase().startsWith("en");
+  return <div className="ob-screen assistant-naming" role="dialog" aria-modal="true" aria-labelledby="assistant-naming-title">
+    <div className="ob-topbar" data-tauri-drag-region>
+      <button
+        type="button"
+        className="ob-lang-btn"
+        onClick={() => setLanguage(isZh ? "en" : "zh")}
+      >
+        {isZh ? "English" : "中文"}
+      </button>
     </div>
+    <div className="ob-stage assistant-naming-content">
+      <div className="ob-mark assistant-naming-mark" aria-hidden="true">
+        <BrandMark size={164} mode="ambient" variant="ink" cropped accentCore />
+      </div>
+      <p className="ob-eyebrow">{isZh ? "欢迎使用 kdna work" : "Welcome to kdna work"}</p>
+      <h1 id="assistant-naming-title" className="ob-title">{t("superAssistant.namingTitle")}</h1>
+      <AssistantNameForm onSave={onSave} onDone={onDone} minimal />
+    </div>
+    {showProgress && (
+      <footer className="ob-progress-footer" aria-label={isZh ? "设置进度" : "Setup progress"}>
+        <div className="ob-progress-track" data-testid="naming-progress">
+          <span className="ob-progress-seg is-active" />
+          <span className="ob-progress-seg" />
+          <span className="ob-progress-seg" />
+        </div>
+        <span className="ob-progress-label">
+          {isZh ? "1 / 3 · 命名助手" : "1 / 3 · Name"}
+        </span>
+      </footer>
+    )}
   </div>;
 }
 
@@ -96,7 +138,7 @@ export function SuperAssistantView({ snapshot, loading, error, onRetry, onSave, 
   }, [tab, snapshot?.context, snapshot?.capabilities?.conversation]);
   return <PageShell testId="super-assistant-page" width="max-w-4xl"><div className="assistant-page">
     <header className="assistant-page-header">
-      <span className="assistant-monogram" aria-hidden="true">{identity?.name.slice(0, 1) || <Icon name="sparkle" size={22} />}</span>
+      <span className="assistant-monogram" aria-hidden="true">{identity?.name.slice(0, 1) || <BrandMark size={26} mode="static" variant="plate" />}</span>
       <div><PageTitle>{identity?.name || t("superAssistant.role")}</PageTitle><p>{t("superAssistant.role")} · {t("superAssistant.local")}</p></div>
     </header>
     {loading ? <p role="status" className="assistant-section">{t("common.loading")}</p> :

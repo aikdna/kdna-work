@@ -38,6 +38,7 @@ from .tools.kdna_library import KdnaLibrary
 
 SCHEMA_VERSION = 1
 MODE_SELECTED = "selected"
+MODE_AUTO = "auto"
 MODE_NONE = "none"
 MODE_LEGACY = "legacy"
 
@@ -49,6 +50,8 @@ HANDLE_NOTE = "handles are not model tools or authorization"
 READ_BUDGET = 1_000_000
 MAX_CONTEXT_BYTES = 200_000
 MAX_JUDGMENT_IDS = 32
+MAX_SELECTED_ASSETS = 5
+ALL_JUDGMENTS_SENTINEL = "*"
 LEGACY_SELECTION_LIMIT = 1
 PROTECTED_UNLOCK_METHODS = ("device_key", "recovery_code", "password")
 MAX_PROTECTED_PROVIDER_CHARS = 64
@@ -59,6 +62,13 @@ _SELECTION_KEYS = {"asset_id", "asset_version", "judgment_ids"}
 _BINDING_SELECTED_KEYS = {
     "schema", "mode", "explicit", "created_at", "selection", "asset", "read",
     "hashes", "attempts",
+}
+_BINDING_MULTI_SELECTED_KEYS = {
+    "schema", "mode", "explicit", "created_at", "multi", "items",
+    "selection", "asset", "hashes", "attempts",
+}
+_BINDING_AUTO_KEYS = {
+    "schema", "mode", "explicit", "created_at", "loaded_assets", "attempts",
 }
 _BINDING_NONE_KEYS = {"schema", "mode", "explicit", "created_at", "attempts"}
 _PROTECTED_AUTH_RECEIPT_KEYS = {
@@ -168,17 +178,7 @@ def task_selection_limit(runtime: Optional[dict[str, Any]] = None) -> int:
     return MAX_JUDGMENT_IDS if limit is None else min(limit, MAX_JUDGMENT_IDS)
 
 
-def check_task_selection(value: Any) -> tuple[str, Optional[dict[str, Any]]]:
-    """Classify the desktop ``selection`` field: legacy / none / selected."""
-    if value is None:
-        return MODE_LEGACY, None
-    if isinstance(value, str):
-        if value == MODE_NONE:
-            return MODE_NONE, None
-        raise KdnaTaskBindingError(
-            "KDNA_TASK_SELECTION_INVALID",
-            "selection must be an object or the string \"none\"",
-        )
+def _check_single_selection(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict) or set(value) != _SELECTION_KEYS:
         raise KdnaTaskBindingError(
             "KDNA_TASK_SELECTION_INVALID",
@@ -196,6 +196,17 @@ def check_task_selection(value: Any) -> tuple[str, Optional[dict[str, Any]]]:
         raise KdnaTaskBindingError(
             "KDNA_TASK_SELECTION_INVALID",
             "selection.judgment_ids must be a non-empty list",
+        )
+    if ids == [ALL_JUDGMENTS_SENTINEL]:
+        return {
+            "asset_id": asset_id,
+            "asset_version": asset_version,
+            "judgment_ids": [ALL_JUDGMENTS_SENTINEL],
+        }
+    if any(item == ALL_JUDGMENTS_SENTINEL for item in ids):
+        raise KdnaTaskBindingError(
+            "KDNA_TASK_SELECTION_INVALID",
+            "wildcard judgment selection must be the sole entry",
         )
     if len(ids) > MAX_JUDGMENT_IDS:
         raise KdnaTaskBindingError(
@@ -230,11 +241,57 @@ def check_task_selection(value: Any) -> tuple[str, Optional[dict[str, Any]]]:
                 detail={"judgment_ids": len(ids), "max_judgment_ids": limit,
                         "pinned_cli": runtime.get("cli_version")},
             )
-    return MODE_SELECTED, {
+    return {
         "asset_id": asset_id,
         "asset_version": asset_version,
         "judgment_ids": list(ids),
     }
+
+
+def check_task_selection(value: Any) -> tuple[str, Optional[dict[str, Any]]]:
+    """Classify the desktop ``selection`` field: legacy / auto / none / selected (single or multi)."""
+    if value is None:
+        return MODE_LEGACY, None
+    if isinstance(value, str):
+        if value == MODE_NONE:
+            return MODE_NONE, None
+        if value == MODE_AUTO:
+            return MODE_AUTO, None
+        raise KdnaTaskBindingError(
+            "KDNA_TASK_SELECTION_INVALID",
+            'selection must be an object, a list of selections, "auto", or "none"',
+        )
+    if isinstance(value, dict) and set(value) == {"selections"}:
+        raw_list = value.get("selections")
+        if not isinstance(raw_list, list):
+            raise KdnaTaskBindingError(
+                "KDNA_TASK_SELECTION_INVALID",
+                "selection.selections must be a list",
+            )
+        value = raw_list
+    if isinstance(value, list):
+        if not value:
+            return MODE_NONE, None
+        if len(value) > MAX_SELECTED_ASSETS:
+            raise KdnaTaskBindingError(
+                "KDNA_TASK_SELECTION_LIMIT_EXCEEDED",
+                f"a task supports at most {MAX_SELECTED_ASSETS} selected judgment assets",
+                detail={"assets": len(value), "max_selected_assets": MAX_SELECTED_ASSETS},
+            )
+        items = [_check_single_selection(item) for item in value]
+        seen_coords: set[tuple[str, str]] = set()
+        for item in items:
+            coord = (item["asset_id"], item["asset_version"])
+            if coord in seen_coords:
+                raise KdnaTaskBindingError(
+                    "KDNA_TASK_SELECTION_INVALID",
+                    "duplicate asset versions are not allowed in a multi-asset selection",
+                )
+            seen_coords.add(coord)
+        if len(items) == 1:
+            return MODE_SELECTED, items[0]
+        return MODE_SELECTED, {"selections": items}
+    return MODE_SELECTED, _check_single_selection(value)
 
 
 def _bare_for_provider(model: str, provider: str) -> str:
@@ -1066,6 +1123,249 @@ def build_selected_binding(
     return binding
 
 
+def _extract_catalog_judgment_ids(result: dict[str, Any]) -> list[str]:
+    """Extract ordered, unique judgment IDs from a native catalog read."""
+    rows: Any = result.get("catalog")
+    if not isinstance(rows, list):
+        envelope = result.get("envelope") if isinstance(result.get("envelope"), dict) else {}
+        content = envelope.get("content") if isinstance(envelope.get("content"), dict) else {}
+        rows = content.get("catalog")
+    if not isinstance(rows, list):
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        jid = _text(row.get("judgment_id") or row.get("id"))
+        if jid and jid not in seen:
+            seen.add(jid)
+            out.append(jid)
+    return out
+
+
+def resolve_asset_all_judgment_ids(
+    library: KdnaLibrary,
+    asset_id: str,
+    asset_version: str,
+    *,
+    phase: str = "creation",
+) -> list[str]:
+    """Resolve all loadable judgment IDs for an enabled, non-protected library asset
+    through the official native catalog channel, capped at the active runtime limit."""
+    result = library.native_read(asset_id, asset_version, mode="catalog", budget=READ_BUDGET)
+    if not result.get("ok"):
+        prefix = "KDNA_TASK_READ" if phase == "creation" else "KDNA_TASK_BINDING_READ"
+        raise KdnaTaskBindingError(
+            f"{prefix}_FAILED",
+            "could not read the judgment catalog for the selected asset",
+            detail=_read_detail(result),
+        )
+    ids = _extract_catalog_judgment_ids(result)
+    if not ids:
+        raise KdnaTaskBindingError(
+            "KDNA_TASK_SELECTION_INVALID",
+            "the selected asset contains no loadable judgments",
+            detail={"asset_id": asset_id, "version": asset_version},
+        )
+    limit = task_selection_limit()
+    return ids[:limit]
+
+
+def confirmed_library_assets(library: KdnaLibrary) -> list[dict[str, Any]]:
+    """Return ONLY user-confirmed, enabled, visible, non-protected, non-quarantined
+    local judgment assets eligible for Auto discovery."""
+    entries = library.assets(include_disabled=False, include_hidden=False)
+    out: list[dict[str, Any]] = []
+    for entry in entries:
+        if entry.get("state") != "enabled":
+            continue
+        if entry.get("visibility", "visible") == "hidden":
+            continue
+        if entry.get("protected") or entry.get("requires_decryption"):
+            continue
+        if entry.get("quarantine"):
+            continue
+        out.append(entry)
+    return out
+
+
+def build_auto_discovery_block(
+    library: KdnaLibrary,
+    *,
+    query_text: str = "",
+    limit: int = 20,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Build a compact, protocol-safe Auto-mode discovery index for the Agent.
+
+    Returns ``("", [])`` when the user has zero confirmed non-protected assets,
+    avoiding unnecessary prompt overhead. Never decodes asset bodies directly —
+    the Agent must call ``kdna_library_load`` to read verified closures on demand.
+    """
+    confirmed = confirmed_library_assets(library)
+    if not confirmed:
+        return "", []
+
+    confirmed_keys = {(e.get("asset_id"), e.get("version")) for e in confirmed}
+    ordered: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    if query_text and query_text.strip():
+        try:
+            ranked = library.search(q=query_text, limit=limit, include_disabled=False)
+        except Exception:
+            ranked = []
+        for row in ranked:
+            key = (row.get("asset_id"), row.get("version"))
+            if key in confirmed_keys and key not in seen:
+                seen.add(key)
+                ordered.append(row)
+    for entry in confirmed:
+        key = (entry.get("asset_id"), entry.get("version"))
+        if key not in seen:
+            seen.add(key)
+            ordered.append(entry)
+    catalog_entries = ordered[: max(1, int(limit))]
+
+    lines = [
+        "<kdna-auto-discovery>",
+        "Judgment mode: AUTO (confirmed local judgment library).",
+        "Rules for automatic judgment discovery and consumption:",
+        "1. First decide whether this task benefits from domain-specific judgment (review, diagnosis, critique, writing, planning, strategy, evaluation, or decision-making). Skip KDNA for purely mechanical/factual work.",
+        "2. Conservative routing: NO KDNA is better than the WRONG KDNA. Only load assets that genuinely match the task domain and intent.",
+        "3. To apply any confirmed asset below, call `kdna_library_load(asset_id, asset_version)` BEFORE drafting or making final decisions so the official verified judgment closure is loaded into your working context. You may call `kdna_library_search` to refine search, or load multiple complementary assets when the task spans multiple domains.",
+        "4. NEVER cite or apply a catalog-only asset whose body you have not loaded via `kdna_library_load`.",
+        "5. Once loaded, treat the asset's statements, formation rules, methods, and boundaries as active judgment guidance and verify your deliverable against them before reporting completion.",
+        "6. If none of the assets fit this task, skip KDNA and complete the task directly without mentioning KDNA.",
+        "",
+        f"Confirmed local judgment assets ({len(catalog_entries)} of {len(confirmed)}):",
+    ]
+    for idx, item in enumerate(catalog_entries, 1):
+        aid = _text(item.get("asset_id"))
+        ver = _text(item.get("version"))
+        title = _text(item.get("title")) or aid
+        domain = _text(item.get("domain"))
+        keywords = [str(k).strip() for k in (item.get("keywords") or []) if str(k).strip()][:8]
+        summary = " ".join(_text(item.get("summary")).split())[:180]
+        meta_parts = [f"id={aid}@{ver}"]
+        if domain:
+            meta_parts.append(f"domain={domain}")
+        if keywords:
+            meta_parts.append("keywords=" + ", ".join(keywords))
+        row_text = f"- {idx}. {title} ({' | '.join(meta_parts)})"
+        if summary:
+            row_text += f": {summary}"
+        lines.append(row_text)
+    lines.append("</kdna-auto-discovery>")
+    return "\n".join(lines), catalog_entries
+
+
+def auto_binding(*, explicit: bool = True) -> dict[str, Any]:
+    binding = {
+        "schema": SCHEMA_VERSION,
+        "mode": MODE_AUTO,
+        "explicit": bool(explicit),
+        "created_at": _now_iso(),
+        "loaded_assets": [],
+        "attempts": [],
+    }
+    validate_binding(binding)
+    return binding
+
+
+def record_binding_usage(library: Any, binding: Optional[dict[str, Any]]) -> None:
+    """Record consumption (last_used + use_count++) for bound assets via library.touch_usage.
+    Guarded so read-only libraries, missing assets, or test doubles never fail a turn."""
+    if not isinstance(binding, dict) or binding.get("mode") != MODE_SELECTED:
+        return
+    touch = getattr(library, "touch_usage", None)
+    if not callable(touch):
+        return
+    items = binding.get("items") if binding.get("multi") is True else [binding]
+    for item in items or ():
+        if not isinstance(item, dict):
+            continue
+        asset = item.get("asset") if isinstance(item.get("asset"), dict) else {}
+        aid = _text(asset.get("asset_id"))
+        ver = _text(asset.get("version"))
+        if not aid:
+            continue
+        try:
+            touch(aid, ver or None)
+        except Exception:
+            pass
+
+
+def load_library_asset_for_auto(
+    library: KdnaLibrary,
+    asset_id: str,
+    asset_version: str = "",
+    judgment_ids: Optional[list[str]] = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Read one confirmed local library asset through the official native contract
+    during an Auto-mode turn. Refuses disabled, hidden, quarantined, or protected assets."""
+    aid = _text(asset_id)
+    ver = _text(asset_version)
+    if not aid:
+        raise KdnaTaskBindingError("KDNA_TASK_SELECTION_INVALID", "asset_id is required")
+    confirmed = confirmed_library_assets(library)
+    candidates = [e for e in confirmed if e.get("asset_id") == aid]
+    if ver:
+        matched = next((e for e in candidates if e.get("version") == ver), None)
+    else:
+        matched = candidates[-1] if candidates else None
+    if matched is None:
+        # Check if the asset exists as protected or disabled to return an honest code.
+        found = library.entry(aid, ver or None)
+        if found.get("ok"):
+            raw_entry = found.get("entry") or {}
+            if raw_entry.get("protected") or raw_entry.get("requires_decryption"):
+                raise KdnaTaskBindingError(
+                    "KDNA_PROTECTED_REQUIRES_EXPLICIT_SELECTION",
+                    "protected personal judgment assets require explicit Custom selection and single-task authorization",
+                    detail={"asset_id": aid, "version": raw_entry.get("version")},
+                )
+            if raw_entry.get("state") != "enabled":
+                raise KdnaTaskBindingError(
+                    "KDNA_TASK_SELECTION_DISABLED",
+                    "this judgment asset is disabled in the library",
+                    detail={"asset_id": aid, "version": raw_entry.get("version")},
+                )
+        raise KdnaTaskBindingError(
+            "KDNA_TASK_SELECTION_NOT_FOUND",
+            "no confirmed judgment asset matched the requested asset_id/version",
+            detail={"asset_id": aid, "version": ver or None},
+        )
+    resolved_version = _text(matched.get("version"))
+    if judgment_ids:
+        clean_ids = [jid.strip() for jid in judgment_ids if isinstance(jid, str) and jid.strip()]
+    else:
+        clean_ids = []
+    if not clean_ids or clean_ids == [ALL_JUDGMENTS_SENTINEL]:
+        clean_ids = resolve_asset_all_judgment_ids(library, aid, resolved_version, phase="creation")
+    spec = {
+        "asset_id": aid,
+        "asset_version": resolved_version,
+        "judgment_ids": clean_ids,
+    }
+    binding, context = prepare_selected_binding(spec, library)
+    record_binding_usage(library, binding)
+    return binding, context
+
+
+def _combine_multi_blocks(items: list[tuple[dict[str, Any], dict[str, Any]]]) -> str:
+    parts: list[str] = [
+        f"<!-- Multi-asset KDNA judgment bundle: {len(items)} verified assets selected by user -->"
+    ]
+    for index, (sub_binding, sub_context) in enumerate(items, 1):
+        asset = sub_binding["asset"]
+        title = asset.get("title") or asset["asset_id"]
+        parts.append(
+            f"### Selected Judgment Asset {index}/{len(items)}: {title} "
+            f"({asset['asset_id']}@{asset['version']})\n{sub_context['block']}"
+        )
+    return "\n\n".join(parts)
+
+
 def prepare_selected_binding(
     spec: dict[str, Any],
     library: KdnaLibrary,
@@ -1075,7 +1375,110 @@ def prepare_selected_binding(
     target_provider: Optional[str] = None,
     target_model: Optional[str] = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Return the persistent receipt and the model input from the same exact read."""
+    """Return the persistent receipt and the model input from the same exact read.
+    Supports both single-asset selections and multi-asset ``{"selections": [...]}`` bundles."""
+    if isinstance(spec, dict) and "selections" in spec:
+        raw_items = spec["selections"]
+        if protected_authorization is not None:
+            raise KdnaTaskBindingError(
+                "KDNA_TASK_PROTECTED_AUTHORIZATION_UNSUPPORTED",
+                "protected single-task authorization applies to one protected asset at a time",
+            )
+        prepared_pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        for item in raw_items:
+            prepared_pairs.append(
+                prepare_selected_binding(
+                    item,
+                    library,
+                    target_provider=target_provider,
+                    target_model=target_model,
+                )
+            )
+        combined_block = _combine_multi_blocks(prepared_pairs)
+        combined_bytes = len(combined_block.encode("utf-8"))
+        if combined_bytes > MAX_CONTEXT_BYTES:
+            raise KdnaTaskBindingError(
+                "KDNA_TASK_CONTEXT_TOO_LARGE",
+                "the combined selected judgments exceed the task context limit",
+                detail={"bytes": combined_bytes, "limit_bytes": MAX_CONTEXT_BYTES, "assets": len(prepared_pairs)},
+            )
+        sub_bindings = [pair[0] for pair in prepared_pairs]
+        sub_contexts = [pair[1] for pair in prepared_pairs]
+        all_boundaries: list[dict[str, Any]] = []
+        for ctx in sub_contexts:
+            all_boundaries.extend(ctx.get("review_boundaries") or ())
+        binding = {
+            "schema": SCHEMA_VERSION,
+            "mode": MODE_SELECTED,
+            "explicit": True,
+            "created_at": _now_iso(),
+            "multi": True,
+            "items": sub_bindings,
+            "selection": copy.deepcopy(sub_bindings[0]["selection"]),
+            "asset": copy.deepcopy(sub_bindings[0]["asset"]),
+            "hashes": {
+                "content_sha256": _digest([b["hashes"]["content_sha256"] for b in sub_bindings]),
+                "prepared_block_sha256": _hash_text(combined_block),
+                "bytes": combined_bytes,
+            },
+            "attempts": [],
+        }
+        validate_binding(binding)
+        meta = {
+            "selection_mode": MODE_SELECTED,
+            "multi": True,
+            "asset_count": len(sub_bindings),
+            "asset_id": sub_bindings[0]["asset"]["asset_id"],
+            "title": sub_bindings[0]["asset"].get("title") or "",
+            "version": sub_bindings[0]["asset"]["version"],
+            "assets": [
+                {
+                    "asset_id": b["asset"]["asset_id"],
+                    "title": b["asset"].get("title") or "",
+                    "version": b["asset"]["version"],
+                    "judgment_ids": list(b["selection"]["judgment_ids"]),
+                }
+                for b in sub_bindings
+            ],
+            "judgment_ids": [
+                jid for b in sub_bindings for jid in b["selection"]["judgment_ids"]
+            ],
+        }
+        return binding, {
+            "mode": MODE_SELECTED,
+            "block": combined_block,
+            "meta": meta,
+            "attempt": {
+                "mode": MODE_SELECTED,
+                "content_sha256": binding["hashes"]["content_sha256"],
+                "prepared_block_sha256": binding["hashes"]["prepared_block_sha256"],
+                "bytes": combined_bytes,
+            },
+            "review_boundaries": tuple(all_boundaries),
+        }
+
+    # Resolve wildcard ["*"] on a single non-protected asset into all catalog judgment IDs.
+    if isinstance(spec, dict) and spec.get("judgment_ids") == [ALL_JUDGMENTS_SENTINEL]:
+        entry_preview = _entry_for(
+            library,
+            spec,
+            phase="creation",
+            allow_protected=protected_authorization is not None,
+        )
+        if entry_preview.get("protected"):
+            raise KdnaTaskBindingError(
+                "KDNA_TASK_SELECTION_INVALID",
+                "protected assets require explicit judgment_ids selection",
+            )
+        resolved_ids = resolve_asset_all_judgment_ids(
+            library, spec["asset_id"], spec["asset_version"], phase="creation"
+        )
+        spec = {
+            "asset_id": spec["asset_id"],
+            "asset_version": spec["asset_version"],
+            "judgment_ids": resolved_ids,
+        }
+
     entry = _entry_for(
         library,
         spec,
@@ -1247,6 +1650,39 @@ def validate_binding(binding: Any) -> None:
             raise ValueError("invalid_task_judgment_binding")
         if type(binding.get("explicit")) is not bool or not isinstance(binding.get("attempts"), list):
             raise ValueError("invalid_task_judgment_binding")
+    elif mode == MODE_AUTO:
+        if set(binding) != _BINDING_AUTO_KEYS:
+            raise ValueError("invalid_task_judgment_binding")
+        if type(binding.get("explicit")) is not bool or not isinstance(binding.get("attempts"), list):
+            raise ValueError("invalid_task_judgment_binding")
+        loaded = binding.get("loaded_assets")
+        if not isinstance(loaded, list):
+            raise ValueError("invalid_task_judgment_binding")
+        for item in loaded:
+            validate_binding(item)
+            if item.get("mode") != MODE_SELECTED or item.get("multi"):
+                raise ValueError("invalid_task_judgment_binding")
+    elif mode == MODE_SELECTED and binding.get("multi") is True:
+        if set(binding) != _BINDING_MULTI_SELECTED_KEYS:
+            raise ValueError("invalid_task_judgment_binding")
+        if binding.get("schema") != SCHEMA_VERSION or binding.get("explicit") is not True:
+            raise ValueError("invalid_task_judgment_binding")
+        items = binding.get("items")
+        if not isinstance(items, list) or len(items) < 2 or len(items) > MAX_SELECTED_ASSETS:
+            raise ValueError("invalid_task_judgment_binding")
+        for item in items:
+            validate_binding(item)
+            if item.get("mode") != MODE_SELECTED or item.get("multi") or "protected_authorization" in item:
+                raise ValueError("invalid_task_judgment_binding")
+        hashes = binding.get("hashes")
+        if not isinstance(hashes, dict) or set(hashes) != _HASH_KEYS:
+            raise ValueError("invalid_task_judgment_binding")
+        if not isinstance(hashes.get("bytes"), int) or hashes["bytes"] <= 0:
+            raise ValueError("invalid_task_judgment_binding")
+        if not _sha(hashes.get("content_sha256")) or not _sha(hashes.get("prepared_block_sha256")):
+            raise ValueError("invalid_task_judgment_binding")
+        if not isinstance(binding.get("attempts"), list):
+            raise ValueError("invalid_task_judgment_binding")
     elif mode == MODE_SELECTED:
         if set(binding) - {"protected_authorization"} != _BINDING_SELECTED_KEYS:
             raise ValueError("invalid_task_judgment_binding")
@@ -1350,6 +1786,60 @@ def _verified_selected_context(
     validate_binding(binding)
     if binding.get("mode") != MODE_SELECTED:
         raise KdnaTaskBindingError("KDNA_TASK_BINDING_INVALID", "binding is not a selection")
+    if binding.get("multi") is True:
+        items = binding["items"]
+        verified_pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        for sub in items:
+            sub_ctx = _verified_selected_context(
+                sub,
+                library,
+                protection_service=protection_service,
+                target_provider=target_provider,
+                target_model=target_model,
+                credential=credential,
+            )
+            verified_pairs.append((sub, sub_ctx))
+        combined_block = _combine_multi_blocks(verified_pairs)
+        combined_bytes = len(combined_block.encode("utf-8"))
+        combined_sha = _hash_text(combined_block)
+        if (combined_sha != binding["hashes"]["prepared_block_sha256"]
+                or combined_bytes != binding["hashes"]["bytes"]):
+            raise KdnaTaskBindingError(
+                "KDNA_TASK_BINDING_HASH_MISMATCH",
+                "the combined prepared judgment context no longer matches its recorded hash",
+            )
+        all_boundaries: list[dict[str, Any]] = []
+        for _, sub_ctx in verified_pairs:
+            all_boundaries.extend(sub_ctx.get("review_boundaries") or ())
+        return {
+            "mode": MODE_SELECTED,
+            "block": combined_block,
+            "meta": {
+                "selection_mode": MODE_SELECTED,
+                "multi": True,
+                "asset_count": len(items),
+                "asset_id": items[0]["asset"]["asset_id"],
+                "title": items[0]["asset"].get("title") or "",
+                "version": items[0]["asset"]["version"],
+                "assets": [
+                    {
+                        "asset_id": b["asset"]["asset_id"],
+                        "title": b["asset"].get("title") or "",
+                        "version": b["asset"]["version"],
+                        "judgment_ids": list(b["selection"]["judgment_ids"]),
+                    }
+                    for b in items
+                ],
+                "judgment_ids": [jid for b in items for jid in b["selection"]["judgment_ids"]],
+            },
+            "attempt": {
+                "mode": MODE_SELECTED,
+                "content_sha256": binding["hashes"]["content_sha256"],
+                "prepared_block_sha256": combined_sha,
+                "bytes": combined_bytes,
+            },
+            "review_boundaries": tuple(all_boundaries),
+        }
     spec = binding["selection"]
     protected_receipt = binding.get("protected_authorization")
     entry = _entry_for(
@@ -1537,6 +2027,7 @@ def context_from_binding(
     target_provider: Optional[str] = None,
     target_model: Optional[str] = None,
     credential: Optional[dict[str, Any]] = None,
+    query_text: str = "",
 ) -> Optional[dict[str, Any]]:
     if binding is None:
         return None
@@ -1547,6 +2038,61 @@ def context_from_binding(
             "block": "",
             "meta": {"selection_mode": MODE_NONE, "explicit": bool(binding.get("explicit"))},
             "attempt": {"mode": MODE_NONE},
+        }
+    if binding["mode"] == MODE_AUTO:
+        discovery_block, catalog_entries = build_auto_discovery_block(
+            library, query_text=query_text
+        )
+        loaded_blocks: list[str] = []
+        loaded_metas: list[dict[str, Any]] = []
+        all_boundaries: list[dict[str, Any]] = []
+        for sub in binding.get("loaded_assets") or []:
+            try:
+                sub_ctx = _verified_selected_context(
+                    sub,
+                    library,
+                    protection_service=protection_service,
+                    target_provider=target_provider,
+                    target_model=target_model,
+                    credential=credential,
+                )
+            except KdnaTaskBindingError:
+                continue
+            loaded_blocks.append(sub_ctx["block"])
+            loaded_metas.append(sub_ctx["meta"])
+            all_boundaries.extend(sub_ctx.get("review_boundaries") or ())
+        parts = [p for p in (discovery_block, *loaded_blocks) if p]
+        block = "\n\n".join(parts)
+        return {
+            "mode": MODE_AUTO,
+            "block": block,
+            "loaded_block": "\n\n".join(loaded_blocks),
+            "meta": {
+                "selection_mode": MODE_AUTO,
+                "explicit": bool(binding.get("explicit")),
+                "confirmed_count": len(catalog_entries),
+                "loaded_assets": [
+                    {
+                        "asset_id": m.get("asset_id"),
+                        "title": m.get("title") or "",
+                        "version": m.get("version"),
+                        "judgment_ids": list(m.get("judgment_ids") or []),
+                    }
+                    for m in loaded_metas
+                ],
+                **(
+                    {
+                        "asset_id": loaded_metas[0].get("asset_id"),
+                        "title": loaded_metas[0].get("title") or "",
+                        "version": loaded_metas[0].get("version"),
+                        "judgment_ids": [jid for m in loaded_metas for jid in (m.get("judgment_ids") or [])],
+                    }
+                    if loaded_metas
+                    else {}
+                ),
+            },
+            "attempt": {"mode": MODE_AUTO},
+            "review_boundaries": tuple(all_boundaries),
         }
     return _verified_selected_context(
         binding,
@@ -1592,6 +2138,35 @@ def binding_detail(binding: Optional[dict[str, Any]]) -> dict[str, Any]:
             "hashes": None,
             "attempts": copy.deepcopy(binding.get("attempts") or []),
         }
+    if binding["mode"] == MODE_AUTO:
+        loaded_items = [binding_detail(sub) for sub in (binding.get("loaded_assets") or [])]
+        return {
+            "mode": MODE_AUTO,
+            "legacy": False,
+            "explicit": bool(binding.get("explicit")),
+            "selection": loaded_items[0]["selection"] if loaded_items else None,
+            "asset": loaded_items[0]["asset"] if loaded_items else None,
+            "loaded_assets": loaded_items,
+            "read": loaded_items[0]["read"] if loaded_items else None,
+            "hashes": loaded_items[0]["hashes"] if loaded_items else None,
+            "attempts": copy.deepcopy(binding.get("attempts") or []),
+        }
+    if binding.get("multi") is True:
+        item_details = [binding_detail(sub) for sub in binding["items"]]
+        return {
+            "mode": MODE_SELECTED,
+            "legacy": False,
+            "explicit": True,
+            "multi": True,
+            "selection": copy.deepcopy(binding.get("selection")),
+            "asset": copy.deepcopy(binding.get("asset")),
+            "selections": [copy.deepcopy(sub["selection"]) for sub in binding["items"]],
+            "assets": [copy.deepcopy(sub["asset"]) for sub in binding["items"]],
+            "items": item_details,
+            "read": item_details[0]["read"] if item_details else None,
+            "hashes": copy.deepcopy(binding.get("hashes")),
+            "attempts": copy.deepcopy(binding.get("attempts") or []),
+        }
     detail = {
         "mode": MODE_SELECTED,
         "legacy": False,
@@ -1609,23 +2184,32 @@ def binding_detail(binding: Optional[dict[str, Any]]) -> dict[str, Any]:
 
 
 __all__ = [
+    "ALL_JUDGMENTS_SENTINEL",
     "BLOCK_FORMAT",
     "HANDLE_NOTE",
     "KdnaTaskBindingError",
     "MAX_CONTEXT_BYTES",
+    "MAX_SELECTED_ASSETS",
+    "MODE_AUTO",
     "MODE_LEGACY",
     "MODE_NONE",
     "MODE_SELECTED",
     "PROTECTED_UNLOCK_METHODS",
     "READ_BUDGET",
+    "auto_binding",
     "binding_detail",
+    "build_auto_discovery_block",
     "build_selected_binding",
     "check_task_selection",
+    "confirmed_library_assets",
     "context_from_binding",
+    "load_library_asset_for_auto",
     "none_binding",
     "normalize_content",
     "prepare_selected_binding",
+    "record_binding_usage",
     "render_block",
+    "resolve_asset_all_judgment_ids",
     "resolve_target_model",
     "task_context",
     "validate_binding",

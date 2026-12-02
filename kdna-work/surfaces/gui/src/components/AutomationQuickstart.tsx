@@ -264,13 +264,13 @@ export function AutomationQuickstart({
       ? t("auto.gateChannel")
       : "";
 
-  const label = "block text-[12px] text-muted mt-3 mb-1";
+  const label = "block text-caption text-muted mt-3 mb-1";
   const input =
-    "w-full px-3 py-2 rounded-lg border border-line bg-panel text-[13.5px] outline-none focus:border-accent";
+    "w-full px-3 py-2 rounded-lg border border-line bg-panel text-body outline-none focus:border-accent";
 
   return (
     <div className="automation-quickstart mb-4">
-      <div className="text-[11px] uppercase tracking-[0.05em] text-faint mb-2.5">
+      <div className="text-micro uppercase tracking-[0.05em] text-faint mb-2.5">
         {t("auto.fromTemplate")}
       </div>
       {/* Equal-height cards (owner ask 2026-07-12): 1fr rows + h-full — <button> grid items
@@ -281,15 +281,15 @@ export function AutomationQuickstart({
             key={tpl.key}
             data-testid={`qs-template-${tpl.key}`}
             className={
-              "h-full text-left rounded-tokcard border bg-panel p-4 flex flex-col gap-1.5 " +
+              "h-full text-left rounded-tokcard border bg-panel p-4 flex flex-col gap-1.5 transition-colors " +
               (pickedKey === tpl.key
                 ? "border-accent ring-2 ring-accentSoft"
                 : "border-line hover:border-lineStrong")
             }
             onClick={() => pick(tpl)}
           >
-            <span className="text-[13.5px] font-semibold">{t(tpl.titleKey)}</span>
-            <span className="text-[12px] text-muted leading-relaxed flex-1">{t(tpl.blurbKey)}</span>
+            <span className="text-body font-medium text-ink">{t(tpl.titleKey)}</span>
+            <span className="text-caption text-muted leading-relaxed flex-1">{t(tpl.blurbKey)}</span>
             <span className="flex items-center gap-1.5 mt-1">
               {tpl.conns.map((c) => {
                 const cs = connState(c.name);
@@ -308,7 +308,7 @@ export function AutomationQuickstart({
                   </span>
                 );
               })}
-              <span className="text-[11px] text-faint ml-0.5">
+              <span className="text-micro text-faint ml-0.5">
                 {tpl.conns.length === 0 ? t("auto.noConnsCadence", { cadence: t(`auto.cadence.${tpl.day}`) }) : t(`auto.cadence.${tpl.day}`)}
               </span>
             </span>
@@ -324,11 +324,11 @@ export function AutomationQuickstart({
         >
           {/* §30: the card names its template — without this it starts abruptly after the grid. */}
           <div className="flex items-baseline gap-2 pb-2.5 mb-1 border-b border-line">
-            <span className="text-[11px] uppercase tracking-[0.05em] text-accent font-semibold">
+            <span className="text-micro uppercase tracking-[0.05em] text-accent font-semibold">
               {t("auto.qsSetup")}
             </span>
-            <span className="text-[14px] font-semibold">{t(picked.titleKey)}</span>
-            <span className="ml-auto text-[12px] text-faint max-sm:hidden">
+            <span className="text-body font-semibold">{t(picked.titleKey)}</span>
+            <span className="ml-auto text-caption text-faint max-sm:hidden">
               {picked.conns.length ? t("auto.cfgFull") : t("auto.cfgShort")} ·{" "}
               {t(`auto.cadence.${picked.day}`)}
             </span>
@@ -341,13 +341,13 @@ export function AutomationQuickstart({
                 <div className="flex items-center gap-3 py-2.5">
                   {c && <ConnectorBadge connector={c} size={26} title={c.title} />}
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[13.5px] font-medium">{c?.title || name}</span>
+                    <span className="block text-body font-medium">{c?.title || name}</span>
                     <span className="block text-caption text-faint">{t(whyKey)}</span>
                   </span>
                   {c?.connected ? (
-                    <span className="text-[12.5px] text-ok">{t("auto.qsConnected")}</span>
+                    <span className="text-caption text-ok">{t("auto.qsConnected")}</span>
                   ) : flow ? (
-                    <span className="inline-flex items-center gap-2 text-[12px] text-muted">
+                    <span className="inline-flex items-center gap-2 text-caption text-muted">
                       <Spinner />
                       {flow.phase === "opening"
                         ? t("auto.qsOpeningBrowser")
@@ -355,7 +355,7 @@ export function AutomationQuickstart({
                     </span>
                   ) : (
                     <button
-                      className="px-3.5 py-1 rounded-full border border-line text-[12.5px] hover:bg-paper"
+                      className="px-3.5 py-1 rounded-full border border-line text-caption hover:bg-paper"
                       onClick={() => startConnect(name)}
                       data-testid={`ob-connect-${name}`}
                     >
@@ -367,7 +367,7 @@ export function AutomationQuickstart({
                     and let Cancel clear the LOCAL state (the browser tab is the user's). */}
                 {flow?.phase === "waiting" && (
                   <div
-                    className="flex items-start gap-2 bg-accentSoft/50 rounded-lg px-3 py-2 mb-2.5 text-[12px] text-muted"
+                    className="flex items-start gap-2 bg-accentSoft/50 rounded-lg px-3 py-2 mb-2.5 text-caption text-muted"
                     data-testid="ob-connect-wait"
                   >
                     <span>↗</span>
@@ -392,10 +392,10 @@ export function AutomationQuickstart({
 
           {pendingConn && (
             <div
-              className="bg-accentSoft/50 rounded-xl px-4 py-3 mt-3 text-[12.5px] text-muted"
+              className="bg-accentSoft/50 rounded-xl px-4 py-3 mt-3 text-caption text-muted"
               data-testid="ob-cloudpane"
             >
-              <span className="block text-[13px] text-ink font-medium">
+              <span className="block text-body text-ink font-medium">
                 {t("shell.accountPending")}
               </span>
               {t("shell.accountPendingBlurb")}
@@ -429,7 +429,7 @@ export function AutomationQuickstart({
                       }
                     />
                   </div>
-                  <p className="text-[11px] text-warnInk mt-1">
+                  <p className="text-micro text-warnInk mt-1">
                     {t("auto.botMemberHint")}
                   </p>
                 </>
@@ -445,7 +445,7 @@ export function AutomationQuickstart({
                   />
                 </div>
                 <input
-                  className="w-28 px-3 py-2 rounded-lg border border-line bg-panel text-[13.5px] outline-none focus:border-accent"
+                  className="w-28 px-3 py-2 rounded-lg border border-line bg-panel text-body outline-none focus:border-accent"
                   type="time"
                   aria-label={t("auto.time")}
                   value={time}
@@ -467,7 +467,7 @@ export function AutomationQuickstart({
                 </>
               )}
               {picked.consent ? (
-                <label className="flex items-start gap-2.5 mt-3.5 text-[12.5px] text-muted select-none">
+                <label className="flex items-start gap-2.5 mt-3.5 text-caption text-muted select-none">
                   <input
                     type="checkbox"
                     className="mt-0.5"
@@ -485,7 +485,7 @@ export function AutomationQuickstart({
                   </span>
                 </label>
               ) : picked.conns.length > 0 ? (
-                <p className="text-[12.5px] text-muted mt-3">
+                <p className="text-caption text-muted mt-3">
                   {t("auto.qsReadOnlyPre")}<b className="text-ink">{t("auto.qsReadOnlyBold")}</b>{t("auto.qsReadOnlyPost")}
                 </p>
               ) : null}
@@ -494,7 +494,7 @@ export function AutomationQuickstart({
 
           <div className="flex items-center gap-3 mt-4">
             <button
-              className="text-[12.5px] text-faint hover:text-muted"
+              className="text-caption text-faint hover:text-muted"
               onClick={() => setPickedKey(null)}
             >
               {t("common.cancel")}
@@ -506,10 +506,7 @@ export function AutomationQuickstart({
               </span>
             )}
             <button
-              className={
-                (gateHint ? "" : "ml-auto ") +
-                "px-5 py-2 rounded-full bg-ink text-panel text-[13px] disabled:opacity-40"
-              }
+              className={(gateHint ? "" : "ml-auto ") + "work-home-cta"}
               disabled={busy || !allConnected || (picked.needsChannel && !channel)}
               onClick={create}
               data-testid="ob-create"

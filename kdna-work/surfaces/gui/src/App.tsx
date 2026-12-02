@@ -59,6 +59,7 @@ import {
   ASSISTANT_CONTEXT_CHANGED,
   connectEvents,
   getSettings,
+  setDefaultModel,
   getPersonas,
   getInbox,
   isPermissionMode,
@@ -140,7 +141,7 @@ import { FeedbackToJudgmentSheet } from "./components/FeedbackToJudgmentSheet";
 import { listTurnCheckpoints, type TurnCheckpoint } from "./api/turnCheckpoints";
 import type { AssetTaskRerunPayload } from "./api/kdnaFeedback";
 import { SessionIntro } from "./components/SessionIntro";
-import { TaskStarters } from "./components/TaskStarters";
+import { AssistantWelcome } from "./components/AssistantWelcome";
 import type { RailMode } from "./components/RailModeSwitch";
 import { CreateKdnaModal, type CreateSource } from "./components/CreateKdnaModal";
 import { FolderGate } from "./components/FolderGate";
@@ -152,8 +153,7 @@ import { ResidentHead } from "./components/ResidentHead";
 import { HudFactsProvider } from "./hudFacts";
 import { TurnHistoryMenu, buildTurnIndex } from "./components/TurnHistoryMenu";
 import { SUBAGENT_TOOL, TurnProgress } from "./components/TurnProgress";
-import { TurnCostMeter } from "./components/TurnCostMeter";
-import { getSessionLimits, updateSessionLimits } from "./api/routingAndLimits";
+import { getSessionLimits } from "./api/routingAndLimits";
 import { useKdnaFact } from "./useKdnaFact";
 import { IntegrationsView } from "./components/IntegrationsView";
 import { kdnaNavigationView, type KdnaNavigationView } from "./components/KdnaNavigationModel";
@@ -424,6 +424,16 @@ export function App() {
   const [pendingMode, setPendingMode] = useState<string | null>(null);
   const modeRequest = useRef<{ id: string; sessionId: string } | null>(null);
   const [modeError, setModeError] = useState<string | null>(null);
+  const [modeCheckingSlow, setModeCheckingSlow] = useState(false);
+  useEffect(() => {
+    const checking = !modeError && !pendingMode && !modeReady;
+    if (!checking) {
+      setModeCheckingSlow(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setModeCheckingSlow(true), 650);
+    return () => window.clearTimeout(timer);
+  }, [modeError, pendingMode, modeReady]);
   const [modeConnectionEpoch, setModeConnectionEpoch] = useState(0);
   const reconnectState=useRef({key:"",attempts:0,seenReady:false});
   const [reconnecting,setReconnecting]=useState(false);
@@ -828,7 +838,7 @@ export function App() {
       // keeps whatever meaning the surface underneath already gave it.
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "i") {
         e.preventDefault();
-        const trigger = Array.from(document.querySelectorAll<HTMLButtonElement>('.main-chat [data-testid="hud-toggle"], .main-chat #assistant-tab-plans')).find(button => button.getClientRects().length > 0);
+        const trigger = Array.from(document.querySelectorAll<HTMLButtonElement>('.main-chat [data-testid="hud-toggle"], .main-chat #assistant-card-toggle, .main-chat #assistant-tab-plans')).find(button => button.getClientRects().length > 0);
         trigger?.click();
       }
       // ⌘. / Ctrl+. — macOS standard out-of-band emergency stop shortcut.
@@ -2632,6 +2642,13 @@ export function App() {
           break;
         case "turn_end":
           setItems(settleUnfinishedTools);
+          if (d.work_judgment) {
+            setWorkJudgmentSession((current) =>
+              current?.sessionId === sessionId && current.owner === sessionRefreshOwner
+                ? { ...current, started: true, receipt: d.work_judgment }
+                : current,
+            );
+          }
           if (d.routing && typeof d.routing === "object") {
             setUsage((u) => applyTurnRouting(u, d.routing));
           }
@@ -2859,7 +2876,7 @@ export function App() {
     // `display` sidecar formula so the turn_start dedupe recognizes the local echo.
     const shown = skill ? `/${skill}${text ? ` ${text}` : ""}` : text;
     const judgmentSelection = workJudgment && !workJudgment.started && !assistantConversation
-      && rawSurface === "session" ? composerDraft?.current.judgment?.choice : undefined;
+      && rawSurface === "session" ? (composerDraft?.current.judgment?.choice ?? "auto") : undefined;
     const protectedAuthorization = workJudgment && !workJudgment.started && !assistantConversation
       && rawSurface === "session" ? composerDraft?.current.judgment?.protectedAuthorization ?? null : null;
     const message = { text, attachments, model: composerModel, skill, judgmentSelection };
@@ -4000,7 +4017,16 @@ export function App() {
   }
 
   if (accountReady && assistantNeedsName) {
-    return <SuperAssistantNaming onSave={assistant.save} onDone={() => setSurface("super-assistant")} />;
+    return (
+      <SuperAssistantNaming
+        showProgress={isTauri() || onboarding}
+        onSave={assistant.save}
+        onDone={() => {
+          setBootFinale(false);
+          setSurface("super-assistant");
+        }}
+      />
+    );
   }
 
   if (bootError || wallUnavailable || (wallReady && needsFreshContext && !assistant.loading && !assistant.pending)) {
@@ -4060,6 +4086,37 @@ export function App() {
         </div>
         <span className="beta-tag">BETA</span>
       </div>
+    );
+  }
+
+  if (accountReady && onboarding) {
+    const homeMatch = baseSpace?.match(/^(\/Users\/[^/]+|\/home\/[^/]+)/);
+    const suggestedWs = workspace || (homeMatch ? `${homeMatch[1]}/Documents/KDNA Work` : "");
+    return (
+      <Onboarding
+        assistantName={assistant.snapshot?.identity?.name || ""}
+        defaultWorkspace={suggestedWs}
+        onWorkspaceSelected={(path) => {
+          setWorkspace(path);
+          getRecentWorkspaces().then(setProjects).catch(() => {});
+        }}
+        onDone={(next) => {
+          setOnboarding(false);
+          getHealth().then((h) => setModel(h.model)).catch(() => {});
+          void loadSettings().then(() => announceWallChanged());
+          if (next === "gallery") {
+            openSettings("personas");
+          } else if (next === "automations") {
+            setSurface("scheduled");
+          } else if (next === "work") {
+            startNewSession();
+            setTimeout(openSpace, 80);
+          } else if (next === "super-assistant") {
+            setSurface("super-assistant");
+            void openAssistant();
+          }
+        }}
+      />
     );
   }
 
@@ -4364,39 +4421,6 @@ export function App() {
           <Icon name="sidebar" size={16} />
         </button>
       )}
-      {!wallChecking && onboarding && (
-        <Onboarding
-          onStartJudgment={() => {
-            setOnboarding(false);
-            getHealth().then((h) => setModel(h.model)).catch(() => {});
-            loadSettings();
-            startNewSession();
-            setTimeout(() => {
-              const chooseBtn = document.querySelector<HTMLButtonElement>('[data-testid="work-judgment-choose"]');
-              if (chooseBtn) chooseBtn.click();
-              else focusRailTab("kdna");
-            }, 80);
-          }}
-          onDone={(next) => {
-            setOnboarding(false);
-            getHealth().then((h) => setModel(h.model)).catch(() => {});
-            loadSettings(); // pick up a model connected during setup (clears the composer chip)
-            if (next === "gallery") {
-              // The specialists tip: land on Settings ▸ Personas, where the Gallery link lives.
-              openSettings("personas");
-            } else if (next === "automations") {
-              // "Create your first automation" (§29) lands on the Automations quickstart.
-              setSurface("scheduled");
-            } else if (next === "work") {
-              // "Start working" teaches by landing (§24, §32): a fresh session with the rail's
-              // Space section expanded — the folder grant is the prerequisite. Bump after the
-              // session switch settles.
-              startNewSession();
-              setTimeout(openSpace, 80);
-            }
-          }}
-        />
-      )}
       <Sidebar
         assistantName={assistant.snapshot?.identity?.name}
         assistantActive={!kdnaMode && (surface === "super-assistant" || (surface === "session" && assistantConversation))}
@@ -4650,7 +4674,11 @@ export function App() {
       ) : surface === "audit" ? (
         <AuditView />
       ) : surface === "goals" ? (
-        <GoalsView key={`${sessionId}:${assistant.snapshot?.context || ""}`} sessionId={sessionId} onOpenWork={() => setSurface("session")} />
+        <GoalsView
+          key={`${ordinaryTaskConversation && activeInfo ? sessionId : "workspace"}:${assistant.snapshot?.context || ""}`}
+          sessionId={ordinaryTaskConversation && activeInfo ? sessionId : undefined}
+          onOpenWork={() => setSurface("session")}
+        />
       ) : surface === "inbox" ? (
         <InboxView onOpenSession={openSessionFromInbox} onOpenAssistantTask={openAssistantTask} onOpenProject={(id, taskId) => {setProjectSelection({id, taskId});setSurface("employee");}}
           onChooseJudgment={target => {
@@ -4994,14 +5022,14 @@ export function App() {
               >
                 <Icon name="clock" size={14} className="text-accent shrink-0" />
                 <span className="truncate text-muted">
-                  Scheduled run
+                  {t("auto.runBanner")}
                   {runContext?.title ? (
                     <>
                       {" — "}
                       <span className="text-ink font-medium">{runContext.title}</span>
                     </>
                   ) : null}{" "}
-                  · started by an automation
+                  · {t("auto.runBannerSource")}
                 </span>
                 <button
                   className="ml-auto shrink-0 text-accent font-medium hover:underline"
@@ -5010,7 +5038,7 @@ export function App() {
                     setSurface("scheduled");
                   }}
                 >
-                  ← Back to runs
+                  {t("auto.backToRuns")}
                 </button>
               </div>
             )}
@@ -5028,7 +5056,11 @@ export function App() {
                 `.turn-progress { max-width: 48rem; margin: 0 auto }`）被压成**一根竖条**，
                 记录流也被挤窄（普通会话面同样中招）。修法＝**把 [记录流 ＋ 跳到底部 ＋ 计划行 ＋ 通知]
                 包回一列**，**面板作这一列的兄弟**——外层那个 `display: flex` 的语义（"面板在内容列边上"）一个字没改。 */}
-            <div className={"main-column" + (employeeSurface ? " employee-work-column" : "")}>
+            <div className={
+              "main-column"
+              + (employeeSurface ? " employee-work-column" : "")
+              + (idle && !hasCurrentResponse && assistantConversation && !employeeSurface ? " is-assistant-empty" : "")
+            }>
             <div
               className={"main-scroll"
                 + (idle && !hasCurrentResponse && !assistantConversation && !employeeSurface && agent === "cowork" ? " first-screen" : "")
@@ -5109,7 +5141,14 @@ export function App() {
                   }}>{t("common.retry")}</button>}
                 </div>
               ) : idle && !hasCurrentResponse ? (
-                assistantConversation ? <div className="assistant-welcome"><h2>{t("assistantDesk.welcome", {name:assistant.snapshot?.identity?.name})}</h2><p>{t("assistantDesk.welcomeHelp")}</p></div> : agent === "cowork" ? (
+                assistantConversation ? (
+                  <AssistantWelcome
+                    name={assistant.snapshot?.identity?.name}
+                    modelReady={modelReady}
+                    onConfigureModel={() => openSettings("models")}
+                    onPickPrompt={(prompt) => prefillComposer(prompt)}
+                  />
+                ) : agent === "cowork" ? (
                   <SessionIntro />
                 ) : (
                   <div className="hero">
@@ -5122,7 +5161,7 @@ export function App() {
                           the light theme the disc read as a blot on paper. Same symbol, same
                           source, no ground. */}
                       <BrandMark size={30} mode="static" variant="ink" className="greeting-mark" />
-                      <span>{agent === "chat" ? "How can I help?" : "Let's build something."}</span>
+                      <span>{agent === "chat" ? t("app.greetingChat") : t("app.greetingCode")}</span>
                     </h1>
                     {/* Step 10 (D20): the code form a git-repo space adopts lost the capsule too.
                         Modes are chosen in the rail now; from a code session the way back to the
@@ -5247,7 +5286,7 @@ export function App() {
                   onClick={followLatest}
                 >
                   <Icon name="chevronDown" size={13} />
-                  Jump to latest
+                  {t("app.jumpToLatest")}
                 </button>
               </div>
             )}
@@ -5258,43 +5297,16 @@ export function App() {
                 subagent); otherwise it takes no space at all. */}
             {/* Ordinary conversation progress uses the same input boundary as the response dock. */}
             {surface === "session" && !assistantConversation && !employeeSurface && !idle && (
-              <>
-                <TurnProgress
-                  todo={todo}
-                  running={running}
-                  subagents={subagentsRunning}
-                  startedAt={turnStartedAt}
-                  /* **F-06（2026-09-27）**：同上——断开后这一段的时长不再涨（停或隐藏，复用既有词条）。 */
-                  connected={connected}
-                  onInterrupt={() => void interrupt()}
-                  stopping={stoppingSessionId === sessionId || stoppingSessionId === "__all__"}
-                />
-                <TurnCostMeter
-                  usage={usage}
-                  idle={idle}
-                  contextWindow={modelContextWindows[composerModel] ?? null}
-                  costKnown={usage.cost_known === true}
-                  turnCostUsd={usage.turn_cost_usd ?? null}
-                  sessionCostUsd={usage.session_cost_usd ?? null}
-                  turnCostLimitUsd={usage.turn_cost_limit_usd ?? null}
-                  sessionCostLimitUsd={usage.session_cost_limit_usd ?? null}
-                  routingStats={usage.routing ?? null}
-                  sessionId={sessionId}
-                  onUpdateLimits={async (patch) => {
-                    if (!sessionId) return;
-                    const res = await updateSessionLimits(sessionId, patch);
-                    if (res.ok && limitsScopeRef.current === limitsScope) {
-                      const limits = {
-                        max_cost_usd: res.max_cost_usd,
-                        session_cost_limit_usd: res.session_cost_limit_usd,
-                      };
-                      sessionLimitsCache.current = { scope: limitsScope, ...limits };
-                      setUsage((prev) => applySessionLimits(prev, limits));
-                    }
-                    return res;
-                  }}
-                />
-              </>
+              <TurnProgress
+                todo={todo}
+                running={running}
+                subagents={subagentsRunning}
+                startedAt={turnStartedAt}
+                /* **F-06（2026-09-27）**：同上——断开后这一段的时长不再涨（停或隐藏，复用既有词条）。 */
+                connected={connected}
+                onInterrupt={() => void interrupt()}
+                stopping={stoppingSessionId === sessionId || stoppingSessionId === "__all__"}
+              />
             )}
 
             {abandonPending?.sessionId === sessionId && (!employeeSurface || employeeSessionReady) ? (
@@ -5310,11 +5322,11 @@ export function App() {
 
             {/* Transport/permission state changes the input area, never the coordinates of
                 restored history. Keep both role variants beside the shared composer. */}
-            {employeeSurface && employeeSessionId === sessionId && !!employeeSessionId && !assistantConversation && sessionConnectionReady && (pendingMode||modeError||!modeReady)&&<div className="assistant-connection shrink-0" role={modeError?"alert":"status"} data-testid="permission-mode-status" aria-live="polite">
+            {employeeSurface && employeeSessionId === sessionId && !!employeeSessionId && !assistantConversation && sessionConnectionReady && (pendingMode||modeError||modeCheckingSlow)&&<div className="assistant-connection shrink-0" role={modeError?"alert":"status"} data-testid="permission-mode-status" aria-live="polite">
               <span>{modeError||t(pendingMode?"composer.modeWait":"composer.modeChecking")}</span>
               {modeError&&<button className="assistant-text-button" onClick={()=>{reconnectState.current.attempts=0;setModeConnectionEpoch(value=>value+1);}}>{t("composer.modeReconnect")}</button>}
             </div>}
-            {assistantConversation&&sessionConnectionReady&&(pendingMode||modeError||!modeReady)&&<div className="assistant-connection shrink-0" role={modeError?"alert":"status"} data-testid="assistant-connection-status">
+            {assistantConversation&&sessionConnectionReady&&(reconnecting||pendingMode||modeError||modeCheckingSlow)&&<div className="assistant-connection shrink-0" role={modeError?"alert":"status"} data-testid="assistant-connection-status">
               <span>{reconnecting?t("composer.reconnecting"):modeError||t(pendingMode?"composer.modeWait":"composer.modeChecking")}</span>
               {modeError&&!reconnecting&&<button className="assistant-text-button" onClick={()=>{reconnectState.current.attempts=0;setModeConnectionEpoch(value=>value+1);}}>{t("composer.modeReconnect")}</button>}
             </div>}
@@ -5326,10 +5338,25 @@ export function App() {
               <div ref={setRecordResponseTarget} className="conversation-record-responses" data-testid="conversation-record-responses" />
             </section>
             <div className="composer-dock" data-testid="composer-dock-full">{composerNode}</div>
-            {!activeOpeningHistory && idle && !hasCurrentResponse && !assistantConversation && !employeeSurface && agent === "cowork" && <TaskStarters onPrefill={prefillComposer} />}
             </div>{/* /main-column: shared transcript and input column */}
             {assistantConversation && !employeeSurface && <AssistantSessionPanel
               visible={!kdnaMode && !railMaximized} actionsTarget={assistantActionsTarget}
+              assistantName={assistant.snapshot?.identity?.name || ""}
+              running={running}
+              modelReady={modelReady}
+              model={composerModel}
+              models={models}
+              modelLabels={modelLabels}
+              modelLabel={modelLabels[composerModel] || composerModel || ""}
+              onModelChange={(nextModel) => {
+                changeModel(nextModel);
+                void setDefaultModel(nextModel).catch(() => {}).then(() => {
+                  announceWallChanged();
+                  return loadSettings();
+                });
+              }}
+              workspace={workspace || baseSpace || ""}
+              onConfigureModel={() => openSettings("models")}
               onPreferencesVisibilityChange={setAssistantSettingsActive}
               phoneReturnKey={assistantPhoneReturn} onClosePreferences={()=>setAssistantPhoneReturn(0)}
               scope={assistant.snapshot?.context || ""} railOpen={!railHidden}

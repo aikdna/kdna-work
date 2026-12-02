@@ -506,6 +506,16 @@ class ConversationStore:
             )
             self._conn.commit()
 
+    def set_model(self, session_id: str, model: str) -> None:
+        """Persist just the session's model id, independent of its message log — used when
+        an untouched (zero-message) session aligns to a newly configured default model."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE sessions SET model = ?, updated_at = CURRENT_TIMESTAMP WHERE session_id = ?",
+                (model, session_id),
+            )
+            self._conn.commit()
+
     def set_extra_roots(self, session_id: str, extra_roots: list[dict]) -> None:
         """Persist just the session's added folders, independent of its message log — used when
         the user adds/removes a folder (which may happen with no active engine)."""

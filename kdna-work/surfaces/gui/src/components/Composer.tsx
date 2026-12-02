@@ -255,16 +255,12 @@ export function Composer(props: Props) {
   };
   const [dragging, setDragging] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
-  // Step 5 (D16): one quiet 更多 door for the two readouts that used to stand in the row —
-  // the token meter and the mic. Neither is gone; they no longer occupy the row.
-  const [moreOpen, setMoreOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
-  const moreTrigger=useRef<HTMLButtonElement>(null),attachTrigger=useRef<HTMLButtonElement>(null),usageTrigger=useRef<HTMLButtonElement>(null);
-  const moreRoom=useComposerMenuRoom(moreOpen,moreTrigger,268,"right"),attachRoom=useComposerMenuRoom(attachMenuOpen,attachTrigger,180);
-  const closeMore=()=>{setMoreOpen(false);setUsageOpen(false);moreTrigger.current?.focus();};
+  const attachTrigger=useRef<HTMLButtonElement>(null),usageTrigger=useRef<HTMLButtonElement>(null);
+  const attachRoom=useComposerMenuRoom(attachMenuOpen,attachTrigger,180);
   const closeAttachments=()=>{setAttachMenuOpen(false);attachTrigger.current?.focus();};
-  const dismissMoreLayer=()=>{if(usageOpen){setUsageOpen(false);usageTrigger.current?.focus();}else closeMore();};
-  useComposerMenuEscape(moreOpen,moreTrigger,dismissMoreLayer);
+  const closeUsage=()=>{setUsageOpen(false);usageTrigger.current?.focus();};
+  useComposerMenuEscape(usageOpen,usageTrigger,closeUsage);
   useComposerMenuEscape(attachMenuOpen,attachTrigger,closeAttachments);
   const [dictation, setDictation] = useState<DictationStatus | null>(null);
   // Stable sentinel: "transcribing" | "mic" (never a display string), so the
@@ -597,6 +593,16 @@ export function Composer(props: Props) {
   const [grantsOpen,setGrantsOpen]=useState(false);
   const modeErrorRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (props.modeError) modeErrorRef.current?.focus({ preventScroll: true }); }, [props.modeError]);
+  const modeCheckingNow = !props.modeError && !props.modePending && props.modeReady === false;
+  const [modeCheckingSlow, setModeCheckingSlow] = useState(false);
+  useEffect(() => {
+    if (!modeCheckingNow) {
+      setModeCheckingSlow(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setModeCheckingSlow(true), 650);
+    return () => window.clearTimeout(timer);
+  }, [modeCheckingNow]);
 
   const submit = () => {
     // While the "/" popup is open the draft is a query, not a message — never send it.
@@ -713,12 +719,30 @@ export function Composer(props: Props) {
   };
 
   const modelsLoaded = !!(props.models && props.models.length);
-  const modelOptions: Option[] = Array.from(
+  const uniqueModels = Array.from(
     new Set([props.model, ...(props.models || [])].filter(Boolean)),
-  ).map((m) => ({
-    value: m,
-    label: props.modelLabels?.[m] || shortModel(m),
-  }));
+  );
+  const providerTagOf = (id: string, raw?: string): string => {
+    const dot = raw?.match(/\s*·\s*([^·]+)$/);
+    if (dot) return dot[1].trim();
+    const colon = id.indexOf(":");
+    return colon > 0 ? id.slice(0, colon) : "";
+  };
+  const distinctProviders = new Set(
+    uniqueModels.map((m) => providerTagOf(m, props.modelLabels?.[m])).filter(Boolean),
+  );
+  const stripProviderLabel = (id: string, raw?: string): string => {
+    const base = (raw || shortModel(id)).replace(/\s*·\s*[^·]+$/, "").trim();
+    return base.replace(/^(?:ollama|anthropic|openai|google|deepseek|openrouter|groq|mistral|xai|kimi|qwen|minimax|zai|bedrock|vertex):/i, "");
+  };
+  const modelOptions: Option[] = uniqueModels.map((m) => {
+    const provider = providerTagOf(m, props.modelLabels?.[m]);
+    return {
+      value: m,
+      label: stripProviderLabel(m, props.modelLabels?.[m]),
+      description: distinctProviders.size > 1 && provider ? provider : undefined,
+    };
+  });
 
   const iconBtn =
     "w-7 h-7 grid place-items-center rounded-md text-muted hover:text-ink hover:bg-paper shrink-0";
@@ -791,7 +815,7 @@ export function Composer(props: Props) {
     disabled={props.configurationDisabled} className="m-0 min-w-0 border-0 p-0">
     {needsModel ? <button className="pill model-warn chip" onClick={()=>props.onConnectModel?.()} title={t("composer.connectModel")} aria-label={t("composer.noModelAria")}><span className="pill-label">{t("composer.noModel")}</span></button>
       : modelsLoaded ? <Dropdown value={props.model} placeholder={t("composer.chooseModel")} options={modelOptions} onChange={props.onModelChange} align="right"
-          hint={`${t("models.dataRouting")} ${t("models.titleRouting")}`} />
+          footerAction={props.onConnectModel ? { label: t("composer.manageModels"), onClick: props.onConnectModel, testId: "model-manage-providers" } : undefined} />
       : <button className="pill chip text-faint" disabled data-testid="models-loading">{t("composer.modelsLoading")}</button>}
   </fieldset>;
 
@@ -817,7 +841,7 @@ export function Composer(props: Props) {
           keeps only the box. */}
       {props.approvalSlot}
 
-      {props.modeStatusVisible !== false && (props.modePending || props.modeError || props.modeReady === false) && (
+      {props.modeStatusVisible !== false && (props.modePending || props.modeError || modeCheckingSlow) && (
         <div className="max-w-3xl mx-auto mb-2 px-1 text-caption" data-testid="permission-mode-status"
           ref={modeErrorRef} tabIndex={-1} role={props.modeError ? "alert" : "status"} aria-live="polite">
           <span>{props.modeError || t(props.modePending ? "composer.modeWait" : "composer.modeChecking")}</span>
@@ -958,7 +982,7 @@ export function Composer(props: Props) {
                 className={iconBtn + (attachMenuOpen ? " bg-paper text-ink" : "")}
                 title={t("composer.attach")}
                 aria-label={t("composer.attach")}
-                onClick={event => {event.currentTarget.focus({preventScroll:true});setAttachMenuOpen((v) => !v);setMoreOpen(false);setUsageOpen(false);}}
+                onClick={event => {event.currentTarget.focus({preventScroll:true});setAttachMenuOpen((v) => !v);setUsageOpen(false);}}
               >
                 <Icon name="plus" size={17} />
               </button>
@@ -1016,6 +1040,87 @@ export function Composer(props: Props) {
                     goes in (＋) and what happens next (模型 / 发送). In a conversation they stay
                     exactly where step 5 put them. One control either way — never two. */}
                 {!props.minimal && !props.firstScreen && spacePermissions(composerWidth)}
+                {!props.minimal && !props.firstScreen && props.usage && totalTokens(props.usage) > 0 && (() => {
+                  const total = totalTokens(props.usage);
+                  const pct = props.contextWindow
+                    ? Math.min(100, Math.round((props.usage.context / props.contextWindow) * 100))
+                    : null;
+                  const ringR = 5.2;
+                  const ringC = 2 * Math.PI * ringR;
+                  const ringOffset = ringC * (1 - (pct ?? 0) / 100);
+                  const pctText = pct !== null ? `${pct}%` : formatTokens(total);
+                  return (
+                    <div
+                      className="relative"
+                      onKeyDownCapture={(event) => {
+                        if (usageOpen && event.key === "Escape") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          closeUsage();
+                        }
+                      }}
+                      onBlur={(event) => {
+                        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) {
+                          setUsageOpen(false);
+                        }
+                      }}
+                    >
+                      <button
+                        ref={usageTrigger}
+                        type="button"
+                        className="composer-ctx-btn"
+                        data-testid="usage-chip"
+                        aria-haspopup="dialog"
+                        aria-expanded={usageOpen}
+                        aria-label={pct !== null ? t("composer.contextLabel", { pct }) : t("composer.tokenUsage")}
+                        title={pct !== null ? t("composer.contextLabel", { pct }) : `${formatTokens(total)} tokens`}
+                        onClick={(event) => {
+                          event.currentTarget.focus({ preventScroll: true });
+                          setUsageOpen((v) => !v);
+                          setAttachMenuOpen(false);
+                        }}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 14 14" className="composer-ctx-ring" aria-hidden="true">
+                          <circle cx="7" cy="7" r={ringR} fill="none" stroke="var(--line-strong)" strokeWidth="1.6" />
+                          {pct !== null && pct > 0 && (
+                            <circle
+                              cx="7"
+                              cy="7"
+                              r={ringR}
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.6"
+                              strokeLinecap="round"
+                              strokeDasharray={ringC}
+                              strokeDashoffset={ringOffset}
+                            />
+                          )}
+                        </svg>
+                        <span>{pctText}</span>
+                      </button>
+                      {usageOpen && (
+                        <>
+                          <div className="fixed inset-0 z-30" data-testid="usage-popover-backdrop" onClick={closeUsage} />
+                          <div className="composer-ctx-popover" data-testid="usage-popover" role="dialog" aria-label={t("composer.usageAndContext")}>
+                            {pct !== null && (
+                              <div className="composer-ctx-popover-head">
+                                <span>{t("composer.contextLabel", { pct })}</span>
+                                <span className="text-faint font-normal tabular-nums">{formatTokens(total)}</span>
+                              </div>
+                            )}
+                            <UsageDetails
+                              usage={props.usage}
+                              contextWindow={props.contextWindow}
+                              contextBar={props.contextBar}
+                              model={props.model}
+                              modelLabels={props.modelLabels}
+                            />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
               </>
             )}
 
@@ -1028,88 +1133,33 @@ export function Composer(props: Props) {
             {props.prominentVoice && !ownRecording && <button className={iconBtn} data-testid="assistant-microphone" disabled={!!dictationBusy || nativeBusy || foreignVoice}
               aria-label={t("composer.voiceInput")} title={t(isTauri() ? "composer.startDictation" : "assistantDesk.voiceNative")}
               onClick={()=>{if(isTauri())void toggleDictation();else setVoiceHint(v=>!v);}}><Icon name="mic" size={16}/></button>}
-            {/* 更多 (D16): usage + voice, one click away, zero row space when unused. */}
-            {!props.minimal && !ownRecording && (
-              <div className="relative" onKeyDownCapture={event=>{
-                if(!moreOpen||event.key!=="Escape")return;event.preventDefault();event.stopPropagation();
-                dismissMoreLayer();
-              }} onBlur={event=>{if(event.relatedTarget&&!event.currentTarget.contains(event.relatedTarget as Node)){setMoreOpen(false);setUsageOpen(false);}}}>
-                <button ref={moreTrigger}
-                  className={iconBtn + (moreOpen ? " bg-paper text-ink" : "")}
-                  title={t("composer.moreHint")}
-                  aria-label={t("composer.more")}
-                  aria-haspopup="menu"
-                  aria-expanded={moreOpen}
-                  data-testid="composer-more"
-                  onClick={event => {event.currentTarget.focus({preventScroll:true});setMoreOpen((v) => !v);setUsageOpen(false);setAttachMenuOpen(false);}}
-                >
-                  <Icon name="moreHorizontal" size={16} />
-                </button>
-                {moreOpen && (
-                  <>
-                    <div className="fixed inset-0 z-30" data-testid="composer-more-backdrop" onClick={closeMore} />
-                    <div className="composer-more-menu" style={moreRoom} role="menu" data-testid="composer-more-menu">
-                      {isTauri() && !props.prominentVoice && (
-                        <button
-                          role="menuitem"
-                          className="composer-more-item"
-                          data-testid="composer-more-voice"
-                          disabled={!!dictationBusy || nativeBusy || foreignVoice}
-                          title={
-                            (dictationBusy === "transcribing" ? t("composer.transcribing")
-                              : dictationBusy === "mic" ? t("composer.startingMic")
-                                : "") ||
-                            (voiceReady ? t("composer.startDictation") : t("composer.configureVoice"))
-                          }
-                          aria-label={voiceReady ? t("composer.ariaStartDictation") : t("composer.configureVoice")}
-                          aria-disabled={!voiceReady}
-                          onClick={() => { setMoreOpen(false); void toggleDictation(); }}
-                        >
-                          <Icon name="mic" size={14} />
-                          <span>{t("composer.voiceInput")}</span>
-                          {!voiceReady && <span className="ml-auto text-caption text-faint">{t("composer.configureVoice")}</span>}
-                        </button>
-                      )}
-                      {props.usage && totalTokens(props.usage) > 0 && (
-                        <>
-                          <button ref={usageTrigger}
-                            role="menuitem"
-                            className="composer-more-item"
-                            data-testid="usage-chip"
-                            aria-haspopup="menu"
-                            aria-expanded={usageOpen}
-                            aria-label={t("composer.tokenUsage")}
-                            title={
-                              props.contextWindow
-                                ? `Context window ${Math.min(100, Math.round((props.usage.context / props.contextWindow) * 100))}% full · ${formatTokens(totalTokens(props.usage))} tokens this session`
-                                : `Token usage this session: ${formatTokens(totalTokens(props.usage))}`
-                            }
-                            onClick={() => setUsageOpen((v) => !v)}
-                          >
-                            <span>{t("composer.usageAndContext")}</span>
-                            <span className="ml-auto tabular-nums text-muted">{formatTokens(totalTokens(props.usage))}</span>
-                          </button>
-                          {usageOpen && (
-                            <UsageDetails
-                              usage={props.usage}
-                              contextWindow={props.contextWindow}
-                              contextBar={props.contextBar}
-                              model={props.model}
-                              modelLabels={props.modelLabels}
-                            />
-                          )}
-                        </>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
 
-            {/* model — a quiet chip, now for the session's whole life (§17 rev 2026-07-22:
-                mid-session switching shipped, so the picker stays actionable; the header's
-                subtitle still states the current model). */}
+            {/* model — clean model name only; dropdown includes 1-click jump to Model Settings. */}
             {!props.minimal && !ownRecording && !needsModel && modelControl}
+
+            {/* Direct microphone icon in composer bottom bar: starts recording when ready,
+                or navigates cleanly to Voice Input settings when not configured yet. */}
+            {isTauri() && !props.minimal && !props.prominentVoice && !ownRecording && (
+              <button
+                type="button"
+                className={iconBtn + (!voiceReady ? " opacity-70" : "")}
+                data-testid="composer-voice-btn"
+                disabled={!!dictationBusy || nativeBusy || foreignVoice}
+                title={
+                  (dictationBusy === "transcribing"
+                    ? t("composer.transcribing")
+                    : dictationBusy === "mic"
+                      ? t("composer.startingMic")
+                      : "") ||
+                  (voiceReady ? t("composer.startDictation") : t("composer.configureVoice"))
+                }
+                aria-label={voiceReady ? t("composer.ariaStartDictation") : t("composer.configureVoice")}
+                aria-disabled={!voiceReady}
+                onClick={() => void toggleDictation()}
+              >
+                <Icon name="mic" size={16} />
+              </button>
+            )}
 
           {/* mic — only while a recording is live (stop must never be behind a menu). Starting
               one is the 更多 item above (D16: the mic no longer stands in the row). */}
@@ -1238,7 +1288,9 @@ function UsageDetails({
     ? Math.min(100, Math.round((usage.context / contextWindow) * 100))
     : null;
   const labelFor = (id: string) =>
-    id === "unknown" ? t("composer.unknownModel") : modelLabels?.[id] || shortModel(id);
+    id === "unknown"
+      ? t("composer.unknownModel")
+      : (modelLabels?.[id] || shortModel(id)).replace(/\s*·\s*[^·]+$/, "").trim();
   // One field per line, session-summed (owner ask 2026-07-28). Values are cumulative
   // across the whole session, never just the last turn; "Input" is the fresh
   // (uncached) share — the cached share sits in the cache rows at its own price.
@@ -1249,7 +1301,7 @@ function UsageDetails({
     </div>
   );
   return (
-    <div className="composer-usage" role="group" data-testid="usage-popover">
+    <div className="composer-usage" role="group">
       {/* The bar is the context-window fill; pairing it with the session TOTAL read as
           "total is N% of the window", which it never was. */}
       {pct !== null && contextBar === true ? (

@@ -364,3 +364,168 @@ def test_resolve_region_makes_zero_outbound_http_calls_when_cloud_signin_disable
         assert r_enabled.json() == {"region": "overseas", "source": "ip", "country": "US"}
         assert len(probed_urls) == 1
         assert "/.well-known/kdna-service-profile" in probed_urls[0]
+
+
+# --------------------------------------------------------------------------- #
+# 5. Cold-boot no-workspace read surfaces + Super Assistant local status card
+# --------------------------------------------------------------------------- #
+
+
+def test_goals_subagents_and_activation_return_honest_empty_without_workspace_while_keeping_isolation(
+    isolated_env,
+):
+    _, state = isolated_env
+    # Desktop sidecar boots with workspace=None
+    manager = SessionManager(workspace=None, data_dir=state)
+    with TestClient(create_app(manager)) as client:
+        # Read-only list/status routes return honest empty payloads when workspace=None
+        assert client.get("/v1/kdna/goals", headers=AUTH_HEADERS).json() == {
+            "ok": True,
+            "goals": [],
+            "workspace": None,
+        }
+        assert client.get("/v1/kdna/subagents", headers=AUTH_HEADERS).json() == {
+            "ok": True,
+            "subagents": [],
+            "workspace": None,
+        }
+        assert client.get("/v1/kdna/activation", headers=AUTH_HEADERS).json() == {
+            "ok": True,
+            "workspace": None,
+            "active": None,
+            "assets": [],
+        }
+
+        # Mutations MUST still fail closed without a workspace
+        r_create = client.post(
+            "/v1/kdna/goals",
+            headers=AUTH_HEADERS,
+            json={"title": "Demo", "contract": {}},
+        )
+        assert r_create.json() == {"ok": False, "error": "no workspace configured"}
+        r_act = client.post(
+            "/v1/kdna/activate",
+            headers=AUTH_HEADERS,
+            json={"asset": "demo.kdna", "confirmed": True},
+        )
+        assert r_act.json() == {"ok": False, "error": "no workspace configured"}
+
+        # Private/assistant sessions MUST still fail closed (403) on work_scope
+        snap = client.get("/v1/super-assistant", headers=AUTH_HEADERS).json()
+        ctx = snap["context"]
+        h_ctx = {**AUTH_HEADERS, "X-Assistant-Context": ctx}
+        assert client.post(
+            "/v1/super-assistant",
+            headers=AUTH_HEADERS,
+            json={"name": "小王", "context": ctx},
+        ).status_code == 200
+        opened = client.post(
+            "/v1/super-assistant/conversation",
+            headers=h_ctx,
+            json={"context": ctx},
+        ).json()
+        asst_sid = opened["session_id"]
+
+        r_priv_goals = client.get(
+            "/v1/kdna/goals", params={"session_id": asst_sid}, headers=h_ctx
+        )
+        assert r_priv_goals.status_code == 403
+        assert r_priv_goals.json()["detail"] == "goal-private-session-unavailable"
+
+        r_priv_subs = client.get(
+            "/v1/kdna/subagents", params={"session_id": asst_sid}, headers=h_ctx
+        )
+        assert r_priv_subs.status_code == 403
+        assert r_priv_subs.json()["detail"] == "goal-private-session-unavailable"
+
+
+def test_super_assistant_status_endpoint_is_pure_local_fast_and_matches_schema(
+    isolated_env, monkeypatch
+):
+    import httpx
+
+    _, state = isolated_env
+    manager = SessionManager(workspace=None, data_dir=state)
+
+    # Guarantee ZERO outbound HTTP or Ollama probes during GET /v1/super-assistant/status
+    def _forbid_network(*args, **kwargs):
+        raise AssertionError(f"GET /v1/super-assistant/status must never probe network: {args}")
+
+    monkeypatch.setattr(httpx, "get", _forbid_network)
+    monkeypatch.setattr(httpx, "post", _forbid_network)
+    monkeypatch.setattr(manager, "_ollama_alive", _forbid_network)
+
+    with TestClient(create_app(manager)) as client:
+        # Before naming: returns authenticated=True, local_mode=True, identity=None
+        r0 = client.get("/v1/super-assistant/status", headers=AUTH_HEADERS)
+        assert r0.status_code == 200
+        assert "no-store" in (r0.headers.get("cache-control") or "")
+        body0 = r0.json()
+        assert body0["ok"] is True
+        assert body0["authenticated"] is True
+        assert body0["local_mode"] is True
+        assert body0["identity"] is None
+        assert set(body0["machine"]) == {"hostname", "os", "arch"}
+        assert body0["machine"]["os"] in {"macOS", "Linux", "Windows"} or bool(body0["machine"]["os"])
+        assert set(body0["model"]) == {"model", "label", "ready", "has_key", "connected_providers"}
+        assert body0["workspace"]["current"] is None
+        assert bool(body0["workspace"]["base_space"])
+        assert set(body0["counts"]) == {
+            "active_plans",
+            "assistant_memories",
+            "local_memories",
+            "active_automations",
+            "pending_inbox",
+            "active_projects",
+            "paired_devices",
+        }
+        assert body0["recent_activity"] == []
+
+        # Name assistant + add 1 active plan + 1 assistant memory
+        ctx = client.get("/v1/super-assistant", headers=AUTH_HEADERS).json()["context"]
+        h_ctx = {**AUTH_HEADERS, "X-Assistant-Context": ctx}
+        assert client.post(
+            "/v1/super-assistant",
+            headers=AUTH_HEADERS,
+            json={"name": "小王", "context": ctx},
+        ).status_code == 200
+        assert client.post(
+            "/v1/super-assistant/workspace",
+            headers=h_ctx,
+            json={
+                "kind": "plan",
+                "title": "整理周报",
+                "content": "汇总本周进展",
+                "due_at": "",
+                "status": "active",
+            },
+        ).status_code == 200
+        assert client.post(
+            "/v1/super-assistant/workspace",
+            headers=h_ctx,
+            json={
+                "kind": "memory",
+                "title": "输出偏好",
+                "content": "结论先行",
+                "due_at": "",
+                "status": "active",
+            },
+        ).status_code == 200
+
+        r1 = client.get("/v1/super-assistant/status", headers=h_ctx)
+        assert r1.status_code == 200
+        body1 = r1.json()
+        assert body1["identity"]["name"] == "小王"
+        assert body1["counts"]["active_plans"] == 1
+        assert body1["counts"]["assistant_memories"] == 1
+        assert len(body1["recent_activity"]) == 1
+        assert body1["recent_activity"][0]["kind"] == "plan"
+        assert body1["recent_activity"][0]["title"] == "整理周报"
+
+        # Stale X-Assistant-Context header must fail closed with 403
+        r_stale = client.get(
+            "/v1/super-assistant/status",
+            headers={**AUTH_HEADERS, "X-Assistant-Context": "stale-wrong-ctx"},
+        )
+        assert r_stale.status_code == 403
+        assert r_stale.json()["code"] == "account_context_changed"

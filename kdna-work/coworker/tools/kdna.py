@@ -638,3 +638,190 @@ def kdna_tools(workspace: Optional[str] = None) -> list:
         _annotate(kdna_studio_create, _STUDIO_CREATE_SCHEMA, "kdna", "medium", True, write_caps),
         _annotate(kdna_studio_export, _STUDIO_EXPORT_SCHEMA, "kdna", "medium", True, write_caps),
     ]
+
+
+_LIBRARY_SEARCH_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "kdna_library_search",
+        "description": (
+            "Search the user's confirmed local KDNA judgment library (enabled, non-protected assets). "
+            "Read-only. Use this in Auto judgment mode to discover whether relevant confirmed judgment "
+            "assets exist for the current task before calling kdna_library_load."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Keywords or task summary to rank confirmed local judgment assets.",
+                },
+                "domain": {
+                    "type": "string",
+                    "description": "Optional domain filter.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum number of confirmed assets to return (default 10).",
+                },
+            },
+        },
+    },
+}
+
+_LIBRARY_LOAD_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "kdna_library_load",
+        "description": (
+            "Load a confirmed judgment asset from the user's local KDNA library through the official "
+            "verified native read contract. Returns verified plain-language judgment statements, "
+            "methods, boundaries, and applicability notes, and registers the loaded judgment for "
+            "post-write deliverable verification and attribution."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "asset_id": {
+                    "type": "string",
+                    "description": "Asset identifier from the confirmed local library (e.g. from kdna_library_search or <kdna-auto-discovery>).",
+                },
+                "asset_version": {
+                    "type": "string",
+                    "description": "Optional exact asset version; defaults to the latest enabled version.",
+                },
+                "judgment_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional subset of judgment IDs to load; omit to load all judgments in the asset.",
+                },
+            },
+            "required": ["asset_id"],
+        },
+    },
+}
+
+
+def kdna_library_tools(
+    library_resolver: Any,
+    *,
+    engine_resolver: Any = None,
+) -> list:
+    """First-class read-only tools for discovering and loading confirmed local KDNA library assets."""
+
+    def _disabled_in_pure_llm_mode() -> Optional[dict[str, Any]]:
+        if engine_resolver is None:
+            return None
+        try:
+            eng = engine_resolver()
+        except Exception:
+            return None
+        if getattr(eng, "_work_judgment_mode", None) == "none":
+            return {
+                "ok": False,
+                "code": "KDNA_DISABLED_BY_USER",
+                "message": (
+                    "This task is explicitly running in Custom pure-LLM mode with no judgment assets. "
+                    "Do not load KDNA assets; answer directly from the model and task materials."
+                ),
+            }
+        return None
+
+    def kdna_library_search(
+        query: str = "",
+        domain: str = "",
+        limit: int = 10,
+    ) -> dict[str, Any]:
+        blocked = _disabled_in_pure_llm_mode()
+        if blocked is not None:
+            return blocked
+        from ..task_judgment import confirmed_library_assets
+
+        lib = library_resolver()
+        confirmed = confirmed_library_assets(lib)
+        if not confirmed:
+            return {"ok": True, "count": 0, "assets": []}
+        max_rows = max(1, min(int(limit or 10), 25))
+        confirmed_keys = {(e.get("asset_id"), e.get("version")) for e in confirmed}
+        rows: list[dict[str, Any]] = []
+        if (query or "").strip() or (domain or "").strip():
+            ranked = lib.search(
+                q=(query or "").strip(),
+                domain=(domain or "").strip() or None,
+                limit=max_rows,
+                include_disabled=False,
+            )
+            rows = [r for r in ranked if (r.get("asset_id"), r.get("version")) in confirmed_keys]
+        if not rows and not (domain or "").strip():
+            rows = confirmed[:max_rows]
+        return {
+            "ok": True,
+            "count": len(rows),
+            "assets": [
+                {
+                    "asset_id": r.get("asset_id"),
+                    "version": r.get("version"),
+                    "title": r.get("title") or r.get("asset_id"),
+                    "summary": r.get("summary") or "",
+                    "domain": r.get("domain") or "",
+                    "keywords": list(r.get("keywords") or []),
+                }
+                for r in rows[:max_rows]
+            ],
+        }
+
+    def kdna_library_load(
+        asset_id: str,
+        asset_version: str = "",
+        judgment_ids: Optional[list[str]] = None,
+    ) -> dict[str, Any]:
+        blocked = _disabled_in_pure_llm_mode()
+        if blocked is not None:
+            return blocked
+        from ..task_judgment import KdnaTaskBindingError, load_library_asset_for_auto
+
+        lib = library_resolver()
+        try:
+            binding, context = load_library_asset_for_auto(
+                lib,
+                asset_id=asset_id,
+                asset_version=asset_version,
+                judgment_ids=judgment_ids,
+            )
+        except KdnaTaskBindingError as exc:
+            return exc.as_dict()
+
+        if engine_resolver is not None:
+            try:
+                eng = engine_resolver()
+                recorder = getattr(eng, "record_auto_judgment_load", None)
+                if callable(recorder):
+                    recorder(binding, context)
+            except Exception:
+                pass
+
+        return {
+            "ok": True,
+            "asset_id": binding["asset"]["asset_id"],
+            "asset_version": binding["asset"]["version"],
+            "title": binding["asset"].get("title") or binding["asset"]["asset_id"],
+            "judgment_ids": list(binding["selection"]["judgment_ids"]),
+            "rendered_context": context["block"],
+        }
+
+    def _annotate(func, schema):
+        func.__doc__ = schema["function"]["description"]
+        func.__aisuite_tool_metadata__ = ai.ToolMetadata(
+            name=schema["function"]["name"],
+            category="kdna",
+            risk_level="low",
+            capabilities=["kdna", "judgment-assets"],
+            requires_approval=False,
+        )
+        func.__coworker_schema__ = schema
+        return func
+
+    return [
+        _annotate(kdna_library_search, _LIBRARY_SEARCH_SCHEMA),
+        _annotate(kdna_library_load, _LIBRARY_LOAD_SCHEMA),
+    ]

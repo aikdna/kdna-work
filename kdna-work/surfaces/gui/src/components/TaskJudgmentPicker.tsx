@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { getTasks, libraryAssets, libraryNativeRead, type LibraryAssetEntry, type LibraryNativeRead, type TaskJudgmentSelection } from "../api";
+import { getTasks, libraryAssets, libraryNativeRead, type LibraryAssetEntry, type LibraryNativeRead, type TaskJudgmentPayload, type TaskJudgmentSelection } from "../api";
 import {
   isProtectedEntry,
   isZhLocale,
@@ -73,9 +73,11 @@ const PICKER_PROTECTED_COPY = {
 } as const;
 
 export type TaskJudgmentChoice = TaskJudgmentSelection | "none";
+export type WorkJudgmentChoice = TaskJudgmentPayload;
 export type TaskJudgmentDraft = {
-  choice: TaskJudgmentChoice;
+  choice: WorkJudgmentChoice;
   asset?: LibraryAssetEntry;
+  assets?: LibraryAssetEntry[];
   assetTitle?: string;
   judgmentTitles?: string[];
   protectedAuthorization?: ProtectedTaskAuthorizationRequest | null;

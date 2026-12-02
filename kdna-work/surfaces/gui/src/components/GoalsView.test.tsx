@@ -221,47 +221,46 @@ describe("GoalsView W10.3 action surface", () => {
     expect(screen.queryByText("取消")).toBeNull();
   });
 
-  it("goal cancel requires double confirmation (declined → no request)", async () => {
+  it("goal cancel requires inline double confirmation (declined → no request)", async () => {
     const { calls } = stubFetchWithActions([ACTIVE_GOAL], []);
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<GoalsView />);
     await waitFor(() => expect(screen.getByText("取消")).toBeTruthy());
 
     fireEvent.click(screen.getByText("取消"));
-    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId("goal-cancel-confirm-goal-active")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("goal-cancel-confirm-no-goal-active"));
+    expect(screen.queryByTestId("goal-cancel-confirm-goal-active")).toBeNull();
     // declined → NO cancel request was sent
     expect(calls.find((c) => c.url.includes("/cancel"))).toBeUndefined();
-    confirmSpy.mockRestore();
   });
 
-  it("goal cancel double-confirm accepted → POST /cancel with confirmed:true", async () => {
+  it("goal cancel inline double-confirm accepted → POST /cancel with confirmed:true", async () => {
     const { calls } = stubFetchWithActions([ACTIVE_GOAL], []);
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<GoalsView />);
     await waitFor(() => expect(screen.getByText("取消")).toBeTruthy());
 
     fireEvent.click(screen.getByText("取消"));
+    fireEvent.click(screen.getByTestId("goal-cancel-confirm-yes-goal-active"));
     await waitFor(() => {
       const cancel = calls.find((c) => c.url.includes("/goals/") && c.url.includes("/cancel"));
       expect(cancel).toBeTruthy();
       expect(cancel!.body.confirmed).toBe(true);
     });
-    confirmSpy.mockRestore();
   });
 
-  it("running subagent shows cancel; double-confirm gates the request", async () => {
+  it("running subagent shows cancel; inline double-confirm gates the request", async () => {
     const { calls } = stubFetchWithActions([], [RUNNING_SUB]);
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<GoalsView />);
     await waitFor(() => expect(screen.getByText("sub-run")).toBeTruthy());
 
     fireEvent.click(screen.getByText("取消"));
+    expect(screen.getByTestId("subagent-cancel-confirm-sub-run")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("subagent-cancel-confirm-yes-sub-run"));
     await waitFor(() => {
       const cancel = calls.find((c) => c.url.includes("/subagents/") && c.url.includes("/cancel"));
       expect(cancel).toBeTruthy();
       expect(cancel!.body.confirmed).toBe(true);
     });
-    confirmSpy.mockRestore();
   });
 
   it("terminal subagent shows no cancel button", async () => {

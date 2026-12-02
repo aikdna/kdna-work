@@ -75,6 +75,7 @@ from ..task_judgment import (
     conversation_binding,
     none_binding,
     prepare_selected_binding,
+    record_binding_usage,
     resolve_target_model,
     task_context as task_judgment_context,
 )
@@ -1077,6 +1078,18 @@ class SessionManager:
             ws = record.workspace or None
             model, mode, messages = record.model, Mode(record.mode), record.messages
             employee_id = record.employee_id or ""
+            # If an untouched (zero-message) session was created before the user finished
+            # configuring their model (or inherited an unconfigured background Ollama model),
+            # align it to the user's configured default model instead of keeping the stale id.
+            if (
+                not messages
+                and self.model
+                and self._provider_available(self.model)
+                and (not model or self._is_unconfigured_ollama_model(model))
+                and model != self.model
+            ):
+                model = self.model
+                self.session_store.set_model(session_id, model)
         else:
             ws = self.resolve_workspace(workspace) if ag.needs_workspace else None
             model, mode, messages = self.model, self.mode, None
@@ -1197,6 +1210,7 @@ class SessionManager:
             task_store=None if private_actor else self.task_store,
             wake_store=None if private_actor else self.wakes,
             kdna_task_context=task_kdna_context,
+            kdna_library=self.kdna_library,
             session_id=session_id,
             audit_sink=self.audit_store.append,
             # 阶段 11: one recovery store for the whole home (snapshots + trash), handed
@@ -4245,7 +4259,13 @@ class SessionManager:
         model = recommended if name == "openai" else f"{name}:{recommended}"
         with self._default_model_lock:
             self.add_model(model)
-            if not self._provider_available(self.model):
+            auto_local_fallback = (
+                name != "ollama"
+                and isinstance(self.model, str)
+                and self.model.startswith("ollama:")
+                and not self._prefs.get("default_model")
+            )
+            if not self._provider_available(self.model) or auto_local_fallback:
                 self.set_default_model(model)
 
     def set_provider(
@@ -4391,18 +4411,55 @@ class SessionManager:
         )
         return resolution.model or pin
 
+    def _is_unconfigured_ollama_model(self, model: str) -> bool:
+        """True when `model` is an `ollama:*` id that was never explicitly configured
+        or added by the user (e.g. a background Ollama daemon on the host)."""
+        if not isinstance(model, str) or not model.startswith("ollama:"):
+            return False
+        if self.secrets.get("provider:ollama"):
+            return False
+        user_models = self._prefs.get("models")
+        if isinstance(user_models, list) and model in user_models:
+            return False
+        return True
+
+    def _sync_untouched_session_models(self, model: str) -> None:
+        """Align zero-message sessions (such as a newly named Super Assistant created
+        before Step 2 picked a provider) when the user sets a default model."""
+        if not model:
+            return
+        try:
+            records = self.session_store.list()
+        except Exception:
+            return
+        for rec in records:
+            if rec.message_count > 0:
+                continue
+            if rec.model == model:
+                continue
+            if not rec.model or self._is_unconfigured_ollama_model(rec.model):
+                self.session_store.set_model(rec.session_id, model)
+                eng = self._engines.get(rec.session_id)
+                if eng is not None and not getattr(eng, "busy", False):
+                    try:
+                        eng.model = model
+                    except Exception:
+                        pass
+
     def _connected_default_model(self) -> str:
         """First configured provider's recommended model (bare for OpenAI,
-        prefixed otherwise); "" when nothing is connected. Ollama is keyless,
-        so it only counts while a local instance actually answers."""
+        prefixed otherwise); "" when nothing is connected. Ollama only counts as an
+        automatic default when the user explicitly configured Ollama and a local
+        instance actually answers — never silently commandeered from the background."""
         from ..providers.registry import provider_descriptors
 
         for d in provider_descriptors():
             if not d.recommended_model:
                 continue
             if d.name == "ollama":
-                if self._ollama_alive():
-                    return f"ollama:{d.recommended_model}"
+                if self.secrets.get("provider:ollama") and self._ollama_alive():
+                    installed = self._ollama_models()
+                    return installed[0] if installed else f"ollama:{d.recommended_model}"
                 continue
             if self._provider_configured(d.name):
                 return d.recommended_model if d.name == "openai" else f"{d.name}:{d.recommended_model}"
@@ -4970,6 +5027,7 @@ class SessionManager:
             self._prefs["default_model"] = model
             self._save_prefs()
             self.model = model
+            self._sync_untouched_session_models(model)
         return {"ok": True, **self.get_settings()}
 
     def set_onboarded(self, value: bool = True) -> dict[str, Any]:
@@ -7262,13 +7320,17 @@ class SessionManager:
                 target_provider, target_model
             )
         credential = self._ephemeral_task_credentials.pop(record.task_id, None)
-        return task_judgment_context(
+        lib = self.kdna_library()
+        ctx = task_judgment_context(
             record,
-            self.kdna_library(),
+            lib,
             target_provider=target_provider or None,
             target_model=target_model or None,
             credential=credential,
         )
+        if isinstance(ctx, dict) and ctx.get("mode") == MODE_SELECTED:
+            record_binding_usage(lib, record.judgment_binding)
+        return ctx
 
     def assistant_phone_tasks(self, device_id):
         from ..assistant_access import request_lease
@@ -7318,7 +7380,10 @@ class SessionManager:
         target_provider: Optional[str] = None,
         target_model: Optional[str] = None,
         credential: Optional[dict[str, Any]] = None,
+        user_text: str = "",
     ):
+        from ..task_judgment import MODE_AUTO, auto_binding
+
         eff_provider, eff_model = self._resolve_active_target(
             target_model if target_model is not None else self.model,
             provider=target_provider,
@@ -7338,6 +7403,7 @@ class SessionManager:
                     target_provider=eff_provider or None,
                     target_model=eff_model or None,
                     credential=credential,
+                    query_text=user_text,
                 )
             except ValueError as exc:
                 raise KdnaTaskBindingError("KDNA_WORK_BINDING_INVALID", "the saved judgment receipt is invalid") from exc
@@ -7350,17 +7416,30 @@ class SessionManager:
                 )
             binding = none_binding(explicit=True)
             return binding, context_from_binding(binding, self.kdna_library())
+        if mode == MODE_AUTO:
+            if protected_authorization is not None:
+                raise KdnaTaskBindingError(
+                    "KDNA_TASK_PROTECTED_AUTHORIZATION_UNSUPPORTED",
+                    "protected_authorization requires an exact protected judgment selection",
+                )
+            binding = auto_binding(explicit=True)
+            return binding, context_from_binding(
+                binding, self.kdna_library(), query_text=user_text
+            )
         if protected_authorization is not None:
             eff_provider, eff_model = self._require_protected_target(
                 eff_provider, eff_model
             )
-        return prepare_selected_binding(
+        lib = self.kdna_library()
+        binding, context = prepare_selected_binding(
             spec,
-            self.kdna_library(),
+            lib,
             protected_authorization=protected_authorization,
             target_provider=eff_provider or None,
             target_model=eff_model or None,
         )
+        record_binding_usage(lib, binding)
+        return binding, context
 
     def desktop_task_workspace(self, requested: Any = None) -> Optional[str]:
         """Resolve an existing desktop task folder without changing the conversation default."""

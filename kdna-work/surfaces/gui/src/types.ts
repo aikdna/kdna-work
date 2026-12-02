@@ -137,7 +137,7 @@ export interface Attachment {
   text?: string; // text files
 }
 export interface UserSubmission {id:string;text:string;attachments?:Attachment[];skill?:string;model?:string;
-  judgmentSelection?: import("./api").TaskJudgmentSelection | "none"}
+  judgmentSelection?: import("./api").TaskJudgmentPayload}
 
 // Transcript items
 // `ts` = unix seconds (the server's canonical-message stamp; live items stamp locally).

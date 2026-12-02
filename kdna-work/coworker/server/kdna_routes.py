@@ -471,7 +471,7 @@ def register_kdna_routes(app, manager) -> None:
     def kdna_activation_status() -> dict[str, Any]:
         store = _activation()
         if store is None:
-            return {"ok": False, "error": "no workspace configured"}
+            return {"ok": True, "workspace": None, "active": None, "assets": []}
         return store.status()
 
     # ------------------------------------------------------------------ #
@@ -614,17 +614,20 @@ def register_kdna_routes(app, manager) -> None:
     #   is always marked ai_generated and never auto-creates. Degrades to a
     #   template scaffold (honestly labelled) when no LLM is configured.
     # ------------------------------------------------------------------ #
+    def _configured_complete() -> tuple[Any, str]:
+        """Return (complete_fn, model) only when a real non-empty model and
+        callable provider_complete are configured on manager; otherwise (None, '')."""
+        raw_model = getattr(manager, "model", "")
+        model = raw_model.strip() if isinstance(raw_model, str) else ""
+        complete = getattr(manager, "provider_complete", None)
+        if not model or not callable(complete):
+            return None, ""
+        return complete, model
+
     @app.post("/v1/kdna/create/draft")
     def kdna_create_draft(body: dict[str, Any]) -> dict[str, Any]:
         intent = body.get("intent", "")
-        # Reuse the manager's provider (routes by model prefix, reads secrets).
-        # provider_complete raises AttributeError on the MagicMock test double /
-        # any manager without a real provider, so probe defensively and let
-        # generate_draft degrade to a template when no provider is usable.
-        complete = getattr(manager, "provider_complete", None)
-        model = getattr(manager, "model", "") or ""
-        if not callable(complete):
-            complete = None
+        complete, model = _configured_complete()
         return _draft.generate_draft(intent, complete=complete, model=model)
 
     # POST /v1/kdna/create/extract — Wave 7.4 material -> candidate judgments.
@@ -634,10 +637,7 @@ def register_kdna_routes(app, manager) -> None:
     #   not fabricated candidates.
     @app.post("/v1/kdna/create/extract")
     def kdna_create_extract(body: dict[str, Any]) -> dict[str, Any]:
-        complete = getattr(manager, "provider_complete", None)
-        model = getattr(manager, "model", "") or ""
-        if not callable(complete):
-            complete = None
+        complete, model = _configured_complete()
         return _extract.extract_candidates(
             str(body.get("intent", "")),
             body.get("materials"),
@@ -654,10 +654,7 @@ def register_kdna_routes(app, manager) -> None:
 
     @app.post("/v1/kdna/interview/start")
     def kdna_interview_start(body: dict[str, Any]) -> dict[str, Any]:
-        complete = getattr(manager, "provider_complete", None)
-        model = getattr(manager, "model", "") or ""
-        if not callable(complete):
-            complete = None
+        complete, model = _configured_complete()
         materials = body.get("materials") or []
         titles = [str(m.get("title", "")) for m in materials if isinstance(m, dict)]
         return _interview.start_interview(
@@ -671,10 +668,7 @@ def register_kdna_routes(app, manager) -> None:
 
     @app.post("/v1/kdna/interview/answer")
     def kdna_interview_answer(body: dict[str, Any]) -> dict[str, Any]:
-        complete = getattr(manager, "provider_complete", None)
-        model = getattr(manager, "model", "") or ""
-        if not callable(complete):
-            complete = None
+        complete, model = _configured_complete()
         return _interview.answer_interview(
             _interview_store,
             str(body.get("session_id", "")),

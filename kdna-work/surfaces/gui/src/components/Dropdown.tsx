@@ -7,6 +7,12 @@ export interface Option {
   description?: string;
 }
 
+export interface DropdownFooterAction {
+  label: string;
+  onClick: () => void;
+  testId?: string;
+}
+
 interface Props {
   prefix?: string;
   value: string;
@@ -15,11 +21,12 @@ interface Props {
   onChange: (value: string) => void;
   align?: "left" | "right";
   hint?: string;
+  footerAction?: DropdownFooterAction;
   // Extra classes appended to the trigger pill (e.g. "chip" for a bordered composer-head chip).
   className?: string;
 }
 
-export function Dropdown({ prefix, value, placeholder, options, onChange, align = "left", hint, className }: Props) {
+export function Dropdown({ prefix, value, placeholder, options, onChange, align = "left", hint, footerAction, className }: Props) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const root = useRef<HTMLDivElement>(null);
@@ -137,6 +144,22 @@ export function Dropdown({ prefix, value, placeholder, options, onChange, align 
                 </button>
               ))}
             </div>
+            {footerAction && (
+              <div className="dd-footer">
+                <button
+                  type="button"
+                  className="dd-footer-btn"
+                  data-testid={footerAction.testId}
+                  onClick={() => {
+                    close();
+                    footerAction.onClick();
+                  }}
+                >
+                  <span>{footerAction.label}</span>
+                  <Icon name="chevronRight" size={13} />
+                </button>
+              </div>
+            )}
           </div>
         </>
       )}

@@ -977,6 +977,8 @@ class TurnEngine:
         self.work_base_instructions = instructions
         self._work_review_judgment = ""
         self._work_review_boundaries: tuple[dict[str, Any], ...] = ()
+        self._work_judgment_mode: Optional[str] = None
+        self._work_judgment_dirty: bool = False
         self.work_judgment_resolver: Optional[Callable[..., tuple[dict, dict]]] = None
         self._directory_registry_key = (
             self._tool_directory_registry_key()
@@ -1670,8 +1672,10 @@ class TurnEngine:
         return self.reply_artifact_history and getattr(self, "agent_name", None) == "cowork"
 
     def _selected_work_artifact_turn(self) -> Optional[dict[str, Any]]:
-        if (self._work_artifact_review_enabled() and self.kdna_active
-                and self.kdna_active.get("selection_mode") == "selected"):
+        if not (self._work_artifact_review_enabled() and self.kdna_active):
+            return None
+        mode = self.kdna_active.get("selection_mode")
+        if mode == "selected" or (mode == "auto" and bool(self._work_review_judgment)):
             return self._artifact_turn()
         return None
 
@@ -1835,12 +1839,95 @@ class TurnEngine:
         if state is not None and not state["terminal_status"]:
             state["terminal_status"] = "interrupted" if self._cancel.is_set() else "incomplete"
 
-    async def _prepare_work_judgment(self, selection=None, *, protected_authorization: Any = None):
+    @staticmethod
+    def _plain_user_text(user_input: "str | list") -> str:
+        if isinstance(user_input, str):
+            return user_input.strip()
+        if isinstance(user_input, list):
+            parts = [
+                str(part.get("text") or "")
+                for part in user_input
+                if isinstance(part, dict) and part.get("type") == "text"
+            ]
+            return " ".join(parts).strip()
+        return ""
+
+    def record_auto_judgment_load(
+        self, loaded_binding: dict[str, Any], loaded_context: dict[str, Any]
+    ) -> None:
+        """Record a dynamically loaded confirmed library asset during an Auto-mode turn
+        and activate post-write deliverable verification against it."""
+        from .task_judgment import MODE_AUTO, conversation_binding
+
+        existing = conversation_binding(self.messages)
+        if isinstance(existing, dict) and existing.get("mode") == MODE_AUTO:
+            loaded_list = existing.setdefault("loaded_assets", [])
+            new_coord = (
+                loaded_binding["asset"]["asset_id"],
+                loaded_binding["asset"]["version"],
+                tuple(loaded_binding["selection"]["judgment_ids"]),
+            )
+            already = any(
+                (
+                    item["asset"]["asset_id"],
+                    item["asset"]["version"],
+                    tuple(item["selection"]["judgment_ids"]),
+                ) == new_coord
+                for item in loaded_list
+            )
+            if not already:
+                loaded_list.append(loaded_binding)
+                self._work_judgment_dirty = True
+            self.kdna_active = {
+                "selection_mode": MODE_AUTO,
+                "asset_id": loaded_list[0]["asset"]["asset_id"],
+                "title": loaded_list[0]["asset"].get("title") or "",
+                "version": loaded_list[0]["asset"]["version"],
+                "loaded_assets": [
+                    {
+                        "asset_id": item["asset"]["asset_id"],
+                        "title": item["asset"].get("title") or "",
+                        "version": item["asset"]["version"],
+                        "judgment_ids": list(item["selection"]["judgment_ids"]),
+                    }
+                    for item in loaded_list
+                ],
+                "judgment_ids": [
+                    jid for item in loaded_list for jid in item["selection"]["judgment_ids"]
+                ],
+            }
+        block = str(loaded_context.get("block") or "").strip()
+        if block and self._work_artifact_review_enabled():
+            if not loaded_context.get("meta", {}).get("protected"):
+                if self._work_review_judgment:
+                    if block not in self._work_review_judgment:
+                        self._work_review_judgment = f"{self._work_review_judgment}\n\n{block}"
+                else:
+                    self._work_review_judgment = block
+                incoming_bounds = tuple(loaded_context.get("review_boundaries") or ())
+                if incoming_bounds:
+                    self._work_review_boundaries = tuple([*self._work_review_boundaries, *incoming_bounds])
+            if _WORK_ARTIFACT_REVIEW not in (self._directory_base_instructions or ""):
+                self._directory_base_instructions = f"{self._directory_base_instructions}\n\n{_WORK_ARTIFACT_REVIEW}"
+                self._current_instructions = self._directory_base_instructions
+                self._refresh_tool_directory(force=True)
+        if block:
+            self.has_preloaded_private_context = True
+
+    async def _prepare_work_judgment(
+        self,
+        selection=None,
+        *,
+        protected_authorization: Any = None,
+        user_text: str = "",
+    ):
         import inspect
-        from .task_judgment import MODE_SELECTED, KdnaTaskBindingError, conversation_binding
+        from .task_judgment import MODE_AUTO, MODE_SELECTED, KdnaTaskBindingError, conversation_binding
 
         self._work_review_judgment = ""
         self._work_review_boundaries = ()
+        self._work_judgment_mode = None
+        self._work_judgment_dirty = False
         existing = conversation_binding(self.messages)
         if selection is None and existing is None:
             return None
@@ -1851,19 +1938,22 @@ class TurnEngine:
         resolver = self.work_judgment_resolver
         existing_protected = isinstance(existing, dict) and existing.get("protected_authorization") is not None
         accepts_target_model = False
+        accepts_user_text = False
         try:
             sig = inspect.signature(resolver)
-            accepts_target_model = (
-                "target_model" in sig.parameters
-                or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-            )
+            has_varkw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            accepts_target_model = "target_model" in sig.parameters or has_varkw
+            accepts_user_text = "user_text" in sig.parameters or has_varkw
         except (TypeError, ValueError):
             accepts_target_model = False
+            accepts_user_text = False
         kwargs: dict[str, Any] = {}
         if protected_authorization is not None:
             kwargs["protected_authorization"] = protected_authorization
         if protected_authorization is not None or existing_protected or accepts_target_model:
             kwargs["target_model"] = self.model
+        if accepts_user_text and user_text:
+            kwargs["user_text"] = user_text
         if kwargs:
             prepared = await self._interruptible(
                 asyncio.to_thread(resolver, selection, existing, **kwargs),
@@ -1876,17 +1966,30 @@ class TurnEngine:
         if prepared is None or self._cancel.is_set():
             raise KdnaTaskBindingError("KDNA_WORK_SELECTION_INTERRUPTED", "judgment preparation was interrupted")
         binding, context = prepared
+        mode = binding.get("mode")
+        self._work_judgment_mode = mode
         block = context["block"]
         self._directory_base_instructions = (f"{self.work_base_instructions}\n\n{block}"
                                              if block else self.work_base_instructions)
-        if block and self._work_artifact_review_enabled() and binding.get("mode") == MODE_SELECTED:
+        if block and self._work_artifact_review_enabled() and mode == MODE_SELECTED:
             if not context["meta"].get("protected"):
                 self._work_review_judgment = block
                 self._work_review_boundaries = context.get("review_boundaries", ())
             self._directory_base_instructions += "\n\n" + _WORK_ARTIFACT_REVIEW
+        elif mode == MODE_AUTO:
+            loaded_block = str(context.get("loaded_block") or "").strip()
+            if loaded_block and self._work_artifact_review_enabled():
+                self._work_review_judgment = loaded_block
+                self._work_review_boundaries = context.get("review_boundaries", ())
+                self._directory_base_instructions += "\n\n" + _WORK_ARTIFACT_REVIEW
         self._current_instructions = self._directory_base_instructions
         self._refresh_tool_directory(force=True)
-        self.kdna_active = context["meta"] if block else None
+        if mode == MODE_SELECTED:
+            self.kdna_active = context["meta"] if block else None
+        elif mode == MODE_AUTO:
+            self.kdna_active = context["meta"] if context["meta"].get("loaded_assets") else None
+        else:
+            self.kdna_active = None
         if isinstance(block, str) and block.strip():
             self.has_preloaded_private_context = True
         return binding if selection is not None else None
@@ -1924,7 +2027,9 @@ class TurnEngine:
             raise PermissionError("authentication_required")
         self._cancel.clear()
         work_judgment = await self._prepare_work_judgment(
-            judgment_selection, protected_authorization=protected_authorization,
+            judgment_selection,
+            protected_authorization=protected_authorization,
+            user_text=self._plain_user_text(user_input),
         )
         source = _persistable_source(source)
         message: dict[str, Any] = {
@@ -6261,9 +6366,17 @@ class TurnEngine:
         return Event(EventType.ASSISTANT_MESSAGE, {"text": turn.text, "tool_calls": []})
 
     def _completed_turn(self, iterations: int) -> Event:
-        return Event(EventType.TURN_END, {
+        data: dict[str, Any] = {
             "status": "completed", "iterations": iterations, "routing": self._turn_routing_stats.to_dict(),
-        })
+        }
+        if self._work_judgment_dirty:
+            from .task_judgment import binding_detail, conversation_binding
+
+            existing = conversation_binding(self.messages)
+            if existing is not None:
+                data["work_judgment"] = binding_detail(existing)
+            self._work_judgment_dirty = False
+        return Event(EventType.TURN_END, data)
 
     def _shell_progress(
         self, result: Any, status: str, tool_call: ToolCall, *, had_failed: bool

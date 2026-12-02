@@ -735,6 +735,243 @@ def create_app(manager: SessionManager) -> FastAPI:
         except (AssistantIdentityError, OSError):
             return JSONResponse({"ok": False, "code": "identity_store_unavailable"}, status_code=503)
 
+    @app.get("/v1/super-assistant/status")
+    def super_assistant_overview(request: Request):
+        """Lightweight single-roundtrip local status snapshot for the Super Assistant
+        right-side status card (<5ms, zero outbound HTTP or slow Ollama/hardware probes)."""
+        import platform
+        import socket
+        from datetime import datetime
+        from ..providers.matrix import model_labels
+        from ..providers.registry import descriptor_configured, provider_descriptors
+        from ..super_assistant import LOCAL_DEFAULT_SUBJECT
+
+        def _sort_ts(value: Any) -> float:
+            if isinstance(value, (int, float)):
+                return float(value)
+            if isinstance(value, str) and value.strip():
+                try:
+                    return datetime.fromisoformat(value.strip().replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    return 0.0
+            return 0.0
+
+        access.refresh()
+        ctx_header = (request.headers.get("x-assistant-context") or "").strip()
+        lease = request_lease.get()
+        if ctx_header and not access.live(lease):
+            return JSONResponse({"ok": False, "code": "account_context_changed"}, status_code=403)
+
+        subject: Optional[str] = None
+        try:
+            subject = authenticated_subject()
+        except Exception:
+            subject = None
+
+        authenticated = subject is not None
+        local_mode = subject == LOCAL_DEFAULT_SUBJECT
+        identity = None
+        if authenticated:
+            try:
+                identity = assistant_store.get(subject)
+            except (AssistantIdentityError, OSError):
+                return JSONResponse({"ok": False, "code": "identity_store_unavailable"}, status_code=503)
+
+        # Machine runtime info (pure local syscalls, zero probes).
+        os_name = {
+            "Darwin": "macOS",
+            "Linux": "Linux",
+            "Windows": "Windows",
+        }.get(platform.system(), platform.system() or "Unknown")
+        machine = {
+            "hostname": socket.gethostname(),
+            "os": os_name,
+            "arch": platform.machine() or "",
+        }
+
+        # Zero-network model/provider readiness (never calls synchronous _ollama_alive()).
+        connected_providers: list[str] = []
+        ollama_cached = getattr(manager, "_ollama_alive_cache", None)
+        ollama_warm_alive = bool(ollama_cached and len(ollama_cached) >= 3 and ollama_cached[2])
+        for descriptor in provider_descriptors():
+            if descriptor.name == "ollama":
+                if manager.secrets.get("provider:ollama") and ollama_warm_alive:
+                    connected_providers.append("ollama")
+                continue
+            profile = manager.secrets.get(f"provider:{descriptor.name}") or {}
+            if descriptor_configured(descriptor, profile):
+                connected_providers.append(descriptor.name)
+
+        model_id = (manager.model or "").strip()
+        labels = model_labels()
+        active_provider = manager._model_provider(model_id) if model_id else ""
+        model_ready = bool(model_id) and (active_provider in connected_providers)
+        has_key = bool(
+            os.environ.get("OPENAI_API_KEY")
+            or (manager.secrets.get("provider:openai") or {}).get("api_key")
+            or any(p != "ollama" for p in connected_providers)
+        )
+        model_info = {
+            "model": model_id,
+            "label": labels.get(model_id, model_id),
+            "ready": model_ready,
+            "has_key": has_key,
+            "connected_providers": connected_providers,
+        }
+
+        workspace_info = {
+            "current": manager.current_workspace,
+            "base_space": manager.base_space(),
+        }
+
+        # Counts & recent activity (all pure local reads).
+        assistant_entries: list[dict[str, Any]] = []
+        if identity:
+            try:
+                assistant_entries = assistant_workspace.entries(identity["id"])
+            except (WorkspaceError, OSError):
+                assistant_entries = []
+
+        active_plans = sum(
+            1 for e in assistant_entries
+            if e.get("kind") == "plan" and e.get("status") == "active"
+        )
+        assistant_memories = sum(
+            1 for e in assistant_entries if e.get("kind") == "memory"
+        )
+
+        local_memories = 0
+        try:
+            local_memories += sum(
+                len(f.entries()) for f in manager.bounded_memory.files()
+            )
+        except Exception:
+            pass
+        try:
+            local_memories += len(manager.personal_memory_list())
+        except Exception:
+            pass
+
+        automations = []
+        try:
+            automations = list(manager.task_store.list())
+        except Exception:
+            automations = []
+        active_automations = sum(1 for t in automations if getattr(t, "enabled", False))
+
+        pending_inbox = 0
+        try:
+            pending_items = manager.inbox.list(state="pending")
+            for item in pending_items:
+                sid = getattr(item, "session_id", "") or ""
+                if sid:
+                    try:
+                        access.check(sid, lease if ctx_header else None)
+                    except AssistantIdentityError:
+                        continue
+                pending_inbox += 1
+        except Exception:
+            pending_inbox = 0
+
+        active_projects = 0
+        try:
+            overview = manager.projects_overview(include_archived=False)
+            active_projects = len((overview or {}).get("projects") or [])
+        except Exception:
+            active_projects = 0
+
+        paired_devices = 0
+        try:
+            paired_devices = len(manager.devices.active_devices())
+        except Exception:
+            paired_devices = 0
+
+        recent_candidates: list[tuple[float, dict[str, Any]]] = []
+        owner_id = identity["id"] if identity else None
+
+        for entry in assistant_entries:
+            if entry.get("kind") != "plan":
+                continue
+            title = (entry.get("title") or "").strip()
+            if not title:
+                continue
+            ts = entry.get("updated_at") or entry.get("created_at")
+            recent_candidates.append((
+                _sort_ts(ts),
+                {
+                    "id": str(entry.get("id") or ""),
+                    "kind": "plan",
+                    "title": title,
+                    "status": str(entry.get("status") or "active"),
+                    "updated_at": ts,
+                },
+            ))
+
+        try:
+            for row in manager.list_sessions():
+                if row.get("archived"):
+                    continue
+                row_asst = row.get("assistant_id")
+                if row_asst and row_asst != owner_id:
+                    continue
+                if not row.get("messages") and not manager.is_running(row["session_id"]):
+                    continue
+                title = (row.get("title") or "").strip()
+                if not title:
+                    continue
+                ts = row.get("updated_at")
+                recent_candidates.append((
+                    _sort_ts(ts),
+                    {
+                        "id": str(row["session_id"]),
+                        "kind": "session",
+                        "title": title,
+                        "status": "running" if manager.is_running(row["session_id"]) else "idle",
+                        "updated_at": ts,
+                    },
+                ))
+        except Exception:
+            pass
+
+        for task in automations:
+            title = (getattr(task, "title", "") or "").strip()
+            if not title:
+                continue
+            ts = getattr(task, "last_run", None) or getattr(task, "updated_at", None) or getattr(task, "created_at", None)
+            recent_candidates.append((
+                _sort_ts(ts),
+                {
+                    "id": str(getattr(task, "id", "")),
+                    "kind": "automation",
+                    "title": title,
+                    "status": str(getattr(task, "last_status", None) or ("enabled" if getattr(task, "enabled", False) else "paused")),
+                    "updated_at": ts,
+                },
+            ))
+
+        recent_candidates.sort(key=lambda pair: pair[0], reverse=True)
+        recent_activity = [item for _, item in recent_candidates[:5]]
+
+        return {
+            "ok": True,
+            "identity": identity,
+            "local_mode": local_mode,
+            "authenticated": authenticated,
+            "machine": machine,
+            "model": model_info,
+            "workspace": workspace_info,
+            "counts": {
+                "active_plans": active_plans,
+                "assistant_memories": assistant_memories,
+                "local_memories": local_memories,
+                "active_automations": active_automations,
+                "pending_inbox": pending_inbox,
+                "active_projects": active_projects,
+                "paired_devices": paired_devices,
+            },
+            "recent_activity": recent_activity,
+        }
+
     @app.post("/v1/super-assistant")
     def super_assistant_name(body: dict):
         return save_super_assistant(body, rename=False)

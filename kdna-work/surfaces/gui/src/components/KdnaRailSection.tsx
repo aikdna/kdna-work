@@ -106,14 +106,61 @@ export function KdnaRailSection({
   const rec = load.record;
   const title = rec?.name || rec?.asset_id || "";
 
-  if (workJudgment?.mode === "none" || workJudgment?.asset) {
-    const asset = workJudgment.asset;
-    return <RailSection title={t("railKdna.title")} open={open} onToggle={onToggle}>
-      {asset ? <button type="button" className="text-caption text-accent hover:underline"
-        onClick={onOpenWorkJudgment} disabled={!onOpenWorkJudgment}>
-        {t("workJudgment.read", { title: asset.title || asset.asset_id, version: asset.version })}
-      </button> : <p className="rail-muted">{t("tasks.createModeNone")}</p>}
-    </RailSection>;
+  if (workJudgment?.mode === "auto") {
+    const loaded = workJudgment.loaded_assets || [];
+    return (
+      <RailSection title={t("railKdna.title")} open={open} onToggle={onToggle}>
+        {loaded.length === 0 ? (
+          <p className="rail-muted">{t("workJudgment.railAutoIdle")}</p>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            <p className="rail-muted">{t("workJudgment.railAutoLoaded", { count: loaded.length })}</p>
+            {loaded.map((item) =>
+              item.asset ? (
+                <button
+                  key={`${item.asset.asset_id}@${item.asset.version}`}
+                  type="button"
+                  className="text-left text-caption text-accent hover:underline"
+                  onClick={onOpenWorkJudgment}
+                  disabled={!onOpenWorkJudgment}
+                >
+                  {t("workJudgment.read", { title: item.asset.title || item.asset.asset_id, version: item.asset.version })}
+                </button>
+              ) : null,
+            )}
+          </div>
+        )}
+      </RailSection>
+    );
+  }
+
+  if (workJudgment?.mode === "none" || workJudgment?.asset || (workJudgment?.multi && workJudgment?.assets?.length)) {
+    const assets = workJudgment.assets?.length
+      ? workJudgment.assets
+      : workJudgment.asset
+        ? [workJudgment.asset]
+        : [];
+    return (
+      <RailSection title={t("railKdna.title")} open={open} onToggle={onToggle}>
+        {assets.length > 0 ? (
+          <div className="flex flex-col gap-1">
+            {assets.map((asset) => (
+              <button
+                key={`${asset.asset_id}@${asset.version}`}
+                type="button"
+                className="text-left text-caption text-accent hover:underline"
+                onClick={onOpenWorkJudgment}
+                disabled={!onOpenWorkJudgment}
+              >
+                {t("workJudgment.read", { title: asset.title || asset.asset_id, version: asset.version })}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="rail-muted">{t("workJudgment.railPureModel")}</p>
+        )}
+      </RailSection>
+    );
   }
 
   return (

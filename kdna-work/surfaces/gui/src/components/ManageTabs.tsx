@@ -268,7 +268,7 @@ function ComposerPickerCard({
                   onChange={() => removeModel(id).then((r) => r.ok && onChanged())}
                 />
                 <span className="mlist-name" title={id}>
-                  {settings.model_labels?.[id] || id}
+                  {(settings.model_labels?.[id] || id).replace(/\s*·\s*[^·]+$/, "").trim()}
                 </span>
               </label>
               <span className="text-caption text-faint mr-2 shrink-0">{tag(id)}</span>

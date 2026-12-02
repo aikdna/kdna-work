@@ -1,0 +1,654 @@
+/* Pure full-screen first-run onboarding: opaque surface, zero blurred app peeking behind. */
+.ob-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  overflow-y: auto;
+}
+
+.ob-topbar {
+  flex: none;
+  height: 52px;
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ob-topbar-left {
+  display: inline-flex;
+  align-items: center;
+  min-width: 1px;
+}
+
+.ob-lang-btn {
+  min-height: 28px;
+  padding: 3px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--faint);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+
+.ob-lang-btn:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.ob-lang-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ob-stage {
+  flex: 1;
+  width: 100%;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 8px 24px 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  animation: ob-fade-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes ob-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ob-screen .ob-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  margin-bottom: 24px;
+}
+
+.ob-screen .ob-mark.is-compact {
+  margin-bottom: 16px;
+}
+
+.ob-eyebrow {
+  margin: 0 0 8px;
+  font-size: var(--text-caption);
+  color: var(--faint);
+  letter-spacing: 0.02em;
+}
+
+.ob-title {
+  margin: 0 0 24px;
+  font-size: 24px;
+  line-height: 1.32;
+  font-weight: 550;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+
+.ob-title.has-subtitle {
+  margin-bottom: 8px;
+}
+
+.ob-subtitle {
+  margin: 0 0 24px;
+  max-width: 380px;
+  font-size: var(--text-body);
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+/* Step 1: sleek single input bar */
+.ob-name-form {
+  width: 100%;
+  max-width: 356px;
+}
+
+.ob-input-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 5px 5px 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  transition: border-color var(--dur-fast) var(--ease);
+}
+
+.ob-input-bar:focus-within {
+  border-color: var(--line-strong);
+}
+
+.ob-input-bar input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  padding: 9px 0;
+  font-size: 15px;
+  line-height: 1.4;
+  outline: none;
+}
+
+.ob-input-bar input::placeholder {
+  color: var(--faint);
+}
+
+.ob-arrow-submit {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ink);
+  color: var(--paper);
+  cursor: pointer;
+  transition: opacity var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.ob-arrow-submit:hover:not(:disabled) {
+  opacity: 0.86;
+}
+
+.ob-arrow-submit:disabled {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--faint);
+  cursor: default;
+}
+
+.ob-arrow-right {
+  transform: rotate(180deg);
+}
+
+/* Step 2A: clean 2-option model choice */
+.ob-choices {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ob-choice-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+
+.ob-choice-card:hover {
+  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--ink) 4%, var(--panel));
+}
+
+.ob-choice-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ob-choice-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.ob-choice-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ob-choice-body strong {
+  font-size: 15px;
+  font-weight: 550;
+  color: var(--ink);
+  line-height: 1.35;
+}
+
+.ob-choice-body span {
+  font-size: var(--text-caption);
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.ob-choice-chevron {
+  flex: none;
+  color: var(--faint);
+}
+
+/* Sub-view container (provider list, provider config, local models, workspace) */
+.ob-subpanel {
+  width: 100%;
+  max-width: 420px;
+  text-align: left;
+}
+
+.ob-back-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.ob-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease);
+}
+
+.ob-back-btn:hover {
+  color: var(--ink);
+}
+
+/* Clean vertical list (providers / local models) */
+.ob-list-card {
+  width: 100%;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.ob-list-scroll {
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.ob-list-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 15px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.ob-list-row + .ob-list-row {
+  border-top: 1px solid var(--line);
+}
+
+.ob-list-row:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.ob-list-row.is-selected {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+.ob-list-row-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-body);
+  font-weight: 500;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ob-list-row-meta {
+  font-size: var(--text-micro);
+  color: var(--faint);
+  flex: none;
+}
+
+.ob-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-micro);
+  color: var(--ok-ink);
+  flex: none;
+}
+
+.ob-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ok-dot);
+}
+
+/* Form box (provider key & workspace picker) */
+.ob-form-card {
+  width: 100%;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  padding: 18px;
+}
+
+.ob-provider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.ob-provider-id {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.ob-provider-id strong {
+  font-size: 16px;
+  font-weight: 550;
+  color: var(--ink);
+}
+
+.ob-ext-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: var(--text-caption);
+  color: var(--muted);
+  cursor: pointer;
+  flex: none;
+}
+
+.ob-ext-link:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ob-field {
+  margin-bottom: 12px;
+}
+
+.ob-field label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+
+.ob-field-row {
+  display: flex;
+  gap: 8px;
+}
+
+.ob-field input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 14px;
+  outline: none;
+  transition: border-color var(--dur-fast) var(--ease);
+}
+
+.ob-field input:focus {
+  border-color: var(--line-strong);
+}
+
+.ob-field input.is-ok {
+  border-color: var(--ok-dot);
+}
+
+.ob-secondary-btn {
+  flex: none;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+
+.ob-secondary-btn:hover:not(:disabled) {
+  border-color: var(--line-strong);
+}
+
+.ob-secondary-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ob-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 20px;
+  border-radius: 11px;
+  border: 0;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+
+.ob-primary-btn:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.ob-primary-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.ob-primary-full {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 12px;
+  margin-top: 6px;
+}
+
+html[data-theme="dark"] .ob-primary-btn {
+  background: color-mix(in srgb, var(--ink) 92%, var(--panel));
+}
+
+.ob-actions {
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ob-actions.is-end {
+  justify-content: flex-end;
+}
+
+.ob-feedback {
+  margin: 10px 0 0;
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  min-height: 18px;
+}
+
+.ob-feedback.is-ok {
+  color: var(--ok-ink);
+}
+
+.ob-feedback.is-error {
+  color: var(--warn-ink);
+}
+
+.ob-error-line {
+  margin: 12px 0 0;
+  font-size: var(--text-caption);
+  color: var(--danger);
+}
+
+/* Ready pill on Step 2A when a model is already configured */
+.ob-ready-bar {
+  width: 100%;
+  max-width: 420px;
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ob-ready-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-caption);
+  color: var(--muted);
+  min-width: 0;
+}
+
+.ob-ready-pill span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Workspace row in Step 3 */
+.ob-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.ob-folder-path {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ob-folder-path strong {
+  font-size: var(--text-body);
+  font-weight: 550;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ob-folder-path span {
+  font-size: var(--text-micro);
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Local setup fallback embedded cleanly inside full-screen stage */
+.ob-local-wizard {
+  width: 100%;
+  max-width: 480px;
+  text-align: left;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  padding: 20px;
+}
+
+/* Bottom subtle progress bar */
+.ob-progress-footer {
+  flex: none;
+  padding: 0 24px 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.ob-progress-track {
+  width: 156px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.ob-progress-seg {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--line);
+  transition: background-color 240ms var(--ease);
+}
+
+.ob-progress-seg.is-done,
+.ob-progress-seg.is-active {
+  background: var(--ink);
+}
+
+.ob-progress-label {
+  font-size: var(--text-micro);
+  color: var(--faint);
+  letter-spacing: 0.02em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ob-stage {
+    animation: none;
+  }
+}

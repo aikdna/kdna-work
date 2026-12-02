@@ -1,41 +1,41 @@
 export function getWorkHomeUi(language: string) {
   return language.startsWith("zh") ? {
     goals: {
-      heading: "把要达成的结果，变成可跟进的目标",
-      description: "在对话中说明目标，在这里查看进展、分工和需要你处理的问题。",
-      action: "去 Work 设定目标",
+      heading: "目标",
+      description: "在对话中说明目标，拆解进度与子代理协作会自动同步到这里。",
+      action: "去对话新建",
     },
     automations: {
-      heading: "让重复的工作，按计划推进",
-      description: "设置要做的事和运行时间，让助手定期处理，在这里查看每次的结果。",
+      heading: "自动化",
+      description: "仅在本机运行时按计划触发，错过的时间会在下次启动时补跑一次。",
     },
     connectors: {
-      heading: "把常用应用接入工作",
-      description: "连接应用与工具，让助手在授权范围内查找信息、完成相关操作。",
+      heading: "连接器",
+      description: "在授权范围内连接外部应用与工具。",
     },
     employees: {
-      heading: "让专业员工各司其职，持续推进工作",
-      description: "为不同职责配置员工，在这里查看工作进展、日常安排和需要你处理的事项。",
+      heading: "员工",
+      description: "为固定职责配置专属模型与日常安排。",
       action: "添加员工", role: "专业方向", roles: { cowork: "通用协作", ops: "运维支持", code: "编程开发" },
     },
   } : {
     goals: {
-      heading: "Turn the result you want into a goal you can follow",
-      description: "Describe your goal in conversation. Follow its progress, responsibilities and the questions that need your attention here.",
-      action: "Set a goal in Work",
+      heading: "Goals",
+      description: "Describe a goal in conversation to track progress and subagents here.",
+      action: "New goal in chat",
     },
     automations: {
-      heading: "Keep recurring work moving on schedule",
-      description: "Set the work and its schedule, let the assistant handle each run, and review the results here.",
+      heading: "Automations",
+      description: "Runs on schedule while kdna work is open; missed runs catch up next launch.",
     },
     connectors: {
-      heading: "Bring your everyday apps into your work",
-      description: "Connect apps and tools so the assistant can find information and carry out actions within the access you grant.",
+      heading: "Connectors",
+      description: "Connect apps and tools within the access you grant.",
     },
     employees: {
-      heading: "Give specialized employees a clear part in your work",
-      description: "Set up employees for different responsibilities. Follow their progress, routines and the items that need your attention here.",
-      action: "Add an employee", role: "Specialty", roles: { cowork: "General collaboration", ops: "Operations support", code: "Software development" },
+      heading: "Employees",
+      description: "Configure specialized roles, model preferences, and routines.",
+      action: "Add employee", role: "Specialty", roles: { cowork: "General collaboration", ops: "Operations support", code: "Software development" },
     },
   };
 }

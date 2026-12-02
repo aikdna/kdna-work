@@ -1804,16 +1804,34 @@
           "work-home-intro-goals"
         ],
         [
-          "goals-empty-all"
+          "goals-open-work"
         ],
         [
-          "goals-open-work"
+          "goals-empty-all"
         ],
         [
           "goals-empty-goals"
         ],
         [
           "goals-empty-subagents"
+        ],
+        [
+          "goal-cancel-confirm-"
+        ],
+        [
+          "goal-cancel-confirm-yes-"
+        ],
+        [
+          "goal-cancel-confirm-no-"
+        ],
+        [
+          "subagent-cancel-confirm-"
+        ],
+        [
+          "subagent-cancel-confirm-yes-"
+        ],
+        [
+          "subagent-cancel-confirm-no-"
         ]
       ],
       "covered_by": {
@@ -2366,10 +2384,10 @@
           "ScheduledView"
         ],
         [
-          "automation-create-open"
+          "work-home-intro-automations"
         ],
         [
-          "work-home-intro-automations"
+          "automation-create-open"
         ],
         [
           "automation-templates"
@@ -2607,10 +2625,55 @@
           "assistant-more"
         ],
         [
+          "assistant-card-toggle"
+        ],
+        [
           "assistant-rail"
         ],
         [
+          "assistant-status-card"
+        ],
+        [
+          "assistant-status-pill"
+        ],
+        [
+          "assistant-machine-block"
+        ],
+        [
+          "assistant-card-model"
+        ],
+        [
+          "assistant-model-picker"
+        ],
+        [
+          "assistant-card-manage-models"
+        ],
+        [
+          "assistant-quick-sections"
+        ],
+        [
+          "assistant-nav-memories"
+        ],
+        [
+          "assistant-nav-plans"
+        ],
+        [
+          "assistant-nav-responses"
+        ],
+        [
+          "assistant-recent-activity"
+        ],
+        [
+          "assistant-card-settings"
+        ],
+        [
+          "assistant-card-back"
+        ],
+        [
           "assistant-tab-"
+        ],
+        [
+          "assistant-model-opt-"
         ]
       ],
       "covered_by": {
@@ -3424,7 +3487,7 @@
     },
     "gates": {
       "vitest": {
-        "files": 207,
+        "files": 208,
         "states": 52
       },
       "e2e": {

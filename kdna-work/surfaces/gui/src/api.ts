@@ -193,6 +193,54 @@ export async function getAssistantWorkspace():Promise<AssistantEntry[]> {
   if (!Array.isArray(data.entries)) throw new Error("workspace_unavailable");
   return data.entries;
 }
+export interface SuperAssistantActivityItem {
+  id: string;
+  kind: "session" | "plan" | "automation" | string;
+  title: string;
+  status: string;
+  updated_at: string | number | null;
+}
+export interface SuperAssistantStatus {
+  ok: boolean;
+  identity: SuperAssistantIdentity | null;
+  local_mode: boolean;
+  authenticated: boolean;
+  machine: {
+    hostname: string;
+    os: string;
+    arch: string;
+  };
+  model: {
+    model: string | null;
+    label: string | null;
+    ready: boolean;
+    has_key: boolean;
+    connected_providers: string[];
+  };
+  workspace: {
+    current: string | null;
+    base_space: string | null;
+  };
+  counts: {
+    active_plans: number;
+    assistant_memories: number;
+    local_memories: number;
+    active_automations: number;
+    pending_inbox: number;
+    active_projects: number;
+    paired_devices: number;
+  };
+  recent_activity: SuperAssistantActivityItem[];
+}
+export async function getSuperAssistantStatus(): Promise<SuperAssistantStatus> {
+  const context = assistantContext;
+  const response = await fetch(`${httpBase()}/v1/super-assistant/status`, { cache: "no-store" });
+  const data = await response.json();
+  if (!response.ok) refreshRejectedAssistantContext(data, context);
+  if (context !== assistantContext || !response.ok || data?.ok !== true)
+    throw new Error(typeof data?.code === "string" ? data.code : "assistant_status_unavailable");
+  return data as SuperAssistantStatus;
+}
 export async function saveAssistantEntry(draft:AssistantEntryDraft, entry?:AssistantEntry):Promise<AssistantEntry> {
   return (await phoneRequest(`workspace${entry ? "/"+encodeURIComponent(entry.id) : ""}`, {
     method:entry ? "PATCH" : "POST", headers:{"Content-Type":"application/json"},
@@ -2796,6 +2844,16 @@ export interface TaskJudgmentSelection {
   judgment_ids: string[];
 }
 
+export interface TaskJudgmentMultiSelection {
+  selections: TaskJudgmentSelection[];
+}
+
+export type TaskJudgmentPayload =
+  | TaskJudgmentSelection
+  | TaskJudgmentMultiSelection
+  | "auto"
+  | "none";
+
 export interface TaskJudgmentReadMeta {
   channel?: string | null;
   kind?: string | null;
@@ -2848,10 +2906,12 @@ export interface WorkspaceActiveJudgment {
 }
 
 export interface TaskJudgmentDetail {
-  mode: "selected" | "workspace_active" | "none" | "legacy" | string;
+  mode: "auto" | "selected" | "workspace_active" | "none" | "legacy" | string;
   legacy?: boolean;
   explicit?: boolean;
+  multi?: boolean;
   selection?: TaskJudgmentSelection | null;
+  selections?: TaskJudgmentSelection[];
   asset?: {
     asset_id: string;
     version: string;
@@ -2861,6 +2921,17 @@ export interface TaskJudgmentDetail {
     digest?: string;
     path?: string;
   } | null;
+  assets?: Array<{
+    asset_id: string;
+    version: string;
+    title: string;
+    state: string;
+    asset_sha256: string;
+    digest?: string;
+    path?: string;
+  }>;
+  items?: TaskJudgmentDetail[];
+  loaded_assets?: TaskJudgmentDetail[];
   adopted?: WorkspaceAdoptedCoordinate[];
   workspace_active?: WorkspaceActiveJudgment | null;
   read?: TaskJudgmentReadMeta | null;
@@ -4606,7 +4677,7 @@ export class Session {
    * session always reconnects once to adopt its scratch dir, which could drop a queued
    * set_model and leave the engine on a stale/resumed model; found 2026-07-04). */
   userMessage(text: string, attachments?: unknown[], model?: string, skill?: string,
-    clientMessageId: string = crypto.randomUUID(), judgmentSelection?: TaskJudgmentSelection | "none",
+    clientMessageId: string = crypto.randomUUID(), judgmentSelection?: TaskJudgmentPayload,
     protectedAuthorization?: ProtectedTaskAuthorizationRequest | null) {
     // User input is never queued for a future connection. A synchronous failure
     // must reach the composer while it still owns the complete draft.
