@@ -65,7 +65,7 @@ dev = ["pytest>=8", "pytest-asyncio", "httpx"]
 # drives the real handler) — declare it so CI installs it, not just transitively.
 messaging = ["python-telegram-bot>=21", "slack-bolt>=1.18", "aiohttp>=3.9"]
 # Interactive Cowork browser automation.
-browser = ["playwright>=1.44"]
+browser = ["playwright>=1.65.2"]
 # AWS Bedrock provider (lazy-imported; desktop builds bundle it, pip users opt in).
 bedrock = ["boto3>=1.34"]
 
