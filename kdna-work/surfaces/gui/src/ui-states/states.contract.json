@@ -2495,6 +2495,21 @@
           "settings-advanced-summary"
         ],
         [
+          "voice-model-card"
+        ],
+        [
+          "voice-active-model-title"
+        ],
+        [
+          "voice-model-selector"
+        ],
+        [
+          "voice-en-only-warning"
+        ],
+        [
+          "voice-language-selector"
+        ],
+        [
           "gallery-link"
         ],
         [
@@ -2553,13 +2568,16 @@
         ],
         [
           "settings-tab-"
+        ],
+        [
+          "voice-lang-"
         ]
       ],
       "covered_by": {
         "vitest": [
           "kdna-work/surfaces/gui/src/App.entry.test.tsx ×3 (handle: data-surface + \"settings\")",
-          "kdna-work/surfaces/gui/src/WaveE.integration.test.tsx ×2 (handle: <SettingsView)",
-          "kdna-work/surfaces/gui/src/components/AssistantModelReturn.test.tsx ×1 (handle: <SettingsView)"
+          "kdna-work/surfaces/gui/src/Wave3FrontendPolish.test.tsx ×1 (handle: <SettingsView)",
+          "kdna-work/surfaces/gui/src/WaveE.integration.test.tsx ×2 (handle: <SettingsView)"
         ],
         "e2e": [
           "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×1 (handle: settings-tab-)",
@@ -2682,8 +2700,8 @@
       "covered_by": {
         "vitest": [
           "kdna-work/surfaces/gui/src/App.entry.test.tsx ×4 (handle: mode-menu)",
-          "kdna-work/surfaces/gui/src/components/AssistantWorkspace.test.tsx ×6 (handle: <AssistantEntryState)",
-          "kdna-work/surfaces/gui/src/components/Composer.configuration.test.tsx ×8 (handle: mode-menu)"
+          "kdna-work/surfaces/gui/src/Wave3FrontendPolish.test.tsx ×1 (handle: usage-popover)",
+          "kdna-work/surfaces/gui/src/components/AssistantWorkspace.test.tsx ×6 (handle: <AssistantEntryState)"
         ],
         "e2e": [
           "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×3 (handle: mode-menu)",
@@ -3490,7 +3508,7 @@
     },
     "gates": {
       "vitest": {
-        "files": 214,
+        "files": 215,
         "states": 52
       },
       "e2e": {

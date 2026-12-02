@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from typing import Optional
 
+from .hygiene import sanitize_provider_error
+
 # Error-body markers, verbatim from the vendors' error codes/messages:
 # OpenAI: {"error": {"code": "model_not_found", "message": "The model `X` does not exist or
 #   you do not have access to it."}} (404/403) and {"code": "insufficient_quota"} (429).
@@ -37,7 +39,7 @@ _NO_QUOTA = (
 
 def friendly_model_error(model: str, exc: Exception) -> Optional[str]:
     """One actionable sentence for "your account can't use this model" failures, or None."""
-    text = str(exc).lower()
+    text = sanitize_provider_error(exc).lower()
     no_access = (
         f"Your account doesn't have access to {model} — new models can roll out "
         "gradually or require a plan upgrade. Pick a different model, or check "
@@ -55,3 +57,8 @@ def friendly_model_error(model: str, exc: Exception) -> Optional[str]:
     if "not_found_error" in text and f"model: {model.split(':')[-1].lower()}" in text:
         return no_access
     return None
+
+
+def safe_provider_error_text(exc: BaseException, *, secrets: Optional[list[str]] = None) -> str:
+    """Return a sanitized single-line error description with zero leaked keys or headers."""
+    return sanitize_provider_error(exc, secrets=secrets)

@@ -151,4 +151,4 @@ def test_negative_without_the_protected_list_it_would_be_pruned():
 
 def test_tool_pool_is_untouched(tmp_path):
     engine = _engine(tmp_path, prune=True)
-    assert len(engine.registry.schemas()) == 97      # 94 原生 ＋ 取回那件 ＋ find_symbol ＋ office_document
+    assert len(engine.registry.schemas()) == 100     # **一件不删**

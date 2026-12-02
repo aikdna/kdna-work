@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { addModel, getSettings, removeModel, setDefaultModel } from "../api";
+import {
+  addModel,
+  getSettings,
+  removeModel,
+  setDefaultModel,
+  type DiscoveredProviderModel,
+} from "../api";
+import { announceModelsChanged } from "../modelEvents";
 
 // Cloud-account providers dispatch by a family segment baked into the model id
 // (`bedrock:claude/…`, `vertex:openweight/…`). The add-model row shows a dropdown so
@@ -29,6 +36,7 @@ export function ModelChecklist({
   curated,
   defaultModel,
   labels,
+  discoveredMeta,
   onChanged,
 }: {
   provider: string; // decides the id prefix; OpenAI models stay bare
@@ -37,6 +45,7 @@ export function ModelChecklist({
   curated: string[]; // the full curated list (all providers, full ids)
   defaultModel: string;
   labels?: Record<string, string>; // curated display names (full id → label); raw id when absent
+  discoveredMeta?: Record<string, DiscoveredProviderModel>;
   onChanged: (next: { models: string[]; model: string }) => void;
 }) {
   const { t } = useTranslation();
@@ -50,6 +59,11 @@ export function ModelChecklist({
   };
   const prefixed = (m: string) => (provider === "openai" || provOf(m) !== "openai" ? m : `${provider}:${m}`);
   const bare = (id: string) => (id.startsWith(`${provider}:`) ? id.slice(provider.length + 1) : id);
+  const formatCtx = (tokens?: number): string | null => {
+    if (!tokens || !Number.isFinite(tokens) || tokens <= 0) return null;
+    if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 === 0 ? 0 : 1)}M`;
+    return `${Math.round(tokens / 1000)}K`;
+  };
 
   const rows = [
     ...suggested.map(prefixed),
@@ -57,14 +71,21 @@ export function ModelChecklist({
   ].filter((id, i, a) => a.indexOf(id) === i);
 
   const checked = (id: string) => curated.includes(id);
+  const notifyModels = () => {
+    if (typeof announceModelsChanged === "function") announceModelsChanged();
+  };
   const refresh = async () => {
     const s = await getSettings();
     onChanged({ models: s.models, model: s.model });
+    notifyModels();
   };
 
   const tick = async (id: string, on: boolean) => {
     const res = on ? await addModel(id) : await removeModel(id);
-    if (res.ok) onChanged({ models: res.models, model: res.model });
+    if (res.ok) {
+      onChanged({ models: res.models, model: res.model });
+      notifyModels();
+    }
   };
   const makeDefault = async (id: string) => {
     if (!checked(id)) await addModel(id); // defaulting an unticked row ticks it too
@@ -82,6 +103,7 @@ export function ModelChecklist({
     if (res.ok) {
       setDraft("");
       onChanged({ models: res.models, model: res.model });
+      notifyModels();
     }
   };
 
@@ -89,6 +111,8 @@ export function ModelChecklist({
     <div className="mlist">
       {rows.map((id) => {
         const isDefault = id === defaultModel;
+        const meta = discoveredMeta?.[id] || discoveredMeta?.[bare(id)];
+        const ctxLabel = formatCtx(meta?.context_window);
         return (
           <div className={"mlist-row" + (checked(id) ? "" : " off")} key={id}>
             <label className="mlist-main">
@@ -100,8 +124,14 @@ export function ModelChecklist({
                 onChange={(e) => tick(id, e.target.checked)}
               />
               <span className="mlist-name" title={id}>
-                {labels?.[id] || bare(id)}
+                {labels?.[id] || meta?.label || bare(id)}
               </span>
+              {ctxLabel && (
+                <span className="aik-badge aik-badge-neutral shrink-0">{ctxLabel}</span>
+              )}
+              {meta?.reasoning && (
+                <span className="aik-badge aik-badge-accent shrink-0">{t("models.reasoningTag")}</span>
+              )}
             </label>
             {isDefault ? (
               <span className="mlist-default">{t("models.default")}</span>

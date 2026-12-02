@@ -7,6 +7,7 @@ import {
   type ProviderField as ProviderFieldT,
   type ProviderInfo,
 } from "../api";
+import { sanitizeProviderError } from "./errorSanitize";
 import { openExternal } from "../tauri";
 import { useTranslation } from "react-i18next";
 import { PROVIDER_LOGOS, providerRank } from "./logos";
@@ -36,7 +37,7 @@ export const KEY_HELP: Record<string, { url: string; label: string }> = {
   xai: { url: "https://console.x.ai", label: "console.x.ai" },
 };
 
-export type Verify = { state: "idle" | "testing" | "ok" | "error"; msg?: string };
+export type Verify = { state: "idle" | "testing" | "ok" | "error"; msg?: string; unverified?: boolean };
 
 /** Brand chip: always a light plate so multicolor marks read on any theme. */
 export function ProviderMark({ name, title, size = 32 }: { name: string; title: string; size?: number }) {
@@ -56,15 +57,19 @@ export function ProviderMark({ name, title, size = 32 }: { name: string; title: 
 }
 
 /** "2h ago"-style label for a provider's last completion (null when never used). */
-export function relTime(epoch?: number | null): string | null {
+export function relTime(
+  epoch?: number | null,
+  t?: (key: string, opts?: Record<string, unknown>) => string,
+): string | null {
   if (!epoch) return null;
   const secs = Math.max(0, Math.floor(Date.now() / 1000 - epoch));
-  if (secs < 90) return "just now";
+  if (secs < 90) return t ? t("common.relJustNow") : "just now";
   const mins = Math.floor(secs / 60);
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 60) return t ? t("common.relMinsAgo", { count: mins }) : `${mins}m ago`;
   const hrs = Math.floor(mins / 60);
-  if (hrs < 48) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
+  if (hrs < 48) return t ? t("common.relHoursAgo", { count: hrs }) : `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return t ? t("common.relDaysAgo", { count: days }) : `${days}d ago`;
 }
 
 export interface ProviderSetupState {
@@ -87,6 +92,7 @@ export interface ProviderSetupState {
   openProvider: (name: string) => void;
   backToGallery: () => void;
   runTestAndSave: () => Promise<boolean>;
+  runSaveWithoutVerify?: () => Promise<boolean>;
   removeKey: () => Promise<void>;
   cancelBackTimer: () => void;
   statusFor: (p: ProviderInfo, opts?: { lastUsed?: boolean }) => ReactNode;
@@ -98,6 +104,12 @@ export interface ProviderSetupState {
   secretChanged: boolean;
   fieldSaved: string | null; // field key flashing "✓ Saved"
 }
+
+const safeProviderErr = (raw?: string): string => {
+  const s = (raw || "").trim();
+  if (!s) return "";
+  return typeof sanitizeProviderError === "function" ? sanitizeProviderError(s) : s;
+};
 
 export function useProviderSetup(opts?: { onSaved?: () => void }): ProviderSetupState {
   const { t } = useTranslation();
@@ -245,17 +257,17 @@ export function useProviderSetup(opts?: { onSaved?: () => void }): ProviderSetup
         setVerify({ state: "idle" });
         return true;
       }
-      if (owned()) setVerify({ state: "error", msg: res.error || t("providerSetup.errRemoveKey") });
+      if (owned()) setVerify({ state: "error", msg: safeProviderErr(res.error) || t("providerSetup.errRemoveKey") });
       return false;
     }
     if (intent.kind === "full") {
-      const res = await setProvider(provider, intent.snapshot ?? {}).catch(() => ({ ok: false, error: "save unreachable" }));
+      const res = await setProvider(provider, intent.snapshot ?? {}).catch(() => ({ ok: false, error: t("providerSetup.errUnreachable") }));
       if (res.ok) {
         // A successful write updates the persisted fact even if this snapshot became stale
         // (edit/reopen): fact freshness is separate from UI completion (K1).
         if (aliveRef.current) await refreshFact();
       } else {
-        intent.error = res.error || "couldn't save";
+        intent.error = safeProviderErr(res.error) || t("providerSetup.errSave");
       }
       return res.ok === true;
     }
@@ -268,7 +280,7 @@ export function useProviderSetup(opts?: { onSaved?: () => void }): ProviderSetup
       // A late failure for an earlier value must not put an edited draft into error (H3/K3b); the
       // field's own value + lifecycle decide ownership, not another field's edit (M1).
       if (fieldOwned(intent.key!, intent.value!)) {
-        setVerify({ state: "error", msg: res.error || t("providerSetup.errSave") });
+        setVerify({ state: "error", msg: safeProviderErr(res.error) || t("providerSetup.errSave") });
       }
       return false;
     }
@@ -405,6 +417,16 @@ export function useProviderSetup(opts?: { onSaved?: () => void }): ProviderSetup
   // all invalidate an in-flight round trip so it cannot touch the current form — it never
   // starts a save, clears the new dirty state, fires onSaved, or auto-returns. A second
   // concurrent submit for the same provider coalesces into the same single save.
+  const clearSecretFields = (targetInfo?: ProviderInfo) => {
+    const secretKeys = new Set((targetInfo?.fields || []).filter((f) => f.secret).map((f) => f.key));
+    if (secretKeys.size === 0) return;
+    setFields((cur) => {
+      const next = { ...cur };
+      for (const k of secretKeys) next[k] = "";
+      return next;
+    });
+  };
+
   const runTestAndSave = async (): Promise<boolean> => {
     if (!sel) return false;
     const provider = sel;
@@ -419,14 +441,15 @@ export function useProviderSetup(opts?: { onSaved?: () => void }): ProviderSetup
     }
     const formToken = formSeqRef.current;
     const snapshot = fields;
+    const currentInfo = info;
     const wasConfigured = !!info?.configured;
     const needsKey = info?.needs_key;
     setVerify({ state: "testing" });
     const run = (async () => {
-      const res = await verifyProvider(provider, snapshot).catch(() => ({ ok: false, error: "unreachable" }));
+      const res = await verifyProvider(provider, snapshot).catch(() => ({ ok: false, error: t("providerSetup.errUnreachable") }));
       if (!aliveRef.current || opSeq.current !== rev || selRef.current !== provider) return false;
       if (!res.ok) {
-        setVerify({ state: "error", msg: res.error || "couldn't verify" });
+        setVerify({ state: "error", msg: safeProviderErr(res.error) || t("providerSetup.errVerify") });
         return false;
       }
       // Test-and-save: the key's save path is this explicit action. A failed save must NOT
@@ -454,13 +477,14 @@ export function useProviderSetup(opts?: { onSaved?: () => void }): ProviderSetup
             selRef.current === provider &&
             opSeq.current === rev &&
             formSeqRef.current === formToken;
-          if (owned) setVerify({ state: "error", msg: fullIntent.error || "couldn't save" });
+          if (owned) setVerify({ state: "error", msg: safeProviderErr(fullIntent.error) || t("providerSetup.errSave") });
           return false;
         }
         if (!aliveRef.current || opSeq.current !== rev || selRef.current !== provider) return false;
       }
       if (!needsKey) setKeylessOk((s) => new Set(s).add(provider));
-      setVerify({ state: "ok" });
+      clearSecretFields(currentInfo);
+      setVerify({ state: "ok", unverified: false });
       setDirty(false);
       setDrafts((d) => ({ ...d, [provider]: {} }));
       await refreshFact();
@@ -483,6 +507,52 @@ export function useProviderSetup(opts?: { onSaved?: () => void }): ProviderSetup
       const cur = testRunsRef.current.get(provider);
       if (cur && cur.promise === run) testRunsRef.current.delete(provider);
     }
+  };
+
+  // Explicit skip-verification save: persists credentials via the same ordered FIFO queue
+  // without issuing a live connectivity probe, then immediately clears plaintext secret state.
+  const runSaveWithoutVerify = async (): Promise<boolean> => {
+    if (!sel) return false;
+    const provider = sel;
+    const rev = opSeq.current;
+    if (removingRef.current.has(provider)) {
+      setVerify({ state: "error", msg: t("providerSetup.errRemoving") });
+      return false;
+    }
+    const formToken = formSeqRef.current;
+    const snapshot = fields;
+    const currentInfo = info;
+    setVerify({ state: "testing" });
+    const fullIntent: Intent = {
+      provider,
+      kind: "full",
+      scope: "full",
+      snapshot,
+      formToken,
+      revToken: rev,
+      cancelled: false,
+      settled: false,
+      resolvers: [],
+    };
+    const saved = await enqueueIntent(fullIntent);
+    if (!saved) {
+      const owned =
+        aliveRef.current &&
+        selRef.current === provider &&
+        opSeq.current === rev &&
+        formSeqRef.current === formToken;
+      if (owned) setVerify({ state: "error", msg: safeProviderErr(fullIntent.error) || t("providerSetup.errSave") });
+      return false;
+    }
+    if (!aliveRef.current || opSeq.current !== rev || selRef.current !== provider) return false;
+    clearSecretFields(currentInfo);
+    setVerify({ state: "ok", unverified: true });
+    setDirty(false);
+    setDrafts((d) => ({ ...d, [provider]: {} }));
+    await refreshFact();
+    if (!aliveRef.current || opSeq.current !== rev || selRef.current !== provider) return false;
+    opts?.onSaved?.();
+    return true;
   };
 
   // Blur-save for non-secret fields when the provider is already configured: extras like
@@ -618,7 +688,7 @@ export function useProviderSetup(opts?: { onSaved?: () => void }): ProviderSetup
 
   const statusFor = (p: ProviderInfo, o?: { lastUsed?: boolean }) => {
     if (p.configured && p.needs_key) {
-      const used = o?.lastUsed ? relTime(p.last_used_at) : null;
+      const used = o?.lastUsed ? relTime(p.last_used_at, t) : null;
       return (
         <span className="block text-caption text-ok font-medium truncate">
           {t("providerSetup.connected")}{used ? <span className="text-muted font-normal">{t("providerSetup.usedAt", { time: used })}</span> : ""}
@@ -665,6 +735,7 @@ export function useProviderSetup(opts?: { onSaved?: () => void }): ProviderSetup
     openProvider,
     backToGallery,
     runTestAndSave,
+    runSaveWithoutVerify,
     removeKey,
     saveField,
     saveDirtyFields,
@@ -734,9 +805,20 @@ export function ProviderForm({
 }) {
   const { t } = useTranslation();
   const { info, sel } = ps;
-  const label = "block text-[12px] text-muted mt-3 mb-1";
+  const [replacingKeys, setReplacingKeys] = useState<Record<string, boolean>>({});
+  const [maskedInput, setMaskedInput] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    setReplacingKeys({});
+    setMaskedInput({});
+  }, [sel]);
+  useEffect(() => {
+    if (ps.savedState && !ps.dirty) {
+      setReplacingKeys({});
+    }
+  }, [ps.savedState, ps.dirty]);
+  const label = "block text-caption text-muted mt-3 mb-1";
   const input =
-    "w-full px-3 py-2 rounded-lg border bg-panel text-[13.5px] outline-none focus:border-accent";
+    "w-full px-3 py-2 rounded-tok border bg-panel text-body text-ink outline-none focus:border-accent transition-colors duration-fast ease-tok";
   const fieldsAll = info?.fields || [];
   const keyed = fieldsAll.some((x) => x.secret);
   // Cloud providers declare a segmented auth-method choice; the selected method's
@@ -757,63 +839,191 @@ export function ProviderForm({
   const testKey = requiredSecret ? requiredSecret.key : fieldsAll[0]?.key;
   if (!sel) return null;
 
-  const fieldRow = (f: ProviderFieldT, testable: boolean) => (
-    <div key={f.key}>
-      <label className={label}>{f.label}</label>
-      <div className="flex gap-2">
-        <div className="relative flex-1 min-w-0">
-          <input
-            className={input + (ps.savedState && testable ? " border-ok pr-32" : " border-line")}
-            type={f.secret ? "password" : "text"}
-            placeholder={f.secret && ps.credentialed && !ps.dirty ? "••••••••" : f.placeholder}
-            value={ps.fields[f.key] || ""}
-            data-testid={`${tp}-field-${f.key}`}
-            onChange={(e) => ps.setFieldValue(f.key, e.target.value)}
-            onBlur={f.secret ? undefined : () => void ps.saveField(f.key)}
-          />
-          {ps.fieldSaved === f.key && (
-            <span
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-medium text-ok bg-okSoft rounded-full px-2 py-0.5 pointer-events-none"
-              data-testid={`${tp}-field-saved-${f.key}`}
+  const isSavedMaskedSecret = (f: ProviderFieldT): boolean =>
+    f.secret &&
+    ps.credentialed &&
+    !replacingKeys[f.key] &&
+    !(ps.fields[f.key] || "").trim();
+
+  const handleClearSecret = () => {
+    if (window.confirm(t("models.removeKeyConfirm", { title: info?.title ?? "" }))) {
+      void ps.removeKey();
+    }
+  };
+
+  const fieldRow = (f: ProviderFieldT, testable: boolean) => {
+    const lockedMasked = isSavedMaskedSecret(f);
+    const hideWhileTyping = Boolean(maskedInput[f.key]);
+    const showSkipVerify =
+      testable &&
+      f.secret &&
+      Boolean(ps.runSaveWithoutVerify) &&
+      (!ps.credentialed || Boolean(replacingKeys[f.key]) || Boolean((ps.fields[f.key] || "").trim()));
+
+    if (lockedMasked) {
+      const unverified = ps.verify.state === "ok" && ps.verify.unverified === true;
+      return (
+        <div key={f.key}>
+          <label className={label}>{f.label}</label>
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="aik-masked-credential flex-1 min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-tok border border-okLine bg-paper/70"
+              data-testid={`${tp}-masked-${f.key}`}
             >
-              {t("providerSetup.saved")}
-            </span>
-          )}
-          {/* §39: state lives IN the field — no status lines below. */}
-          {ps.savedState && testable && (
-            <span
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-medium text-ok bg-okSoft rounded-full px-2 py-0.5 pointer-events-none"
-              data-testid={`${tp}-saved-pill`}
+              <span className="font-mono text-body tracking-widest text-muted select-none" aria-label={t("providerSetup.storedMaskedHint")}>
+                ••••••••••••
+              </span>
+              {ps.savedState && (
+                <span
+                  className={
+                    "text-micro font-medium rounded-pill px-2 py-0.5 shrink-0 " +
+                    (unverified
+                      ? "bg-panel text-muted border border-line"
+                      : "bg-okSoft text-ok border border-okLine")
+                  }
+                  data-testid={`${tp}-saved-pill`}
+                >
+                  {unverified ? t("providerSetup.savedUnverified") : t("providerSetup.verifiedBadge")}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              className="aik-btn px-3 py-2 rounded-tok border border-line bg-panel text-caption font-medium text-ink hover:border-lineStrong shrink-0"
+              data-testid={`${tp}-replace-${f.key}`}
+              onClick={() => {
+                setReplacingKeys((cur) => ({ ...cur, [f.key]: true }));
+                setMaskedInput((cur) => ({ ...cur, [f.key]: false }));
+              }}
             >
-              {info?.needs_key ? <>{t("providerSetup.testedSaved")}</> : <>{t("providerSetup.detected")}</>}
-            </span>
+              {t("providerSetup.replaceKey")}
+            </button>
+            <button
+              type="button"
+              className="aik-btn px-3 py-2 rounded-tok border border-danger/30 bg-panel text-caption font-medium text-danger hover:border-danger shrink-0"
+              data-testid={`${tp}-clear-${f.key}`}
+              onClick={handleClearSecret}
+            >
+              {t("providerSetup.clearKey")}
+            </button>
+          </div>
+          <p className="text-caption text-faint mt-1">{t("providerSetup.storedMaskedHint")}</p>
+        </div>
+      );
+    }
+
+    return (
+      <div key={f.key}>
+        <label className={label}>{f.label}</label>
+        <div className="flex gap-2">
+          <div className="relative flex-1 min-w-0">
+            <input
+              className={
+                input +
+                (ps.savedState && testable
+                  ? " border-ok pr-32"
+                  : f.secret
+                    ? " border-line pr-14"
+                    : " border-line")
+              }
+              type={f.secret ? (hideWhileTyping ? "password" : "text") : "text"}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={f.secret && ps.credentialed && !ps.dirty ? "••••••••••••" : f.placeholder}
+              value={ps.fields[f.key] || ""}
+              data-testid={`${tp}-field-${f.key}`}
+              onChange={(e) => ps.setFieldValue(f.key, e.target.value)}
+              onBlur={f.secret ? undefined : () => void ps.saveField(f.key)}
+            />
+            {f.secret && !(ps.savedState && testable) && (
+              <button
+                type="button"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-micro text-muted hover:text-ink px-1.5 py-0.5 rounded"
+                data-testid={`${tp}-toggle-visibility-${f.key}`}
+                onClick={() =>
+                  setMaskedInput((cur) => ({ ...cur, [f.key]: !cur[f.key] }))
+                }
+              >
+                {hideWhileTyping ? t("providerSetup.showKey") : t("providerSetup.hideKey")}
+              </button>
+            )}
+            {ps.fieldSaved === f.key && (
+              <span
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-micro font-medium text-ok bg-okSoft rounded-pill px-2 py-0.5 pointer-events-none"
+                data-testid={`${tp}-field-saved-${f.key}`}
+              >
+                {t("providerSetup.saved")}
+              </span>
+            )}
+            {/* §39: state lives IN the field — no status lines below. */}
+            {ps.savedState && testable && (
+              <span
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-micro font-medium text-ok bg-okSoft rounded-pill px-2 py-0.5 pointer-events-none"
+                data-testid={`${tp}-saved-pill`}
+              >
+                {info?.needs_key
+                  ? ps.verify.unverified
+                    ? t("providerSetup.savedUnverified")
+                    : t("providerSetup.testedSaved")
+                  : t("providerSetup.detected")}
+              </span>
+            )}
+          </div>
+          {testable && (
+            <button
+              type="button"
+              className="px-4 rounded-tok border border-accent bg-accent text-caption font-medium text-white hover:opacity-90 shrink-0 disabled:opacity-40 transition-opacity duration-fast ease-tok"
+              onClick={() => ps.runTestAndSave()}
+              disabled={ps.verify.state === "testing" || (!ps.secretFilled && !ps.credentialed)}
+              data-testid={`${tp}-test`}
+            >
+              {ps.verify.state === "testing" ? "…" : info?.needs_key ? t("providerSetup.test") : t("providerSetup.detect")}
+            </button>
           )}
         </div>
-        {testable && (
-          <button
-            className="px-4 rounded-lg border border-line text-[13px] font-medium text-ink hover:border-lineStrong shrink-0 disabled:opacity-40"
-            onClick={() => ps.runTestAndSave()}
-            disabled={ps.verify.state === "testing" || (!ps.secretFilled && !ps.credentialed)}
-            data-testid={`${tp}-test`}
-          >
-            {ps.verify.state === "testing" ? "…" : info?.needs_key ? t("providerSetup.test") : t("providerSetup.detect")}
-          </button>
+        {(showSkipVerify || replacingKeys[f.key]) && (
+          <div className="flex flex-wrap items-center gap-3 mt-2">
+            {showSkipVerify && (
+              <button
+                type="button"
+                className="text-caption text-muted hover:text-ink underline decoration-line underline-offset-2 disabled:opacity-40"
+                disabled={ps.verify.state === "testing" || !ps.secretFilled}
+                data-testid={`${tp}-save-unverified`}
+                onClick={() => void ps.runSaveWithoutVerify?.()}
+              >
+                {t("providerSetup.saveWithoutVerify")}
+              </button>
+            )}
+            {replacingKeys[f.key] && (
+              <button
+                type="button"
+                className="text-caption text-muted hover:text-ink"
+                data-testid={`${tp}-cancel-replace-${f.key}`}
+                onClick={() => {
+                  ps.setFieldValue(f.key, "");
+                  setReplacingKeys((cur) => ({ ...cur, [f.key]: false }));
+                }}
+              >
+                {t("providerSetup.cancelReplace")}
+              </button>
+            )}
+          </div>
         )}
+        {f.help && <p className="text-caption text-faint mt-1">{f.help}</p>}
       </div>
-      {f.help && <p className="text-caption text-faint mt-1">{f.help}</p>}
-    </div>
-  );
+    );
+  };
 
   return (
     <div>
       <ProviderReadStatus ps={ps} tp={tp} />
-      <button className="text-[12.5px] text-muted hover:text-ink" onClick={ps.backToGallery} data-testid={`${tp}-back`}>
+      <button className="text-caption text-muted hover:text-ink" onClick={ps.backToGallery} data-testid={`${tp}-back`}>
         {t("providerSetup.allProviders")}
       </button>
       <div className="flex items-center gap-3 mt-3 mb-1">
         <ProviderMark name={info?.name || ""} title={info?.title || ""} size={36} />
         <span className="min-w-0">
-          <span className="block text-[15px] font-semibold leading-tight">{info?.title}</span>
+          <span className="block text-body font-semibold leading-tight">{info?.title}</span>
           {info ? ps.statusFor(info) : null}
         </span>
       </div>
@@ -847,7 +1057,7 @@ export function ProviderForm({
                   role="radio"
                   aria-checked={active}
                   className={
-                    "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12.5px] whitespace-nowrap transition-colors " +
+                    "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-caption whitespace-nowrap transition-colors " +
                     (active
                       ? "bg-panel text-ink font-medium shadow-sm ring-1 ring-line"
                       : "text-muted hover:text-ink")
@@ -857,7 +1067,7 @@ export function ProviderForm({
                 >
                   {c.label}
                   {c.tag && (
-                    <span className="text-micro font-semibold uppercase tracking-wide text-accent bg-accentSoft rounded-full px-1.5 py-px">
+                    <span className="text-micro font-semibold uppercase tracking-wide text-accent bg-accentSoft rounded-pill px-1.5 py-px">
                       {c.tag}
                     </span>
                   )}
@@ -866,38 +1076,52 @@ export function ProviderForm({
             })}
           </div>
 
-          <div className="mt-2.5 rounded-xl border border-line bg-paper/60 px-4 pb-3.5 pt-3">
-            {selected?.desc && <p className="text-[12px] text-muted">{selected.desc}</p>}
+          <div className="mt-2.5 rounded-tokcard border border-line bg-paper/60 px-4 pb-3.5 pt-3">
+            {selected?.desc && <p className="text-caption text-muted">{selected.desc}</p>}
             {selected?.command && (
               <button
-                className="mt-2.5 inline-flex items-center gap-2 rounded-lg border border-line bg-panel px-2.5 py-1.5 text-[12px] font-mono text-ink hover:border-lineStrong"
+                className="mt-2.5 inline-flex items-center gap-2 rounded-tok border border-line bg-panel px-2.5 py-1.5 text-caption font-mono text-ink hover:border-lineStrong"
                 onClick={() => void navigator.clipboard?.writeText(selected.command || "")}
                 title={t("providerSetup.copyCommand")}
                 data-testid={`${tp}-cmd-copy`}
               >
                 {selected.command}
-                <span className="font-sans text-[11px] text-faint">⧉</span>
+                <span className="font-sans text-micro text-faint">⧉</span>
               </button>
             )}
             {methodFields.map((f) => fieldRow(f, false))}
-            <div className="mt-3.5 flex items-center justify-between gap-3 border-t border-line pt-3">
+            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
               {ps.savedState ? (
                 <span className="text-caption font-medium text-ok" data-testid={`${tp}-saved-pill`}>
-                  {t("providerSetup.testedSaved")}
+                  {ps.verify.unverified ? t("providerSetup.savedUnverified") : t("providerSetup.testedSaved")}
                 </span>
               ) : (
                 <span className="text-caption text-faint">
                   {t("providerSetup.testHint")}
                 </span>
               )}
-              <button
-                className="shrink-0 rounded-lg border border-accent bg-accent px-4 py-1.5 text-[13px] font-medium text-white hover:brightness-105 disabled:opacity-40"
-                onClick={() => ps.runTestAndSave()}
-                disabled={ps.verify.state === "testing"}
-                data-testid={`${tp}-test`}
-              >
-                {ps.verify.state === "testing" ? "…" : <>{t("providerSetup.testSave")}</>}
-              </button>
+              <div className="flex items-center gap-2">
+                {ps.runSaveWithoutVerify && (
+                  <button
+                    type="button"
+                    className="shrink-0 rounded-tok border border-line bg-panel px-3 py-1.5 text-caption font-medium text-muted hover:text-ink hover:border-lineStrong disabled:opacity-40"
+                    onClick={() => void ps.runSaveWithoutVerify?.()}
+                    disabled={ps.verify.state === "testing"}
+                    data-testid={`${tp}-save-unverified`}
+                  >
+                    {t("providerSetup.saveWithoutVerify")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="shrink-0 rounded-tok border border-accent bg-accent px-4 py-1.5 text-caption font-medium text-white hover:opacity-90 disabled:opacity-40"
+                  onClick={() => ps.runTestAndSave()}
+                  disabled={ps.verify.state === "testing"}
+                  data-testid={`${tp}-test`}
+                >
+                  {ps.verify.state === "testing" ? "…" : <>{t("providerSetup.testSave")}</>}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -905,24 +1129,26 @@ export function ProviderForm({
 
       {info?.needs_key && KEY_HELP[sel] && (
         <p className="text-caption text-faint mt-2">
-          No key yet?{" "}
+          {t("providerSetup.noKeyYet")}{" "}
           <button
+            type="button"
             className="text-muted underline decoration-line underline-offset-2 hover:text-ink"
             onClick={() => openExternal(KEY_HELP[sel].url)}
           >
-            Create one at {KEY_HELP[sel].label} ↗
+            {t("providerSetup.createKeyAt", { label: KEY_HELP[sel].label })}
           </button>{" "}
-          — takes about a minute.
+          {t("providerSetup.takesMinute")}
         </p>
       )}
       {info && !info.needs_key && (
         <p className="text-caption text-faint mt-2">
-          No API key needed — Ollama runs models on this computer.{" "}
+          {t("providerSetup.ollamaNoKey")}{" "}
           <button
+            type="button"
             className="text-muted underline decoration-line underline-offset-2 hover:text-ink"
             onClick={() => openExternal("https://ollama.com/download")}
           >
-            Install Ollama ↗
+            {t("providerSetup.installOllama")}
           </button>
         </p>
       )}
@@ -937,11 +1163,12 @@ export function ProviderForm({
         if (!ps.showEndpoint)
           return (
             <button
-              className="block self-start text-[12.5px] text-muted hover:text-ink mt-4"
+              type="button"
+              className="block self-start text-caption text-muted hover:text-ink mt-4"
               onClick={() => ps.setShowEndpoint(true)}
               data-testid={`${tp}-endpoint-link`}
             >
-              Custom endpoint ⌄
+              {t("providerSetup.customEndpoint")}
             </button>
           );
         return (
@@ -959,7 +1186,7 @@ export function ProviderForm({
               />
               {ps.fieldSaved === ep.key && (
                 <span
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-medium text-ok bg-okSoft rounded-full px-2 py-0.5 pointer-events-none"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-micro font-medium text-ok bg-okSoft rounded-pill px-2 py-0.5 pointer-events-none"
                   data-testid={`${tp}-field-saved-${ep.key}`}
                 >
                   {t("providerSetup.saved")}
@@ -972,8 +1199,8 @@ export function ProviderForm({
       })()}
 
       {/* Error line: fixed height so failures never reflow the form. */}
-      <div className="mt-3 min-h-[19px] text-[12.5px]">
-        {ps.verify.state === "error" && <span className="text-warnInk">{ps.verify.msg}</span>}
+      <div className="mt-3 min-h-[19px] text-caption">
+        {ps.verify.state === "error" && <span className="text-warnInk" role="alert">{ps.verify.msg}</span>}
       </div>
       {footer}
     </div>

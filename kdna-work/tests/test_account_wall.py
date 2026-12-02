@@ -26,6 +26,7 @@ def wall(tmp_path, monkeypatch):
     state = tmp_path / "state"
     state.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("COWORKER_STATE_DIR", str(state))
+    monkeypatch.delenv("COWORKER_PORT", raising=False)
     monkeypatch.setenv(account_wall.ENV_VAULT, "file")
     monkeypatch.setenv(account_wall.ENV_FILE_VAULT, str(state / "wall-session.json"))
     monkeypatch.setenv(account_wall.ENV_BASE_URL, "https://account.test")

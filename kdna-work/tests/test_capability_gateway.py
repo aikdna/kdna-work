@@ -380,7 +380,7 @@ def test_default_config_keeps_97_tool_pool_and_codemode_outbound_untouched(tmp_p
     manager = SessionManager(workspace=tmp_path, data_dir=tmp_path / ".coworker")
     engine = manager.get_engine("s-gw-default", agent="cowork", workspace=str(tmp_path))
 
-    assert len(engine.registry.schemas()) == 97
+    assert len(engine.registry.schemas()) == 100
     assert engine.capability_gateway is False
     assert engine._extra_tool_spec("search_capabilities") is None
     assert engine._extra_tool_spec("describe_capability") is None
@@ -392,9 +392,9 @@ def test_default_config_keeps_97_tool_pool_and_codemode_outbound_untouched(tmp_p
     assert "search_capabilities" not in codemode_names
     assert "describe_capability" not in codemode_names
 
-    # Enabling capability_gateway exposes the 2 tools outside the 97-tool registry.
+    # Enabling capability_gateway exposes the 2 tools outside the 100-tool registry.
     engine.capability_gateway = True
-    assert len(engine.registry.schemas()) == 97
+    assert len(engine.registry.schemas()) == 100
     gw_names = {s["function"]["name"] for s in (engine.outbound_tools() or [])}
     assert {"search_capabilities", "describe_capability"} <= gw_names
     assert engine.registry.get("search_capabilities") is None

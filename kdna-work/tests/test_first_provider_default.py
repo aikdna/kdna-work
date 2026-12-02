@@ -15,6 +15,7 @@ def first_setup(tmp_path, monkeypatch):
             monkeypatch.delenv(descriptor.env_key, raising=False)
     monkeypatch.setattr(SessionManager, "_ollama_alive", lambda self: False)
     monkeypatch.setattr(SessionManager, "_maybe_autotitle", lambda *_: None)
+    monkeypatch.setattr(SessionManager, "_maybe_learn_personal_context", lambda *_, **__: None)
 
     routed_models = []
 

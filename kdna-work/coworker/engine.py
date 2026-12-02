@@ -4097,6 +4097,10 @@ class TurnEngine:
                 continue
             seen.add(name)
             unique.append(schema)
+        if unique and bool(getattr(self, "stable_prefix", False)):
+            from .cache_policy import canonical_tools
+
+            unique = canonical_tools(unique) or []
         return unique or None
 
     def _outbound_tools(self) -> Optional[list[dict]]:

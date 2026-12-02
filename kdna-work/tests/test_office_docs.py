@@ -177,6 +177,8 @@ def test_office_document_registered_in_files_and_code_files(tmp_path: Path):
             "replace_docx_text",
             "read_docx",
             "read_xlsx",
+            "read_pptx",
+            "read_pdf",
         }
 
 
@@ -858,10 +860,10 @@ def test_read_xlsx_exposes_source_rows_and_number_formats(tmp_path: Path):
         result = reg.execute("office_document", {"action": "read_xlsx", "path": path, "max_rows": 3})
         assert result["ok"], result
         sheet = result["sheets"][0]
-        assert sheet["rows"] == [["Item", "Amount", "Flag"], ["Input", 0.98, True], ["Calculated", "=B2"]]
+        assert sheet["rows"] == [["Item", "Amount", "Flag"], ["Input", 0.98, True], ["Calculated", 0.98]]
         assert sheet["truncated"] is True
         assert sheet["row_count"] == 3 and sheet["col_count"] == 3
-        assert sheet["formulas"] == [{"cell": "B4", "formula": "=B2", "value": None}]
+        assert sheet["formulas"] == [{"cell": "B4", "formula": "=B2", "value": 0.98}]
         assert sheet["row_numbers"] == [1, 2, 4]
         assert sheet["number_formats"] == {number_format: ["B2"], "#,##0.00": ["B4"]}
 

@@ -597,6 +597,7 @@ def test_server_sets_explicit_websocket_frame_limit(tmp_path, monkeypatch):
     seen = {}
     fake_app = object()
 
+    monkeypatch.delenv("COWORKER_PORT", raising=False)
     monkeypatch.setattr(server_run, "_ensure_ca_bundle", lambda: None)
     monkeypatch.setattr(server_run, "_exit_when_orphaned", lambda: None)
     monkeypatch.setattr(server_run, "build_app", lambda *args: fake_app)
@@ -607,6 +608,7 @@ def test_server_sets_explicit_websocket_frame_limit(tmp_path, monkeypatch):
     )
 
     server_run.main(["--cwd", str(tmp_path), "--port", "8766"])
+    monkeypatch.delenv("COWORKER_PORT", raising=False)
 
     assert seen["app"] is fake_app
     assert seen["ws_max_size"] == server_run._WS_MAX_FRAME_BYTES

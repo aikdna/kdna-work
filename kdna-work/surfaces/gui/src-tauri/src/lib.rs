@@ -20,7 +20,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use kdnawork_stt::{Dictation, DownloadProgress};
+use kdnawork_stt::{Dictation, DownloadProgress, WhisperModelStatus};
 use serde::Serialize;
 use tauri::{
     menu::{Menu, MenuItem},
@@ -539,8 +539,12 @@ struct VoiceInputStatus {
     model_verified: bool,
     test_passed: bool,
     download_in_progress: bool,
+    model_id: &'static str,
     model_name: &'static str,
     model_bytes: u64,
+    language: String,
+    multilingual: bool,
+    available_models: Vec<WhisperModelStatus>,
     supported: bool,
     device_summary: String,
     compatibility_reason: Option<String>,
@@ -558,8 +562,12 @@ fn voice_input_status(dictation: &Dictation, ownership: &Mutex<DictationOwner>) 
         model_verified: status.model_verified,
         test_passed: status.test_passed,
         download_in_progress: status.download_in_progress,
+        model_id: status.model_id,
         model_name: status.model_name,
         model_bytes: status.model_bytes,
+        language: status.language,
+        multilingual: status.multilingual,
+        available_models: status.available_models,
         supported,
         device_summary,
         compatibility_reason,
@@ -689,17 +697,51 @@ fn cancel_dictation(state: tauri::State<Arc<Dictation>>, ownership: tauri::State
 }
 
 #[tauri::command]
+fn list_dictation_models(state: tauri::State<Arc<Dictation>>) -> Vec<WhisperModelStatus> {
+    state.available_models()
+}
+
+#[tauri::command]
+fn set_dictation_model(
+    state: tauri::State<Arc<Dictation>>,
+    ownership: tauri::State<VoiceOwner>,
+    model_id: String,
+) -> Result<VoiceInputStatus, String> {
+    let lock = ownership.lock().unwrap();
+    lock.idle()?;
+    state.set_model(&model_id)?;
+    drop(lock);
+    Ok(voice_input_status(&state, &ownership))
+}
+
+#[tauri::command]
+fn set_dictation_language(
+    state: tauri::State<Arc<Dictation>>,
+    ownership: tauri::State<VoiceOwner>,
+    language: String,
+) -> Result<VoiceInputStatus, String> {
+    state.set_language(&language)?;
+    Ok(voice_input_status(&state, &ownership))
+}
+
+#[tauri::command]
 async fn download_dictation_model(
     app: tauri::AppHandle,
     state: tauri::State<'_, Arc<Dictation>>,
     ownership: tauri::State<'_, VoiceOwner>,
+    model_id: Option<String>,
 ) -> Result<VoiceInputStatus, String> {
     let dictation = state.inner().clone();
     let ownership = ownership.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        dictation.install_default_model_with_progress(|progress: DownloadProgress| {
+        let on_progress = |progress: DownloadProgress| {
             let _ = app.emit("dictation-download-progress", progress);
-        })?;
+        };
+        if let Some(id) = model_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            dictation.install_model_with_progress(id, on_progress)?;
+        } else {
+            dictation.install_default_model_with_progress(on_progress)?;
+        }
         Ok::<VoiceInputStatus, String>(voice_input_status(&dictation, &ownership))
     })
     .await
@@ -715,11 +757,16 @@ fn cancel_dictation_model_download(state: tauri::State<Arc<Dictation>>) {
 async fn verify_dictation_model(
     state: tauri::State<'_, Arc<Dictation>>,
     ownership: tauri::State<'_, VoiceOwner>,
+    model_id: Option<String>,
 ) -> Result<VoiceInputStatus, String> {
     let dictation = state.inner().clone();
     let ownership = ownership.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        dictation.verify_default_model()?;
+        if let Some(id) = model_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            dictation.verify_model(id)?;
+        } else {
+            dictation.verify_default_model()?;
+        }
         Ok::<VoiceInputStatus, String>(voice_input_status(&dictation, &ownership))
     })
     .await
@@ -743,10 +790,18 @@ fn mark_dictation_test_passed(
 }
 
 #[tauri::command]
-fn delete_dictation_model(state: tauri::State<Arc<Dictation>>, ownership: tauri::State<VoiceOwner>) -> Result<VoiceInputStatus, String> {
+fn delete_dictation_model(
+    state: tauri::State<Arc<Dictation>>,
+    ownership: tauri::State<VoiceOwner>,
+    model_id: Option<String>,
+) -> Result<VoiceInputStatus, String> {
     let lock = ownership.lock().unwrap();
     lock.idle()?;
-    state.delete_default_model()?;
+    if let Some(id) = model_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        state.delete_model(id)?;
+    } else {
+        state.delete_default_model()?;
+    }
     drop(lock);
     Ok(voice_input_status(&state, &ownership))
 }
@@ -862,6 +917,9 @@ pub fn run() {
             set_tray_language,
             start_window_drag,
             get_dictation_status,
+            list_dictation_models,
+            set_dictation_model,
+            set_dictation_language,
             start_dictation,
             stop_dictation,
             dictation_result,

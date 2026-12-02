@@ -3525,14 +3525,22 @@ def create_app(manager: SessionManager) -> FastAPI:
 
     @app.post("/v1/providers")
     def providers_set(body: dict) -> dict[str, Any]:
+        from ..providers.discovery import invalidate_discovery_cache
+
         name = (body or {}).get("name", "")
         if not name:
             return {"ok": False, "error": "name required"}
-        return manager.set_provider(name, (body or {}).get("fields"))
+        result = manager.set_provider(name, (body or {}).get("fields"))
+        invalidate_discovery_cache(name)
+        return result
 
     @app.delete("/v1/providers/{name}")
     def providers_remove(name: str) -> dict[str, Any]:
-        return manager.remove_provider(name)
+        from ..providers.discovery import invalidate_discovery_cache
+
+        result = manager.remove_provider(name)
+        invalidate_discovery_cache(name)
+        return result
 
     @app.post("/v1/providers/verify")
     async def providers_verify(body: dict) -> dict[str, Any]:
@@ -3540,6 +3548,18 @@ def create_app(manager: SessionManager) -> FastAPI:
         name = (body or {}).get("name", "") or "openai"
         return await asyncio.to_thread(
             manager.verify_provider, name, (body or {}).get("fields")
+        )
+
+    @app.get("/v1/providers/{provider}/models")
+    async def providers_models(provider: str, refresh: bool = False) -> dict[str, Any]:
+        # Live cached model discovery with curated matrix fallback (sync httpx off-loop).
+        from ..providers.discovery import discover_provider_models
+
+        return await asyncio.to_thread(
+            discover_provider_models,
+            provider,
+            secrets=manager.secrets,
+            refresh=bool(refresh),
         )
 
     # -- settings (model API key) -----------------------------------------------

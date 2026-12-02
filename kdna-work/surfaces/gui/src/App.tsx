@@ -5,7 +5,8 @@ import { useTurnTiming } from "./useTurnTiming";
 import { revealResponseError } from "./responseDock";
 import { conversationVoiceOwner, voiceConversation, VOICE_TEST_OWNER } from "./dictationDraft";
 import {applyToolProposal, applyToolStarted, applyToolCompletion, settleUnfinishedTools, RECONNECT_DELAYS} from "./sessionRecovery";
-import { turnInputText } from "./humanize";
+import { displaySessionTitle, turnInputText } from "./humanize";
+import { MODELS_CHANGED } from "./modelEvents";
 import {AssistantActivity, assistantActivity, type AssistantPending} from "./components/AssistantActivity";
 import {AssistantProjectUpdates} from "./components/AssistantProjectUpdates";
 import { AssistantEntryState, AssistantSessionPanel } from "./components/AssistantWorkspace";
@@ -416,7 +417,10 @@ export function App() {
   // honest "Loading models…" chip (a hardcoded default presented a model the
   // backend never confirmed — the "preloaded GPT" false claim).
   const [model, setModel] = useState("");
+  const modelRef = useRef("");
+  modelRef.current = model;
   const [configuredDefaultModel, setConfiguredDefaultModel] = useState("");
+  const configuredDefaultModelRef = useRef("");
   const [emptyModelDraft, setEmptyModelDraft] = useState<{ owner: string; sessionId: string }>();
   const [models, setModels] = useState<string[]>([]);
   const [modelLabels, setModelLabels] = useState<Record<string, string>>({});
@@ -438,15 +442,6 @@ export function App() {
   const modeRequest = useRef<{ id: string; sessionId: string } | null>(null);
   const [modeError, setModeError] = useState<string | null>(null);
   const [modeCheckingSlow, setModeCheckingSlow] = useState(false);
-  useEffect(() => {
-    const checking = !modeError && !pendingMode && !modeReady;
-    if (!checking) {
-      setModeCheckingSlow(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setModeCheckingSlow(true), 650);
-    return () => window.clearTimeout(timer);
-  }, [modeError, pendingMode, modeReady]);
   const [modeConnectionEpoch, setModeConnectionEpoch] = useState(0);
   const reconnectState=useRef({key:"",attempts:0,seenReady:false});
   const [reconnecting,setReconnecting]=useState(false);
@@ -1875,6 +1870,19 @@ export function App() {
     !onboarding && !folderGateNeeded && !assistantNeedsName && !assistant.pending && (rawSurface!=="employee" || (employeeWritable && memberBinding.status==="ready" && employeeSessionId===sessionId));
   const sessionEntryReady = sessionConnectionReady && (surface === "session" || projectAssistantReady);
   sessionEntryReadyRef.current = sessionEntryReady;
+  const sessionSurfaceVisible = (rawSurface === "session" || rawSurface === "employee") && surface !== "kdna";
+  useEffect(() => {
+    setModeCheckingSlow(false);
+    const checking =
+      sessionSurfaceVisible &&
+      sessionConnectionReady &&
+      !modeError &&
+      !pendingMode &&
+      (!modeReady || confirmedModeSession.current !== sessionId);
+    if (!checking) return;
+    const timer = window.setTimeout(() => setModeCheckingSlow(true), 650);
+    return () => window.clearTimeout(timer);
+  }, [sessionSurfaceVisible, sessionConnectionReady, modeError, pendingMode, modeReady, sessionId]);
   useEffect(() => {
     if (!sessionEntryReady) return;
     try { localStorage.setItem(LAST_CONVERSATION_KIND_KEY, assistantConversation ? "assistant" : "ordinary"); }
@@ -2203,11 +2211,17 @@ export function App() {
   }, []);
 
   // Reveal the UI once boot has settled AND the restored session is connected (or we're showing
-  // the folder gate). Latched, so later reconnects never flash the splash again.
+  // the folder gate or first-run onboarding/naming). Latched, so later reconnects never flash.
   useEffect(() => {
     if (uiReady || booting) return;
+    if (accountReady && !sessionRestoring && (onboarding || assistantNeedsName)) {
+      finaleStarted.current = true;
+      setBootFinale(false);
+      setUiReady(true);
+      return;
+    }
     if (connected || showGate) revealShell();
-  }, [uiReady, booting, connected, showGate, revealShell]);
+  }, [uiReady, booting, connected, showGate, accountReady, sessionRestoring, onboarding, assistantNeedsName, revealShell]);
   // Safety net: if the restored session never reports connected (backend slow/unreachable), reveal
   // the UI anyway. Boot already passed the health check, so a live connect is sub-second; this only
   // bites in the failure case, so keep it short.
@@ -2239,12 +2253,36 @@ export function App() {
     return getSettings()
       .then((s) => {
         if (accountAccess.current !== access) return;
-        setModels(s.models || []);
+        const nextModels = s.models || [];
+        const prevDefault = configuredDefaultModelRef.current;
+        const nextDefault = s.model_ready === true ? s.model || "" : "";
+        setModels(nextModels);
         setModelLabels(s.model_labels || {});
         setModelContextWindows(s.model_context_windows || {});
         setContextBar(s.context_bar === true);
         setModelReady(s.model_ready);
-        setConfiguredDefaultModel(s.model_ready === true ? s.model || "" : "");
+        configuredDefaultModelRef.current = nextDefault;
+        setConfiguredDefaultModel(nextDefault);
+        const currentModel = modelRef.current;
+        if (s.model_ready === true && nextDefault && currentModel) {
+          const removedFromCatalog = nextModels.length > 0 && !nextModels.includes(currentModel);
+          const followedOldDefault =
+            Boolean(prevDefault) && currentModel === prevDefault && nextDefault !== prevDefault;
+          const switchedFromLocalOllama =
+            currentModel.startsWith("ollama:") &&
+            !nextDefault.startsWith("ollama:") &&
+            currentModel !== nextDefault;
+          if (removedFromCatalog || followedOldDefault || switchedFromLocalOllama) {
+            setModel(nextDefault);
+            sessionRef.current?.setModel?.(nextDefault);
+          }
+        } else if (
+          s.model_ready === false &&
+          nextModels.length === 0 &&
+          currentModel.startsWith("ollama:")
+        ) {
+          setModel("");
+        }
         if (s.surfaces) setSurfaces(s.surfaces);
         if (s.base_space) setBaseSpace(s.base_space);
         if (s.scratch_base) setScratchBase(s.scratch_base);
@@ -2252,6 +2290,15 @@ export function App() {
       })
       .catch(() => {});
   };
+
+  useEffect(() => {
+    const onModelsChanged = () => {
+      if (accountAccess.current.ready) void loadSettings();
+    };
+    window.addEventListener(MODELS_CHANGED, onModelsChanged);
+    return () => window.removeEventListener(MODELS_CHANGED, onModelsChanged);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!accountReady) { setSessionRestoring(true); return; }
@@ -4177,7 +4224,7 @@ export function App() {
   // compromise between two lines.
   const hasHistory = items.length > 0;
   const activeInfo = sessions.find((s) => s.session_id === sessionId);
-  const activeTitle = activeInfo?.title || t("shell.newSession");
+  const activeTitle = displaySessionTitle(activeInfo?.title, t);
 
   const desktop = isTauri();
   // Dev-only: `?overlay=1` simulates the desktop overlay layout in the browser (adds the
@@ -4233,19 +4280,6 @@ export function App() {
         setWallChecking(false);
       }}
     />;
-  }
-
-  if (accountReady && assistantNeedsName) {
-    return (
-      <SuperAssistantNaming
-        showProgress={isTauri() || onboarding}
-        onSave={assistant.save}
-        onDone={() => {
-          setBootFinale(false);
-          setSurface("super-assistant");
-        }}
-      />
-    );
   }
 
   if (bootError || wallUnavailable || (wallReady && needsFreshContext && !assistant.loading && !assistant.pending)) {
@@ -4308,12 +4342,16 @@ export function App() {
     );
   }
 
+  // First-run onboarding: ONE continuous 3-step flow (Step 0 Name -> Step 1 Model -> Step 2 Workspace)
+  // so naming the Super Assistant flows straight into model setup with zero boot-splash flash.
   if (accountReady && onboarding) {
     const homeMatch = baseSpace?.match(/^(\/Users\/[^/]+|\/home\/[^/]+)/);
     const suggestedWs = workspace || (homeMatch ? `${homeMatch[1]}/Documents/KDNA Work` : "");
     return (
       <Onboarding
+        needsName={assistantNeedsName}
         assistantName={assistant.snapshot?.identity?.name || ""}
+        onSaveAssistantName={assistant.save}
         defaultWorkspace={suggestedWs}
         onWorkspaceSelected={(path) => {
           setWorkspace(path);
@@ -4321,8 +4359,14 @@ export function App() {
         }}
         onDone={(next) => {
           setOnboarding(false);
-          getHealth().then((h) => setModel(h.model)).catch(() => {});
-          void loadSettings();
+          void loadSettings().then((nextSettings) => {
+            if (nextSettings?.model_ready === true && nextSettings.model) {
+              setModel(nextSettings.model);
+            } else {
+              getHealth().then((h) => setModel(h.model)).catch(() => {});
+            }
+          });
+          void assistantModelSetup.refresh();
           if (next === "gallery") {
             openSettings("personas");
           } else if (next === "automations") {
@@ -4331,10 +4375,24 @@ export function App() {
             startNewSession();
             setTimeout(openSpace, 80);
           } else if (next === "super-assistant") {
-            announceWallChanged();
             setSurface("super-assistant");
             void openAssistant();
           }
+        }}
+      />
+    );
+  }
+
+  // Post-onboarding naming fallback (e.g. an already-onboarded workspace switching to a new account
+  // whose Super Assistant has not been named yet).
+  if (accountReady && assistantNeedsName) {
+    return (
+      <SuperAssistantNaming
+        showProgress={false}
+        onSave={assistant.save}
+        onDone={() => {
+          setBootFinale(false);
+          setSurface("super-assistant");
         }}
       />
     );
@@ -4508,7 +4566,7 @@ export function App() {
               configurationDisabled={projectAssistantSurface || (employeeSurface && !employeeSessionReady)}
               modeReady={modeReady && confirmedModeSession.current === sessionId && (!employeeSurface || employeeSessionReady)}
               /* Role-specific connection status and the ordinary status share the input area. */
-              modeStatusVisible={!projectAssistantSurface && !employeeSurface && sessionConnectionReady && !assistantConversation}
+              modeStatusVisible={surface === "session" && !kdnaMode && !projectAssistantSurface && !employeeSurface && sessionConnectionReady && !assistantConversation}
               modePending={!!pendingMode}
               modeError={modeError}
               onModeReconnect={() => {reconnectState.current.attempts=0;setModeConnectionEpoch((value) => value + 1);}}
@@ -4588,29 +4646,29 @@ export function App() {
           on the action (rev 2); auto-dismisses with the 5s drain bar. */}
       {runToast && (
         <div
-          className="fixed top-3 right-3 z-[45] w-[290px] bg-panel border border-line rounded-xl shadow-lg px-3.5 pt-3 pb-2.5"
+          className="fixed top-3 right-3 z-[45] w-[290px] bg-panel border border-line rounded-tokmd shadow-e3 px-3.5 pt-3 pb-2.5"
           data-testid="automation-toast"
         >
-          <div className="flex items-center gap-2 text-[12.5px] font-semibold">
+          <div className="flex items-center gap-2 text-caption font-semibold">
             <span className="w-[7px] h-[7px] rounded-full bg-faint toast-pulse" />
-            Automation started
+            {t("app.automationStarted")}
           </div>
-          <div className="text-[12.5px] text-muted mt-0.5 ml-[15px] truncate">
-            {runToast.title} · {runToast.time} run
+          <div className="text-caption text-muted mt-0.5 ml-[15px] truncate">
+            {t("app.automationRunMeta", { title: runToast.title, time: runToast.time })}
           </div>
           <div className="flex items-center justify-between ml-[15px] mt-1.5">
             <button
-              className="text-[12.5px] text-accent font-medium"
+              className="text-caption text-accent font-medium"
               data-testid="toast-view-run"
               onClick={() => {
                 selectSession(runToast.sessionId, runToast.workspace, runToast.agent);
                 setRunToast(null);
               }}
             >
-              View run ›
+              {t("app.automationViewRun")}
             </button>
             <button
-              className="text-[12px] text-faint px-0.5"
+              className="text-caption text-faint px-0.5"
               data-testid="toast-dismiss"
               title={t("common.dismiss")}
               onClick={() => setRunToast(null)}
@@ -4894,8 +4952,8 @@ export function App() {
             const targetSessionId = startNewSession();
             prefillComposer(
               description
-                ? `Build a new skill for me: ${description}`
-                : "Build a new skill for me: (describe what the skill should do)",
+                ? t("app.createSkillPrefillWithDesc", { description })
+                : t("app.createSkillPrefillEmpty"),
               undefined, targetSessionId,
             );
           }}
@@ -5607,8 +5665,7 @@ export function App() {
               onModelChange={(nextModel) => {
                 changeModel(nextModel);
                 void setDefaultModel(nextModel).catch(() => {}).then(() => {
-                  announceWallChanged();
-                  return loadSettings();
+                  return loadSettings().then(() => assistantModelSetup.refresh());
                 });
               }}
               workspace={workspace || baseSpace || ""}

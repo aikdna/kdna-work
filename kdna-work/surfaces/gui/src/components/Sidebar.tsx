@@ -36,6 +36,7 @@ import { PersonaGlyph, personaGlyph } from "./personaIcon";
 import { SearchModal } from "./SearchModal";
 import { baseName } from "../paths";
 import { showPersonas } from "../flags";
+import { displaySessionTitle } from "../humanize";
 import { SidebarActivity } from "./SidebarActivity";
 
 // Session surfaces shown as accordions, in display order. The surfaced personas drive this list
@@ -546,7 +547,7 @@ export function Sidebar(props: Props) {
   // A compact session row (mock §141 grouped/recent rows): one-line title + right-side indicators,
   // with the ⋮ actions kebab revealed on hover. Used in accordion bodies + grouped cards.
   const sessionRow = (s: SessionInfo, _opts: { showTime?: boolean } = {}) => {
-    const title = s.title || s.session_id;
+    const title = displaySessionTitle(s.title, t);
     const editing = editingId === s.session_id;
     const active = props.sessionSelectionActive !== false && s.session_id === props.activeSession;
     const commitRename = () => {
@@ -615,7 +616,7 @@ export function Sidebar(props: Props) {
   // they return, surface the persona on hover (e.g. in the row tooltip) — not as a subtitle.
   const cardRow = (s: SessionInfo) => {
     const active = props.sessionSelectionActive !== false && s.session_id === props.activeSession;
-    const title = s.title || s.session_id;
+    const title = displaySessionTitle(s.title, t);
     const editing = editingId === s.session_id;
     const commitRename = () => {
       const next = editValue.trim();

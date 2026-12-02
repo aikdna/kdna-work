@@ -128,4 +128,4 @@ def test_tool_pool_is_untouched(tmp_path):
     (ws / ".coworker").mkdir(parents=True)
     manager = SessionManager(workspace=ws, data_dir=tmp_path / "state")
     engine = manager.get_engine("s-w173", agent="cowork", workspace=str(ws))
-    assert len(engine.registry.schemas()) == 97      # **94 ＋ 取回那件 ＋ find_symbol ＋ office_document**
+    assert len(engine.registry.schemas()) == 100     # **一件不删**

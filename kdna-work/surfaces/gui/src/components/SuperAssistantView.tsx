@@ -10,6 +10,7 @@ import {
 } from "../api";
 import type { SessionInfo } from "../types";
 import { parseSessionTimestamp } from "../timestamps";
+import { displaySessionTitle } from "../humanize";
 import { setLanguage } from "../i18n";
 import { PageShell, PageTitle } from "./PageShell";
 import { BrandMark } from "./BrandMark";
@@ -183,19 +184,19 @@ export function SuperAssistantNaming({
       <div className="ob-mark assistant-naming-mark" aria-hidden="true">
         <BrandMark size={164} mode="ambient" variant="ink" cropped accentCore />
       </div>
-      <p className="ob-eyebrow">{isZh ? "欢迎使用 kdna work" : "Welcome to kdna work"}</p>
+      <p className="ob-eyebrow">{t("onboarding.welcome")}</p>
       <h1 id="assistant-naming-title" className="ob-title">{t("superAssistant.namingTitle")}</h1>
       <AssistantNameForm onSave={onSave} onDone={onDone} minimal />
     </div>
     {showProgress && (
-      <footer className="ob-progress-footer" aria-label={isZh ? "设置进度" : "Setup progress"}>
+      <footer className="ob-progress-footer" aria-label={t("onboarding.progressAria")}>
         <div className="ob-progress-track" data-testid="naming-progress">
           <span className="ob-progress-seg is-active" />
           <span className="ob-progress-seg" />
           <span className="ob-progress-seg" />
         </div>
         <span className="ob-progress-label">
-          {isZh ? "1 / 3 · 命名助手" : "1 / 3 · Name"}
+          1 / 3 · {t("onboarding.stepName")}
         </span>
       </footer>
     )}
@@ -263,7 +264,7 @@ export function SuperAssistantView({ snapshot, loading, error, onRetry, onSave, 
             const timestamp = parseSessionTimestamp(row.updated_at);
             return <button key={row.session_id} className="assistant-history-row"
             onClick={() => onResumeAssistant?.(row.session_id, row.workspace, row.agent)}>
-            <span>{row.title || t("superAssistant.startConversation")}</span>
+            <span>{displaySessionTitle(row.title, t)}</span>
             <time>{Number.isFinite(timestamp) ? new Date(timestamp).toLocaleString() : ""}</time>
           </button>; })}</div>
         </> : <><h2>{t("superAssistant.historyPending")}</h2><p>{t("superAssistant.historyHelp")}</p></>)}

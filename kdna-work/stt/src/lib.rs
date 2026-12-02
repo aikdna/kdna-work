@@ -1,8 +1,8 @@
-//! A local, offline speech-to-text engine.
+//! A local, offline speech-to-text engine with multilingual Whisper model registry.
 //!
 //! This crate deliberately has no Tauri, UI, clipboard, or global-shortcut dependency. Hosts
 //! own their own UX and permission flows; they use [`Dictation`] for microphone capture,
-//! model provisioning, and final transcription.
+//! model provisioning, language selection, and final transcription.
 
 use std::{
     fs,
@@ -24,14 +24,152 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
-/// A reasonably fast English model for short kdna work prompts (~142 MB).
-pub const DEFAULT_MODEL_FILE: &str = "ggml-base.en.bin";
-pub const DEFAULT_MODEL_URL: &str =
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin";
-pub const DEFAULT_MODEL_BYTES: u64 = 147_964_211;
-pub const DEFAULT_MODEL_SHA256: &str =
-    "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002";
+/// Static metadata for one supported local Whisper GGML model artifact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WhisperModelSpec {
+    pub id: &'static str,
+    pub file_name: &'static str,
+    pub display_name: &'static str,
+    pub url: &'static str,
+    pub bytes: u64,
+    pub sha256: &'static str,
+    pub multilingual: bool,
+}
+
+/// Runtime availability snapshot for one model in [`WHISPER_MODELS`].
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct WhisperModelStatus {
+    pub id: &'static str,
+    pub file_name: &'static str,
+    pub display_name: &'static str,
+    pub bytes: u64,
+    pub multilingual: bool,
+    pub installed: bool,
+    pub verified: bool,
+    pub active: bool,
+}
+
+/// Multilingual Whisper Base model — default local speech recognition model (~141 MiB).
+pub const MODEL_BASE_MULTILINGUAL: WhisperModelSpec = WhisperModelSpec {
+    id: "ggml-base.bin",
+    file_name: "ggml-base.bin",
+    display_name: "Whisper Base Multilingual (local)",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
+    bytes: 147_951_465,
+    sha256: "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+    multilingual: true,
+};
+
+/// Multilingual Whisper Small model — higher multilingual accuracy (~465 MiB).
+pub const MODEL_SMALL_MULTILINGUAL: WhisperModelSpec = WhisperModelSpec {
+    id: "ggml-small.bin",
+    file_name: "ggml-small.bin",
+    display_name: "Whisper Small Multilingual (local)",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
+    bytes: 487_601_967,
+    sha256: "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+    multilingual: true,
+};
+
+/// Multilingual Whisper Large Turbo model — upstream whisper.cpp artifact name (~1.51 GiB).
+pub const MODEL_LARGE_TURBO_MULTILINGUAL: WhisperModelSpec = WhisperModelSpec {
+    id: "ggml-large-v3-turbo.bin",
+    file_name: "ggml-large-v3-turbo.bin",
+    display_name: "Whisper Large Turbo Multilingual (local)",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin",
+    bytes: 1_624_555_275,
+    sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+    multilingual: true,
+};
+
+/// Legacy English-only Whisper Base model, kept as an explicit option and preserved if already installed.
+pub const MODEL_BASE_EN: WhisperModelSpec = WhisperModelSpec {
+    id: "ggml-base.en.bin",
+    file_name: "ggml-base.en.bin",
+    display_name: "Whisper Base English (local)",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin",
+    bytes: 147_964_211,
+    sha256: "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
+    multilingual: false,
+};
+
+/// Ordered catalog of supported offline Whisper models.
+pub const WHISPER_MODELS: &[WhisperModelSpec] = &[
+    MODEL_BASE_MULTILINGUAL,
+    MODEL_SMALL_MULTILINGUAL,
+    MODEL_LARGE_TURBO_MULTILINGUAL,
+    MODEL_BASE_EN,
+];
+
+/// Default multilingual model constants (replaces legacy English-only default).
+pub const DEFAULT_MODEL_FILE: &str = MODEL_BASE_MULTILINGUAL.file_name;
+pub const DEFAULT_MODEL_URL: &str = MODEL_BASE_MULTILINGUAL.url;
+pub const DEFAULT_MODEL_BYTES: u64 = MODEL_BASE_MULTILINGUAL.bytes;
+pub const DEFAULT_MODEL_SHA256: &str = MODEL_BASE_MULTILINGUAL.sha256;
+pub const DEFAULT_LANGUAGE: &str = "auto";
+
 const WHISPER_SAMPLE_RATE: u32 = 16_000;
+const PREFS_FILE_NAME: &str = "stt-prefs.txt";
+
+/// Resolve a model specification by filename or short alias (e.g. `ggml-large-v3-turbo`).
+pub fn find_model(id_or_alias: &str) -> Option<&'static WhisperModelSpec> {
+    let trimmed = id_or_alias.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let low = trimmed.to_ascii_lowercase();
+    for spec in WHISPER_MODELS {
+        if spec.id.eq_ignore_ascii_case(&low) || spec.file_name.eq_ignore_ascii_case(&low) {
+            return Some(spec);
+        }
+        let stem = spec.file_name.trim_end_matches(".bin");
+        if stem.eq_ignore_ascii_case(&low) {
+            return Some(spec);
+        }
+        let short = stem.trim_start_matches("ggml-");
+        if short.eq_ignore_ascii_case(&low) {
+            return Some(spec);
+        }
+    }
+    None
+}
+
+/// Normalize and validate a Whisper decoding language (`"auto"`, `"zh"`, `"en"`, or ISO 639-1).
+pub fn normalize_language(raw: &str) -> Result<String, String> {
+    let low = raw.trim().to_ascii_lowercase();
+    if low.is_empty() || low == "auto" {
+        return Ok("auto".to_owned());
+    }
+    if low == "zh" || low.starts_with("zh-") || low.starts_with("zh_") || low == "chinese" {
+        return Ok("zh".to_owned());
+    }
+    if low == "en" || low.starts_with("en-") || low.starts_with("en_") || low == "english" {
+        return Ok("en".to_owned());
+    }
+    if low.len() == 2 && low.bytes().all(|b| b.is_ascii_lowercase()) {
+        return Ok(low);
+    }
+    Err(format!(
+        "Unsupported dictation language {raw:?}. Use \"auto\", \"zh\", \"en\", or a 2-letter ISO code."
+    ))
+}
+
+/// Compute the `FullParams::set_language` argument for `(model, configured_language)`.
+///
+/// English-only models always decode with `Some("en")`; multilingual models pass `None`
+/// for automatic language detection (`"auto"`) or `Some(lang)` for explicit decoding.
+pub fn effective_whisper_language<'a>(
+    spec: &WhisperModelSpec,
+    configured_language: &'a str,
+) -> Option<&'a str> {
+    if !spec.multilingual {
+        return Some("en");
+    }
+    match configured_language.trim() {
+        "" | "auto" => None,
+        explicit => Some(explicit),
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DictationStatus {
@@ -40,8 +178,12 @@ pub struct DictationStatus {
     pub model_verified: bool,
     pub test_passed: bool,
     pub download_in_progress: bool,
+    pub model_id: &'static str,
     pub model_name: &'static str,
     pub model_bytes: u64,
+    pub language: String,
+    pub multilingual: bool,
+    pub available_models: Vec<WhisperModelStatus>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -56,15 +198,20 @@ struct Recording {
     sample_rate: u32,
 }
 
+#[derive(Debug, Clone)]
+struct SttConfig {
+    model: &'static WhisperModelSpec,
+    language: String,
+}
+
 /// A reusable single-microphone dictation session manager.
 ///
 /// It records only while a host has explicitly started a session; audio is held in memory for
-/// that session and is never persisted. The downloaded recognition model is the only data kept
-/// under `model_dir`.
+/// that session and is never persisted. The downloaded recognition model(s) and selection prefs
+/// are the only data kept under `model_dir`.
 pub struct Dictation {
-    model_path: PathBuf,
-    verified_marker_path: PathBuf,
-    ready_marker_path: PathBuf,
+    model_dir: PathBuf,
+    config: Mutex<SttConfig>,
     commands: Sender<Command>,
     recording: Arc<Mutex<bool>>,
     // Live handle onto the in-flight recording's sample buffer (set by the capture worker
@@ -95,11 +242,11 @@ impl Dictation {
         let worker_recording = recording.clone();
         let worker_live = live.clone();
         thread::spawn(move || capture_worker(receiver, worker_recording, worker_live));
-        let model_path = model_dir.into().join(DEFAULT_MODEL_FILE);
+        let model_dir = model_dir.into();
+        let initial = load_initial_config(&model_dir);
         Self {
-            verified_marker_path: model_path.with_extension("bin.verified"),
-            ready_marker_path: model_path.with_extension("bin.ready"),
-            model_path,
+            model_dir,
+            config: Mutex::new(initial),
             commands,
             recording,
             live,
@@ -108,38 +255,153 @@ impl Dictation {
         }
     }
 
+    fn current_config(&self) -> SttConfig {
+        self.config
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_else(|_| SttConfig {
+                model: &MODEL_BASE_MULTILINGUAL,
+                language: DEFAULT_LANGUAGE.to_owned(),
+            })
+    }
+
+    fn model_paths(&self, spec: &WhisperModelSpec) -> (PathBuf, PathBuf, PathBuf) {
+        let model_path = self.model_dir.join(spec.file_name);
+        let verified_marker_path = model_path.with_extension("bin.verified");
+        let ready_marker_path = model_path.with_extension("bin.ready");
+        (model_path, verified_marker_path, ready_marker_path)
+    }
+
+    pub fn available_models(&self) -> Vec<WhisperModelStatus> {
+        let active_id = self.current_config().model.id;
+        WHISPER_MODELS
+            .iter()
+            .map(|spec| {
+                let (path, verified_marker, _) = self.model_paths(spec);
+                let installed = path.is_file();
+                let verified =
+                    installed && model_verification_marker_matches(&path, &verified_marker, spec);
+                WhisperModelStatus {
+                    id: spec.id,
+                    file_name: spec.file_name,
+                    display_name: spec.display_name,
+                    bytes: spec.bytes,
+                    multilingual: spec.multilingual,
+                    installed,
+                    verified,
+                    active: spec.id == active_id,
+                }
+            })
+            .collect()
+    }
+
+    pub fn active_model(&self) -> &'static WhisperModelSpec {
+        self.current_config().model
+    }
+
+    pub fn language(&self) -> String {
+        self.current_config().language
+    }
+
+    pub fn set_model(&self, model_id: &str) -> Result<DictationStatus, String> {
+        let spec = find_model(model_id)
+            .ok_or_else(|| format!("Unknown local voice model: {model_id:?}."))?;
+        if self.recording.lock().map(|r| *r).unwrap_or(false) {
+            return Err("Stop recording before switching the local voice model.".to_owned());
+        }
+        if self.download_in_progress.load(Ordering::SeqCst) {
+            return Err(
+                "Wait for or cancel the active download before switching the local voice model."
+                    .to_owned(),
+            );
+        }
+        let next = {
+            let mut guard = self
+                .config
+                .lock()
+                .map_err(|_| "Could not update voice model preference.".to_owned())?;
+            guard.model = spec;
+            guard.clone()
+        };
+        save_prefs(&self.model_dir, &next)?;
+        Ok(self.status())
+    }
+
+    pub fn set_language(&self, language: &str) -> Result<DictationStatus, String> {
+        let normalized = normalize_language(language)?;
+        let next = {
+            let mut guard = self
+                .config
+                .lock()
+                .map_err(|_| "Could not update dictation language preference.".to_owned())?;
+            guard.language = normalized;
+            guard.clone()
+        };
+        save_prefs(&self.model_dir, &next)?;
+        Ok(self.status())
+    }
+
     pub fn status(&self) -> DictationStatus {
-        let model_installed = self.model_path.is_file();
+        let cfg = self.current_config();
+        let (model_path, verified_marker_path, ready_marker_path) = self.model_paths(cfg.model);
+        let model_installed = model_path.is_file();
         let model_verified = model_installed
-            && model_verification_marker_matches(&self.model_path, &self.verified_marker_path);
+            && model_verification_marker_matches(&model_path, &verified_marker_path, cfg.model);
         DictationStatus {
             recording: self.recording.lock().map(|r| *r).unwrap_or(false),
             model_installed,
             model_verified,
-            test_passed: model_verified && self.ready_marker_path.is_file(),
+            test_passed: model_verified && ready_marker_path.is_file(),
             download_in_progress: self.download_in_progress.load(Ordering::SeqCst),
-            model_name: "Whisper Base English (local)",
-            model_bytes: DEFAULT_MODEL_BYTES,
+            model_id: cfg.model.id,
+            model_name: cfg.model.display_name,
+            model_bytes: cfg.model.bytes,
+            language: cfg.language,
+            multilingual: cfg.model.multilingual,
+            available_models: self.available_models(),
         }
     }
 
-    pub fn model_path(&self) -> &Path {
-        &self.model_path
+    pub fn model_path(&self) -> PathBuf {
+        self.model_dir.join(self.current_config().model.file_name)
     }
 
-    /// Downloads the default model atomically. Hosts should call this only after an explicit
-    /// user action because it is a sizeable download.
+    /// Downloads the currently active model atomically. Hosts should call this only after an
+    /// explicit user action because it is a sizeable download.
     pub fn install_default_model(&self) -> Result<(), String> {
         self.install_default_model_with_progress(|_| {})
     }
 
-    /// Downloads and verifies the default model atomically, reporting byte progress to the host.
+    /// Downloads and verifies the currently active model atomically, reporting byte progress.
     /// A canceled/failed transfer never replaces a previously verified model.
     pub fn install_default_model_with_progress(
         &self,
+        on_progress: impl FnMut(DownloadProgress),
+    ) -> Result<(), String> {
+        let spec = self.current_config().model;
+        self.install_spec_with_progress(spec, on_progress)
+    }
+
+    /// Selects (if valid) and downloads a specific model by id or alias.
+    pub fn install_model_with_progress(
+        &self,
+        model_id: &str,
+        on_progress: impl FnMut(DownloadProgress),
+    ) -> Result<(), String> {
+        let spec = find_model(model_id)
+            .ok_or_else(|| format!("Unknown local voice model: {model_id:?}."))?;
+        self.install_spec_with_progress(spec, on_progress)
+    }
+
+    fn install_spec_with_progress(
+        &self,
+        spec: &'static WhisperModelSpec,
         mut on_progress: impl FnMut(DownloadProgress),
     ) -> Result<(), String> {
-        if self.status().model_verified {
+        let (model_path, verified_marker_path, ready_marker_path) = self.model_paths(spec);
+        if model_path.is_file()
+            && model_verification_marker_matches(&model_path, &verified_marker_path, spec)
+        {
             return Ok(());
         }
         if self
@@ -152,23 +414,21 @@ impl Dictation {
         self.cancel_download.store(false, Ordering::SeqCst);
 
         let result = (|| {
-            let parent = self
-                .model_path
+            let parent = model_path
                 .parent()
                 .ok_or_else(|| "Could not determine the local model directory.".to_owned())?;
             fs::create_dir_all(parent)
                 .map_err(|e| format!("Could not create model directory: {e}"))?;
 
-            let partial = self.model_path.with_extension("bin.part");
-            // Per-read timeout, not overall: a 142 MB transfer legitimately takes minutes, but
-            // a stalled connection must surface as an error — the cancel flag is only observed
-            // between reads, so an indefinitely blocked read would also make Cancel unresponsive.
+            let partial = model_path.with_extension("bin.part");
+            // Per-read timeout, not overall: a large model transfer legitimately takes minutes,
+            // but a stalled connection must surface as an error so Cancel stays responsive.
             let agent = ureq::AgentBuilder::new()
                 .timeout_connect(std::time::Duration::from_secs(30))
                 .timeout_read(std::time::Duration::from_secs(30))
                 .build();
             let response = agent
-                .get(DEFAULT_MODEL_URL)
+                .get(spec.url)
                 .call()
                 .map_err(|e| format!("Could not download the local voice model: {e}"))?;
             let mut input = response.into_reader();
@@ -179,7 +439,7 @@ impl Dictation {
             let mut buffer = [0_u8; 64 * 1024];
             on_progress(DownloadProgress {
                 downloaded_bytes: 0,
-                total_bytes: DEFAULT_MODEL_BYTES,
+                total_bytes: spec.bytes,
             });
             loop {
                 if self.cancel_download.load(Ordering::SeqCst) {
@@ -198,12 +458,12 @@ impl Dictation {
                     .map_err(|e| format!("Could not save the local voice model: {e}"))?;
                 downloaded += count as u64;
                 if downloaded.saturating_sub(last_reported) >= 512 * 1024
-                    || downloaded == DEFAULT_MODEL_BYTES
+                    || downloaded == spec.bytes
                 {
                     last_reported = downloaded;
                     on_progress(DownloadProgress {
                         downloaded_bytes: downloaded,
-                        total_bytes: DEFAULT_MODEL_BYTES,
+                        total_bytes: spec.bytes,
                     });
                 }
             }
@@ -212,18 +472,18 @@ impl Dictation {
                 .map_err(|e| format!("Could not finish saving the local voice model: {e}"))?;
             drop(output);
 
-            verify_model_file(&partial)?;
-            if self.model_path.exists() {
-                fs::remove_file(&self.model_path)
+            verify_model_file(&partial, spec)?;
+            if model_path.exists() {
+                fs::remove_file(&model_path)
                     .map_err(|e| format!("Could not replace the local voice model: {e}"))?;
             }
-            fs::rename(&partial, &self.model_path)
+            fs::rename(&partial, &model_path)
                 .map_err(|e| format!("Could not install the local voice model: {e}"))?;
-            write_verification_marker(&self.model_path, &self.verified_marker_path)?;
-            let _ = fs::remove_file(&self.ready_marker_path);
+            write_verification_marker(&model_path, &verified_marker_path, spec)?;
+            let _ = fs::remove_file(&ready_marker_path);
             on_progress(DownloadProgress {
-                downloaded_bytes: DEFAULT_MODEL_BYTES,
-                total_bytes: DEFAULT_MODEL_BYTES,
+                downloaded_bytes: spec.bytes,
+                total_bytes: spec.bytes,
             });
             Ok(())
         })();
@@ -233,10 +493,23 @@ impl Dictation {
         result
     }
 
-    /// Verifies an already-installed model (including installs made by older app versions).
+    /// Verifies the currently active model (including installs made by older app versions).
     pub fn verify_default_model(&self) -> Result<(), String> {
-        verify_model_file(&self.model_path)?;
-        write_verification_marker(&self.model_path, &self.verified_marker_path)
+        let spec = self.current_config().model;
+        self.verify_spec(spec)
+    }
+
+    /// Verifies a specific model by id or alias.
+    pub fn verify_model(&self, model_id: &str) -> Result<(), String> {
+        let spec = find_model(model_id)
+            .ok_or_else(|| format!("Unknown local voice model: {model_id:?}."))?;
+        self.verify_spec(spec)
+    }
+
+    fn verify_spec(&self, spec: &WhisperModelSpec) -> Result<(), String> {
+        let (model_path, verified_marker_path, _) = self.model_paths(spec);
+        verify_model_file(&model_path, spec)?;
+        write_verification_marker(&model_path, &verified_marker_path, spec)
     }
 
     pub fn cancel_model_download(&self) {
@@ -244,21 +517,35 @@ impl Dictation {
     }
 
     pub fn mark_test_passed(&self) -> Result<(), String> {
-        if !self.status().model_verified {
+        let status = self.status();
+        if !status.model_verified {
             return Err("Verify the local voice model before testing it.".to_owned());
         }
-        fs::write(&self.ready_marker_path, b"ready")
+        let (_, _, ready_marker_path) = self.model_paths(self.current_config().model);
+        fs::write(&ready_marker_path, b"ready")
             .map_err(|e| format!("Could not save the voice input test result: {e}"))
     }
 
     pub fn delete_default_model(&self) -> Result<(), String> {
+        let spec = self.current_config().model;
+        self.delete_spec(spec)
+    }
+
+    pub fn delete_model(&self, model_id: &str) -> Result<(), String> {
+        let spec = find_model(model_id)
+            .ok_or_else(|| format!("Unknown local voice model: {model_id:?}."))?;
+        self.delete_spec(spec)
+    }
+
+    fn delete_spec(&self, spec: &WhisperModelSpec) -> Result<(), String> {
         self.cancel_model_download();
         self.cancel();
+        let (model_path, verified_marker_path, ready_marker_path) = self.model_paths(spec);
         for path in [
-            self.model_path.clone(),
-            self.model_path.with_extension("bin.part"),
-            self.verified_marker_path.clone(),
-            self.ready_marker_path.clone(),
+            model_path.clone(),
+            model_path.with_extension("bin.part"),
+            verified_marker_path,
+            ready_marker_path,
         ] {
             if path.exists() {
                 fs::remove_file(&path)
@@ -299,7 +586,14 @@ impl Dictation {
         if samples.len() < (sample_rate as usize / 4) {
             return Ok(String::new());
         }
-        transcribe(&self.model_path, &resample_mono(&samples, sample_rate))
+        let cfg = self.current_config();
+        let (model_path, _, _) = self.model_paths(cfg.model);
+        transcribe(
+            &model_path,
+            cfg.model,
+            &cfg.language,
+            &resample_mono(&samples, sample_rate),
+        )
     }
 
     /// Instantaneous input loudness of the in-flight recording, 0.0..=1.0 — RMS over the
@@ -334,14 +628,71 @@ impl Dictation {
     }
 }
 
-fn verify_model_file(path: &Path) -> Result<(), String> {
+fn load_initial_config(model_dir: &Path) -> SttConfig {
+    let prefs_path = model_dir.join(PREFS_FILE_NAME);
+    if let Ok(content) = fs::read_to_string(&prefs_path) {
+        let mut model: Option<&'static WhisperModelSpec> = None;
+        let mut language = DEFAULT_LANGUAGE.to_owned();
+        for line in content.lines() {
+            let Some((key, val)) = line.split_once('=') else {
+                continue;
+            };
+            match key.trim() {
+                "model" => {
+                    if let Some(found) = find_model(val) {
+                        model = Some(found);
+                    }
+                }
+                "language" => {
+                    if let Ok(norm) = normalize_language(val) {
+                        language = norm;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(selected) = model {
+            return SttConfig {
+                model: selected,
+                language,
+            };
+        }
+    }
+
+    // Preserve a previously installed legacy English-only model if the new multilingual
+    // default is not yet installed locally; fresh installs start on multilingual ggml-base.bin.
+    let multilingual_default = model_dir.join(MODEL_BASE_MULTILINGUAL.file_name);
+    let legacy_en = model_dir.join(MODEL_BASE_EN.file_name);
+    if !multilingual_default.is_file() && legacy_en.is_file() {
+        return SttConfig {
+            model: &MODEL_BASE_EN,
+            language: "en".to_owned(),
+        };
+    }
+
+    SttConfig {
+        model: &MODEL_BASE_MULTILINGUAL,
+        language: DEFAULT_LANGUAGE.to_owned(),
+    }
+}
+
+fn save_prefs(model_dir: &Path, cfg: &SttConfig) -> Result<(), String> {
+    fs::create_dir_all(model_dir)
+        .map_err(|e| format!("Could not create voice model directory: {e}"))?;
+    let prefs_path = model_dir.join(PREFS_FILE_NAME);
+    let body = format!("model={}\nlanguage={}\n", cfg.model.id, cfg.language);
+    fs::write(&prefs_path, body)
+        .map_err(|e| format!("Could not save voice input preferences: {e}"))
+}
+
+fn verify_model_file(path: &Path, spec: &WhisperModelSpec) -> Result<(), String> {
     let metadata =
         fs::metadata(path).map_err(|e| format!("Could not read the local voice model: {e}"))?;
-    if metadata.len() != DEFAULT_MODEL_BYTES {
+    if metadata.len() != spec.bytes {
         return Err(format!(
             "The local voice model is incomplete ({} of {} bytes).",
             metadata.len(),
-            DEFAULT_MODEL_BYTES
+            spec.bytes
         ));
     }
     let mut file =
@@ -358,7 +709,7 @@ fn verify_model_file(path: &Path) -> Result<(), String> {
         hasher.update(&buffer[..count]);
     }
     let actual = format!("{:x}", hasher.finalize());
-    if actual != DEFAULT_MODEL_SHA256 {
+    if actual != spec.sha256 {
         return Err(
             "The local voice model failed its checksum. Repair the download in Settings."
                 .to_owned(),
@@ -377,25 +728,33 @@ fn model_modified_millis(path: &Path) -> Option<u128> {
         .map(|duration| duration.as_millis())
 }
 
-fn write_verification_marker(model_path: &Path, marker_path: &Path) -> Result<(), String> {
+fn write_verification_marker(
+    model_path: &Path,
+    marker_path: &Path,
+    spec: &WhisperModelSpec,
+) -> Result<(), String> {
     let modified = model_modified_millis(model_path)
         .ok_or_else(|| "Could not read the installed voice model timestamp.".to_owned())?;
-    fs::write(marker_path, format!("{DEFAULT_MODEL_SHA256}\n{modified}\n"))
+    fs::write(marker_path, format!("{}\n{modified}\n", spec.sha256))
         .map_err(|e| format!("Could not record voice model verification: {e}"))
 }
 
-fn model_verification_marker_matches(model_path: &Path, marker_path: &Path) -> bool {
+fn model_verification_marker_matches(
+    model_path: &Path,
+    marker_path: &Path,
+    spec: &WhisperModelSpec,
+) -> bool {
     let Ok(metadata) = fs::metadata(model_path) else {
         return false;
     };
-    if metadata.len() != DEFAULT_MODEL_BYTES {
+    if metadata.len() != spec.bytes {
         return false;
     }
     let Ok(marker) = fs::read_to_string(marker_path) else {
         return false;
     };
     let mut lines = marker.lines();
-    let hash_matches = lines.next() == Some(DEFAULT_MODEL_SHA256);
+    let hash_matches = lines.next() == Some(spec.sha256);
     let marker_modified = lines.next().and_then(|value| value.parse::<u128>().ok());
     hash_matches && marker_modified == model_modified_millis(model_path)
 }
@@ -574,7 +933,12 @@ fn resample_mono(input: &[f32], source_rate: u32) -> Vec<f32> {
         .collect()
 }
 
-fn transcribe(model_path: &Path, samples: &[f32]) -> Result<String, String> {
+fn transcribe(
+    model_path: &Path,
+    spec: &WhisperModelSpec,
+    configured_language: &str,
+    samples: &[f32],
+) -> Result<String, String> {
     if !model_path.is_file() {
         return Err("The local voice model is not installed yet.".to_owned());
     }
@@ -589,7 +953,8 @@ fn transcribe(model_path: &Path, samples: &[f32]) -> Result<String, String> {
         .create_state()
         .map_err(|e| format!("Could not prepare transcription: {e}"))?;
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-    params.set_language(Some("en"));
+    let lang = effective_whisper_language(spec, configured_language);
+    params.set_language(lang);
     params.set_translate(false);
     params.set_print_progress(false);
     params.set_print_special(false);
@@ -617,9 +982,21 @@ mod tests {
     };
 
     use super::{
-        resample_mono, write_verification_marker, Dictation, DEFAULT_MODEL_BYTES,
-        DEFAULT_MODEL_FILE,
+        effective_whisper_language, find_model, normalize_language, resample_mono,
+        write_verification_marker, Dictation, DEFAULT_LANGUAGE, DEFAULT_MODEL_BYTES,
+        DEFAULT_MODEL_FILE, MODEL_BASE_EN, MODEL_BASE_MULTILINGUAL, MODEL_LARGE_TURBO_MULTILINGUAL,
+        MODEL_SMALL_MULTILINGUAL, WHISPER_MODELS,
     };
+
+    fn unique_dir(label: &str) -> std::path::PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("kdnawork-stt-{label}-{unique}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     #[test]
     fn resampling_preserves_a_16khz_stream() {
@@ -634,26 +1011,75 @@ mod tests {
     }
 
     #[test]
-    fn default_model_size_matches_the_published_base_english_artifact() {
-        assert_eq!(DEFAULT_MODEL_BYTES, 147_964_211);
+    fn default_model_is_multilingual_base_and_registry_has_all_four_models() {
+        assert_eq!(DEFAULT_MODEL_FILE, "ggml-base.bin");
+        assert_eq!(DEFAULT_MODEL_BYTES, 147_951_465);
+        assert_eq!(DEFAULT_LANGUAGE, "auto");
+        assert_eq!(WHISPER_MODELS.len(), 4);
+        assert!(MODEL_BASE_MULTILINGUAL.multilingual);
+        assert!(MODEL_SMALL_MULTILINGUAL.multilingual);
+        assert!(MODEL_LARGE_TURBO_MULTILINGUAL.multilingual);
+        assert!(!MODEL_BASE_EN.multilingual);
+        assert_eq!(find_model("ggml-base.bin"), Some(&MODEL_BASE_MULTILINGUAL));
+        assert_eq!(find_model("ggml-small.bin"), Some(&MODEL_SMALL_MULTILINGUAL));
+        assert_eq!(
+            find_model("ggml-large-v3-turbo"),
+            Some(&MODEL_LARGE_TURBO_MULTILINGUAL)
+        );
+        assert_eq!(
+            find_model("ggml-large-v3-turbo.bin"),
+            Some(&MODEL_LARGE_TURBO_MULTILINGUAL)
+        );
+        assert_eq!(find_model("ggml-base.en.bin"), Some(&MODEL_BASE_EN));
+        assert_eq!(find_model("unknown-model"), None);
+    }
+
+    #[test]
+    fn language_normalization_and_whisper_decoding_mapping() {
+        assert_eq!(normalize_language("").unwrap(), "auto");
+        assert_eq!(normalize_language("auto").unwrap(), "auto");
+        assert_eq!(normalize_language("ZH-CN").unwrap(), "zh");
+        assert_eq!(normalize_language("en-US").unwrap(), "en");
+        assert_eq!(normalize_language("ja").unwrap(), "ja");
+        assert!(normalize_language("not-a-lang-code").is_err());
+
+        // Multilingual model passes None for auto-detect and explicit code for zh/en.
+        assert_eq!(
+            effective_whisper_language(&MODEL_BASE_MULTILINGUAL, "auto"),
+            None
+        );
+        assert_eq!(
+            effective_whisper_language(&MODEL_BASE_MULTILINGUAL, "zh"),
+            Some("zh")
+        );
+        assert_eq!(
+            effective_whisper_language(&MODEL_BASE_MULTILINGUAL, "en"),
+            Some("en")
+        );
+        // English-only model always decodes as "en".
+        assert_eq!(
+            effective_whisper_language(&MODEL_BASE_EN, "auto"),
+            Some("en")
+        );
+        assert_eq!(effective_whisper_language(&MODEL_BASE_EN, "zh"), Some("en"));
     }
 
     #[test]
     fn readiness_requires_a_verified_model_and_persists_after_a_test() {
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("kdnawork-stt-readiness-{unique}"));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = unique_dir("readiness");
         let model = dir.join(DEFAULT_MODEL_FILE);
         fs::File::create(&model)
             .unwrap()
             .set_len(DEFAULT_MODEL_BYTES)
             .unwrap();
         let dictation = Dictation::new(&dir);
-        assert!(!dictation.status().model_verified);
-        write_verification_marker(&model, &dictation.verified_marker_path).unwrap();
+        let status = dictation.status();
+        assert_eq!(status.model_id, "ggml-base.bin");
+        assert_eq!(status.language, "auto");
+        assert!(status.multilingual);
+        assert!(!status.model_verified);
+        let verified_marker = model.with_extension("bin.verified");
+        write_verification_marker(&model, &verified_marker, &MODEL_BASE_MULTILINGUAL).unwrap();
         assert!(dictation.status().model_verified);
         assert!(!dictation.status().test_passed);
         dictation.mark_test_passed().unwrap();
@@ -662,5 +1088,39 @@ mod tests {
         assert!(!dictation.status().model_installed);
         drop(dictation);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn model_and_language_selection_persist_across_restarts_and_adopt_legacy_en() {
+        let legacy_dir = unique_dir("legacy-en");
+        let legacy_file = legacy_dir.join(MODEL_BASE_EN.file_name);
+        fs::File::create(&legacy_file)
+            .unwrap()
+            .set_len(MODEL_BASE_EN.bytes)
+            .unwrap();
+        let legacy_dict = Dictation::new(&legacy_dir);
+        assert_eq!(legacy_dict.status().model_id, "ggml-base.en.bin");
+        assert!(!legacy_dict.status().multilingual);
+
+        // Switching to multilingual small + zh persists cleanly across restarts.
+        let next = legacy_dict.set_model("ggml-small.bin").unwrap();
+        assert_eq!(next.model_id, "ggml-small.bin");
+        assert!(next.multilingual);
+        let next = legacy_dict.set_language("zh").unwrap();
+        assert_eq!(next.language, "zh");
+        drop(legacy_dict);
+
+        let reopened = Dictation::new(&legacy_dir);
+        let st = reopened.status();
+        assert_eq!(st.model_id, "ggml-small.bin");
+        assert_eq!(st.language, "zh");
+        assert!(st.multilingual);
+        assert_eq!(st.available_models.len(), 4);
+        assert!(st
+            .available_models
+            .iter()
+            .any(|m| m.id == "ggml-base.en.bin" && m.installed && !m.active));
+        drop(reopened);
+        fs::remove_dir_all(legacy_dir).unwrap();
     }
 }

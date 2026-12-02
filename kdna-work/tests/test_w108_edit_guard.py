@@ -196,7 +196,7 @@ def test_same_path_writes_are_serialized(tmp_path):
 
 def test_tool_pool_is_untouched(tmp_path):
     _ws, engine = _engine(tmp_path, "pool", edit_guard="true")
-    assert len(engine.registry.schemas()) == 97               # 94 原生 ＋ 取回那件 ＋ find_symbol ＋ office_document；**一件不缩**
+    assert len(engine.registry.schemas()) == 100              # **一件不缩**
 
 
 def test_w41b_statement_defaults_unchanged_so_b_is_not_applicable(tmp_path):

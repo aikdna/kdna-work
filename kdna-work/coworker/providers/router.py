@@ -22,6 +22,11 @@ from .. import usage as _usage
 from .. import request_observation as _request_observation
 from .base import AssistantTurn, ProviderClient, ProviderModelSource
 from .capabilities import capabilities_for
+from .hygiene import (
+    call_with_temperature_retry,
+    is_temperature_rejection_error,
+    prepare_provider_call,
+)
 from .registry import build_provider_client, get_descriptor
 
 
@@ -156,10 +161,26 @@ class ProviderRouter(ProviderClient):
         started = time.monotonic()
         call_id = uuid.uuid4().hex
         observation = _request_observation.start_call(call_id)
+        provider_name = self._provider_name(model)
+        bare_model = self._bare(model)
+        prepared = prepare_provider_call(
+            model=bare_model,
+            provider=provider_name,
+            messages=messages,
+            tools=tools,
+            settings=settings,
+        )
+        client = self._client_for(model)
         try:
             with _request_observation.use_call(observation):
-                turn = self._client_for(model).complete(
-                    model=self._bare(model), messages=messages, tools=tools, **settings
+                turn = call_with_temperature_retry(
+                    lambda call_settings: client.complete(
+                        model=bare_model,
+                        messages=prepared.messages,
+                        tools=prepared.tools,
+                        **call_settings,
+                    ),
+                    prepared.settings,
                 )
         except BaseException:
             # A failed attempt is still an attempt: recorded (with usage UNKNOWN, never 0).
@@ -195,12 +216,40 @@ class ProviderRouter(ProviderClient):
         self._usage_gate(scope_info)
         call_id = uuid.uuid4().hex
         observation = _request_observation.start_call(call_id)
-        with _request_observation.use_call(observation):
-            inner = self._client_for(model).stream(
-                model=self._bare(model), messages=messages, tools=tools, **settings
+        provider_name = self._provider_name(model)
+        bare_model = self._bare(model)
+        prepared = prepare_provider_call(
+            model=bare_model,
+            provider=provider_name,
+            messages=messages,
+            tools=tools,
+            settings=settings,
+        )
+        client = self._client_for(model)
+
+        def _open_stream(call_settings: dict[str, Any]) -> Any:
+            return client.stream(
+                model=bare_model,
+                messages=prepared.messages,
+                tools=prepared.tools,
+                **call_settings,
             )
-        return self._metered_stream(inner, model=model, scope_info=scope_info,
-                                    call_id=call_id, observation=observation)
+
+        with _request_observation.use_call(observation):
+            inner = call_with_temperature_retry(_open_stream, prepared.settings)
+        retry_factory = None
+        if "temperature" in prepared.settings:
+            retry_settings = dict(prepared.settings)
+            retry_settings.pop("temperature", None)
+            retry_factory = lambda: _open_stream(retry_settings)
+        return self._metered_stream(
+            inner,
+            model=model,
+            scope_info=scope_info,
+            call_id=call_id,
+            observation=observation,
+            retry_without_temperature=retry_factory,
+        )
 
     def _metered_stream(
         self,
@@ -210,12 +259,15 @@ class ProviderRouter(ProviderClient):
         scope_info: _usage.CallScope,
         call_id: str,
         observation: Any = None,
+        retry_without_temperature: Any = None,
     ):
         """Count the call behind a stream. Usage is whatever the provider reported on the
         final turn — a stream closed early (user pressed Stop) records UNKNOWN, honestly."""
         started = time.monotonic()
         usage_counts: Optional[Any] = None
         outcome = "ok"
+        yielded_any = False
+        retried_temp = False
         try:
             iterator = iter(inner)
             while True:
@@ -226,6 +278,18 @@ class ProviderRouter(ProviderClient):
                         chunk = next(iterator)
                     except StopIteration:
                         break
+                    except Exception as exc:
+                        if (
+                            not yielded_any
+                            and not retried_temp
+                            and retry_without_temperature is not None
+                            and is_temperature_rejection_error(exc)
+                        ):
+                            retried_temp = True
+                            iterator = iter(retry_without_temperature())
+                            continue
+                        raise
+                yielded_any = True
                 turn = getattr(chunk, "turn", None)
                 if turn is not None:
                     self._bind_model_source(turn, model=model, call_id=call_id)

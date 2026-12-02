@@ -226,7 +226,7 @@ def classify(
             return ov
     if tool_name == "office_document":
         action = str((args or {}).get("action") or "").strip().lower()
-        if action in {"read_docx", "read_xlsx"}:
+        if action in {"read_docx", "read_xlsx", "read_pptx", "read_pdf"}:
             return RiskClass.READ
         return RiskClass.WRITE_LOCAL
     base = _BASE.get(tool_name)

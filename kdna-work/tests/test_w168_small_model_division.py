@@ -155,4 +155,4 @@ def test_main_chain_and_tool_pool_are_untouched(tmp_path):
 
     assert engine.small_model == SMALL                       # 配了就在引擎上
     assert engine.model != SMALL                             # **主链模型没被换**
-    assert len(engine.registry.schemas()) == 97              # **94 ＋ 取回那件 ＋ find_symbol ＋ office_document，一件不丢**
+    assert len(engine.registry.schemas()) == 100             # **一件不丢**

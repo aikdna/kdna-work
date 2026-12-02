@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   addMcpServer,
@@ -11,6 +11,7 @@ import {
   deleteMcpServer,
   disallowUser,
   disconnectMcp,
+  fetchProviderModels,
   getMcpServers,
   getMcpTools,
   signoutMcp,
@@ -25,12 +26,15 @@ import {
   updateConnectorTools,
   type CloudStatus,
   type Connector,
+  type DiscoveredProviderModel,
   type Subscription,
   type McpServer,
   type ModelSettings,
   type ProviderInfo,
+  type ProviderModelSource,
 } from "../api";
 import { ModelChecklist } from "./ModelChecklist";
+import { announceModelsChanged } from "../modelEvents";
 import { ProviderCards, ProviderForm, useProviderSetup } from "../providers/ProviderSetup";
 import { Toggle } from "./Toggle";
 import { AsyncNote } from "./AsyncState";
@@ -111,11 +115,80 @@ export function ModelsTab() {
   const { t } = useTranslation();
   const [settings, setSettings] = useState<ModelSettings | null>(null);
   const [settingsError, setSettingsError] = useState(false);
-  const refreshSettings = () => getSettings().then(value => { setSettings(value); setSettingsError(false); }).catch(() => setSettingsError(true));
-  const ps = useProviderSetup({ onSaved: refreshSettings });
+  const [discoveredByProvider, setDiscoveredByProvider] = useState<
+    Record<string, { models: DiscoveredProviderModel[]; source: ProviderModelSource; fallbackNote?: boolean }>
+  >({});
+  const [refreshingProvider, setRefreshingProvider] = useState<string | null>(null);
+
+  const refreshSettings = useCallback(() => {
+    getSettings()
+      .then((value) => {
+        setSettings(value);
+        setSettingsError(false);
+      })
+      .catch(() => setSettingsError(true));
+  }, []);
+
+  const handleProviderSaved = useCallback(() => {
+    refreshSettings();
+    if (typeof announceModelsChanged === "function") announceModelsChanged();
+  }, [refreshSettings]);
+
+  const ps = useProviderSetup({ onSaved: handleProviderSaved });
   useEffect(() => {
     refreshSettings();
+  }, [refreshSettings]);
+
+  const loadProviderModels = useCallback(async (providerName: string, refresh: boolean) => {
+    if (typeof fetchProviderModels !== "function") return;
+    setRefreshingProvider(providerName);
+    try {
+      const res = await fetchProviderModels(providerName, refresh);
+      setDiscoveredByProvider((cur) => ({
+        ...cur,
+        [providerName]: {
+          models: res.models,
+          source: res.source,
+          fallbackNote: !res.ok || (refresh && res.source === "fallback"),
+        },
+      }));
+    } catch {
+      setDiscoveredByProvider((cur) => ({
+        ...cur,
+        [providerName]: {
+          models: cur[providerName]?.models || [],
+          source: "fallback",
+          fallbackNote: true,
+        },
+      }));
+    } finally {
+      setRefreshingProvider((cur) => (cur === providerName ? null : cur));
+    }
   }, []);
+
+  const activeSel = ps.sel;
+  const activeConfigured = Boolean(ps.info?.configured);
+  useEffect(() => {
+    if (activeSel && activeConfigured && !discoveredByProvider[activeSel]) {
+      void loadProviderModels(activeSel, false);
+    }
+  }, [activeSel, activeConfigured, discoveredByProvider, loadProviderModels]);
+
+  const activeDiscovery = activeSel ? discoveredByProvider[activeSel] : undefined;
+  const mergedSuggested = useMemo(() => {
+    const base = ps.info?.suggested_models || [];
+    const discovered = (activeDiscovery?.models || []).map((m) => m.id);
+    if (!discovered.length) return base;
+    return Array.from(new Set([...discovered, ...base]));
+  }, [ps.info?.suggested_models, activeDiscovery?.models]);
+
+  const discoveredMeta = useMemo(() => {
+    const map: Record<string, DiscoveredProviderModel> = {};
+    for (const item of activeDiscovery?.models || []) {
+      map[item.id] = item;
+    }
+    return map;
+  }, [activeDiscovery?.models]);
 
   const settingsNotice = settingsError ? <AsyncNote kind="error" onRetry={refreshSettings} testId="models-settings-error" /> : null;
   if (!settings) return settingsNotice || <AsyncNote kind="loading" testId="models-settings-loading" />;
@@ -128,11 +201,32 @@ export function ModelsTab() {
       <div>
         {settingsNotice}
         <ProviderCards ps={ps} tp="set" gridClass="grid grid-cols-2 xl:grid-cols-3 gap-2.5" lastUsed />
-        <ComposerPickerCard settings={settings} providers={ps.providers} onChanged={refreshSettings} />
+        <ComposerPickerCard
+          settings={settings}
+          providers={ps.providers}
+          onChanged={() => {
+            refreshSettings();
+            if (typeof announceModelsChanged === "function") announceModelsChanged();
+          }}
+        />
         <KdnaInjectionCard settings={settings} />
       </div>
     );
   }
+
+  const source: ProviderModelSource = activeDiscovery?.source || "fallback";
+  const sourceLabel =
+    source === "live"
+      ? t("models.sourceLive")
+      : source === "cache"
+        ? t("models.sourceCache")
+        : t("models.sourceFallback");
+  const sourceTone =
+    source === "live"
+      ? "aik-badge-ok"
+      : source === "cache"
+        ? "aik-badge-accent"
+        : "aik-badge-neutral";
 
   return (
     <div>
@@ -165,17 +259,39 @@ export function ModelsTab() {
 
       {info?.configured ? (
         <div className="mt-6">
-          <div className={SEC_H + " mb-1.5"}>{t("shell.settingsModels")}</div>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+            <div className="flex items-center gap-2">
+              <div className={SEC_H}>{t("shell.settingsModels")}</div>
+              <span className={`aik-badge ${sourceTone}`} data-testid="models-source-badge">
+                {sourceLabel}
+              </span>
+            </div>
+            <button
+              type="button"
+              className={BTN_BORDERED}
+              data-testid="models-refresh-btn"
+              disabled={refreshingProvider === ps.sel}
+              onClick={() => ps.sel && void loadProviderModels(ps.sel, true)}
+            >
+              {refreshingProvider === ps.sel ? t("models.refreshingModels") : t("models.refreshModels")}
+            </button>
+          </div>
           <p className="text-caption text-muted mb-2.5 leading-relaxed">
             {t("models.checklistHelp")}
           </p>
+          {activeDiscovery?.fallbackNote && (
+            <p className="text-caption text-muted mb-2" role="status" data-testid="models-fallback-note">
+              {t("models.refreshFallbackNote")}
+            </p>
+          )}
           <ModelChecklist
             provider={ps.sel}
             knownProviders={knownNames}
-            suggested={info?.suggested_models || []}
+            suggested={mergedSuggested}
             curated={settings.models}
             defaultModel={settings.model}
             labels={settings.model_labels}
+            discoveredMeta={discoveredMeta}
             onChanged={(next) => setSettings((s) => (s ? { ...s, models: next.models, model: next.model } : s))}
           />
         </div>

@@ -602,12 +602,21 @@ def descriptor_configured(d: ProviderDescriptor, profile: dict[str, Any]) -> boo
     a stored or env key. Multi-field cloud providers (no `api_key` field, e.g. Bedrock):
     every required field present — their actual credentials may be ambient (~/.aws, ADC).
 
-    Keyless providers (Ollama) return True — this function has no I/O and can't probe
-    liveness; callers that CAN (SessionManager._ollama_alive) must apply the check
-    themselves, or a machine without a local server shows a phantom "configured"."""
-    if not d.needs_key:
-        return True  # keyless (Ollama) — usable out of the box
+    Keyless providers (Ollama) are NOT configured by default: they report configured
+    only when the user has explicitly selected/configured or verified them (e.g. stored
+    a `base_url` or explicit `enabled`/`verified`/`configured` flag), preventing an
+    unconfigured local daemon from hijacking a configured cloud provider."""
     profile = profile or {}
+    if not d.needs_key:
+        if profile.get("disabled") is True:
+            return False
+        return bool(
+            (isinstance(profile.get("base_url"), str) and profile.get("base_url", "").strip())
+            or profile.get("enabled") is True
+            or profile.get("verified") is True
+            or profile.get("configured") is True
+            or (isinstance(profile.get("model"), str) and profile.get("model", "").strip())
+        )
     if any(f.key == "api_key" for f in d.fields):
         return bool(profile.get("api_key")) or bool(
             d.env_key and os.environ.get(d.env_key)
@@ -693,7 +702,9 @@ def _verify_bedrock(fields: dict[str, Any], timeout: float) -> dict[str, Any]:
                 "`aws configure` / `aws sso login` first.",
             }
         if kind == "ProfileNotFound":
-            return {"ok": False, "error": f"{exc}"}
+            from .hygiene import sanitize_provider_error
+
+            return {"ok": False, "error": sanitize_provider_error(str(exc))}
         if kind == "ClientError":
             code = (getattr(exc, "response", {}) or {}).get("Error", {}).get("Code", "")
             if code in ("UnrecognizedClientException", "InvalidSignatureException"):

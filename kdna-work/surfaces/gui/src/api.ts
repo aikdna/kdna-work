@@ -3,6 +3,9 @@ import type { StudioDocument } from "./components/KdnaStudioTypes";
 import type { DeliverableStack, ReviewEvidenceChip } from "./api/projectDeliverables";
 import type { ProtectedTaskAuthorizationRequest } from "./api/protectedTask";
 import i18n from "./i18n";
+import { sanitizeProviderError } from "./providers/errorSanitize";
+export { MODELS_CHANGED, announceModelsChanged } from "./modelEvents";
+export { sanitizeProviderError };
 
 declare const __COWORKER_DEV_TOKEN__: string;
 
@@ -4108,6 +4111,86 @@ export async function verifyProvider(
   return readProviderResult(res) as Promise<{ ok: boolean; error?: string }>;
 }
 
+export interface DiscoveredProviderModel {
+  id: string;
+  label?: string;
+  context_window?: number;
+  reasoning?: boolean;
+}
+
+export type ProviderModelSource = "live" | "cache" | "fallback";
+
+export interface ProviderModelsResult {
+  ok: boolean;
+  provider: string;
+  models: DiscoveredProviderModel[];
+  source: ProviderModelSource;
+  error?: string;
+}
+
+/** Query live/cached/fallback models for one provider (`GET /v1/providers/{provider}/models`).
+ *  Degrades gracefully to `{ ok: false, models: [], source: "fallback" }` when offline or unsupported. */
+export async function fetchProviderModels(
+  provider: string,
+  refresh = false,
+): Promise<ProviderModelsResult> {
+  const qs = refresh ? "?refresh=1" : "";
+  try {
+    const res = await fetch(
+      `${httpBase()}/v1/providers/${encodeURIComponent(provider)}/models${qs}`,
+    );
+    if (!res.ok) {
+      return {
+        ok: false,
+        provider,
+        models: [],
+        source: "fallback",
+        error: i18n.t("api.providerHttp", { status: res.status }),
+      };
+    }
+    const body = (await res.json()) as Record<string, unknown>;
+    const rawModels = Array.isArray(body?.models) ? body.models : [];
+    const models: DiscoveredProviderModel[] = rawModels
+      .map((item): DiscoveredProviderModel | null => {
+        if (typeof item === "string" && item.trim()) return { id: item.trim() };
+        if (item && typeof item === "object" && typeof (item as Record<string, unknown>).id === "string") {
+          const row = item as Record<string, unknown>;
+          const id = String(row.id).trim();
+          if (!id) return null;
+          return {
+            id,
+            label: typeof row.label === "string" && row.label.trim() ? row.label.trim() : undefined,
+            context_window: typeof row.context_window === "number" ? row.context_window : undefined,
+            reasoning: typeof row.reasoning === "boolean" ? row.reasoning : undefined,
+          };
+        }
+        return null;
+      })
+      .filter((m): m is DiscoveredProviderModel => m !== null);
+    const rawSource = body?.source;
+    const source: ProviderModelSource =
+      rawSource === "live" || rawSource === "cache" || rawSource === "fallback"
+        ? rawSource
+        : "fallback";
+    const rawErr = typeof body?.error === "string" ? body.error : "";
+    return {
+      ok: body?.ok !== false,
+      provider: typeof body?.provider === "string" ? body.provider : provider,
+      models,
+      source,
+      error: rawErr.trim() ? sanitizeProviderError(rawErr) : undefined,
+    };
+  } catch {
+    return {
+      ok: false,
+      provider,
+      models: [],
+      source: "fallback",
+      error: i18n.t("api.providerNoResponse"),
+    };
+  }
+}
+
 /** Shared strict parse, with the providers' original defaults and an optional operation fallback.
  *  Deletion supplies its own wording; provider callers do not change. Only a 2xx HTTP status PLUS a JSON body
  *  whose `ok` is exactly boolean true is a success. Non-2xx, non-JSON, missing/wrong-type
@@ -4134,10 +4217,11 @@ async function readProviderResult(res: Response, fallbackError?: string): Promis
     bodyError !== undefined &&
     !(typeof bodyError === "string" && !bodyError.trim());
   if (res.status < 200 || res.status >= 300 || !bodyOk || contradictoryError) {
-    const maybeError =
+    const rawError =
       typeof body === "object" && body !== null && typeof (body as Record<string, unknown>).error === "string"
         ? ((body as Record<string, unknown>).error as string)
         : "";
+    const maybeError = sanitizeProviderError(rawError);
     const statusError = res.status < 200 || res.status >= 300
       ? i18n.t("api.providerHttp", { status: res.status })
       : i18n.t("api.providerFailed");

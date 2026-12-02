@@ -34,6 +34,7 @@ from .base import (
     ToolCall,
 )
 from .capabilities import capabilities_for
+from .hygiene import echo_reasoning_history
 
 
 def _usage_from(meta: Any) -> Optional[TokenUsage]:
@@ -190,6 +191,7 @@ def convert_messages(
     into one content entry (tool-result runs collapse into a single user message, steering text
     merging after — Gemini also dislikes non-alternating roles).
     """
+    messages = echo_reasoning_history(messages, provider="gemini")
     system_parts: list[str] = []
     index = 0
     while index < len(messages) and messages[index].get("role") == "system":

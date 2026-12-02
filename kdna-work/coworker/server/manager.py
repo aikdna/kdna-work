@@ -2922,11 +2922,39 @@ class SessionManager:
                     raise PermissionError("MCP tool is not enabled")
                 return await pool.call(server.name, tool, args)
 
+            caps = getattr(conn, "capabilities", None)
+            has_resources = bool(getattr(caps, "resources", None))
+            has_prompts = bool(getattr(caps, "prompts", None))
+
+            async def _list_resources():
+                if not source_is_current():
+                    raise PermissionError("MCP source changed; retry from a new turn")
+                return await pool.list_resources(server.name)
+
+            async def _read_resource(uri: str):
+                if not source_is_current():
+                    raise PermissionError("MCP source changed; retry from a new turn")
+                return await pool.read_resource(server.name, uri)
+
+            async def _list_prompts():
+                if not source_is_current():
+                    raise PermissionError("MCP source changed; retry from a new turn")
+                return await pool.list_prompts(server.name)
+
+            async def _get_prompt(name: str, arguments=None):
+                if not source_is_current():
+                    raise PermissionError("MCP source changed; retry from a new turn")
+                return await pool.get_prompt(server.name, name, arguments)
+
             callables = build_callables(
                 server,
                 conn.tools,
                 call,
                 loop,
+                list_resources_async=_list_resources if has_resources else None,
+                read_resource_async=_read_resource if has_resources else None,
+                list_prompts_async=_list_prompts if has_prompts else None,
+                get_prompt_async=_get_prompt if has_prompts else None,
             )
             for fn in callables:
                 # Host-only provenance for source-sensitive grants and a final freshness
@@ -2940,6 +2968,8 @@ class SessionManager:
                 # anything unclassified stays approval-gated — fail closed.
                 for fn in callables:
                     meta = fn.__aisuite_tool_metadata__
+                    if (meta.metadata.get("mcp_source") or {}).get("primitive"):
+                        continue
                     requires = approval_for_tool(meta.name, default=True)
                     meta.requires_approval = server.requires_approval or requires
                     # Curated host pins, never remote readOnly hints, classify these.

@@ -32,8 +32,10 @@ import stat
 import sys
 import tempfile
 import unicodedata
+import zipfile
 from pathlib import Path
 from typing import Any, Iterable, Optional
+import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape as _xml_escape
 
 import aisuite as ai
@@ -61,6 +63,8 @@ _WRITE_ACTIONS: dict[str, str] = {
 _READ_ACTIONS: dict[str, str] = {
     "read_docx": ".docx",
     "read_xlsx": ".xlsx",
+    "read_pptx": ".pptx",
+    "read_pdf": ".pdf",
 }
 SUPPORTED_ACTIONS: frozenset[str] = frozenset((*_WRITE_ACTIONS, *_READ_ACTIONS))
 
@@ -68,6 +72,9 @@ _MAX_READ_ROWS = 500
 _DEFAULT_READ_ROWS = 200
 _MAX_READ_COLS = 100
 _DEFAULT_READ_COLS = 40
+_MAX_READ_SLIDES = 120
+_MAX_READ_PDF_PAGES = 200
+_MAX_READ_PDF_CHARS = 250_000
 _EXCEL_BAD_SHEET_CHARS_RE = re.compile(r"[:\\/?*\[\]]")
 _XML_ILLEGAL_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _EXCEL_CELL_COORD_RE = re.compile(r"^\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})$")
@@ -1959,10 +1966,804 @@ def _build_xlsx_bytes(spec: dict[str, Any], *, title: str = "") -> tuple[bytes, 
 
     buf = io.BytesIO()
     wb.save(buf)
-    meta: dict[str, Any] = {"chart_count": chart_count, "formula_count": formula_count}
+    xlsx_bytes = buf.getvalue()
+    cached_count = 0
+    if formula_count > 0:
+        xlsx_bytes, cached_count = populate_xlsx_formula_cache(wb, xlsx_bytes)
+    meta: dict[str, Any] = {
+        "chart_count": chart_count,
+        "formula_count": formula_count,
+        "formula_cached_count": cached_count,
+    }
     if warnings:
         meta["warnings"] = warnings
-    return buf.getvalue(), meta
+    return xlsx_bytes, meta
+
+
+# ── Deterministic Excel Formula Evaluator & Cached Value Injector ────────────
+
+_SPREADSHEET_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_OFFICE_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+_EXCEL_ERRORS = frozenset({"#DIV/0!", "#VALUE!", "#NAME?", "#REF!", "#N/A", "#NUM!"})
+
+
+class _FormulaEvalSkip(Exception):
+    """Raised when a formula uses an unsupported function or circular ref."""
+
+
+_FORMULA_TOKEN_RE = re.compile(
+    r"""
+    \s*(?:
+        (?P<STRING>"(?:""|[^"])*")
+      | (?P<QUOTED_REF>'(?:''|[^'])+'!\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6}(?::\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})?)
+      | (?P<SHEET_REF>[A-Za-z_][A-Za-z0-9_. ]*!\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6}(?::\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})?)
+      | (?P<RANGE>\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6}:\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})
+      | (?P<CELL>\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6}(?![A-Za-z0-9_(]))
+      | (?P<NUMBER>(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)
+      | (?P<IDENT>[A-Za-z_][A-Za-z0-9_.]*)
+      | (?P<OP><>|<=|>=|[+\-*/^&=<>,()%])
+    )
+    """,
+    re.VERBOSE,
+)
+
+
+def _tokenize_excel_formula(expr: str) -> list[tuple[str, str]]:
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    n = len(expr)
+    while pos < n:
+        if expr[pos].isspace():
+            pos += 1
+            continue
+        m = _FORMULA_TOKEN_RE.match(expr, pos)
+        if not m:
+            raise _FormulaEvalSkip(f"Unsupported token near {expr[pos:pos + 16]!r}")
+        kind = m.lastgroup or ""
+        val = m.group(kind)
+        if kind == "IDENT" and val.upper() in {"TRUE", "FALSE"}:
+            kind = "BOOL"
+        tokens.append((kind, val))
+        pos = m.end()
+    return tokens
+
+
+def _excel_col_to_index(col: str) -> int:
+    total = 0
+    for ch in col.upper():
+        total = total * 26 + (ord(ch) - ord("A") + 1)
+    return total
+
+
+def _excel_index_to_col(idx: int) -> str:
+    chars: list[str] = []
+    n = idx
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        chars.append(chr(ord("A") + rem))
+    return "".join(reversed(chars))
+
+
+def _parse_single_coord(coord: str) -> tuple[int, int]:
+    m = _EXCEL_CELL_COORD_RE.match(coord.strip())
+    if not m:
+        raise _FormulaEvalSkip(f"Invalid coordinate: {coord!r}")
+    return _excel_col_to_index(m.group(1)), int(m.group(2))
+
+
+def _is_number(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
+
+
+def _to_number(val: Any) -> float:
+    if val is None or val == "":
+        return 0.0
+    if isinstance(val, bool):
+        return 1.0 if val else 0.0
+    if isinstance(val, (int, float)):
+        f = float(val)
+        if not math.isfinite(f):
+            raise _FormulaEvalSkip("Non-finite numeric value")
+        return f
+    if isinstance(val, str):
+        s = val.strip()
+        if s in _EXCEL_ERRORS:
+            raise ValueError(s)
+        try:
+            return float(s)
+        except ValueError as exc:
+            raise ValueError("#VALUE!") from exc
+    raise ValueError("#VALUE!")
+
+
+def _to_bool(val: Any) -> bool:
+    if isinstance(val, bool):
+        return val
+    if _is_number(val):
+        return float(val) != 0.0
+    if isinstance(val, str):
+        low = val.strip().lower()
+        if low == "true":
+            return True
+        if low == "false":
+            return False
+    if val is None:
+        return False
+    raise ValueError("#VALUE!")
+
+
+def _matches_excel_criteria(val: Any, criteria: Any) -> bool:
+    if isinstance(criteria, str):
+        c = criteria.strip()
+        for op in ("<>", "<=", ">=", "=", "<", ">"):
+            if c.startswith(op):
+                rhs_raw = c[len(op) :].strip()
+                try:
+                    rhs_num = float(rhs_raw)
+                    lhs_num = _to_number(val)
+                except ValueError:
+                    lhs_s = "" if val is None else str(val).casefold()
+                    rhs_s = rhs_raw.casefold()
+                    if op == "=":
+                        return lhs_s == rhs_s
+                    if op == "<>":
+                        return lhs_s != rhs_s
+                    return False
+                if op == "=":
+                    return lhs_num == rhs_num
+                if op == "<>":
+                    return lhs_num != rhs_num
+                if op == "<":
+                    return lhs_num < rhs_num
+                if op == "<=":
+                    return lhs_num <= rhs_num
+                if op == ">":
+                    return lhs_num > rhs_num
+                if op == ">=":
+                    return lhs_num >= rhs_num
+        if isinstance(val, str):
+            return val.strip().casefold() == c.casefold()
+        try:
+            return _is_number(val) and float(val) == float(c)
+        except ValueError:
+            return False
+    if _is_number(criteria):
+        return _is_number(val) and float(val) == float(criteria)
+    return val == criteria
+
+
+class _ExcelWorkbookEvaluator:
+    """Deterministic in-process evaluator for standard Excel workbook formulas."""
+
+    def __init__(self, wb: Any) -> None:
+        self._sheets: dict[str, dict[str, Any]] = {}
+        self._sheet_lookup: dict[str, str] = {}
+        self._cache: dict[tuple[str, str], Any] = {}
+        self._evaluating: set[tuple[str, str]] = set()
+        for name in wb.sheetnames:
+            ws = wb[name]
+            cells: dict[str, Any] = {}
+            for row in ws.iter_rows():
+                for cell in row:
+                    if cell.value is not None:
+                        cells[cell.coordinate.upper()] = cell.value
+            self._sheets[name] = cells
+            self._sheet_lookup[name.casefold()] = name
+
+    def _resolve_sheet(self, raw_sheet: str) -> str:
+        cleaned = raw_sheet.strip()
+        if cleaned.startswith("'") and cleaned.endswith("'"):
+            cleaned = cleaned[1:-1].replace("''", "'")
+        found = self._sheet_lookup.get(cleaned.casefold())
+        if found is None:
+            raise ValueError("#REF!")
+        return found
+
+    def eval_cell(self, sheet: str, coord: str) -> Any:
+        key = (sheet, coord.upper())
+        if key in self._cache:
+            return self._cache[key]
+        if key in self._evaluating:
+            raise _FormulaEvalSkip(f"Circular reference at {sheet}!{coord}")
+        raw = self._sheets.get(sheet, {}).get(key[1])
+        if not (isinstance(raw, str) and raw.startswith("=")):
+            self._cache[key] = raw
+            return raw
+        self._evaluating.add(key)
+        try:
+            val = self._eval_formula_text(sheet, raw[1:])
+            if isinstance(val, float) and val.is_integer() and abs(val) < 1e15:
+                val = int(val)
+            self._cache[key] = val
+            return val
+        finally:
+            self._evaluating.discard(key)
+
+    def _expand_range(self, default_sheet: str, ref: str) -> list[Any]:
+        if "!" in ref:
+            raw_sheet, coords = ref.rsplit("!", 1)
+            sheet = self._resolve_sheet(raw_sheet)
+        else:
+            sheet, coords = default_sheet, ref
+        if ":" not in coords:
+            c, r = _parse_single_coord(coords)
+            return [self.eval_cell(sheet, f"{_excel_index_to_col(c)}{r}")]
+        left, right = coords.split(":", 1)
+        c1, r1 = _parse_single_coord(left)
+        c2, r2 = _parse_single_coord(right)
+        c_lo, c_hi = min(c1, c2), max(c1, c2)
+        r_lo, r_hi = min(r1, r2), max(r1, r2)
+        if (c_hi - c_lo + 1) * (r_hi - r_lo + 1) > 20_000:
+            raise _FormulaEvalSkip("Range too large for inline evaluator")
+        vals: list[Any] = []
+        for r in range(r_lo, r_hi + 1):
+            for c in range(c_lo, c_hi + 1):
+                vals.append(self.eval_cell(sheet, f"{_excel_index_to_col(c)}{r}"))
+        return vals
+
+    def _eval_formula_text(self, sheet: str, expr: str) -> Any:
+        tokens = _tokenize_excel_formula(expr)
+        if not tokens:
+            raise _FormulaEvalSkip("Empty formula")
+        parser = _FormulaParser(self, sheet, tokens)
+        try:
+            result = parser.parse_comparison()
+        except ValueError as err:
+            code = str(err)
+            if code in _EXCEL_ERRORS:
+                return code
+            raise _FormulaEvalSkip(code) from err
+        if parser.pos != len(tokens):
+            raise _FormulaEvalSkip("Unexpected trailing tokens")
+        return result
+
+    def evaluate_all_formulas(self) -> dict[str, dict[str, Any]]:
+        """Evaluate every formula cell across the workbook; skip unsupported ones safely."""
+        out: dict[str, dict[str, Any]] = {}
+        for sheet, cells in self._sheets.items():
+            sheet_cached: dict[str, Any] = {}
+            for coord, raw in cells.items():
+                if not (isinstance(raw, str) and raw.startswith("=")):
+                    continue
+                try:
+                    val = self.eval_cell(sheet, coord)
+                except _FormulaEvalSkip:
+                    continue
+                if val is not None:
+                    sheet_cached[coord] = val
+            if sheet_cached:
+                out[sheet] = sheet_cached
+        return out
+
+
+class _FormulaParser:
+    def __init__(self, evaluator: _ExcelWorkbookEvaluator, sheet: str, tokens: list[tuple[str, str]]) -> None:
+        self.ev = evaluator
+        self.sheet = sheet
+        self.tokens = tokens
+        self.pos = 0
+
+    def peek(self) -> Optional[tuple[str, str]]:
+        return self.tokens[self.pos] if self.pos < len(self.tokens) else None
+
+    def consume(self, expected_val: Optional[str] = None) -> tuple[str, str]:
+        tok = self.peek()
+        if tok is None:
+            raise _FormulaEvalSkip("Unexpected end of formula")
+        if expected_val is not None and tok[1] != expected_val:
+            raise _FormulaEvalSkip(f"Expected {expected_val!r}, got {tok[1]!r}")
+        self.pos += 1
+        return tok
+
+    def _skip_expr_tokens(self) -> None:
+        depth = 0
+        while self.pos < len(self.tokens):
+            _, val = self.tokens[self.pos]
+            if val == "(":
+                depth += 1
+            elif val == ")":
+                if depth == 0:
+                    return
+                depth -= 1
+            elif val == "," and depth == 0:
+                return
+            self.pos += 1
+
+    def parse_comparison(self) -> Any:
+        left = self.parse_concat()
+        while (tok := self.peek()) is not None and tok[0] == "OP" and tok[1] in {"=", "<>", "<", "<=", ">", ">="}:
+            op = self.consume()[1]
+            right = self.parse_concat()
+            if isinstance(left, str) and left in _EXCEL_ERRORS:
+                return left
+            if isinstance(right, str) and right in _EXCEL_ERRORS:
+                return right
+            left = self._compare(left, op, right)
+        return left
+
+    @staticmethod
+    def _compare(left: Any, op: str, right: Any) -> bool:
+        if _is_number(left) and _is_number(right):
+            a, b = float(left), float(right)
+        elif left is None and _is_number(right):
+            a, b = 0.0, float(right)
+        elif _is_number(left) and right is None:
+            a, b = float(left), 0.0
+        elif isinstance(left, str) and isinstance(right, str):
+            a, b = left.casefold(), right.casefold()
+        else:
+            a, b = left, right
+        if op == "=":
+            return a == b
+        if op == "<>":
+            return a != b
+        try:
+            if op == "<":
+                return a < b
+            if op == "<=":
+                return a <= b
+            if op == ">":
+                return a > b
+            if op == ">=":
+                return a >= b
+        except TypeError:
+            return False
+        return False
+
+    def parse_concat(self) -> Any:
+        left = self.parse_add_sub()
+        while (tok := self.peek()) is not None and tok == ("OP", "&"):
+            self.consume()
+            right = self.parse_add_sub()
+            if isinstance(left, str) and left in _EXCEL_ERRORS:
+                return left
+            if isinstance(right, str) and right in _EXCEL_ERRORS:
+                return right
+            left = ("" if left is None else str(left)) + ("" if right is None else str(right))
+        return left
+
+    def parse_add_sub(self) -> Any:
+        left = self.parse_mul_div()
+        while (tok := self.peek()) is not None and tok[0] == "OP" and tok[1] in {"+", "-"}:
+            op = self.consume()[1]
+            right = self.parse_mul_div()
+            if isinstance(left, str) and left in _EXCEL_ERRORS:
+                return left
+            if isinstance(right, str) and right in _EXCEL_ERRORS:
+                return right
+            a, b = _to_number(left), _to_number(right)
+            left = a + b if op == "+" else a - b
+        return left
+
+    def parse_mul_div(self) -> Any:
+        left = self.parse_power()
+        while (tok := self.peek()) is not None and tok[0] == "OP" and tok[1] in {"*", "/"}:
+            op = self.consume()[1]
+            right = self.parse_power()
+            if isinstance(left, str) and left in _EXCEL_ERRORS:
+                return left
+            if isinstance(right, str) and right in _EXCEL_ERRORS:
+                return right
+            a, b = _to_number(left), _to_number(right)
+            if op == "*":
+                left = a * b
+            else:
+                if b == 0.0:
+                    return "#DIV/0!"
+                left = a / b
+        return left
+
+    def parse_power(self) -> Any:
+        left = self.parse_unary()
+        while (tok := self.peek()) is not None and tok == ("OP", "^"):
+            self.consume()
+            right = self.parse_unary()
+            if isinstance(left, str) and left in _EXCEL_ERRORS:
+                return left
+            if isinstance(right, str) and right in _EXCEL_ERRORS:
+                return right
+            left = _to_number(left) ** _to_number(right)
+        return left
+
+    def parse_unary(self) -> Any:
+        tok = self.peek()
+        if tok is not None and tok[0] == "OP" and tok[1] in {"+", "-"}:
+            op = self.consume()[1]
+            val = self.parse_unary()
+            if isinstance(val, str) and val in _EXCEL_ERRORS:
+                return val
+            num = _to_number(val)
+            return -num if op == "-" else num
+        val = self.parse_primary()
+        while (nxt := self.peek()) is not None and nxt == ("OP", "%"):
+            self.consume()
+            val = _to_number(val) / 100.0
+        return val
+
+    def parse_primary(self) -> Any:
+        tok = self.peek()
+        if tok is None:
+            raise _FormulaEvalSkip("Unexpected end of expression")
+        kind, val = tok
+        if kind == "NUMBER":
+            self.consume()
+            return float(val) if ("." in val or "e" in val.lower()) else int(val)
+        if kind == "STRING":
+            self.consume()
+            return val[1:-1].replace('""', '"')
+        if kind == "BOOL":
+            self.consume()
+            return val.upper() == "TRUE"
+        if kind == "OP" and val == "(":
+            self.consume("(")
+            inner = self.parse_comparison()
+            self.consume(")")
+            return inner
+        if kind in {"CELL", "QUOTED_REF", "SHEET_REF"}:
+            self.consume()
+            if ":" in val:
+                raise _FormulaEvalSkip("Unexpected range in scalar context")
+            vals = self.ev._expand_range(self.sheet, val)
+            return vals[0] if vals else None
+        if kind == "IDENT":
+            func_name = self.consume()[1].upper()
+            if self.peek() != ("OP", "("):
+                raise _FormulaEvalSkip(f"Unknown bare identifier {func_name!r}")
+            return self.parse_function(func_name)
+        raise _FormulaEvalSkip(f"Unexpected token {tok!r}")
+
+    def _collect_args_with_ranges(self) -> list[tuple[bool, Any]]:
+        """Parse function arguments, returning (is_range, value_or_list) tuples."""
+        self.consume("(")
+        args: list[tuple[bool, Any]] = []
+        if self.peek() == ("OP", ")"):
+            self.consume(")")
+            return args
+        while True:
+            tok = self.peek()
+            if (
+                tok is not None
+                and tok[0] in {"RANGE", "QUOTED_REF", "SHEET_REF"}
+                and ":" in tok[1]
+                and (
+                    self.pos + 1 >= len(self.tokens)
+                    or self.tokens[self.pos + 1][1] in {",", ")"}
+                )
+            ):
+                ref = self.consume()[1]
+                args.append((True, self.ev._expand_range(self.sheet, ref)))
+            else:
+                args.append((False, self.parse_comparison()))
+            nxt = self.peek()
+            if nxt == ("OP", ","):
+                self.consume(",")
+                continue
+            self.consume(")")
+            break
+        return args
+
+    @staticmethod
+    def _flatten_numbers(args: list[tuple[bool, Any]]) -> list[float]:
+        nums: list[float] = []
+        for is_range, item in args:
+            if is_range:
+                for v in item:
+                    if isinstance(v, str) and v in _EXCEL_ERRORS:
+                        raise ValueError(v)
+                    if _is_number(v):
+                        nums.append(float(v))
+            else:
+                if isinstance(item, str) and item in _EXCEL_ERRORS:
+                    raise ValueError(item)
+                if item is not None and item != "":
+                    nums.append(_to_number(item))
+        return nums
+
+    def parse_function(self, name: str) -> Any:
+        # Short-circuit IF so guarded divisions like IF(B5=0, 0, C5/B5) never divide by zero.
+        if name == "IF":
+            self.consume("(")
+            cond = self.parse_comparison()
+            if isinstance(cond, str) and cond in _EXCEL_ERRORS:
+                while self.peek() not in {None, ("OP", ")")}:
+                    if self.peek() == ("OP", ","):
+                        self.consume(",")
+                    self._skip_expr_tokens()
+                self.consume(")")
+                return cond
+            cond_bool = _to_bool(cond)
+            self.consume(",")
+            if cond_bool:
+                res = self.parse_comparison()
+                if self.peek() == ("OP", ","):
+                    self.consume(",")
+                    self._skip_expr_tokens()
+                self.consume(")")
+                return res
+            self._skip_expr_tokens()
+            if self.peek() == ("OP", ","):
+                self.consume(",")
+                res = self.parse_comparison()
+                self.consume(")")
+                return res
+            self.consume(")")
+            return False
+
+        if name == "IFERROR":
+            self.consume("(")
+            try:
+                first = self.parse_comparison()
+                is_err = isinstance(first, str) and first in _EXCEL_ERRORS
+            except ValueError:
+                first = "#VALUE!"
+                is_err = True
+            self.consume(",")
+            if is_err:
+                fallback = self.parse_comparison()
+                self.consume(")")
+                return fallback
+            self._skip_expr_tokens()
+            self.consume(")")
+            return first
+
+        args = self._collect_args_with_ranges()
+
+        if name == "SUM":
+            return sum(self._flatten_numbers(args))
+        if name in {"AVERAGE", "AVG"}:
+            nums = self._flatten_numbers(args)
+            return "#DIV/0!" if not nums else sum(nums) / len(nums)
+        if name == "MIN":
+            nums = self._flatten_numbers(args)
+            return 0 if not nums else min(nums)
+        if name == "MAX":
+            nums = self._flatten_numbers(args)
+            return 0 if not nums else max(nums)
+        if name == "COUNT":
+            count = 0
+            for is_range, item in args:
+                vals = item if is_range else [item]
+                for v in vals:
+                    if _is_number(v):
+                        count += 1
+            return count
+        if name == "COUNTA":
+            count = 0
+            for is_range, item in args:
+                vals = item if is_range else [item]
+                for v in vals:
+                    if v is not None and v != "":
+                        count += 1
+            return count
+        if name == "PRODUCT":
+            nums = self._flatten_numbers(args)
+            if not nums:
+                return 0
+            prod = 1.0
+            for x in nums:
+                prod *= x
+            return prod
+        if name == "MEDIAN":
+            nums = sorted(self._flatten_numbers(args))
+            if not nums:
+                return "#NUM!"
+            mid = len(nums) // 2
+            return nums[mid] if len(nums) % 2 == 1 else (nums[mid - 1] + nums[mid]) / 2.0
+        if name == "ROUND":
+            if len(args) < 2:
+                raise _FormulaEvalSkip("ROUND requires 2 arguments")
+            return round(_to_number(args[0][1]), int(_to_number(args[1][1])))
+        if name in {"ROUNDUP", "ROUNDDOWN"}:
+            if len(args) < 2:
+                raise _FormulaEvalSkip(f"{name} requires 2 arguments")
+            num = _to_number(args[0][1])
+            digits = int(_to_number(args[1][1]))
+            factor = 10.0 ** digits
+            scaled = num * factor
+            if name == "ROUNDUP":
+                res = math.ceil(scaled) if scaled >= 0 else math.floor(scaled)
+            else:
+                res = math.floor(scaled) if scaled >= 0 else math.ceil(scaled)
+            return res / factor
+        if name == "ABS":
+            return abs(_to_number(args[0][1])) if args else 0
+        if name == "INT":
+            return math.floor(_to_number(args[0][1])) if args else 0
+        if name == "MOD":
+            if len(args) < 2:
+                raise _FormulaEvalSkip("MOD requires 2 arguments")
+            divisor = _to_number(args[1][1])
+            return "#DIV/0!" if divisor == 0 else _to_number(args[0][1]) % divisor
+        if name == "SQRT":
+            val = _to_number(args[0][1]) if args else 0.0
+            return "#NUM!" if val < 0 else math.sqrt(val)
+        if name == "POWER":
+            if len(args) < 2:
+                raise _FormulaEvalSkip("POWER requires 2 arguments")
+            return _to_number(args[0][1]) ** _to_number(args[1][1])
+        if name == "AND":
+            vals = [v for is_r, it in args for v in (it if is_r else [it]) if v is not None]
+            return all(_to_bool(v) for v in vals) if vals else False
+        if name == "OR":
+            vals = [v for is_r, it in args for v in (it if is_r else [it]) if v is not None]
+            return any(_to_bool(v) for v in vals) if vals else False
+        if name == "NOT":
+            return not _to_bool(args[0][1]) if args else True
+        if name == "IFS":
+            for idx in range(0, len(args) - 1, 2):
+                if _to_bool(args[idx][1]):
+                    return args[idx + 1][1]
+            return "#N/A"
+        if name in {"SUMIF", "COUNTIF", "AVERAGEIF"}:
+            if len(args) < 2:
+                raise _FormulaEvalSkip(f"{name} requires criteria")
+            crit_vals = args[0][1] if args[0][0] else [args[0][1]]
+            criteria = args[1][1]
+            if name == "COUNTIF":
+                return sum(1 for v in crit_vals if _matches_excel_criteria(v, criteria))
+            target_vals = (
+                (args[2][1] if args[2][0] else [args[2][1]])
+                if len(args) >= 3
+                else crit_vals
+            )
+            matched = [
+                float(tv)
+                for cv, tv in zip(crit_vals, target_vals)
+                if _matches_excel_criteria(cv, criteria) and _is_number(tv)
+            ]
+            if name == "SUMIF":
+                return sum(matched)
+            return "#DIV/0!" if not matched else sum(matched) / len(matched)
+        if name == "LEN":
+            return len("" if not args or args[0][1] is None else str(args[0][1]))
+        if name in {"CONCAT", "CONCATENATE"}:
+            parts = [
+                "" if v is None else str(v)
+                for is_r, it in args
+                for v in (it if is_r else [it])
+            ]
+            return "".join(parts)
+        if name == "UPPER":
+            return str(args[0][1] or "").upper() if args else ""
+        if name == "LOWER":
+            return str(args[0][1] or "").lower() if args else ""
+        if name == "TRIM":
+            return " ".join(str(args[0][1] or "").split()) if args else ""
+        if name == "LEFT":
+            s = str(args[0][1] or "") if args else ""
+            n = int(_to_number(args[1][1])) if len(args) >= 2 else 1
+            return s[: max(0, n)]
+        if name == "RIGHT":
+            s = str(args[0][1] or "") if args else ""
+            n = int(_to_number(args[1][1])) if len(args) >= 2 else 1
+            return s[-n:] if n > 0 else ""
+        if name == "MID":
+            if len(args) < 3:
+                raise _FormulaEvalSkip("MID requires 3 arguments")
+            s = str(args[0][1] or "")
+            start = max(1, int(_to_number(args[1][1]))) - 1
+            length = max(0, int(_to_number(args[2][1])))
+            return s[start : start + length]
+        if name == "HYPERLINK":
+            if len(args) >= 2 and args[1][1] is not None:
+                return str(args[1][1])
+            return str(args[0][1] or "") if args else ""
+        raise _FormulaEvalSkip(f"Unsupported Excel function {name!r}")
+
+
+def evaluate_workbook_formulas(wb: Any) -> dict[str, dict[str, Any]]:
+    """Deterministically evaluate standard Excel formulas across an openpyxl Workbook."""
+    return _ExcelWorkbookEvaluator(wb).evaluate_all_formulas()
+
+
+def _resolve_sheet_xml_paths(zf: zipfile.ZipFile) -> dict[str, str]:
+    """Map workbook sheet title -> archive member path (e.g. ``xl/worksheets/sheet1.xml``)."""
+    try:
+        wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+        rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+    except (KeyError, ET.ParseError):
+        return {}
+    rid_to_target: dict[str, str] = {}
+    for rel in rels_root.findall(f"{{{_PKG_REL_NS}}}Relationship"):
+        rid = rel.attrib.get("Id")
+        target = rel.attrib.get("Target", "")
+        if rid and target:
+            norm = target.lstrip("/")
+            if not norm.startswith("xl/"):
+                norm = "xl/" + norm
+            rid_to_target[rid] = norm
+    mapping: dict[str, str] = {}
+    for sheet_el in wb_root.findall(f".//{{{_SPREADSHEET_NS}}}sheet"):
+        name = sheet_el.attrib.get("name")
+        rid = sheet_el.attrib.get(f"{{{_OFFICE_REL_NS}}}id")
+        if name and rid and rid in rid_to_target:
+            mapping[name] = rid_to_target[rid]
+    return mapping
+
+
+def _format_ooxml_cached_value(val: Any) -> tuple[Optional[str], str]:
+    """Return ``(cell_type_attr_or_None, xml_v_text)`` for OOXML `<c>`/`<v>`."""
+    if isinstance(val, bool):
+        return "b", "1" if val else "0"
+    if isinstance(val, str):
+        if val in _EXCEL_ERRORS:
+            return "e", val
+        return "str", _sanitize_xml_text(val)
+    if isinstance(val, int):
+        return None, str(val)
+    if isinstance(val, float):
+        if val.is_integer() and abs(val) < 1e15:
+            return None, str(int(val))
+        return None, repr(val)
+    return "str", _sanitize_xml_text(str(val))
+
+
+def _inject_cached_values_into_sheet_xml(
+    xml_bytes: bytes,
+    cached_cells: dict[str, Any],
+) -> tuple[bytes, int]:
+    """Inject `<v>` cached values next to `<f>` nodes in one worksheet XML."""
+    ET.register_namespace("", _SPREADSHEET_NS)
+    ET.register_namespace("r", _OFFICE_REL_NS)
+    root = ET.fromstring(xml_bytes)
+    injected = 0
+    c_tag = f"{{{_SPREADSHEET_NS}}}c"
+    f_tag = f"{{{_SPREADSHEET_NS}}}f"
+    v_tag = f"{{{_SPREADSHEET_NS}}}v"
+    for c_el in root.iter(c_tag):
+        ref = (c_el.attrib.get("r") or "").upper()
+        if ref not in cached_cells:
+            continue
+        f_el = c_el.find(f_tag)
+        if f_el is None:
+            continue
+        cell_type, v_text = _format_ooxml_cached_value(cached_cells[ref])
+        if cell_type is None:
+            c_el.attrib.pop("t", None)
+        else:
+            c_el.attrib["t"] = cell_type
+        v_el = c_el.find(v_tag)
+        if v_el is None:
+            v_el = ET.Element(v_tag)
+            f_idx = list(c_el).index(f_el)
+            c_el.insert(f_idx + 1, v_el)
+        v_el.text = v_text
+        injected += 1
+    if injected == 0:
+        return xml_bytes, 0
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True), injected
+
+
+def populate_xlsx_formula_cache(wb: Any, xlsx_bytes: bytes) -> tuple[bytes, int]:
+    """Evaluate formulas in ``wb`` and inject cached `<v>` values into ``xlsx_bytes``."""
+    cached_by_sheet = evaluate_workbook_formulas(wb)
+    if not cached_by_sheet:
+        return xlsx_bytes, 0
+    in_buf = io.BytesIO(xlsx_bytes)
+    out_buf = io.BytesIO()
+    total_injected = 0
+    with zipfile.ZipFile(in_buf, "r") as zin:
+        sheet_paths = _resolve_sheet_xml_paths(zin)
+        path_to_cached: dict[str, dict[str, Any]] = {}
+        for sheet_name, cells in cached_by_sheet.items():
+            member = sheet_paths.get(sheet_name)
+            if member:
+                path_to_cached[member] = cells
+        if not path_to_cached:
+            return xlsx_bytes, 0
+        with zipfile.ZipFile(out_buf, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+            for info in zin.infolist():
+                data = zin.read(info.filename)
+                if info.filename in path_to_cached:
+                    data, count = _inject_cached_values_into_sheet_xml(
+                        data, path_to_cached[info.filename]
+                    )
+                    total_injected += count
+                zout.writestr(info, data)
+    return (out_buf.getvalue(), total_injected) if total_injected else (xlsx_bytes, 0)
 
 
 # ── PPTX Builder (16:9 Modern Clean Template) ───────────────────────────────
@@ -3324,6 +4125,333 @@ def _read_xlsx_structured(
         wb_v.close()
 
 
+def _extract_docx_comments_from_bytes(raw_bytes: bytes) -> list[dict[str, Any]]:
+    """Extract Word comments safely from validated OOXML bytes (``word/comments.xml``)."""
+    comments: list[dict[str, Any]] = []
+    with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+        if "word/comments.xml" not in zf.namelist():
+            return comments
+        xml_bytes = zf.read("word/comments.xml")
+    if re.search(rb"<!\s*(?:DOCTYPE|ENTITY)\b", xml_bytes, re.IGNORECASE):
+        raise OfficePreviewError("unsafe_xml", "XML DOCTYPE/ENTITY declarations are not allowed.")
+    root = ET.fromstring(xml_bytes)
+    w_comment = f"{{{_WORD_NS}}}comment"
+    w_t = f"{{{_WORD_NS}}}t"
+    for el in root.findall(w_comment):
+        cid = el.attrib.get(f"{{{_WORD_NS}}}id") or el.attrib.get("id") or ""
+        author = el.attrib.get(f"{{{_WORD_NS}}}author") or el.attrib.get("author") or ""
+        date = el.attrib.get(f"{{{_WORD_NS}}}date") or el.attrib.get("date") or ""
+        text = "".join(t.text or "" for t in el.iter(w_t)).strip()
+        comments.append(
+            {
+                "id": cid,
+                "author": author,
+                "date": date,
+                "text": text,
+            }
+        )
+    return comments
+
+
+_DOCX_HEADING_LEVEL_RE = re.compile(r"^(?:heading|标题)\s*([1-9])$", re.IGNORECASE)
+
+
+def _read_docx_structured(
+    target: Path,
+    *,
+    display_path: str,
+) -> dict[str, Any]:
+    """Safely read `.docx` structure: preview blocks + python-docx headings, paragraphs,
+    tables, styles, and comments (TOCTOU-verified against the same archive digest)."""
+    preview = extract_office_preview_file(
+        target, include_docx_locations=True, include_sha256=True
+    )
+    raw_bytes = _read_regular_file_nofollow(target, max_bytes=MAX_ARCHIVE_BYTES)
+    raw_sha = hashlib.sha256(raw_bytes).hexdigest()
+    if raw_sha != preview.get("sha256"):
+        # Re-validate exact bytes read if the file rotated between preview and python-docx read.
+        extract_office_preview_bytes(raw_bytes, filename=target.name, validate_docx_package=True)
+    else:
+        extract_office_preview_bytes(raw_bytes, filename=target.name, validate_docx_package=True)
+
+    from docx import Document
+
+    doc = Document(io.BytesIO(raw_bytes))
+    headings: list[dict[str, Any]] = []
+    paragraphs: list[dict[str, Any]] = []
+    tables_out: list[dict[str, Any]] = []
+    styles_used: set[str] = set()
+
+    for p_idx, para in enumerate(doc.paragraphs, start=1):
+        style_name = str(getattr(getattr(para, "style", None), "name", "") or "").strip()
+        text = (para.text or "").strip()
+        if style_name:
+            styles_used.add(style_name)
+        if not text:
+            continue
+        paragraphs.append(
+            {
+                "paragraph_number": p_idx,
+                "text": text,
+                "style": style_name,
+            }
+        )
+        m = _DOCX_HEADING_LEVEL_RE.match(style_name)
+        if m:
+            headings.append(
+                {
+                    "level": int(m.group(1)),
+                    "text": text,
+                    "paragraph_number": p_idx,
+                    "style": style_name,
+                }
+            )
+        elif style_name.lower() == "title":
+            headings.append(
+                {
+                    "level": 0,
+                    "text": text,
+                    "paragraph_number": p_idx,
+                    "style": style_name,
+                }
+            )
+
+    for t_idx, table in enumerate(doc.tables, start=1):
+        t_style = str(getattr(getattr(table, "style", None), "name", "") or "").strip()
+        if t_style:
+            styles_used.add(t_style)
+        rows_data: list[list[str]] = []
+        max_cols = 0
+        for row in table.rows:
+            vals = [(cell.text or "").strip() for cell in row.cells]
+            if len(vals) > max_cols:
+                max_cols = len(vals)
+            rows_data.append(vals)
+        tables_out.append(
+            {
+                "table_number": t_idx,
+                "style": t_style,
+                "row_count": len(rows_data),
+                "col_count": max_cols,
+                "rows": rows_data,
+            }
+        )
+
+    comments = _extract_docx_comments_from_bytes(raw_bytes)
+
+    return {
+        "ok": True,
+        "action": "read_docx",
+        "path": display_path,
+        "source": "current_workspace_file",
+        "sha256": raw_sha,
+        **preview,
+        "headings": headings,
+        "paragraphs": paragraphs,
+        "tables": tables_out,
+        "styles": sorted(styles_used),
+        "comments": comments,
+    }
+
+
+def _read_pptx_structured(
+    target: Path,
+    *,
+    display_path: str,
+    max_slides: int = _MAX_READ_SLIDES,
+) -> dict[str, Any]:
+    """Safely read `.pptx` slides, titles, shapes, tables, and speaker notes via python-pptx."""
+    raw_bytes = _read_regular_file_nofollow(target, max_bytes=MAX_ARCHIVE_BYTES)
+    extract_office_preview_bytes(raw_bytes, filename=target.name)
+
+    from pptx import Presentation
+
+    prs = Presentation(io.BytesIO(raw_bytes))
+    slide_cap = max(1, min(int(max_slides or _MAX_READ_SLIDES), _MAX_READ_SLIDES))
+    total_slides = len(prs.slides)
+    truncated = total_slides > slide_cap
+
+    slides_out: list[dict[str, Any]] = []
+    total_shapes = 0
+    total_tables = 0
+    notes_count = 0
+
+    for s_idx, slide in enumerate(prs.slides, start=1):
+        if s_idx > slide_cap:
+            break
+        title_text = ""
+        if slide.shapes.title is not None:
+            title_text = (slide.shapes.title.text or "").strip()
+
+        shapes_out: list[dict[str, Any]] = []
+        tables_out: list[dict[str, Any]] = []
+        for shape in slide.shapes:
+            shape_name = str(getattr(shape, "name", "") or "")
+            shape_type = str(getattr(shape, "shape_type", "") or "")
+            if getattr(shape, "has_table", False):
+                tbl = shape.table
+                rows_data = [
+                    [(cell.text or "").strip() for cell in row.cells]
+                    for row in tbl.rows
+                ]
+                tables_out.append(
+                    {
+                        "shape_name": shape_name,
+                        "row_count": len(rows_data),
+                        "col_count": max((len(r) for r in rows_data), default=0),
+                        "rows": rows_data,
+                    }
+                )
+                total_tables += 1
+                continue
+            if getattr(shape, "has_text_frame", False) and shape.text_frame is not None:
+                text = (shape.text_frame.text or "").strip()
+                if text:
+                    if not title_text and getattr(shape, "is_placeholder", False):
+                        try:
+                            ph_type = str(shape.placeholder_format.type)
+                            if "TITLE" in ph_type.upper():
+                                title_text = text
+                        except Exception:
+                            pass
+                    shapes_out.append(
+                        {
+                            "name": shape_name,
+                            "shape_type": shape_type,
+                            "text": text,
+                        }
+                    )
+                    total_shapes += 1
+
+        notes_text = ""
+        if getattr(slide, "has_notes_slide", False):
+            try:
+                nf = slide.notes_slide.notes_text_frame
+                if nf is not None:
+                    notes_text = (nf.text or "").strip()
+            except Exception:
+                notes_text = ""
+        if notes_text:
+            notes_count += 1
+
+        slides_out.append(
+            {
+                "slide_number": s_idx,
+                "title": title_text,
+                "shapes": shapes_out,
+                "tables": tables_out,
+                "notes": notes_text,
+            }
+        )
+
+    return {
+        "ok": True,
+        "action": "read_pptx",
+        "path": display_path,
+        "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+        "slide_count": total_slides,
+        "slides": slides_out,
+        "stats": {
+            "slides": len(slides_out),
+            "shapes": total_shapes,
+            "tables": total_tables,
+            "notes": notes_count,
+        },
+        "truncated": truncated,
+    }
+
+
+def _read_pdf_structured(
+    target: Path,
+    *,
+    display_path: str,
+    max_pages: int = _MAX_READ_PDF_PAGES,
+) -> dict[str, Any]:
+    """Safely read `.pdf` page-indexed text and document metadata via pypdf."""
+    raw_bytes = _read_regular_file_nofollow(target, max_bytes=MAX_ARCHIVE_BYTES)
+    if not raw_bytes:
+        return {
+            "ok": False,
+            "code": "corrupt_pdf",
+            "error": "PDF file is empty.",
+        }
+
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(raw_bytes))
+    if reader.is_encrypted:
+        try:
+            decrypted = reader.decrypt("")
+        except Exception:
+            decrypted = 0
+        if not decrypted:
+            return {
+                "ok": False,
+                "code": "pdf_encrypted",
+                "error": "PDF is password-protected and cannot be read without a password.",
+            }
+
+    raw_meta = reader.metadata or {}
+    meta_fields = (
+        ("title", "/Title"),
+        ("author", "/Author"),
+        ("subject", "/Subject"),
+        ("creator", "/Creator"),
+        ("producer", "/Producer"),
+        ("creation_date", "/CreationDate"),
+        ("modification_date", "/ModDate"),
+    )
+    metadata: dict[str, str] = {}
+    for key, pdf_key in meta_fields:
+        val = getattr(raw_meta, key, None) if hasattr(raw_meta, key) else None
+        if val is None and hasattr(raw_meta, "get"):
+            val = raw_meta.get(pdf_key)
+        if val is not None:
+            text = str(val).strip()
+            if text:
+                metadata[key] = text
+
+    total_pages = len(reader.pages)
+    page_cap = max(1, min(int(max_pages or _MAX_READ_PDF_PAGES), _MAX_READ_PDF_PAGES))
+    pages_out: list[dict[str, Any]] = []
+    total_chars = 0
+    truncated = total_pages > page_cap
+
+    for idx, page in enumerate(reader.pages[:page_cap], start=1):
+        text = (page.extract_text() or "").strip()
+        if total_chars + len(text) > _MAX_READ_PDF_CHARS:
+            remaining = max(0, _MAX_READ_PDF_CHARS - total_chars)
+            text = text[:remaining]
+            truncated = True
+            pages_out.append({"page": idx, "text": text, "char_count": len(text)})
+            total_chars += len(text)
+            break
+        pages_out.append({"page": idx, "text": text, "char_count": len(text)})
+        total_chars += len(text)
+
+    return {
+        "ok": True,
+        "action": "read_pdf",
+        "path": display_path,
+        "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+        "page_count": total_pages,
+        "metadata": metadata,
+        "pages": pages_out,
+        "stats": {
+            "pages": total_pages,
+            "returned_pages": len(pages_out),
+            "total_chars": total_chars,
+        },
+        "truncated": truncated,
+    }
+
+
+read_docx_structured = _read_docx_structured
+read_xlsx_structured = _read_xlsx_structured
+read_pptx_structured = _read_pptx_structured
+read_pdf_structured = _read_pdf_structured
+
+
 # ── Tool Schema & Factory ───────────────────────────────────────────────────
 
 _OFFICE_DOCUMENT_SCHEMA: dict[str, Any] = {
@@ -3332,8 +4460,7 @@ _OFFICE_DOCUMENT_SCHEMA: dict[str, Any] = {
         "name": "office_document",
         "description": (
             "Word/docx, Excel/xlsx, PowerPoint/pptx, PDF.\n"
-            "read_docx: current body, style_id, sha256; source positions include blanks. "
-            "replace_docx_text: exact edits. read_xlsx: formulas, saved values, source row_numbers, A1 by number_formats."
+            "read_docx/read_xlsx/read_pptx/read_pdf: structured read. replace_docx_text: exact edits."
         ),
         "parameters": {
             "type": "object",
@@ -3368,7 +4495,7 @@ _OFFICE_DOCUMENT_SCHEMA: dict[str, Any] = {
                 },
                 "max_rows": {
                     "type": "integer",
-                    "description": f"read_xlsx rows: default {_DEFAULT_READ_ROWS}, cap {_MAX_READ_ROWS}.",
+                    "description": f"read_xlsx rows (default {_DEFAULT_READ_ROWS}, cap {_MAX_READ_ROWS}).",
                 },
             },
             "required": ["action", "path"],
@@ -3391,6 +4518,8 @@ def office_document_tools(roots: Optional[Iterable[Any]]) -> list:
         spec: Optional[dict[str, Any]] = None,
         sheet: Optional[str] = None,
         max_rows: int = _DEFAULT_READ_ROWS,
+        max_pages: int = _MAX_READ_PDF_PAGES,
+        max_slides: int = _MAX_READ_SLIDES,
     ) -> dict[str, Any]:
         act = str(action or "").strip().lower()
         if act not in SUPPORTED_ACTIONS:
@@ -3428,15 +4557,15 @@ def office_document_tools(roots: Optional[Iterable[Any]]) -> list:
         if not is_write:
             try:
                 if act == "read_docx":
-                    preview = extract_office_preview_file(target, include_docx_locations=True, include_sha256=True)
-                    return {
-                        "ok": True,
-                        "action": act,
-                        "path": display_path,
-                        "source": "current_workspace_file",
-                        "sha256": preview["sha256"],
-                        **preview,
-                    }
+                    return _read_docx_structured(target, display_path=display_path)
+                if act == "read_pptx":
+                    return _read_pptx_structured(
+                        target, display_path=display_path, max_slides=max_slides
+                    )
+                if act == "read_pdf":
+                    return _read_pdf_structured(
+                        target, display_path=display_path, max_pages=max_pages
+                    )
                 return _read_xlsx_structured(
                     target,
                     display_path=display_path,

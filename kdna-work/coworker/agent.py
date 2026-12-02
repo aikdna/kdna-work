@@ -1132,8 +1132,8 @@ def build_engine(
         # **第 203 件**：项目级检查（**默认关** ⇒ 逐字回今天）。
         edit_diagnostics_project_check=bool(
             getattr(config, "edit_diagnostics_project_check", False)),
-        # **W40（第 104 回合）**：稳定前缀（工具表按名字字母序）——**默认关**。
-        stable_prefix=bool(getattr(config, "stable_prefix", False)),
+        # **W40**：稳定前缀（工具表按名字字母序）——默认开以提高 prompt-cache 命中率。
+        stable_prefix=bool(getattr(config, "stable_prefix", True)),
         # **W33 补半件（第 109 回合）**：截断层（2,000 行／50KB）——**默认关**。
         truncate_layer=bool(getattr(config, "truncate_layer", False)),
         # **W42（第 108 回合）**：编辑可靠性（读后写／外部改动／同路径串行）——**默认关**。

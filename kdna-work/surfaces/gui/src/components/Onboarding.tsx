@@ -4,6 +4,7 @@ import * as api from "../api";
 import type { LocalSetupStatus, ProviderField, ProviderInfo } from "../api";
 import { setLanguage } from "../i18n";
 import { chooseFolder, openExternal } from "../tauri";
+import { announceModelsChanged } from "../modelEvents";
 import { KEY_HELP, ProviderMark, useProviderSetup } from "../providers/ProviderSetup";
 import { BrandMark } from "./BrandMark";
 import { Icon } from "./Icon";
@@ -76,7 +77,6 @@ export function Onboarding({
 }: OnboardingProps) {
   const { t, i18n } = useTranslation();
   const isZh = !(i18n?.resolvedLanguage || i18n?.language || "zh").toLowerCase().startsWith("en");
-  const L = (zhText: string, enText: string) => (isZh ? zhText : enText);
 
   const [step, setStep] = useState<0 | 1 | 2>(needsName ? 0 : 1);
   const [nameInput, setNameInput] = useState(assistantName);
@@ -100,6 +100,13 @@ export function Onboarding({
   const [localActivating, setLocalActivating] = useState(false);
   const [localError, setLocalError] = useState("");
   const [localReadyModel, setLocalReadyModel] = useState("");
+  const [maskedKeyInput, setMaskedKeyInput] = useState<Record<string, boolean>>({});
+  const [replacingKey, setReplacingKey] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setMaskedKeyInput({});
+    setReplacingKey({});
+  }, [ps.sel]);
 
   // Step 2 (Default Workspace)
   const [workspacePath, setWorkspacePath] = useState(defaultWorkspace);
@@ -149,11 +156,11 @@ export function Onboarding({
       }
     } catch {
       setLocalStatus(null);
-      setLocalError(L("无法连接到本机探测服务，请重试或改用云端服务。", "Could not probe local Ollama. Retry or choose a cloud provider."));
+      setLocalError(t("onboarding.localProbeFailed"));
     } finally {
       setLocalProbing(false);
     }
-  }, [isZh]);
+  }, [t]);
 
   useEffect(() => {
     if (step === 1 && modelView === "local" && !localWizard) {
@@ -203,12 +210,13 @@ export function Onboarding({
       if (typeof ps.refreshProviders === "function") {
         await ps.refreshProviders().catch(() => {});
       }
+      announceModelsChanged();
       setStep(2);
     } catch (e) {
       setLocalError(
         e instanceof Error && e.message && e.message !== "activate_failed"
           ? e.message
-          : L("启用本机模型失败，请重试。", "Failed to activate local model. Please retry."),
+          : t("onboarding.localActivateFailed"),
       );
     } finally {
       setLocalActivating(false);
@@ -221,6 +229,7 @@ export function Onboarding({
     if (!rec) return;
     const modelId = info.name === "openai" ? rec : rec.includes(":") ? rec : `${info.name}:${rec}`;
     await api.setDefaultModel(modelId).catch(() => {});
+    announceModelsChanged();
   }, []);
 
   // Advance from Step 1 (Model) to Step 2 (Workspace), preserving W1 dirty-form save contract.
@@ -247,7 +256,7 @@ export function Onboarding({
       const picked = await chooseFolder(false);
       if (picked) setWorkspacePath(picked);
     } catch {
-      setWorkspaceError(L("未能打开文件夹选择窗口，请重试。", "Could not open the folder picker. Please retry."));
+      setWorkspaceError(t("onboarding.folderPickerError"));
     }
   };
 
@@ -260,7 +269,7 @@ export function Onboarding({
       if (target && typeof api.openWorkspace === "function") {
         const res = await api.openWorkspace(target, true);
         if (res && res.ok === false) {
-          setWorkspaceError(res.error || L("无法使用该文件夹，请重新选择。", "Could not open that folder. Choose another one."));
+          setWorkspaceError(res.error || t("onboarding.folderOpenError"));
           setWorkspaceBusy(false);
           return;
         }
@@ -271,7 +280,7 @@ export function Onboarding({
       }
       onDone("super-assistant");
     } catch {
-      setWorkspaceError(L("保存设置失败，请重试。", "Could not save setup. Please retry."));
+      setWorkspaceError(t("onboarding.saveSetupError"));
     } finally {
       setWorkspaceBusy(false);
     }
@@ -289,9 +298,9 @@ export function Onboarding({
             : 84;
 
   const stepLabels = [
-    L("命名助手", "Name"),
-    L("配置模型", "Model"),
-    L("工作空间", "Workspace"),
+    t("onboarding.stepName"),
+    t("onboarding.stepModel"),
+    t("onboarding.stepWorkspace"),
   ];
 
   // Provider configuration form fields (Step 1 -> Cloud -> Selected provider)
@@ -315,38 +324,110 @@ export function Onboarding({
     const testKey = requiredSecret ? requiredSecret.key : fieldsAll[0]?.key;
     const endpointField = keyed ? fieldsAll.find((f) => f.key === "base_url") : undefined;
 
-    const renderField = (f: ProviderField, testable: boolean) => (
-      <div key={f.key} className="ob-field">
-        <label htmlFor={`ob-input-${f.key}`}>{f.label}</label>
-        <div className="ob-field-row">
-          <input
-            id={`ob-input-${f.key}`}
-            className={ps.savedState && testable ? "is-ok" : undefined}
-            type={f.secret ? "password" : "text"}
-            autoFocus={testable}
-            placeholder={f.secret && ps.credentialed && !ps.dirty ? "••••••••" : (f.placeholder || "")}
-            value={ps.fields[f.key] || ""}
-            data-testid={`ob-field-${f.key}`}
-            onChange={(e) => ps.setFieldValue(f.key, e.target.value)}
-            onBlur={f.secret ? undefined : () => void ps.saveField(f.key)}
-          />
-          {testable && (
-            <button
-              type="button"
-              className="ob-secondary-btn"
-              onClick={async () => {
-                const ok = await ps.runTestAndSave();
-                if (ok && info) await activateProviderDefault(info);
-              }}
-              disabled={ps.verify.state === "testing" || (!ps.secretFilled && !ps.credentialed)}
-              data-testid="ob-test"
-            >
-              {ps.verify.state === "testing" ? L("测试中…", "Testing…") : L("测试连接", "Test")}
-            </button>
+    const renderField = (f: ProviderField, testable: boolean) => {
+      const hasDraft = Boolean((ps.fields[f.key] || "").trim());
+      const isSavedMasked = f.secret && ps.credentialed && !ps.dirty && !replacingKey[f.key] && !hasDraft;
+      const hideSecret = Boolean(maskedKeyInput[f.key]);
+      const inputType = f.secret ? (isSavedMasked || hideSecret ? "password" : "text") : "text";
+      return (
+        <div key={f.key} className="ob-field">
+          <label htmlFor={`ob-input-${f.key}`}>{f.label}</label>
+          <div className="ob-field-row">
+            <div className="relative flex-1 min-w-0">
+              <input
+                id={`ob-input-${f.key}`}
+                className={ps.savedState && testable ? "is-ok" : undefined}
+                type={inputType}
+                autoFocus={testable}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={isSavedMasked ? "••••••••••••" : (f.placeholder || "")}
+                value={ps.fields[f.key] || ""}
+                data-testid={`ob-field-${f.key}`}
+                onChange={(e) => {
+                  if (f.secret && !replacingKey[f.key]) {
+                    setReplacingKey((cur) => ({ ...cur, [f.key]: true }));
+                  }
+                  ps.setFieldValue(f.key, e.target.value);
+                }}
+                onBlur={f.secret ? undefined : () => void ps.saveField(f.key)}
+              />
+              {f.secret && !isSavedMasked && (
+                <button
+                  type="button"
+                  className="ob-visibility-btn"
+                  data-testid={`ob-toggle-visibility-${f.key}`}
+                  onClick={() => setMaskedKeyInput((cur) => ({ ...cur, [f.key]: !cur[f.key] }))}
+                >
+                  {hideSecret ? t("providerSetup.showKey") : t("providerSetup.hideKey")}
+                </button>
+              )}
+            </div>
+            {testable && (
+              <button
+                type="button"
+                className="ob-secondary-btn"
+                onClick={async () => {
+                  const ok = await ps.runTestAndSave();
+                  if (ok && info) {
+                    setReplacingKey({});
+                    await activateProviderDefault(info);
+                  }
+                }}
+                disabled={ps.verify.state === "testing" || (!ps.secretFilled && !ps.credentialed)}
+                data-testid="ob-test"
+              >
+                {ps.verify.state === "testing" ? t("onboarding.testing") : t("onboarding.testConnection")}
+              </button>
+            )}
+          </div>
+          {testable && f.secret && (
+            <div className="flex flex-wrap items-center gap-3 mt-1.5">
+              {ps.runSaveWithoutVerify && (
+                <button
+                  type="button"
+                  className="ob-ext-link"
+                  data-testid="ob-save-unverified"
+                  disabled={ps.verify.state === "testing" || !ps.secretFilled}
+                  onClick={async () => {
+                    const ok = await ps.runSaveWithoutVerify?.();
+                    if (ok && info) {
+                      setReplacingKey({});
+                      await activateProviderDefault(info);
+                    }
+                  }}
+                >
+                  {t("providerSetup.saveWithoutVerify")}
+                </button>
+              )}
+              {isSavedMasked && (
+                <>
+                  <button
+                    type="button"
+                    className="ob-ext-link"
+                    data-testid={`ob-replace-${f.key}`}
+                    onClick={() => {
+                      setReplacingKey((cur) => ({ ...cur, [f.key]: true }));
+                      setMaskedKeyInput((cur) => ({ ...cur, [f.key]: false }));
+                    }}
+                  >
+                    {t("providerSetup.replaceKey")}
+                  </button>
+                  <button
+                    type="button"
+                    className="ob-ext-link text-danger"
+                    data-testid={`ob-clear-${f.key}`}
+                    onClick={() => void ps.removeKey()}
+                  >
+                    {t("providerSetup.clearKey")}
+                  </button>
+                </>
+              )}
+            </div>
           )}
         </div>
-      </div>
-    );
+      );
+    };
 
     return (
       <div className="ob-subpanel" data-testid="ob-provider-config">
@@ -358,7 +439,7 @@ export function Onboarding({
             onClick={() => ps.backToGallery()}
           >
             <Icon name="arrowLeft" size={14} />
-            <span>{L("选择其他服务商", "All providers")}</span>
+            <span>{t("onboarding.allProviders")}</span>
           </button>
         </div>
 
@@ -374,7 +455,7 @@ export function Onboarding({
                 className="ob-ext-link"
                 onClick={() => openExternal(KEY_HELP[sel].url)}
               >
-                {L("获取 API Key ↗", "Get API key ↗")}
+                {t("onboarding.getApiKey")}
               </button>
             )}
           </div>
@@ -414,7 +495,7 @@ export function Onboarding({
                 <p className="text-caption text-muted mb-2.5">{selectedChoice.desc}</p>
               )}
               {methodFields.map((f) => renderField(f, false))}
-              <div className="mt-2">
+              <div className="mt-2 flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   className="ob-secondary-btn"
@@ -422,8 +503,19 @@ export function Onboarding({
                   disabled={ps.verify.state === "testing"}
                   data-testid="ob-test"
                 >
-                  {ps.verify.state === "testing" ? L("测试中…", "Testing…") : L("测试并保存", "Test & save")}
+                  {ps.verify.state === "testing" ? t("onboarding.testing") : t("onboarding.testAndSave")}
                 </button>
+                {ps.runSaveWithoutVerify && (
+                  <button
+                    type="button"
+                    className="ob-ext-link"
+                    onClick={() => void ps.runSaveWithoutVerify?.()}
+                    disabled={ps.verify.state === "testing"}
+                    data-testid="ob-save-unverified"
+                  >
+                    {t("providerSetup.saveWithoutVerify")}
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -436,7 +528,7 @@ export function Onboarding({
                 onClick={() => ps.setShowEndpoint(true)}
                 data-testid="ob-endpoint-link"
               >
-                {L("自定义接口地址 ⌄", "Custom endpoint ⌄")}
+                {t("onboarding.customEndpoint")}
               </button>
             ) : (
               <div className="ob-field mt-3">
@@ -463,7 +555,9 @@ export function Onboarding({
             {ps.verify.state === "error"
               ? ps.verify.msg
               : ps.savedState
-                ? L("✓ 连接成功，已保存", "✓ Connected and saved")
+                ? ps.verify.unverified
+                  ? t("onboarding.savedUnverified")
+                  : t("onboarding.connectedSaved")
                 : ""}
           </p>
 
@@ -475,7 +569,7 @@ export function Onboarding({
               disabled={!canNextFromModel || ps.verify.state === "testing"}
               onClick={() => void advanceFromModel()}
             >
-              <span>{ps.verify.state === "testing" ? L("验证中…", "Checking…") : L("下一步", "Continue")}</span>
+              <span>{ps.verify.state === "testing" ? t("onboarding.checking") : t("onboarding.continue")}</span>
               <Icon name="arrowLeft" size={14} className="ob-arrow-right" />
             </button>
           </div>
@@ -509,7 +603,7 @@ export function Onboarding({
               }}
             >
               <Icon name="arrowLeft" size={14} />
-              <span>{L("上一步", "Back")}</span>
+              <span>{t("onboarding.prevStep")}</span>
             </button>
           )}
         </div>
@@ -531,8 +625,8 @@ export function Onboarding({
         {/* STEP 0: Name Super Assistant */}
         {step === 0 && (
           <section data-testid="ob-step-name" className="w-full flex flex-col items-center">
-            <p className="ob-eyebrow">{L("欢迎使用 kdna work", "Welcome to kdna work")}</p>
-            <h1 className="ob-title">{L("给你的超级助手起个名字", "Name your Super Assistant")}</h1>
+            <p className="ob-eyebrow">{t("onboarding.welcome")}</p>
+            <h1 className="ob-title">{t("onboarding.nameTitle")}</h1>
             <form onSubmit={submitName} className="ob-name-form">
               <label htmlFor="ob-assistant-name" className="sr-only">{t("superAssistant.nameLabel")}</label>
               <div className="ob-input-bar">
@@ -543,7 +637,7 @@ export function Onboarding({
                   maxLength={48}
                   autoComplete="off"
                   value={nameInput}
-                  placeholder={L("输入名字", "Enter a name")}
+                  placeholder={t("onboarding.namePlaceholder")}
                   onChange={(e) => setNameInput(e.target.value)}
                   disabled={nameBusy}
                   required
@@ -594,19 +688,19 @@ export function Onboarding({
                       onClick={() => setModelView("choose")}
                     >
                       <Icon name="arrowLeft" size={14} />
-                      <span>{L("返回", "Back")}</span>
+                      <span>{t("onboarding.back")}</span>
                     </button>
                   </div>
 
                   <h1 className="ob-title has-subtitle" style={{ textAlign: "left", fontSize: 20 }}>
-                    {L("本地运行", "Run locally")}
+                    {t("onboarding.runLocally")}
                   </h1>
                   <p className="ob-subtitle" style={{ textAlign: "left", marginBottom: 18 }}>
                     {localProbing
-                      ? L("正在探测本机 Ollama…", "Checking local Ollama…")
+                      ? t("onboarding.probingLocal")
                       : localAliveWithModels
-                        ? L("选择一个本机已安装的模型即可开始。", "Pick a local model already installed on this computer.")
-                        : L("未检测到可用的本机 Ollama 模型。", "No running local Ollama models detected yet.")}
+                        ? t("onboarding.pickLocalModel")
+                        : t("onboarding.noLocalModels")}
                   </p>
 
                   {localAliveWithModels ? (
@@ -624,7 +718,7 @@ export function Onboarding({
                             >
                               <span className="ob-list-row-title">{m.name}</span>
                               {m.recommended && (
-                                <span className="ob-list-row-meta">{L("推荐", "Recommended")}</span>
+                                <span className="ob-list-row-meta">{t("onboarding.recommended")}</span>
                               )}
                               {selected && (
                                 <span className="ob-status-chip">
@@ -642,7 +736,7 @@ export function Onboarding({
                           className="ob-ext-link"
                           onClick={() => setLocalWizard(true)}
                         >
-                          {L("下载更多本地模型", "Download more models")}
+                          {t("onboarding.downloadMoreLocal")}
                         </button>
                         <button
                           type="button"
@@ -651,7 +745,7 @@ export function Onboarding({
                           disabled={!selectedLocalModel || localActivating}
                           onClick={() => void activateLocalModel()}
                         >
-                          <span>{localActivating ? L("启用中…", "Activating…") : L("下一步", "Continue")}</span>
+                          <span>{localActivating ? t("onboarding.activating") : t("onboarding.continue")}</span>
                           <Icon name="arrowLeft" size={14} className="ob-arrow-right" />
                         </button>
                       </div>
@@ -666,7 +760,7 @@ export function Onboarding({
                           data-testid="ob-local-wizard-open"
                           onClick={() => setLocalWizard(true)}
                         >
-                          {L("安装与配置本机模型", "Set up local Ollama")}
+                          {t("onboarding.setupLocalOllama")}
                         </button>
                         <button
                           type="button"
@@ -674,7 +768,7 @@ export function Onboarding({
                           data-testid="ob-local-reprobe"
                           onClick={() => void probeLocal()}
                         >
-                          {L("重新探测", "Detect again")}
+                          {t("onboarding.detectAgain")}
                         </button>
                       </div>
                       <div className="mt-4 pt-3 border-t border-line">
@@ -683,7 +777,7 @@ export function Onboarding({
                           className="ob-ext-link"
                           onClick={() => setModelView("cloud-list")}
                         >
-                          {L("改为配置云端模型服务 →", "Use a cloud model provider instead →")}
+                          {t("onboarding.switchToCloud")}
                         </button>
                       </div>
                     </div>
@@ -700,12 +794,12 @@ export function Onboarding({
                     onClick={() => setModelView("choose")}
                   >
                     <Icon name="arrowLeft" size={14} />
-                    <span>{L("返回", "Back")}</span>
+                    <span>{t("onboarding.back")}</span>
                   </button>
                 </div>
 
                 <h1 className="ob-title" style={{ textAlign: "left", fontSize: 20, marginBottom: 14 }}>
-                  {L("选择模型服务商", "Choose a provider")}
+                  {t("onboarding.chooseProvider")}
                 </h1>
 
                 <div className="ob-list-card ob-list-scroll hairline-scroll">
@@ -722,7 +816,7 @@ export function Onboarding({
                       {p.configured && (
                         <span className="ob-status-chip">
                           <span className="ob-status-dot" />
-                          {L("已连接", "Ready")}
+                          {t("onboarding.providerReady")}
                         </span>
                       )}
                       <Icon name="chevronRight" size={15} className="ob-choice-chevron" />
@@ -738,7 +832,7 @@ export function Onboarding({
                       data-testid="ob-continue"
                       onClick={() => void advanceFromModel()}
                     >
-                      <span>{L("下一步", "Continue")}</span>
+                      <span>{t("onboarding.continue")}</span>
                       <Icon name="arrowLeft" size={14} className="ob-arrow-right" />
                     </button>
                   </div>
@@ -749,8 +843,8 @@ export function Onboarding({
               <>
                 <h1 className="ob-title">
                   {displayName
-                    ? L(`为 ${displayName} 配置模型`, `Choose a model for ${displayName}`)
-                    : L("配置模型", "Choose a model")}
+                    ? t("onboarding.chooseModelFor", { name: displayName })
+                    : t("onboarding.chooseModel")}
                 </h1>
 
                 <div className="ob-choices" data-testid="ob-model-choices">
@@ -764,8 +858,8 @@ export function Onboarding({
                       <Icon name="laptop" size={18} />
                     </span>
                     <span className="ob-choice-body">
-                      <strong>{L("本地运行", "Run locally")}</strong>
-                      <span>{L("无需 API Key，数据留在本机", "No API key needed · stays on this Mac")}</span>
+                      <strong>{t("onboarding.runLocally")}</strong>
+                      <span>{t("onboarding.runLocallyDesc")}</span>
                     </span>
                     <Icon name="chevronRight" size={16} className="ob-choice-chevron" />
                   </button>
@@ -780,8 +874,8 @@ export function Onboarding({
                       <Icon name="sliders" size={18} />
                     </span>
                     <span className="ob-choice-body">
-                      <strong>{L("配置大模型服务", "Cloud model providers")}</strong>
-                      <span>{L("DeepSeek、Claude、OpenAI、Gemini、Kimi、Qwen…", "DeepSeek, Claude, OpenAI, Gemini, Kimi, Qwen…")}</span>
+                      <strong>{t("onboarding.cloudProviders")}</strong>
+                      <span>{t("onboarding.cloudProvidersDesc")}</span>
                     </span>
                     <Icon name="chevronRight" size={16} className="ob-choice-chevron" />
                   </button>
@@ -792,10 +886,10 @@ export function Onboarding({
                     <span className="ob-ready-pill">
                       <span className="ob-status-dot" />
                       <span>
-                        {L("已就绪：", "Ready: ")}
+                        {t("onboarding.readyPrefix")}
                         {localReadyModel
                           ? formatModelShort(localReadyModel)
-                          : configuredProvider?.title || L("本机模型", "Local model")}
+                          : configuredProvider?.title || t("onboarding.localModelFallback")}
                       </span>
                     </span>
                     <button
@@ -804,7 +898,7 @@ export function Onboarding({
                       data-testid="ob-continue"
                       onClick={() => void advanceFromModel()}
                     >
-                      <span>{L("下一步", "Continue")}</span>
+                      <span>{t("onboarding.continue")}</span>
                       <Icon name="arrowLeft" size={14} className="ob-arrow-right" />
                     </button>
                   </div>
@@ -818,12 +912,12 @@ export function Onboarding({
         {step === 2 && (
           <section data-testid="ob-step-workspace" className="w-full flex flex-col items-center">
             <h1 className="ob-title has-subtitle">
-              {L("选择默认工作空间", "Choose a default workspace")}
+              {t("onboarding.workspaceTitle")}
             </h1>
             <p className="ob-subtitle">
               {displayName
-                ? L(`${displayName} 默认在这里读写与保存文件。`, `${displayName} reads and saves files here by default.`)
-                : L("默认在这里读写与保存文件。", "Files are read and saved here by default.")}
+                ? t("onboarding.workspaceSubNamed", { name: displayName })
+                : t("onboarding.workspaceSubGeneric")}
             </p>
 
             <div className="ob-choices">
@@ -840,16 +934,16 @@ export function Onboarding({
                   <strong>
                     {workspacePath
                       ? shortFolderName(workspacePath)
-                      : L("选择默认文件夹", "Choose a workspace folder")}
+                      : t("onboarding.pickFolder")}
                   </strong>
                   <span title={workspacePath || undefined}>
                     {workspacePath
                       ? prettifyPath(workspacePath)
-                      : L("点击从访达选择，也可进入后再选", "Pick from Finder, or decide later")}
+                      : t("onboarding.pickFolderHint")}
                   </span>
                 </span>
                 {workspacePath ? (
-                  <span className="ob-list-row-meta">{L("更改", "Change")}</span>
+                  <span className="ob-list-row-meta">{t("onboarding.changeFolder")}</span>
                 ) : (
                   <Icon name="chevronRight" size={16} className="ob-choice-chevron" />
                 )}
@@ -864,7 +958,7 @@ export function Onboarding({
                 disabled={workspaceBusy}
                 onClick={() => void finishSetup()}
               >
-                <span>{workspaceBusy ? L("正在进入…", "Starting…") : L("开始使用", "Get started")}</span>
+                <span>{workspaceBusy ? t("onboarding.starting") : t("onboarding.getStarted")}</span>
               </button>
             </div>
           </section>
@@ -872,7 +966,7 @@ export function Onboarding({
       </div>
 
       {/* Bottom 3-step progress bar */}
-      <footer className="ob-progress-footer" aria-label={L("设置进度", "Setup progress")}>
+      <footer className="ob-progress-footer" aria-label={t("onboarding.progressAria")}>
         <div className="ob-progress-track" data-testid="ob-progress">
           {[0, 1, 2].map((idx) => (
             <span

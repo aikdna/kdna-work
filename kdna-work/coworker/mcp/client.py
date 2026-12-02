@@ -27,6 +27,19 @@ from ..tools.registry import ToolExecutionError
 # Transport discovery limits, separate from the model's smaller tool menu budget.
 MAX_TOOL_PAGES = 16
 MAX_DISCOVERED_TOOLS = 1024
+MAX_DISCOVERED_RESOURCES = 1024
+MAX_DISCOVERED_PROMPTS = 512
+
+
+def _is_method_not_found(exc: BaseException) -> bool:
+    code = getattr(exc, "code", None)
+    err = getattr(exc, "error", None)
+    if code is None and err is not None:
+        code = getattr(err, "code", None)
+    if code == -32601:
+        return True
+    msg = str(exc).lower()
+    return "method not found" in msg or "-32601" in msg
 
 
 async def _list_all_tools(session: ClientSession) -> list[Any]:
@@ -48,11 +61,77 @@ async def _list_all_tools(session: ClientSession) -> list[Any]:
     raise ValueError(f"MCP catalog exceeds {MAX_TOOL_PAGES} pages")
 
 
+async def _list_all_resources(session: ClientSession) -> list[dict[str, Any]]:
+    """Collect one complete bounded list of MCP resources."""
+    resources: list[dict[str, Any]] = []
+    seen_cursors: set[str] = set()
+    cursor = None
+    for _ in range(MAX_TOOL_PAGES):
+        try:
+            listed = (
+                await session.list_resources()
+                if cursor is None
+                else await session.list_resources(cursor=cursor)
+            )
+        except Exception as exc:
+            if _is_method_not_found(exc):
+                return []
+            raise
+        for item in getattr(listed, "resources", None) or []:
+            resources.append(_resource_descriptor_payload(item))
+        if len(resources) > MAX_DISCOVERED_RESOURCES:
+            raise ValueError(f"MCP catalog exceeds {MAX_DISCOVERED_RESOURCES} resources")
+        cursor = getattr(listed, "nextCursor", None)
+        if cursor is None:
+            return resources
+        if not isinstance(cursor, str) or cursor in seen_cursors:
+            raise ValueError("MCP resources catalog has an invalid or repeated pagination cursor")
+        seen_cursors.add(cursor)
+    raise ValueError(f"MCP resources catalog exceeds {MAX_TOOL_PAGES} pages")
+
+
+async def _list_all_prompts(session: ClientSession) -> list[dict[str, Any]]:
+    """Collect one complete bounded list of MCP prompts."""
+    prompts: list[dict[str, Any]] = []
+    seen_cursors: set[str] = set()
+    cursor = None
+    for _ in range(MAX_TOOL_PAGES):
+        try:
+            listed = (
+                await session.list_prompts()
+                if cursor is None
+                else await session.list_prompts(cursor=cursor)
+            )
+        except Exception as exc:
+            if _is_method_not_found(exc):
+                return []
+            raise
+        for item in getattr(listed, "prompts", None) or []:
+            prompts.append(_prompt_descriptor_payload(item))
+        if len(prompts) > MAX_DISCOVERED_PROMPTS:
+            raise ValueError(f"MCP catalog exceeds {MAX_DISCOVERED_PROMPTS} prompts")
+        cursor = getattr(listed, "nextCursor", None)
+        if cursor is None:
+            return prompts
+        if not isinstance(cursor, str) or cursor in seen_cursors:
+            raise ValueError("MCP prompts catalog has an invalid or repeated pagination cursor")
+        seen_cursors.add(cursor)
+    raise ValueError(f"MCP prompts catalog exceeds {MAX_TOOL_PAGES} pages")
+
+
 class _Conn:
-    def __init__(self, session: ClientSession, tools: list[Any], server: MCPServerDef) -> None:
+    def __init__(
+        self,
+        session: ClientSession,
+        tools: list[Any],
+        server: MCPServerDef,
+        *,
+        capabilities: Any = None,
+    ) -> None:
         self.session = session
         self.tools = tools  # list[mcp.types.Tool]
         self.server = deepcopy(server)
+        self.capabilities = capabilities
         self.shutdown = asyncio.Event()
 
 
@@ -146,6 +225,104 @@ class MCPManager:
 
     async def tools(self, server: MCPServerDef) -> list[Any]:
         return (await self.ensure(server)).tools
+
+    async def _resolve_conn(self, server: MCPServerDef | str) -> _Conn:
+        if isinstance(server, MCPServerDef):
+            return await self.ensure(server)
+        conn = self._conns.get(server)
+        if conn is None:
+            raise RuntimeError(f"MCP server not connected: {server}")
+        if not conn.server.enabled or conn.server.trust == "blocked":
+            raise PermissionError(f"MCP server disabled or blocked: {server}")
+        return conn
+
+    async def _await_bounded(self, conn: _Conn, coro: Any, *, timeout_message: str) -> Any:
+        pending = asyncio.create_task(coro)
+        limit = bounded_timeout(conn.server.call_timeout, 30)
+        deadline = asyncio.get_running_loop().time() + limit
+        cleanup_reserve = min(0.05, limit / 4)
+        try:
+            done, _ = await asyncio.wait({pending}, timeout=limit - cleanup_reserve)
+            if not done:
+                cleaned = await self._cancel_and_drain(
+                    pending, max(0, deadline - asyncio.get_running_loop().time())
+                )
+                raise ToolExecutionError(
+                    {
+                        "error": timeout_message,
+                        "remote_state": "unknown",
+                        "cancellation_requested": True,
+                        "local_cleanup_complete": cleaned,
+                    },
+                    status="error",
+                )
+            return pending.result()
+        except asyncio.CancelledError:
+            await self._cancel_and_drain(pending, 0.05)
+            raise
+
+    async def list_resources(self, server: MCPServerDef | str) -> list[dict[str, Any]]:
+        """List available MCP resources for a connected (or configured) server."""
+        conn = await self._resolve_conn(server)
+        return await self._await_bounded(
+            conn,
+            _list_all_resources(conn.session),
+            timeout_message="Work timed out waiting for MCP list_resources.",
+        )
+
+    async def read_resource(self, server: MCPServerDef | str, uri: str) -> dict[str, Any]:
+        """Read one MCP resource by URI (inline binary blobs are safely omitted)."""
+        target_uri = (uri or "").strip()
+        if not target_uri:
+            raise ValueError("MCP resource uri is required")
+        conn = await self._resolve_conn(server)
+        uri_arg: Any = target_uri
+        try:
+            from pydantic import AnyUrl
+
+            uri_arg = AnyUrl(target_uri)
+        except Exception:
+            uri_arg = target_uri
+        result = await self._await_bounded(
+            conn,
+            conn.session.read_resource(uri_arg),
+            timeout_message="Work timed out waiting for MCP read_resource.",
+        )
+        return _resource_contents_payload(result, requested_uri=target_uri)
+
+    async def list_prompts(self, server: MCPServerDef | str) -> list[dict[str, Any]]:
+        """List available MCP prompt templates for a connected (or configured) server."""
+        conn = await self._resolve_conn(server)
+        return await self._await_bounded(
+            conn,
+            _list_all_prompts(conn.session),
+            timeout_message="Work timed out waiting for MCP list_prompts.",
+        )
+
+    async def get_prompt(
+        self,
+        server: MCPServerDef | str,
+        name: str,
+        arguments: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """Resolve one MCP prompt template with optional string arguments."""
+        prompt_name = (name or "").strip()
+        if not prompt_name:
+            raise ValueError("MCP prompt name is required")
+        conn = await self._resolve_conn(server)
+        str_args: Optional[dict[str, str]] = None
+        if arguments is not None:
+            str_args = {
+                str(k): str(v)
+                for k, v in arguments.items()
+                if v is not None
+            }
+        result = await self._await_bounded(
+            conn,
+            conn.session.get_prompt(prompt_name, arguments=str_args),
+            timeout_message="Work timed out waiting for MCP get_prompt.",
+        )
+        return _prompt_result_payload(result, prompt_name=prompt_name)
 
     async def call(
         self, name: str, tool: str, arguments: Optional[dict[str, Any]]
@@ -272,9 +449,14 @@ class MCPManager:
                     )
                     read, write = await stack.enter_async_context(stdio_client(params))
                 session = await stack.enter_async_context(ClientSession(read, write))
-                await session.initialize()
+                init_result = await session.initialize()
                 tools = await _list_all_tools(session)
-                conn = _Conn(session, tools, server)
+                conn = _Conn(
+                    session,
+                    tools,
+                    server,
+                    capabilities=getattr(init_result, "capabilities", None),
+                )
                 if (ready.done() or self._closed
                         or self._tasks.get(server.name) is not asyncio.current_task()):
                     return  # initialization expired/closed; never install late state
@@ -343,3 +525,87 @@ def _omit_inline_data(payload: dict[str, Any], key: str) -> None:
             "omitted": True, "encoding": "base64", "encoded_chars": length,
             "decoded_bytes_estimate": max(0, length * 3 // 4 - padding),
         }
+
+
+def _model_to_dict(obj: Any) -> dict[str, Any]:
+    if isinstance(obj, dict):
+        return dict(obj)
+    if hasattr(obj, "model_dump"):
+        return obj.model_dump(mode="json", by_alias=True, exclude_none=True)
+    return {k: v for k, v in vars(obj).items() if v is not None}
+
+
+def _resource_descriptor_payload(resource: Any) -> dict[str, Any]:
+    raw = _model_to_dict(resource)
+    out: dict[str, Any] = {
+        "uri": str(raw.get("uri") or getattr(resource, "uri", "") or ""),
+        "name": str(raw.get("name") or getattr(resource, "name", "") or ""),
+    }
+    if raw.get("description"):
+        out["description"] = str(raw["description"])
+    if raw.get("mimeType"):
+        out["mimeType"] = str(raw["mimeType"])
+    if raw.get("size") is not None:
+        out["size"] = raw["size"]
+    return out
+
+
+def _resource_contents_payload(result: Any, *, requested_uri: str) -> dict[str, Any]:
+    items: list[dict[str, Any]] = []
+    for entry in getattr(result, "contents", None) or []:
+        payload = _model_to_dict(entry)
+        if "uri" in payload:
+            payload["uri"] = str(payload["uri"])
+        if "blob" in payload:
+            _omit_inline_data(payload, "blob")
+        items.append(payload)
+    out: dict[str, Any] = {"uri": requested_uri, "contents": items}
+    meta = getattr(result, "meta", None)
+    if meta is not None:
+        out["_meta"] = meta
+    return out
+
+
+def _prompt_descriptor_payload(prompt: Any) -> dict[str, Any]:
+    raw = _model_to_dict(prompt)
+    out: dict[str, Any] = {
+        "name": str(raw.get("name") or getattr(prompt, "name", "") or ""),
+    }
+    if raw.get("description"):
+        out["description"] = str(raw["description"])
+    args_out: list[dict[str, Any]] = []
+    for arg in raw.get("arguments") or []:
+        if isinstance(arg, dict):
+            entry: dict[str, Any] = {"name": str(arg.get("name") or "")}
+            if arg.get("description"):
+                entry["description"] = str(arg["description"])
+            if "required" in arg:
+                entry["required"] = bool(arg["required"])
+            args_out.append(entry)
+    out["arguments"] = args_out
+    return out
+
+
+def _prompt_result_payload(result: Any, *, prompt_name: str) -> dict[str, Any]:
+    messages_out: list[dict[str, Any]] = []
+    for msg in getattr(result, "messages", None) or []:
+        role = str(getattr(msg, "role", None) or (msg.get("role") if isinstance(msg, dict) else "user"))
+        content = getattr(msg, "content", None) if not isinstance(msg, dict) else msg.get("content")
+        if content is None:
+            norm_content: Any = ""
+        elif isinstance(content, str):
+            norm_content = content
+        elif isinstance(content, list):
+            norm_content = [_content_payload(part) for part in content]
+        else:
+            norm_content = _content_payload(content)
+        messages_out.append({"role": role, "content": norm_content})
+    out: dict[str, Any] = {"name": prompt_name, "messages": messages_out}
+    desc = getattr(result, "description", None)
+    if desc:
+        out["description"] = str(desc)
+    return out
+
+
+# Public alias matching MCPClient terminology alongside MCPManager.
+MCPClient = MCPManager

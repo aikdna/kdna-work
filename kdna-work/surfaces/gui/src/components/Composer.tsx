@@ -597,16 +597,18 @@ export function Composer(props: Props) {
   const [grantsOpen,setGrantsOpen]=useState(false);
   const modeErrorRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (props.modeError) modeErrorRef.current?.focus({ preventScroll: true }); }, [props.modeError]);
-  const modeCheckingNow = !props.modeError && !props.modePending && props.modeReady === false;
+  const modeCheckingNow =
+    props.modeStatusVisible !== false &&
+    !props.modeError &&
+    !props.modePending &&
+    props.modeReady === false;
   const [modeCheckingSlow, setModeCheckingSlow] = useState(false);
   useEffect(() => {
-    if (!modeCheckingNow) {
-      setModeCheckingSlow(false);
-      return;
-    }
+    setModeCheckingSlow(false);
+    if (!modeCheckingNow) return;
     const timer = window.setTimeout(() => setModeCheckingSlow(true), 650);
     return () => window.clearTimeout(timer);
-  }, [modeCheckingNow]);
+  }, [modeCheckingNow, props.sessionId]);
 
   const submit = () => {
     // While the "/" popup is open the draft is a query, not a message — never send it.
@@ -1138,7 +1140,7 @@ export function Composer(props: Props) {
                         aria-haspopup="dialog"
                         aria-expanded={usageOpen}
                         aria-label={pct !== null ? t("composer.contextLabel", { pct }) : t("composer.tokenUsage")}
-                        title={pct !== null ? t("composer.contextLabel", { pct }) : `${formatTokens(total)} tokens`}
+                        title={pct !== null ? t("composer.contextLabel", { pct }) : t("composer.totalTokensCount", { count: formatTokens(total) })}
                         onClick={(event) => {
                           event.currentTarget.focus({ preventScroll: true });
                           setUsageOpen((v) => !v);
@@ -1430,7 +1432,9 @@ function UsageDetails({
       </div>
       <div className="mt-2 pt-2 border-t border-line flex items-baseline justify-between text-caption">
         <span className="text-faint">{t("composer.total")}</span>
-        <span className="text-ink tabular-nums">{`${formatTokens(total)} tokens`}</span>
+        <span className="text-ink tabular-nums">
+          {t("composer.totalTokensCount", { count: formatTokens(total) })}
+        </span>
       </div>
       {model && !modelLabels?.[model] && contextWindow === undefined && (
         <div className="mt-1 text-micro text-faint leading-snug">

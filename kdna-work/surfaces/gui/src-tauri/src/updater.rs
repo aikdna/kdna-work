@@ -1,9 +1,14 @@
-//! Self-controlled auto-update channel.
+//! Self-controlled, strictly one-shot auto-update channel.
 //!
-//! A build can opt in with an approved HTTPS manifest directory via
-//! `KDNAWORK_UPDATE_FEED_BASE_URL`. Each channel reads its own manifest and
-//! installs through Tauri's signature verification with the configured public
-//! key. See docs/updates.md for the build inputs.
+//! By default stable releases check the official GitHub Releases manifest at
+//! `https://github.com/aikdna/kdna-work/releases/latest/download/latest.json`
+//! (aligned with `tauri.conf.json` `plugins.updater.endpoints`). A custom build
+//! can override the HTTPS manifest directory via `KDNAWORK_UPDATE_FEED_BASE_URL`
+//! (or pass `"none"` / `"disabled"` to disable updates entirely).
+//!
+//! Update checks are strictly one-shot: once on startup (after a short settle
+//! delay) or on explicit manual user click. There is NO periodic timer, loop,
+//! or background heartbeat polling.
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -11,6 +16,15 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 use url::Url;
 
 const CHANNEL_UNAVAILABLE: &str = "update_channel_unavailable";
+
+/// Default HTTPS release feed base URL for public open-source builds.
+pub const DEFAULT_RELEASE_FEED_BASE_URL: &str =
+    "https://github.com/aikdna/kdna-work/releases/latest/download";
+
+/// Default stable release manifest URL (mirrors `tauri.conf.json` `plugins.updater.endpoints`).
+#[cfg(test)]
+const DEFAULT_STABLE_ENDPOINT: &str =
+    "https://github.com/aikdna/kdna-work/releases/latest/download/latest.json";
 
 /// The channel this build serves. Build-time value (baked via build.rs) with a
 /// runtime env override so a test channel can be exercised without a rebuild.
@@ -24,12 +38,24 @@ pub fn channel() -> String {
     }
 }
 
-fn feed_url(channel: &str) -> Result<Url, String> {
-    let Some(base) = option_env!("KDNAWORK_UPDATE_FEED_BASE_URL")
-        .map(str::trim)
-        .filter(|base| !base.is_empty())
-    else {
+fn is_valid_channel_segment(channel: &str) -> bool {
+    !channel.is_empty()
+        && channel.len() <= 32
+        && channel
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn resolve_feed_url(channel: &str, configured_base: Option<&str>) -> Result<Url, String> {
+    if !is_valid_channel_segment(channel) {
         return Err(CHANNEL_UNAVAILABLE.to_string());
+    }
+    let base = match configured_base.map(str::trim).filter(|b| !b.is_empty()) {
+        Some(raw) if raw.eq_ignore_ascii_case("none") || raw.eq_ignore_ascii_case("disabled") => {
+            return Err(CHANNEL_UNAVAILABLE.to_string());
+        }
+        Some(raw) => raw,
+        None => DEFAULT_RELEASE_FEED_BASE_URL,
     };
     let invalid_feed =
         || "KDNAWORK_UPDATE_FEED_BASE_URL must be an HTTPS manifest directory URL".to_string();
@@ -53,6 +79,10 @@ fn feed_url(channel: &str) -> Result<Url, String> {
         .pop_if_empty()
         .push(&manifest);
     Ok(endpoint)
+}
+
+fn feed_url(channel: &str) -> Result<Url, String> {
+    resolve_feed_url(channel, option_env!("KDNAWORK_UPDATE_FEED_BASE_URL"))
 }
 
 /// Shape of an available update, relayed to the SPA as the `updater:update-*`
@@ -174,9 +204,9 @@ fn relaunch_into_new_build() {
     }
 }
 
-/// Deferred startup check: give the app a few seconds to settle (sidecar up, UI
-/// drawn) before the first network call, then notify the SPA if a new version
-/// of this channel exists.
+/// One-shot deferred startup check: give the app a few seconds to settle
+/// (sidecar up, UI drawn) before a single network call, then notify the SPA if
+/// a newer release exists. Exits immediately afterwards — never loops or polls.
 pub fn spawn_auto_check(app: &AppHandle) {
     let channel = channel();
     let Ok(endpoint) = feed_url(&channel) else {
@@ -196,4 +226,54 @@ pub fn spawn_auto_check(app: &AppHandle) {
             Err(e) => eprintln!("[updater] auto-check (quiet): {e}"),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_stable_feed_matches_github_releases_and_tauri_conf() {
+        let resolved = resolve_feed_url("stable", None).expect("default stable feed should resolve");
+        assert_eq!(resolved.as_str(), DEFAULT_STABLE_ENDPOINT);
+
+        let tauri_conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json"))
+                .expect("tauri.conf.json must parse");
+        let endpoints = tauri_conf["plugins"]["updater"]["endpoints"]
+            .as_array()
+            .expect("plugins.updater.endpoints must be an array");
+        assert_eq!(endpoints.len(), 1);
+        assert_eq!(endpoints[0].as_str(), Some(DEFAULT_STABLE_ENDPOINT));
+    }
+
+    #[test]
+    fn custom_channel_and_override_validation() {
+        let beta = resolve_feed_url("beta", None).expect("beta channel should resolve");
+        assert_eq!(
+            beta.as_str(),
+            "https://github.com/aikdna/kdna-work/releases/latest/download/latest-beta.json"
+        );
+
+        let custom = resolve_feed_url("stable", Some("https://updates.example.com/releases/"))
+            .expect("custom https feed should resolve");
+        assert_eq!(custom.as_str(), "https://updates.example.com/releases/latest.json");
+
+        assert_eq!(
+            resolve_feed_url("stable", Some("none")).unwrap_err(),
+            CHANNEL_UNAVAILABLE
+        );
+        assert_eq!(
+            resolve_feed_url("stable", Some("disabled")).unwrap_err(),
+            CHANNEL_UNAVAILABLE
+        );
+
+        // Reject insecure schemes, credentials, queries, fragments, and unsafe channels.
+        assert!(resolve_feed_url("stable", Some("http://example.com/releases")).is_err());
+        assert!(resolve_feed_url("stable", Some("https://user:pass@example.com/releases")).is_err());
+        assert!(resolve_feed_url("stable", Some("https://example.com/releases?x=1")).is_err());
+        assert!(resolve_feed_url("stable", Some("https://example.com/releases#frag")).is_err());
+        assert!(resolve_feed_url("../evil", None).is_err());
+        assert!(resolve_feed_url("", None).is_err());
+    }
 }

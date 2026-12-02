@@ -134,7 +134,8 @@
 }
 
 .ob-input-bar:focus-within {
-  border-color: var(--line-strong);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 .ob-input-bar input {
@@ -163,8 +164,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--ink);
-  color: var(--paper);
+  background: var(--accent-fill, var(--accent));
+  color: #ffffff;
   cursor: pointer;
   transition: opacity var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
@@ -208,8 +209,9 @@
 }
 
 .ob-choice-card:hover {
-  border-color: var(--line-strong);
-  background: color-mix(in srgb, var(--ink) 4%, var(--panel));
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 3%, var(--panel));
+  box-shadow: var(--shadow-1);
 }
 
 .ob-choice-card:focus-visible {
@@ -437,11 +439,29 @@
 }
 
 .ob-field input:focus {
-  border-color: var(--line-strong);
+  border-color: var(--accent);
 }
 
 .ob-field input.is-ok {
   border-color: var(--ok-dot);
+}
+
+.ob-visibility-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: var(--text-micro);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.ob-visibility-btn:hover {
+  color: var(--ink);
 }
 
 .ob-secondary-btn {
@@ -477,8 +497,8 @@
   padding: 0 20px;
   border-radius: 11px;
   border: 0;
-  background: var(--ink);
-  color: var(--paper);
+  background: var(--accent-fill, var(--accent));
+  color: #ffffff;
   font-size: 14px;
   font-weight: 550;
   cursor: pointer;
@@ -487,7 +507,7 @@
 }
 
 .ob-primary-btn:hover:not(:disabled) {
-  opacity: 0.88;
+  opacity: 0.9;
 }
 
 .ob-primary-btn:disabled {
@@ -503,7 +523,8 @@
 }
 
 html[data-theme="dark"] .ob-primary-btn {
-  background: color-mix(in srgb, var(--ink) 92%, var(--panel));
+  background: var(--accent-fill);
+  color: #ffffff;
 }
 
 .ob-actions {
@@ -638,7 +659,7 @@ html[data-theme="dark"] .ob-primary-btn {
 
 .ob-progress-seg.is-done,
 .ob-progress-seg.is-active {
-  background: var(--ink);
+  background: var(--accent);
 }
 
 .ob-progress-label {

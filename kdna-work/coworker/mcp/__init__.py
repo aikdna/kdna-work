@@ -5,7 +5,7 @@ Public API: config loading/mutation, the connection manager, and tool wrapping.
 
 from __future__ import annotations
 
-from .client import MCPManager
+from .client import MCPClient, MCPManager
 from .config import (
     MCPServerDef,
     delete_global_server,
@@ -14,9 +14,10 @@ from .config import (
     put_global_server,
     read_global,
 )
-from .tools import build_callables, tool_name
+from .tools import build_callables, build_primitive_callables, tool_name
 
 __all__ = [
+    "MCPClient",
     "MCPManager",
     "MCPServerDef",
     "load_mcp_servers",
@@ -25,5 +26,6 @@ __all__ = [
     "patch_global_server",
     "delete_global_server",
     "build_callables",
+    "build_primitive_callables",
     "tool_name",
 ]

@@ -16,6 +16,19 @@ export const platformOS = (): string => {
   return /mac/i.test(navigator.userAgent) ? "macos" : /win/i.test(navigator.userAgent) ? "windows" : "linux";
 };
 
+export type VoiceLanguage = "auto" | "zh" | "en";
+
+export type WhisperModelEntry = {
+  id: string;
+  file_name?: string;
+  display_name?: string;
+  bytes: number;
+  multilingual: boolean;
+  installed: boolean;
+  verified: boolean;
+  active: boolean;
+};
+
 export type DictationStatus = {
   recording: boolean;
   owner?: string | null;
@@ -25,7 +38,11 @@ export type DictationStatus = {
   test_passed: boolean;
   download_in_progress: boolean;
   model_name: string;
+  model_id?: string;
   model_bytes: number;
+  language?: VoiceLanguage | string;
+  multilingual?: boolean;
+  available_models?: WhisperModelEntry[];
   supported: boolean;
   device_summary: string;
   compatibility_reason: string | null;
@@ -106,11 +123,20 @@ export const cancelDictation = (owner: string) => invokeStrict<void>("cancel_dic
 export type DictationResult = {id:number;text:string|null;error:string|null};
 export const readDictationResult = (owner:string) => invokeStrict<DictationResult>("dictation_result",{owner});
 export const acknowledgeDictationResult = (owner:string,id:number) => invokeStrict<void>("acknowledge_dictation_result",{owner,id});
-export const downloadDictationModel = () => invokeStrict<DictationStatus>("download_dictation_model");
+export const downloadDictationModel = (modelId?: string) =>
+  invokeStrict<DictationStatus>("download_dictation_model", modelId ? { modelId } : undefined);
 export const cancelDictationModelDownload = () => invokeStrict<void>("cancel_dictation_model_download");
-export const verifyDictationModel = () => invokeStrict<DictationStatus>("verify_dictation_model");
+export const verifyDictationModel = (modelId?: string) =>
+  invokeStrict<DictationStatus>("verify_dictation_model", modelId ? { modelId } : undefined);
 export const markDictationTestPassed = (owner:string,id:number) => invokeStrict<DictationStatus>("mark_dictation_test_passed",{owner,id});
-export const deleteDictationModel = () => invokeStrict<DictationStatus>("delete_dictation_model");
+export const deleteDictationModel = (modelId?: string) =>
+  invokeStrict<DictationStatus>("delete_dictation_model", modelId ? { modelId } : undefined);
+export const setDictationModel = (modelId: string) =>
+  invoke<DictationStatus>("set_dictation_model", { modelId });
+export const setDictationLanguage = (language: VoiceLanguage) =>
+  invoke<DictationStatus>("set_dictation_language", { language });
+export const listDictationModels = () =>
+  invoke<WhisperModelEntry[]>("list_dictation_models");
 
 export async function listenDictationDownloadProgress(
   handler: (progress: DictationDownloadProgress) => void,

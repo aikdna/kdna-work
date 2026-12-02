@@ -57,7 +57,7 @@ def test_negative_a_perturbing_the_order_changes_the_prefix_bytes(tmp_path):
 def test_stable_prefix_flag_sorts_tools_and_keeps_all_94(tmp_path):
     """**同批迁移（第 181 件）**：默认翻成 `codemode` 之后，这一条改成**显式 `eager` 那一档**——
     它测的是**`stable_prefix` 的"顺序"**（注册顺序 vs 字母序），**不是装载档**；**断言一字未动**。"""
-    off = _engine(tmp_path, "off", tool_loading='"eager"')
+    off = _engine(tmp_path, "off", tool_loading='"eager"', stable_prefix="false")
     on = _engine(tmp_path, "on", tool_loading='"eager"', stable_prefix="true")
 
     names_off = [s["function"]["name"] for s in (off._outbound_tools() or [])]
@@ -66,7 +66,7 @@ def test_stable_prefix_flag_sorts_tools_and_keeps_all_94(tmp_path):
     assert names_off == [s.name for s in off.registry._tools.values()]      # **默认＝注册顺序**
     assert names_on == sorted(names_on)                                     # **开了＝字母序**
     assert names_on != names_off                                            # 确实换了序
-    assert len(names_on) == len(names_off) == 97                            # **一件不删**（含取回那件 ＋ find_symbol ＋ office_document）
+    assert len(names_on) == len(names_off) == 100                           # **一件不删**
 
 
 def test_canonical_tools_is_idempotent_and_dedupes():

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "./Icon";
+import { displaySessionTitle } from "../humanize";
 import type { SessionInfo } from "../types";
 import {
   createUnifiedMemory,
@@ -158,11 +159,12 @@ export function ChatHistoryMemoryDrawer({
     const q = historyQuery.trim().toLowerCase();
     return sessions.filter((session) => {
       if (!q) return true;
-      return [session.title, session.session_id, session.workspace, session.agent]
+      const localizedTitle = displaySessionTitle(session.title, t);
+      return [localizedTitle, session.title, session.session_id, session.workspace, session.agent]
         .filter(Boolean)
         .some((val) => String(val).toLowerCase().includes(q));
     });
-  }, [sessions, historyQuery]);
+  }, [sessions, historyQuery, t]);
 
   const activeMemories = useMemo(
     () => memoryItems.filter((item) => !item.invalid_at && !item.superseded_by),
@@ -202,7 +204,7 @@ export function ChatHistoryMemoryDrawer({
       setDistillToast({
         kind: "success",
         text: t("chatDrawer.distillSuccess", {
-          title: session.title || session.session_id,
+          title: displaySessionTitle(session.title, t),
         }),
         soulCandidatesAdded: res.soul_candidates_added || 0,
       });
@@ -447,7 +449,7 @@ export function ChatHistoryMemoryDrawer({
                     const isRenaming = renamingId === session.session_id;
                     const menuIsOpen = openMenuSessionId === session.session_id;
                     const isDistilling = distillingId === session.session_id;
-                    const title = (session.title || "").trim() || t("chatDrawer.untitledConversation");
+                    const title = displaySessionTitle(session.title, t);
                     return (
                       <li
                         key={session.session_id}
@@ -913,7 +915,7 @@ export function ChatHistoryMemoryDrawer({
             <h3 className="chm-confirm-title">{t("chatDrawer.deleteConfirmTitle")}</h3>
             <p className="chm-confirm-desc">
               {t("chatDrawer.deleteConfirmBody", {
-                title: (deleteTarget.title || "").trim() || deleteTarget.session_id,
+                title: displaySessionTitle(deleteTarget.title, t),
               })}
             </p>
             <p className="chm-confirm-note" data-testid="chat-drawer-delete-cascade-note">

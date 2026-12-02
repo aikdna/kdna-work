@@ -1549,12 +1549,14 @@ class KdnaLibrary:
         recorded = updated or entry
         result["entry"] = {
             "asset_id": recorded.get("asset_id"),
+            "asset_uid": recorded.get("asset_uid"),
             "version": recorded.get("version"),
             "title": recorded.get("title"),
             "file": recorded.get("file"),
             "state": recorded.get("state"),
             "sha256": recorded.get("sha256"),
             "asset_sha256": recorded.get("asset_sha256"),
+            "digest_c": recorded.get("digest_c"),
             "read_status": recorded.get("read_status"),
             "snapshot_id": recorded.get("snapshot_id"),
         }
@@ -1610,6 +1612,13 @@ class KdnaLibrary:
             observed = _observed_asset_sha(result)
             if observed:
                 entry["asset_sha256"] = observed
+            observed_dc = _observed_digest_c({}, native_read=result)
+            if observed_dc:
+                entry["digest_c"] = observed_dc
+            read_uid = ((result.get("asset") or {}).get("asset_uid")
+                        if isinstance(result.get("asset"), dict) else None)
+            if isinstance(read_uid, str) and read_uid.strip():
+                entry["asset_uid"] = read_uid.strip()
             if protected_evidence:
                 protection = entry.get("protection")
                 if not isinstance(protection, dict):
@@ -1879,6 +1888,10 @@ class KdnaLibrary:
                                 "source": "reindex_inspect",
                             },
                         }
+                        if not entry.get("digest_c"):
+                            recovered_dc = _observed_digest_c({"digests": digests})
+                            if recovered_dc:
+                                entry["digest_c"] = recovered_dc
                         protection_recovered += 1
                         if old_key_ref:
                             entry.pop("protection_recovery_required", None)
@@ -1923,6 +1936,56 @@ class KdnaLibrary:
             "protection_recovered": protection_recovered,
             "errors": errors,
         }
+
+    # -- Layer-1 cross-asset relation helpers (read-only over library.json) ----
+
+    def resolve_by_coordinate(
+        self,
+        *,
+        asset_id: str,
+        asset_version: Optional[str] = None,
+        asset_uid: Optional[str] = None,
+        include_hidden: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Look up indexed entries matching ``asset_id`` / ``asset_uid`` (and optional version)."""
+        matches: list[dict[str, Any]] = []
+        for entry in self.assets(include_disabled=True, include_hidden=include_hidden):
+            id_match = bool(asset_id and entry.get("asset_id") == asset_id)
+            uid_match = bool(asset_uid and entry.get("asset_uid") == asset_uid)
+            if not (id_match or uid_match):
+                continue
+            if asset_version is not None and entry.get("version") != asset_version:
+                continue
+            matches.append(entry)
+        return matches
+
+    def canonical_digest_c(
+        self, asset_id: str, version: Optional[str] = None
+    ) -> Optional[str]:
+        """Return the cached canonical content digest (``digest_c``) for a coordinate."""
+        rows = self.resolve_by_coordinate(
+            asset_id=asset_id, asset_version=version, include_hidden=True
+        )
+        if not rows:
+            return None
+        if version is None and len(rows) > 1:
+            return None
+        entry = rows[0]
+        cached = entry.get("digest_c")
+        if isinstance(cached, str) and cached.startswith("sha256:"):
+            return cached
+        file_rel = str(entry.get("file") or "")
+        if file_rel:
+            candidate = self.root / file_rel
+            if candidate.is_file():
+                return _observed_digest_c(_native_manifest(candidate))
+        return None
+
+    def asset_graph(self, state_dir: Optional[str | Path] = None) -> Any:
+        """Open the Layer-1 ``InterAssetLinkGraph`` at ``<state_dir>/library/asset-graph.json``."""
+        from .inter_asset_links import InterAssetLinkGraph
+
+        return InterAssetLinkGraph(state_dir=state_dir)
 
 
 def _is_watchable_kdna_file(path: Path) -> bool:
