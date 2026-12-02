@@ -64,11 +64,10 @@ from coworker.tools import kdna_core, kdna_native
 from coworker.tools.kdna_activation import KdnaActivationStore
 
 STANDIN_SAMPLE = (
-    Path(__file__).resolve().parents[1]
-    / "coworker"
-    / "data"
-    / "samples"
-    / "judgment.kdna"
+    Path(__file__).resolve().parent
+    / "fixtures"
+    / "native-060-samples"
+    / "kdna-human-writing-system-1.0.1.zh-CN.kdna"
 )
 
 OFFICIAL_060_ASSETS = (
@@ -256,6 +255,7 @@ def test_desktop_record_without_selection_keeps_legacy_mode_with_workspace_activ
     assert len(detail["judgment"]["adopted"]) == 1
 
 
+@pytest.mark.usefixtures("offline_046_cli")
 def test_mobile_dispatch_persists_runtime_workspace_judgment_across_deactivation_and_restart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -394,14 +394,13 @@ def test_task_runner_captures_turn_start_kdna_even_without_prepopulated_engine_a
 # --------------------------------------------------------------------------- #
 
 
+@pytest.mark.usefixtures("offline_046_cli")
 def test_never_falls_back_to_global_path_kdna_and_preserves_active_workspace_on_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     canary = _install_poisoned_path_kdna(tmp_path, monkeypatch)
-    monkeypatch.delenv(kdna_native.ENV_CLI_JS, raising=False)
-    monkeypatch.setattr(kdna_native, "DEFAULT_CLI_JS", tmp_path / "missing-native" / "cli.js")
 
-    # Seed an already-active legacy 0.1 workspace asset first.
+    # Seed an already-active 0.6.0 workspace asset first while the pinned CLI is available.
     ws = tmp_path / "ws"
     ws.mkdir()
     store = KdnaActivationStore(ws)
@@ -409,6 +408,10 @@ def test_never_falls_back_to_global_path_kdna_and_preserves_active_workspace_on_
     assert seed["ok"] is True, seed
     active_before = store.get_active()
     assert active_before is not None
+
+    # Now remove the pinned CLI and verify zero fallback to poisoned PATH `kdna`.
+    monkeypatch.delenv(kdna_native.ENV_CLI_JS, raising=False)
+    monkeypatch.setattr(kdna_native, "DEFAULT_CLI_JS", tmp_path / "missing-native" / "cli.js")
 
     # Build a synthetic 0.6.0-looking zip container so Python Core is bypassed.
     import zipfile
@@ -429,12 +432,12 @@ def test_never_falls_back_to_global_path_kdna_and_preserves_active_workspace_on_
         assert res["ok"] is False
         assert res["engine"] == "kdna-native"
         assert res["error"] == "KDNA_CLI_UNAVAILABLE"
-        assert "0.46.0" in res["message"]
+        assert kdna_native.CLI_VERSION in res["message"]
 
     # Failed activation must preserve the existing active workspace asset intact!
     failed = store.activate(str(fake_060), confirmed=True)
     assert failed["ok"] is False
-    assert "0.46.0" in str(failed.get("message") or "")
+    assert kdna_native.CLI_VERSION in str(failed.get("message") or "")
     assert store.get_active() == active_before
 
     # Agent tool kdna_unpack, MCP readiness, and /v1/kdna/status also refuse PATH kdna.
@@ -485,14 +488,14 @@ def test_real_0460_cli_activates_all_three_official_060_chinese_assets(
     # Direct kdna_native.validate() exposes pinned component versions.
     validated_native = kdna_native.validate(str(asset_path))
     assert validated_native["ok"] is True, validated_native
-    assert validated_native["versions"]["cli_version"] == "0.46.0"
+    assert validated_native["versions"]["cli_version"] == kdna_native.CLI_VERSION
 
     # Unified kdna_core routes 0.6.0 exclusively through pinned kdna_native.
     validated_core = kdna_core.validate(str(asset_path))
     assert validated_core["ok"] is True, validated_core
     assert validated_core["engine"] == "kdna-native"
     assert validated_core["validation"]["overall_valid"] is True
-    assert validated_core["versions"]["cli_version"] == "0.46.0"
+    assert validated_core["versions"]["cli_version"] == kdna_native.CLI_VERSION
 
     planned = kdna_core.plan_load(str(asset_path))
     assert planned["ok"] is True, planned
@@ -508,7 +511,7 @@ def test_real_0460_cli_activates_all_three_official_060_chinese_assets(
     activated = store.activate(str(asset_path), confirmed=True)
     assert activated["ok"] is True, activated
     assert activated["engine"] == "kdna-native"
-    assert activated["versions"]["cli_version"] == "0.46.0"
+    assert activated["versions"]["cli_version"] == kdna_native.CLI_VERSION
 
     rec = activated["activation"]
     assert rec["asset_id"] == expected_asset_id
@@ -577,12 +580,12 @@ def test_real_0460_cli_status_mcp_and_mobile_dispatch_end_to_end(
     manager = _manager(tmp_path, monkeypatch, workspace=ws, provider=provider)
     client = TestClient(create_app(manager))
 
-    # /v1/kdna/status and kdna_mcp both report pinned 0.46.0.
+    # /v1/kdna/status and kdna_mcp both report pinned 0.47.1.
     status_payload = client.get("/v1/kdna/status").json()
     assert status_payload["cli"]["kdna"]["available"] is True
-    assert status_payload["cli"]["kdna"]["cli_version"] == "0.46.0"
+    assert status_payload["cli"]["kdna"]["cli_version"] == kdna_native.CLI_VERSION
     readiness = kdna_mcp.assess_readiness(ws)
-    assert readiness["cli_version"] == "0.46.0"
+    assert readiness["cli_version"] == kdna_native.CLI_VERSION
     assert readiness["checks"]["kdna_cli"]["ok"] is True
 
     # Mobile task dispatched into this workspace captures the 0.6.0 asset + all 22+ adopted coords.
@@ -771,14 +774,14 @@ def test_kdna_core_resolve_cmd_blocks_poisoned_path_kdna(
     assert not canary.exists()
 
 
-def test_kdna_unpack_0460_and_studio_arg_validation(
+def test_kdna_unpack_0471_and_retired_studio_removal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """E4-P2-1: kdna_unpack gives structured unsupported error on 0.46.0; studio tools reject bad args."""
+    """kdna_unpack gives structured unsupported error on 0.47.1; retired studio tools are removed."""
     ws = tmp_path / "ws"
     ws.mkdir()
 
-    # Fake pinned 0.46.0 installation so test runs everywhere without needing host artifacts.
+    # Fake pinned 0.47.1 installation so test runs everywhere without needing host artifacts.
     node_modules = tmp_path / "native" / "node_modules" / "@aikdna"
     cli_src = node_modules / "kdna-cli" / "src"
     cli_src.mkdir(parents=True)
@@ -801,7 +804,13 @@ def test_kdna_unpack_0460_and_studio_arg_validation(
 
     tools = {t.__name__: t for t in kdna_tools_mod.kdna_tools(workspace=str(ws))}
 
-    # kdna_unpack on 0.46.0 -> structured unsupported error (no crash, clear alternatives).
+    # Retired studio tools must not exist.
+    assert "kdna_studio_create" not in tools
+    assert "kdna_studio_export" not in tools
+    assert "kdna_create" in tools and "kdna_revise" in tools
+    assert "kdna_diff" in tools and "kdna_review" in tools
+
+    # kdna_unpack on 0.47.1 -> structured unsupported error (no crash, clear alternatives).
     unpack_res = tools["kdna_unpack"](str(ws / "demo.kdna"), str(ws / "out"))
     assert unpack_res["ok"] is False
     assert unpack_res["error"] == "KDNA_UNPACK_UNSUPPORTED"
@@ -813,65 +822,28 @@ def test_kdna_unpack_0460_and_studio_arg_validation(
     assert nul_unpack["ok"] is False
     assert nul_unpack["error"] == "KDNA_PATH_INVALID"
 
-    # kdna_studio_create / kdna_studio_export reject '-', '..', '/', '\\', '\x00' without spawning.
-    spawned = {"called": False}
-
-    def _forbid_run(*_args, **_kwargs):
-        spawned["called"] = True
-        raise AssertionError("subprocess must not run on invalid studio args")
-
-    monkeypatch.setattr(kdna_tools_mod, "_run", _forbid_run)
-
-    for bad_token in ("-evil", "--help", "../escape", "a..b", "a/b", "a\\b", "bad\x00tok", "", "   "):
-        r1 = tools["kdna_studio_create"](bad_token)
-        assert r1["ok"] is False and r1["error"] == "KDNA_ARGUMENT_INVALID", (bad_token, r1)
-        r2 = tools["kdna_studio_create"]("safe-domain", name=bad_token)
-        assert r2["ok"] is False and r2["error"] == "KDNA_ARGUMENT_INVALID", (bad_token, r2)
-        r3 = tools["kdna_studio_export"](bad_token, "out.kdna")
-        assert r3["ok"] is False and r3["error"] == "KDNA_ARGUMENT_INVALID", (bad_token, r3)
-
-    # Round-2 E4-P2: malformed scoped names & scoped `domain` still rejected without spawning.
-    for bad_scoped in (
-        "@yourscope/a/b",
-        "@yourscope/../escape",
-        "@/my-domain",
-        "@yourscope/",
-        "@-scope/my-domain",
-        "@yourscope/-my-domain",
-        "@./my-domain",
-        "@yourscope/.",
-        "@yourscope/my-domain\\evil",
-        "@yourscope/my-domain\x00",
-        "@yourscope/my domain",
-    ):
-        r_bad_name = tools["kdna_studio_create"]("safe-domain", name=bad_scoped)
-        assert r_bad_name["ok"] is False and r_bad_name["error"] == "KDNA_ARGUMENT_INVALID", (
-            bad_scoped,
-            r_bad_name,
-        )
-    # `domain` is a directory name and must still reject scoped `@scope/pkg` containing `/`.
-    assert tools["kdna_studio_create"]("@yourscope/my-domain")["error"] == "KDNA_ARGUMENT_INVALID"
-    assert tools["kdna_studio_export"]("@yourscope/my-domain", "out.kdna")["error"] == "KDNA_ARGUMENT_INVALID"
-
-    # kdna_studio_export enforces workspace containment and NUL safety on `out`.
-    r_out_escape = tools["kdna_studio_export"]("safe-domain", "../outside.kdna")
+    # kdna_create enforces workspace containment, NUL safety, and strict asset_type enum.
+    r_out_escape = tools["kdna_create"](
+        asset_id="safe-domain",
+        title="Safe",
+        judgments=[{"id": "j:1", "focus": "F", "statement": "S", "applies_when": "A"}],
+        out="../outside.kdna",
+    )
     assert r_out_escape["ok"] is False and r_out_escape["error"] == "KDNA_PATH_OUTSIDE_WORKSPACE"
-    r_out_nul = tools["kdna_studio_export"]("safe-domain", "bad\x00.kdna")
+    r_out_nul = tools["kdna_create"](
+        asset_id="safe-domain",
+        title="Safe",
+        judgments=[{"id": "j:1", "focus": "F", "statement": "S", "applies_when": "A"}],
+        out="bad\x00.kdna",
+    )
     assert r_out_nul["ok"] is False and r_out_nul["error"] == "KDNA_PATH_INVALID"
-    assert spawned["called"] is False
-
-    # Round-2 E4-P2: legal npm scoped `name` (e.g. `@yourscope/my-domain`) MUST be accepted!
-    captured_argv: list[list[str]] = []
-
-    def _capture_run(argv, cwd=None, timeout=60):
-        captured_argv.append(list(argv))
-        return {"ok": True, "exit_code": 0, "stdout": "created", "stderr": ""}
-
-    monkeypatch.setattr(kdna_tools_mod, "_run", _capture_run)
-    for valid_name in ("@yourscope/my-domain", "@aikdna/code_review.1", "plain-domain"):
-        ok_res = tools["kdna_studio_create"]("safe-domain", name=valid_name)
-        assert ok_res["ok"] is True, (valid_name, ok_res)
-        assert captured_argv[-1][-3:] == ["safe-domain", "--name", valid_name]
+    r_bad_type = tools["kdna_create"](
+        asset_id="safe-domain",
+        title="Safe",
+        asset_type="soul",
+        judgments=[{"id": "j:1", "focus": "F", "statement": "S", "applies_when": "A"}],
+    )
+    assert r_bad_type["ok"] is False and r_bad_type["error"] == "KDNA_AUTHORING_ASSET_TYPE_INVALID"
 
 
 def test_kdna_routes_return_400_on_nul_and_enforce_write_chmod_containment(

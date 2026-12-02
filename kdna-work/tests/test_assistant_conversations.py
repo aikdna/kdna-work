@@ -84,7 +84,9 @@ def test_two_accounts_cache_guard_and_aggregate_filter(setup):
         manager.save(sid, engine)
         names = set(engine.registry.names())
         assert "run_shell" in names
-        assert not names & {"spawn_subagent", "create_goal", "register_hook", "remember", "schedule_task"}
+        assert "remember" in names
+        assert "kdna_library_search" in names and "kdna_library_load" in names
+        assert not names & {"spawn_subagent", "create_goal", "register_hook", "schedule_task"}
         assert manager.get_engine(sid) is engine
     finally:
         request_lease.reset(token)

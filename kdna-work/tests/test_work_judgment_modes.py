@@ -783,3 +783,374 @@ def test_real_060_custom_multi_asset_and_pure_llm_modes(
         assert lib.entry(_REAL_REVIEW_ASSET, _REAL_REVIEW_VER)["entry"]["usage"]["use_count"] == 1
     finally:
         close_engines(manager)
+
+
+# --------------------------------------------------------------------------- #
+# Mid-session switching, ephemeral & soul_muted, auto pre-turn fast-path,
+# and Super Assistant reconnection
+# --------------------------------------------------------------------------- #
+
+
+def test_mid_session_judgment_switching_and_read_trace_provenance(tmp_path, monkeypatch):
+    """Turn 2+ may switch Auto -> Custom -> Pure-LLM -> Custom freely without
+    KDNA_WORK_SELECTION_LOCKED, preserving immutable per-turn provenance while
+    conversation_binding() reads the latest turn delta."""
+    from coworker.task_judgment import conversation_binding
+
+    state = tmp_path / "state"
+    monkeypatch.setenv("COWORKER_STATE_DIR", str(state))
+    lib = _seed_library(tmp_path)
+    provider = ScriptedProvider([
+        AssistantTurn(text="回合1：自动模式回答。", finish_reason="stop"),
+        AssistantTurn(text="回合2：已依据 j-writing-1 改写完成。", finish_reason="stop"),
+        AssistantTurn(text="回合3：纯大模型直接回答。", finish_reason="stop"),
+        AssistantTurn(text="回合4：已依据 j-code-1 完成架构评审。", finish_reason="stop"),
+    ])
+    manager = SessionManager(data_dir=state, provider=provider, model="local:fixture")
+    manager._kdna_library = lib
+    manager._maybe_autotitle = lambda *_: None
+    try:
+        with TestClient(create_app(manager)).websocket_connect("/ws/session/switch-s1?agent=cowork") as ws:
+            assert ws.receive_json()["type"] == "ready"
+
+            # Turn 1: Auto mode (casual greeting)
+            ws.send_json({
+                "type": "user_message",
+                "client_message_id": "m-sw-1",
+                "text": "你好",
+                "judgment_selection": "auto",
+            })
+            f1 = drain(ws)
+            assert any(f["type"] == "turn_end" and f["data"]["status"] == "completed" for f in f1)
+            assert not any(f["type"] == "error" for f in f1)
+
+            # Turn 2: Switch to Custom (writing.style)
+            ws.send_json({
+                "type": "user_message",
+                "client_message_id": "m-sw-2",
+                "text": "按写作标准润色这一段",
+                "judgment_selection": {
+                    "asset_id": "writing.style",
+                    "asset_version": "1.0.0",
+                    "judgment_ids": ["j-writing-1"],
+                },
+            })
+            f2 = drain(ws)
+            t2_end = next(f["data"] for f in f2 if f["type"] == "turn_end")
+            assert t2_end["status"] == "completed"
+            assert t2_end["read_trace"]["mode"] == "custom"
+            assert t2_end["read_trace"]["assets"][0]["asset_id"] == "writing.style"
+            assert t2_end["read_trace"]["assets"][0]["cited_judgment_ids"] == ["j-writing-1"]
+            assert t2_end["read_trace"]["assets"][0]["unverified_citation_count"] == 0
+
+            # Turn 3: Switch to Pure-LLM ("none")
+            ws.send_json({
+                "type": "user_message",
+                "client_message_id": "m-sw-3",
+                "text": "现在切到纯大模型解释一下事务隔离级别",
+                "judgment_selection": "none",
+            })
+            f3 = drain(ws)
+            t3_end = next(f["data"] for f in f3 if f["type"] == "turn_end")
+            assert t3_end["status"] == "completed"
+            assert t3_end["read_trace"]["mode"] == "none"
+            assert t3_end["read_trace"]["assets"] == []
+
+            # Turn 4: Switch to Custom (review.code)
+            ws.send_json({
+                "type": "user_message",
+                "client_message_id": "m-sw-4",
+                "text": "再切到代码架构评审准则",
+                "judgment_selection": {
+                    "asset_id": "review.code",
+                    "asset_version": "1.0.0",
+                    "judgment_ids": ["j-code-1"],
+                },
+            })
+            f4 = drain(ws)
+            t4_end = next(f["data"] for f in f4 if f["type"] == "turn_end")
+            assert t4_end["status"] == "completed"
+            assert t4_end["read_trace"]["mode"] == "custom"
+            assert t4_end["read_trace"]["assets"][0]["asset_id"] == "review.code"
+
+        # Earlier user turns preserve immutable per-turn bindings; latest wins for conversation_binding().
+        engine = manager.get_engine("switch-s1")
+        user_bindings = [m.get("_work_judgment") for m in engine.messages if m.get("role") == "user"]
+        assert [b["mode"] for b in user_bindings] == [MODE_AUTO, MODE_SELECTED, MODE_NONE, MODE_SELECTED]
+        assert user_bindings[1]["asset"]["asset_id"] == "writing.style"
+        assert user_bindings[3]["asset"]["asset_id"] == "review.code"
+        latest = conversation_binding(engine.messages)
+        assert latest is not None and latest["asset"]["asset_id"] == "review.code"
+
+        # Persisted assistant messages carry structured read_trace.
+        snap = manager.session_messages_snapshot("switch-s1")
+        assistant_msgs = [m for m in snap["messages"] if m.get("role") == "assistant"]
+        assert len(assistant_msgs) == 4
+        assert assistant_msgs[1]["read_trace"]["mode"] == "custom"
+        assert assistant_msgs[2]["read_trace"]["mode"] == "none"
+        assert assistant_msgs[3]["read_trace"]["assets"][0]["asset_id"] == "review.code"
+    finally:
+        close_engines(manager)
+
+
+def test_ephemeral_and_soul_muted_turn_contract(tmp_path, monkeypatch):
+    """Ephemeral turns skip Memory read, block Memory write & consolidation, and keep confirmed
+    Soul KDNA read-only active unless soul_muted=True — with zero bleed-over onto normal turns."""
+    state = tmp_path / "state"
+    monkeypatch.setenv("COWORKER_STATE_DIR", str(state))
+    lib = _seed_library(tmp_path)
+
+    provider = ScriptedProvider([
+        # Turn 1 (ephemeral=True, soul_muted=False): model tries to call remember -> blocked!
+        AssistantTurn(
+            text="",
+            tool_calls=[
+                ToolCall(
+                    id="tc-eph-mem",
+                    name="remember",
+                    arguments={"content": "Should never be saved in ephemeral mode"},
+                )
+            ],
+            finish_reason="tool_calls",
+        ),
+        AssistantTurn(text="临时对话已完成（保持 Soul，不读写记忆）。", finish_reason="stop"),
+        # Turn 2 (ephemeral=True, soul_muted=True): neither Memory nor Soul active
+        AssistantTurn(text="临时对话且已静音 Soul。", finish_reason="stop"),
+        # Turn 3 (normal turn): Memory and Soul cleanly restored
+        AssistantTurn(text="正常对话已恢复记忆与 Soul。", finish_reason="stop"),
+    ])
+    manager = SessionManager(data_dir=state, provider=provider, model="local:fixture")
+    manager._kdna_library = lib
+    manager._maybe_autotitle = lambda *_: None
+    consolidated: list[str] = []
+    manager._maybe_consolidate_memory = (
+        lambda sid, *a, **kw: consolidated.append(sid)
+        if not bool((manager._engines.get(sid) and manager._engines[sid]._turn_ephemeral))
+        else None
+    )
+
+    # Inject deterministic personal_context_resolver representing live Memory + confirmed Soul KDNA.
+    def _fake_personal_context(session_id: str, *, ephemeral: bool = False, soul_muted: bool = False):
+        return {
+            "memory_ids": [] if ephemeral else ["mem-pref-1", "mem-pref-2"],
+            "memory_count": 0 if ephemeral else 2,
+            "memory_block": "" if ephemeral else "<user_memory>\nUSER_MEMORY_SENTINEL_XYZ\n</user_memory>",
+            "soul_active": not soul_muted,
+            "soul_topic_count": 0 if soul_muted else 2,
+            "soul_block": "" if soul_muted else "<soul_kdna>\nSOUL_KDNA_SENTINEL_ABC\n</soul_kdna>",
+            "ephemeral": ephemeral,
+        }
+
+    manager.resolve_personal_context = _fake_personal_context  # type: ignore[method-assign]
+    try:
+        with TestClient(create_app(manager)).websocket_connect("/ws/session/eph-s1?agent=cowork") as ws:
+            assert ws.receive_json()["type"] == "ready"
+
+            # Turn 1: ephemeral=True, soul_muted=False
+            ws.send_json({
+                "type": "user_message",
+                "client_message_id": "m-eph-1",
+                "text": "这是一条临时对话",
+                "ephemeral": True,
+                "soul_muted": False,
+                "judgment_selection": "none",
+            })
+            f1 = drain(ws)
+            t1_start = next(f["data"] for f in f1 if f["type"] == "turn_start")
+            t1_end = next(f["data"] for f in f1 if f["type"] == "turn_end")
+            assert t1_start["personal_context_trace"] == {
+                "memory_count": 0,
+                "memory_ids": [],
+                "soul_active": True,
+                "soul_topic_count": 2,
+                "ephemeral": True,
+            }
+            assert t1_end["personal_context_trace"]["ephemeral"] is True
+            assert t1_end["personal_context_trace"]["soul_active"] is True
+
+            # Verify system prompt omitted Memory but kept Soul KDNA, and remember tool was blocked.
+            sys1 = str(provider.inputs[0][0]["content"])
+            assert "USER_MEMORY_SENTINEL_XYZ" not in sys1
+            assert "SOUL_KDNA_SENTINEL_ABC" in sys1
+            tool_msgs_1 = [m for m in provider.inputs[1] if m.get("role") == "tool"]
+            assert tool_msgs_1 and "ephemeral" in str(tool_msgs_1[-1]["content"]).lower()
+
+            # Turn 2: ephemeral=True, soul_muted=True
+            ws.send_json({
+                "type": "user_message",
+                "client_message_id": "m-eph-2",
+                "text": "临时对话且暂时关闭 Soul",
+                "ephemeral": True,
+                "soul_muted": True,
+                "judgment_selection": "none",
+            })
+            f2 = drain(ws)
+            t2_end = next(f["data"] for f in f2 if f["type"] == "turn_end")
+            assert t2_end["personal_context_trace"] == {
+                "memory_count": 0,
+                "memory_ids": [],
+                "soul_active": False,
+                "soul_topic_count": 0,
+                "ephemeral": True,
+            }
+            sys2 = str(provider.inputs[2][0]["content"])
+            assert "USER_MEMORY_SENTINEL_XYZ" not in sys2
+            assert "SOUL_KDNA_SENTINEL_ABC" not in sys2
+
+            # Turn 3: normal turn (ephemeral=False, soul_muted=False)
+            ws.send_json({
+                "type": "user_message",
+                "client_message_id": "m-eph-3",
+                "text": "恢复正常对话",
+                "ephemeral": False,
+                "soul_muted": False,
+                "judgment_selection": "none",
+            })
+            f3 = drain(ws)
+            t3_end = next(f["data"] for f in f3 if f["type"] == "turn_end")
+            assert t3_end["personal_context_trace"] == {
+                "memory_count": 2,
+                "memory_ids": ["mem-pref-1", "mem-pref-2"],
+                "soul_active": True,
+                "soul_topic_count": 2,
+                "ephemeral": False,
+            }
+            sys3 = str(provider.inputs[3][0]["content"])
+            assert "USER_MEMORY_SENTINEL_XYZ" in sys3
+            assert "SOUL_KDNA_SENTINEL_ABC" in sys3
+
+        # Snapshot strips internal _ephemeral/_soul_muted markers but preserves personal_context_trace.
+        snap = manager.session_messages_snapshot("eph-s1")
+        for msg in snap["messages"]:
+            assert "_ephemeral" not in msg
+            assert "_soul_muted" not in msg
+        assistant_msgs = [
+            m for m in snap["messages"]
+            if m.get("role") == "assistant" and not m.get("tool_calls")
+        ]
+        assert len(assistant_msgs) == 3
+        assert assistant_msgs[0]["personal_context_trace"]["ephemeral"] is True
+        assert assistant_msgs[1]["personal_context_trace"]["soul_active"] is False
+        assert assistant_msgs[2]["personal_context_trace"]["memory_count"] == 2
+    finally:
+        close_engines(manager)
+
+
+def test_auto_mode_preturn_fastpath_preloads_match_and_bypasses_casual(tmp_path, monkeypatch):
+    """Auto mode bypasses casual turns with zero preloaded assets, and preloads high-confidence
+    domain/explicitly-named matches directly into Turn-1 context while keeping discovery tools."""
+    state = tmp_path / "state"
+    monkeypatch.setenv("COWORKER_STATE_DIR", str(state))
+    lib = _seed_library(tmp_path)
+    provider = ScriptedProvider([
+        AssistantTurn(text="你好！有什么需要帮忙的？", finish_reason="stop"),
+        AssistantTurn(text="已按 j-writing-1 极简沟通写作原则优化完毕。", finish_reason="stop"),
+    ])
+    manager = SessionManager(data_dir=state, provider=provider, model="local:fixture")
+    manager._kdna_library = lib
+    manager._maybe_autotitle = lambda *_: None
+    try:
+        with TestClient(create_app(manager)).websocket_connect("/ws/session/auto-fast-1?agent=cowork") as ws:
+            assert ws.receive_json()["type"] == "ready"
+
+            # Casual greeting -> zero preloaded assets.
+            ws.send_json({
+                "type": "user_message",
+                "client_message_id": "m-af-1",
+                "text": "你好",
+                "judgment_selection": "auto",
+            })
+            f1 = drain(ws)
+            t1_end = next(f["data"] for f in f1 if f["type"] == "turn_end")
+            assert t1_end["read_trace"]["mode"] == "auto"
+            assert t1_end["read_trace"]["assets"] == []
+
+            # Explicit asset/domain prompt -> pre-turn fast-path preloads writing.style directly!
+            ws.send_json({
+                "type": "user_message",
+                "client_message_id": "m-af-2",
+                "text": "请用极简沟通写作原则帮我改写这篇公众号写作稿件",
+                "judgment_selection": "auto",
+            })
+            f2 = drain(ws)
+            t2_end = next(f["data"] for f in f2 if f["type"] == "turn_end")
+            assert t2_end["status"] == "completed"
+            assert t2_end["read_trace"]["mode"] == "auto"
+            assert [a["asset_id"] for a in t2_end["read_trace"]["assets"]] == ["writing.style"]
+            assert t2_end["read_trace"]["assets"][0]["cited_judgment_ids"] == ["j-writing-1"]
+
+            sys2 = str(provider.inputs[1][0]["content"])
+            assert "<kdna-auto-discovery>" in sys2
+            assert "<task-judgment-context>" in sys2
+            assert "极简沟通写作原则" in sys2
+    finally:
+        close_engines(manager)
+
+
+def test_super_assistant_reconnected_to_memory_soul_and_work_kdna(tmp_path, monkeypatch):
+    """Super Assistant has unified Memory, Soul KDNA, work_judgment_resolver, and KDNA library
+    tools without the retired 'not yet connected' disclaimer, while keeping private boundaries."""
+    from coworker import account_wall
+    from coworker.assistant_access import request_lease
+
+    state = tmp_path / "state"
+    monkeypatch.setenv("COWORKER_STATE_DIR", str(state))
+    monkeypatch.setattr(
+        account_wall,
+        "status",
+        lambda: {"enabled": True, "signed_in": True, "user_id": "sa-user-1"},
+    )
+    lib = _seed_library(tmp_path)
+    provider = ScriptedProvider([
+        AssistantTurn(text="超级助手已依据 j-writing-1 完成审校。", finish_reason="stop"),
+    ])
+    manager = SessionManager(data_dir=state, provider=provider, model="local:fixture")
+    manager._kdna_library = lib
+    manager._maybe_autotitle = lambda *_: None
+    try:
+        client = TestClient(create_app(manager))
+        snap = client.get("/v1/super-assistant").json()
+        ctx = snap["context"]
+        assert client.post("/v1/super-assistant", json={"name": "向北", "context": ctx}).status_code == 200
+        created = client.post("/v1/super-assistant/sessions", json={"context": ctx})
+        assert created.status_code == 200, created.text
+        sid = created.json()["session_id"]
+
+        lease = manager.assistant_access.authenticate(ctx)
+        token = request_lease.set(lease)
+        try:
+            engine = manager.get_engine(sid)
+            assert engine.work_judgment_resolver is not None
+            assert engine.personal_context_resolver is not None
+            names = set(engine.registry.names())
+            assert {"remember", "forget", "kdna_library_search", "kdna_library_load"} <= names
+            assert not (names & {"spawn_subagent", "create_goal", "register_hook", "schedule_task"})
+            assert "not yet connected" not in (engine._directory_base_instructions or "").lower()
+            assert "尚未接入" not in (engine._directory_base_instructions or "")
+        finally:
+            request_lease.reset(token)
+
+        # Verify Super Assistant WS turn consumes Custom KDNA selection cleanly.
+        with client.websocket_connect(f"/ws/session/{sid}") as ws:
+            ws.send_json({"type": "assistant_context", "context": ctx})
+            assert ws.receive_json()["type"] == "ready"
+            ws.send_json({
+                "type": "user_message",
+                "client_message_id": "m-sa-1",
+                "text": "请帮我审校这篇文章",
+                "judgment_selection": {
+                    "asset_id": "writing.style",
+                    "asset_version": "1.0.0",
+                    "judgment_ids": ["j-writing-1"],
+                },
+            })
+            frames = drain(ws)
+        t_end = next(f["data"] for f in frames if f["type"] == "turn_end")
+        assert t_end["status"] == "completed"
+        assert t_end["read_trace"]["mode"] == "custom"
+        assert t_end["read_trace"]["assets"][0]["asset_id"] == "writing.style"
+        sys_msg = str(provider.inputs[0][0]["content"])
+        assert "极简沟通写作原则" in sys_msg
+        assert "not yet connected" not in sys_msg.lower()
+    finally:
+        close_engines(manager)

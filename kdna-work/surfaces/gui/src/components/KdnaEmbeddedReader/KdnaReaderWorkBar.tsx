@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   libraryProtectedImport,
@@ -36,6 +36,8 @@ export function KdnaReaderWorkBar({
   currentJudgment,
   currentSectionTitle,
   descriptor,
+  compact = false,
+  leadingSlot,
   onStartTaskWithJudgment,
   onReviseAsset,
   onSavePublicToVault,
@@ -47,6 +49,8 @@ export function KdnaReaderWorkBar({
   currentJudgment: JudgmentView | null;
   currentSectionTitle?: string;
   descriptor: ReaderSourceDescriptor;
+  compact?: boolean;
+  leadingSlot?: ReactNode;
   onStartTaskWithJudgment?: (
     assetRef: { path: string; name: string },
     options?: StartTaskJudgmentOptions,
@@ -177,7 +181,7 @@ export function KdnaReaderWorkBar({
     }
   };
 
-  const handleSubmitRewrap = async (event: React.FormEvent) => {
+  const handleSubmitRewrap = async (event: FormEvent) => {
     event.preventDefault();
     if (rewrapBusy || !rewrapPath.trim() || !rewrapPassword) return;
     setRewrapBusy(true);
@@ -225,23 +229,32 @@ export function KdnaReaderWorkBar({
 
   return (
     <section
-      className="kdna-reader-workbar"
+      className={`kdna-reader-workbar${compact ? " is-compact" : ""}`}
       aria-label={t("kdnaReader.workBarAria")}
       data-testid="kdna-reader-workbar"
     >
       <div className="kdna-reader-workbar-row">
-        <div className="kdna-reader-workbar-meta">
-          <h2 className="kdna-reader-asset-title">{asset.title || asset.id}</h2>
-          {assetVersion && <span className="kdna-reader-pill">v{assetVersion}</span>}
-          {(asset.protected || isVaultAsset) && (
+        {!compact && (
+          <div className="kdna-reader-workbar-meta">
+            <h2 className="kdna-reader-asset-title">{asset.title || asset.id}</h2>
+            {assetVersion && <span className="kdna-reader-pill">v{assetVersion}</span>}
+            {(asset.protected || isVaultAsset) && (
+              <span className="kdna-reader-pill is-accent" data-testid="kdna-reader-protected-badge">
+                <Icon name="shield" size={12} />
+                {t("kdnaReader.protectedBadge")}
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className="kdna-reader-workbar-actions">
+          {compact && (asset.protected || isVaultAsset) && (
             <span className="kdna-reader-pill is-accent" data-testid="kdna-reader-protected-badge">
               <Icon name="shield" size={12} />
               {t("kdnaReader.protectedBadge")}
             </span>
           )}
-        </div>
-
-        <div className="kdna-reader-workbar-actions">
+          {leadingSlot}
           {onStartTaskWithJudgment && (
             <button
               type="button"

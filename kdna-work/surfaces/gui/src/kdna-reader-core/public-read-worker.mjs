@@ -26,6 +26,7 @@ async function readSpecimenProfiles(sessionId,requests,{signal}){
     profiles.push({
       id:judgmentId,
       parentRef:value.parent_ref,
+      statement:typeof value.core_expression?.statement==='string'?value.core_expression.statement:(typeof value.statement==='string'?value.statement:''),
       form:{term:term(value.form)},
       answer:{term:term(value.answer_kind)},
       method:{term:term(value.method.method),componentCount:rows(value.method.components).length},

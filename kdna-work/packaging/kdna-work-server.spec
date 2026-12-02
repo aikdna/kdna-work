@@ -51,19 +51,10 @@ hiddenimports = []
 datas = [("../coworker/offline-session-pins.json", "coworker")]
 binaries = []
 
-# kdna work first-run sample asset (coworker/data/samples/judgment.kdna): the
-# welcome screen's one-click load reads it via _SAMPLE_DIR, which resolves
-# inside _MEIPASS when frozen — it must be bundled or the sample is "不可用".
+# Bundled Container 0.6.0 sample assets (e.g., bilingual KDNA Whitepaper 1.0.2
+# under coworker/data/samples): resolved inside _MEIPASS when frozen so offline
+# first-run encyclopedia reading works without network access.
 datas += [("../coworker/data/samples", "coworker/data/samples")]
-
-# B3 official vertical judgment packs (coworker/data/packs/*.json): kdna_packs
-# resolves _PACK_DIR inside _MEIPASS when frozen — bundle them or pack install
-# is "不可用" in the desktop build.
-datas += [("../coworker/data/packs", "coworker/data/packs")]
-
-# C3 full judgment library (coworker/data/library/*.json): the content layer,
-# loaded by the same kdna_packs loaders — bundle it with the packs.
-datas += [("../coworker/data/library", "coworker/data/library")]
 
 # F4 protected judgment host (coworker/tools/kdna_protection_host.js): the
 # backend runs it as the only protected read/create/revise path. Bundle it or

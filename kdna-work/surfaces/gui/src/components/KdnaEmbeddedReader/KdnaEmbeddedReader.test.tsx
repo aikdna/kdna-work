@@ -17,6 +17,8 @@ import { KdnaReaderHost } from "./KdnaReaderHost";
 import { KdnaReaderTabs } from "./KdnaReaderTabs";
 import { KdnaReaderWorkBar } from "./KdnaReaderWorkBar";
 import { KdnaUnlockModal } from "./KdnaUnlockModal";
+import { ReaderViewStyleSettings } from "./ReaderViewStyleSettings";
+import { listBundledSamples, selectBundledSample } from "./bundledSamples";
 import {
   readRecentShelf,
   recordRecentShelf,
@@ -682,13 +684,24 @@ describe("KdnaEmbeddedReader", () => {
       </div>,
     );
 
-    // 1. Default Asset -> Specimen 3D double helix mounts cleanly
+    // 1. Default Asset -> Specimen v0.3.7 WebGL Atlas mounts cleanly (no redundant focus bar, pure-CSS fullscreen icon)
     const specimenStage = await screen.findByTestId("kdna-reader-specimen-stage");
     expect(specimenStage.querySelector("[data-specimen-stage]")).toBeTruthy();
     expect(specimenStage.querySelector("#specimenHelixCanvas")).toBeTruthy();
+    expect(screen.queryByTestId("kdna-specimen-focus-bar")).toBeNull();
+    expect(specimenStage.querySelector(".specimen-fs-icon.is-expand")).toBeTruthy();
+    expect(specimenStage.querySelector("svg")).toBeNull();
+    // Asset intro is visible ONLY on View subpage
+    expect(screen.getByTestId("kdna-reader-asset-intro")).toBeTruthy();
 
-    // Clicking "Start task" from specimen focus bar triggers judgment-scoped task handoff
-    fireEvent.click(screen.getByTestId("kdna-specimen-start-task"));
+    // Compact inline View Style quick-switcher updates data-view-style live
+    fireEvent.click(screen.getByTestId("kdna-reader-view-style-trigger"));
+    expect(await screen.findByTestId("kdna-reader-view-style-popover")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("reader-view-style-warm-paper"));
+    expect(document.documentElement.dataset.viewStyle).toBe("warm-paper");
+
+    // Clicking "Start task" from the compact Work bar triggers judgment-scoped task handoff
+    fireEvent.click(screen.getByTestId("kdna-reader-action-start-task"));
     expect(onStartTaskWithJudgment).toHaveBeenCalledWith(
       { path: "asset:embedded:reading-room", name: "阅览室借阅与调阅规范" },
       expect.objectContaining({
@@ -699,8 +712,9 @@ describe("KdnaEmbeddedReader", () => {
       }),
     );
 
-    // 2. Switch to Asset -> File dossier and invoke atomic export original
+    // 2. Switch to Asset -> File dossier: intro collapses cleanly and atomic export original works
     fireEvent.click(screen.getByTestId("kdna-reader-subpage-file"));
+    expect(screen.queryByTestId("kdna-reader-asset-intro")).toBeNull();
     const filePage = await screen.findByTestId("kdna-reader-asset-page-file");
     const exportBtn = filePage.querySelector<HTMLButtonElement>("[data-save-original]");
     expect(exportBtn).toBeTruthy();
@@ -723,6 +737,12 @@ describe("KdnaEmbeddedReader", () => {
     expect(sectionHeaders[1].textContent).toContain("特藏与闭馆豁免");
 
     const judgmentStage = screen.getByTestId("kdna-reader-judgment-stage");
+    // v0.3.7 Folio header + expand/collapse all drawers toolbar
+    expect(judgmentStage.querySelector(".judgment-folio-header")).toBeTruthy();
+    const toggleAllBtn = judgmentStage.querySelector<HTMLButtonElement>("[data-toggle-all-drawers]");
+    expect(toggleAllBtn).toBeTruthy();
+    fireEvent.click(toggleAllBtn!);
+    expect(toggleAllBtn!.getAttribute("aria-expanded")).toBe("true");
     // Judgment-level exception.when effective condition is rendered in full!
     expect(judgmentStage.textContent).toContain("当校历处于期末考试周且读者无逾期欠费时");
     expect(judgmentStage.textContent).toContain("在借上限临时提升至 8 册");
@@ -1007,5 +1027,102 @@ describe("KdnaEmbeddedReader", () => {
     const stop = listenPendingOpenKdna(() => {});
     expect(typeof stop).toBe("function");
     stop();
+  });
+
+  it("renders ReaderViewStyleSettings 2x2 Light + 2x2 Dark swatch cards and persists selection", () => {
+    document.documentElement.dataset.theme = "light";
+    render(<ReaderViewStyleSettings />);
+
+    expect(screen.getByTestId("kdna-reader-view-style-settings")).toBeTruthy();
+    expect(screen.getByTestId("reader-view-style-silk-glass")).toBeTruthy();
+    expect(screen.getByTestId("reader-view-style-optical-crystal")).toBeTruthy();
+    expect(screen.getByTestId("reader-view-style-silk-ink")).toBeTruthy();
+    expect(screen.getByTestId("reader-view-style-warm-paper")).toBeTruthy();
+    expect(screen.getByTestId("reader-view-style-cyan-amber")).toBeTruthy();
+    expect(screen.getByTestId("reader-view-style-violet-rose")).toBeTruthy();
+    expect(screen.getByTestId("reader-view-style-spectral-fiber")).toBeTruthy();
+    expect(screen.getByTestId("reader-view-style-aurora-laser")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("reader-view-style-silk-ink"));
+    expect(document.documentElement.dataset.viewStyle).toBe("silk-ink");
+    const saved = JSON.parse(localStorage.getItem("kdnawork:reader-view-style") || "{}");
+    expect(saved.lightViewStyle).toBe("silk-ink");
+  });
+
+  it("lists and selects bundled bilingual Whitepaper samples via Tauri IPC and HTTP fallback", async () => {
+    const zhBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]);
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/v1/library/encyclopedia")) {
+        return new Response(
+          JSON.stringify({
+            samples: [
+              {
+                slug: "kdna-whitepaper",
+                title: "KDNA 白皮书",
+                version: "1.0.2",
+                language: "zh-CN",
+                fileName: "kdna-whitepaper-1.0.2.zh-CN.kdna",
+                sha256: "sha256:e344944a53f8d4bb2ca40a8d42bcd3c104e3067bfa92dce99e327cbc5aed40aa",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(zhBytes, { status: 200 });
+    });
+
+    delete (globalThis as unknown as { __TAURI__?: unknown }).__TAURI__;
+    const listed = await listBundledSamples({
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      httpBase: "http://127.0.0.1:8765",
+    });
+    expect(listed).toHaveLength(1);
+    expect(listed[0].slug).toBe("kdna-whitepaper");
+
+    const selected = await selectBundledSample("kdna-whitepaper", {
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      httpBase: "http://127.0.0.1:8765",
+    });
+    expect(selected).not.toBeNull();
+    expect(selected?.openInput.kind).toBe("bytes");
+    expect(selected?.sizeBytes).toBe(zhBytes.byteLength);
+
+    // Tauri desktop IPC path returns opaque selectionId without raw paths
+    const invokeMock = vi.fn(async (cmd: string) => {
+      if (cmd === "list_bundled_samples") {
+        return [
+          {
+            slug: "kdna-whitepaper-en",
+            title: "KDNA Whitepaper",
+            version: "1.0.2",
+            language: "en",
+            fileName: "kdna-whitepaper-1.0.2.en.kdna",
+            sizeBytes: 2843386,
+            sha256: "sha256:6da515820eed210508d72a4ddbf68f7052cb180afe592c64e85e9a3fbb60c49e",
+          },
+        ];
+      }
+      if (cmd === "select_bundled_sample") {
+        return {
+          selectionId: "kdna-sel-wp-en",
+          fileName: "kdna-whitepaper-1.0.2.en.kdna",
+          sizeBytes: 2843386,
+          sha256: "sha256:6da515820eed210508d72a4ddbf68f7052cb180afe592c64e85e9a3fbb60c49e",
+        };
+      }
+      return null;
+    });
+    (globalThis as unknown as { __TAURI__?: unknown }).__TAURI__ = { core: { invoke: invokeMock } };
+    try {
+      const ipcList = await listBundledSamples();
+      expect(ipcList).toHaveLength(1);
+      expect(ipcList[0].slug).toBe("kdna-whitepaper-en");
+      const ipcSel = await selectBundledSample("kdna-whitepaper-en");
+      expect(ipcSel?.selectionId).toBe("kdna-sel-wp-en");
+      expect(ipcSel?.openInput.kind).toBe("selection");
+    } finally {
+      delete (globalThis as unknown as { __TAURI__?: unknown }).__TAURI__;
+    }
   });
 });

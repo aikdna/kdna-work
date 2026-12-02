@@ -30,7 +30,7 @@ import {
   type KdnaActivationRecord,
 } from "../api";
 import type { PlanSnapshot } from "../planHistory";
-import { artifactReplyIdOf, type Attachment } from "../types";
+import { artifactReplyIdOf, type Attachment, type PersonalContextTrace, type ReadTrace } from "../types";
 import { useTranslation } from "react-i18next";
 // **Owner 22:5x（结构更正）**：这个右栏是**所有面共享的显示区**（预览窗口）——
 // 它不再按"是不是员工面"换形；员工自己的任务/产物面板在内容区（见 `EmployeePanel.tsx`）。
@@ -278,6 +278,17 @@ interface Props {
   sessionKdna?: { title: string } | null;
   workJudgment?: import("../api").TaskJudgmentDetail;
   onOpenWorkJudgment?: () => void;
+  ephemeral?: boolean;
+  soulMuted?: boolean;
+  onToggleSoulMuted?: () => void;
+  personalContextTrace?: PersonalContextTrace | null;
+  readTrace?: ReadTrace | null;
+  onOpenCitation?: (target: {
+    assetId: string;
+    version?: string;
+    judgmentId?: string | null;
+    title?: string;
+  }) => void;
   // Per-turn attribution (narrative baseline §7 #4): the last turn_start's kdna
   // payload — the judgment THIS engine actually carried at build time. Overrides
   // the session-level elevation when the backend sends it. `kdnaPerTurnKnown`
@@ -362,6 +373,12 @@ function SessionRail({
   sessionKdna = null,
   workJudgment,
   onOpenWorkJudgment,
+  ephemeral = false,
+  soulMuted = false,
+  onToggleSoulMuted,
+  personalContextTrace = null,
+  readTrace = null,
+  onOpenCitation,
   turnKdna = null,
   kdnaPerTurnKnown = false,
   railWidth = 332,
@@ -868,6 +885,12 @@ function SessionRail({
             onCreate={onOpenKdnaCreate}
             workJudgment={workJudgment}
             onOpenWorkJudgment={onOpenWorkJudgment}
+            ephemeral={ephemeral}
+            soulMuted={soulMuted}
+            onToggleSoulMuted={onToggleSoulMuted}
+            personalContextTrace={personalContextTrace}
+            readTrace={readTrace}
+            onOpenCitation={onOpenCitation}
           />
         );
       case "plan":

@@ -4313,7 +4313,8 @@ def create_app(manager: SessionManager) -> FastAPI:
 
         async def run_turn(content, *, retry: bool = False, display=None, preparation=None,
                            client_message_id=None, client_message_digest=None, judgment_selection=None,
-                           protected_authorization=None) -> None:
+                           protected_authorization=None, ephemeral: bool = False,
+                           soul_muted: bool = False) -> None:
             # The receive loop atomically claims this session before scheduling the task.
             # Keeping the claim outside prevents two back-to-back frames from both starting.
             automation_run = manager.begin_manual_run(session_id)
@@ -4346,7 +4347,9 @@ def create_app(manager: SessionManager) -> FastAPI:
                         "client_message_digest": client_message_digest,
                     } if client_message_id else {}),
                                     **({"judgment_selection": judgment_selection} if judgment_selection is not None else {}),
-                                    **({"protected_authorization": protected_authorization} if protected_authorization is not None else {}))
+                                    **({"protected_authorization": protected_authorization} if protected_authorization is not None else {}),
+                                    **({"ephemeral": True} if ephemeral else {}),
+                                    **({"soul_muted": True} if soul_muted else {}))
                 )
                 async for event in manager.project_delivery_events(session_id, engine, events, delivery_turn_id):
                     if lease and not access.live(lease):
@@ -4425,7 +4428,8 @@ def create_app(manager: SessionManager) -> FastAPI:
 
         async def claim_turn(*, retry: bool = False, content=None, display=None,
                              client_message_id=None, client_message_digest=None, judgment_selection=None,
-                             protected_authorization=None) -> None:
+                             protected_authorization=None, ephemeral: bool = False,
+                             soul_muted: bool = False) -> None:
             # A new message must not splice into a session that is suspended on an unanswered
             # prompt: it would corrupt the turn history into an illegal tool_calls/user shape
             # (provider 400) AND drop the durable-resume anchor (W3-A0 F1/F2). Refuse before
@@ -4456,7 +4460,9 @@ def create_app(manager: SessionManager) -> FastAPI:
             asyncio.create_task(run_turn(content, retry=retry, display=display, preparation=preparation,
                 client_message_id=client_message_id, client_message_digest=client_message_digest,
                 judgment_selection=judgment_selection,
-                protected_authorization=protected_authorization))
+                protected_authorization=protected_authorization,
+                ephemeral=ephemeral,
+                soul_muted=soul_muted))
 
         received_client_message_id = None
         try:
@@ -4632,9 +4638,23 @@ def create_app(manager: SessionManager) -> FastAPI:
                         continue
                     judgment_selection = message.get("judgment_selection")
                     protected_authorization = message.get("protected_authorization")
-                    if protected_authorization is not None and not isinstance(protected_authorization, dict):
+                    raw_ephemeral = message.get("ephemeral", False)
+                    raw_soul_muted = message.get("soul_muted", False)
+                    if not isinstance(raw_ephemeral, bool):
                         await reject_input(
-                            "Invalid protected_authorization: expected an object.",
+                            "Invalid ephemeral: expected a boolean.",
+                            code="client_ephemeral_invalid",
+                        )
+                        continue
+                    if not isinstance(raw_soul_muted, bool):
+                        await reject_input(
+                            "Invalid soul_muted: expected a boolean.",
+                            code="client_soul_muted_invalid",
+                        )
+                        continue
+                    if protected_authorization is not None and not isinstance(protected_authorization, (dict, list)):
+                        await reject_input(
+                            "Invalid protected_authorization: expected an object or list of objects.",
                             code="KDNA_TASK_PROTECTED_AUTHORIZATION_INVALID",
                         )
                         continue
@@ -4714,7 +4734,9 @@ def create_app(manager: SessionManager) -> FastAPI:
                         await claim_turn(content=content, display=display,
                             client_message_id=raw_client_id, client_message_digest=digest,
                             judgment_selection=judgment_selection,
-                            protected_authorization=protected_authorization)
+                            protected_authorization=protected_authorization,
+                            ephemeral=raw_ephemeral,
+                            soul_muted=raw_soul_muted)
                 else:
                     await reject_input(f"Unknown WebSocket message type: {kind}.",
                                        code="client_message_type_unknown")

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import tempfile
 
+import pytest
+
 from coworker.goals.core import (
     CONTRACT_ELEMENTS,
     TRANSITIONS,
@@ -429,17 +431,35 @@ def test_decision_audit_carries_strategy_telemetry():
 # --------------------------------------------------------------------------- #
 
 def _lib_with_work_priority(tmp_path):
-    from coworker.tools import kdna_packs
+    from coworker.tools.kdna_authoring import create_from_draft
     from coworker.tools.kdna_library import KdnaLibrary
 
     lib = KdnaLibrary(root=tmp_path / "library")
-    pack = kdna_packs.load_pack("work-priority")
-    out = str(tmp_path / "wp.kdna")
-    assert kdna_packs.build_pack_asset(pack, out).get("ok")
-    assert lib.install(out, source="official-pack").get("ok")
+    draft = {
+        "id": "work-priority",
+        "title": "工作优先级判断",
+        "summary": "指导目标执行回路的战略纪律与任务优先级取舍。",
+        "version": "1.0.0",
+        "issues": [
+            {
+                "id": "priority:focus",
+                "question": "多项任务并行时先推进哪一项？",
+                "judgment": "优先完成阻塞验收证据的关键路径，暂缓非阻塞美化。",
+                "conditions": "适用于目标执行与多步骤任务调度。",
+            }
+        ],
+    }
+    created = create_from_draft(
+        draft,
+        language="zh",
+        asset_id="kdna:pack:work-priority",
+        library=lib,
+    )
+    assert created.get("ok"), created
     return lib
 
 
+@pytest.mark.usefixtures("offline_046_cli")
 def test_auto_recommend_offers_work_priority_and_records_source(tmp_path):
     from coworker.goals.recommend import auto_recommend_for_goal
 
@@ -491,6 +511,7 @@ def test_auto_recommend_failure_is_audited(tmp_path):
     )
 
 
+@pytest.mark.usefixtures("offline_046_cli")
 def test_adoption_counts_intersection_semantics(tmp_path):
     from coworker.goals.recommend import auto_recommend_for_goal
 

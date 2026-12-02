@@ -3762,3 +3762,284 @@ html[data-theme="dark"] .kdna-space-primary { background: var(--accent-fill); bo
 .line-empty-intro { display:flex; flex-direction:column; justify-content:center; min-height:min(480px, calc(100dvh - 180px)); }
 .line-empty-illustration { width:min(100%, 420px); }
 .employee-roster-illustration { width:min(100%, 340px); }
+
+/* ── Wave 1: ReadTrace, Personal Context Pills, Active Context, Ephemeral, Notes ── */
+.personal-context-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.personal-context-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: var(--text-micro);
+  font-weight: 500;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+}
+.personal-context-pill.soul {
+  border-color: color-mix(in srgb, #6366f1 35%, var(--border));
+  background: color-mix(in srgb, #6366f1 10%, var(--surface));
+  color: var(--ink);
+}
+.personal-context-pill.memory {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  color: var(--ink);
+}
+.personal-context-pill.ephemeral {
+  border-color: color-mix(in srgb, var(--warn, #b45309) 35%, var(--border));
+  background: color-mix(in srgb, var(--warn, #b45309) 10%, var(--surface));
+  color: var(--ink);
+}
+
+.turn-live-traces {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.read-trace-disclosure {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+  font-size: var(--text-caption);
+}
+.read-trace-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  cursor: pointer;
+  color: var(--muted);
+  list-style: none;
+}
+.read-trace-summary::-webkit-details-marker { display: none; }
+.read-trace-mode {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--panel);
+  font-size: var(--text-micro);
+  font-weight: 600;
+  color: var(--ink);
+}
+.read-trace-summary-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.read-trace-flag.warn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warn, #b45309) 20%, transparent);
+  color: var(--warnInk, #b45309);
+  font-size: var(--text-micro);
+  font-weight: 700;
+}
+.read-trace-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border);
+}
+.read-trace-asset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.read-trace-asset-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.read-trace-asset-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+}
+.read-trace-asset-title:hover { color: var(--accent); text-decoration: underline; }
+.read-trace-asset-version { font-size: var(--text-micro); color: var(--faint); font-family: var(--mono); font-weight: 400; }
+.read-trace-asset-counts { font-size: var(--text-micro); color: var(--muted); shrink: 0; }
+.read-trace-citations { display: flex; flex-direction: column; gap: 4px; }
+.read-trace-citations-label { font-size: var(--text-micro); color: var(--faint); }
+.read-trace-citation-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.read-trace-citation-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  color: var(--ink);
+  font-size: var(--text-micro);
+  font-family: var(--mono);
+  cursor: pointer;
+}
+.read-trace-citation-card:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+}
+.read-trace-verified-mark { color: var(--accent); font-weight: 700; }
+.read-trace-warn {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--warn, #b45309) 12%, var(--surface));
+  color: var(--warnInk, #b45309);
+  font-size: var(--text-micro);
+}
+.read-trace-note { font-size: var(--text-micro); color: var(--muted); }
+
+/* Active Context 3-layer panel (KdnaRailSection) */
+.active-context-panel { display: flex; flex-direction: column; gap: 10px; }
+.active-context-ephemeral-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: var(--text-micro);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--warn, #b45309) 16%, var(--surface));
+  color: var(--warnInk, #b45309);
+}
+.active-context-layer {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.active-context-layer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.active-context-layer-title { font-size: var(--text-caption); font-weight: 600; color: var(--ink); }
+.active-context-asset-list { display: flex; flex-direction: column; gap: 4px; }
+.active-context-asset-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--text-caption);
+  cursor: pointer;
+  text-align: left;
+}
+.active-context-asset-btn:hover { background: var(--panel); border-color: var(--border); }
+
+/* WorkJudgmentControl embedded reader modal */
+.wj-modal-reader {
+  width: min(1040px, 94vw);
+  height: min(86vh, 820px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+.wj-modal-reader > .kdna-reader-host,
+.wj-modal-reader > * {
+  min-height: 0;
+  flex: 1;
+}
+.wj-modal-reader > .wj-modal-head {
+  flex: 0 0 auto;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* Fragmented Notes view inside KDNA Mode */
+.kdna-notes-view {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 24px 20px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.kdna-notes-head h2 { margin: 0; font-size: var(--text-title); font-weight: 600; }
+.kdna-notes-head p { margin: 4px 0 0; font-size: var(--text-caption); color: var(--muted); }
+.kdna-notes-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.kdna-notes-textarea {
+  width: 100%;
+  min-height: 84px;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: var(--text-body);
+  background: var(--bg);
+  color: var(--ink);
+}
+.kdna-notes-editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.kdna-notes-list { display: flex; flex-direction: column; gap: 10px; }
+.kdna-note-card {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kdna-note-text { margin: 0; font-size: var(--text-body); white-space: pre-wrap; color: var(--ink); }
+.kdna-note-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-micro);
+  color: var(--muted);
+}
+.kdna-note-actions { display: flex; gap: 8px; }
+
+/* Super Assistant live context blocks */
+.sa-context-card {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sa-context-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-caption);
+  color: var(--ink);
+}
+.sa-context-actions { display: flex; gap: 8px; flex-wrap: wrap; }

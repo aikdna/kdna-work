@@ -12,7 +12,7 @@ Everything required to author, inspect, encrypt, share, and execute `.kdna` judg
 - **KDNA Work Desktop Workstation (`aikdna/kdna-work`, `Apache-2.0`)**:
   - Full **Tauri v2 (Rust)** desktop shell + **Python FastAPI** agent sidecar + **React/Vite** frontend;
   - All local agent capabilities: Word/Excel/code deliverables, file & terminal tools, approval ladder, container/worktree isolation, MCP client, local connectors, and scheduled routines;
-  - `.kdna` authoring Studio, the 95 built-in starter library assets, and the 22 pure-ESM `kdna-reader-core` modules embedded in KDNA Work;
+  - `.kdna` authoring Studio (`kdna.draft/1` & Container `0.6.0`), the built-in bilingual *KDNA Whitepaper* (`1.0.2`), and the embedded pure-ESM `kdna-reader-core` modules (full reading & 3D inspection parity with KDNA Reader `v0.3.7`);
   - **Skip-login local standalone mode** and **zero background cloud heartbeat**.
 
 You can clone, audit, self-build, fork, and run KDNA Work locally under the terms of [`LICENSE`](LICENSE) without ever creating an AIKDNA account.
@@ -36,7 +36,7 @@ To sustain full-time engineering on both the open protocol and end-user apps wit
 | **`aikdna` Mobile App (iOS)** | Private Beta (TestFlight) | Closed Commercial | Flagship mobile companion for pocket voice/text capture, native 3D `.kdna` reading, on-the-go `.kdna` creation, and remote control of desktop KDNA Work |
 | **`KDNA ID` Account Infrastructure** | Optional | Private Service | Identity infrastructure for **permissions/entitlements and cross-device information sharing** (mobile pairing, remote cross-device task dispatch, and future cross-device sharing) |
 | **Encrypted Mobile Relay** | Private Service (In Development) | Private Service | Zero-knowledge sealed-frame transport bridging `aikdna` Mobile and desktop KDNA Work across networks (never stores plaintext or session state) |
-| **`KDNA Reader` Native macOS Shell** | Live (`v0.3.4`, `6.5 MB`) | Free notarized binary (shell source private; core reader modules Apache-2.0 inside KDNA Work) | Ultra-lightweight instant `.kdna` viewer distributed free via [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) |
+| **`KDNA Reader` Native macOS Shell** | Live (`v0.3.7`) | Free notarized binary (shell source private; core reader modules Apache-2.0 inside KDNA Work) | Ultra-lightweight instant `.kdna` viewer distributed free via [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) |
 
 ### What Requires `KDNA ID` Inside KDNA Work?
 - **Not required**: Opening KDNA Work, running local agent tasks, producing Word/Excel/code deliverables, authoring or unlocking `.kdna` files, running MCP/local connectors, or using local models.

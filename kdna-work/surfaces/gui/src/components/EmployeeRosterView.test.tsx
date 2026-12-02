@@ -145,7 +145,7 @@ describe("EmployeeRosterView", () => {
     stubFetch([{ match: "/v1/employees", json: { ok: true, count: 0, employees: [] } }]);
     render(<EmployeeRosterView onOpenInbox={vi.fn()} />);
     const empty = await screen.findByTestId("employee-roster-empty");
-    expect(screen.getByTestId("work-home-intro-employees").textContent).toContain("让专业员工各司其职");
+    expect(screen.getByTestId("work-home-intro-employees").textContent).toContain("员工为固定职责配置专属模型与日常安排");
     expect(screen.getByTestId("employee-create").hidden).toBe(true);
     fireEvent.click(screen.getByTestId("employee-create-open"));
     expect(screen.getByTestId("employee-create").hidden).toBe(false);

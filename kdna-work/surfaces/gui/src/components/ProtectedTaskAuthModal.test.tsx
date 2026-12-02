@@ -468,9 +468,8 @@ describe("TaskDetailView, TaskJudgmentReadScope & WorkJudgmentControl protected 
         onDraft={onDraft}
       />,
     );
-    expect(onDraft).toHaveBeenCalledWith(
-      expect.not.objectContaining({ protectedAuthorization: expect.anything() }),
-    );
+    // When a turn finishes and a new receipt arrives, the prior turn's draft & single-turn auth are cleared.
+    expect(onDraft).toHaveBeenCalledWith(undefined);
   });
 
   it("uses authoritative server /preview target & device_key_available and intercepts /verify failures inside modal (P1-4)", async () => {
@@ -619,8 +618,7 @@ describe("TaskDetailView, TaskJudgmentReadScope & WorkJudgmentControl protected 
       );
 
       fireEvent.click(screen.getByTestId("work-judgment-choose"));
-      fireEvent.click(await screen.findByTestId("work-select-mode-selected"));
-      fireEvent.click(await screen.findByTestId(`work-select-asset-${ASSET_ID}@1.0.0`));
+      fireEvent.click(await screen.findByTestId(`work-multi-fine-${ASSET_ID}@1.0.0`));
       fireEvent.click(await screen.findByTestId("work-select-protected-unlock-device"));
       fireEvent.click(await screen.findByTestId("work-select-judgment-rule-alpha"));
       fireEvent.click(await screen.findByTestId("work-select-protected-authorize"));

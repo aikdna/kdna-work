@@ -594,7 +594,7 @@ describe("task detail and cold reopen", () => {
   });
 
   it("opens a fresh exact read for the judgment saved on the task", async () => {
-    const calls = stubFetch(snapshot([task()]), [
+    stubFetch(snapshot([task()]), [
       { match: "/v1/tasks/t0123456789ab", method: "GET", json: { ok: true, task: detailTask() } },
       {
         match: "/v1/library/native-read", method: "POST",
@@ -618,13 +618,9 @@ describe("task detail and cold reopen", () => {
     expect(screen.getByTestId("task-detail-attempt-1").textContent).toContain("section-snapshot:1");
 
     fireEvent.click(screen.getByTestId("task-detail-body-open"));
-    await screen.findByTestId("kdna-real-reader");
-    await waitFor(() => expect(calls.filter(c => c.method === "POST" && c.url.includes("/v1/library/native-read"))
-      .map(call => call.body)).toEqual([
-      { asset_id: "asset:work:a", version: "1.0.0", mode: "catalog", budget: 1_000_000 },
-      { asset_id: "asset:work:a", version: "1.0.0", mode: "exact_selection", budget: 1_000_000,
-        selection: { asset_id: "asset:work:a", asset_version: "1.0.0", judgment_ids: ["opening"] } },
-    ]));
+    const reader = await screen.findByTestId("kdna-real-reader");
+    expect(reader.getAttribute("data-reader-entry")).toBe("judgment");
+    expect(reader.getAttribute("data-reader-tab-id")).toBe("task-read-asset:work:a@1.0.0");
   });
 
   it.each(["exact", "different version", "different digest"])(

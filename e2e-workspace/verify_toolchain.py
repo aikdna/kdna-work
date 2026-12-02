@@ -23,7 +23,7 @@ import subprocess
 import sys
 
 MIN_CORE_VERSION = (0, 6, 0)
-MIN_CLI_VERSION = (0, 46, 0)  # tracks the bundled native-runtime @aikdna/kdna-cli pin
+MIN_CLI_VERSION = (0, 47, 1)  # tracks the bundled native-runtime @aikdna/kdna-cli pin
 
 
 def _parse_version(text: str) -> tuple[int, int, int] | None:
@@ -71,8 +71,8 @@ def check_cli() -> bool:
     print("── JS CLI ──")
     binary = shutil.which("kdna")
     if binary is None:
-        print("  · kdna CLI not on PATH — OK (Python Core covers core operations;")
-        print("    studio/unpack unavailable until installed)")
+        print("  · kdna CLI not on PATH — OK (bundled native runtime handles 0.6.0 operations;")
+        print("    install globally with `npm install -g @aikdna/kdna-cli@0.47.1` if desired)")
         return True
 
     try:

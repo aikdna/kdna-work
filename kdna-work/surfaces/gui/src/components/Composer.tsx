@@ -148,6 +148,10 @@ interface Props {
   onUnattendedChange?: (on: boolean) => void;
   approvalSlot?: ReactNode;
   judgmentSlot?: ReactNode;
+  ephemeral?: boolean;
+  onToggleEphemeral?: () => void;
+  soulMuted?: boolean;
+  onToggleSoulMuted?: () => void;
   // App binds each request to a conversation and consumes it after application;
   // a remounted composer must not replay a previous quote over a retained draft.
   prefill?: { sessionId?: string; text: string; attachments?: Attachment[]; nonce: number };
@@ -890,6 +894,44 @@ export function Composer(props: Props) {
         </div>
       )}
 
+      {/* Ephemeral (临时对话) banner — zero memory read/write & zero Soul distillation; confirmed Soul stays read-only unless muted. */}
+      {props.ephemeral && (
+        <div
+          className="max-w-3xl mx-auto mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/35 bg-accentSoft/60 px-3 py-1.5 text-caption text-ink"
+          role="status"
+          data-testid="ephemeral-banner"
+        >
+          <span className="flex items-center gap-1.5 min-w-0">
+            <Icon name="shield" size={13} className="text-accent shrink-0" />
+            <span className="truncate">
+              {t(props.soulMuted ? "composer.ephemeralBannerMuted" : "composer.ephemeralBanner")}
+            </span>
+          </span>
+          <span className="flex items-center gap-2 shrink-0">
+            {props.onToggleSoulMuted && (
+              <button
+                type="button"
+                className="text-caption text-muted hover:text-ink underline"
+                data-testid="ephemeral-soul-mute-toggle"
+                onClick={props.onToggleSoulMuted}
+              >
+                {t(props.soulMuted ? "composer.ephemeralSoulRestore" : "composer.ephemeralSoulMute")}
+              </button>
+            )}
+            {props.onToggleEphemeral && (
+              <button
+                type="button"
+                className="text-caption font-medium text-accent hover:underline"
+                data-testid="ephemeral-exit"
+                onClick={props.onToggleEphemeral}
+              >
+                {t("composer.ephemeralExit")}
+              </button>
+            )}
+          </span>
+        </div>
+      )}
+
       {/* Attachments preview — a strip ABOVE the input box (mock/Claude-style). */}
       {attachments.length > 0 && (
         <div className="max-w-3xl mx-auto mb-1.5 flex flex-wrap gap-2">
@@ -1040,6 +1082,24 @@ export function Composer(props: Props) {
                     goes in (＋) and what happens next (模型 / 发送). In a conversation they stay
                     exactly where step 5 put them. One control either way — never two. */}
                 {!props.minimal && !props.firstScreen && spacePermissions(composerWidth)}
+                {props.onToggleEphemeral && (
+                  <button
+                    type="button"
+                    className={
+                      "inline-flex items-center gap-1 px-2 py-1 rounded-full border text-caption transition-colors shrink-0 " +
+                      (props.ephemeral
+                        ? "border-accent bg-accentSoft text-accent font-medium"
+                        : "border-line bg-paper text-muted hover:text-ink hover:border-lineStrong")
+                    }
+                    data-testid="composer-ephemeral-toggle"
+                    aria-pressed={Boolean(props.ephemeral)}
+                    title={t("composer.ephemeralTitle")}
+                    onClick={props.onToggleEphemeral}
+                  >
+                    <Icon name="clock" size={12} className="shrink-0" />
+                    <span>{t("composer.ephemeralToggle")}</span>
+                  </button>
+                )}
                 {!props.minimal && !props.firstScreen && props.usage && totalTokens(props.usage) > 0 && (() => {
                   const total = totalTokens(props.usage);
                   const pct = props.contextWindow
@@ -1070,6 +1130,11 @@ export function Composer(props: Props) {
                         type="button"
                         className="composer-ctx-btn"
                         data-testid="usage-chip"
+                        data-turn-cost-limit={
+                          props.usage.turn_cost_limit_usd != null
+                            ? String(props.usage.turn_cost_limit_usd)
+                            : undefined
+                        }
                         aria-haspopup="dialog"
                         aria-expanded={usageOpen}
                         aria-label={pct !== null ? t("composer.contextLabel", { pct }) : t("composer.tokenUsage")}
@@ -1307,31 +1372,39 @@ function UsageDetails({
       {pct !== null && contextBar === true ? (
         <div className="mb-2.5">
           <div className="text-micro uppercase tracking-[0.06em] text-faint font-semibold mb-1">
-            Context window
+            {t("composer.contextWindowHeading")}
           </div>
           <div className="h-1.5 rounded-full bg-line overflow-hidden">
             <div className="h-full bg-accent transition-all" style={{ width: `${pct}%` }} />
           </div>
           <div className="mt-1 text-caption text-muted tabular-nums">
-            {formatTokens(usage.context)} of {formatTokens(contextWindow as number)} · {pct}%
+            {t("composer.contextOfTotal", {
+              used: formatTokens(usage.context),
+              total: formatTokens(contextWindow as number),
+              pct,
+            })}
           </div>
         </div>
       ) : contextWindow ? (
         <div className="mb-2.5">
           <div className="text-micro uppercase tracking-[0.06em] text-faint font-semibold mb-1">
-            Context window
+            {t("composer.contextWindowHeading")}
           </div>
           <div className="text-caption text-muted tabular-nums">
-            {formatTokens(usage.context)} of {formatTokens(contextWindow)} · {pct}%
+            {t("composer.contextOfTotal", {
+              used: formatTokens(usage.context),
+              total: formatTokens(contextWindow),
+              pct: pct ?? 0,
+            })}
           </div>
         </div>
       ) : usage.context > 0 ? (
         <div className="mb-2.5 text-caption text-muted tabular-nums">
-          In context now: {formatTokens(usage.context)} tokens
+          {t("composer.inContextNow", { tokens: formatTokens(usage.context) })}
         </div>
       ) : null}
       <div className="text-micro uppercase tracking-[0.06em] text-faint font-semibold mb-1">
-        Session totals
+        {t("composer.sessionTotalsHeading")}
       </div>
       <div className="flex flex-col gap-1.5">
         {Object.entries(usage.byModel).map(([id, u]) => (
@@ -1339,33 +1412,29 @@ function UsageDetails({
             <div className="text-caption text-ink font-medium truncate" title={id}>
               {labelFor(id)}
             </div>
-            {/* Every row is a session sum. With a cache split, the input rows are the three
-                BILLING CLASSES of input (each priced differently) and read as components:
-                uncached + cache reads + cache writes = total. Without one (Ollama, compat
-                vendors), plain "Input" says it all. */}
             <div className="mt-0.5 flex flex-col gap-0.5">
               {u.cache_read + u.cache_write > 0 ? (
                 <>
-                  {stat("Uncached input", u.input)}
-                  {stat("Cache reads", u.cache_read)}
-                  {stat("Cache writes", u.cache_write)}
-                  {stat("Total input", u.input + u.cache_read + u.cache_write)}
+                  {stat(t("composer.uncachedInput"), u.input)}
+                  {stat(t("composer.cacheReads"), u.cache_read)}
+                  {stat(t("composer.cacheWrites"), u.cache_write)}
+                  {stat(t("composer.totalInput"), u.input + u.cache_read + u.cache_write)}
                 </>
               ) : (
-                stat("Input", u.input)
+                stat(t("composer.plainInput"), u.input)
               )}
-              {stat("Output", u.output)}
+              {stat(t("composer.plainOutput"), u.output)}
             </div>
           </div>
         ))}
       </div>
       <div className="mt-2 pt-2 border-t border-line flex items-baseline justify-between text-caption">
         <span className="text-faint">{t("composer.total")}</span>
-        <span className="text-ink tabular-nums">{formatTokens(total)} tokens</span>
+        <span className="text-ink tabular-nums">{`${formatTokens(total)} tokens`}</span>
       </div>
       {model && !modelLabels?.[model] && contextWindow === undefined && (
         <div className="mt-1 text-micro text-faint leading-snug">
-          Context meter unavailable for custom models.
+          {t("composer.customModelNoMeter")}
         </div>
       )}
     </div>

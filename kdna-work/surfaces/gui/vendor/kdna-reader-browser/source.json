@@ -1,19 +1,19 @@
 {
-  "readerVersion": "0.3.4",
+  "readerVersion": "0.3.7",
   "license": "Apache-2.0",
   "reproducibleBuilder": "scripts/build_reader_browser_bundles.mjs",
   "publishedDirectory": "public/vendor",
-  "publishedManifestSha256": "74eed3c6527e9928fdfc5f74a1a2fff469530a6a1d0bbe0609fbbe0d8cae9124",
+  "publishedManifestSha256": "b49ac8b220705b49eddea0f7ff4e86f8b1cee3cefbc17b94a75f9b80e4f3cd58",
   "publicSdk": [
     {
       "name": "@aikdna/kdna-core",
-      "version": "0.37.11",
-      "registry": "https://registry.npmjs.org/@aikdna/kdna-core/-/kdna-core-0.37.11.tgz"
+      "version": "0.37.12",
+      "registry": "https://registry.npmjs.org/@aikdna/kdna-core/-/kdna-core-0.37.12.tgz"
     },
     {
       "name": "@aikdna/kdna-read",
-      "version": "0.13.5",
-      "registry": "https://registry.npmjs.org/@aikdna/kdna-read/-/kdna-read-0.13.5.tgz"
+      "version": "0.13.6",
+      "registry": "https://registry.npmjs.org/@aikdna/kdna-read/-/kdna-read-0.13.6.tgz"
     }
   ],
   "notices": [

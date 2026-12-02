@@ -299,7 +299,12 @@ export function KdnaReaderTabs({
         tabs.map((tab) => {
           const isActive = tab.tabId === effectiveActiveTabId;
           return (
-            <div key={tab.tabId} hidden={!isActive} data-testid="kdna-reader-tab-panel">
+            <div
+              key={tab.tabId}
+              className="kdna-reader-tab-panel"
+              hidden={!isActive}
+              data-testid="kdna-reader-tab-panel"
+            >
               <KdnaReaderHost
                 tabId={tab.tabId}
                 active={isActive}

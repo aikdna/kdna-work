@@ -3,6 +3,7 @@
 // zero invented quality scores, zero bio-jargon, and zero individual issue questions/summaries.
 import {getLanguage,t} from './i18n.mjs';
 import {label as termLabel} from './labels-i18n.mjs';
+import {onViewStyleChange as onSettingsChange,resolveViewStyle} from './view-styles.mjs';
 
 const EXTRA_TERM_ZH=Object.freeze({
   comparison:'比较判断',
@@ -38,6 +39,27 @@ const localizeRelShort=kind=>{
 const pad2=v=>String(v).padStart(2,'0');
 const E=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+const fmt1=v=>{
+  const r=Math.round((Number(v)||0)*10)/10;
+  return Number.isInteger(r)?String(r):r.toFixed(1);
+};
+
+function extractLeadSentence(jView){
+  const core=typeof jView?.coreExpression==='string'
+    ?jView.coreExpression
+    :(jView?.coreExpression?.rows?.find?.(r=>r?.label==='statement')?.value?.text||'');
+  const text=(typeof jView?.statement==='string'&&jView.statement.trim())?jView.statement:core;
+  const raw=String(text||'').replace(/\s+/g,' ').trim();
+  if(!raw)return '';
+  if(raw.length<=210)return raw;
+  const cut=raw.slice(0,210);
+  const lastStop=Math.max(cut.lastIndexOf('。'),cut.lastIndexOf('！'),cut.lastIndexOf('？'),cut.lastIndexOf('. '));
+  if(lastStop>=72)return cut.slice(0,lastStop+1).trim();
+  return cut.trimEnd()+'…';
+}
+
+const FS_EXPAND_SVG='<span class="specimen-fs-icon is-expand" aria-hidden="true"><i></i><i></i></span>';
+const FS_EXIT_SVG='<span class="specimen-fs-icon is-exit" aria-hidden="true"><i></i><i></i></span>';
 
 function modeHintText(model){
   if(model.archetype==='prism')return t('层级结构视图 · {parents} 个层级关系',{parents:model.nonNullParents});
@@ -173,6 +195,7 @@ export function buildSpecimenModel(asset,snap,whole,cachedJudgments){
   const relations=[];
   const deg=new Array(n+1).fill(0);
   const relByIdx=Array.from({length:n+1},()=>({qualify:0,support:0,complement:0,conflict:0}));
+  const neighborsByIdx=Array.from({length:n+1},()=>[]);
   const edgeKeys=new Set();
   for(const rel of (whole?.relations||[])){
     const participants=Array.isArray(rel?.data?.participants)&&rel.data.participants.length
@@ -190,7 +213,10 @@ export function buildSpecimenModel(asset,snap,whole,cachedJudgments){
     deg[fromIdx]++;deg[toIdx]++;
     if(Object.hasOwn(relByIdx[fromIdx],kind))relByIdx[fromIdx][kind]++;
     if(Object.hasOwn(relByIdx[toIdx],kind))relByIdx[toIdx][kind]++;
+    neighborsByIdx[fromIdx].push({idx:toIdx,id:catalog[toIdx-1]?.id||'',kind,question:String(catalog[toIdx-1]?.question||'').trim()});
+    neighborsByIdx[toIdx].push({idx:fromIdx,id:catalog[fromIdx-1]?.id||'',kind,question:String(catalog[fromIdx-1]?.question||'').trim()});
   }
+  for(const list of neighborsByIdx)list.sort((a,b)=>a.idx-b.idx);
 
   const parentLinks=[];
   const parentOfIdx=new Array(n+1).fill(0);
@@ -229,9 +255,11 @@ export function buildSpecimenModel(asset,snap,whole,cachedJudgments){
     const weight=compCount+boundCount+misuseCount+reasonCount+2*degree;
     return {
       idx,id:item.id,
+      question:String(item.question||'').trim(),
+      statementLead:extractLeadSentence(jView),
       form,answer,method,decoded,
       compCount,boundCount,misuseCount,exceptionProvided,reasonCount,hasGuard,
-      deg:degree,dominantRel,parentIdx:parentOfIdx[idx],
+      deg:degree,dominantRel,relCounts:{...relMix},neighbors:neighborsByIdx[idx],parentIdx:parentOfIdx[idx],
       coupling,reasoningDepth,weight,
       isHub:false,ch:1
     };
@@ -240,8 +268,11 @@ export function buildSpecimenModel(asset,snap,whole,cachedJudgments){
   const maxDeg=rows.reduce((m,r)=>Math.max(m,r.deg),0);
   const hubMin=maxDeg>=3?(maxDeg>=6?maxDeg-1:maxDeg):Infinity;
   for(const row of rows)row.isHub=row.deg>=hubMin;
+  const hubCount=rows.filter(r=>r.isHub).length;
   const maxCoupling=Math.max(1,...rows.map(r=>r.coupling));
   const maxReasoning=Math.max(1,...rows.map(r=>r.reasoningDepth));
+  const maxReasonDepth=Math.max(1,...rows.map(r=>r.reasonCount+r.compCount));
+  const maxGuardDepth=Math.max(1,...rows.map(r=>r.boundCount+r.misuseCount));
   const maxWeight=Math.max(1,...rows.map(r=>r.weight));
 
   const chapters=[];
@@ -316,7 +347,7 @@ export function buildSpecimenModel(asset,snap,whole,cachedJudgments){
 
   return {
     n,rows,relations,parentLinks,chapters,archetype,hasSharedKernel,
-    maxCoupling,maxReasoning,maxWeight,maxDeg,nonNullParents,
+    maxCoupling,maxReasoning,maxReasonDepth,maxGuardDepth,maxWeight,maxDeg,hubCount,nonNullParents,
     sharedCount:sharedDecls.length,foundationCount:foundations.length,defCount:definitions.length,kernelTotal,
     decodedCount,supportedCount,guardedCount,
     totalComponents,totalReasons,totalLimits,totalMisuses,totalGuards,
@@ -326,8 +357,23 @@ export function buildSpecimenModel(asset,snap,whole,cachedJudgments){
   };
 }
 
-function buildTraitCallouts(model){
-  const {n,decodedCount,formTally,answerTally,methodTally,relTally,relations,nonNullParents,connectedCount}=model;
+function buildTraitCallouts(model,{activeChapterId=0,focusedIdx=null}={}){
+  const focusRow=focusedIdx?model.rows[focusedIdx-1]:null;
+  const activeCh=activeChapterId>0?model.chapters.find(c=>c.id===activeChapterId):null;
+  const scopeRows=activeCh?model.rows.filter(r=>r.ch===activeCh.id):model.rows;
+  const n=scopeRows.length;
+  const decodedRows=scopeRows.filter(r=>r.decoded);
+  const decodedCount=decodedRows.length;
+  const formTally=activeCh?tallyCategories(decodedRows.map(r=>r.form)):model.formTally;
+  const answerTally=activeCh?tallyCategories(decodedRows.map(r=>r.answer)):model.answerTally;
+  const methodTally=activeCh?tallyCategories(decodedRows.map(r=>r.method)):model.methodTally;
+  const scopeIdxSet=activeCh?new Set(scopeRows.map(r=>r.idx)):null;
+  const scopeRelations=activeCh
+    ?model.relations.filter(rel=>scopeIdxSet.has(rel.fromIdx)||scopeIdxSet.has(rel.toIdx))
+    :model.relations;
+  const relTally=activeCh?tallyCategories(scopeRelations.map(r=>r.kind)):model.relTally;
+  const nonNullParents=activeCh?scopeRows.filter(r=>r.parentIdx>0).length:model.nonNullParents;
+  const connectedCount=scopeRows.filter(r=>r.deg>0).length;
   const pendingTxt=t('读取结构中 ({decoded}/{total})',{decoded:decodedCount,total:n});
 
   // 01 Form
@@ -375,7 +421,7 @@ function buildTraitCallouts(model){
 
   // 04 Coupling / Relations
   let relMain,relSub;
-  if(relations.length===0){
+  if(scopeRelations.length===0){
     if(nonNullParents>0){
       const pct=n?Math.round((nonNullParents/n)*100):0;
       relMain=t('层级派生 {pct}%',{pct});
@@ -385,20 +431,65 @@ function buildTraitCallouts(model){
       relSub=t('0 条跨判断关系');
     }
   }else{
-    const pcts=roundPercentages(relTally.ranked,relations.length);
+    const pcts=roundPercentages(relTally.ranked,scopeRelations.length);
     relMain=pcts.slice(0,2).map(x=>`${localizeRelShort(x.key)} ${x.pct}%`).join(' · ');
     const tail=pcts.slice(2).map(x=>`${localizeRelShort(x.key)} ${x.pct}%`).join(' · ');
     relSub=tail
-      ?`${tail}${t('（共 {count} 条关系）',{count:relations.length})}`
-      :t('共 {count} 条关系 · {connected}/{total} 连通',{count:relations.length,connected:connectedCount,total:n});
+      ?`${tail}${t('（共 {count} 条关系）',{count:scopeRelations.length})}`
+      :t('共 {count} 条关系 · {connected}/{total} 连通',{count:scopeRelations.length,connected:connectedCount,total:n});
   }
 
-  return [
-    {num:'01',kicker:t('01 表达形式'),main:formMain,sub:formSub},
-    {num:'02',kicker:t('02 回答类型'),main:ansMain,sub:ansSub},
-    {num:'03',kicker:t('03 判断依据'),main:mtdMain,sub:mtdSub},
-    {num:'04',kicker:t('04 议题关联'),main:relMain,sub:relSub}
+  const base=[
+    {num:'01',kicker:t('01 表达形式'),main:formMain,sub:formSub,domTone:(formTally.ranked[0]?.[0]==='rule'?'is-tone-2':'is-form-conclusion')},
+    {num:'02',kicker:t('02 回答类型'),main:ansMain,sub:ansSub,domTone:'is-tone-0'},
+    {num:'03',kicker:t('03 判断依据'),main:mtdMain,sub:mtdSub,domTone:'is-tone-0'},
+    {num:'04',kicker:t('04 议题关联'),main:relMain,sub:relSub,domTone:(scopeRelations.length>0?'is-tone-0':'is-isolated')}
   ];
+
+  if(!focusRow)return base;
+
+  const fFormTag=focusRow.decoded&&focusRow.form?localizeTerm(focusRow.form):t('待读取');
+  const fFormTone=!focusRow.decoded?'is-pending':(focusRow.form==='rule'?'is-tone-2':'is-form-conclusion');
+  const fAnsTag=focusRow.decoded&&focusRow.answer?localizeTerm(focusRow.answer):t('待读取');
+  const fAnsTone=!focusRow.decoded?'is-pending':bandToneClass(model.answerTally.rankMap.get(focusRow.answer)??4);
+  const fMtdTag=focusRow.decoded&&focusRow.method?localizeTerm(focusRow.method):t('待读取');
+  const fMtdTone=!focusRow.decoded?'is-pending':bandToneClass(model.methodTally.rankMap.get(focusRow.method)??4);
+  let fRelTag,fRelTone;
+  if(focusRow.deg>0){
+    fRelTag=focusRow.isHub
+      ?t('枢纽 · {count} 关联',{count:focusRow.deg})
+      :t('{count} 关联',{count:focusRow.deg});
+    fRelTone=focusRow.isHub?'is-tone-2':(focusRow.dominantRel==='qualify'||focusRow.dominantRel==='support'?'is-tone-0':'is-tone-1');
+  }else if(focusRow.parentIdx>0){
+    fRelTag=`#${pad2(focusRow.parentIdx)}`;
+    fRelTone='is-tone-1';
+  }else{
+    fRelTag=t('独立条目');
+    fRelTone='is-isolated';
+  }
+
+  const focusMeta=[
+    {tag:fFormTag,tone:fFormTone},
+    {tag:fAnsTag,tone:fAnsTone},
+    {tag:fMtdTag,tone:fMtdTone},
+    {tag:fRelTag,tone:fRelTone}
+  ];
+  return base.map((row,i)=>({
+    ...row,
+    isFocus:true,
+    focusTag:focusMeta[i].tag,
+    focusTone:focusMeta[i].tone
+  }));
+}
+
+function spectrumStatusText(model,{activeChapterId=0,focusedIdx=null,pending=false}={}){
+  if(pending)return t('正在整理结构…');
+  if(focusedIdx&&model.rows[focusedIdx-1])return t('#{idx} 特征',{idx:pad2(focusedIdx)});
+  if(activeChapterId>0){
+    const count=model.rows.filter(r=>r.ch===activeChapterId).length;
+    return t('段落 {num} · {count} 条',{num:pad2(activeChapterId),count});
+  }
+  return t('内容分布');
 }
 
 function bandToneClass(rank,isPending=false){
@@ -430,21 +521,26 @@ function overviewNeedsDetails(model,whole){
 }
 
 function spectrumInnerHTML(model,{activeChapterId=0,focusedIdx=null,pending=false}={}){
-  const callouts=buildTraitCallouts(model);
+  const callouts=buildTraitCallouts(model,{activeChapterId,focusedIdx});
   const activeCh=activeChapterId>0?model.chapters.find(c=>c.id===activeChapterId):null;
 
   const calloutsHtml=`<div class="specimen-trait-list">${callouts.map(c=>
-    `<div class="specimen-trait-row">`
-    +`<span class="specimen-mono specimen-trait-kicker">${E(c.kicker)}</span>`
-    +`<strong class="specimen-trait-main">${pending?'—':E(c.main)}</strong>`
-    +`<span class="specimen-trait-sub">${pending?'—':E(c.sub)}</span>`
-    +`</div>`
+    `<div class="specimen-trait-row${c.isFocus?' is-focus-row':''}">`
+      +`<div class="specimen-trait-head">`
+        +`<span class="specimen-mono specimen-trait-kicker">${E(c.kicker)}</span>`
+        +(c.isFocus
+          ?`<span class="specimen-trait-badge"><i class="specimen-trait-dot ${c.focusTone}" aria-hidden="true"></i>${E(c.focusTag)}</span>`
+          :`<i class="specimen-trait-dot ${pending?'is-pending':c.domTone}" aria-hidden="true"></i>`)
+      +`</div>`
+      +`<strong class="specimen-trait-main">${pending?'—':E(c.main)}</strong>`
+      +`<span class="specimen-trait-sub">${pending?'—':E(c.sub)}</span>`
+      +`</div>`
   ).join('')}</div>`;
 
   const cols=[
     {num:'01',label:t('形态'),tip:spectrumColumnTooltip(1,model),clsFor:r=>{
       if(!r.decoded)return 'is-pending';
-      return r.form==='rule'?'is-tone-2':'is-tone-1';
+      return r.form==='rule'?'is-tone-2':'is-form-conclusion';
     }},
     {num:'02',label:t('回答'),tip:spectrumColumnTooltip(2,model),clsFor:r=>{
       if(!r.decoded)return 'is-pending';
@@ -454,8 +550,7 @@ function spectrumInnerHTML(model,{activeChapterId=0,focusedIdx=null,pending=fals
     {num:'03',label:t('依据'),tip:spectrumColumnTooltip(3,model),clsFor:r=>{
       if(!r.decoded)return 'is-pending';
       const rank=model.methodTally.rankMap.get(r.method);
-      const swapped=rank===0?1:rank===1?0:(rank??4);
-      return bandToneClass(swapped);
+      return bandToneClass(rank??4);
     }},
     {num:'04',label:t('关系'),tip:spectrumColumnTooltip(4,model),clsFor:r=>{
       if(r.deg===0&&r.parentIdx===0)return 'is-isolated';
@@ -466,19 +561,26 @@ function spectrumInnerHTML(model,{activeChapterId=0,focusedIdx=null,pending=fals
     }}
   ];
 
-  const bandsHtml=`<div class="specimen-bands-rack">${cols.map(col=>{
-    const description=pending?t('正在整理结构…'):col.tip;
-    const cells=model.rows.map(r=>{
-      const dim=activeCh&&(r.idx<activeCh.start||r.idx>activeCh.end)?' is-dim':'';
-      const foc=focusedIdx===r.idx?' is-focused':'';
-      return `<i class="specimen-band-cell ${pending?'is-pending':col.clsFor(r)}${dim}${foc}"></i>`;
-    }).join('');
-    return `<div class="specimen-band-wrap" title="${E(description)}">`
-      +`<span class="specimen-mono specimen-band-num">${col.num}</span>`
-      +`<div class="specimen-band-col" role="img" aria-label="${E(description)}">${cells}</div>`
-      +`<span class="specimen-mono specimen-band-lbl">${E(col.label)}</span>`
-      +`</div>`;
-  }).join('')}</div>`;
+  const probeTopPct=focusedIdx&&model.n>0
+    ?(((focusedIdx-0.5)/model.n)*100).toFixed(3)
+    :null;
+
+  const bandsHtml=`<div class="specimen-bands-rack${focusedIdx?' has-focus':''}">`
+    +`<div class="specimen-bands-nums">${cols.map(col=>`<span class="specimen-mono specimen-band-num">${col.num}</span>`).join('')}</div>`
+    +`<div class="specimen-bands-cols">`
+      +cols.map(col=>{
+        const description=pending?t('正在整理结构…'):col.tip;
+        const cells=model.rows.map(r=>{
+          const dim=activeCh&&(r.idx<activeCh.start||r.idx>activeCh.end)?' is-dim':'';
+          const foc=focusedIdx===r.idx?' is-focused':'';
+          return `<i class="specimen-band-cell ${pending?'is-pending':col.clsFor(r)}${dim}${foc}"></i>`;
+        }).join('');
+        return `<div class="specimen-band-col" role="img" title="${E(description)}" aria-label="${E(description)}">${cells}</div>`;
+      }).join('')
+      +(probeTopPct!==null?`<div class="specimen-band-probe" data-specimen-band-probe style="top:${probeTopPct}%" aria-hidden="true"></div>`:'')
+    +`</div>`
+    +`<div class="specimen-bands-lbls">${cols.map(col=>`<span class="specimen-mono specimen-band-lbl">${E(col.label)}</span>`).join('')}</div>`
+  +`</div>`;
 
   return `${calloutsHtml}${bandsHtml}`;
 }
@@ -529,7 +631,6 @@ function plateStackInnerHTML(model){
   const sig=synthesizeAssetSignature(model);
   return `<div class="specimen-mono specimen-signature-kicker">`
     +`<span>${E(t('作品结构摘要'))}</span>`
-    +`<span>SHA ${E(model.shortSha)}</span>`
     +`</div>`
     +`<div class="specimen-plate-black specimen-sig-primary">${E(sig.headline)}</div>`
     +`<div class="specimen-plate-black specimen-mono specimen-sig-metrics">${E(sig.metricsLine)}</div>`;
@@ -551,28 +652,190 @@ function headerTitleText(model,activeChapterId){
   return model.chapters.find(c=>c.id===activeChapterId)?.title||globalTopologyTitle(model);
 }
 
-function telemetryMetrics(model){
-  const n=model.n||1;
-  const scaleRich=model.n
-    ?clamp(Math.round(((Math.min(model.n,model.exampleCount)+Math.min(13,model.kernelTotal))/(model.n+13))*100),14,100)
-    :0;
-  const supportPct=model.n?Math.round((model.supportedCount/n)*100):0;
-  const guardPct=model.n?Math.round((model.guardedCount/n)*100):0;
+function waveLegendHTML(model,focusedIdx){
+  const row=focusedIdx?model.rows[focusedIdx-1]:null;
+  if(row){
+    const grounds=row.reasonCount+row.compCount;
+    const guards=row.boundCount+row.misuseCount;
+    return `<i class="specimen-dot-blue"></i>${E(t('本条依据'))} ${grounds} · <i class="specimen-dot-ink"></i>${E(t('本条边界'))} ${guards}`;
+  }
+  return `<i class="specimen-dot-blue"></i>${E(t('蓝=依据'))} · <i class="specimen-dot-ink"></i>${E(t('灰=边界'))}`;
+}
+
+function telemetryMetrics(model,{activeChapterId=0}={}){
+  const activeCh=activeChapterId>0?model.chapters.find(c=>c.id===activeChapterId):null;
+  const scopeRows=activeCh?model.rows.filter(r=>r.ch===activeCh.id):model.rows;
+  const sn=scopeRows.length||1;
+  const scopeConnected=scopeRows.filter(r=>r.deg>0).length;
+  const scopeHubs=scopeRows.filter(r=>r.isHub).length;
+  const scopeParents=scopeRows.filter(r=>r.parentIdx>0).length;
+  const scopeReasons=scopeRows.reduce((s,r)=>s+r.reasonCount,0);
+  const scopeComps=scopeRows.reduce((s,r)=>s+r.compCount,0);
+  const scopeLimits=scopeRows.reduce((s,r)=>s+r.boundCount,0);
+  const scopeMisuses=scopeRows.reduce((s,r)=>s+r.misuseCount,0);
+  const avgReasons=scopeReasons/sn;
+  const avgComps=scopeComps/sn;
+  const avgLimits=scopeLimits/sn;
+  const avgMisuses=scopeMisuses/sn;
+
+  let firstLabel,firstSummary,firstPct;
+  if(model.relations.length>0){
+    firstLabel=activeCh?t('段落连通'):t('议题连通率');
+    firstSummary=scopeHubs>0
+      ?t('{connected}/{total} 连通 · {hubs} 枢纽',{connected:scopeConnected,total:scopeRows.length,hubs:scopeHubs})
+      :t('{connected}/{total} 连通',{connected:scopeConnected,total:scopeRows.length});
+    firstPct=scopeRows.length?Math.round((scopeConnected/scopeRows.length)*100):0;
+  }else if(model.nonNullParents>0){
+    firstLabel=t('层级派生');
+    firstSummary=t('{parents}/{total} 派生关系',{parents:scopeParents,total:scopeRows.length});
+    firstPct=scopeRows.length?Math.round((scopeParents/scopeRows.length)*100):0;
+  }else{
+    firstLabel=t('结构组成');
+    firstSummary=t('{kernelTotal} 共同内核 · {examples} 示例',{kernelTotal:model.kernelTotal,examples:model.exampleCount});
+    firstPct=model.n
+      ?clamp(Math.round(((Math.min(model.n,model.exampleCount)+Math.min(13,model.kernelTotal))/(model.n+13))*100),14,100)
+      :0;
+  }
+
+  const maxR=model.maxReasonDepth||1;
+  const maxG=model.maxGuardDepth||1;
+  const groundsAvg=avgReasons+avgComps;
+  const guardsAvg=avgLimits+avgMisuses;
+  const supportPct=groundsAvg>0?clamp(Math.round((groundsAvg/maxR)*100),10,100):0;
+  const guardPct=guardsAvg>0?clamp(Math.round((guardsAvg/maxG)*100),10,100):0;
+
+  const badge=model.decodedCount<model.n
+    ?t('{decoded}/{total} 已读取',{decoded:model.decodedCount,total:model.n})
+    :activeCh?t('段落 {num}',{num:pad2(activeCh.id)}):t('整份作品');
+
   return {
-    decodedBadge:t('{decoded}/{total} 已读取',{decoded:model.decodedCount,total:model.n}),
-    scaleSummary:t('{n} 判断 · {kernelTotal} 共同内核 · {examples} 示例',{
-      n:model.n,kernelTotal:model.kernelTotal,examples:model.exampleCount
-    }),
-    reasoningSummary:t('{reasons} 条理由 · {components} 项组件',{
-      reasons:model.totalReasons,components:model.totalComponents
-    }),
-    guardSummary:t('{relations} 关联 · {limits} 限制 · {misuses} 误用提醒',{
-      relations:model.relations.length,limits:model.totalLimits,misuses:model.totalMisuses
-    }),
-    scalePct:scaleRich,
+    badge,
+    firstLabel,
+    scaleSummary:firstSummary,
+    scalePct:firstPct,
+    reasoningLabel:activeCh?t('段落依据'):t('平均依据厚度'),
+    reasoningSummary:t('均值 {reasons} 理由 · {components} 组件',{reasons:fmt1(avgReasons),components:fmt1(avgComps)}),
     supportPct,
+    guardLabel:activeCh?t('段落边界'):t('平均边界密度'),
+    guardSummary:t('均值 {limits} 限制 · {misuses} 提醒',{limits:fmt1(avgLimits),misuses:fmt1(avgMisuses)}),
     guardPct
   };
+}
+
+function focusCardInnerHTML(model,row,{locked=false,avgSupportPct=0,avgGuardPct=0}={}){
+  const ch=model.chapters.find(c=>c.id===row.ch);
+  const chLabel=ch?`${pad2(ch.id)} · ${ch.title}`:'';
+  const grounds=row.reasonCount+row.compCount;
+  const guards=row.boundCount+row.misuseCount;
+  const groundsPct=grounds>0?clamp(Math.round((grounds/(model.maxReasonDepth||1))*100),10,100):0;
+  const guardsPct=guards>0?clamp(Math.round((guards/(model.maxGuardDepth||1))*100),10,100):0;
+  const neighbors=row.neighbors||[];
+  const maxChips=3;
+  const shownNeighbors=neighbors.slice(0,maxChips);
+  const extraCount=Math.max(0,neighbors.length-maxChips);
+  const chipsHtml=shownNeighbors.length
+    ?`<div class="specimen-focus-rels"><div class="specimen-rel-chips" role="group" aria-label="${E(t('关联议题'))}">${shownNeighbors.map(nb=>
+      `<button type="button" class="specimen-rel-chip" data-specimen-focus-jump="${nb.idx}" title="${E(`#${pad2(nb.idx)} ${nb.question}`)}" aria-label="${E(t('跳转至第 {idx} 条议题',{idx:pad2(nb.idx)}))}">`
+      +`<span>${E(localizeRelShort(nb.kind))}</span><b>#${pad2(nb.idx)}</b></button>`
+    ).join('')}${extraCount>0?`<span class="specimen-mono specimen-rel-more">+${extraCount}</span>`:''}</div></div>`
+    :`<div class="specimen-focus-rels"><span class="specimen-rel-empty">${E(t('无直接跨议题关联'))}</span></div>`;
+
+  const actionRight=locked
+    ?`<button type="button" class="specimen-unlock-btn" data-specimen-unlock title="${E(t('取消锁定'))}" aria-label="${E(t('取消锁定'))}">×</button>`
+    :`<span class="specimen-focus-hint">${E(t('点击锁定'))}</span>`;
+
+  return `<div class="specimen-focus-card${locked?' is-locked':''}" data-specimen-focus-card="${row.idx}">`
+    +`<div class="specimen-well-body">`
+      +`<div class="specimen-mono specimen-section-head specimen-focus-head">`
+        +`<div class="specimen-focus-meta">`
+          +`<strong class="specimen-focus-id">#${pad2(row.idx)} / ${pad2(model.n)}</strong>`
+          +(chLabel?`<span class="specimen-focus-chapter" title="${E(chLabel)}">${E(chLabel)}</span>`:'')
+          +(row.isHub?`<span class="specimen-hub-badge">${E(t('核心枢纽'))}</span>`:'')
+        +`</div>`
+        +actionRight
+      +`</div>`
+      +`<h3 class="specimen-focus-question" title="${E(row.question)}">${E(row.question||`#${pad2(row.idx)}`)}</h3>`
+      +(row.statementLead?`<p class="specimen-focus-lead">${E(row.statementLead)}</p>`:'')
+      +chipsHtml
+    +`</div>`
+    +`<div class="specimen-bottom-dock" data-specimen-bottom-dock>`
+      +`<div class="specimen-focus-bars">`
+        +`<div class="specimen-tel-row">`
+          +`<div class="specimen-tel-meta"><span class="specimen-tel-label">${E(t('本条依据'))}</span><strong class="specimen-mono specimen-tel-val is-accent">${E(t('{reasons} 理由 · {components} 组件',{reasons:row.reasonCount,components:row.compCount}))}</strong></div>`
+          +`<div class="specimen-bar-track"><div class="specimen-bar-fill is-accent" style="width:${groundsPct}%"></div>${avgSupportPct>0?`<i class="specimen-bar-avg-tick" style="left:${avgSupportPct}%" title="${E(t('全作品均值'))}"></i>`:''}</div>`
+        +`</div>`
+        +`<div class="specimen-tel-row">`
+          +`<div class="specimen-tel-meta"><span class="specimen-tel-label">${E(t('本条边界'))}</span><strong class="specimen-mono specimen-tel-val is-orange">${E(t('{limits} 限制 · {misuses} 提醒',{limits:row.boundCount,misuses:row.misuseCount}))}</strong></div>`
+          +`<div class="specimen-bar-track"><div class="specimen-bar-fill is-orange" style="width:${guardsPct}%"></div>${avgGuardPct>0?`<i class="specimen-bar-avg-tick" style="left:${avgGuardPct}%" title="${E(t('全作品均值'))}"></i>`:''}</div>`
+        +`</div>`
+      +`</div>`
+      +`<div class="specimen-dock-footer">`
+        +`<span class="specimen-mono specimen-dock-status${locked?' is-locked':''}">${E(locked?t('已锁定 · Esc 返回'):t('点击条纹锁定'))}</span>`
+        +`<button type="button" class="specimen-open-judgment-btn" data-specimen-open-judgment="${E(row.id)}" title="${E(t('点击进入判断全文'))}">${E(t('阅读此判断'))}<span aria-hidden="true"> →</span></button>`
+      +`</div>`
+    +`</div>`
+  +`</div>`;
+}
+
+function lowerPanelInnerHTML(model,{activeChapterId=0,focusedIdx=null,locked=false}={}){
+  const globalTel=telemetryMetrics(model,{activeChapterId:0});
+  const focusRow=focusedIdx?model.rows[focusedIdx-1]:null;
+  if(focusRow){
+    return focusCardInnerHTML(model,focusRow,{
+      locked,
+      avgSupportPct:globalTel.supportPct,
+      avgGuardPct:globalTel.guardPct
+    });
+  }
+  const tel=activeChapterId===0?globalTel:telemetryMetrics(model,{activeChapterId});
+  const activeCh=activeChapterId>0?model.chapters.find(c=>c.id===activeChapterId):null;
+  const scopeRows=activeCh?model.rows.filter(r=>r.ch===activeCh.id):model.rows;
+  const hubs=scopeRows.filter(r=>r.isHub).slice(0,4);
+  const firstJudgmentId=scopeRows[0]?.id||model.rows[0]?.id||'';
+  const hubChipsHtml=hubs.length
+    ?`<div class="specimen-hub-strip"><span class="specimen-mono specimen-hub-label">${E(t('核心枢纽'))}</span><div class="specimen-rel-chips">${hubs.map(h=>
+      `<button type="button" class="specimen-rel-chip" data-specimen-focus-jump="${h.idx}" aria-label="${E(t('跳转至第 {idx} 条议题',{idx:pad2(h.idx)}))}"><b>#${pad2(h.idx)}</b><span>${E(t('{count} 条关联',{count:h.deg}))}</span></button>`
+    ).join('')}</div></div>`
+    :'';
+  return `<div class="specimen-global-card">`
+    +`<div class="specimen-well-body">`
+      +`<div class="specimen-mono specimen-section-head">`
+        +`<strong>${E(t('规模与边界概览'))}</strong>`
+        +`<span data-specimen-decoded-badge>${E(tel.badge)}</span>`
+      +`</div>`
+      +`<div class="specimen-tel-row">`
+        +`<div class="specimen-tel-meta">`
+          +`<span class="specimen-tel-label">${E(tel.firstLabel)}</span>`
+          +`<strong class="specimen-mono specimen-tel-val" data-specimen-scale-summary>${E(tel.scaleSummary)}</strong>`
+        +`</div>`
+        +`<div class="specimen-bar-track"><div class="specimen-bar-fill" data-specimen-scale-bar style="width:${tel.scalePct}%"></div></div>`
+      +`</div>`
+      +hubChipsHtml
+      +`<p class="specimen-global-hint">${E(t('滑过右侧条纹、波形或基因条带均可实时预览，点击锁定；拖拽中间螺旋可自由旋转'))}</p>`
+    +`</div>`
+    +`<div class="specimen-bottom-dock" data-specimen-bottom-dock>`
+      +`<div class="specimen-focus-bars">`
+        +`<div class="specimen-tel-row">`
+          +`<div class="specimen-tel-meta">`
+            +`<span class="specimen-tel-label">${E(tel.reasoningLabel)}</span>`
+            +`<strong class="specimen-mono specimen-tel-val is-accent" data-specimen-reasoning-summary>${E(tel.reasoningSummary)}</strong>`
+          +`</div>`
+          +`<div class="specimen-bar-track"><div class="specimen-bar-fill is-accent" data-specimen-reasoning-bar style="width:${tel.supportPct}%"></div></div>`
+        +`</div>`
+        +`<div class="specimen-tel-row">`
+          +`<div class="specimen-tel-meta">`
+            +`<span class="specimen-tel-label">${E(tel.guardLabel)}</span>`
+            +`<strong class="specimen-mono specimen-tel-val is-orange" data-specimen-guard-summary>${E(tel.guardSummary)}</strong>`
+          +`</div>`
+          +`<div class="specimen-bar-track"><div class="specimen-bar-fill is-orange" data-specimen-guard-bar style="width:${tel.guardPct}%"></div></div>`
+        +`</div>`
+      +`</div>`
+      +`<div class="specimen-dock-footer">`
+        +`<span class="specimen-mono specimen-dock-status">${E(t('{n} 条判断 · {edges} 条关联',{n:model.n,edges:model.relations.length}))}</span>`
+        +(firstJudgmentId?`<button type="button" class="specimen-open-judgment-btn is-subtle" data-specimen-open-judgment="${E(firstJudgmentId)}" title="${E(t('点击进入判断全文'))}">${E(t('进入判断阅读'))}<span aria-hidden="true"> →</span></button>`:'')
+      +`</div>`
+    +`</div>`
+  +`</div>`;
 }
 
 export function renderSpecimenPage(asset,whole,{snap=null,cachedJudgments=null,activeChapterId=0,focusedIdx=null,deferOverview=false}={}){
@@ -583,7 +846,6 @@ export function renderSpecimenPage(asset,whole,{snap=null,cachedJudgments=null,a
     ?t('文件完整可读')
     :t('文件校验：{state}',{state:String(model.coreState).toUpperCase()});
   const modeHint=modeHintText(model);
-  const tel=telemetryMetrics(model);
 
   const chapterButtonsHtml=
     `<button type="button" class="specimen-chap-btn${activeChapterId===0?' is-active':''}" data-specimen-chapter-jump="0" title="${E(t('全局视图（全部 {total} 项判断）',{total:n}))}" aria-label="${E(t('全局视图（全部 {total} 项判断）',{total:n}))}">${E(t('全局'))}</button>`
@@ -595,20 +857,24 @@ export function renderSpecimenPage(asset,whole,{snap=null,cachedJudgments=null,a
 
   const bodyHtml=n===0
     ?`<div class="specimen-topbar specimen-mono"><strong>${E(t('作品'))} // ${E(model.assetIdLabel)}</strong><span>0</span></div>`
-    :`<div class="specimen-topbar">
-        <div class="specimen-mono specimen-topbar-id">
+    :`<canvas class="specimen-backdrop-canvas" id="specimenBackdropCanvas" aria-hidden="true"></canvas>
+      <div class="specimen-topbar">
+        <div class="specimen-mono specimen-topbar-id" data-specimen-topbar-drag>
           <strong>${E(t('作品'))} // ${E(model.assetIdLabel)}</strong>
           <span>N=${n} · E=${model.relations.length}</span>
           <span class="specimen-verify-pill">${E(corePill)}</span>
         </div>
-        <span class="specimen-mono specimen-topbar-sha">SHA ${E(model.shortSha)}</span>
+        <div class="specimen-topbar-right">
+          <span class="specimen-mono specimen-topbar-sha">SHA ${E(model.shortSha)}</span>
+          <button type="button" class="specimen-fs-btn" data-specimen-fullscreen aria-pressed="false" aria-label="${E(t('全屏查看视图'))}" title="${E(t('全屏查看视图'))}">${FS_EXPAND_SVG}<span data-specimen-fs-label>${E(t('全屏'))}</span></button>
+        </div>
       </div>
       <div class="specimen-grid-body">
         <div class="specimen-left">
           <div class="specimen-module">
             <div class="specimen-mono specimen-section-head">
               <strong>${E(t('结构概览'))}</strong>
-              <span data-specimen-overview-status>${E(t(overviewPending?'正在整理结构…':'内容分布'))}</span>
+              <span data-specimen-overview-status>${E(spectrumStatusText(model,{activeChapterId,focusedIdx,pending:overviewPending}))}</span>
             </div>
             <div class="specimen-spectrum-wrap" data-specimen-spectrum aria-busy="${overviewPending}">
               ${spectrumInnerHTML(model,{activeChapterId,focusedIdx,pending:overviewPending})}
@@ -618,7 +884,7 @@ export function renderSpecimenPage(asset,whole,{snap=null,cachedJudgments=null,a
           <div class="specimen-module">
             <div class="specimen-mono specimen-section-head">
               <strong>${E(t('依据与边界分布'))}</strong>
-              <span class="specimen-wave-legend"><i class="specimen-dot-blue"></i>${E(t('蓝=依据'))} · <i class="specimen-dot-ink"></i>${E(t('灰=边界'))}</span>
+              <span class="specimen-wave-legend" data-specimen-wave-legend>${waveLegendHTML(model,focusedIdx)}</span>
             </div>
             <div class="specimen-chrom-box">
               <canvas class="specimen-chrom-canvas" id="specimenChromCanvas"></canvas>
@@ -628,32 +894,8 @@ export function renderSpecimenPage(asset,whole,{snap=null,cachedJudgments=null,a
             </div>
           </div>
 
-          <div class="specimen-module specimen-telemetry">
-            <div class="specimen-mono specimen-section-head">
-              <strong>${E(t('规模与边界概览'))}</strong>
-              <span data-specimen-decoded-badge>${E(tel.decodedBadge)}</span>
-            </div>
-            <div class="specimen-tel-row">
-              <div class="specimen-tel-meta">
-                <span class="specimen-tel-label">${E(t('核心与规模'))}</span>
-                <strong class="specimen-mono specimen-tel-val" data-specimen-scale-summary>${E(tel.scaleSummary)}</strong>
-              </div>
-              <div class="specimen-bar-track"><div class="specimen-bar-fill" data-specimen-scale-bar style="width:${tel.scalePct}%"></div></div>
-            </div>
-            <div class="specimen-tel-row">
-              <div class="specimen-tel-meta">
-                <span class="specimen-tel-label">${E(t('依据与理由'))}</span>
-                <strong class="specimen-mono specimen-tel-val is-accent" data-specimen-reasoning-summary>${E(tel.reasoningSummary)}</strong>
-              </div>
-              <div class="specimen-bar-track"><div class="specimen-bar-fill is-accent" data-specimen-reasoning-bar style="width:${tel.supportPct}%"></div></div>
-            </div>
-            <div class="specimen-tel-row">
-              <div class="specimen-tel-meta">
-                <span class="specimen-tel-label">${E(t('关联与边界'))}</span>
-                <strong class="specimen-mono specimen-tel-val is-orange" data-specimen-guard-summary>${E(tel.guardSummary)}</strong>
-              </div>
-              <div class="specimen-bar-track"><div class="specimen-bar-fill is-orange" data-specimen-guard-bar style="width:${tel.guardPct}%"></div></div>
-            </div>
+          <div class="specimen-module specimen-telemetry" data-specimen-lower-panel>
+            ${lowerPanelInnerHTML(model,{activeChapterId,focusedIdx,locked:false})}
           </div>
         </div>
 
@@ -664,7 +906,6 @@ export function renderSpecimenPage(asset,whole,{snap=null,cachedJudgments=null,a
               <h2 class="specimen-part-title" data-specimen-part-title>${E(headerTitleText(model,activeChapterId))}</h2>
             </div>
             <div class="specimen-right-controls">
-              <button type="button" class="specimen-all-btn${activeChapterId===0?' is-active':''}" data-specimen-chapter-jump="0" aria-label="${E(t('切换全局结构总览'))}">${E(t('全局'))}</button>
               <div class="specimen-stepper" role="group" aria-label="${E(modeHint)}">
                 <button type="button" data-specimen-chapter="-1" aria-label="${E(t('上一结构段'))}">◀</button>
                 <span class="specimen-mono specimen-stepper-label" data-specimen-chapter-counter>${E(counterText)}</span>
@@ -677,7 +918,7 @@ export function renderSpecimenPage(asset,whole,{snap=null,cachedJudgments=null,a
               <div class="specimen-canvas-box" id="specimenStageBox">
                 <canvas class="specimen-helix-canvas" id="specimenHelixCanvas"></canvas>
               </div>
-              <div class="specimen-mono specimen-hover-readout" id="specimenHoverReadout">${E(modeHint)} · ${E(t('拖拽旋转 · 点击左侧密度波形或滑动右侧条纹旋转定位'))}</div>
+              <div class="specimen-mono specimen-hover-readout" id="specimenHoverReadout">${E(modeHint)} · ${E(t('拖拽旋转 · 滑过条纹、波形或基因条带预览，点击锁定'))}</div>
             </div>
             <div class="specimen-barcode" role="listbox" aria-label="${E(t('条目位置索引'))}">
               ${rows.map(row=>{
@@ -1890,14 +2131,2043 @@ export function renderTopologicalHelix(ctx,w,h,scene,state={},nowSec=0){
   return hitList;
 }
 
-export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
+// =========================================================================
+// 8 CURATED VIEW STYLES (4 LIGHT + 4 DARK) & SHARED WEBGL RIBBON ENGINE
+// =========================================================================
+export const VIEW_STYLE_PROFILES=Object.freeze({
+  'cyan-amber':Object.freeze({
+    id:'cyan-amber',isDark:1.0,styleMode:0.0,bgMode:0.0,
+    bgCenter:[0.024,0.036,0.068],bgMid:[0.015,0.022,0.042],bgEdge:[0.008,0.012,0.022],
+    backGlowA:[0.04,0.34,0.68],backPosA:[0.30,0.66],
+    backGlowB:[0.76,0.24,0.04],backPosB:[0.74,0.30],
+    grainStrength:0.024,shadowStrength:0.0,
+    bodyColor:[0.05,0.14,0.26],shadeColor:[0.015,0.03,0.06],
+    rimColor:[0.08,0.78,1.00],specColor:[0.94,0.99,1.00],iriColor:[1.00,0.45,0.12],
+    iriStrength:0.85,streamCount:7.0,streamColor:[0.24,0.84,1.00],streamGlint:[1.00,0.88,0.66],
+    streamAlpha:0.62,bodyOpacity:0.34,backFade:0.19,causticBoost:0.24,bloomGain:0.88,
+    partPrimary:[0.52,0.90,1.00],partWarm:[1.00,0.56,0.18],partAlpha:0.90,extraParticles:false,
+    edgeQualRest:[1.00,0.56,0.20],edgeNormRest:[0.16,0.72,1.00],edgeRestAlpha:0.22,
+    edgeQualFocus:[1.00,0.54,0.14],edgeSuppFocus:[0.12,0.84,1.00],edgeCompFocus:[0.38,0.88,1.00],
+    nodeCore:[1.00,0.99,0.96],nodeGem:[0.22,0.80,1.00],nodeHubGem:[0.48,0.92,1.00],
+    nodeFocusGem:[1.00,0.54,0.14],nodeNeighGem:[0.34,0.88,1.00],nodeHalo:[1.00,0.76,0.42],
+    cometCool:[0.24,0.90,1.00],cometWarm:[1.00,0.58,0.18],reticleMode:0.35,
+    reticleInk:[0.56,0.78,0.92],cardinalFill:'rgba(168, 212, 238, 0.56)'
+  }),
+  'violet-rose':Object.freeze({
+    id:'violet-rose',isDark:1.0,styleMode:1.0,bgMode:0.0,
+    bgCenter:[0.055,0.036,0.115],bgMid:[0.028,0.020,0.062],bgEdge:[0.014,0.010,0.028],
+    backGlowA:[0.36,0.23,1.00],backPosA:[0.36,0.62],
+    backGlowB:[0.95,0.33,0.53],backPosB:[0.68,0.36],
+    grainStrength:0.034,shadowStrength:0.0,
+    bodyColor:[0.16,0.10,0.30],shadeColor:[0.04,0.025,0.09],
+    rimColor:[0.72,0.58,1.00],specColor:[1.00,0.95,0.99],iriColor:[0.95,0.34,0.53],
+    iriStrength:0.76,streamCount:7.0,streamColor:[0.72,0.56,1.00],streamGlint:[1.00,0.72,0.82],
+    streamAlpha:0.54,bodyOpacity:0.38,backFade:0.20,causticBoost:0.25,bloomGain:0.74,
+    partPrimary:[0.76,0.64,1.00],partWarm:[0.98,0.46,0.64],partAlpha:0.88,extraParticles:false,
+    edgeQualRest:[0.96,0.46,0.64],edgeNormRest:[0.60,0.48,0.98],edgeRestAlpha:0.23,
+    edgeQualFocus:[1.00,0.48,0.62],edgeSuppFocus:[0.74,0.64,1.00],edgeCompFocus:[0.86,0.56,0.98],
+    nodeCore:[1.00,0.97,0.99],nodeGem:[0.64,0.52,1.00],nodeHubGem:[0.82,0.68,1.00],
+    nodeFocusGem:[0.98,0.44,0.60],nodeNeighGem:[0.78,0.64,1.00],nodeHalo:[1.00,0.68,0.80],
+    cometCool:[0.78,0.66,1.00],cometWarm:[1.00,0.44,0.64],reticleMode:0.28,
+    reticleInk:[0.76,0.66,0.96],cardinalFill:'rgba(204, 184, 246, 0.56)'
+  }),
+  'spectral-fiber':Object.freeze({
+    id:'spectral-fiber',isDark:1.0,styleMode:2.0,bgMode:0.0,
+    bgCenter:[0.022,0.038,0.095],bgMid:[0.012,0.020,0.052],bgEdge:[0.006,0.010,0.026],
+    backGlowA:[0.03,0.46,0.78],backPosA:[0.68,0.68],
+    backGlowB:[0.62,0.16,0.34],backPosB:[0.28,0.28],
+    grainStrength:0.026,shadowStrength:0.0,
+    bodyColor:[0.07,0.16,0.34],shadeColor:[0.015,0.03,0.08],
+    rimColor:[0.03,0.68,0.92],specColor:[0.94,0.98,1.00],iriColor:[0.91,0.30,0.31],
+    iriStrength:0.90,streamCount:9.0,streamColor:[0.42,0.78,1.00],streamGlint:[1.00,0.88,0.94],
+    streamAlpha:0.66,bodyOpacity:0.38,backFade:0.19,causticBoost:0.34,bloomGain:0.84,
+    partPrimary:[0.58,0.82,1.00],partWarm:[0.96,0.46,0.48],partAlpha:0.94,extraParticles:true,
+    edgeQualRest:[0.94,0.42,0.46],edgeNormRest:[0.34,0.68,1.00],edgeRestAlpha:0.22,
+    edgeQualFocus:[0.98,0.44,0.44],edgeSuppFocus:[0.18,0.82,1.00],edgeCompFocus:[0.62,0.56,1.00],
+    nodeCore:[1.00,1.00,1.00],nodeGem:[0.42,0.74,1.00],nodeHubGem:[0.64,0.86,1.00],
+    nodeFocusGem:[0.96,0.40,0.44],nodeNeighGem:[0.32,0.82,1.00],nodeHalo:[0.72,0.88,1.00],
+    cometCool:[0.22,0.84,1.00],cometWarm:[0.96,0.44,0.60],reticleMode:0.32,
+    reticleInk:[0.60,0.75,1.00],cardinalFill:'rgba(168, 196, 252, 0.58)'
+  }),
+  'aurora-laser':Object.freeze({
+    id:'aurora-laser',isDark:1.0,styleMode:3.0,bgMode:0.0,
+    bgCenter:[0.042,0.088,0.155],bgMid:[0.022,0.044,0.084],bgEdge:[0.012,0.022,0.042],
+    backGlowA:[0.06,0.42,0.58],backPosA:[0.46,0.56],
+    backGlowB:[0.22,0.34,0.62],backPosB:[0.64,0.36],
+    grainStrength:0.024,shadowStrength:0.0,
+    bodyColor:[0.06,0.22,0.36],shadeColor:[0.018,0.065,0.13],
+    rimColor:[0.54,0.92,1.00],specColor:[0.95,0.99,1.00],iriColor:[0.72,0.86,1.00],
+    iriStrength:0.34,streamCount:9.0,streamColor:[0.64,0.95,1.00],streamGlint:[1.00,0.92,0.80],
+    streamAlpha:0.86,bodyOpacity:0.22,backFade:0.17,causticBoost:0.72,bloomGain:0.78,
+    partPrimary:[0.68,0.94,1.00],partWarm:[1.00,0.72,0.38],partAlpha:0.92,extraParticles:true,
+    edgeQualRest:[1.00,0.72,0.40],edgeNormRest:[0.46,0.82,1.00],edgeRestAlpha:0.23,
+    edgeQualFocus:[1.00,0.74,0.36],edgeSuppFocus:[0.58,0.96,1.00],edgeCompFocus:[0.52,0.84,1.00],
+    nodeCore:[1.00,1.00,1.00],nodeGem:[0.52,0.90,1.00],nodeHubGem:[0.72,0.96,1.00],
+    nodeFocusGem:[1.00,0.72,0.36],nodeNeighGem:[0.64,0.95,1.00],nodeHalo:[1.00,0.78,0.44],
+    cometCool:[0.56,0.96,1.00],cometWarm:[1.00,0.74,0.36],reticleMode:1.0,
+    reticleInk:[0.58,0.86,0.96],cardinalFill:'rgba(166, 224, 242, 0.58)'
+  }),
+  'silk-glass':Object.freeze({
+    id:'silk-glass',isDark:0.0,styleMode:4.0,bgMode:0.0,
+    bgCenter:[1.000,1.000,1.000],bgMid:[0.994,0.996,0.999],bgEdge:[0.976,0.980,0.988],
+    backGlowA:[0.85,0.90,1.00],backPosA:[0.32,0.64],
+    backGlowB:[1.00,0.93,0.87],backPosB:[0.70,0.34],
+    grainStrength:0.004,shadowStrength:0.030,
+    bodyColor:[0.980,0.987,0.998],shadeColor:[0.73,0.79,0.91],
+    rimColor:[0.000,0.184,0.655],specColor:[1.00,1.00,1.00],iriColor:[0.918,0.345,0.047],
+    iriStrength:0.90,streamCount:7.0,streamColor:[0.114,0.306,0.847],streamGlint:[1.00,1.00,1.00],
+    streamAlpha:0.38,bodyOpacity:0.44,backFade:0.52,causticBoost:0.28,bloomGain:0.14,
+    partPrimary:[0.08,0.28,0.84],partWarm:[0.918,0.345,0.047],partAlpha:0.88,extraParticles:true,
+    edgeQualRest:[0.88,0.44,0.22],edgeNormRest:[0.18,0.34,0.72],edgeRestAlpha:0.21,
+    edgeQualFocus:[0.918,0.345,0.047],edgeSuppFocus:[0.000,0.184,0.655],edgeCompFocus:[0.114,0.306,0.847],
+    nodeCore:[1.00,1.00,1.00],nodeGem:[0.090,0.098,0.110],nodeHubGem:[0.000,0.184,0.655],
+    nodeFocusGem:[0.918,0.345,0.047],nodeNeighGem:[0.114,0.306,0.847],nodeHalo:[0.976,0.451,0.086],
+    cometCool:[0.055,0.275,0.840],cometWarm:[0.930,0.365,0.065],reticleMode:0.48,
+    reticleInk:[0.090,0.098,0.110],cardinalFill:'rgba(23, 25, 28, 0.52)'
+  }),
+  'optical-crystal':Object.freeze({
+    id:'optical-crystal',isDark:0.0,styleMode:5.0,bgMode:1.0,
+    bgCenter:[1.000,1.000,1.000],bgMid:[0.997,0.998,1.000],bgEdge:[0.992,0.994,0.998],
+    backGlowA:[0.72,0.85,1.00],backPosA:[0.40,0.58],
+    backGlowB:[1.00,0.85,0.72],backPosB:[0.60,0.42],
+    grainStrength:0.005,shadowStrength:0.040,
+    bodyColor:[0.985,0.992,1.000],shadeColor:[0.72,0.82,0.96],
+    rimColor:[0.08,0.31,0.84],specColor:[1.00,1.00,1.00],iriColor:[0.93,0.37,0.06],
+    iriStrength:0.96,streamCount:7.0,streamColor:[0.14,0.39,0.92],streamGlint:[1.00,0.99,0.95],
+    streamAlpha:0.46,bodyOpacity:0.44,backFade:0.38,causticBoost:0.44,bloomGain:0.24,
+    partPrimary:[0.10,0.38,0.92],partWarm:[0.94,0.38,0.07],partAlpha:0.90,extraParticles:true,
+    edgeQualRest:[0.88,0.46,0.22],edgeNormRest:[0.20,0.42,0.86],edgeRestAlpha:0.21,
+    edgeQualFocus:[0.918,0.345,0.047],edgeSuppFocus:[0.000,0.184,0.655],edgeCompFocus:[0.145,0.388,0.922],
+    nodeCore:[1.00,1.00,1.00],nodeGem:[0.090,0.13,0.24],nodeHubGem:[0.114,0.306,0.847],
+    nodeFocusGem:[0.918,0.345,0.047],nodeNeighGem:[0.145,0.388,0.922],nodeHalo:[0.976,0.451,0.086],
+    cometCool:[0.090,0.355,0.920],cometWarm:[0.950,0.400,0.080],reticleMode:0.42,
+    reticleInk:[0.090,0.098,0.110],cardinalFill:'rgba(23, 25, 28, 0.52)'
+  }),
+  'silk-ink':Object.freeze({
+    id:'silk-ink',isDark:0.0,styleMode:6.0,bgMode:2.0,
+    bgCenter:[1.000,1.000,1.000],bgMid:[0.996,0.997,0.999],bgEdge:[0.986,0.988,0.992],
+    backGlowA:[0.94,0.96,1.00],backPosA:[0.34,0.62],
+    backGlowB:[1.00,0.97,0.95],backPosB:[0.68,0.36],
+    grainStrength:0.005,shadowStrength:0.025,
+    bodyColor:[0.973,0.980,0.988],shadeColor:[0.067,0.078,0.102],
+    rimColor:[0.067,0.078,0.102],specColor:[1.00,1.00,1.00],iriColor:[0.18,0.28,0.56],
+    iriStrength:0.22,streamCount:5.0,streamColor:[0.16,0.19,0.24],streamGlint:[0.98,0.99,1.00],
+    streamAlpha:0.30,bodyOpacity:0.38,backFade:0.32,causticBoost:0.0,bloomGain:0.0,
+    partPrimary:[0.24,0.30,0.42],partWarm:[0.918,0.345,0.047],partAlpha:0.84,extraParticles:false,
+    edgeQualRest:[0.68,0.38,0.24],edgeNormRest:[0.24,0.34,0.56],edgeRestAlpha:0.19,
+    edgeQualFocus:[0.918,0.345,0.047],edgeSuppFocus:[0.000,0.184,0.655],edgeCompFocus:[0.114,0.306,0.847],
+    nodeCore:[1.00,1.00,1.00],nodeGem:[0.067,0.078,0.102],nodeHubGem:[0.000,0.184,0.655],
+    nodeFocusGem:[0.918,0.345,0.047],nodeNeighGem:[0.114,0.306,0.847],nodeHalo:[0.918,0.345,0.047],
+    cometCool:[0.035,0.245,0.785],cometWarm:[0.918,0.345,0.047],reticleMode:0.36,
+    reticleInk:[0.090,0.098,0.110],cardinalFill:'rgba(23, 25, 28, 0.52)'
+  }),
+  'warm-paper':Object.freeze({
+    id:'warm-paper',isDark:0.0,styleMode:7.0,bgMode:3.0,
+    bgCenter:[0.974,0.963,0.938],bgMid:[0.965,0.953,0.925],bgEdge:[0.938,0.924,0.892],
+    backGlowA:[0.84,0.89,0.96],backPosA:[0.36,0.60],
+    backGlowB:[1.00,0.92,0.82],backPosB:[0.64,0.38],
+    grainStrength:0.009,shadowStrength:0.040,
+    bodyColor:[0.995,0.990,0.976],shadeColor:[0.78,0.81,0.87],
+    rimColor:[0.000,0.184,0.655],specColor:[1.00,1.00,1.00],iriColor:[0.918,0.345,0.047],
+    iriStrength:0.90,streamCount:7.0,streamColor:[0.14,0.32,0.74],streamGlint:[1.00,0.98,0.92],
+    streamAlpha:0.42,bodyOpacity:0.46,backFade:0.42,causticBoost:0.34,bloomGain:0.20,
+    partPrimary:[0.08,0.28,0.78],partWarm:[0.92,0.38,0.07],partAlpha:0.86,extraParticles:true,
+    edgeQualRest:[0.84,0.44,0.20],edgeNormRest:[0.18,0.34,0.68],edgeRestAlpha:0.20,
+    edgeQualFocus:[0.918,0.345,0.047],edgeSuppFocus:[0.000,0.184,0.655],edgeCompFocus:[0.145,0.388,0.880],
+    nodeCore:[1.00,1.00,1.00],nodeGem:[0.090,0.098,0.110],nodeHubGem:[0.000,0.184,0.655],
+    nodeFocusGem:[0.918,0.345,0.047],nodeNeighGem:[0.114,0.306,0.847],nodeHalo:[0.95,0.44,0.10],
+    cometCool:[0.055,0.265,0.780],cometWarm:[0.918,0.360,0.065],reticleMode:0.40,
+    reticleInk:[0.16,0.14,0.115],cardinalFill:'rgba(40, 35, 30, 0.50)'
+  })
+});
+
+function resolveActiveViewStyle(theme){
+  const wantDark=theme==='dark';
+  const raw=typeof document!=='undefined'?document.documentElement?.dataset?.viewStyle:'';
+  if(raw&&Object.hasOwn(VIEW_STYLE_PROFILES,raw)&&(VIEW_STYLE_PROFILES[raw].isDark>0.5)===wantDark){
+    return raw;
+  }
+  const resolved=resolveViewStyle(theme);
+  if(Object.hasOwn(VIEW_STYLE_PROFILES,resolved)&&(VIEW_STYLE_PROFILES[resolved].isDark>0.5)===wantDark){
+    return resolved;
+  }
+  return wantDark?'cyan-amber':'silk-glass';
+}
+
+function arrSub(a,b){return [a[0]-b[0],a[1]-b[1],a[2]-b[2]];}
+function arrAdd(a,b){return [a[0]+b[0],a[1]+b[1],a[2]+b[2]];}
+function arrScale(a,s){return [a[0]*s,a[1]*s,a[2]*s];}
+function arrCross(a,b){
+  return [
+    a[1]*b[2]-a[2]*b[1],
+    a[2]*b[0]-a[0]*b[2],
+    a[0]*b[1]-a[1]*b[0]
+  ];
+}
+function arrNorm(a){
+  const l=Math.hypot(a[0],a[1],a[2])||1;
+  return [a[0]/l,a[1]/l,a[2]/l];
+}
+function makeRibbonPrng(seedText){
+  const cleaned=String(seedText||'').trim();
+  let s=/^[0-9a-f]{8}/i.test(cleaned)?(parseInt(cleaned.slice(0,8),16)>>>0):fnv1a32(cleaned||'e344944a');
+  return ()=>{
+    s=(Math.imul(1664525,s)+1013904223)>>>0;
+    return s/4294967296;
+  };
+}
+function evalRibbonCurve(pts,tVal){
+  const n=pts.length-1;
+  if(n<=0)return pts[0]||[0,0,0];
+  const f=clamp(tVal,0,1)*n;
+  const i=Math.min(n-1,Math.floor(f));
+  const u=f-i;
+  const a=pts[i],b=pts[i+1];
+  return [lerp(a[0],b[0],u),lerp(a[1],b[1],u),lerp(a[2],b[2],u)];
+}
+
+export function buildRibbonModel(model){
+  const rows=Array.isArray(model?.rows)?model.rows:[];
+  const count=rows.length;
+  if(count===0){
+    return {
+      count:0,nodes:[],edges:[],degrees:[],adjEdges:[],adjNeighbors:[],
+      sites:[],nodeAnchors:[],sections:[],U_STEPS:0,V_STEPS:0,vCols:0,
+      ribbonVerts:new Float32Array(0),stripCenters:new Float32Array(0),
+      orderedParticles:[],bokehParticles:[],ambientComets:[],initialYaw:3.82,
+      surface:()=>({pos:[0,0,0],normal:[0,0,1],radial:[1,0,0],across:[0,1,0],taper:0,radius:0,curvature:0})
+    };
+  }
+
+  const rawEdges=[];
+  if(Array.isArray(model.relations)&&model.relations.length>0){
+    for(const r of model.relations){
+      const u=(r.fromIdx||0)-1,v=(r.toIdx||0)-1;
+      if(u<0||u>=count||v<0||v>=count||u===v)continue;
+      const kind=r.kind==='qualify'||r.kind==='support'||r.kind==='complement'||r.kind==='conflict'?r.kind:'complement';
+      rawEdges.push({endpoints:[u,v],kind,qualifies:kind==='qualify'||kind==='conflict'});
+    }
+  }else if(Array.isArray(model.parentLinks)&&model.parentLinks.length>0){
+    for(const p of model.parentLinks){
+      const u=(p.fromIdx||0)-1,v=(p.toIdx||0)-1;
+      if(u<0||u>=count||v<0||v>=count||u===v)continue;
+      rawEdges.push({endpoints:[u,v],kind:'support',qualifies:false});
+    }
+  }
+
+  const adjEdges=Array.from({length:count},()=>[]);
+  const adjNeighbors=Array.from({length:count},()=>new Set());
+  rawEdges.forEach((e,idx)=>{
+    e.index=idx;
+    e.span=Math.abs(e.endpoints[1]-e.endpoints[0]);
+    adjEdges[e.endpoints[0]].push(idx);
+    adjEdges[e.endpoints[1]].push(idx);
+    adjNeighbors[e.endpoints[0]].add(e.endpoints[1]);
+    adjNeighbors[e.endpoints[1]].add(e.endpoints[0]);
+  });
+
+  const nodes=rows.map((r,i)=>({
+    index:i,
+    idx:r.idx||i+1,
+    ch:r.ch||1,
+    degree:Math.max(r.deg||0,adjEdges[i].length)
+  }));
+  const degrees=nodes.map(n=>n.degree);
+  const maxDegree=Math.max(1,...degrees);
+
+  const lanePattern=[0.67,-0.62,0.21,-0.84,0.86,-0.24];
+  const sites=nodes.map((n,i)=>({
+    index:i,
+    idx:n.idx,
+    ch:n.ch,
+    s:count===1?0.5:0.065+0.87*(i/Math.max(1,count-1)),
+    lane:lanePattern[i%lanePattern.length],
+    degree:n.degree,
+    isHub:n.degree>=3,
+    isMajorHub:n.degree>=5
+  }));
+
+  const TURNS=count===1?1:Math.min(2.25,0.291+0.386*Math.log(Math.max(2,count)));
+  const TWIST=TURNS*Math.PI*2;
+  const U_STEPS=224;
+  const V_STEPS=14;
+
+  function taper(s){
+    return Math.pow(Math.max(0.0005,Math.sin(Math.PI*Math.min(0.999,Math.max(0.001,s)))),0.60);
+  }
+  function density(s){
+    let weights=0,total=0;
+    for(let i=0;i<count;i++){
+      const distance=(s-sites[i].s)/0.086;
+      const weight=Math.exp(-0.5*distance*distance);
+      weights+=weight;
+      total+=weight*Math.sqrt(degrees[i]/maxDegree);
+    }
+    return weights>0.00001?total/weights:0;
+  }
+  function spineAt(s){
+    const phase=s*TWIST-0.36*Math.PI;
+    const env=taper(s);
+    const dens=density(s);
+    const spread=0.71*env*(0.86+dens*0.23);
+    return {
+      center:[Math.cos(phase)*spread,-0.88+1.76*s,Math.sin(phase)*spread],
+      phase,taper:env,density:dens,spread
+    };
+  }
+
+  const sections=[];
+  const pLo=Math.pow(0.06,0.34);
+  const pHi=Math.pow(1.06,0.34);
+  for(let i=0;i<=U_STEPS;i++){
+    const s=i/U_STEPS;
+    const sp=spineAt(s);
+    const ahead=spineAt(Math.min(1,s+0.003)).center;
+    const behind=spineAt(Math.max(0,s-0.003)).center;
+    const tangent=arrNorm(arrSub(ahead,behind));
+    const radial=[Math.cos(sp.phase),0,Math.sin(sp.phase)];
+    const binormal=arrNorm(arrCross(tangent,radial));
+    const bank=0.44*Math.sin(sp.phase*0.50+0.6);
+    const across=arrAdd(arrScale(binormal,Math.cos(bank)),arrScale(radial,Math.sin(bank)));
+    const normal=arrNorm(arrCross(tangent,across));
+    const aPinch=sp.phase*0.5+0.42;
+    const s2=Math.sin(aPinch)*Math.sin(aPinch);
+    const smoothSin=(Math.pow(s2+0.06,0.34)-pLo)/(pHi-pLo);
+    const pinch=0.37+0.63*smoothSin;
+    const radius=(0.17+0.15*sp.density)*pinch*Math.pow(sp.taper,0.58);
+    const c2=Math.cos(sp.phase*0.5);
+    sections.push({
+      s,center:sp.center,tangent,radial,across,normal,radius,
+      taper:sp.taper,phase:sp.phase,curvature:Math.sqrt(c2*c2+0.04)
+    });
+  }
+
+  function sampleSection(s){
+    const pos=Math.min(1,Math.max(0,s))*U_STEPS;
+    const idx=Math.min(U_STEPS-1,Math.floor(pos));
+    const mix=pos-idx;
+    const a=sections[idx],b=sections[idx+1];
+    return {
+      a,b,mix,
+      center:[lerp(a.center[0],b.center[0],mix),lerp(a.center[1],b.center[1],mix),lerp(a.center[2],b.center[2],mix)],
+      across:arrNorm([lerp(a.across[0],b.across[0],mix),lerp(a.across[1],b.across[1],mix),lerp(a.across[2],b.across[2],mix)]),
+      normal:arrNorm([lerp(a.normal[0],b.normal[0],mix),lerp(a.normal[1],b.normal[1],mix),lerp(a.normal[2],b.normal[2],mix)]),
+      radial:arrNorm([lerp(a.radial[0],b.radial[0],mix),0,lerp(a.radial[2],b.radial[2],mix)]),
+      radius:lerp(a.radius,b.radius,mix),
+      taper:lerp(a.taper,b.taper,mix),
+      curvature:lerp(a.curvature,b.curvature,mix)
+    };
+  }
+  function framePoint(frame,lane,lift){
+    return arrAdd(
+      arrAdd(frame.center,arrScale(frame.across,lane*frame.radius)),
+      arrScale(frame.normal,0.032*(1-lane*lane)+lift)
+    );
+  }
+  function surface(s,lane,lift=0){
+    const sec=sampleSection(s);
+    const pa=framePoint(sec.a,lane,lift);
+    const pb=framePoint(sec.b,lane,lift);
+    const pos=arrAdd(arrScale(pa,1-sec.mix),arrScale(pb,sec.mix));
+    const slope=(0.064*lane)/Math.max(0.028,sec.radius);
+    const surfN=arrNorm(arrAdd(sec.normal,arrScale(sec.across,clamp(slope,-1.2,1.2)*0.72)));
+    return {
+      pos,normal:surfN,radial:sec.radial,across:sec.across,
+      taper:sec.taper,radius:sec.radius,curvature:sec.curvature
+    };
+  }
+
+  const vCols=V_STEPS+1;
+  const vertCount=(U_STEPS+1)*vCols;
+  const ribbonVerts=new Float32Array(vertCount*10);
+  const stripCenters=new Float32Array(U_STEPS*3);
+
+  let off=0;
+  for(let ui=0;ui<=U_STEPS;ui++){
+    const s=ui/U_STEPS;
+    for(let vi=0;vi<=V_STEPS;vi++){
+      const lane=-1+(2*vi)/V_STEPS;
+      const sf=surface(s,lane,0);
+      ribbonVerts[off++]=sf.pos[0];
+      ribbonVerts[off++]=sf.pos[1];
+      ribbonVerts[off++]=sf.pos[2];
+      ribbonVerts[off++]=sf.normal[0];
+      ribbonVerts[off++]=sf.normal[1];
+      ribbonVerts[off++]=sf.normal[2];
+      ribbonVerts[off++]=s;
+      ribbonVerts[off++]=lane;
+      ribbonVerts[off++]=sf.taper;
+      ribbonVerts[off++]=sf.curvature;
+    }
+  }
+  for(let ui=0;ui<U_STEPS;ui++){
+    const c=sections[ui].center,cNext=sections[ui+1].center;
+    stripCenters[ui*3+0]=(c[0]+cNext[0])*0.5;
+    stripCenters[ui*3+1]=(c[1]+cNext[1])*0.5;
+    stripCenters[ui*3+2]=(c[2]+cNext[2])*0.5;
+  }
+
+  const considered=[0.16,0.26,0.36,0.47,0.58,0.69,0.80,0.88].map(u=>{
+    const idx112=Math.floor(u*112);
+    return spineAt(idx112/112).center;
+  });
+  let bestYaw=3.82,bestScore=-Infinity;
+  for(let k=0;k<48;k++){
+    const yaw=(k*Math.PI)/24;
+    const cy=Math.cos(yaw),sy=Math.sin(yaw);
+    let span=0,centralDepth=0;
+    for(let j=0;j<considered.length;j++){
+      const c=considered[j];
+      const fx=c[0]*cy+c[2]*sy;
+      const fz=-c[0]*sy+c[2]*cy;
+      span+=fx*fx;
+      if(j>=2&&j<=5)centralDepth+=fz;
+    }
+    const sc=span-0.48*Math.max(-0.35,centralDepth);
+    if(sc>bestScore){bestScore=sc;bestYaw=yaw;}
+  }
+
+  const nodeAnchors=sites.map(site=>{
+    const sf=surface(site.s,site.lane,0.0);
+    return {...site,pos:sf.pos,normal:sf.normal,radial:sf.radial,across:sf.across,taper:sf.taper};
+  });
+
+  const CIRCUIT_LANES=[-0.74,-0.50,-0.25,0.0,0.25,0.50,0.74];
+  const edgeCurves=rawEdges.map((e,idx)=>{
+    const u=e.endpoints[0],v=e.endpoints[1];
+    const sa=sites[u],sb=sites[v];
+    const du=Math.abs(sb.s-sa.s);
+    const steps=Math.max(28,Math.ceil(du*160));
+    const midLane=(sa.lane+sb.lane)*0.5;
+    const laneSlot=(idx*3+(u+v))%CIRCUIT_LANES.length;
+    const targetLane=clamp(CIRCUIT_LANES[laneSlot]*0.82+midLane*0.18,-0.80,0.80);
+    const pts=[];
+    for(let step=0;step<=steps;step++){
+      const tVal=step/steps;
+      const uPos=lerp(sa.s,sb.s,tVal);
+      const env=Math.pow(Math.sin(Math.PI*tVal),0.75);
+      const linearLane=lerp(sa.lane,sb.lane,tVal);
+      const vPos=clamp(linearLane*(1-0.78*env)+targetLane*(0.78*env),-0.86,0.86);
+      pts.push(surface(uPos,vPos,0.0).pos);
+    }
+    return {...e,pts,chA:sa.ch,chB:sb.ch};
+  });
+
+  const seedSource=/^[0-9a-f]{8}/i.test(model.shortSha||'')?model.shortSha:`${model.assetIdLabel||'ASSET'}:${count}`;
+  const rand=makeRibbonPrng(seedSource);
+  const orderedParticles=[];
+  const ORBIT_TRACKS=[
+    {lane: 1.16,lift: 0.045,radialOut:0.045,count:78,speed:0.0085,tier:0},
+    {lane:-1.16,lift:-0.040,radialOut:0.045,count:78,speed:0.0078,tier:0},
+    {lane: 1.38,lift: 0.095,radialOut:0.095,count:64,speed:0.0062,tier:1},
+    {lane:-1.38,lift:-0.090,radialOut:0.095,count:64,speed:0.0056,tier:1},
+    {lane: 0.86,lift: 0.115,radialOut:0.060,count:52,speed:0.0102,tier:2},
+    {lane:-0.86,lift:-0.110,radialOut:0.060,count:52,speed:0.0094,tier:2}
+  ];
+  for(let trIdx=0;trIdx<ORBIT_TRACKS.length;trIdx++){
+    const tr=ORBIT_TRACKS[trIdx];
+    for(let k=0;k<tr.count;k++){
+      orderedParticles.push({
+        baseS:(k+trIdx*0.37)/tr.count,
+        lane:tr.lane,lift:tr.lift,radialOut:tr.radialOut,speed:tr.speed,
+        size:tr.tier===0?1.55:(tr.tier===1?1.15:1.05),
+        warm:(k+trIdx)%7===0,
+        tier:tr.tier,
+        phase:(k/tr.count)*Math.PI*6+trIdx*1.4
+      });
+    }
+  }
+
+  const bokehParticles=[];
+  for(let i=0;i<180;i++){
+    const tight=rand()<0.65;
+    bokehParticles.push({
+      baseS:rand(),
+      lane:(rand()-0.5)*(tight?2.6:4.2),
+      lift:(rand()-0.5)*(tight?0.24:0.52),
+      radialOut:(rand()-0.35)*(tight?0.20:0.44),
+      speed:0.004+rand()*0.010,
+      size:1.0+rand()*2.1,
+      warm:i%6===0,
+      phase:rand()*Math.PI*2,
+      extra:i>=110
+    });
+  }
+
+  const ambientComets=[
+    {baseS:0.24,lane:-0.52,dir: 1,speed:0.052,tailLen:0.078,role:0,width:1.55,headScale:1.15},
+    {baseS:0.44,lane: 0.46,dir:-1,speed:0.046,tailLen:0.086,role:1,width:1.65,headScale:1.24},
+    {baseS:0.62,lane:-0.18,dir: 1,speed:0.060,tailLen:0.070,role:0,width:1.48,headScale:1.08},
+    {baseS:0.78,lane: 0.60,dir:-1,speed:0.048,tailLen:0.074,role:1,width:1.52,headScale:1.12},
+    {baseS:0.15,lane: 0.24,dir: 1,speed:0.055,tailLen:0.064,role:1,width:1.42,headScale:1.02},
+    {baseS:0.87,lane:-0.56,dir:-1,speed:0.044,tailLen:0.076,role:0,width:1.46,headScale:1.06}
+  ];
+
+  return {
+    count,nodes,edges:edgeCurves,degrees,adjEdges,adjNeighbors,
+    sites,nodeAnchors,sections,surface,sampleSection,
+    U_STEPS,V_STEPS,vCols,ribbonVerts,stripCenters,
+    orderedParticles,bokehParticles,ambientComets,initialYaw:bestYaw
+  };
+}
+
+function makeRibbonCamera(yaw,pitch,zoom,w,h){
+  const cy=Math.cos(yaw),sy=Math.sin(yaw);
+  const roll=-0.21;
+  const cr=Math.cos(roll),sr=Math.sin(roll);
+  const tp=0.17+pitch;
+  const cp=Math.cos(tp),sp=Math.sin(tp);
+
+  const m00=cy*cr,m01=-sr,m02=sy*cr;
+  const m10=cy*sr*cp+sy*sp,m11=cr*cp,m12=sy*sr*cp-cy*sp;
+  const m20=-sy*cp+cy*sr*sp,m21=cr*sp,m22=cy*cp+sy*sr*sp;
+
+  const scale=Math.min(w*0.59,h*0.50)*zoom;
+  const cx=w*0.5,cyCenter=h*0.5,fovDist=3.65;
+
+  function project(p){
+    const x=m00*p[0]+m01*p[1]+m02*p[2];
+    const y=m10*p[0]+m11*p[1]+m12*p[2];
+    const z=m20*p[0]+m21*p[1]+m22*p[2];
+    const persp=fovDist/(fovDist+z);
+    const near=clamp((0.72-z)/1.44,0,1);
+    return {x:cx+x*scale*persp,y:cyCenter+y*scale*persp,cx:x,cy:y,depth:z,persp,near};
+  }
+
+  return {
+    rotMat3:new Float32Array([m00,m10,m20,m01,m11,m21,m02,m12,m22]),
+    scale,cx,cyCenter,fovDist,w,h,yaw,pitch:tp,zoom,project
+  };
+}
+
+function computeRibbonFraming(w,h){
+  const reticleR=Math.min(w*0.375,h*0.412);
+  const baseScale=Math.min(w*0.59,h*0.50);
+  const zoomFactor=clamp((reticleR*1.055)/Math.max(1,baseScale),0.72,0.86);
+  return {reticleR,zoomFactor};
+}
+
+let sharedGlEngine=undefined;
+
+function createWebGLHelixEngine(){
+  if(typeof document==='undefined'||typeof document.createElement!=='function')return null;
+  let glCanvas,gl;
+  try{
+    glCanvas=document.createElement('canvas');
+    if(!glCanvas||typeof glCanvas.getContext!=='function')return null;
+    gl=glCanvas.getContext('webgl',{
+      alpha:false,antialias:true,depth:false,stencil:false,
+      premultipliedAlpha:false,preserveDrawingBuffer:true,powerPreference:'high-performance'
+    });
+  }catch{
+    return null;
+  }
+  if(!gl)return null;
+
+  let contextLost=false;
+  glCanvas.addEventListener?.('webglcontextlost',ev=>{
+    ev.preventDefault?.();
+    contextLost=true;
+    sharedGlEngine=undefined;
+  });
+
+  function compileShader(type,src){
+    const sh=gl.createShader(type);
+    gl.shaderSource(sh,src);
+    gl.compileShader(sh);
+    if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS)){
+      gl.deleteShader(sh);
+      return null;
+    }
+    return sh;
+  }
+  function createProgram(vsSrc,fsSrc){
+    const vs=compileShader(gl.VERTEX_SHADER,vsSrc);
+    const fs=compileShader(gl.FRAGMENT_SHADER,fsSrc);
+    if(!vs||!fs)return null;
+    const prog=gl.createProgram();
+    gl.attachShader(prog,vs);
+    gl.attachShader(prog,fs);
+    gl.linkProgram(prog);
+    if(!gl.getProgramParameter(prog,gl.LINK_STATUS)){
+      gl.deleteProgram(prog);
+      return null;
+    }
+    return prog;
+  }
+
+  const backdropProg=createProgram(
+    `
+    attribute vec2 aPos;
+    varying vec2 vUv;
+    void main(){
+      vUv=aPos*0.5+0.5;
+      gl_Position=vec4(aPos,0.0,1.0);
+    }
+    `,
+    `
+    precision highp float;
+    varying vec2 vUv;
+    uniform vec3 uBgCenter;
+    uniform vec3 uBgMid;
+    uniform vec3 uBgEdge;
+    uniform float uIsDark;
+    uniform float uBgMode;
+    uniform vec3 uBackGlowA;
+    uniform vec2 uBackPosA;
+    uniform vec3 uBackGlowB;
+    uniform vec2 uBackPosB;
+    uniform float uGrainStrength;
+    uniform float uShadowStrength;
+    uniform vec2 uShadowCenter;
+    uniform vec2 uShadowRadius;
+    uniform vec2 uStageRes;
+    uniform vec2 uSubRes;
+    uniform vec2 uSubOffset;
+    uniform vec2 uHelixCenterDom;
+    uniform float uCausticR;
+    uniform float uReticleR;
+    uniform float uDpr;
+    uniform vec3 uReticleInk;
+
+    float hash12(vec2 p){
+      vec3 p3=fract(vec3(p.xyx)*0.1031);
+      p3+=dot(p3,p3.yzx+33.33);
+      return fract((p3.x+p3.y)*p3.z);
+    }
+
+    void main(){
+      vec2 localDom=vec2(vUv.x*uSubRes.x,(1.0-vUv.y)*uSubRes.y);
+      vec2 stageDom=uSubOffset+localDom;
+      vec2 stageUv=vec2(stageDom.x/max(1.0,uStageRes.x),1.0-stageDom.y/max(1.0,uStageRes.y));
+      float stageAspect=uStageRes.x/max(1.0,uStageRes.y);
+      vec2 helixUv=vec2(uHelixCenterDom.x/max(1.0,uStageRes.x),1.0-uHelixCenterDom.y/max(1.0,uStageRes.y));
+
+      vec2 p=stageUv-(helixUv+vec2(-0.01,0.01));
+      p.x*=stageAspect;
+      float dist=length(p);
+      vec3 col=mix(uBgCenter,uBgMid,smoothstep(0.0,0.54,dist));
+      col=mix(col,uBgEdge,smoothstep(0.45,1.18,dist));
+
+      vec2 stageFrag=floor(vec2(stageDom.x,uStageRes.y-stageDom.y)*uDpr)+0.5;
+      float grain=hash12(stageFrag)-0.5;
+
+      vec2 posA=helixUv+(uBackPosA-vec2(0.50,0.50))*vec2(0.78,1.0);
+      vec2 posB=helixUv+(uBackPosB-vec2(0.50,0.50))*vec2(0.78,1.0);
+
+      if(uIsDark>0.5){
+        vec2 dA=(stageUv-posA)*vec2(stageAspect,1.0);
+        vec2 dB=(stageUv-posB)*vec2(stageAspect,1.0);
+        float gA=exp(-dot(dA,dA)*3.1)*0.42+exp(-dot(dA,dA)*9.5)*0.24;
+        float gB=exp(-dot(dB,dB)*3.4)*0.40+exp(-dot(dB,dB)*10.5)*0.22;
+        vec2 dC=(stageUv-helixUv)*vec2(stageAspect*1.1,0.85);
+        float gC=exp(-dot(dC,dC)*4.2)*0.16;
+        col+=uBackGlowA*(gA+gC*0.55)+uBackGlowB*(gB+gC*0.45);
+        float plumeBoost=1.0+(gA+gB)*1.8;
+        col+=vec3(grain*uGrainStrength*plumeBoost);
+        col=max(col,vec3(0.0));
+
+        vec2 g28=abs(fract(stageDom/28.0+0.5)-0.5)*28.0;
+        float gridLine=1.0-smoothstep(0.32,0.92,min(g28.x,g28.y));
+        vec2 g84=abs(fract(stageDom/84.0+0.5)-0.5)*84.0;
+        float gridDot=1.0-smoothstep(0.65,1.35,length(g84));
+        col+=uReticleInk*(gridLine*0.040+gridDot*0.145);
+
+        if(uReticleR>1.0){
+          vec2 dc=vec2(stageDom.x-uHelixCenterDom.x,uHelixCenterDom.y-stageDom.y);
+          float distC=length(dc);
+          float ang=atan(dc.y,dc.x);
+
+          float outerRing=1.0-smoothstep(0.35,1.05,abs(distC-uReticleR));
+          float innerR=uReticleR*0.72;
+          float innerRing=1.0-smoothstep(0.35,1.05,abs(distC-innerR));
+          float arcLen=(ang+3.14159265)*innerR;
+          float dashInner=step(mod(arcLen,6.5),2.5);
+
+          float crossLim=uReticleR*0.16;
+          float crossH=(1.0-smoothstep(0.35,1.0,abs(dc.y)))*step(abs(dc.x),crossLim)*step(mod(abs(dc.x),6.5),2.5);
+          float crossV=(1.0-smoothstep(0.35,1.0,abs(dc.x)))*step(abs(dc.y),crossLim)*step(mod(abs(dc.y),6.5),2.5);
+
+          float degStep=6.283185307/72.0;
+          float tickIdx=floor(ang/degStep+0.5);
+          float tickAng=tickIdx*degStep;
+          float perpDist=abs(ang-tickAng)*distC;
+          float majRem=mod(tickIdx+72.0+0.25,9.0);
+          float isMajor=step(majRem,0.5);
+          float rIn=uReticleR-mix(2.5,5.5,isMajor);
+          float rOut=uReticleR+mix(1.0,4.0,isMajor);
+          float inRad=smoothstep(rIn-0.6,rIn+0.3,distC)*(1.0-smoothstep(rOut-0.3,rOut+0.6,distC));
+          float tickMask=(1.0-smoothstep(0.32,0.95,perpDist))*inRad;
+
+          float retAlpha=outerRing*0.165+innerRing*dashInner*0.120+max(crossH,crossV)*0.130+tickMask*mix(0.16,0.42,isMajor);
+          col+=uReticleInk*retAlpha;
+        }
+      }else{
+        vec2 dA=(stageUv-posA)*vec2(stageAspect,1.0);
+        vec2 dB=(stageUv-posB)*vec2(stageAspect,1.0);
+        float gA=exp(-dot(dA,dA)*2.55)*0.56+exp(-dot(dA,dA)*7.8)*0.26;
+        float gB=exp(-dot(dB,dB)*2.75)*0.54+exp(-dot(dB,dB)*8.2)*0.24;
+        vec2 dSun=(stageUv-(helixUv+vec2(0.0,0.02)))*vec2(stageAspect*1.15,0.88);
+        float gSun=exp(-dot(dSun,dSun)*3.4);
+
+        if(uBgMode<0.5){
+          col=mix(col,uBackGlowA,clamp(gA*0.16,0.0,0.14));
+          col=mix(col,uBackGlowB,clamp(gB*0.14,0.0,0.12));
+        }else if(uBgMode<1.5){
+          vec2 posALoc=helixUv+(uBackPosA-vec2(0.50,0.50));
+          vec2 posBLoc=helixUv+(uBackPosB-vec2(0.50,0.50));
+          vec2 dAL=(stageUv-posALoc)*vec2(stageAspect,1.0);
+          vec2 dBL=(stageUv-posBLoc)*vec2(stageAspect,1.0);
+          float radPx=length(stageDom-uHelixCenterDom);
+          float localMask=uCausticR>1.0?smoothstep(uCausticR*1.15,uCausticR*0.38,radPx):1.0;
+          float gALoc=exp(-dot(dAL,dAL)*5.2)*0.76+exp(-dot(dAL,dAL)*14.0)*0.34;
+          float gBLoc=exp(-dot(dBL,dBL)*5.4)*0.72+exp(-dot(dBL,dBL)*14.5)*0.32;
+          col=mix(col,uBackGlowA,clamp(gALoc*localMask*0.46,0.0,0.40));
+          col=mix(col,uBackGlowB,clamp(gBLoc*localMask*0.44,0.0,0.38));
+          col=mix(col,vec3(1.0,1.0,1.0),gSun*localMask*0.26);
+        }else if(uBgMode<2.5){
+          col=mix(col,uBackGlowA,clamp(gA*0.08,0.0,0.07));
+          col=mix(col,uBackGlowB,clamp(gB*0.06,0.0,0.06));
+        }else{
+          col=mix(col,uBackGlowA,clamp(gA*0.20,0.0,0.18));
+          col=mix(col,uBackGlowB,clamp(gB*0.24,0.0,0.22));
+          col=mix(col,vec3(0.995,0.988,0.972),gSun*0.18);
+          float fiberH=(hash12(vec2(floor(stageFrag.y*0.7),floor(stageFrag.x*0.12)))-0.5);
+          float fiberV=(hash12(vec2(floor(stageFrag.x*0.7),floor(stageFrag.y*0.12)))-0.5);
+          col+=vec3((fiberH+fiberV)*0.006);
+        }
+
+        vec2 g28=abs(fract(stageDom/28.0+0.5)-0.5)*28.0;
+        float gridLine=1.0-smoothstep(0.32,0.92,min(g28.x,g28.y));
+        vec2 g84=abs(fract(stageDom/84.0+0.5)-0.5)*84.0;
+        float gridDot=1.0-smoothstep(0.65,1.35,length(g84));
+        float gridOp=uBgMode>2.5?0.024:0.027;
+        float dotOp=uBgMode>2.5?0.105:0.125;
+        col=mix(col,uReticleInk,gridLine*gridOp+gridDot*dotOp);
+
+        if(uShadowStrength>0.005&&uReticleR>1.0){
+          vec2 sd=(vUv-uShadowCenter)/uShadowRadius;
+          float sDist=dot(sd,sd);
+          float sh=(exp(-sDist*2.1)+exp(-sDist*0.62)*0.40)*uShadowStrength;
+          col=mix(col,uReticleInk,clamp(sh,0.0,0.065));
+        }
+
+        if(uReticleR>1.0){
+          vec2 dc=vec2(stageDom.x-uHelixCenterDom.x,uHelixCenterDom.y-stageDom.y);
+          float distC=length(dc);
+          float ang=atan(dc.y,dc.x);
+
+          float outerRing=1.0-smoothstep(0.35,1.05,abs(distC-uReticleR));
+          col=mix(col,uReticleInk,outerRing*0.14);
+
+          float innerR=uReticleR*0.72;
+          float innerRing=1.0-smoothstep(0.35,1.05,abs(distC-innerR));
+          float arcLen=(ang+3.14159265)*innerR;
+          float dashInner=step(mod(arcLen,6.5),2.5);
+          col=mix(col,uReticleInk,innerRing*dashInner*0.115);
+
+          float crossLim=uReticleR*0.16;
+          float crossH=(1.0-smoothstep(0.35,1.0,abs(dc.y)))*step(abs(dc.x),crossLim)*step(mod(abs(dc.x),6.5),2.5);
+          float crossV=(1.0-smoothstep(0.35,1.0,abs(dc.x)))*step(abs(dc.y),crossLim)*step(mod(abs(dc.y),6.5),2.5);
+          col=mix(col,uReticleInk,max(crossH,crossV)*0.125);
+
+          float degStep=6.283185307/72.0;
+          float tickIdx=floor(ang/degStep+0.5);
+          float tickAng=tickIdx*degStep;
+          float perpDist=abs(ang-tickAng)*distC;
+          float majRem=mod(tickIdx+72.0+0.25,9.0);
+          float isMajor=step(majRem,0.5);
+          float rIn=uReticleR-mix(2.5,5.5,isMajor);
+          float rOut=uReticleR+mix(1.0,4.0,isMajor);
+          float inRad=smoothstep(rIn-0.6,rIn+0.3,distC)*(1.0-smoothstep(rOut-0.3,rOut+0.6,distC));
+          float tickMask=(1.0-smoothstep(0.32,0.95,perpDist))*inRad;
+          col=mix(col,uReticleInk,tickMask*mix(0.14,0.36,isMajor));
+        }
+
+        col+=vec3(grain*uGrainStrength);
+      }
+
+      gl_FragColor=vec4(clamp(col,0.0,1.0),1.0);
+    }
+    `
+  );
+
+  const ribbonProg=createProgram(
+    `
+    precision highp float;
+    attribute vec3 aPos;
+    attribute vec3 aNormal;
+    attribute vec2 aUv;
+    attribute float aTaper;
+    attribute float aCurv;
+
+    uniform mat3 uRot;
+    uniform float uScale;
+    uniform vec2 uRes;
+    uniform vec2 uCenter;
+    uniform float uFov;
+
+    varying vec3 vNormal;
+    varying vec3 vViewPos;
+    varying vec2 vUv;
+    varying float vTaper;
+    varying float vDepthNorm;
+    varying float vCurv;
+
+    void main(){
+      vec3 cPos=uRot*aPos;
+      vec3 cNorm=normalize(uRot*aNormal);
+      float persp=uFov/(uFov+cPos.z);
+      float sx=uCenter.x+cPos.x*uScale*persp;
+      float sy=uCenter.y+cPos.y*uScale*persp;
+      vec2 ndc=vec2((sx/uRes.x)*2.0-1.0,1.0-(sy/uRes.y)*2.0);
+      gl_Position=vec4(ndc,0.0,1.0);
+
+      vNormal=cNorm;
+      vViewPos=cPos;
+      vUv=aUv;
+      vTaper=aTaper;
+      vDepthNorm=clamp((0.72-cPos.z)/1.44,0.0,1.0);
+      vCurv=aCurv;
+    }
+    `,
+    `
+    precision highp float;
+    varying vec3 vNormal;
+    varying vec3 vViewPos;
+    varying vec2 vUv;
+    varying float vTaper;
+    varying float vDepthNorm;
+    varying float vCurv;
+
+    uniform float uFov;
+    uniform float uTime;
+    uniform float uIsDark;
+    uniform float uStyleMode;
+    uniform float uBloomPass;
+    uniform vec3 uBodyColor;
+    uniform vec3 uShadeColor;
+    uniform vec3 uRimColor;
+    uniform vec3 uSpecColor;
+    uniform vec3 uIriColor;
+    uniform float uIriStrength;
+    uniform float uStreamCount;
+    uniform vec3 uStreamColor;
+    uniform vec3 uStreamGlint;
+    uniform float uStreamAlpha;
+    uniform float uBodyOpacity;
+    uniform float uBackFade;
+    uniform float uCausticBoost;
+
+    float hash12(vec2 p){
+      vec3 p3=fract(vec3(p.xyx)*0.1031);
+      p3+=dot(p3,p3.yzx+33.33);
+      return fract((p3.x+p3.y)*p3.z);
+    }
+
+    void main(){
+      vec3 N=normalize(vNormal);
+      vec3 V=normalize(vec3(0.0,0.0,-uFov)-vViewPos);
+      float frontSign=dot(N,V);
+      if(frontSign<0.0)N=-N;
+
+      float ndv=clamp(dot(N,V),0.0,1.0);
+      float fresnel=pow(1.0-ndv,2.35);
+      float edgeAbs=abs(vUv.y);
+
+      vec3 L1=normalize(vec3(-0.48,-0.58,-0.66));
+      vec3 L2=normalize(vec3(0.66,0.34,-0.67));
+      vec3 H1=normalize(L1+V);
+      vec3 H2=normalize(L2+V);
+
+      float diff1=clamp(dot(N,L1)*0.55+0.45,0.0,1.0);
+      float diff2=clamp(dot(N,L2)*0.5+0.5,0.0,1.0);
+      float specSharp=pow(clamp(dot(N,H1),0.0,1.0),68.0);
+      float specSheen=pow(clamp(dot(N,H1),0.0,1.0),14.0);
+      float specRim=pow(clamp(dot(N,H2),0.0,1.0),34.0);
+
+      float depthVis=mix(uBackFade,1.0,pow(vDepthNorm,1.55));
+      float tipMask=smoothstep(0.0,0.055,vUv.x)*smoothstep(1.0,0.945,vUv.x);
+      float edgeSoft=smoothstep(1.0,0.968,edgeAbs);
+
+      float outerRail=exp(-pow((edgeAbs-0.948)/0.030,2.0));
+      float innerBevel=exp(-pow((edgeAbs-0.875)/0.046,2.0));
+      float rimBand=smoothstep(0.70,0.985,edgeAbs);
+
+      float streamSum=0.0;
+      float glintSum=0.0;
+      for(int i=0;i<9;i++){
+        float fi=float(i);
+        if(fi>=uStreamCount)break;
+        float lanePos=mix(-0.78,0.78,(fi+0.5)/uStreamCount);
+        float d=abs(vUv.y-lanePos);
+        float lineW=mix(0.0085,0.0135,1.0-vTaper*0.35);
+        float lineVal=exp(-pow(d/lineW,2.0));
+        float wave=pow(0.5+0.5*sin(vUv.x*16.0-uTime*1.45+fi*1.73),6.0);
+        streamSum+=lineVal*(0.58+0.42*sin(fi*1.2+0.8));
+        glintSum+=lineVal*wave;
+      }
+
+      float caustic=pow(1.0-edgeAbs*edgeAbs,1.2)*pow(vCurv,1.8)*uCausticBoost*depthVis;
+
+      if(uIsDark>0.5){
+        vec3 rimTint=uRimColor;
+        float fluteMod=1.0;
+
+        if(uStyleMode<0.5){
+          float sideMix=smoothstep(-0.55,0.55,vUv.y+sin(vUv.x*6.283-uTime*0.25)*0.25);
+          rimTint=mix(uIriColor,uRimColor,sideMix);
+        }else if(uStyleMode<1.5){
+          float uvMix=0.5+0.5*sin(vUv.x*7.5-vUv.y*1.6-uTime*0.22);
+          rimTint=mix(uRimColor,uIriColor,uvMix*0.85);
+          fluteMod=0.94+0.12*(hash12(gl_FragCoord.xy)-0.5);
+        }else if(uStyleMode<2.5){
+          float flute=0.72+0.28*sin(vUv.y*92.0+vUv.x*24.0);
+          fluteMod=flute;
+          float spPhase=clamp(vUv.x*1.15+0.12*sin(vUv.y*2.0-uTime*0.2),0.0,1.0);
+          vec3 cCyan=vec3(0.031,0.682,0.918);
+          vec3 cViolet=vec3(0.482,0.247,0.894);
+          vec3 cCoral=vec3(0.910,0.302,0.306);
+          rimTint=spPhase<0.52
+            ?mix(cCyan,cViolet,smoothstep(0.08,0.52,spPhase))
+            :mix(cViolet,cCoral,smoothstep(0.52,0.92,spPhase));
+        }else{
+          float iriPhase=0.5+0.5*sin(vUv.x*9.5+vUv.y*2.2-uTime*0.35);
+          rimTint=mix(uRimColor,uIriColor,iriPhase*uIriStrength);
+        }
+
+        if(uBloomPass>0.5){
+          float lum=(outerRail*0.64+fresnel*0.52+specSharp*0.86+glintSum*0.52+caustic*0.92)*depthVis*tipMask*edgeSoft;
+          vec3 emCol=mix(rimTint,uSpecColor,clamp(specSharp*0.78+glintSum*0.45,0.0,1.0));
+          gl_FragColor=vec4(emCol*lum,1.0);
+          return;
+        }
+
+        vec3 baseGlass=mix(uShadeColor,uBodyColor,0.32+0.68*diff1)*fluteMod;
+        vec3 col=baseGlass*(0.72+0.42*diff2);
+        col+=rimTint*(fresnel*0.92+rimBand*0.40)*fluteMod;
+        col+=rimTint*outerRail*1.05;
+        col+=uSpecColor*(specSharp*1.12+specSheen*0.24+innerBevel*0.28*diff1);
+        col+=mix(rimTint,uIriColor,0.5)*specRim*0.40;
+        col+=mix(uStreamColor,rimTint,0.55)*streamSum*uStreamAlpha;
+        col+=uStreamGlint*glintSum*0.82;
+        col+=mix(rimTint,uSpecColor,0.38)*caustic*0.95;
+
+        float coreAlpha=uBodyOpacity*(0.46+0.54*(1.0-ndv));
+        float alpha=(coreAlpha+fresnel*0.50+outerRail*0.58+streamSum*0.28+caustic*0.38)*depthVis*tipMask*edgeSoft;
+        gl_FragColor=vec4(col,clamp(alpha,0.0,0.96));
+        return;
+      }
+
+      if(uStyleMode<4.5){
+        float sideMix=smoothstep(-0.58,0.58,vUv.y+sin(vUv.x*6.283-uTime*0.22)*0.24);
+        float cobW=smoothstep(0.30,0.94,sideMix);
+        float orgW=smoothstep(0.30,0.94,1.0-sideMix);
+        vec3 cCobLight=vec3(0.18,0.42,0.92);
+        vec3 cCobDeep=vec3(0.000,0.184,0.655);
+        vec3 cOrgLight=vec3(0.976,0.48,0.14);
+        vec3 cOrgDeep=vec3(0.918,0.345,0.047);
+
+        if(uBloomPass>0.5){
+          float lum=(specSharp*0.85+innerBevel*0.40+glintSum*0.44+caustic*0.36)*depthVis*tipMask*edgeSoft*0.28;
+          gl_FragColor=vec4(uSpecColor*lum,1.0);
+          return;
+        }
+
+        float backCool=frontSign<0.0?0.74:1.0;
+        vec3 pearlBody=mix(uShadeColor,uBodyColor,clamp((0.40+0.60*diff1)*backCool,0.0,1.0));
+        pearlBody=mix(pearlBody,vec3(0.84,0.90,1.00),cobW*(0.32+0.26*(1.0-diff1)));
+        pearlBody=mix(pearlBody,vec3(1.00,0.91,0.84),orgW*(0.30+0.24*(1.0-diff1)));
+        vec3 col=mix(pearlBody,uSpecColor,clamp(specSheen*0.72+caustic*0.34,0.0,0.88));
+
+        vec3 edgeTint=vec3(0.22,0.26,0.35);
+        edgeTint=mix(edgeTint,mix(cCobLight,cCobDeep,fresnel*0.68+0.30),cobW*0.86);
+        edgeTint=mix(edgeTint,mix(cOrgLight,cOrgDeep,fresnel*0.68+0.30),orgW*0.86);
+        col=mix(col,edgeTint,clamp(fresnel*0.68+rimBand*0.34,0.0,0.86));
+        vec3 railCol=mix(vec3(0.11,0.13,0.16),cCobDeep,cobW*0.82);
+        railCol=mix(railCol,cOrgDeep,orgW*0.82);
+        col=mix(col,railCol,outerRail*0.88*(0.55+0.45*depthVis));
+
+        col=mix(col,uSpecColor,clamp(innerBevel*0.92*(0.45+0.55*diff1)+specSharp*1.00+specRim*0.44,0.0,0.99));
+        float fFade=smoothstep(0.06,0.30,ndv);
+        vec3 sCol=mix(vec3(0.28,0.36,0.54),cCobLight,cobW*0.75);
+        sCol=mix(sCol,cOrgLight,orgW*0.75);
+        col=mix(col,sCol,clamp(streamSum*uStreamAlpha*fFade*(0.45+0.55*depthVis),0.0,0.46));
+        col=mix(col,uSpecColor,clamp(glintSum*0.82*fFade*depthVis,0.0,0.95));
+
+        float coreAlpha=uBodyOpacity*(0.46+0.54*(1.0-ndv));
+        float alpha=(coreAlpha+fresnel*0.42+outerRail*0.52+innerBevel*0.24+streamSum*0.18*fFade+specSharp*0.40)*depthVis*tipMask*edgeSoft;
+        gl_FragColor=vec4(col,clamp(alpha,0.0,0.94));
+      }else if(uStyleMode<5.5){
+        float sideMix=smoothstep(-0.56,0.56,vUv.y+sin(vUv.x*6.283-uTime*0.25)*0.24);
+        float cobW=smoothstep(0.26,0.92,sideMix);
+        float orgW=smoothstep(0.26,0.92,1.0-sideMix);
+        vec3 cCobLight=vec3(0.32,0.62,0.99);
+        vec3 cCobDeep=vec3(0.02,0.23,0.76);
+        vec3 cOrgLight=vec3(0.99,0.60,0.26);
+        vec3 cOrgDeep=vec3(0.918,0.345,0.047);
+
+        vec3 dichroTint=vec3(0.975,0.985,1.000);
+        dichroTint=mix(dichroTint,mix(cCobLight,cCobDeep,fresnel*0.64+(1.0-diff1)*0.34),cobW);
+        dichroTint=mix(dichroTint,mix(cOrgLight,cOrgDeep,fresnel*0.64+(1.0-diff1)*0.34),orgW);
+
+        if(uBloomPass>0.5){
+          float lum=(specSharp*0.94+innerBevel*0.52+glintSum*0.54+caustic*0.68)*depthVis*tipMask*edgeSoft*0.40;
+          vec3 emCol=mix(dichroTint,uSpecColor,0.64);
+          gl_FragColor=vec4(emCol*lum,1.0);
+          return;
+        }
+
+        vec3 softBody=vec3(0.975,0.988,1.000);
+        softBody=mix(softBody,vec3(0.76,0.87,1.00),cobW*(0.48+0.36*(1.0-diff1)));
+        softBody=mix(softBody,vec3(1.00,0.86,0.74),orgW*(0.48+0.36*(1.0-diff1)));
+        if(frontSign<0.0){
+          softBody=mix(softBody,dichroTint,0.30);
+        }
+        vec3 col=mix(softBody,uSpecColor,clamp(specSheen*0.62+caustic*0.40,0.0,0.86));
+        col=mix(col,dichroTint,clamp(fresnel*0.84+rimBand*0.48,0.0,0.94));
+        vec3 edgeDeep=mix(vec3(0.22,0.34,0.56),cCobDeep,cobW);
+        edgeDeep=mix(edgeDeep,cOrgDeep,orgW);
+        col=mix(col,edgeDeep,outerRail*0.84*depthVis);
+        col=mix(col,uSpecColor,clamp(innerBevel*0.95*(0.44+0.56*diff1)+specSharp*1.00+specRim*0.52,0.0,0.99));
+        float fFade=smoothstep(0.06,0.28,ndv);
+        vec3 threadCol=mix(vec3(0.28,0.42,0.68),cCobDeep,cobW);
+        threadCol=mix(threadCol,cOrgDeep,orgW);
+        col=mix(col,threadCol,clamp(streamSum*uStreamAlpha*fFade*depthVis,0.0,0.54));
+        col=mix(col,uSpecColor,clamp(glintSum*0.92*fFade*depthVis,0.0,0.99));
+
+        float coreAlpha=uBodyOpacity*(0.48+0.52*(1.0-ndv));
+        float alpha=(coreAlpha+fresnel*0.48+outerRail*0.58+innerBevel*0.26+streamSum*0.22*fFade+specSharp*0.44)*depthVis*tipMask*edgeSoft;
+        gl_FragColor=vec4(col,clamp(alpha,0.0,0.95));
+      }else if(uStyleMode<6.5){
+        if(uBloomPass>0.5){gl_FragColor=vec4(0.0,0.0,0.0,1.0);return;}
+
+        float sideMix=smoothstep(-0.62,0.62,vUv.y+sin(vUv.x*6.283-uTime*0.22)*0.24);
+        float cobW=smoothstep(0.36,0.96,sideMix);
+        float orgW=smoothstep(0.36,0.96,1.0-sideMix);
+        float isBackFace=frontSign<0.0?1.0:0.0;
+        float backTone=mix(1.0,0.74,isBackFace);
+        vec3 blueprintFold=vec3(0.62,0.69,0.79);
+        vec3 sunlitCrest=vec3(0.973,0.980,0.988);
+        vec3 glassBody=mix(blueprintFold,sunlitCrest,clamp((0.36+0.64*diff1)*backTone,0.0,1.0));
+        glassBody=mix(glassBody,vec3(0.76,0.84,0.96),cobW*(0.20+0.16*(1.0-diff1)));
+        glassBody=mix(glassBody,vec3(0.96,0.87,0.80),orgW*(0.15+0.13*(1.0-diff1)));
+        glassBody=mix(glassBody,vec3(0.45,0.52,0.64),clamp(fresnel*0.34+rimBand*0.18,0.0,0.46));
+        glassBody=mix(glassBody,uSpecColor,clamp(specSheen*0.72+innerBevel*0.72*(0.45+0.55*diff1)+specSharp*0.98,0.0,0.97));
+
+        float interiorContours=0.0;
+        for(int i=0;i<5;i++){
+          float fi=float(i);
+          float lanePos=mix(-0.68,0.68,fi/4.0);
+          float d=abs(vUv.y-lanePos);
+          float w=mix(0.010,0.015,1.0-vTaper*0.45);
+          float line=exp(-pow(d/w,2.0));
+          float wt=(i==2)?0.86:0.66;
+          interiorContours+=line*wt;
+        }
+        float foreshortenFade=smoothstep(0.08,0.36,ndv)*smoothstep(0.16,0.52,vTaper);
+        float shadeCurve=clamp((1.0-diff1*0.84)*0.58+fresnel*0.48+isBackFace*0.14,0.0,1.0);
+        float threadAlpha=clamp(interiorContours,0.0,1.0)*foreshortenFade*mix(0.14,0.34,shadeCurve);
+
+        float railHalf=mix(0.016,0.023,1.0-vTaper*0.40);
+        float dRail=abs(edgeAbs-0.960);
+        float crispEdge=1.0-smoothstep(railHalf*0.52,railHalf*1.18,dRail);
+        float backRailAtten=mix(1.0,0.50,clamp(isBackFace*0.85+(1.0-vDepthNorm)*0.65,0.0,1.0));
+        float railAlpha=crispEdge*mix(0.84,0.96,fresnel*0.45+(1.0-diff1)*0.35)*backRailAtten;
+        float l3EdgeSoft=smoothstep(1.0,0.986,edgeAbs);
+
+        vec3 pitchInk=vec3(0.067,0.078,0.102);
+        vec3 backSlate=vec3(0.294,0.333,0.388);
+        vec3 railInk=mix(pitchInk,backSlate,clamp(isBackFace*0.82+(1.0-vDepthNorm)*0.55,0.0,1.0));
+        vec3 silkInk=mix(vec3(0.26,0.33,0.45),pitchInk,0.46);
+
+        float bodyAlpha=mix(0.44,0.68,shadeCurve*0.42+fresnel*0.38);
+        vec3 col=mix(glassBody,silkInk,clamp(threadAlpha*1.12,0.0,0.56));
+        col=mix(col,railInk,clamp(railAlpha,0.0,0.98));
+
+        float outAlpha=max(bodyAlpha,max(threadAlpha,railAlpha))*depthVis*tipMask*l3EdgeSoft;
+        gl_FragColor=vec4(col,clamp(outAlpha,0.0,0.96));
+      }else{
+        float sideMix=smoothstep(-0.58,0.58,vUv.y+sin(vUv.x*6.283-uTime*0.22)*0.24);
+        float cobW=smoothstep(0.28,0.92,sideMix);
+        float orgW=smoothstep(0.28,0.92,1.0-sideMix);
+        vec3 cCobLight=vec3(0.14,0.40,0.88);
+        vec3 cCobDeep=vec3(0.000,0.184,0.655);
+        vec3 cOrgLight=vec3(0.98,0.50,0.14);
+        vec3 cOrgDeep=vec3(0.918,0.345,0.047);
+
+        if(uBloomPass>0.5){
+          float lum=(specSharp*0.92+innerBevel*0.50+glintSum*0.52+caustic*0.44)*depthVis*tipMask*edgeSoft*0.34;
+          gl_FragColor=vec4(mix(vec3(1.00,0.98,0.93),uSpecColor,0.78)*lum,1.0);
+          return;
+        }
+
+        float backDepth=frontSign<0.0?0.76:1.0;
+        vec3 porcelain=mix(uShadeColor,uBodyColor,clamp((0.40+0.60*diff1)*backDepth,0.0,1.0));
+        porcelain=mix(porcelain,vec3(0.85,0.90,0.98),cobW*(0.32+0.24*(1.0-diff1)));
+        porcelain=mix(porcelain,vec3(1.00,0.90,0.81),orgW*(0.32+0.24*(1.0-diff1)));
+        vec3 col=mix(porcelain,uSpecColor,clamp(specSheen*0.84+caustic*0.38,0.0,0.92));
+
+        vec3 rimTint=vec3(0.32,0.37,0.46);
+        rimTint=mix(rimTint,mix(cCobLight,cCobDeep,fresnel*0.68+0.28),cobW);
+        rimTint=mix(rimTint,mix(cOrgLight,cOrgDeep,fresnel*0.68+0.28),orgW);
+        col=mix(col,rimTint,clamp(fresnel*0.74+rimBand*0.40,0.0,0.90));
+        vec3 railCol=mix(vec3(0.18,0.21,0.26),cCobDeep,cobW);
+        railCol=mix(railCol,cOrgDeep,orgW);
+        col=mix(col,railCol,outerRail*0.86*(0.55+0.45*depthVis));
+
+        col=mix(col,uSpecColor,clamp(innerBevel*0.98*(0.50+0.50*diff1)+specSharp*1.00+specRim*0.52,0.0,0.99));
+        float fFade=smoothstep(0.06,0.30,ndv);
+        vec3 sCol=mix(uStreamColor,cCobLight,cobW*0.70);
+        sCol=mix(sCol,cOrgLight,orgW*0.70);
+        col=mix(col,sCol,clamp(streamSum*uStreamAlpha*fFade*(0.48+0.52*depthVis),0.0,0.52));
+        col=mix(col,uStreamGlint,clamp(glintSum*0.90*fFade*depthVis,0.0,0.98));
+
+        float coreAlpha=uBodyOpacity*(0.48+0.52*(1.0-ndv));
+        float alpha=(coreAlpha+fresnel*0.46+outerRail*0.56+innerBevel*0.28+streamSum*0.18*fFade+specSharp*0.44)*depthVis*tipMask*edgeSoft;
+        gl_FragColor=vec4(col,clamp(alpha,0.0,0.95));
+      }
+    }
+    `
+  );
+
+  const arcProg=createProgram(
+    `
+    precision highp float;
+    attribute vec2 aScreen;
+    attribute float aSide;
+    attribute float aAlong;
+    attribute vec4 aColor;
+    attribute float aSharp;
+    uniform vec2 uRes;
+    varying float vSide;
+    varying float vAlong;
+    varying vec4 vColor;
+    varying float vSharp;
+    void main(){
+      vec2 ndc=vec2((aScreen.x/uRes.x)*2.0-1.0,1.0-(aScreen.y/uRes.y)*2.0);
+      gl_Position=vec4(ndc,0.0,1.0);
+      vSide=aSide;vAlong=aAlong;vColor=aColor;vSharp=aSharp;
+    }
+    `,
+    `
+    precision highp float;
+    varying float vSide;
+    varying float vAlong;
+    varying vec4 vColor;
+    varying float vSharp;
+    void main(){
+      float r=abs(vSide);
+      float core=exp(-r*r*mix(3.2,7.6,vSharp));
+      float sheath=exp(-r*r*1.8)*mix(0.40,0.28,vSharp);
+      float endFade=smoothstep(0.0,0.035,vAlong)*smoothstep(1.0,0.965,vAlong);
+      float profile=(core+sheath)*endFade;
+      vec3 col=vColor.rgb+vec3(0.24)*core*vSharp;
+      gl_FragColor=vec4(col,vColor.a*profile);
+    }
+    `
+  );
+
+  const partProg=createProgram(
+    `
+    precision highp float;
+    attribute vec2 aScreen;
+    attribute float aSize;
+    attribute vec4 aColor;
+    attribute float aBokeh;
+    uniform vec2 uRes;
+    uniform float uDpr;
+    varying vec4 vColor;
+    varying float vBokeh;
+    void main(){
+      vec2 ndc=vec2((aScreen.x/uRes.x)*2.0-1.0,1.0-(aScreen.y/uRes.y)*2.0);
+      gl_Position=vec4(ndc,0.0,1.0);
+      gl_PointSize=clamp(aSize*uDpr,1.5,48.0*uDpr);
+      vColor=aColor;vBokeh=aBokeh;
+    }
+    `,
+    `
+    precision highp float;
+    varying vec4 vColor;
+    varying float vBokeh;
+    uniform float uIsDark;
+    void main(){
+      vec2 p=gl_PointCoord*2.0-1.0;
+      float r2=dot(p,p);
+      if(r2>1.0)discard;
+      float r=sqrt(r2);
+      if(uIsDark>0.5){
+        float sharpDisc=smoothstep(0.58,0.14,r)+exp(-r2*5.0)*0.35;
+        float softBokeh=smoothstep(1.0,0.15,r)*0.65+exp(-r2*2.5)*0.25;
+        float mask=mix(sharpDisc,softBokeh,vBokeh);
+        gl_FragColor=vec4(vColor.rgb,clamp(vColor.a*mask,0.0,1.0));
+      }else{
+        float coreGlow=smoothstep(0.46,0.04,r)*0.76;
+        float softHalo=exp(-r2*4.4)*0.44;
+        vec2 sp=p-vec2(-0.10,-0.10);
+        float specPin=exp(-dot(sp,sp)*18.0);
+        float nearMask=clamp(coreGlow+softHalo,0.0,1.0);
+        vec3 nearCol=mix(vColor.rgb,vec3(1.0),clamp(specPin*0.72+exp(-r2*9.0)*0.22,0.0,0.88));
+        float farMask=exp(-r2*2.5)*0.34+smoothstep(0.92,0.22,r)*0.16;
+        vec3 farCol=mix(vColor.rgb,vec3(0.97,0.985,1.00),0.44);
+        vec3 col=mix(nearCol,farCol,vBokeh);
+        float mask=mix(nearMask,farMask,vBokeh);
+        gl_FragColor=vec4(col,clamp(vColor.a*mask,0.0,1.0));
+      }
+    }
+    `
+  );
+
+  const nodeProg=createProgram(
+    `
+    precision highp float;
+    attribute vec2 aScreen;
+    attribute float aSize;
+    attribute vec3 aGemColor;
+    attribute vec3 aHaloColor;
+    attribute vec4 aMeta;
+    uniform vec2 uRes;
+    uniform float uDpr;
+    varying vec3 vGem;
+    varying vec3 vHalo;
+    varying vec4 vMeta;
+    void main(){
+      vec2 ndc=vec2((aScreen.x/uRes.x)*2.0-1.0,1.0-(aScreen.y/uRes.y)*2.0);
+      gl_Position=vec4(ndc,0.0,1.0);
+      gl_PointSize=clamp(aSize*uDpr,4.0,88.0*uDpr);
+      vGem=aGemColor;vHalo=aHaloColor;vMeta=aMeta;
+    }
+    `,
+    `
+    precision highp float;
+    varying vec3 vGem;
+    varying vec3 vHalo;
+    varying vec4 vMeta;
+    uniform vec3 uCoreColor;
+    uniform float uIsDark;
+    uniform float uTime;
+    uniform float uBloomPass;
+
+    void main(){
+      vec2 p=gl_PointCoord*2.0-1.0;
+      float r=length(p);
+      if(r>1.0)discard;
+
+      float alpha=vMeta.x;
+      float ringStr=vMeta.y;
+      float isFocus=vMeta.z;
+      float retStr=vMeta.w;
+
+      float aura=exp(-r*r*(isFocus>0.5?5.6:9.2));
+      float softBloom=exp(-r*3.8)*(isFocus>0.5?0.30:0.16);
+
+      if(uBloomPass>0.5){
+        float b=(aura*0.54+softBloom)*alpha*(isFocus>0.5?0.56:0.26);
+        if(uIsDark<0.5)b*=0.28;
+        gl_FragColor=vec4(mix(vGem,vHalo,isFocus)*b,1.0);
+        return;
+      }
+
+      float gemR=isFocus>0.5?0.21:0.30;
+      float gemBody=smoothstep(gemR+0.05,gemR-0.035,r);
+      float specD=length(p-vec2(-gemR*0.24,-gemR*0.24));
+      float pinpoint=exp(-pow(specD/(gemR*0.45),2.0));
+      float gemRim=exp(-pow((r-gemR*0.80)/0.042,2.0))*0.45;
+
+      float ringR=isFocus>0.5?0.52:0.60;
+      float ringW=isFocus>0.5?0.019:0.026;
+      float haloRing=exp(-pow((r-ringR)/ringW,2.0))*ringStr;
+
+      float angle=atan(p.y,p.x)+uTime*(isFocus>0.5?0.48:0.16);
+      float arcDash=smoothstep(0.15,0.45,abs(sin(angle*2.0)));
+      float outerOrb=exp(-pow((r-0.76)/0.016,2.0))*retStr*arcDash*(isFocus>0.5?0.82:0.48);
+
+      float star=0.0;
+      if(isFocus>0.5&&uIsDark>0.5){
+        float sx=exp(-abs(p.y)*32.0)*exp(-abs(p.x)*4.6);
+        float sy=exp(-abs(p.x)*32.0)*exp(-abs(p.y)*4.6);
+        star=(sx+sy)*0.36;
+      }
+
+      vec3 col=mix(vHalo,vGem,clamp(gemBody+aura*0.4,0.0,1.0));
+      col=mix(col,uCoreColor,clamp(pinpoint*(uIsDark>0.5?0.90:0.58)+gemRim*0.36+star*0.70,0.0,1.0));
+      if(haloRing+outerOrb>0.02){
+        col=mix(col,vHalo,clamp((haloRing+outerOrb)*0.9,0.0,1.0));
+      }
+
+      float totalA=max(gemBody,max(haloRing*0.80,max(outerOrb*0.74,aura*(isFocus>0.5?0.30:0.16)+star*0.45)));
+      gl_FragColor=vec4(col,clamp(totalA*alpha,0.0,1.0));
+    }
+    `
+  );
+
+  const blurProg=createProgram(
+    `attribute vec2 aPos; varying vec2 vUv; void main(){ vUv=aPos*0.5+0.5; gl_Position=vec4(aPos,0.0,1.0); }`,
+    `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uTex;
+    uniform vec2 uDir;
+    void main(){
+      vec4 sum=texture2D(uTex,vUv)*0.227027;
+      sum+=texture2D(uTex,vUv+uDir*1.384615)*0.316216;
+      sum+=texture2D(uTex,vUv-uDir*1.384615)*0.316216;
+      sum+=texture2D(uTex,vUv+uDir*3.230769)*0.070270;
+      sum+=texture2D(uTex,vUv-uDir*3.230769)*0.070270;
+      gl_FragColor=sum;
+    }
+    `
+  );
+
+  const compProg=createProgram(
+    `attribute vec2 aPos; varying vec2 vUv; void main(){ vUv=aPos*0.5+0.5; gl_Position=vec4(aPos,0.0,1.0); }`,
+    `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uTex;
+    uniform float uGain;
+    void main(){ gl_FragColor=vec4(texture2D(uTex,vUv).rgb*uGain,1.0); }
+    `
+  );
+
+  if(!backdropProg||!ribbonProg||!arcProg||!partProg||!nodeProg||!blurProg||!compProg)return null;
+
+  const quadBuf=gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER,quadBuf);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+
+  const ribbonVbo=gl.createBuffer();
+  const ribbonIbo=gl.createBuffer();
+  const arcVbo=gl.createBuffer();
+  const partVbo=gl.createBuffer();
+  const nodeVbo=gl.createBuffer();
+
+  let uploadedModel=null,sortedIndices=null,stripOrder=null;
+  function ensureRibbonBuffers(ribbonModel){
+    if(uploadedModel===ribbonModel)return;
+    uploadedModel=ribbonModel;
+    gl.bindBuffer(gl.ARRAY_BUFFER,ribbonVbo);
+    gl.bufferData(gl.ARRAY_BUFFER,ribbonModel.ribbonVerts,gl.STATIC_DRAW);
+    const needIdx=ribbonModel.U_STEPS*ribbonModel.V_STEPS*6;
+    if(!sortedIndices||sortedIndices.length!==needIdx){
+      sortedIndices=new Uint16Array(needIdx);
+    }
+    if(!stripOrder||stripOrder.length!==ribbonModel.U_STEPS){
+      stripOrder=Array.from({length:ribbonModel.U_STEPS},(_,i)=>({ui:i,depth:0}));
+    }
+  }
+
+  let bloomW=0,bloomH=0,fboA=null,texA=null,fboB=null,texB=null;
+  function createFbo(w,h){
+    const tex=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,tex);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+    const fbo=gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    return {fbo,tex};
+  }
+  function ensureCanvasSize(pw,ph){
+    if(glCanvas.width!==pw||glCanvas.height!==ph){
+      glCanvas.width=pw;
+      glCanvas.height=ph;
+    }
+  }
+  function ensureBloomSize(pw,ph){
+    const bw=Math.max(64,Math.round(pw*0.45));
+    const bh=Math.max(64,Math.round(ph*0.45));
+    if(bw!==bloomW||bh!==bloomH){
+      if(fboA){gl.deleteFramebuffer(fboA);gl.deleteTexture(texA);}
+      if(fboB){gl.deleteFramebuffer(fboB);gl.deleteTexture(texB);}
+      const a=createFbo(bw,bh),b=createFbo(bw,bh);
+      fboA=a.fbo;texA=a.tex;fboB=b.fbo;texB=b.tex;
+      bloomW=bw;bloomH=bh;
+    }
+  }
+
+  const loc={
+    bg:{
+      aPos:gl.getAttribLocation(backdropProg,'aPos'),
+      uBgCenter:gl.getUniformLocation(backdropProg,'uBgCenter'),
+      uBgMid:gl.getUniformLocation(backdropProg,'uBgMid'),
+      uBgEdge:gl.getUniformLocation(backdropProg,'uBgEdge'),
+      uIsDark:gl.getUniformLocation(backdropProg,'uIsDark'),
+      uBgMode:gl.getUniformLocation(backdropProg,'uBgMode'),
+      uBackGlowA:gl.getUniformLocation(backdropProg,'uBackGlowA'),
+      uBackPosA:gl.getUniformLocation(backdropProg,'uBackPosA'),
+      uBackGlowB:gl.getUniformLocation(backdropProg,'uBackGlowB'),
+      uBackPosB:gl.getUniformLocation(backdropProg,'uBackPosB'),
+      uGrainStrength:gl.getUniformLocation(backdropProg,'uGrainStrength'),
+      uShadowStrength:gl.getUniformLocation(backdropProg,'uShadowStrength'),
+      uShadowCenter:gl.getUniformLocation(backdropProg,'uShadowCenter'),
+      uShadowRadius:gl.getUniformLocation(backdropProg,'uShadowRadius'),
+      uStageRes:gl.getUniformLocation(backdropProg,'uStageRes'),
+      uSubRes:gl.getUniformLocation(backdropProg,'uSubRes'),
+      uSubOffset:gl.getUniformLocation(backdropProg,'uSubOffset'),
+      uHelixCenterDom:gl.getUniformLocation(backdropProg,'uHelixCenterDom'),
+      uCausticR:gl.getUniformLocation(backdropProg,'uCausticR'),
+      uReticleR:gl.getUniformLocation(backdropProg,'uReticleR'),
+      uDpr:gl.getUniformLocation(backdropProg,'uDpr'),
+      uReticleInk:gl.getUniformLocation(backdropProg,'uReticleInk')
+    },
+    rib:{
+      aPos:gl.getAttribLocation(ribbonProg,'aPos'),
+      aNormal:gl.getAttribLocation(ribbonProg,'aNormal'),
+      aUv:gl.getAttribLocation(ribbonProg,'aUv'),
+      aTaper:gl.getAttribLocation(ribbonProg,'aTaper'),
+      aCurv:gl.getAttribLocation(ribbonProg,'aCurv'),
+      uRot:gl.getUniformLocation(ribbonProg,'uRot'),
+      uScale:gl.getUniformLocation(ribbonProg,'uScale'),
+      uRes:gl.getUniformLocation(ribbonProg,'uRes'),
+      uCenter:gl.getUniformLocation(ribbonProg,'uCenter'),
+      uFov:gl.getUniformLocation(ribbonProg,'uFov'),
+      uTime:gl.getUniformLocation(ribbonProg,'uTime'),
+      uIsDark:gl.getUniformLocation(ribbonProg,'uIsDark'),
+      uStyleMode:gl.getUniformLocation(ribbonProg,'uStyleMode'),
+      uBloomPass:gl.getUniformLocation(ribbonProg,'uBloomPass'),
+      uBodyColor:gl.getUniformLocation(ribbonProg,'uBodyColor'),
+      uShadeColor:gl.getUniformLocation(ribbonProg,'uShadeColor'),
+      uRimColor:gl.getUniformLocation(ribbonProg,'uRimColor'),
+      uSpecColor:gl.getUniformLocation(ribbonProg,'uSpecColor'),
+      uIriColor:gl.getUniformLocation(ribbonProg,'uIriColor'),
+      uIriStrength:gl.getUniformLocation(ribbonProg,'uIriStrength'),
+      uStreamCount:gl.getUniformLocation(ribbonProg,'uStreamCount'),
+      uStreamColor:gl.getUniformLocation(ribbonProg,'uStreamColor'),
+      uStreamGlint:gl.getUniformLocation(ribbonProg,'uStreamGlint'),
+      uStreamAlpha:gl.getUniformLocation(ribbonProg,'uStreamAlpha'),
+      uBodyOpacity:gl.getUniformLocation(ribbonProg,'uBodyOpacity'),
+      uBackFade:gl.getUniformLocation(ribbonProg,'uBackFade'),
+      uCausticBoost:gl.getUniformLocation(ribbonProg,'uCausticBoost')
+    },
+    arc:{
+      aScreen:gl.getAttribLocation(arcProg,'aScreen'),
+      aSide:gl.getAttribLocation(arcProg,'aSide'),
+      aAlong:gl.getAttribLocation(arcProg,'aAlong'),
+      aColor:gl.getAttribLocation(arcProg,'aColor'),
+      aSharp:gl.getAttribLocation(arcProg,'aSharp'),
+      uRes:gl.getUniformLocation(arcProg,'uRes')
+    },
+    part:{
+      aScreen:gl.getAttribLocation(partProg,'aScreen'),
+      aSize:gl.getAttribLocation(partProg,'aSize'),
+      aColor:gl.getAttribLocation(partProg,'aColor'),
+      aBokeh:gl.getAttribLocation(partProg,'aBokeh'),
+      uRes:gl.getUniformLocation(partProg,'uRes'),
+      uDpr:gl.getUniformLocation(partProg,'uDpr'),
+      uIsDark:gl.getUniformLocation(partProg,'uIsDark')
+    },
+    node:{
+      aScreen:gl.getAttribLocation(nodeProg,'aScreen'),
+      aSize:gl.getAttribLocation(nodeProg,'aSize'),
+      aGemColor:gl.getAttribLocation(nodeProg,'aGemColor'),
+      aHaloColor:gl.getAttribLocation(nodeProg,'aHaloColor'),
+      aMeta:gl.getAttribLocation(nodeProg,'aMeta'),
+      uRes:gl.getUniformLocation(nodeProg,'uRes'),
+      uDpr:gl.getUniformLocation(nodeProg,'uDpr'),
+      uCoreColor:gl.getUniformLocation(nodeProg,'uCoreColor'),
+      uIsDark:gl.getUniformLocation(nodeProg,'uIsDark'),
+      uTime:gl.getUniformLocation(nodeProg,'uTime'),
+      uBloomPass:gl.getUniformLocation(nodeProg,'uBloomPass')
+    },
+    blur:{aPos:gl.getAttribLocation(blurProg,'aPos'),uTex:gl.getUniformLocation(blurProg,'uTex'),uDir:gl.getUniformLocation(blurProg,'uDir')},
+    comp:{aPos:gl.getAttribLocation(compProg,'aPos'),uTex:gl.getUniformLocation(compProg,'uTex'),uGain:gl.getUniformLocation(compProg,'uGain')}
+  };
+
+  function drawFullscreenQuad(aPosLoc){
+    gl.bindBuffer(gl.ARRAY_BUFFER,quadBuf);
+    gl.enableVertexAttribArray(aPosLoc);
+    gl.vertexAttribPointer(aPosLoc,2,gl.FLOAT,false,0,0);
+    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+    gl.disableVertexAttribArray(aPosLoc);
+  }
+
+  function drawBackdropQuad(profile,stageMetrics,dpr,reticleR,cam){
+    gl.useProgram(backdropProg);
+    gl.uniform3fv(loc.bg.uBgCenter,profile.bgCenter);
+    gl.uniform3fv(loc.bg.uBgMid,profile.bgMid);
+    gl.uniform3fv(loc.bg.uBgEdge,profile.bgEdge);
+    gl.uniform1f(loc.bg.uIsDark,profile.isDark);
+    gl.uniform1f(loc.bg.uBgMode,profile.bgMode);
+    gl.uniform3fv(loc.bg.uBackGlowA,profile.backGlowA);
+    gl.uniform2fv(loc.bg.uBackPosA,profile.backPosA);
+    gl.uniform3fv(loc.bg.uBackGlowB,profile.backGlowB);
+    gl.uniform2fv(loc.bg.uBackPosB,profile.backPosB);
+    gl.uniform1f(loc.bg.uGrainStrength,profile.grainStrength);
+    gl.uniform1f(loc.bg.uShadowStrength,reticleR>1.0?profile.shadowStrength:0.0);
+    const shX=cam?(0.50+Math.sin(cam.yaw)*0.014):0.50;
+    const shY=cam?(0.085-cam.pitch*0.03):0.085;
+    const shZoom=cam?cam.zoom:0.84;
+    gl.uniform2f(loc.bg.uShadowCenter,shX,clamp(shY,0.04,0.16));
+    gl.uniform2f(loc.bg.uShadowRadius,0.24*shZoom,0.044*shZoom);
+    gl.uniform2f(loc.bg.uStageRes,stageMetrics.stageW,stageMetrics.stageH);
+    gl.uniform2f(loc.bg.uSubRes,stageMetrics.subW,stageMetrics.subH);
+    gl.uniform2f(loc.bg.uSubOffset,stageMetrics.offX,stageMetrics.offY);
+    gl.uniform2f(loc.bg.uHelixCenterDom,stageMetrics.helixCx,stageMetrics.helixCy);
+    gl.uniform1f(loc.bg.uCausticR,stageMetrics.causticR);
+    gl.uniform1f(loc.bg.uReticleR,reticleR);
+    gl.uniform1f(loc.bg.uDpr,dpr);
+    gl.uniform3fv(loc.bg.uReticleInk,profile.reticleInk);
+    drawFullscreenQuad(loc.bg.aPos);
+  }
+
+  function appendArcBandStrips(bands,projPts,halfWidthBase,col,alpha,sharp,depthScale){
+    const n=projPts.length;
+    for(let i=0;i<n-1;i++){
+      const p0=projPts[i],p1=projPts[i+1];
+      const t0=i/(n-1),t1=(i+1)/(n-1);
+      const dx=p1.x-p0.x,dy=p1.y-p0.y;
+      const len=Math.hypot(dx,dy)||1;
+      const nx=-dy/len,ny=dx/len;
+      const tap0=0.62+0.38*Math.sin(Math.PI*t0);
+      const tap1=0.62+0.38*Math.sin(Math.PI*t1);
+      const w0=halfWidthBase*tap0*(0.70+0.36*p0.near);
+      const w1=halfWidthBase*tap1*(0.70+0.36*p1.near);
+      const a0=alpha*(depthScale?(0.16+0.84*Math.pow(p0.near,1.5)):(0.34+0.66*Math.pow(p0.near,1.15)));
+      const a1=alpha*(depthScale?(0.16+0.84*Math.pow(p1.near,1.5)):(0.34+0.66*Math.pow(p1.near,1.15)));
+      const axL=p0.x-nx*w0,ayL=p0.y-ny*w0,axR=p0.x+nx*w0,ayR=p0.y+ny*w0;
+      const bxL=p1.x-nx*w1,byL=p1.y-ny*w1,bxR=p1.x+nx*w1,byR=p1.y+ny*w1;
+      const segDepth=(p0.depth+p1.depth)*0.5;
+      const out=bands.length===1?bands[0]:(segDepth>0.14?bands[0]:(segDepth>-0.14?bands[1]:bands[2]));
+      out.push(
+        axL,ayL,-1,t0,col[0],col[1],col[2],a0,sharp,
+        axR,ayR, 1,t0,col[0],col[1],col[2],a0,sharp,
+        bxL,byL,-1,t1,col[0],col[1],col[2],a1,sharp,
+        bxL,byL,-1,t1,col[0],col[1],col[2],a1,sharp,
+        axR,ayR, 1,t0,col[0],col[1],col[2],a0,sharp,
+        bxR,byR, 1,t1,col[0],col[1],col[2],a1,sharp
+      );
+    }
+  }
+
+  function appendCometTailStrips(bands,projPts,halfWidthBase,tailCol,headCol,alpha,sharp){
+    const n=projPts.length;
+    for(let i=0;i<n-1;i++){
+      const p0=projPts[i],p1=projPts[i+1];
+      const u0=i/(n-1),u1=(i+1)/(n-1);
+      const dx=p1.x-p0.x,dy=p1.y-p0.y;
+      const len=Math.hypot(dx,dy)||1;
+      const nx=-dy/len,ny=dx/len;
+      const w0=halfWidthBase*(0.06+0.94*Math.pow(u0,1.35))*(0.68+0.38*p0.near);
+      const w1=halfWidthBase*(0.06+0.94*Math.pow(u1,1.35))*(0.68+0.38*p1.near);
+      const a0=alpha*Math.pow(u0,2.15)*(0.18+0.82*Math.pow(p0.near,1.35));
+      const a1=alpha*Math.pow(u1,2.15)*(0.18+0.82*Math.pow(p1.near,1.35));
+      const h0=Math.pow(u0,3.0),h1=Math.pow(u1,3.0);
+      const r0=lerp(tailCol[0],headCol[0],h0),g0=lerp(tailCol[1],headCol[1],h0),b0=lerp(tailCol[2],headCol[2],h0);
+      const r1=lerp(tailCol[0],headCol[0],h1),g1=lerp(tailCol[1],headCol[1],h1),b1=lerp(tailCol[2],headCol[2],h1);
+      const al0=0.05+u0*0.88,al1=0.05+u1*0.88;
+      const axL=p0.x-nx*w0,ayL=p0.y-ny*w0,axR=p0.x+nx*w0,ayR=p0.y+ny*w0;
+      const bxL=p1.x-nx*w1,byL=p1.y-ny*w1,bxR=p1.x+nx*w1,byR=p1.y+ny*w1;
+      const segDepth=(p0.depth+p1.depth)*0.5;
+      const out=bands.length===1?bands[0]:(segDepth>0.14?bands[0]:(segDepth>-0.14?bands[1]:bands[2]));
+      out.push(
+        axL,ayL,-1,al0,r0,g0,b0,a0,sharp,
+        axR,ayR, 1,al0,r0,g0,b0,a0,sharp,
+        bxL,byL,-1,al1,r1,g1,b1,a1,sharp,
+        bxL,byL,-1,al1,r1,g1,b1,a1,sharp,
+        axR,ayR, 1,al0,r0,g0,b0,a0,sharp,
+        bxR,byR, 1,al1,r1,g1,b1,a1,sharp
+      );
+    }
+  }
+
+  let curW=1,curH=1;
+
+  function drawArcArray(dataArr,additive){
+    if(!dataArr.length)return;
+    gl.useProgram(arcProg);
+    gl.uniform2f(loc.arc.uRes,curW,curH);
+    gl.bindBuffer(gl.ARRAY_BUFFER,arcVbo);
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(dataArr),gl.DYNAMIC_DRAW);
+    const stride=9*4;
+    gl.enableVertexAttribArray(loc.arc.aScreen);gl.vertexAttribPointer(loc.arc.aScreen,2,gl.FLOAT,false,stride,0);
+    gl.enableVertexAttribArray(loc.arc.aSide);gl.vertexAttribPointer(loc.arc.aSide,1,gl.FLOAT,false,stride,2*4);
+    gl.enableVertexAttribArray(loc.arc.aAlong);gl.vertexAttribPointer(loc.arc.aAlong,1,gl.FLOAT,false,stride,3*4);
+    gl.enableVertexAttribArray(loc.arc.aColor);gl.vertexAttribPointer(loc.arc.aColor,4,gl.FLOAT,false,stride,4*4);
+    gl.enableVertexAttribArray(loc.arc.aSharp);gl.vertexAttribPointer(loc.arc.aSharp,1,gl.FLOAT,false,stride,8*4);
+    gl.blendFunc(gl.SRC_ALPHA,additive?gl.ONE:gl.ONE_MINUS_SRC_ALPHA);
+    gl.drawArrays(gl.TRIANGLES,0,dataArr.length/9);
+    gl.disableVertexAttribArray(loc.arc.aScreen);gl.disableVertexAttribArray(loc.arc.aSide);
+    gl.disableVertexAttribArray(loc.arc.aAlong);gl.disableVertexAttribArray(loc.arc.aColor);
+    gl.disableVertexAttribArray(loc.arc.aSharp);
+  }
+
+  function drawParticleArray(dataArr,dpr,additive,isDarkVal=1.0){
+    if(!dataArr.length)return;
+    gl.useProgram(partProg);
+    gl.uniform2f(loc.part.uRes,curW,curH);
+    gl.uniform1f(loc.part.uDpr,dpr);
+    gl.uniform1f(loc.part.uIsDark,isDarkVal);
+    gl.bindBuffer(gl.ARRAY_BUFFER,partVbo);
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(dataArr),gl.DYNAMIC_DRAW);
+    const stride=8*4;
+    gl.enableVertexAttribArray(loc.part.aScreen);gl.vertexAttribPointer(loc.part.aScreen,2,gl.FLOAT,false,stride,0);
+    gl.enableVertexAttribArray(loc.part.aSize);gl.vertexAttribPointer(loc.part.aSize,1,gl.FLOAT,false,stride,2*4);
+    gl.enableVertexAttribArray(loc.part.aColor);gl.vertexAttribPointer(loc.part.aColor,4,gl.FLOAT,false,stride,3*4);
+    gl.enableVertexAttribArray(loc.part.aBokeh);gl.vertexAttribPointer(loc.part.aBokeh,1,gl.FLOAT,false,stride,7*4);
+    gl.blendFunc(gl.SRC_ALPHA,additive?gl.ONE:gl.ONE_MINUS_SRC_ALPHA);
+    gl.drawArrays(gl.POINTS,0,dataArr.length/8);
+    gl.disableVertexAttribArray(loc.part.aScreen);gl.disableVertexAttribArray(loc.part.aSize);
+    gl.disableVertexAttribArray(loc.part.aColor);gl.disableVertexAttribArray(loc.part.aBokeh);
+  }
+
+  function drawNodeArray(dataArr,profile,time,dpr,bloomPass){
+    if(!dataArr.length)return;
+    gl.useProgram(nodeProg);
+    gl.uniform2f(loc.node.uRes,curW,curH);
+    gl.uniform1f(loc.node.uDpr,dpr);
+    gl.uniform3fv(loc.node.uCoreColor,profile.nodeCore);
+    gl.uniform1f(loc.node.uIsDark,profile.isDark);
+    gl.uniform1f(loc.node.uTime,time);
+    gl.uniform1f(loc.node.uBloomPass,bloomPass?1.0:0.0);
+    gl.bindBuffer(gl.ARRAY_BUFFER,nodeVbo);
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(dataArr),gl.DYNAMIC_DRAW);
+    const stride=13*4;
+    gl.enableVertexAttribArray(loc.node.aScreen);gl.vertexAttribPointer(loc.node.aScreen,2,gl.FLOAT,false,stride,0);
+    gl.enableVertexAttribArray(loc.node.aSize);gl.vertexAttribPointer(loc.node.aSize,1,gl.FLOAT,false,stride,2*4);
+    gl.enableVertexAttribArray(loc.node.aGemColor);gl.vertexAttribPointer(loc.node.aGemColor,3,gl.FLOAT,false,stride,3*4);
+    gl.enableVertexAttribArray(loc.node.aHaloColor);gl.vertexAttribPointer(loc.node.aHaloColor,3,gl.FLOAT,false,stride,6*4);
+    gl.enableVertexAttribArray(loc.node.aMeta);gl.vertexAttribPointer(loc.node.aMeta,4,gl.FLOAT,false,stride,9*4);
+    if(bloomPass)gl.blendFunc(gl.ONE,gl.ONE);
+    else gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+    gl.drawArrays(gl.POINTS,0,dataArr.length/13);
+    gl.disableVertexAttribArray(loc.node.aScreen);gl.disableVertexAttribArray(loc.node.aSize);
+    gl.disableVertexAttribArray(loc.node.aGemColor);gl.disableVertexAttribArray(loc.node.aHaloColor);
+    gl.disableVertexAttribArray(loc.node.aMeta);
+  }
+
+  function drawRibbonMesh(cam,profile,time,bloomPass,indexOffset,indexCount){
+    if(indexCount<=0)return;
+    gl.useProgram(ribbonProg);
+    gl.uniformMatrix3fv(loc.rib.uRot,false,cam.rotMat3);
+    gl.uniform1f(loc.rib.uScale,cam.scale);
+    gl.uniform2f(loc.rib.uRes,cam.w,cam.h);
+    gl.uniform2f(loc.rib.uCenter,cam.cx,cam.cyCenter);
+    gl.uniform1f(loc.rib.uFov,cam.fovDist);
+    gl.uniform1f(loc.rib.uTime,time);
+    gl.uniform1f(loc.rib.uIsDark,profile.isDark);
+    gl.uniform1f(loc.rib.uStyleMode,profile.styleMode);
+    gl.uniform1f(loc.rib.uBloomPass,bloomPass?1.0:0.0);
+    gl.uniform3fv(loc.rib.uBodyColor,profile.bodyColor);
+    gl.uniform3fv(loc.rib.uShadeColor,profile.shadeColor);
+    gl.uniform3fv(loc.rib.uRimColor,profile.rimColor);
+    gl.uniform3fv(loc.rib.uSpecColor,profile.specColor);
+    gl.uniform3fv(loc.rib.uIriColor,profile.iriColor);
+    gl.uniform1f(loc.rib.uIriStrength,profile.iriStrength);
+    gl.uniform1f(loc.rib.uStreamCount,profile.streamCount);
+    gl.uniform3fv(loc.rib.uStreamColor,profile.streamColor);
+    gl.uniform3fv(loc.rib.uStreamGlint,profile.streamGlint);
+    gl.uniform1f(loc.rib.uStreamAlpha,profile.streamAlpha);
+    gl.uniform1f(loc.rib.uBodyOpacity,profile.bodyOpacity);
+    gl.uniform1f(loc.rib.uBackFade,profile.backFade);
+    gl.uniform1f(loc.rib.uCausticBoost,profile.causticBoost);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER,ribbonVbo);
+    const stride=10*4;
+    gl.enableVertexAttribArray(loc.rib.aPos);gl.vertexAttribPointer(loc.rib.aPos,3,gl.FLOAT,false,stride,0);
+    gl.enableVertexAttribArray(loc.rib.aNormal);gl.vertexAttribPointer(loc.rib.aNormal,3,gl.FLOAT,false,stride,3*4);
+    gl.enableVertexAttribArray(loc.rib.aUv);gl.vertexAttribPointer(loc.rib.aUv,2,gl.FLOAT,false,stride,6*4);
+    gl.enableVertexAttribArray(loc.rib.aTaper);gl.vertexAttribPointer(loc.rib.aTaper,1,gl.FLOAT,false,stride,8*4);
+    gl.enableVertexAttribArray(loc.rib.aCurv);gl.vertexAttribPointer(loc.rib.aCurv,1,gl.FLOAT,false,stride,9*4);
+
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ribbonIbo);
+    if(bloomPass)gl.blendFunc(gl.ONE,gl.ONE);
+    else gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+    gl.drawElements(gl.TRIANGLES,indexCount,gl.UNSIGNED_SHORT,indexOffset*2);
+
+    gl.disableVertexAttribArray(loc.rib.aPos);gl.disableVertexAttribArray(loc.rib.aNormal);
+    gl.disableVertexAttribArray(loc.rib.aUv);gl.disableVertexAttribArray(loc.rib.aTaper);
+    gl.disableVertexAttribArray(loc.rib.aCurv);
+  }
+
+  function renderBackdrop(targetCtx,styleId,stageMetrics,dpr){
+    if(contextLost||!targetCtx)return false;
+    const profile=VIEW_STYLE_PROFILES[styleId]||VIEW_STYLE_PROFILES['silk-glass'];
+    const pw=Math.max(2,Math.round(stageMetrics.stageW*dpr));
+    const ph=Math.max(2,Math.round(stageMetrics.stageH*dpr));
+    ensureCanvasSize(pw,ph);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.viewport(0,0,pw,ph);
+    gl.disable(gl.BLEND);
+    drawBackdropQuad(profile,{
+      stageW:stageMetrics.stageW,
+      stageH:stageMetrics.stageH,
+      subW:stageMetrics.stageW,
+      subH:stageMetrics.stageH,
+      offX:0,
+      offY:0,
+      helixCx:stageMetrics.helixCx,
+      helixCy:stageMetrics.helixCy,
+      causticR:stageMetrics.causticR
+    },dpr,0.0,null);
+    targetCtx.setTransform(1,0,0,1,0,0);
+    targetCtx.drawImage(glCanvas,0,0,pw,ph,0,0,targetCtx.canvas.width,targetCtx.canvas.height);
+    return true;
+  }
+
+  function renderScene(targetCtx,styleId,ribbonModel,cam,stageMetrics,dpr,time,focusZero,hoverZero,activeChapterId){
+    if(contextLost||!targetCtx)return null;
+    const profile=VIEW_STYLE_PROFILES[styleId]||VIEW_STYLE_PROFILES['silk-glass'];
+    const pw=Math.round(cam.w*dpr);
+    const ph=Math.round(cam.h*dpr);
+    if(pw<2||ph<2)return [];
+    curW=cam.w;curH=cam.h;
+    ensureCanvasSize(pw,ph);
+
+    if(!ribbonModel||ribbonModel.count===0){
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+      gl.viewport(0,0,pw,ph);
+      gl.disable(gl.BLEND);
+      drawBackdropQuad(profile,stageMetrics,dpr,stageMetrics.causticR,cam);
+      targetCtx.setTransform(1,0,0,1,0,0);
+      targetCtx.drawImage(glCanvas,0,0,pw,ph,0,0,targetCtx.canvas.width,targetCtx.canvas.height);
+      return [];
+    }
+
+    ensureBloomSize(pw,ph);
+    ensureRibbonBuffers(ribbonModel);
+
+    const hasFocus=focusZero>=0&&focusZero<ribbonModel.count;
+    const focusEdges=hasFocus?new Set(ribbonModel.adjEdges[focusZero]):null;
+    const focusNeighbors=hasFocus?ribbonModel.adjNeighbors[focusZero]:null;
+
+    const m20=cam.rotMat3[2],m21=cam.rotMat3[5],m22=cam.rotMat3[8];
+    const sc=ribbonModel.stripCenters;
+    for(let ui=0;ui<ribbonModel.U_STEPS;ui++){
+      const b=ui*3;
+      stripOrder[ui].ui=ui;
+      stripOrder[ui].depth=m20*sc[b]+m21*sc[b+1]+m22*sc[b+2];
+    }
+    stripOrder.sort((a,b)=>b.depth-a.depth);
+
+    const vCols=ribbonModel.vCols;
+    const idxPerStrip=ribbonModel.V_STEPS*6;
+    let farEnd=0,midEnd=0,idxOff=0;
+    for(let s=0;s<ribbonModel.U_STEPS;s++){
+      const d=stripOrder[s].depth;
+      if(d>0.14)farEnd=(s+1)*idxPerStrip;
+      if(d>-0.14)midEnd=(s+1)*idxPerStrip;
+      const ui=stripOrder[s].ui;
+      const r0=ui*vCols,r1=(ui+1)*vCols;
+      for(let vi=0;vi<ribbonModel.V_STEPS;vi++){
+        const a=r0+vi,b=r1+vi,c=r1+vi+1,dVert=r0+vi+1;
+        sortedIndices[idxOff++]=a;sortedIndices[idxOff++]=b;sortedIndices[idxOff++]=c;
+        sortedIndices[idxOff++]=a;sortedIndices[idxOff++]=c;sortedIndices[idxOff++]=dVert;
+      }
+    }
+    const totalIndices=sortedIndices.length;
+    const ribBands=[
+      {start:0,count:farEnd},
+      {start:farEnd,count:midEnd-farEnd},
+      {start:midEnd,count:totalIndices-midEnd}
+    ];
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ribbonIbo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,sortedIndices,gl.DYNAMIC_DRAW);
+
+    const projectedNodes=ribbonModel.nodeAnchors.map(a=>cam.project(a.pos));
+    const nodeItems=[];
+    for(let i=0;i<projectedNodes.length;i++){
+      const pr=projectedNodes[i];
+      const deg=ribbonModel.degrees[i];
+      const nodeCh=ribbonModel.nodes[i].ch;
+      const isFocus=hasFocus&&i===focusZero;
+      const isNeigh=hasFocus&&focusNeighbors.has(i);
+      const isHover=i===hoverZero;
+      const isHub=deg>=3;
+      const nearPow=Math.pow(pr.near,1.55);
+      const depthVis=0.24+0.76*nearPow;
+      const chMul=(activeChapterId>0&&nodeCh!==activeChapterId)?0.24:1.0;
+      const dim=(hasFocus&&!isFocus&&!isNeigh&&!isHover?0.56:1.0)*((isFocus||isNeigh||isHover)?1.0:chMul);
+
+      let size,gem,halo,alpha,ringStr,retStr;
+      if(isFocus){
+        size=28.0+Math.sin(time*2.5)*1.6;
+        gem=profile.nodeFocusGem;halo=profile.nodeHalo;
+        alpha=0.80+0.20*pr.near;ringStr=0.92;retStr=0.88;
+      }else if(isNeigh){
+        size=18.5+Math.min(2,Math.max(0,deg-1))*1.5;
+        gem=profile.nodeNeighGem;halo=profile.nodeHalo;
+        alpha=0.76+0.24*pr.near;ringStr=0.84;retStr=profile.reticleMode*0.65;
+      }else if(isHover){
+        size=20.5;
+        gem=profile.nodeHubGem;halo=profile.nodeHalo;
+        alpha=0.96;ringStr=0.84;retStr=0.65;
+      }else{
+        const baseDot=Math.abs(profile.styleMode-6.0)<0.5?10.2:11.4;
+        size=(baseDot+Math.min(3,Math.max(0,deg-1))*2.8)*(0.64+0.42*pr.near);
+        gem=isHub?profile.nodeHubGem:profile.nodeGem;
+        halo=isHub?profile.nodeHalo:profile.nodeGem;
+        alpha=(isHub?0.96:0.88)*depthVis*dim;
+        ringStr=isHub?(profile.isDark>0.5?0.65:0.86)*depthVis:0.18*depthVis;
+        retStr=isHub?profile.reticleMode*0.82*depthVis:0.0;
+      }
+      nodeItems.push({hero:isFocus||isNeigh||isHover,depth:pr.depth,pr,size,gem,halo,alpha,ringStr,isFocus:isFocus?1.0:0.0,retStr});
+    }
+    nodeItems.sort((a,b)=>b.depth-a.depth);
+
+    const nodeBands=[[],[],[]],allNonHeroNodes=[],heroNodeArr=[];
+    for(let i=0;i<nodeItems.length;i++){
+      const n=nodeItems[i];
+      const packed=[n.pr.x,n.pr.y,n.size,n.gem[0],n.gem[1],n.gem[2],n.halo[0],n.halo[1],n.halo[2],n.alpha,n.ringStr,n.isFocus,n.retStr];
+      if(n.hero)heroNodeArr.push(...packed);
+      else{
+        allNonHeroNodes.push(...packed);
+        const bi=n.depth>0.14?0:(n.depth>-0.14?1:2);
+        nodeBands[bi].push(...packed);
+      }
+    }
+
+    const partBands=[[],[],[]],bloomPartArr=[];
+    const isDark=profile.isDark>0.5;
+    const isL3Silk=!isDark&&Math.abs(profile.styleMode-6.0)<0.5;
+    const lightPartScale=isL3Silk?1.36:1.62;
+    const lightBokehScale=isL3Silk?0.64:0.84;
+    const lightPartAlphaScale=isL3Silk?0.84:0.92;
+
+    for(let i=0;i<ribbonModel.orderedParticles.length;i++){
+      const op=ribbonModel.orderedParticles[i];
+      if(op.tier===2&&!profile.extraParticles)continue;
+      const s=(op.baseS+time*op.speed)%1;
+      const sf=ribbonModel.surface(s,op.lane,op.lift);
+      const pos=arrAdd(sf.pos,arrScale(sf.radial,op.radialOut*sf.taper));
+      const pr=cam.project(pos);
+      const env=Math.sin(Math.PI*s);
+      const nearPow=Math.pow(pr.near,1.45);
+      const shimmer=0.76+0.24*Math.sin(time*1.8+op.phase);
+      const col=op.warm?profile.partWarm:((isL3Silk&&i%9===0)?profile.cometCool:profile.partPrimary);
+      const nearSparkBoost=(!isDark&&pr.near>0.72)?1.24:1.0;
+      const alpha=clamp(profile.partAlpha*(0.14+0.86*nearPow)*env*shimmer*(isDark?1.0:lightPartAlphaScale)*nearSparkBoost,0,0.96);
+      if(alpha<0.025)continue;
+      const sz=op.size*(0.65+1.50*nearPow)*(0.65+0.35*sf.taper)*(isDark?2.15:lightPartScale);
+      const bokeh=clamp(1.0-pr.near*1.15,0.0,0.85)*((!isDark&&pr.near>0.72)?0.50:1.0);
+      const bi=pr.depth>0.14?0:(pr.depth>-0.14?1:2);
+      partBands[bi].push(pr.x,pr.y,sz,col[0],col[1],col[2],alpha,bokeh);
+      if(isDark&&pr.near>0.56&&op.warm){
+        bloomPartArr.push(pr.x,pr.y,sz*1.75,col[0],col[1],col[2],alpha*0.62,0.72);
+      }
+    }
+
+    for(let i=0;i<ribbonModel.bokehParticles.length;i++){
+      const bp=ribbonModel.bokehParticles[i];
+      if(bp.extra&&!profile.extraParticles)continue;
+      const s=(bp.baseS+time*bp.speed)%1;
+      const sf=ribbonModel.surface(s,bp.lane,bp.lift);
+      const pos=arrAdd(sf.pos,arrScale(sf.radial,bp.radialOut));
+      const pr=cam.project(pos);
+      const env=Math.sin(Math.PI*s);
+      const twinkle=0.55+0.45*Math.sin(time*1.55+bp.phase);
+      const col=bp.warm?profile.partWarm:((isL3Silk&&i%8===0)?profile.cometCool:profile.partPrimary);
+      const isFar=pr.near<0.38;
+      const nearSparkBoost=(!isDark&&pr.near>0.72)?1.22:1.0;
+      const alpha=clamp((isFar?0.30:0.68)*(0.20+0.80*pr.near)*env*twinkle*(profile.extraParticles?1.05:0.86)*(isDark?1.0:lightPartAlphaScale)*nearSparkBoost,0,0.94);
+      if(alpha<0.02)continue;
+      const sz=bp.size*(isFar?2.4:(1.1+1.15*pr.near))*(isDark?1.05:lightBokehScale);
+      const bokeh=(isFar?0.90:clamp(0.42-pr.near*0.35,0.05,0.52))*((!isDark&&pr.near>0.72)?0.55:1.0);
+      const bi=pr.depth>0.14?0:(pr.depth>-0.14?1:2);
+      partBands[bi].push(pr.x,pr.y,sz,col[0],col[1],col[2],alpha,bokeh);
+      if(isDark&&pr.near>0.50){
+        bloomPartArr.push(pr.x,pr.y,sz*1.8,col[0],col[1],col[2],alpha*0.44,0.85);
+      }
+    }
+
+    const restArcBands=[[],[],[]],focusArcBands=[[],[],[]],pulseBands=[[],[],[]];
+    const bloomArcs=[],bloomPulses=[];
+
+    let focusOrder=0;
+    for(let ei=0;ei<ribbonModel.edges.length;ei++){
+      const edge=ribbonModel.edges[ei];
+      const projPts=edge.pts.map(cam.project);
+      const isFocused=hasFocus&&focusEdges.has(ei);
+
+      if(!isFocused){
+        const restCol=edge.qualifies?profile.edgeQualRest:profile.edgeNormRest;
+        const chEdgeDim=(activeChapterId>0&&edge.chA!==activeChapterId&&edge.chB!==activeChapterId)?0.28:1.0;
+        const restAlpha=profile.edgeRestAlpha*(hasFocus?0.55:1.0)*chEdgeDim;
+        appendArcBandStrips(restArcBands,projPts,1.32,restCol,restAlpha,0.60,true);
+      }else{
+        const fCol=edge.kind==='qualify'||edge.kind==='conflict'?profile.edgeQualFocus
+          :edge.kind==='support'?profile.edgeSuppFocus
+          :profile.edgeCompFocus;
+        appendArcBandStrips(focusArcBands,projPts,isDark?3.8:3.2,fCol,isDark?0.32:0.22,0.0,false);
+        appendArcBandStrips(focusArcBands,projPts,1.62,fCol,0.96,1.0,false);
+        if(profile.bloomGain>0.1){
+          appendArcBandStrips([bloomArcs],projPts,4.0,fCol,isDark?0.44:0.20,0.2,false);
+        }
+
+        const dirForward=edge.endpoints[0]===focusZero;
+        for(let pkt=0;pkt<2;pkt++){
+          const rawT=(time*0.28+focusOrder*0.31+pkt*0.5)%1;
+          for(let tr=7;tr>=0;tr--){
+            const pT=rawT-tr*0.012;
+            if(pT<0||pT>1)continue;
+            const evalT=dirForward?pT:1-pT;
+            const pr=cam.project(evalRibbonCurve(edge.pts,evalT));
+            const energy=Math.pow(1-tr/8,1.25)*(0.35+0.65*pr.near);
+            const rad=(tr===0?6.0:(4.2-tr*0.35))*(0.76+0.32*pr.near);
+            const pCol=(tr<=1&&isDark)?profile.nodeCore:fCol;
+            const bi=pr.depth>0.14?0:(pr.depth>-0.14?1:2);
+            pulseBands[bi].push(pr.x,pr.y,rad,pCol[0],pCol[1],pCol[2],energy*0.96,tr===0?0.05:0.35);
+            if(tr<=3&&pr.near>0.30&&profile.bloomGain>0.1){
+              bloomPulses.push(pr.x,pr.y,rad*1.65,fCol[0],fCol[1],fCol[2],energy*(isDark?0.48:0.20),0.75);
+            }
+          }
+        }
+        focusOrder++;
+      }
+    }
+
+    const cometVis=hasFocus?0.35:1.0;
+    const cometSteps=18;
+    for(let ci=0;ci<ribbonModel.ambientComets.length;ci++){
+      const cm=ribbonModel.ambientComets[ci];
+      let sHead=(cm.baseS+time*cm.speed*cm.dir)%1;
+      if(sHead<0)sHead+=1;
+      const tipFade=clamp((sHead-0.025)/0.08,0,1)*clamp((0.975-sHead)/0.08,0,1);
+      const cAlpha=tipFade*cometVis;
+      if(cAlpha<0.02)continue;
+
+      const tailPts=[];
+      for(let k=0;k<=cometSteps;k++){
+        const frac=k/cometSteps;
+        const sk=clamp(sHead-cm.dir*cm.tailLen*(1-frac),0.008,0.992);
+        tailPts.push(cam.project(ribbonModel.surface(sk,cm.lane,0.0).pos));
+      }
+      const cCol=cm.role===1?profile.cometWarm:profile.cometCool;
+      const headCol=isDark?profile.nodeCore:[
+        lerp(cCol[0],1.0,0.42),lerp(cCol[1],1.0,0.42),lerp(cCol[2],1.0,0.42)
+      ];
+
+      appendCometTailStrips(focusArcBands,tailPts,cm.width*(isDark?2.55:2.45),cCol,cCol,cAlpha*(isDark?0.36:0.30),0.0);
+      appendCometTailStrips(focusArcBands,tailPts,cm.width*(isDark?1.15:1.20),cCol,headCol,cAlpha*(isDark?0.92:0.94),0.95);
+      if(profile.bloomGain>0.08){
+        appendCometTailStrips([bloomArcs],tailPts,cm.width*(isDark?3.2:2.4),cCol,headCol,cAlpha*(isDark?0.56:0.18),0.25);
+      }
+
+      const pH=tailPts[cometSteps];
+      const nearScale=0.22+0.78*Math.pow(pH.near,1.35);
+      const hAlpha=cAlpha*nearScale;
+      const bi=pH.depth>0.14?0:(pH.depth>-0.14?1:2);
+      const haloSz=(isDark?14.5:13.0)*cm.headScale*(0.68+0.42*pH.near);
+      const coreSz=(isDark?6.4:6.0)*cm.headScale*(0.72+0.38*pH.near);
+      pulseBands[bi].push(pH.x,pH.y,haloSz,cCol[0],cCol[1],cCol[2],hAlpha*(isDark?0.56:0.44),0.82);
+      pulseBands[bi].push(pH.x,pH.y,coreSz,headCol[0],headCol[1],headCol[2],hAlpha*(isDark?0.98:0.96),0.04);
+      if(profile.bloomGain>0.08&&pH.near>0.22){
+        bloomPulses.push(pH.x,pH.y,haloSz*1.45,cCol[0],cCol[1],cCol[2],hAlpha*(isDark?0.72:0.18),0.76);
+        if(isDark){
+          bloomPulses.push(pH.x,pH.y,coreSz*1.35,1.0,1.0,1.0,hAlpha*0.66,0.18);
+        }
+      }
+    }
+
+    if(profile.bloomGain>0.05){
+      gl.bindFramebuffer(gl.FRAMEBUFFER,fboA);
+      gl.viewport(0,0,bloomW,bloomH);
+      gl.clearColor(0,0,0,1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.BLEND);
+
+      drawRibbonMesh(cam,profile,time,true,0,totalIndices);
+      drawArcArray(bloomArcs,true);
+      drawParticleArray(bloomPartArr,dpr*0.5,true,profile.isDark);
+      drawParticleArray(bloomPulses,dpr*0.5,true,profile.isDark);
+      drawNodeArray(allNonHeroNodes,profile,time,dpr*0.5,true);
+      drawNodeArray(heroNodeArr,profile,time,dpr*0.5,true);
+
+      gl.disable(gl.BLEND);
+      gl.useProgram(blurProg);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(loc.blur.uTex,0);
+      for(const stride of [1.25,2.75]){
+        gl.bindFramebuffer(gl.FRAMEBUFFER,fboB);
+        gl.bindTexture(gl.TEXTURE_2D,texA);
+        gl.uniform2f(loc.blur.uDir,stride/bloomW,0);
+        drawFullscreenQuad(loc.blur.aPos);
+        gl.bindFramebuffer(gl.FRAMEBUFFER,fboA);
+        gl.bindTexture(gl.TEXTURE_2D,texB);
+        gl.uniform2f(loc.blur.uDir,0,stride/bloomH);
+        drawFullscreenQuad(loc.blur.aPos);
+      }
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.viewport(0,0,pw,ph);
+    gl.disable(gl.BLEND);
+    drawBackdropQuad(profile,stageMetrics,dpr,stageMetrics.causticR,cam);
+
+    gl.enable(gl.BLEND);
+    for(let band=0;band<3;band++){
+      if(band<2)drawParticleArray(partBands[band],dpr,isDark,profile.isDark);
+      drawRibbonMesh(cam,profile,time,false,ribBands[band].start,ribBands[band].count);
+      drawArcArray(restArcBands[band],isDark);
+      drawArcArray(focusArcBands[band],isDark);
+      drawParticleArray(pulseBands[band],dpr,isDark,profile.isDark);
+      drawNodeArray(nodeBands[band],profile,time,dpr,false);
+      if(band===2)drawParticleArray(partBands[band],dpr,isDark,profile.isDark);
+    }
+    drawNodeArray(heroNodeArr,profile,time,dpr,false);
+
+    if(profile.bloomGain>0.05){
+      gl.useProgram(compProg);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D,texA);
+      gl.uniform1i(loc.comp.uTex,0);
+      gl.uniform1f(loc.comp.uGain,profile.bloomGain);
+      gl.blendFunc(gl.ONE,isDark?gl.ONE:gl.ONE_MINUS_SRC_COLOR);
+      drawFullscreenQuad(loc.comp.aPos);
+    }
+
+    targetCtx.setTransform(1,0,0,1,0,0);
+    targetCtx.drawImage(glCanvas,0,0,pw,ph,0,0,targetCtx.canvas.width,targetCtx.canvas.height);
+
+    const reticleR=stageMetrics.causticR;
+    if(reticleR>1.0&&typeof targetCtx.fillText==='function'){
+      targetCtx.save();
+      targetCtx.setTransform(dpr,0,0,dpr,0,0);
+      targetCtx.font='500 9.5px "SFMono-Regular", ui-monospace, Menlo, monospace';
+      targetCtx.fillStyle=profile.cardinalFill;
+      targetCtx.textAlign='center';
+      targetCtx.textBaseline='alphabetic';
+      targetCtx.fillText('0° N',cam.cx,cam.cyCenter-reticleR-7);
+      targetCtx.fillText('180° S',cam.cx,cam.cyCenter+reticleR+13);
+      targetCtx.textAlign='left';
+      targetCtx.fillText('90°',cam.cx+reticleR+7,cam.cyCenter+3);
+      targetCtx.textAlign='right';
+      targetCtx.fillText('270°',cam.cx-reticleR-7,cam.cyCenter+3);
+      targetCtx.restore();
+    }
+
+    return projectedNodes.map((pr,i)=>({
+      idx:i+1,
+      sx:pr.x,
+      sy:pr.y,
+      r:16,
+      near:pr.near
+    }));
+  }
+
+  return {renderBackdrop,renderScene};
+}
+
+function getSharedWebGLHelixEngine(){
+  if(sharedGlEngine===undefined){
+    sharedGlEngine=createWebGLHelixEngine();
+  }
+  return sharedGlEngine;
+}
+
+export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudgment}={}){
   const stage=root?.querySelector?.('[data-specimen-stage]');
-  if(!stage)return {updateSnapshot(){},updateTheme(){},hydrationQueue:()=>[],dispose(){}};
+  if(!stage)return {updateSnapshot(){},updateTheme(){},setFullscreen(){},hydrationQueue:()=>[],dispose(){}};
 
   let disposed=false,rafId=0;
   let {asset,snap,whole,cachedJudgments}=initialData;
   let model=buildSpecimenModel(asset,snap,whole,cachedJudgments);
   let scene=buildTopologyScene(model);
+  let ribbonModel=buildRibbonModel(model);
   let arrivalScene=scene;
   let overviewPending=!!initialData.deferOverview&&overviewNeedsDetails(model,whole);
   let pendingOverview=null,revealAt=null;
@@ -1905,20 +4175,26 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
   let activeChapterId=0;
   let lockedIdx=null;
   let hoverBarIdx=null;
+  let isFullscreen=false;
+  let lastBackdropKey='';
 
+  const backdropCanvas=stage.querySelector('#specimenBackdropCanvas');
   const helixCanvas=stage.querySelector('#specimenHelixCanvas');
   const chromCanvas=stage.querySelector('#specimenChromCanvas');
   const hoverReadout=stage.querySelector('#specimenHoverReadout');
   const ac=new AbortController();
   const {signal}=ac;
+  const glEngine=getSharedWebGLHelixEngine();
+  const useWebGL=Boolean(glEngine);
 
   const reducedMotion=typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
   const animateArrival=initialData.animateArrival!==false&&!reducedMotion&&typeof requestAnimationFrame==='function'&&!!helixCanvas?.isConnected;
   const nowMs=()=>typeof performance!=='undefined'?performance.now():Date.now();
+  const idleVelY=useWebGL?0.0018:0.0032;
   const anim={
-    rotY:scene.initialRotY??0.68,
+    rotY:useWebGL?ribbonModel.initialYaw:(scene.initialRotY??0.68),
     tiltX:0.04,
-    velY:0.0032,
+    velY:idleVelY,
     targetRotY:null,
     targetTiltX:0.04,
     focusMix:0,
@@ -1931,9 +4207,45 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
     lastHits:[],
     startMs:nowMs()
   };
-  const idleHint=()=>`${modeHintText(model)} · ${t('拖拽旋转 · 点击左侧密度波形或滑动右侧条纹旋转定位')}`;
-  const activeLocusIdx=()=>anim.hoverIdx||hoverBarIdx||lockedIdx;
+  const idleHint=()=>`${modeHintText(model)} · ${t('拖拽旋转 · 滑过条纹、波形或基因条带预览，点击锁定')}`;
+  const activeLocusIdx=()=>hoverBarIdx??lockedIdx;
   const dprVal=()=>Math.min(typeof window!=='undefined'?window.devicePixelRatio||1:1,2);
+
+  function setFullscreen(next,{restoreFocus=false}={}){
+    if(disposed)return;
+    const want=Boolean(next);
+    if(want===isFullscreen)return;
+    isFullscreen=want;
+    stage.classList?.toggle?.('is-fullscreen',isFullscreen);
+    if(typeof document!=='undefined'&&document.documentElement?.dataset){
+      if(isFullscreen)document.documentElement.dataset.specimenFs='true';
+      else delete document.documentElement.dataset.specimenFs;
+    }
+    const dragZone=stage.querySelector('[data-specimen-topbar-drag]');
+    if(dragZone){
+      if(isFullscreen)dragZone.setAttribute?.('data-tauri-drag-region','');
+      else dragZone.removeAttribute?.('data-tauri-drag-region');
+    }
+    const fsBtn=stage.querySelector('[data-specimen-fullscreen]');
+    if(fsBtn){
+      const label=isFullscreen?t('退出全屏'):t('全屏');
+      const tip=isFullscreen?t('退出全屏视图'):t('全屏查看视图');
+      fsBtn.setAttribute?.('aria-pressed',String(isFullscreen));
+      fsBtn.setAttribute?.('aria-label',tip);
+      fsBtn.title=tip;
+      fsBtn.innerHTML=`${isFullscreen?FS_EXIT_SVG:FS_EXPAND_SVG}<span data-specimen-fs-label>${E(label)}</span>`;
+      if(restoreFocus)fsBtn.focus?.();
+    }
+    const repaint=()=>{if(!disposed){paintChromatogram();paintHelix({forceBackdrop:true});}};
+    if(typeof requestAnimationFrame==='function')requestAnimationFrame(repaint);
+    else repaint();
+  }
+
+  function openJudgmentFromStage(id){
+    if(!id||typeof onOpenJudgment!=='function')return;
+    if(isFullscreen)setFullscreen(false);
+    onOpenJudgment(id);
+  }
 
   function targetWeightFor(idx){
     const row=model.rows[idx-1];
@@ -1961,6 +4273,16 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
   }
 
   function rotateToLocus(idx){
+    if(useWebGL){
+      const anchor=ribbonModel.nodeAnchors[idx-1];
+      if(!anchor)return;
+      const pos=anchor.pos;
+      if(Math.hypot(pos[0],pos[2])>1e-4){
+        anim.targetRotY=Math.atan2(pos[2],pos[0])+Math.PI*0.5;
+      }
+      anim.targetTiltX=clamp(-pos[1]*0.14,-0.35,0.35);
+      return;
+    }
     const cn=scene.crestNodes[idx-1];
     if(!cn)return;
     const theta=Math.atan2(cn.z,cn.x);
@@ -1972,13 +4294,50 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
     if(!hoverReadout)return;
     const locus=activeLocusIdx();
     if(locus&&model.rows[locus-1]){
-      hoverReadout.textContent=locusTelemetryText(model.rows[locus-1],model.n);
+      const base=locusTelemetryText(model.rows[locus-1],model.n);
+      hoverReadout.textContent=(lockedIdx!==null&&locus===lockedIdx)?`${base} · ${t('已锁定 · Esc 返回全局')}`:base;
     }else{
       hoverReadout.textContent=idleHint();
     }
   }
 
-  function paintHelix(){
+  function readStageMetrics(helixRect,w,h,reticleR){
+    const bgRect=backdropCanvas?.getBoundingClientRect?.()||stage.getBoundingClientRect?.();
+    if(bgRect&&bgRect.width>1&&bgRect.height>1){
+      const stageW=Math.max(w,Math.round(bgRect.width));
+      const stageH=Math.max(h,Math.round(bgRect.height));
+      const offX=(helixRect.left||0)-(bgRect.left||0);
+      const offY=(helixRect.top||0)-(bgRect.top||0);
+      return {
+        stageW,stageH,subW:w,subH:h,offX,offY,
+        helixCx:offX+w*0.5,helixCy:offY+h*0.5,causticR:reticleR
+      };
+    }
+    return {
+      stageW:w,stageH:h,subW:w,subH:h,offX:0,offY:0,
+      helixCx:w*0.5,helixCy:h*0.5,causticR:reticleR
+    };
+  }
+
+  function paintBackdrop(engine,styleId,stageMetrics,dpr,{force=false}={}){
+    if(!backdropCanvas?.isConnected||!engine)return;
+    const pw=Math.max(2,Math.round(stageMetrics.stageW*dpr));
+    const ph=Math.max(2,Math.round(stageMetrics.stageH*dpr));
+    const key=`${styleId}|${pw}x${ph}|${stageMetrics.helixCx.toFixed(1)},${stageMetrics.helixCy.toFixed(1)}|${stageMetrics.causticR.toFixed(1)}|${dpr}`;
+    if(!force&&key===lastBackdropKey)return;
+    if(backdropCanvas.width!==pw||backdropCanvas.height!==ph){
+      backdropCanvas.width=pw;backdropCanvas.height=ph;
+    }
+    const bCtx=backdropCanvas.getContext?.('2d');
+    if(!bCtx)return;
+    const ok=engine.renderBackdrop(bCtx,styleId,stageMetrics,dpr);
+    if(ok){
+      lastBackdropKey=key;
+      stage.classList?.toggle?.('has-webgl-backdrop',true);
+    }
+  }
+
+  function paintHelix({forceBackdrop=false}={}){
     if(disposed)return;
     const now=nowMs(),elapsed=Math.max(0,now-anim.startMs);
     if(revealAt===null&&(!animateArrival||elapsed>=HELIX_SKETCH_MS)&&(!overviewPending||pendingOverview)){
@@ -1991,18 +4350,40 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
       }
     }
     if(!helixCanvas?.isConnected)return;
-    const rect=helixCanvas.getBoundingClientRect?.()||{width:520,height:448};
+    const rect=helixCanvas.getBoundingClientRect?.()||{width:520,height:448,left:0,top:0};
     const w=Math.max(120,Math.round(rect.width||520));
     const h=Math.max(120,Math.round(rect.height||448));
     const dpr=dprVal();
-    if(helixCanvas.width!==w*dpr||helixCanvas.height!==h*dpr){
-      helixCanvas.width=w*dpr;helixCanvas.height=h*dpr;
+    const pw=Math.round(w*dpr),ph=Math.round(h*dpr);
+    if(helixCanvas.width!==pw||helixCanvas.height!==ph){
+      helixCanvas.width=pw;helixCanvas.height=ph;
     }
     const ctx=helixCanvas.getContext?.('2d');
     if(!ctx)return;
-    ctx.setTransform(dpr,0,0,dpr,0,0);
     const theme=(typeof document!=='undefined'&&document.documentElement?.dataset?.theme==='dark')?'dark':'light';
-    const nowSec=elapsed*.001;
+    const nowSec=reducedMotion?0:elapsed*0.001;
+
+    const activeEngine=getSharedWebGLHelixEngine();
+    if(activeEngine){
+      const styleId=resolveActiveViewStyle(theme);
+      const {reticleR,zoomFactor}=computeRibbonFraming(w,h);
+      const stageMetrics=readStageMetrics(rect,w,h,reticleR);
+      paintBackdrop(activeEngine,styleId,stageMetrics,dpr,{force:forceBackdrop});
+      const focusOne=activeLocusIdx();
+      const focusZero=focusOne?focusOne-1:-1;
+      const hoverZero=(!anim.dragging&&anim.hoverIdx)?anim.hoverIdx-1:-1;
+      const idleBreathe=(!reducedMotion&&!anim.dragging&&focusZero<0&&activeChapterId===0)?Math.sin(nowSec*0.62)*0.020:0;
+      const cam=makeRibbonCamera(anim.rotY,anim.tiltX+idleBreathe,zoomFactor,w,h);
+      const hits=activeEngine.renderScene(ctx,styleId,ribbonModel,cam,stageMetrics,dpr,nowSec,focusZero,hoverZero,activeChapterId);
+      if(hits!==null){
+        anim.lastHits=hits;
+        arrivalScene=null;
+        return;
+      }
+    }
+
+    stage.classList?.toggle?.('has-webgl-backdrop',false);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
     const arrival=revealAt===null
       ? .65*(animateArrival?clamp(elapsed/HELIX_SKETCH_MS,0,1):1)
       : animateArrival ? .66+.34*clamp((now-revealAt)/HELIX_REVEAL_MS,0,1) : 1;
@@ -2101,10 +4482,14 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
     }
   }
 
+  let lastPlateHtml='';
   function applySelectionDOM({paint=true}={}){
     if(disposed)return;
     const focusIdx=activeLocusIdx();
+    const focusRow=focusIdx?model.rows[focusIdx-1]:null;
+    const isLockedFocus=Boolean(focusIdx&&lockedIdx!==null&&focusIdx===lockedIdx);
     if(stage.dataset)stage.dataset.specimenArchetype=model.archetype;
+    stage.classList?.toggle?.('has-focus-locus',Boolean(focusIdx));
 
     const specWrap=stage.querySelector('[data-specimen-spectrum]');
     if(specWrap){
@@ -2112,7 +4497,13 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
       specWrap.innerHTML=spectrumInnerHTML(model,{activeChapterId,focusedIdx:focusIdx,pending:overviewPending});
     }
     const overviewStatus=stage.querySelector('[data-specimen-overview-status]');
-    if(overviewStatus)overviewStatus.textContent=t(overviewPending?'正在整理结构…':'内容分布');
+    if(overviewStatus){
+      overviewStatus.textContent=spectrumStatusText(model,{activeChapterId,focusedIdx:focusIdx,pending:overviewPending});
+      overviewStatus.classList?.toggle?.('is-focus-badge',Boolean(focusIdx&&!overviewPending));
+    }
+
+    const waveLegend=stage.querySelector('[data-specimen-wave-legend]');
+    if(waveLegend)waveLegend.innerHTML=waveLegendHTML(model,focusIdx);
 
     for(const bar of stage.querySelectorAll('.specimen-vbar')){
       const idx=Number(bar.dataset.specimenIdx);
@@ -2128,23 +4519,13 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
     for(const btn of stage.querySelectorAll('[data-specimen-chapter-jump]')){
       const cid=Number(btn.dataset.specimenChapterJump);
       btn.classList.toggle('is-active',cid===activeChapterId);
+      btn.classList.toggle('is-locus-chapter',Boolean(focusRow&&activeChapterId===0&&cid===focusRow.ch));
     }
 
-    const tel=telemetryMetrics(model);
-    const decodedBadge=stage.querySelector('[data-specimen-decoded-badge]');
-    if(decodedBadge)decodedBadge.textContent=tel.decodedBadge;
-    const scaleSummary=stage.querySelector('[data-specimen-scale-summary]');
-    if(scaleSummary)scaleSummary.textContent=tel.scaleSummary;
-    const scaleBar=stage.querySelector('[data-specimen-scale-bar]');
-    if(scaleBar?.style)scaleBar.style.width=`${tel.scalePct}%`;
-    const rsnSummary=stage.querySelector('[data-specimen-reasoning-summary]');
-    if(rsnSummary)rsnSummary.textContent=tel.reasoningSummary;
-    const rsnBar=stage.querySelector('[data-specimen-reasoning-bar]');
-    if(rsnBar?.style)rsnBar.style.width=`${tel.supportPct}%`;
-    const guardSummary=stage.querySelector('[data-specimen-guard-summary]');
-    if(guardSummary)guardSummary.textContent=tel.guardSummary;
-    const guardBar=stage.querySelector('[data-specimen-guard-bar]');
-    if(guardBar?.style)guardBar.style.width=`${tel.guardPct}%`;
+    const lowerPanel=stage.querySelector('[data-specimen-lower-panel]');
+    if(lowerPanel){
+      lowerPanel.innerHTML=lowerPanelInnerHTML(model,{activeChapterId,focusedIdx:focusIdx,locked:isLockedFocus});
+    }
 
     const kicker=stage.querySelector('[data-specimen-part-kicker]');
     if(kicker)kicker.textContent=headerKickerText(model,activeChapterId);
@@ -2157,7 +4538,13 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
         :`${pad2(activeChapterId)} / ${pad2(model.chapters.length)}`;
     }
     const plateStack=stage.querySelector('#specimenPlateStack');
-    if(plateStack)plateStack.innerHTML=plateStackInnerHTML(model);
+    if(plateStack){
+      const nextPlateHtml=plateStackInnerHTML(model);
+      if(nextPlateHtml!==lastPlateHtml){
+        lastPlateHtml=nextPlateHtml;
+        plateStack.innerHTML=nextPlateHtml;
+      }
+    }
 
     updateReadoutText();
     paintChromatogram();
@@ -2167,7 +4554,9 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
   function focusLocus(idx,{lock=false,forceSelect=false}={}){
     const row=idx?model.rows[idx-1]:null;
     if(lock){
-      lockedIdx=(!forceSelect&&lockedIdx===idx&&idx!=null)?null:(row?.idx||null);
+      const togglingOff=!forceSelect&&lockedIdx===idx&&idx!=null;
+      lockedIdx=togglingOff?null:(row?.idx||null);
+      if(togglingOff)hoverBarIdx=null;
     }else{
       hoverBarIdx=row?.idx||null;
     }
@@ -2179,7 +4568,18 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
       anim.targetTiltX=0.04;
     }
     const activeRow=effectiveIdx?model.rows[effectiveIdx-1]:null;
-    if(lock&&activeRow&&!activeRow.decoded)onInspectJudgment?.(activeRow.id);
+    if(activeRow&&(!activeRow.decoded||!activeRow.statementLead))onInspectJudgment?.(activeRow.id);
+    applySelectionDOM();
+  }
+
+  function clearLockedLocus(){
+    if(lockedIdx===null&&hoverBarIdx===null)return;
+    lockedIdx=null;
+    hoverBarIdx=null;
+    if(activeChapterId===0){
+      anim.targetRotY=null;
+      anim.targetTiltX=0.04;
+    }
     applySelectionDOM();
   }
 
@@ -2200,7 +4600,30 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
     applySelectionDOM();
   }
 
+  let lastBarPointerMs=0;
   stage.addEventListener('click',event=>{
+    const fsBtn=event.target.closest?.('button[data-specimen-fullscreen]');
+    if(fsBtn){
+      setFullscreen(!isFullscreen);
+      return;
+    }
+    const unlockBtn=event.target.closest?.('[data-specimen-unlock]');
+    if(unlockBtn){
+      clearLockedLocus();
+      return;
+    }
+    const focusJumpBtn=event.target.closest?.('[data-specimen-focus-jump]');
+    if(focusJumpBtn){
+      const idx=Number(focusJumpBtn.dataset.specimenFocusJump);
+      if(idx)focusLocus(idx,{lock:true,forceSelect:true});
+      return;
+    }
+    const openBtn=event.target.closest?.('[data-specimen-open-judgment]');
+    if(openBtn){
+      const id=openBtn.dataset.specimenOpenJudgment;
+      if(id)openJudgmentFromStage(id);
+      return;
+    }
     const jumpBtn=event.target.closest?.('[data-specimen-chapter-jump]');
     if(jumpBtn){
       setChapter(Number(jumpBtn.dataset.specimenChapterJump)||0);
@@ -2217,10 +4640,31 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
     }
     const selBar=event.target.closest?.('[data-specimen-select]');
     if(selBar){
+      if(nowMs()-lastBarPointerMs<350)return;
       const idx=Number(selBar.dataset.specimenIdx);
       if(idx)focusLocus(idx,{lock:true});
     }
   },{signal});
+
+  stage.addEventListener('dblclick',event=>{
+    const selBar=event.target.closest?.('[data-specimen-select]');
+    if(selBar?.dataset?.specimenSelect){
+      openJudgmentFromStage(selBar.dataset.specimenSelect);
+    }
+  },{signal});
+
+  if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){
+    window.addEventListener('keydown',event=>{
+      if(disposed||event.key!=='Escape')return;
+      if(isFullscreen){
+        event.preventDefault();
+        setFullscreen(false,{restoreFocus:true});
+      }else if(lockedIdx!==null){
+        event.preventDefault();
+        clearLockedLocus();
+      }
+    },{signal});
+  }
 
   const barcodeEl=stage.querySelector('.specimen-barcode');
   const barIdxFromPointer=event=>{
@@ -2247,45 +4691,81 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
     return null;
   };
   if(barcodeEl){
-    barcodeEl.addEventListener('pointerover',event=>{
+    let barScrubbing=false;
+    let barStartIdx=null;
+    let barWasLocked=false;
+    let barDragged=false;
+    let suppressedHoverIdx=null;
+    barcodeEl.addEventListener('pointerdown',event=>{
+      if(!model.n||(event.button!==undefined&&event.button!==0))return;
       const idx=barIdxFromPointer(event);
-      if(idx&&idx!==hoverBarIdx)focusLocus(idx,{lock:false});
+      if(!idx)return;
+      barScrubbing=true;
+      barStartIdx=idx;
+      barWasLocked=lockedIdx===idx;
+      barDragged=false;
+      suppressedHoverIdx=null;
+      lastBarPointerMs=nowMs();
+      barcodeEl.setPointerCapture?.(event.pointerId);
+      if(!barWasLocked)focusLocus(idx,{lock:true,forceSelect:true});
     },{signal});
     barcodeEl.addEventListener('pointermove',event=>{
+      if(!model.n)return;
       const idx=barIdxFromPointer(event);
-      if(idx&&idx!==hoverBarIdx)focusLocus(idx,{lock:false});
-    },{signal});
-    barcodeEl.addEventListener('pointerleave',()=>{
-      if(hoverBarIdx!=null){
-        hoverBarIdx=null;
-        const effectiveIdx=activeLocusIdx();
-        if(effectiveIdx)rotateToLocus(effectiveIdx);
-        else if(activeChapterId===0){anim.targetRotY=null;anim.targetTiltX=0.04;}
-        applySelectionDOM();
+      if(!idx)return;
+      if(barScrubbing){
+        if(idx!==lockedIdx){
+          barDragged=true;
+          focusLocus(idx,{lock:true,forceSelect:true});
+        }
+      }else{
+        if(idx===suppressedHoverIdx)return;
+        suppressedHoverIdx=null;
+        if(idx!==hoverBarIdx)focusLocus(idx,{lock:false});
       }
     },{signal});
+    const endBarScrub=event=>{
+      if(!barScrubbing)return;
+      barScrubbing=false;
+      barcodeEl.releasePointerCapture?.(event?.pointerId);
+      if(!barDragged&&barWasLocked&&barStartIdx===lockedIdx){
+        suppressedHoverIdx=barStartIdx;
+        clearLockedLocus();
+      }
+    };
+    barcodeEl.addEventListener('pointerup',endBarScrub,{signal});
+    barcodeEl.addEventListener('pointercancel',()=>{barScrubbing=false;},{signal});
+    barcodeEl.addEventListener('pointerleave',()=>{
+      suppressedHoverIdx=null;
+      if(!barScrubbing&&hoverBarIdx!==null)focusLocus(null,{lock:false});
+    },{signal});
     barcodeEl.addEventListener('click',event=>{
+      if(nowMs()-lastBarPointerMs<350)return;
       if(event.target?.closest?.('[data-specimen-select]'))return;
       const idx=barIdxFromPointer(event);
       if(idx)focusLocus(idx,{lock:true});
     },{signal});
-  }else{
-    stage.addEventListener('pointerover',event=>{
-      const selBar=event.target?.closest?.('.specimen-vbar[data-specimen-idx]');
-      if(!selBar)return;
-      const idx=Number(selBar.dataset.specimenIdx);
-      if(idx&&idx!==hoverBarIdx)focusLocus(idx,{lock:false});
-    },{signal});
   }
 
   if(helixCanvas){
+    const hitTestHelix=(clientX,clientY)=>{
+      const rect=helixCanvas.getBoundingClientRect?.()||{left:0,top:0};
+      const mx=clientX-(rect.left||0),my=clientY-(rect.top||0);
+      let best=null,bestScore=Infinity;
+      for(const h of anim.lastHits){
+        const d=Math.hypot(mx-h.sx,my-h.sy);
+        if(d<=h.r){
+          const score=d+(1-(h.near??0.5))*6.5;
+          if(score<bestScore){bestScore=score;best=h.idx;}
+        }
+      }
+      return best;
+    };
     helixCanvas.addEventListener('pointerdown',event=>{
       anim.dragging=true;anim.targetRotY=null;anim.lastX=event.clientX;anim.lastY=event.clientY;anim.dragMoved=0;
       helixCanvas.setPointerCapture?.(event.pointerId);
     },{signal});
     helixCanvas.addEventListener('pointermove',event=>{
-      const rect=helixCanvas.getBoundingClientRect?.()||{left:0,top:0};
-      const mx=event.clientX-(rect.left||0),my=event.clientY-(rect.top||0);
       if(anim.dragging){
         const dx=event.clientX-anim.lastX,dy=event.clientY-anim.lastY;
         anim.rotY+=dx*0.0085;
@@ -2296,31 +4776,32 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
         anim.lastX=event.clientX;anim.lastY=event.clientY;
         paintHelix();
       }else{
-        let best=null,bestD=999;
-        for(const h of anim.lastHits){
-          const d=Math.hypot(mx-h.sx,my-h.sy);
-          if(d<=h.r&&d<bestD){bestD=d;best=h.idx;}
-        }
+        const best=hitTestHelix(event.clientX,event.clientY);
         if(best!==anim.hoverIdx){
           anim.hoverIdx=best;
           helixCanvas.style.cursor=best?'pointer':'grab';
-          updateReadoutText();
-          paintChromatogram();
           paintHelix();
         }
       }
     },{signal});
-    const endDrag=()=>{
+    helixCanvas.addEventListener('dblclick',()=>{
+      const locus=anim.hoverIdx||lockedIdx;
+      const row=locus?model.rows[locus-1]:null;
+      if(row?.id)openJudgmentFromStage(row.id);
+    },{signal});
+    const endDrag=event=>{
       const wasClick=anim.dragging&&anim.dragMoved<5;
       anim.dragging=false;
-      helixCanvas.style.cursor=anim.hoverIdx?'pointer':'grab';
+      const hitIdx=wasClick&&event&&Number.isFinite(event.clientX)&&Number.isFinite(event.clientY)
+        ?hitTestHelix(event.clientX,event.clientY)
+        :anim.hoverIdx;
+      anim.hoverIdx=hitIdx;
+      helixCanvas.style.cursor=hitIdx?'pointer':'grab';
       if(wasClick){
-        if(anim.hoverIdx){
-          focusLocus(anim.hoverIdx,{lock:true});
+        if(hitIdx){
+          focusLocus(hitIdx,{lock:true});
         }else if(lockedIdx!==null){
-          lockedIdx=null;
-          if(activeChapterId===0){anim.targetRotY=null;anim.targetTiltX=0.04;}
-          applySelectionDOM();
+          clearLockedLocus();
         }
       }
     };
@@ -2331,8 +4812,6 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
       if(anim.hoverIdx!=null){
         anim.hoverIdx=null;
         helixCanvas.style.cursor='grab';
-        updateReadoutText();
-        paintChromatogram();
         paintHelix();
       }
     },{signal});
@@ -2345,27 +4824,59 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
       return model.n<=1?1:clamp(Math.round(ratio*(model.n-1))+1,1,model.n);
     };
     let chromScrubbing=false;
+    let chromStartIdx=null;
+    let chromWasLocked=false;
+    let chromDragged=false;
+    let suppressedChromHoverIdx=null;
+    let hoverFromChrom=false;
     let lastChromPointerMs=0;
-    const nowMs=()=>typeof performance!=='undefined'?performance.now():Date.now();
     chromCanvas.addEventListener('pointerdown',event=>{
-      if(!model.n)return;
+      if(!model.n||(event.button!==undefined&&event.button!==0))return;
+      const idx=locusFromChromX(event.clientX);
       chromScrubbing=true;
+      chromStartIdx=idx;
+      chromWasLocked=lockedIdx===idx;
+      chromDragged=false;
+      suppressedChromHoverIdx=null;
+      hoverFromChrom=true;
       lastChromPointerMs=nowMs();
       chromCanvas.setPointerCapture?.(event.pointerId);
-      focusLocus(locusFromChromX(event.clientX),{lock:true,forceSelect:true});
+      if(!chromWasLocked)focusLocus(idx,{lock:true,forceSelect:true});
     },{signal});
     chromCanvas.addEventListener('pointermove',event=>{
-      if(!chromScrubbing||!model.n)return;
+      if(!model.n)return;
       const idx=locusFromChromX(event.clientX);
-      if(lockedIdx!==idx)focusLocus(idx,{lock:true,forceSelect:true});
+      if(chromScrubbing){
+        if(lockedIdx!==idx){
+          chromDragged=true;
+          focusLocus(idx,{lock:true,forceSelect:true});
+        }
+      }else{
+        if(idx===suppressedChromHoverIdx)return;
+        suppressedChromHoverIdx=null;
+        hoverFromChrom=true;
+        if(idx!==hoverBarIdx)focusLocus(idx,{lock:false});
+      }
     },{signal});
     const endChromScrub=event=>{
       if(!chromScrubbing)return;
       chromScrubbing=false;
       chromCanvas.releasePointerCapture?.(event?.pointerId);
+      if(!chromDragged&&chromWasLocked&&chromStartIdx===lockedIdx){
+        suppressedChromHoverIdx=chromStartIdx;
+        hoverFromChrom=false;
+        clearLockedLocus();
+      }
     };
     chromCanvas.addEventListener('pointerup',endChromScrub,{signal});
     chromCanvas.addEventListener('pointercancel',()=>{chromScrubbing=false;},{signal});
+    chromCanvas.addEventListener('pointerleave',()=>{
+      suppressedChromHoverIdx=null;
+      if(!chromScrubbing&&hoverFromChrom&&hoverBarIdx!==null){
+        hoverFromChrom=false;
+        focusLocus(null,{lock:false});
+      }
+    },{signal});
     chromCanvas.addEventListener('click',event=>{
       if(!model.n)return;
       if(nowMs()-lastChromPointerMs<350)return;
@@ -2373,15 +4884,99 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
     },{signal});
   }
 
+  const spectrumEl=stage.querySelector('[data-specimen-spectrum]');
+  if(spectrumEl){
+    const getBandsRect=()=>{
+      const colsEl=spectrumEl.querySelector?.('.specimen-bands-cols');
+      const rect=colsEl?.getBoundingClientRect?.();
+      return (rect&&rect.height>0&&rect.width>0)?rect:null;
+    };
+    const isInsideBands=(event,rect)=>
+      event.clientX>=rect.left-5&&event.clientX<=rect.right+5
+      &&event.clientY>=rect.top-3&&event.clientY<=rect.bottom+3;
+    const bandIdxFromY=(clientY,rect)=>{
+      const ratio=clamp((clientY-rect.top)/Math.max(1,rect.height),0,1);
+      return model.n<=1?1:clamp(Math.floor(ratio*model.n)+1,1,model.n);
+    };
+    let bandScrubbing=false;
+    let bandStartIdx=null;
+    let bandWasLocked=false;
+    let bandDragged=false;
+    let suppressedBandHoverIdx=null;
+    let hoverFromBands=false;
+    spectrumEl.addEventListener('pointerdown',event=>{
+      if(!model.n||(event.button!==undefined&&event.button!==0))return;
+      const rect=getBandsRect();
+      if(!rect||!isInsideBands(event,rect))return;
+      const idx=bandIdxFromY(event.clientY,rect);
+      bandScrubbing=true;
+      bandStartIdx=idx;
+      bandWasLocked=lockedIdx===idx;
+      bandDragged=false;
+      suppressedBandHoverIdx=null;
+      hoverFromBands=true;
+      spectrumEl.setPointerCapture?.(event.pointerId);
+      if(!bandWasLocked)focusLocus(idx,{lock:true,forceSelect:true});
+    },{signal});
+    spectrumEl.addEventListener('pointermove',event=>{
+      if(!model.n)return;
+      const rect=getBandsRect();
+      if(!rect)return;
+      if(bandScrubbing){
+        const idx=bandIdxFromY(event.clientY,rect);
+        if(lockedIdx!==idx){
+          bandDragged=true;
+          focusLocus(idx,{lock:true,forceSelect:true});
+        }
+        return;
+      }
+      if(!isInsideBands(event,rect)){
+        suppressedBandHoverIdx=null;
+        if(hoverFromBands&&hoverBarIdx!==null){
+          hoverFromBands=false;
+          focusLocus(null,{lock:false});
+        }
+        return;
+      }
+      const idx=bandIdxFromY(event.clientY,rect);
+      if(idx===suppressedBandHoverIdx)return;
+      suppressedBandHoverIdx=null;
+      hoverFromBands=true;
+      if(idx!==hoverBarIdx)focusLocus(idx,{lock:false});
+    },{signal});
+    const endBandScrub=event=>{
+      if(!bandScrubbing)return;
+      bandScrubbing=false;
+      spectrumEl.releasePointerCapture?.(event?.pointerId);
+      if(!bandDragged&&bandWasLocked&&bandStartIdx===lockedIdx){
+        suppressedBandHoverIdx=bandStartIdx;
+        hoverFromBands=false;
+        clearLockedLocus();
+      }
+    };
+    spectrumEl.addEventListener('pointerup',endBandScrub,{signal});
+    spectrumEl.addEventListener('pointercancel',()=>{bandScrubbing=false;},{signal});
+    spectrumEl.addEventListener('pointerleave',()=>{
+      suppressedBandHoverIdx=null;
+      if(!bandScrubbing&&hoverFromBands&&hoverBarIdx!==null){
+        hoverFromBands=false;
+        focusLocus(null,{lock:false});
+      }
+    },{signal});
+  }
+
   let ro=null,mo=null;
   if(typeof ResizeObserver==='function'){
-    ro=new ResizeObserver(()=>{if(!disposed){paintHelix();paintChromatogram();}});
+    ro=new ResizeObserver(()=>{if(!disposed){paintHelix({forceBackdrop:true});paintChromatogram();}});
     ro.observe(stage);
   }
   if(typeof MutationObserver==='function'&&typeof document!=='undefined'&&document.documentElement){
-    mo=new MutationObserver(()=>{if(!disposed){paintChromatogram();paintHelix();}});
-    mo.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+    mo=new MutationObserver(()=>{if(!disposed){paintChromatogram();paintHelix({forceBackdrop:true});}});
+    mo.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-view-style']});
   }
+  const unsubSettings=typeof onSettingsChange==='function'
+    ?onSettingsChange(()=>{if(!disposed){paintChromatogram();paintHelix({forceBackdrop:true});}})
+    :null;
 
   function tick(){
     if(disposed)return;
@@ -2404,7 +4999,7 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
         }
       }else if(fIdx===null&&activeChapterId===0){
         anim.rotY+=anim.velY;
-        anim.velY=anim.velY*0.94+0.0032*0.06;
+        anim.velY=anim.velY*0.94+idleVelY*0.06;
         anim.tiltX+=(0.04-anim.tiltX)*0.05;
       }
     }
@@ -2415,7 +5010,7 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
   }
 
   paintChromatogram();
-  paintHelix();
+  paintHelix({forceBackdrop:true});
   if(!reducedMotion&&typeof requestAnimationFrame==='function'&&helixCanvas?.isConnected){
     rafId=requestAnimationFrame(tick);
   }
@@ -2434,9 +5029,10 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
     if(next?.cachedJudgments)cachedJudgments=next.cachedJudgments;
     model=buildSpecimenModel(asset,snap,whole,cachedJudgments);
     scene=buildTopologyScene(model);
+    ribbonModel=buildRibbonModel(model);
     if(isNewAsset){
       currentAssetId=nextAssetId;
-      anim.rotY=scene.initialRotY??0.68;
+      anim.rotY=useWebGL?ribbonModel.initialYaw:(scene.initialRotY??0.68);
       anim.targetRotY=null;
       anim.tiltX=0.04;
       anim.targetTiltX=0.04;
@@ -2465,18 +5061,24 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment}={}){
       return queue;
     },
     updateSnapshot,
+    setFullscreen,
     updateTheme(){
       if(disposed)return;
       paintChromatogram();
-      paintHelix();
+      paintHelix({forceBackdrop:true});
     },
     dispose(){
       if(disposed)return;
+      if(isFullscreen&&typeof document!=='undefined'&&document.documentElement?.dataset){
+        delete document.documentElement.dataset.specimenFs;
+      }
+      isFullscreen=false;
       disposed=true;
       if(rafId&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(rafId);
       rafId=0;
       ro?.disconnect();ro=null;
       mo?.disconnect();mo=null;
+      unsubSettings?.();
       ac.abort();
     }
   };

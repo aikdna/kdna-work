@@ -495,10 +495,17 @@ def test_mapping_blocks_missing_and_unmappable_fields():
     )
     stated_method = _draft()
     stated_method["issues"][0]["method_term"] = "feeling"
-    assert (
-        _code(stated_method, language="zh")
-        == "KDNA_AUTHORING_METHOD_TERM_UNSUPPORTED"
-    )
+    mapped_feeling = authoring_from_draft(stated_method, language="zh", now=NOW)
+    feeling_method = mapped_feeling["authored"]["payload"]["judgments"][0]["method"]
+    assert feeling_method["method"]["term"] == "feeling"
+    assert feeling_method["components"][0]["role"] == "personal_preference"
+
+    bad_method = _draft()
+    bad_method["issues"][0]["method_term"] = "invented_method"
+    assert _code(bad_method, language="zh") == "KDNA_AUTHORING_METHOD_INVALID"
+
+    bad_asset_type = _draft(asset_type="soul")
+    assert _code(bad_asset_type, language="zh") == "KDNA_AUTHORING_ASSET_TYPE_INVALID"
     duplicate_ids = _draft()
     duplicate_ids["issues"].append(dict(duplicate_ids["issues"][0]))
     assert (
@@ -951,3 +958,126 @@ def test_author_create_route_uses_the_library_singleton(tmp_path, monkeypatch):
     missing = client.post("/v1/library/author-create", json={"language": "zh"})
     assert missing.status_code == 200
     assert missing.json()["code"] == "KDNA_AUTHORING_DRAFT_INVALID"
+
+
+@requires_cli
+def test_real_create_lossless_full_060_fields_and_kdna_draft_compile(tmp_path):
+    """Lossless authoring: real method, boundaries, exceptions, misuse, keywords/domain,
+    sections, relationships, sources/source_refs, lineage, and direct kdna.draft/1 compile."""
+    from coworker.tools.kdna_authoring import (
+        MIN_LOADER_VERSION,
+        build_kdna_draft,
+        create_from_kdna_draft,
+    )
+
+    assert MIN_LOADER_VERSION == kdna_native.CORE_VERSION
+    assert MIN_LOADER_VERSION != "0.36.0"
+
+    rich_draft = _draft(
+        id="rich-review",
+        title="工程评审标准",
+        summary="面向代码与设计评审的判断体系。",
+        domain="软件工程",
+        keywords=["代码评审", "测试"],
+        highest_question="提交合并前必须跨过哪些硬门槛？",
+        boundaries="不适用于一次性原型脚本。",
+        exceptions=[
+            {
+                "when": "线上紧急止血补丁且已登记事后补测单",
+                "then": "replace_boundary",
+                "replace_boundary": "允许先合并止血，但必须在24小时内补齐回归测试。",
+            }
+        ],
+        misuse=["不要把形式审查当作质量验收。"],
+        worldview=["可验证性优先于个人自信。"],
+        value_order=["正确性", "可维护性", "交付速度"],
+        sources=[
+            {"id": "src:postmortem-2026", "name": "事故复盘库", "identity": "2026 Q1 生产事故复盘集"}
+        ],
+        lineage=[
+            {
+                "source_asset_id": "asset:work:legacy-review",
+                "source_version": "0.9.0",
+                "relationship": "derived_from",
+            }
+        ],
+        sections=[
+            {"id": "sec:gates", "title": "合并门槛", "judgments": ["j:tests", "j:rollback"]},
+        ],
+        relationships=[
+            {
+                "kind": "support",
+                "from": "j:rollback",
+                "to": "j:tests",
+                "statement": "可回滚前提与回归测试互为安全网。",
+            }
+        ],
+        issues=[
+            {
+                "id": "j:tests",
+                "question": "行为改动是否必须附带自动化测试？",
+                "judgment": "任何修复缺陷或改变行为的提交都必须附带可复现测试。",
+                "conditions": "常规功能与缺陷修复提交。",
+                "boundaries": "纯文档错字修订可不新增单测。",
+                "exceptions": [
+                    {
+                        "when": "仅调整日志措辞且不影响控制流",
+                        "then": "waive",
+                    }
+                ],
+                "misuse": ["禁止仅用 mock 断言自证逻辑正确。"],
+                "source_refs": ["src:postmortem-2026"],
+                "reasons": ["未覆盖边界是复发事故的主要来源。"],
+                "method": {
+                    "term": "criteria_comparison",
+                    "roles": {
+                        "criterion": "改动是否覆盖失败路径与边界输入。",
+                        "comparison_method": "对照需求变更逐项核验新增断言。",
+                        "decision_rule": "无回归断言则打回补充。",
+                    },
+                },
+            },
+            {
+                "id": "j:rollback",
+                "question": "高风险变更是否需要回滚预案？",
+                "judgment": "涉及数据结构或配置迁移的发布必须提前演练回滚。",
+                "conditions": "生产环境结构性变更。",
+                "method": {
+                    "term": "tradeoff",
+                    "roles": {
+                        "options": "直接上线 vs 先验证回滚再上线。",
+                        "factors": "发布耗时与不可逆故障风险。",
+                        "priority_rule": "可控恢复优先于节省上线窗口。",
+                    },
+                },
+            },
+        ],
+    )
+
+    mapped = authoring_from_draft(rich_draft, language="zh", author_name="评审官", now=NOW)
+    manifest = mapped["authored"]["manifest"]
+    payload = mapped["authored"]["payload"]
+    assert manifest["compatibility"]["min_loader_version"] == kdna_native.CORE_VERSION
+    assert "软件工程" in manifest["keywords"] and "代码评审" in manifest["keywords"]
+    assert manifest["lineage"][0]["source_asset_id"] == "asset:work:legacy-review"
+    assert payload["judgments"][0]["method"]["method"]["term"] == "criteria_comparison"
+    assert payload["judgments"][0]["boundaries"]["state"] == "provided"
+    assert payload["judgments"][0]["exceptions"]["state"] == "provided"
+    assert payload["judgments"][0]["misuse"]["state"] == "provided"
+    assert len(payload["relationships"]) == 1
+    assert any(ext.get("definition") == "kdna.reading-sections/1" for ext in payload["extensions"])
+
+    # Real create + install via Studio mapping on @aikdna/kdna-cli@0.47.1
+    lib1 = KdnaLibrary(tmp_path / "lib1")
+    created = create_from_draft(rich_draft, language="zh", author_name="评审官", library=lib1, now=NOW)
+    assert created["ok"] is True, created
+
+    # Real create + install via native kdna.draft/1 -> kdna create --draft
+    kdna_draft_doc = build_kdna_draft(rich_draft, language="zh", author_name="评审官", now=NOW)
+    assert kdna_draft_doc["format"] == "kdna.draft/1"
+    lib2 = KdnaLibrary(tmp_path / "lib2")
+    created_draft = create_from_kdna_draft(kdna_draft_doc, library=lib2)
+    assert created_draft["ok"] is True, created_draft
+    val = kdna_native.validate(str(lib2.root / created_draft["file"]), system=True)
+    assert val["ok"] is True, val
+

@@ -1,6 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { getAssistantSessions, type SuperAssistantIdentity, type SuperAssistantSnapshot } from "../api";
+import {
+  getAssistantSessions,
+  getPersonalMemory,
+  libraryAssets,
+  libraryPersonalAssets,
+  type SuperAssistantIdentity,
+  type SuperAssistantSnapshot,
+} from "../api";
 import type { SessionInfo } from "../types";
 import { parseSessionTimestamp } from "../timestamps";
 import { setLanguage } from "../i18n";
@@ -18,18 +25,101 @@ import {AssistantProjectAuthorities} from "./AssistantProjectAuthorities";
 
 type SaveName = (name: string, id?: string) => Promise<SuperAssistantIdentity>;
 
-export function AssistantPreferences({settingsRef,phoneOpen=false,snapshot,onSave,phoneRequests,configuration,onRefreshModel,onConfigureModel,onPrepareTask,onKeepDraft,onOpenInbox}: {
+type LiveContextState = {
+  loading: boolean;
+  memoryCount: number;
+  soulActive: boolean;
+  domainCount: number;
+};
+
+function useSuperAssistantLiveContext(enabled: boolean): LiveContextState {
+  const [state, setState] = useState<LiveContextState>({
+    loading: false,
+    memoryCount: 0,
+    soulActive: false,
+    domainCount: 0,
+  });
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    setState((prev) => ({ ...prev, loading: true }));
+    void Promise.allSettled([
+      getPersonalMemory(),
+      libraryAssets(),
+      libraryPersonalAssets(),
+    ]).then(([memRes, pubRes, protRes]) => {
+      if (!alive) return;
+      const memList =
+        memRes.status === "fulfilled" && Array.isArray(memRes.value)
+          ? memRes.value
+          : [];
+      const pubList =
+        pubRes.status === "fulfilled" && pubRes.value?.ok && Array.isArray(pubRes.value.assets)
+          ? pubRes.value.assets
+          : [];
+      const protList =
+        protRes.status === "fulfilled" && protRes.value?.ok && Array.isArray(protRes.value.assets)
+          ? protRes.value.assets
+          : [];
+      const allAssets = [...pubList, ...protList];
+      const soulActive = allAssets.some(
+        (a) => a.soul === true || (a.asset_id || "").toLowerCase().includes(":soul"),
+      );
+      const domainCount = pubList.filter((a) => a.state === "enabled" && !a.soul).length;
+      setState({
+        loading: false,
+        memoryCount: memList.length,
+        soulActive,
+        domainCount,
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [enabled]);
+  return state;
+}
+
+export function AssistantPreferences({settingsRef,phoneOpen=false,snapshot,onSave,phoneRequests,configuration,onRefreshModel,onConfigureModel,onPrepareTask,onKeepDraft,onOpenInbox,onOpenMemorySettings,onOpenKdnaLibrary}: {
   settingsRef?:(node:HTMLDivElement|null)=>void;phoneOpen?:boolean;snapshot:SuperAssistantSnapshot|null;onSave:SaveName;phoneRequests:AssistantPhoneRequests;
   configuration:AssistantModelConfiguration;onRefreshModel:()=>void;onOpenInbox?:(id:string,taskId?:string)=>void;
+  onOpenMemorySettings?:()=>void;onOpenKdnaLibrary?:()=>void;
 } & AssistantTaskRecovery) {
   const {t}=useTranslation();
   const [authoritiesOpen,setAuthoritiesOpen]=useState(false);
+  const [contextOpen,setContextOpen]=useState(false);
+  const liveCtx = useSuperAssistantLiveContext(contextOpen);
   return <>
     <div ref={settingsRef}/>
     <details onToggle={event=>setAuthoritiesOpen(event.currentTarget.open)}><summary>{t("assistantDesk.projectAuthorities")}</summary>{authoritiesOpen&&<AssistantProjectAuthorities key={snapshot?.context}/>}</details>
     <details><summary>{t("superAssistant.identity")}</summary><AssistantNameForm identity={snapshot?.identity} onSave={onSave}/><p>{t("superAssistant.permissionsHelp")}</p></details>
     <details open={phoneOpen || undefined}><summary>{t("superAssistant.phone")}</summary><AssistantPhoneContact name={snapshot?.identity?.name || ""} requests={phoneRequests} configuration={configuration} onRefreshModel={onRefreshModel} onConfigureModel={onConfigureModel} onPrepareTask={onPrepareTask} onKeepDraft={onKeepDraft} onOpenInbox={onOpenInbox}/></details>
-    <details><summary>{t("assistantDesk.advanced")}</summary><h2>{t("assistantDesk.privateKdna")}</h2><p>{t("assistantDesk.privateKdnaHelp")}</p></details>
+    <details onToggle={event=>setContextOpen(event.currentTarget.open)} data-testid="assistant-live-context-details">
+      <summary>{t("assistantDesk.privateKdna")}</summary>
+      <p>{t("assistantDesk.privateKdnaHelp")}</p>
+      <div className="mt-2 space-y-2 text-caption" data-testid="assistant-live-context-summary">
+        <div>
+          <strong>{t("superAssistant.soulLiveTitle")}</strong>
+          <p className="text-muted">{liveCtx.soulActive ? t("superAssistant.soulLiveActive") : t("superAssistant.soulLiveEmpty")}</p>
+        </div>
+        <div>
+          <strong>{t("superAssistant.memoryLiveTitle")}</strong>
+          <p className="text-muted">{liveCtx.memoryCount > 0 ? t("superAssistant.memoryLiveCount", { count: liveCtx.memoryCount }) : t("superAssistant.memoryLiveEmpty")}</p>
+        </div>
+        <div>
+          <strong>{t("superAssistant.domainLiveTitle")}</strong>
+          <p className="text-muted">{t("superAssistant.domainLiveCount", { count: liveCtx.domainCount })}</p>
+        </div>
+        <div className="flex flex-wrap gap-2 pt-1">
+          {onOpenMemorySettings && (
+            <button type="button" className="btn" onClick={onOpenMemorySettings}>{t("superAssistant.memoryManageAction")}</button>
+          )}
+          {onOpenKdnaLibrary && (
+            <button type="button" className="btn" onClick={onOpenKdnaLibrary}>{t("superAssistant.openLibraryAction")}</button>
+          )}
+        </div>
+      </div>
+    </details>
   </>;
 }
 
@@ -112,17 +202,21 @@ export function SuperAssistantNaming({
   </div>;
 }
 
-export function SuperAssistantView({ snapshot, loading, error, onRetry, onSave, onNewConversation, onStartAssistant, onResumeAssistant, onOpenInbox, openError, phoneRequests, taskId, onCloseTask, initialTab, configuration, onRefreshModel, onConfigureModel, onPrepareTask, onKeepDraft }: {
+export function SuperAssistantView({ snapshot, loading, error, onRetry, onSave, onNewConversation, onStartAssistant, onResumeAssistant, onOpenInbox, onOpenMemorySettings, onOpenKdnaLibrary, openError, phoneRequests, taskId, onCloseTask, initialTab, configuration, onRefreshModel, onConfigureModel, onPrepareTask, onKeepDraft }: {
   snapshot: SuperAssistantSnapshot | null; loading: boolean; error: boolean;
   onRetry: () => void; onSave: SaveName; onNewConversation: () => void;
   onStartAssistant?: () => void; onResumeAssistant?: (id: string, workspace: string, agent: string) => void;
-  onOpenInbox?: (id: string, taskId?: string) => void; taskId?: string | null; onCloseTask?: () => void; openError?: boolean; phoneRequests: AssistantPhoneRequests;
+  onOpenInbox?: (id: string, taskId?: string) => void;
+  onOpenMemorySettings?: () => void;
+  onOpenKdnaLibrary?: () => void;
+  taskId?: string | null; onCloseTask?: () => void; openError?: boolean; phoneRequests: AssistantPhoneRequests;
   initialTab?: string; configuration?: AssistantModelConfiguration; onRefreshModel?: () => void;
 } & AssistantTaskRecovery) {
   const { t } = useTranslation();
   const [tab, setTab] = useState(initialTab || "conversation");
   useEffect(() => { if (initialTab) setTab(initialTab); }, [initialTab]);
   const identity = snapshot?.identity;
+  const liveCtx = useSuperAssistantLiveContext(Boolean(identity));
   const [history, setHistory] = useState<SessionInfo[]>([]);
   const [historyError, setHistoryError] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -146,7 +240,7 @@ export function SuperAssistantView({ snapshot, loading, error, onRetry, onSave, 
       !snapshot?.authenticated ? <div className="assistant-section"><h2>{t("superAssistant.signInTitle")}</h2><p>{t("superAssistant.signInHelp")}</p></div> :
       !identity ? <div className="assistant-section"><AssistantNameForm onSave={onSave} /></div> : <>
       <nav className="assistant-tabs" aria-label={t("superAssistant.sections")}>
-        {["conversation", "history", "phone", "identity"].map((key) => <button key={key}
+        {["conversation", "history", "memory", "judgment", "phone", "identity"].map((key) => <button key={key}
           type="button" aria-current={(taskId ? key === "phone" : tab === key) ? "page" : undefined}
           onClick={() => { onCloseTask?.(); setTab(key); }}>{t(`superAssistant.${key}`)}</button>)}
       </nav>
@@ -174,16 +268,52 @@ export function SuperAssistantView({ snapshot, loading, error, onRetry, onSave, 
           </button>; })}</div>
         </> : <><h2>{t("superAssistant.historyPending")}</h2><p>{t("superAssistant.historyHelp")}</p></>)}
         {tab === "phone" && <AssistantPhoneContact key={snapshot.context} name={identity.name} onOpenInbox={onOpenInbox} requests={phoneRequests} configuration={configuration || {state:"unknown"}} onRefreshModel={onRefreshModel || (() => {})} onConfigureModel={onConfigureModel} onPrepareTask={onPrepareTask} onKeepDraft={onKeepDraft} />}
-        {tab === "memory" && <><h2>{t("superAssistant.memoryPending")}</h2><p>{t("superAssistant.memoryHelp")}</p></>}
-        {tab === "judgment" && <><h2>{t("superAssistant.judgmentPending")}</h2><p>{t("superAssistant.judgmentHelp")}</p></>}
+        {tab === "memory" && (
+          <div className="space-y-4" data-testid="super-assistant-memory-live">
+            <h2>{t("superAssistant.memoryLiveTitle")}</h2>
+            <p>
+              {liveCtx.memoryCount > 0
+                ? t("superAssistant.memoryLiveCount", { count: liveCtx.memoryCount })
+                : t("superAssistant.memoryLiveEmpty")}
+            </p>
+            <p className="text-muted text-caption">{t("superAssistant.memoryHelp")}</p>
+            {onOpenMemorySettings && (
+              <button type="button" className="btn mt-2" onClick={onOpenMemorySettings}>
+                {t("superAssistant.memoryManageAction")}
+              </button>
+            )}
+          </div>
+        )}
+        {tab === "judgment" && (
+          <div className="space-y-4" data-testid="super-assistant-judgment-live">
+            <div>
+              <h2>{t("superAssistant.soulLiveTitle")}</h2>
+              <p>{liveCtx.soulActive ? t("superAssistant.soulLiveActive") : t("superAssistant.soulLiveEmpty")}</p>
+            </div>
+            <div>
+              <h2>{t("superAssistant.domainLiveTitle")}</h2>
+              <p>{t("superAssistant.domainLiveCount", { count: liveCtx.domainCount })}</p>
+            </div>
+            <p className="text-muted text-caption">{t("superAssistant.judgmentHelp")}</p>
+            {onOpenKdnaLibrary && (
+              <button type="button" className="btn mt-2" onClick={onOpenKdnaLibrary}>
+                {t("superAssistant.openLibraryAction")}
+              </button>
+            )}
+          </div>
+        )}
         {tab === "identity" && <>
           <h2>{t("superAssistant.identity")}</h2>
           <AssistantNameForm key={identity.id} identity={identity} onSave={onSave} />
-          <div className="assistant-scope"><h2>{t("superAssistant.permissions")}</h2><p>{t("superAssistant.permissionsHelp")}</p>
-          <details className="subpage-disclosure"><summary>{t("superAssistant.futureCapabilities")}</summary>
-          <h2>{t("superAssistant.memoryPending")}</h2><p>{t("superAssistant.memoryHelp")}</p>
-          <h2>{t("superAssistant.judgmentPending")}</h2><p>{t("superAssistant.judgmentHelp")}</p>
-          <h2>{t("superAssistant.learning")}</h2><p>{t("superAssistant.learningHelp")}</p></details></div>
+          <div className="assistant-scope">
+            <h2>{t("superAssistant.permissions")}</h2>
+            <p>{t("superAssistant.permissionsHelp")}</p>
+            <div className="mt-4 space-y-2 text-caption" data-testid="super-assistant-identity-context">
+              <p><strong>{t("superAssistant.soulLiveTitle")}:</strong> {liveCtx.soulActive ? t("superAssistant.soulLiveActive") : t("superAssistant.soulLiveEmpty")}</p>
+              <p><strong>{t("superAssistant.memoryLiveTitle")}:</strong> {liveCtx.memoryCount > 0 ? t("superAssistant.memoryLiveCount", { count: liveCtx.memoryCount }) : t("superAssistant.memoryLiveEmpty")}</p>
+              <p><strong>{t("superAssistant.domainLiveTitle")}:</strong> {t("superAssistant.domainLiveCount", { count: liveCtx.domainCount })}</p>
+            </div>
+          </div>
         </>}
       </section>}
     </>}

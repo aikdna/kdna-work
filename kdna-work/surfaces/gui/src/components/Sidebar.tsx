@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { KdnaNavigationView } from "./KdnaNavigationModel";
-import { getJourneyUi } from "../locales/kdnaJourneyUi";
-import personalJudgmentMark from "../assets/icons/files/file-kdna.svg";
 import {
   announceWallChanged,
   AUTOMATIONS_CHANGED,
@@ -106,14 +104,12 @@ export function LiveDot({ state }: { state?: "working" | "sleeping" | "idle" }) 
 }
 
 interface Props {
-  kdnaPersonalPreview?: { id: string; title: string };
-  onOpenKdnaPreview?: (id: string) => void;
-  onHideKdnaPreview?: () => void;
   kdnaRecent?: { path: string; name: string }[];
   onOpenKdnaAsset?: (path?: string) => void;
+  onOpenKdnaLocalReader?: () => void;
+  kdnaReaderTabCount?: number;
   onCreateKdna?: () => void;
   onNavigateKdna?: (view: KdnaNavigationView) => void;
-  onOpenKdnaLegacyBrowse?: () => void;
   kdnaActiveView?: KdnaNavigationView;
   assistantName?: string;
   assistantActive?: boolean;
@@ -198,7 +194,7 @@ export function Sidebar(props: Props) {
     sessionOperationErrorRef.current?.scrollIntoView?.({ block: "nearest" });
     sessionOperationErrorRef.current?.focus({ preventScroll: true });
   }, [props.sessionOperationError]);
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [appMenuOpen, setAppMenuOpen] = useState(false);
   const [accountActionError, setAccountActionError] = useState("");
@@ -1069,7 +1065,13 @@ export function Sidebar(props: Props) {
     );
   };
 
-  const moreToolsActive = Boolean(props.auditActive);
+  const moreToolsActive = Boolean(
+    props.goalsActive ||
+    props.scheduledActive ||
+    props.integrationsActive ||
+    props.employeesActive ||
+    props.auditActive,
+  );
 
   return (
     <nav
@@ -1206,152 +1208,123 @@ export function Sidebar(props: Props) {
           the 「KDNA 资产」 nav row it replaced. */}
       <RailModeSwitch mode={props.mode} onChange={props.onModeChange} />
 
-      {props.onOpenAssistant && <button type="button" data-testid="nav-super-assistant"
-        className={"assistant-nav" + (props.assistantActive ? " is-active" : "")}
-        aria-current={props.assistantActive ? "page" : undefined} onClick={props.onOpenAssistant}>
-        <span className="assistant-nav-icon" aria-hidden="true"><BrandMark size={20} mode="static" variant="ink" cropped accentCore /></span>
-        <span className="assistant-nav-label"><strong>{props.assistantName || t("superAssistant.role")}</strong>
-          {props.assistantName && <small>{t("superAssistant.role")}</small>}</span>
-      </button>}
-
-      {/* Work actions belong to the Work context. */}
+      {/* Work actions belong strictly to Work Mode. */}
       {props.mode === "work" && (
         <>
-      <NewTaskRow
-        personas={personas}
-        current={props.agent}
-        active={props.newTaskActive}
-        onNew={props.onNewSession}
-        onManage={props.onManagePersonas}
-      />
+          {props.onOpenAssistant && (
+            <button
+              type="button"
+              data-testid="nav-super-assistant"
+              className={"assistant-nav" + (props.assistantActive ? " is-active" : "")}
+              aria-current={props.assistantActive ? "page" : undefined}
+              onClick={props.onOpenAssistant}
+            >
+              <span className="assistant-nav-icon" aria-hidden="true">
+                <BrandMark size={20} mode="static" variant="ink" cropped accentCore />
+              </span>
+              <span className="assistant-nav-label">
+                <strong>{props.assistantName || t("superAssistant.role")}</strong>
+                {props.assistantName && <small>{t("superAssistant.role")}</small>}
+              </span>
+            </button>
+          )}
+          <NewTaskRow
+            personas={personas}
+            current={props.agent}
+            active={props.newTaskActive}
+            onNew={props.onNewSession}
+            onManage={props.onManagePersonas}
+          />
         </>
       )}
 
-      {props.mode === "kdna" && <>
-      <div className="rail-primary-action">
-        <button type="button" className="rail-primary-button w-full rounded-lg focus-visible:ring-2 focus-visible:ring-accent"
-          onClick={props.onCreateKdna} data-testid="nav-kdna-create" aria-current={props.kdnaActiveView === "create" ? "page" : undefined}>
-          <Icon name="plus" size={15} className="shrink-0" /><span>{t("kdnaSpace.create")}</span>
-        </button>
-      </div>
-      {([{view:"domains", icon:"branch", label:"kdnaStudio.domains"}, {view:"insights", icon:"sparkle", label:"kdnaStudio.insights"}, {view:"manage", icon:"book", label:"kdnaStudio.library"}] as const).map(item => <div key={item.view} className="px-2.5 mt-1">
-        <button type="button" className={"w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink " + (props.kdnaActiveView === item.view ? "text-ink bg-paper" : "text-muted")}
-          data-testid={`nav-kdna-${item.view === "manage" ? "library" : item.view}`} aria-current={props.kdnaActiveView === item.view ? "page" : undefined} onClick={() => props.onNavigateKdna?.(item.view)}>
-          <Icon name={item.icon} size={15} className="shrink-0"/><span className="flex-1">{t(item.label)}</span>
-        </button>
-      </div>)}
-      </>}
-
-      {/* D12 rev (owner direction 2026-09-17, spec §3 D20): the 「KDNA 资产」 nav row is RETIRED. */}
-
-      {props.mode === "work" && <>
-      <div className="px-2.5 mt-1">
-        <button
-          className={
-            "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink " +
-            (props.goalsActive ? "text-ink bg-paper" : "text-muted")
-          }
-          data-testid="nav-goals"
-          onClick={props.onOpenGoals}
-        >
-          <Icon name="branch" size={15} className="shrink-0" />
-          <span className="flex-1">{t("shell.goals")}</span>
-        </button>
-      </div>
-
-      {/* Automations: a first-class nav row (UX-023) — the account menu keeps its entry. */}
-      <div className="px-2.5 mt-1">
-        <button
-          className={
-            "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink " +
-            (props.scheduledActive ? "text-ink bg-paper" : "text-muted")
-          }
-          data-testid="nav-automations"
-          onClick={props.onOpenScheduled}
-        >
-          <Icon name="clock" size={15} className="shrink-0" />
-          <span className="flex-1">{t("shell.automations")}</span>
-        </button>
-      </div>
-
-      {/* Connectors: a first-class nav row (owner direction 2026-09-16, rail top). */}
-      <div className="px-2.5 mt-1">
-        <button
-          className={
-            "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink " +
-            (props.integrationsActive ? "text-ink bg-paper" : "text-muted")
-          }
-          data-testid="nav-connectors"
-          onClick={props.onOpenIntegrations}
-        >
-          <Icon name="plug" size={15} className="shrink-0" />
-          <span className="flex-1">{t("shell.connectors")}</span>
-        </button>
-      </div>
-
-      <div className="px-2.5 mt-1" data-testid="employees-zone" role="group" aria-label={t("shell.employees")}>
-        <button
-          className={
-            "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink " +
-            (props.employeesActive ? "text-ink bg-paper" : "text-muted")
-          }
-          data-testid="nav-employees"
-          onClick={props.onOpenEmployees}
-        >
-          <Icon name="person" size={15} className="shrink-0" />
-          <span className="flex-1">{t("shell.employees")}</span>
-        </button>
-      </div>
-
-      </>}
+      {/* KDNA Mode: 4 clean pillars — Judgment Asset Library, Creation Studio, Fragmented Notes, Reader Tabs / Open local .kdna */}
       {props.mode === "kdna" && (
-        <div className="flex-1 min-h-0 overflow-y-auto px-2.5 mt-6 pb-2" data-testid="kdna-navigation">
-          {props.kdnaPersonalPreview && <div className="kdna-personal-entry">
-            <p>{getJourneyUi(i18n.language).personal}</p>
-            <div className="kdna-personal-row group">
-            <button type="button" className="kdna-personal-open" data-testid="kdna-personal-preview" onClick={()=>props.onOpenKdnaPreview?.(props.kdnaPersonalPreview!.id)} title={props.kdnaPersonalPreview.title}>
-              <span className="kdna-personal-mark" aria-hidden="true" style={{maskImage:`url("${personalJudgmentMark}")`,WebkitMaskImage:`url("${personalJudgmentMark}")`}}/><span className="kdna-personal-open-copy"><span>{props.kdnaPersonalPreview.title}</span><small>{getJourneyUi(i18n.language).previewBadge}</small></span>
+        <>
+          <div className="rail-primary-action">
+            <button
+              type="button"
+              className="rail-primary-button w-full rounded-lg focus-visible:ring-2 focus-visible:ring-accent"
+              onClick={() => (props.onCreateKdna ? props.onCreateKdna() : props.onNavigateKdna?.("create"))}
+              data-testid="nav-kdna-create"
+              aria-current={props.kdnaActiveView === "create" ? "page" : undefined}
+            >
+              <Icon name="plus" size={15} className="shrink-0" />
+              <span>{t("kdnaSpace.pillarStudio")}</span>
             </button>
-            {props.onHideKdnaPreview && <RowKebab open={rowMenu?.id === "kdna-personal"} label={getJourneyUi(i18n.language).personalActions}
-              testId="kdna-personal-more" onToggle={closeRowMenu} onOpenAt={anchor=>openRowMenu("kdna-personal",anchor)}>
-              {rowMenu?.id === "kdna-personal" && <RowMenuPanel top={rowMenu.top} left={rowMenu.left} onClose={closeRowMenu}>
-                <button type="button" role="menuitem" className="w-full px-3 py-2 text-left text-body text-ink hover:bg-paper"
-                  onClick={()=>{closeRowMenu();props.onHideKdnaPreview?.();}}>{getJourneyUi(i18n.language).hideSidebar}</button>
-              </RowMenuPanel>}
-            </RowKebab>}
-            </div>
-          </div>}
+          </div>
+          <div className="px-2.5 mt-1">
+            <button
+              type="button"
+              className={
+                "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink " +
+                (props.kdnaActiveView === "manage" ? "text-ink bg-paper font-medium" : "text-muted")
+              }
+              data-testid="nav-kdna-library"
+              aria-current={props.kdnaActiveView === "manage" ? "page" : undefined}
+              onClick={() => props.onNavigateKdna?.("manage")}
+            >
+              <Icon name="book" size={15} className="shrink-0" />
+              <span className="flex-1 truncate">{t("kdnaSpace.pillarLibrary")}</span>
+            </button>
+          </div>
+          <div className="px-2.5 mt-1">
+            <button
+              type="button"
+              className={
+                "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink " +
+                (props.kdnaActiveView === "notes" ? "text-ink bg-paper font-medium" : "text-muted")
+              }
+              data-testid="nav-kdna-notes"
+              aria-current={props.kdnaActiveView === "notes" ? "page" : undefined}
+              onClick={() => props.onNavigateKdna?.("notes")}
+            >
+              <Icon name="sparkle" size={15} className="shrink-0" />
+              <span className="flex-1 truncate">{t("kdnaSpace.pillarNotes")}</span>
+            </button>
+          </div>
+          <div className="px-2.5 mt-1">
+            <button
+              type="button"
+              className={
+                "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink " +
+                (props.kdnaActiveView === "reader" ? "text-ink bg-paper font-medium" : "text-muted")
+              }
+              data-testid="nav-kdna-open-local"
+              aria-current={props.kdnaActiveView === "reader" ? "page" : undefined}
+              onClick={() => (props.onOpenKdnaLocalReader ? props.onOpenKdnaLocalReader() : props.onNavigateKdna?.("reader"))}
+            >
+              <Icon name="file" size={15} className="shrink-0" />
+              <span className="flex-1 truncate">
+                {props.kdnaReaderTabCount && props.kdnaReaderTabCount > 0
+                  ? t("kdnaSpace.readerTabsCount", { count: props.kdnaReaderTabCount })
+                  : t("kdnaSpace.pillarReader")}
+              </span>
+            </button>
+          </div>
+        </>
+      )}
+
+      {props.mode === "kdna" && (
+        <div className="flex-1 min-h-0 overflow-y-auto px-2.5 mt-5 pb-2" data-testid="kdna-navigation">
           <div>
             <div className="px-2.5 mb-2 text-caption text-muted">{t("kdnaSpace.recent")}</div>
-            {!props.kdnaRecent?.length && <p className="px-2.5 text-caption text-muted leading-relaxed">{t("kdnaSpace.noRecent")}</p>}
-            {props.kdnaRecent?.map(asset => <button key={asset.path} type="button"
-              className="w-full flex items-center gap-2 px-2.5 py-2 text-left text-body text-muted hover:bg-paper hover:text-ink rounded-lg focus-visible:ring-2 focus-visible:ring-accent"
-              onClick={() => props.onOpenKdnaAsset?.(asset.path)} title={asset.name}>
-              <Icon name="file" size={14} className="shrink-0" /><span className="truncate">{asset.name}</span>
-            </button>)}
-          </div>
-          {props.onOpenKdnaLegacyBrowse && (
-            <details className="mt-4 pt-2 border-t border-line/60" data-testid="kdna-more-tools">
-              <summary
-                className="list-none cursor-pointer select-none flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-caption font-medium text-muted hover:bg-paper hover:text-ink"
-                data-testid="kdna-more-tools-summary"
+            {!props.kdnaRecent?.length && (
+              <p className="px-2.5 text-caption text-muted leading-relaxed">{t("kdnaSpace.noRecent")}</p>
+            )}
+            {props.kdnaRecent?.map((asset) => (
+              <button
+                key={asset.path}
+                type="button"
+                className="w-full flex items-center gap-2 px-2.5 py-2 text-left text-body text-muted hover:bg-paper hover:text-ink rounded-lg focus-visible:ring-2 focus-visible:ring-accent"
+                onClick={() => props.onOpenKdnaAsset?.(asset.path)}
+                title={asset.name}
               >
-                <Icon name="moreHorizontal" size={14} className="shrink-0" />
-                <span className="flex-1 truncate">{t("kdnaSpace.moreTools")}</span>
-              </summary>
-              <div className="mt-1">
-                <button
-                  type="button"
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left text-muted hover:bg-paper hover:text-ink"
-                  data-testid="nav-kdna-legacy-browse"
-                  onClick={props.onOpenKdnaLegacyBrowse}
-                >
-                  <Icon name="folder" size={15} className="shrink-0" />
-                  <span className="flex-1 truncate">{t("kdnaSpace.legacyBrowse")}</span>
-                </button>
-              </div>
-            </details>
-          )}
+                <Icon name="file" size={14} className="shrink-0" />
+                <span className="truncate">{asset.name}</span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -1469,6 +1442,7 @@ export function Sidebar(props: Props) {
           <details
             className="mt-2 pt-2 border-t border-line/60"
             data-testid="nav-more-tools"
+            open={moreToolsActive ? true : undefined}
           >
             <summary
               className="list-none cursor-pointer select-none flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-caption font-medium text-muted hover:bg-paper hover:text-ink"
@@ -1486,6 +1460,56 @@ export function Sidebar(props: Props) {
               )}
             </summary>
             <div className="mt-1 space-y-0.5">
+              <button
+                type="button"
+                className={
+                  "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink " +
+                  (props.goalsActive ? "text-ink bg-paper" : "text-muted")
+                }
+                data-testid="nav-goals"
+                onClick={props.onOpenGoals}
+              >
+                <Icon name="branch" size={15} className="shrink-0" />
+                <span className="flex-1">{t("shell.goals")}</span>
+              </button>
+              <button
+                type="button"
+                className={
+                  "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink " +
+                  (props.scheduledActive ? "text-ink bg-paper" : "text-muted")
+                }
+                data-testid="nav-automations"
+                onClick={props.onOpenScheduled}
+              >
+                <Icon name="clock" size={15} className="shrink-0" />
+                <span className="flex-1">{t("shell.automations")}</span>
+              </button>
+              <button
+                type="button"
+                className={
+                  "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink " +
+                  (props.integrationsActive ? "text-ink bg-paper" : "text-muted")
+                }
+                data-testid="nav-connectors"
+                onClick={props.onOpenIntegrations}
+              >
+                <Icon name="plug" size={15} className="shrink-0" />
+                <span className="flex-1">{t("shell.connectors")}</span>
+              </button>
+              <div data-testid="employees-zone" role="group" aria-label={t("shell.employees")}>
+                <button
+                  type="button"
+                  className={
+                    "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink " +
+                    (props.employeesActive ? "text-ink bg-paper" : "text-muted")
+                  }
+                  data-testid="nav-employees"
+                  onClick={props.onOpenEmployees}
+                >
+                  <Icon name="person" size={15} className="shrink-0" />
+                  <span className="flex-1">{t("shell.employees")}</span>
+                </button>
+              </div>
               <button
                 type="button"
                 className={
@@ -1534,7 +1558,6 @@ export function Sidebar(props: Props) {
                   props.onOpenAccount ?? props.onManage,
                   false,
                 )}
-                {appMenuItem("plug", t("shell.connectors"), props.onOpenIntegrations, props.integrationsActive)}
                 <div className="h-px bg-line my-1 mx-2" />
                 {appMenuItem(
                   "gear",
@@ -1544,8 +1567,6 @@ export function Sidebar(props: Props) {
                   <span className="text-caption text-faint">⌘ ,</span>,
                 )}
                 {props.onOpenMemory && appMenuItem("sparkle", t("shell.settingsMemory"), props.onOpenMemory, false)}
-                {appMenuItem("clock", t("shell.automations"), props.onOpenScheduled, props.scheduledActive)}
-                {appMenuItem("audit", t("shell.activity"), props.onOpenAudit, props.auditActive)}
                 {wallSignedIn && (
                   <>
                     <div className="h-px bg-line my-1 mx-2" />

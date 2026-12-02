@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "kdna work",
+  "productName": "KDNA Work",
   "version": "0.1.2",
-  "identifier": "com.aikdna.kdna-work",
+  "identifier": "com.aikdna.kdnawork",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",
@@ -51,6 +51,7 @@
     ],
     "resources": {
       "binaries/sidecar": "sidecar",
+      "resources/samples/*": "samples/",
       "../../../../NOTICE": "NOTICE",
       "../../../../kdna-work/LICENSE": "LICENSE"
     },

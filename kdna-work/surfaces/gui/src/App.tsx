@@ -101,8 +101,10 @@ import type {
   Attachment,
   Item,
   ApprovalDecision,
+  PersonalContextTrace,
   PromptIdentity,
   PromptKind,
+  ReadTrace,
   SessionInfo,
   SessionUsage,
   TodoItem,
@@ -115,7 +117,14 @@ import { isProjectScoped } from "./personaScope";
 import { baseName } from "./paths";
 import { parseSessionTimestamp } from "./timestamps";
 import { usableSpaces } from "./recentSpaces";
-import { appendUserTurn, itemsFromMessages, modelSwitchText, normalizeTurnKdna } from "./itemsFromMessages";
+import {
+  appendUserTurn,
+  itemsFromMessages,
+  modelSwitchText,
+  normalizePersonalContextTrace,
+  normalizeReadTrace,
+  normalizeTurnKdna,
+} from "./itemsFromMessages";
 import { addTurnUsage, applySessionLimits, applyTurnRouting, emptyUsage, usageFromMessages } from "./usage";
 import { streamMode } from "./streamGate";
 import { InboxItemCard } from "./components/InboxItemCard";
@@ -158,7 +167,7 @@ import { useKdnaFact } from "./useKdnaFact";
 import { IntegrationsView } from "./components/IntegrationsView";
 import { kdnaNavigationView, type KdnaNavigationView } from "./components/KdnaNavigationModel";
 import { KdnaPanel } from "./components/KdnaPanel";
-import { useKdnaJourneyPreview } from "./components/KdnaJourneyPreview";
+import { useReaderViewStyle } from "./components/KdnaEmbeddedReader";
 import { SettingsView, type SetTab } from "./components/SettingsView";
 import { PersonaView } from "./components/PersonaView";
 import { AuditView } from "./components/AuditView";
@@ -387,6 +396,8 @@ function wallAccountSubject(status: WallStatus | null): string | undefined {
 
 export function App() {
   const { t } = useTranslation();
+  // Keep Reader/workspace View Style (4 Light + 4 Dark presets) synced on app mount.
+  useReaderViewStyle();
   const [workspace, setWorkspace] = useState<string | null>(null);
   const [showGate, setShowGate] = useState(false);
   // Health records this value; account admission restores it before connecting a session.
@@ -592,6 +603,12 @@ export function App() {
   // 下游（内容列／右栏／输入框位置）**一律读归一后的 `surface`** ⇒ 复用同一条会话路径，
   // 不复制第二套渲染、也不给共用面加分支（普通会话 `rawSurface === surface`，零差异）。
   const surface = rawSurface === "employee" ? "session" : rawSurface;
+  const lastWorkRawSurfaceRef = useRef<typeof rawSurface>("session");
+  useEffect(() => {
+    if (rawSurface !== "kdna") {
+      lastWorkRawSurfaceRef.current = rawSurface;
+    }
+  }, [rawSurface]);
   const restoreAssistantOnBoot = useRef(surface === "super-assistant");
   // Library deep-link into the KDNA home's library sub-view (owner calibration:
   // the library lives under the KDNA home, not as a parallel surface).
@@ -599,10 +616,27 @@ export function App() {
   const [projectSelection, setProjectSelection] = useState<{id: string; taskId?: string; memberId?: string} | null>(null);
   const [kdnaVisited, setKdnaVisited] = useState(false);
   const [kdnaAssetRequest, setKdnaAssetRequest] = useState<{ key: number; path?: string; documentId?: string; view?: KdnaNavigationView; scope?: string }>({ key: 0 });
-  const [kdnaCurrentView, setKdnaCurrentView] = useState("home");
+  const [kdnaCurrentView, setKdnaCurrentView] = useState("manage");
   const [kdnaRecent, setKdnaRecent] = useState<{ scope: string; assets: {path: string; name: string}[] }>({scope: "", assets: []});
   const [kdnaLibraryKey, setKdnaLibraryKey] = useState(0);
-  const [kdnaBrowseRequest, setKdnaBrowseRequest] = useState({key: 0, scope: ""});
+  const [kdnaReaderTabCount, setKdnaReaderTabCount] = useState(0);
+  const [kdnaReaderJump, setKdnaReaderJump] = useState<{
+    key: number;
+    assetId: string;
+    version?: string;
+    judgmentId?: string | null;
+    title?: string;
+  } | null>(null);
+  const openCitationInReader = useCallback(
+    (target: { assetId: string; version?: string; judgmentId?: string | null; title?: string }) => {
+      setKdnaReaderJump((prev) => ({
+        key: (prev?.key ?? 0) + 1,
+        ...target,
+      }));
+      setSurface("kdna");
+    },
+    [],
+  );
   // Onboarding「判断生效」时刻: bump → KdnaPanel auto-runs loadSample (the same
   // chain the "Load sample" welcome button drives) after the user clicks the
   // first-session guide card. Activation still needs the explicit confirm gate.
@@ -762,12 +796,25 @@ export function App() {
   // definitive "nothing injected this turn".
   const [turnKdna, setTurnKdna] = useState<TurnKdna | null>(null);
   const [kdnaPerTurnKnown, setKdnaPerTurnKnown] = useState(false);
-  // The same fact, readable at the instant a message is committed (step 6 / D7 ①): the
-  // answer has to wear the judgment of the turn that PRODUCED it, and `setItems` inside the
-  // socket handler must not read a stale render's state to decide that. Cleared at the top
-  // of every turn_start, so a turn that carried nothing never inherits the previous turn's
-  // identity — that inheritance was exactly the false claim D7 wants gone.
   const turnKdnaRef = useRef<TurnKdna | null>(null);
+  const [liveReadTrace, setLiveReadTrace] = useState<ReadTrace | null>(null);
+  const [livePersonalContextTrace, setLivePersonalContextTrace] = useState<PersonalContextTrace | null>(null);
+  const liveReadTraceRef = useRef<ReadTrace | null>(null);
+  const livePersonalContextTraceRef = useRef<PersonalContextTrace | null>(null);
+  const setTurnReadTrace = (next: ReadTrace | null) => {
+    liveReadTraceRef.current = next;
+    setLiveReadTrace(next);
+  };
+  const setTurnPersonalContextTrace = (next: PersonalContextTrace | null) => {
+    livePersonalContextTraceRef.current = next;
+    setLivePersonalContextTrace(next);
+  };
+  const [ephemeral, setEphemeral] = useState(false);
+  const [soulMuted, setSoulMuted] = useState(false);
+  const ephemeralRef = useRef(false);
+  ephemeralRef.current = ephemeral;
+  const soulMutedRef = useRef(false);
+  soulMutedRef.current = soulMuted;
   // Attach the turn's judgment to the answer it belongs to. `turnKdnaRef` is written only by
   // turn_start (never by a fetch), so an item built here can only claim what the engine said.
   const withTurnKdna = <T extends { kind: "assistant" }>(item: T): T =>
@@ -1628,13 +1675,27 @@ export function App() {
   // ordinary tasks (`key` used to be the constant "ordinary-composer"), so switching away and
   // back cleared the draft. The full live slots retain attachments and other transient fields.
   const composerDrafts=useRef<{owner:string;scope:string;buckets:Map<string,Map<string,WorkTextDraft>>}>({owner:"",scope:"",buckets:new Map()});
+  const clearDraftJudgment = useCallback((targetSid?: string) => {
+    const sid = targetSid || currentSessionId.current;
+    if (!sid) return;
+    for (const rows of composerDrafts.current.buckets.values()) {
+      const entry = rows.get(sid);
+      if (entry?.current?.judgment) {
+        entry.current = { ...entry.current, judgment: undefined };
+      }
+    }
+  }, []);
   const wipeDraftProtectedAuth = useCallback((targetSid?: string) => {
     const sid = targetSid || currentSessionId.current;
     if (!sid) return;
     for (const rows of composerDrafts.current.buckets.values()) {
       const entry = rows.get(sid);
-      if (entry?.current?.judgment?.protectedAuthorization) {
-        const { protectedAuthorization: _wiped, ...rest } = entry.current.judgment;
+      if (entry?.current?.judgment?.protectedAuthorization || entry?.current?.judgment?.protectedAuthorizations) {
+        const {
+          protectedAuthorization: _wiped,
+          protectedAuthorizations: _wipedMany,
+          ...rest
+        } = entry.current.judgment;
         entry.current = { ...entry.current, judgment: rest };
       }
     }
@@ -2059,8 +2120,8 @@ export function App() {
     restoreAssistantOnBoot.current = false;
     try { localStorage.removeItem(LAST_CONVERSATION_KIND_KEY); } catch { /* best effort */ }
     setKdnaVisited(false); setKdnaRecent({scope:"",assets:[]});
-    setKdnaCurrentView("home"); setKdnaAssetRequest({key:0}); setKdnaCreateKey(0); setKdnaLibraryKey(0); setKdnaSampleKey(0);
-    setKdnaBrowseRequest({key:0,scope:""});
+    setKdnaCurrentView("manage"); setKdnaAssetRequest({key:0}); setKdnaCreateKey(0); setKdnaLibraryKey(0); setKdnaSampleKey(0);
+    setKdnaReaderJump(null);
     setInboxFocusId(null); setInboxReturnTaskId(null); setAssistantTaskId(null);
     setAssistantLanding(value => ({tab:"conversation",key:value.key+1}));
     sessionRef.current?.close();
@@ -2487,6 +2548,12 @@ export function App() {
             // Only a payload proves the sidecar speaks per-turn — an absent field is also
             // what an older sidecar sends on every turn (that keeps the legacy fallback).
             if (speaksPerTurn) setKdnaPerTurnKnown(true);
+            setTurnReadTrace(normalizeReadTrace((d as { read_trace?: unknown }).read_trace) ?? null);
+            setTurnPersonalContextTrace(
+              normalizePersonalContextTrace(
+                (d as { personal_context_trace?: unknown }).personal_context_trace,
+              ) ?? null,
+            );
           }
           // Background-delivered turns (channel message, self-wake, durable resume) have no local
           // send(), so the triggering message isn't in `items` yet — surface it. A connector message
@@ -2530,6 +2597,17 @@ export function App() {
               ...(linkedWrites.length ? { artifactLinkedWrites: linkedWrites } : {}),
             };
             const msgKdna = normalizeTurnKdna(d.kdna);
+            const msgReadTrace = normalizeReadTrace(d.read_trace) ?? liveReadTraceRef.current ?? undefined;
+            const msgPersonalTrace =
+              normalizePersonalContextTrace(d.personal_context_trace) ??
+              livePersonalContextTraceRef.current ??
+              undefined;
+            if (msgReadTrace) setTurnReadTrace(msgReadTrace);
+            if (msgPersonalTrace) setTurnPersonalContextTrace(msgPersonalTrace);
+            const traceFields = {
+              ...(msgReadTrace ? { readTrace: msgReadTrace } : {}),
+              ...(msgPersonalTrace ? { personalContextTrace: msgPersonalTrace } : {}),
+            };
             const answer = msgKdna
               ? {
                   kind: "assistant" as const,
@@ -2537,6 +2615,7 @@ export function App() {
                   ts: Date.now() / 1000,
                   ...(reasoning ? { reasoning } : {}),
                   ...artifactReply,
+                  ...traceFields,
                   kdna: msgKdna,
                 }
               : withTurnKdna({
@@ -2545,6 +2624,7 @@ export function App() {
                   ts: Date.now() / 1000,
                   ...(reasoning ? { reasoning } : {}),
                   ...artifactReply,
+                  ...traceFields,
                 });
             turnClock.answer(answer);
             setItems((p) => [...p, answer]);
@@ -2634,15 +2714,42 @@ export function App() {
           break;
         case "tool_finished":
           setItems((p) => applyToolCompletion(p,d));
+          if (d.read_trace) {
+            const nextReadTrace = normalizeReadTrace(d.read_trace);
+            if (nextReadTrace) setTurnReadTrace(nextReadTrace);
+          }
           // Refresh the right rail when something it shows may have changed: browser state, or a
           // file write that should appear under Artifacts immediately (not only after the turn).
           if (String(d.name || "").startsWith("browser_") || FILE_WRITE_TOOLS.has(d.name)) {
             setBrowserRefreshKey((k) => k + 1);
           }
           break;
-        case "turn_end":
-          setItems(settleUnfinishedTools);
+        case "turn_end": {
+          const endReadTrace = normalizeReadTrace(d.read_trace);
+          const endPersonalTrace = normalizePersonalContextTrace(d.personal_context_trace);
+          if (endReadTrace) setTurnReadTrace(endReadTrace);
+          if (endPersonalTrace) setTurnPersonalContextTrace(endPersonalTrace);
+          setItems((prev) => {
+            const settled = settleUnfinishedTools(prev);
+            if (!endReadTrace && !endPersonalTrace) return settled;
+            for (let idx = settled.length - 1; idx >= 0; idx--) {
+              if (settled[idx].kind === "assistant") {
+                const next = [...settled];
+                const target = next[idx];
+                if (target.kind === "assistant") {
+                  next[idx] = {
+                    ...target,
+                    ...(endReadTrace ? { readTrace: endReadTrace } : {}),
+                    ...(endPersonalTrace ? { personalContextTrace: endPersonalTrace } : {}),
+                  };
+                }
+                return next;
+              }
+            }
+            return settled;
+          });
           if (d.work_judgment) {
+            clearDraftJudgment(sessionId);
             setWorkJudgmentSession((current) =>
               current?.sessionId === sessionId && current.owner === sessionRefreshOwner
                 ? { ...current, started: true, receipt: d.work_judgment }
@@ -2659,6 +2766,7 @@ export function App() {
             refreshSessionCheckpoints(sessionId);
           }
           break;
+        }
         case "model_changed":
           // Mid-session switch (server-applied): update the header fact and drop the
           // persisted marker into the live transcript (replay renders it from history).
@@ -2875,10 +2983,32 @@ export function App() {
     // Force-run shows exactly what the user typed: "/name rest". Must match the server's
     // `display` sidecar formula so the turn_start dedupe recognizes the local echo.
     const shown = skill ? `/${skill}${text ? ` ${text}` : ""}` : text;
-    const judgmentSelection = workJudgment && !workJudgment.started && !assistantConversation
-      && rawSurface === "session" ? (composerDraft?.current.judgment?.choice ?? "auto") : undefined;
-    const protectedAuthorization = workJudgment && !workJudgment.started && !assistantConversation
-      && rawSurface === "session" ? composerDraft?.current.judgment?.protectedAuthorization ?? null : null;
+    const draftChoice = composerDraft?.current.judgment?.choice;
+    const judgmentSelection =
+      workJudgment && rawSurface === "session"
+        ? draftChoice !== undefined
+          ? draftChoice
+          : !workJudgment.started && !assistantConversation
+            ? "auto"
+            : undefined
+        : undefined;
+    const rawProtectedList = composerDraft?.current.judgment?.protectedAuthorizations;
+    const protectedAuthorization =
+      workJudgment && rawSurface === "session"
+        ? rawProtectedList && rawProtectedList.length > 0
+          ? rawProtectedList.length === 1
+            ? rawProtectedList[0]
+            : rawProtectedList
+          : composerDraft?.current.judgment?.protectedAuthorization ?? null
+        : null;
+    const ephemeralEligible = rawSurface === "session" && !projectAssistantSurface;
+    const sendOpts =
+      ephemeralEligible && (ephemeralRef.current || soulMutedRef.current)
+        ? {
+            ...(ephemeralRef.current ? { ephemeral: true } : {}),
+            ...(soulMutedRef.current ? { soulMuted: true } : {}),
+          }
+        : undefined;
     const message = { text, attachments, model: composerModel, skill, judgmentSelection };
     const previous=pendingSubmission.current;
     const same=previous?.sessionId===sessionId&&JSON.stringify({...previous.submission,id:undefined})===JSON.stringify(message);
@@ -2888,20 +3018,32 @@ export function App() {
     // That synchronous failure must leave the composer's full draft untouched.
     try {
       if (!sessionRef.current) throw new Error("message_not_sent");
-      if (judgmentSelection === undefined) sessionRef.current.userMessage(text, attachments, composerModel, skill, id);
-      else if (protectedAuthorization) sessionRef.current.userMessage(text, attachments, composerModel, skill, id, judgmentSelection, protectedAuthorization);
-      else sessionRef.current.userMessage(text, attachments, composerModel, skill, id, judgmentSelection);
+      if (sendOpts) {
+        sessionRef.current.userMessage(text, attachments, composerModel, skill, id, judgmentSelection, protectedAuthorization, sendOpts);
+      } else if (judgmentSelection === undefined) {
+        sessionRef.current.userMessage(text, attachments, composerModel, skill, id);
+      } else if (protectedAuthorization) {
+        sessionRef.current.userMessage(text, attachments, composerModel, skill, id, judgmentSelection, protectedAuthorization);
+      } else {
+        sessionRef.current.userMessage(text, attachments, composerModel, skill, id, judgmentSelection);
+      }
     }
     catch{return false;}
     if (!model && composerModel) setModel(composerModel);
     previous?.settle(false);
     if (composerDraft) {
-      const nextJudgment = composerDraft.current.judgment?.protectedAuthorization
-        ? (() => {
-            const { protectedAuthorization: _wiped, ...rest } = composerDraft.current.judgment;
-            return rest;
-          })()
-        : composerDraft.current.judgment;
+      const nextJudgment =
+        composerDraft.current.judgment?.protectedAuthorization ||
+        composerDraft.current.judgment?.protectedAuthorizations
+          ? (() => {
+              const {
+                protectedAuthorization: _wiped,
+                protectedAuthorizations: _wipedMany,
+                ...rest
+              } = composerDraft.current.judgment;
+              return rest;
+            })()
+          : composerDraft.current.judgment;
       composerDraft.current = { ...composerDraft.current, judgment: nextJudgment, pendingSubmissionId: id };
       if (composerDraft instanceof WorkTextDraft) composerDraft.sent(sessionId, id, shown, attachments);
     }
@@ -3255,9 +3397,15 @@ export function App() {
       // scope; every window refreshes that view immediately instead of on its next
       // fixed-interval REST poll. Re-dispatched as local events so the exact view
       // subscribes (the app owns the single /ws/events socket).
+      if (msg.type === "library_changed") {
+        window.dispatchEvent(new CustomEvent("coworker:library-changed"));
+        return;
+      }
       if (msg.type === "data_changed") {
         const scope = (msg.data ?? {}).scope;
-        if (scope === "sessions") {
+        if (scope === "library") {
+          window.dispatchEvent(new CustomEvent("coworker:library-changed"));
+        } else if (scope === "sessions") {
           announceSessionsChanged();
           refreshSessions();
         } else if (scope === "inbox") {
@@ -3834,25 +3982,40 @@ export function App() {
       (rawSurface !== "employee" || employeeHistoryReady),
   });
   const kdnaScope = JSON.stringify([draftOwner, wallCheckEpoch, workspace || ""]);
-  const kdnaJourney = useKdnaJourneyPreview({
-    ownerId: assistant.snapshot?.authenticated ? assistant.snapshot.identity?.id || null : null,
-    runtimeScope: kdnaScope,
-    ready: !!assistant.snapshot && !assistant.loading && !assistant.pending,
-    workspace: workspace ? baseName(workspace) : "",
-  });
-  const personalJudgment = kdnaJourney.ready ? kdnaJourney.state.documents[0] : undefined;
+  useEffect(() => {
+    setEphemeral(false);
+    setSoulMuted(false);
+    setTurnReadTrace(null);
+    setTurnPersonalContextTrace(null);
+  }, [sessionId, draftOwner]);
+  const latestTraceFromItems = useMemo(() => {
+    let readTrace: ReadTrace | null = null;
+    let personalContextTrace: PersonalContextTrace | null = null;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.kind === "assistant") {
+        if (!readTrace && it.readTrace) readTrace = it.readTrace;
+        if (!personalContextTrace && it.personalContextTrace) {
+          personalContextTrace = it.personalContextTrace;
+        }
+        if (readTrace && personalContextTrace) break;
+      }
+    }
+    return { readTrace, personalContextTrace };
+  }, [items]);
   useEffect(() => { if (kdnaMode) setKdnaVisited(true); }, [kdnaMode]);
   const railMode: RailMode = kdnaMode ? "kdna" : "work";
-  // WORK means the APP: the conversation the user was in. Deliberately `surface = "session"` and
-  // not "wherever they were before KDNA" — the owner's requirement is "WORK → 回到切换前那个会话：
-  // 会话 id 不变、消息还在、输入框里的草稿不丢". The conversation column is kept mounted while
-  // KDNA mode is on (`.mode-hidden`), so that promise is kept by construction rather than by
-  // remembering and restoring state.
-  //
-  // A cold start remains WORK. Only ordinary versus continuous-assistant conversation is
-  // remembered; KDNA/settings/overlays are not startup modes.
+  // Clean Dual-Mode toggle: WORK -> KDNA remembers the active Work sub-surface,
+  // and KDNA -> WORK restores that exact Work sub-surface (session, employee,
+  // super-assistant, etc.) without clobbering conversation drafts or scroll position.
   const setRailMode = (next: RailMode) => {
-    setSurface(next === "kdna" ? "kdna" : "session");
+    if (next === "kdna") {
+      if (rawSurface !== "kdna") lastWorkRawSurfaceRef.current = rawSurface;
+      setSurface("kdna");
+    } else {
+      const target = lastWorkRawSurfaceRef.current;
+      setSurface(target && target !== "kdna" ? target : "session");
+    }
   };
   // The server confirms a Git space in /v1/workspaces/open. A resumed workspace
   // without a confirmation in this app session has no repository badge.
@@ -4103,7 +4266,7 @@ export function App() {
         onDone={(next) => {
           setOnboarding(false);
           getHealth().then((h) => setModel(h.model)).catch(() => {});
-          void loadSettings().then(() => announceWallChanged());
+          void loadSettings();
           if (next === "gallery") {
             openSettings("personas");
           } else if (next === "automations") {
@@ -4112,6 +4275,7 @@ export function App() {
             startNewSession();
             setTimeout(openSpace, 80);
           } else if (next === "super-assistant") {
+            announceWallChanged();
             setSurface("super-assistant");
             void openAssistant();
           }
@@ -4241,14 +4405,18 @@ export function App() {
               key={JSON.stringify([composerSlotKey, restoredDraftRevision])}
               draftIdentity={projectAssistantSurface?`project-assistant:${draftOwner}`:employeeSurface?employeeDraftKey:undefined}
               retainedDraft={composerDraft}
-              judgmentSlot={workJudgment && composerDraft && !assistantConversation && rawSurface === "session" && (
+              judgmentSlot={workJudgment && composerDraft && rawSurface === "session" && (
                 <WorkJudgmentControl key={sessionId} draft={composerDraft.current.judgment} receipt={workJudgment.receipt}
                   allowProtected targetModel={composerModel}
                   readRequest={workReadRequest?.sessionId === sessionId && workReadRequest.owner === draftOwner ? workReadRequest.key : undefined}
-                  editable={!workJudgment.started && !running} onDraft={judgment => {
+                  editable={!running} onDraft={judgment => {
                     composerDraft.current = { ...composerDraft.current, judgment };
                   }} />
               )}
+              ephemeral={rawSurface === "session" && !projectAssistantSurface ? ephemeral : false}
+              onToggleEphemeral={rawSurface === "session" && !projectAssistantSurface ? () => setEphemeral((v) => !v) : undefined}
+              soulMuted={soulMuted}
+              onToggleSoulMuted={rawSurface === "session" && !projectAssistantSurface ? () => setSoulMuted((v) => !v) : undefined}
               dictationOwner={projectAssistantSurface?"":dictationOwner}
               onDictationStart={()=>{if(composerDraft)voiceDrafts.current.set(dictationOwner,{draft:composerDraft,workspace:workspace||"",agent,project:employeeSurface?projectSelection:null});}}
               canReturnToDictation={owner=>owner===VOICE_TEST_OWNER || !!(voiceConversation(owner,draftOwner) && (voiceDrafts.current.has(owner)||sessions.some(row=>row.session_id===voiceConversation(owner,draftOwner))))}
@@ -4473,12 +4641,10 @@ export function App() {
         }}
         onOpenUpdateCenter={() => setSurface("updates")}
         kdnaRecent={kdnaRecent.scope === kdnaScope ? kdnaRecent.assets : []}
-        kdnaPersonalPreview={personalJudgment && !kdnaJourney.state.sidebarHidden ? {id:personalJudgment.id,title:personalJudgment.title} : undefined}
-        onHideKdnaPreview={() => { kdnaJourney.update(previous => ({...previous,sidebarHidden:true}),{preserveOnFailure:true}); }}
-        onOpenKdnaPreview={(documentId) => { setKdnaAssetRequest(value => ({key:value.key+1,documentId,scope:kdnaScope})); setSurface("kdna"); }}
         kdnaActiveView={kdnaMode ? kdnaNavigationView(kdnaCurrentView) : undefined}
+        kdnaReaderTabCount={kdnaReaderTabCount}
         onNavigateKdna={(view) => { setKdnaAssetRequest(value => ({key:value.key+1,view,scope:kdnaScope})); setSurface("kdna"); }}
-        onOpenKdnaLegacyBrowse={() => { setKdnaBrowseRequest(value => ({key:value.key+1,scope:kdnaScope})); setSurface("kdna"); }}
+        onOpenKdnaLocalReader={() => { setKdnaAssetRequest(value => ({key:value.key+1,view:"reader",scope:kdnaScope})); setSurface("kdna"); }}
         onCreateKdna={() => { setKdnaAssetRequest(value => ({key:value.key+1,view:"create",scope:kdnaScope})); setSurface("kdna"); }}
         onOpenKdnaAsset={(path) => { setKdnaAssetRequest(value => ({key:value.key+1,path,scope:kdnaScope})); setSurface("kdna"); }}
         mode={railMode}
@@ -4585,17 +4751,20 @@ export function App() {
       )}
       {(kdnaVisited || kdnaMode) && <div className="kdna-workspace-host" hidden={!kdnaMode}>
         <KdnaPanel key={kdnaScope} active={kdnaMode} onViewChange={setKdnaCurrentView}
-          journey={kdnaJourney}
           ownerId={assistant.snapshot?.authenticated ? assistant.snapshot.identity?.id || "" : ""}
           assetRequest={kdnaAssetRequest.scope === kdnaScope ? kdnaAssetRequest : undefined}
           externalOpenRequest={kdnaExternalOpen.files.length ? kdnaExternalOpen : undefined}
           onExternalOpenHandled={(handledKey) => {
             setKdnaExternalOpen((prev) => (prev.key === handledKey ? { key: prev.key, files: [] } : prev));
           }}
+          readerJumpRequest={kdnaReaderJump ?? undefined}
+          onReaderJumpHandled={(handledKey) => {
+            setKdnaReaderJump((prev) => (prev?.key === handledKey ? null : prev));
+          }}
+          onReaderTabCountChange={setKdnaReaderTabCount}
           onAssetOpened={(asset) => setKdnaRecent(value => ({scope:kdnaScope, assets:[asset, ...(value.scope === kdnaScope ? value.assets : []).filter(a => a.path !== asset.path)].slice(0,8)}))}
           onSampleHandled={() => setKdnaSampleKey(0)}
           openCreateKey={kdnaCreateKey} openLibraryKey={kdnaLibraryKey} openSampleKey={kdnaSampleKey}
-          openBrowseKey={kdnaBrowseRequest.scope === kdnaScope ? kdnaBrowseRequest.key : 0}
           onCreateConversation={() => setCreateKdnaOpen(true)}
           onStartTask={assistantConversation ? undefined : startTaskWithJudgment}
           onRerunTask={assistantConversation ? undefined : (payload: AssetTaskRerunPayload) => {
@@ -4697,6 +4866,8 @@ export function App() {
           onNewConversation={() => startNewSession("cowork")}
           onStartAssistant={() => void openAssistant()} onResumeAssistant={selectSession}
           onOpenInbox={(id, taskId) => { setInboxFocusId(id); setInboxReturnTaskId(taskId || null); setSurface("inbox"); }}
+          onOpenMemorySettings={() => openSettings("memory")}
+          onOpenKdnaLibrary={() => { setKdnaLibraryKey((k) => k + 1); setSurface("kdna"); }}
           openError={assistantOpenError} /></AssistantEntryState>
       ) : surface === "employees" ? (
         <EmployeeRosterView
@@ -5214,8 +5385,12 @@ export function App() {
                     // the panel's section already open; no second standing control appears.
                     // Step 12 (D22): …and the bubble the history popover just jumped to.
                     flashItem={flashItem}
-                    onOpenJudgment={assistantConversation ? undefined : assetId => {
+                    liveReadTrace={liveReadTrace}
+                    livePersonalContextTrace={livePersonalContextTrace}
+                    onOpenCitation={openCitationInReader}
+                    onOpenJudgment={assetId => {
                       if (assetId && workJudgment?.receipt?.selection?.asset_id === assetId) openWorkJudgment();
+                      else if (assetId) openCitationInReader({ assetId });
                       else focusRailTab("kdna");
                     }}
                     onCorrectJudgment={assistantConversation ? undefined : ({ kdna, text, turnIndex: answerTurnIndex }) => {
@@ -5364,6 +5539,8 @@ export function App() {
               preferences={<AssistantPreferences settingsRef={setAssistantSettingsTarget} phoneOpen={assistantPhoneReturn>0} snapshot={assistant.snapshot} onSave={assistant.save} phoneRequests={assistantPhoneRequests}
           configuration={assistantModelSetup.configuration} onRefreshModel={assistantModelSetup.refresh} onConfigureModel={openAssistantModelSettings}
           onPrepareTask={prepareAssistantTask} onKeepDraft={showAssistantPhone}
+          onOpenMemorySettings={() => openSettings("memory")}
+          onOpenKdnaLibrary={() => { setKdnaLibraryKey((k) => k + 1); setSurface("kdna"); }}
           onOpenInbox={(id,taskId)=>{setInboxFocusId(id);setInboxReturnTaskId(taskId || null);setSurface("inbox");}}/>} />}
         {hudOpen && !activeOpeningHistory && !assistantConversation && !employeeSurface && (
           <HudPanel
@@ -5524,16 +5701,19 @@ export function App() {
             kdnaLoad={railSessionReady ? kdnaFact : {state:"loading",record:null}}
             onRetryKdna={reloadKdnaFact}
             onOpenPacks={() => {
-              // The active judgment's Manage door retains its real lifecycle controls.
-              // The empty judgment's Pick door still opens the new library workspace.
-              if (kdnaFact.state === "ready" && kdnaFact.record) setKdnaBrowseRequest(value => ({key:value.key+1,scope:kdnaScope}));
-              else setKdnaLibraryKey((k) => k + 1);
+              setKdnaLibraryKey((k) => k + 1);
               setSurface("kdna");
             }}
             onOpenKdnaCreate={() => setCreateKdnaOpen(true)}
             sessionKdna={railSessionReady ? sessionKdna : null}
             workJudgment={railSessionReady && rawSurface === "session" ? workJudgment?.receipt : undefined}
             onOpenWorkJudgment={openWorkJudgment}
+            ephemeral={rawSurface === "session" ? ephemeral : false}
+            soulMuted={soulMuted}
+            onToggleSoulMuted={rawSurface === "session" ? () => setSoulMuted((v) => !v) : undefined}
+            personalContextTrace={railSessionReady ? (livePersonalContextTrace ?? latestTraceFromItems.personalContextTrace) : null}
+            readTrace={railSessionReady ? (liveReadTrace ?? latestTraceFromItems.readTrace) : null}
+            onOpenCitation={openCitationInReader}
             turnKdna={railSessionReady ? turnKdna : null}
             kdnaPerTurnKnown={railSessionReady && kdnaPerTurnKnown}
             // Step 5 (D14/D16): the panel's own top strip (widen / close) and the artifact
@@ -5682,12 +5862,12 @@ export function App() {
         }}
         onOpenKdnaDomains={() => {
           setPaletteOpen(false);
-          setKdnaAssetRequest((value) => ({ key: value.key + 1, view: "domains", scope: kdnaScope }));
+          setKdnaAssetRequest((value) => ({ key: value.key + 1, view: "manage", scope: kdnaScope }));
           setSurface("kdna");
         }}
         onOpenKdnaInsights={() => {
           setPaletteOpen(false);
-          setKdnaAssetRequest((value) => ({ key: value.key + 1, view: "insights", scope: kdnaScope }));
+          setKdnaAssetRequest((value) => ({ key: value.key + 1, view: "manage", scope: kdnaScope }));
           setSurface("kdna");
         }}
       />

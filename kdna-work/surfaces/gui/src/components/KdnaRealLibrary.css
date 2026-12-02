@@ -238,3 +238,459 @@
 .kdna-real-failure code { color: var(--muted); }
 .kdna-real-failure p { margin: 0; color: var(--muted); font-size: var(--text-caption); }
 .kdna-real-failure-detail { font-variant-numeric: tabular-nums; }
+
+/* Redesigned Judgment Asset Library Hero Shelf & Catalog */
+.kdna-hero-shelf {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
+}
+@media (max-width: 760px) {
+  .kdna-hero-shelf { grid-template-columns: 1fr; }
+}
+.kdna-hero-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border-radius: var(--radius-md);
+  border: var(--hairline) solid var(--line);
+  background: var(--panel);
+  transition: border-color .16s ease;
+}
+.kdna-hero-soul {
+  border-color: color-mix(in srgb, #4f46e5 32%, var(--line));
+  background: linear-gradient(145deg, color-mix(in srgb, #4f46e5 10%, var(--panel)), var(--panel));
+}
+.kdna-hero-whitepaper {
+  border-color: color-mix(in srgb, var(--accent) 26%, var(--line));
+  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 6%, var(--panel)), var(--panel));
+}
+.kdna-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.kdna-hero-badge {
+  font-size: var(--text-micro);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+.kdna-hero-soul .kdna-hero-badge {
+  color: #4f46e5;
+}
+[data-theme="dark"] .kdna-hero-soul .kdna-hero-badge {
+  color: #a5b4fc;
+}
+.kdna-hero-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #4f46e5 16%, transparent);
+  color: #4f46e5;
+  font-size: var(--text-micro);
+  font-weight: 600;
+}
+[data-theme="dark"] .kdna-hero-pill {
+  color: #c7d2fe;
+}
+.kdna-hero-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink);
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.kdna-hero-ver {
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--muted);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+.kdna-hero-desc {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--muted);
+  line-height: 1.65;
+  flex: 1;
+}
+.kdna-hero-error {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--danger, #dc2626);
+}
+.kdna-hero-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding-top: var(--space-2);
+  border-top: var(--hairline) solid var(--line);
+}
+.kdna-hero-status {
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+.kdna-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.kdna-hero-btn {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  border: var(--hairline) solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  cursor: pointer;
+}
+.kdna-hero-btn.is-primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: #fff;
+}
+.kdna-hero-soul .kdna-hero-btn.is-primary {
+  background: #4f46e5;
+}
+.kdna-hero-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.kdna-lang-seg {
+  display: inline-flex;
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: 999px;
+  padding: 2px;
+  background: var(--paper);
+}
+.kdna-lang-seg button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-micro);
+  font-weight: 500;
+  padding: 2px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.kdna-lang-seg button.is-active {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+/* Official Exemplars Catalog */
+.kdna-catalog-section {
+  margin-bottom: var(--space-6);
+  padding: var(--space-4);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+}
+.kdna-catalog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-3);
+}
+.kdna-catalog-head h3 {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--ink);
+}
+.kdna-catalog-head p {
+  margin: 4px 0 0;
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+.kdna-catalog-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--space-3);
+}
+.kdna-catalog-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  border: var(--hairline) solid var(--line);
+  background: var(--paper);
+}
+.kdna-catalog-card-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.kdna-catalog-card-top strong {
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--ink);
+}
+.kdna-catalog-ver {
+  font-size: var(--text-micro);
+  color: var(--muted);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+.kdna-catalog-summary {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--muted);
+  line-height: 1.55;
+  flex: 1;
+}
+.kdna-catalog-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+.kdna-catalog-badge {
+  font-size: var(--text-micro);
+  font-weight: 600;
+  color: var(--ok, #16a34a);
+}
+.kdna-catalog-domain {
+  font-size: var(--text-micro);
+  color: var(--muted);
+}
+
+/* Search & Filter Toolbar */
+.kdna-library-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: var(--space-4) 0 var(--space-3);
+}
+.kdna-library-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 240px;
+  max-width: 360px;
+  padding: 0 var(--space-3);
+  min-height: 36px;
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+}
+.kdna-library-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-caption);
+  outline: none;
+}
+.kdna-library-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kdna-filter-pill {
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: var(--hairline) solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-caption);
+  cursor: pointer;
+}
+.kdna-filter-pill:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.kdna-filter-pill.is-active {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: transparent;
+}
+
+/* User Assets Grid */
+.kdna-real-grid {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: var(--space-3);
+}
+.kdna-asset-card {
+  display: flex;
+  flex-direction: column;
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  overflow: hidden;
+}
+.kdna-asset-card .kdna-real-row {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  flex: 1;
+}
+.kdna-asset-title-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.kdna-asset-title-line strong {
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kdna-asset-ver-pill {
+  font-size: var(--text-micro);
+  color: var(--muted);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  flex-shrink: 0;
+}
+.kdna-asset-summary {
+  font-size: var(--text-caption);
+  color: var(--muted);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.kdna-asset-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.kdna-asset-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: var(--hairline) solid var(--line);
+  background: var(--paper);
+  color: var(--muted);
+  font-size: var(--text-micro);
+}
+.kdna-asset-tag.is-protected {
+  color: #4f46e5;
+  border-color: color-mix(in srgb, #4f46e5 35%, var(--line));
+}
+[data-theme="dark"] .kdna-asset-tag.is-protected {
+  color: #a5b4fc;
+}
+.kdna-asset-tag.is-official {
+  color: var(--accent);
+}
+.kdna-asset-card-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-top: var(--hairline) solid var(--line);
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+.kdna-card-action-btn {
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-micro);
+  padding: 3px 8px;
+  cursor: pointer;
+}
+.kdna-card-action-btn:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.kdna-card-action-btn.is-danger:hover:not(:disabled) {
+  color: var(--danger, #dc2626);
+  border-color: color-mix(in srgb, #dc2626 45%, var(--line));
+}
+
+/* Collapsed Technical Details Inspector Drawer */
+.kdna-tech-inspector {
+  margin-top: var(--space-6);
+  padding: var(--space-3) var(--space-4);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+.kdna-tech-inspector > summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--muted);
+}
+.kdna-tech-inspector-body {
+  margin-top: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.kdna-tech-import-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+.kdna-tech-import-form label {
+  display: grid;
+  flex: 1 1 16rem;
+  gap: 4px;
+}
+.kdna-tech-import-form input {
+  min-height: 34px;
+  padding: var(--space-1) var(--space-2);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+.kdna-tech-digests {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+.kdna-tech-digests > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: space-between;
+  border-top: var(--hairline) solid var(--line);
+  padding-top: 6px;
+}
+.kdna-tech-digests dt,
+.kdna-tech-digests dd {
+  margin: 0;
+  font-size: var(--text-micro);
+}

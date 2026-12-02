@@ -108,15 +108,56 @@ export {
 } from "./reading-language.js";
 export { sourceView, mobileExamples, renderPage } from "./reading-pages.js";
 export {
+  VIEW_STYLE_PROFILES,
   buildSpecimenModel,
   renderSpecimenPage,
   rotateVector,
   projectPoint,
   buildTopologyScene,
+  buildRibbonModel,
   renderTopologicalHelix,
   mountSpecimenView,
 } from "./specimen-view.js";
 export type { SpecimenModel } from "./specimen-view.d.ts";
+export {
+  VIEW_STYLE_STORAGE_KEY,
+  LIGHT_VIEW_STYLES,
+  DARK_VIEW_STYLES,
+  DEFAULT_LIGHT_VIEW_STYLE,
+  DEFAULT_DARK_VIEW_STYLE,
+  VIEW_STYLE_CATALOG,
+  normalizeLightViewStyle,
+  normalizeDarkViewStyle,
+  currentDocumentTheme,
+  getViewStylePrefs,
+  resolveViewStyle,
+  applyViewStyleToDocument,
+  setViewStylePrefs,
+  onViewStyleChange,
+} from "./view-styles.mjs";
+export type {
+  LightViewStyle,
+  DarkViewStyle,
+  ReaderViewStyle,
+  ViewStyleOptionMeta,
+  ViewStylePrefs,
+  ViewStyleChangeEvent,
+} from "./view-styles.d.mts";
+export {
+  sectionTitleForIssue,
+  renderJudgmentOverview,
+  syncDrawerToggleButton,
+  toggleAllJudgmentDrawers,
+  bindJudgmentDrawers,
+} from "./judgment-overview.mjs";
+export {
+  MODE_TRANSITION_EASING,
+  prefersReducedMotion,
+  captureModeAnchorRect,
+  animateModeTransitionFallback,
+  runModeTransition,
+} from "./mode-transition.mjs";
+export type { ModeTransitionDirection } from "./mode-transition.d.mts";
 export {
   ASCII_METHOD_ROLES,
   baseRoleLabel,

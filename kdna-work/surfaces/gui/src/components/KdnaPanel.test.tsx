@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { KdnaBrowseView } from "./KdnaBrowseView";
 import { KdnaPanel } from "./KdnaPanel";
 import { initI18n } from "../i18n";
@@ -92,58 +92,27 @@ describe("KdnaPanel activation gate", () => {
 });
 
 
-it("defers sample work while hidden and acknowledges an explicit request without authorizing", async () => {
+it("defers sample acknowledgment while hidden and routes directly to Judgment Asset Library without legacy activation", async () => {
   const calls = stubFetch();
   const handled = vi.fn();
   const view = render(<KdnaPanel active={false} openSampleKey={1} onSampleHandled={handled} />);
   expect(calls).not.toHaveBeenCalled();
+  expect(handled).not.toHaveBeenCalled();
   view.rerender(<KdnaPanel active openSampleKey={1} onSampleHandled={handled} />);
-  await screen.findByText("确认并激活");
+  await screen.findByTestId("kdna-real-library-section");
   expect(handled).toHaveBeenCalledTimes(1);
-  view.rerender(<KdnaPanel active={false} openSampleKey={0} onSampleHandled={handled} />);
-  view.rerender(<KdnaPanel active openSampleKey={0} onSampleHandled={handled} />);
-  await waitFor(() => expect(screen.queryByText("确认并激活")).toBeNull());
-  expect(calls.mock.calls.filter(([url]) => String(url).endsWith("/sample/install"))).toHaveLength(1);
   expect(calls.mock.calls.filter(([url]) => String(url).endsWith("/activate"))).toHaveLength(0);
 });
 
-it("defers an explicit browse request while hidden and opens retained management without loading or authorizing", async () => {
-  const calls = stubFetch(true);
-  const view = render(<KdnaPanel active={false} openBrowseKey={1} />);
-  await act(async () => {});
-  expect(calls).not.toHaveBeenCalled();
-
-  view.rerender(<KdnaPanel active openBrowseKey={1} />);
-  const asset = await screen.findByText("judgment.kdna");
-  expect(asset.closest("[hidden]")).toBeNull();
-  fireEvent.click(asset);
-  const deactivate = await screen.findByRole("button", { name: "停用" });
-  expect(deactivate.closest("[hidden]")).toBeNull();
-  expect(calls.mock.calls.some(([url]) => /\/(?:sample\/install|inspect|validate|plan-load|load|activate|deactivate|activation\/state)$/.test(String(url)))).toBe(false);
-
-  calls.mockClear();
-  view.rerender(<KdnaPanel active={false} openBrowseKey={2} />);
-  await act(async () => {});
-  expect(calls).not.toHaveBeenCalled();
-});
-
-it("keeps the workspace and library default routes separate from explicit retained management", async () => {
+it("mounts clean Judgment Asset Library by default without legacy browse or preview tabs", async () => {
   const calls = stubFetch(true);
   const view = render(<KdnaPanel active />);
   expect(screen.getByTestId("kdna-space").closest("[hidden]")).toBeNull();
-  expect(screen.queryByText("judgment.kdna")).toBeNull();
-  view.rerender(<KdnaPanel active openLibraryKey={1} />);
   await screen.findByTestId("kdna-real-library-section");
-  // F1: the default management surface is the real library; the preview is an
-  // explicit secondary tab and does not occupy the default page.
-  expect(screen.queryByTestId("kdna-library-view")).toBeNull();
-  fireEvent.click(screen.getByTestId("kdna-library-tab-preview"));
-  await screen.findByTestId("kdna-library-view");
-  expect(screen.getByTestId("kdna-library-view").closest("[hidden]")).toBeNull();
+  expect(screen.queryByTestId("kdna-library-tab-preview")).toBeNull();
+  expect(screen.queryByTestId("kdna-library-more-tools")).toBeNull();
   expect(screen.queryByText("judgment.kdna")).toBeNull();
-  // The real-assets section performs read-only listing calls. The preview
-  // route must still not run the legacy inspect/plan-load/load/activation path.
-  expect(
-    calls.mock.calls.every(([url]) => /\/v1\/library\/(?:status|assets)(?:\?|$)/.test(String(url))),
-  ).toBe(true);
+  view.rerender(<KdnaPanel active assetRequest={{ key: 2, view: "notes" }} />);
+  await screen.findByTestId("kdna-notes-view");
+  expect(calls.mock.calls.some(([url]) => /\/(?:sample\/install|inspect|validate|plan-load|load|activate|deactivate|activation\/state)$/.test(String(url)))).toBe(false);
 });

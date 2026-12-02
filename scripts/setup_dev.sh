@@ -87,10 +87,10 @@ if command -v node &>/dev/null; then
   NODE_VER=$(node --version)
   echo "  ✓ Node $NODE_VER"
 else
-  echo "  ⚠ 未找到 Node.js。GUI 构建需要 Node 20+："
+  echo "  ⚠ 未找到 Node.js。GUI 与原生 KDNA 0.6.0 运行时需要 Node 22+："
   echo "    macOS:  brew install node"
   echo "    通用:   https://nodejs.org/"
-  echo "  （跳过后端不受影响，GUI 构建稍后手动执行）"
+  echo "  （跳过后端不受影响，GUI 与原生 CLI 稍后手动安装）"
 fi
 
 # ─── 4. 前端依赖 ───────────────────────────────────────────────────────────────
@@ -110,9 +110,10 @@ echo ""
 echo "▶ [5/5] 检查 KDNA CLI（可选）..."
 
 # Minimum supported kdna CLI version. Keep in sync with
-# kdna-work/packaging/native-runtime/package.json and
+# kdna-work/packaging/native-runtime/package.json,
+# kdna-work/coworker/tools/kdna_native.py, and
 # e2e-workspace/verify_toolchain.py (MIN_CLI_VERSION).
-MIN_CLI_VERSION="0.46.0"
+MIN_CLI_VERSION="0.47.1"
 
 # Compare two dotted versions: returns 0 if $1 >= $2.
 version_gte() {
@@ -124,21 +125,20 @@ if command -v kdna &>/dev/null; then
   CLI_VER=$(echo "$CLI_VER_RAW" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)
   if [ -z "$CLI_VER" ]; then
     echo "  ⚠ kdna CLI 已安装但无法解析版本（'$CLI_VER_RAW'）。"
-    echo "    建议升级到 ≥ $MIN_CLI_VERSION: npm install -g @aikdna/kdna-cli@latest"
+    echo "    建议升级到 ≥ $MIN_CLI_VERSION: npm install -g @aikdna/kdna-cli@${MIN_CLI_VERSION}"
   elif version_gte "$CLI_VER" "$MIN_CLI_VERSION"; then
-    echo "  ✓ kdna CLI ${CLI_VER}（≥ ${MIN_CLI_VERSION}，studio/unpack 等扩展操作可用）"
+    echo "  ✓ kdna CLI ${CLI_VER}（≥ ${MIN_CLI_VERSION}，原生 0.6.0 创作/阅读/校验/保护可用）"
   else
     echo "  ✗ kdna CLI ${CLI_VER} 低于最低支持版本 ${MIN_CLI_VERSION}。"
-    echo "    旧版 CLI 打出的资产是 JSON payload，Python Core（期望 CBOR）无法解码。"
-    echo "    升级: npm install -g @aikdna/kdna-cli@latest"
+    echo "    请升级至 Container 0.6.0 / kdna.draft/1 兼容版本："
+    echo "    npm install -g @aikdna/kdna-cli@${MIN_CLI_VERSION}"
   fi
 elif command -v npx &>/dev/null; then
-  echo "  ⚠ kdna 未全局安装。核心操作（inspect/validate/plan-load/load/pack）"
-  echo "    已由 Python Core 进程内处理，无需 Node。"
-  echo "    studio 创作和 unpack 需要 CLI: npm install -g @aikdna/kdna-cli @aikdna/kdna-studio-cli"
+  echo "  ⚠ kdna 未全局安装。原生 0.6.0 创作/阅读/校验建议安装："
+  echo "    npm install -g @aikdna/kdna-cli@${MIN_CLI_VERSION}"
 else
-  echo "  ⚠ kdna CLI 和 npx 均不可用。核心操作不受影响（Python Core）。"
-  echo "    studio 创作和 unpack 需要: npm install -g @aikdna/kdna-cli @aikdna/kdna-studio-cli"
+  echo "  ⚠ kdna CLI 和 npx 均不可用。原生 0.6.0 CLI 需要 Node.js 22+："
+  echo "    npm install -g @aikdna/kdna-cli@${MIN_CLI_VERSION}"
 fi
 
 # ─── 完成 ──────────────────────────────────────────────────────────────────────

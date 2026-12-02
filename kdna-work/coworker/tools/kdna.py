@@ -1,59 +1,40 @@
-"""kdna tools — first-class KDNA judgment-asset lifecycle for the agent.
+"""kdna tools — first-class Container 0.6.0 KDNA judgment-asset lifecycle for the agent.
 
 KDNA (github.com/aikdna/kdna) is an open judgment-asset container and protocol. A `.kdna`
-file is a single portable container holding a public manifest (kdna.json), a structured
-judgment payload (payload.kdnab), integrity digests, and — per exact-version contract —
-optional encryption, signatures, provenance and lineage.
+file is a single portable Container 0.6.0 archive holding a public manifest (`kdna.json`),
+a structured judgment payload, integrity digests, and — per exact-version contract —
+optional offline AEAD encryption, signatures, provenance, and lineage.
 
-These tools let the agent drive the full lifecycle through natural language:
+These tools let the agent drive the full Container 0.6.0 lifecycle through natural language:
 
-    inspect → validate → plan-load → load/project → Runtime Capsule      (consumption)
-    studio create → card add → export → pack                            (authoring)
+    inspect -> validate -> plan-load -> load / review / diff          (read-only consumption)
+    create (kdna.draft/1) -> revise (source-open / source-pack)       (native 0.6.0 authoring)
 
-The compatible Agent consumption path is the explicit-file contract
-``inspect → plan-load → authorization/integrity/compatibility → load/project → Runtime
-Capsule``. Directly unpacking/decoding raw payload bytes is NOT a compatible path, so these
-tools never expose raw payload internals — they always go through the official loader.
+All native KDNA operations resolve exclusively through the pinned official
+``@aikdna/kdna-cli@0.47.1`` runtime (``kdna_native``, ``kdna_authoring``,
+``kdna_revision``, ``kdna_core``) — never via global PATH probes, ``npx --yes``,
+or retired ``kdna-studio`` binaries.
 
-Backend strategy (2026-08):
-  Core operations (inspect / validate / plan-load / load / pack) use the official
-  **KDNA Python Core** (``kdna.core`` v0.6.0) for in-process, zero-Node execution.
-  If the Python Core is unavailable or fails, they transparently fall back to the
-  JS CLI subprocess. Studio operations (create / export) and unpack still require
-  the CLI since the Python Core does not cover them yet.
-
-Two external CLIs (fallback / studio-only):
-  * ``@aikdna/kdna-cli``        → binary ``kdna``        (unpack, CLI fallback)
-  * ``@aikdna/kdna-studio-cli`` → binary ``kdna-studio`` (create/card add/export)
-
-Risk model (mirrors OpenWorker conventions):
-  * read-only surfaces (inspect / validate / plan-load / load-to-stdout) → low, no approval
-  * filesystem writes (pack / unpack / studio create / studio export)    → medium, approval-gated
+Risk model:
+  * read-only surfaces (inspect / validate / plan-load / load / diff / review) -> low, no approval
+  * filesystem/library writes (create / revise / pack / unpack)                -> medium, approval-gated
 """
 
 from __future__ import annotations
 
-import json
-import os
-import re
-import shutil
-import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
 import aisuite as ai
 
+from . import kdna_authoring as _authoring
 from . import kdna_core as _core
 from . import kdna_native as _native
+from . import kdna_revision as _revision
 
-# Cap captured CLI output so a large asset can't flood the model context.
-_MAX_OUTPUT = 12_000
-_DEFAULT_TIMEOUT = 60
-
-# npm packages backing each CLI. ``kdna`` resolves exclusively via ``kdna_native.resolve_cli()``
-# (never global PATH ``kdna`` or ``npx --yes``).
-_KDNA_CLI_PKG = "@aikdna/kdna-cli"
-_KDNA_STUDIO_PKG = "@aikdna/kdna-studio-cli"
+# Authoritative pinned npm package backing native Container 0.6.0 operations.
+# Resolved exclusively via ``kdna_native.resolve_cli()`` (never PATH or npx).
+_KDNA_CLI_PKG = _native.CLI_PACKAGE
 
 
 def _resolve_native_kdna_binding() -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:
@@ -68,90 +49,6 @@ def _resolve_native_kdna_binding() -> tuple[Optional[dict[str, Any]], Optional[d
     return binding, None
 
 
-def _resolve_native_kdna_cmd() -> tuple[Optional[list[str]], Optional[dict[str, Any]]]:
-    """Resolve the pinned native ``kdna`` CLI argv prefix, or return a structured error."""
-    binding, err = _resolve_native_kdna_binding()
-    if err is not None or binding is None:
-        return None, err
-    return [binding["node"], binding["js"]], None
-
-
-def _resolve_cmd(binary: str, npx_pkg: str) -> list[str]:
-    """Return the argv prefix for a studio CLI.
-
-    For ``kdna``, always resolves through ``kdna_native.resolve_cli()`` (never
-    global PATH ``kdna`` or ``npx --yes``).
-    """
-    if isinstance(binary, str) and Path(binary).name.lower() in ("kdna", "kdna.exe"):
-        binding = _native.resolve_cli()
-        return [binding["node"], binding["js"]]
-    if shutil.which(binary):
-        return [binary]
-    for candidate in (
-        Path("/opt/homebrew/bin") / binary,
-        Path("/usr/local/bin") / binary,
-        Path.home() / ".local" / "bin" / binary,
-    ):
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return [str(candidate)]
-    # npx --yes fetches the studio package on demand for authoring tools.
-    return ["npx", "--yes", npx_pkg]
-
-
-_SCOPED_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-
-
-def _validate_studio_arg(field: str, value: Any) -> Optional[dict[str, Any]]:
-    """Reject option injection, path traversal, path separators, or control chars in studio args.
-
-    For ``field == "name"``, legal npm-style scoped names (``@<scope>/<pkg>`` with at most one
-    ``/`` and two valid segments) are allowed while keeping all traversal and injection guards.
-    """
-    if not isinstance(value, str) or not value.strip():
-        return {
-            "ok": False,
-            "error": "KDNA_ARGUMENT_INVALID",
-            "field": field,
-            "message": f"参数 `{field}` 必须为非空字符串",
-        }
-    if (
-        value.startswith("-")
-        or value.lstrip().startswith("-")
-        or ".." in value
-        or "\\" in value
-        or "\x00" in value
-        or value in (".", "..")
-        or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
-    ):
-        return {
-            "ok": False,
-            "error": "KDNA_ARGUMENT_INVALID",
-            "field": field,
-            "message": (
-                f"参数 `{field}` 包含非法字符：禁止以 '-' 开头，禁止包含 '..'、'\\'、"
-                "空字节或控制字符"
-            ),
-        }
-    if "/" in value:
-        if field == "name" and value.startswith("@") and value.count("/") == 1:
-            scope_with_at, pkg = value.split("/", 1)
-            scope = scope_with_at[1:]
-            if _SCOPED_SEGMENT_RE.fullmatch(scope) and _SCOPED_SEGMENT_RE.fullmatch(pkg):
-                return None
-        return {
-            "ok": False,
-            "error": "KDNA_ARGUMENT_INVALID",
-            "field": field,
-            "message": (
-                f"参数 `{field}` 包含非法字符：禁止包含路径分隔符 '/'（仅 `name` 允许合法的 `@scope/pkg` 格式）"
-            ),
-        }
-    return None
-
-
-_UNPACK_UNSUPPORTED_CLI_VERSIONS = frozenset({_native.CLI_VERSION, _native.LEGACY_CLI_VERSION})
-
-
 def _unpack_unsupported_error(cli_version: str) -> dict[str, Any]:
     return {
         "ok": False,
@@ -162,55 +59,10 @@ def _unpack_unsupported_error(cli_version: str) -> dict[str, Any]:
         "message": (
             f"受控原生 KDNA CLI（{cli_version or _native.CLI_VERSION}）不提供 `unpack` 子命令"
             "（直接解包原始容器字节不符合受控消费契约）。请改用 `kdna_inspect`、`kdna_validate`、"
-            "`kdna_plan_load` 或 `kdna_load` 进行只读消费。"
+            "`kdna_plan_load`、`kdna_load` 或 `kdna_review` 进行只读消费。"
         ),
-        "alternatives": ["kdna_inspect", "kdna_validate", "kdna_plan_load", "kdna_load"],
+        "alternatives": ["kdna_inspect", "kdna_validate", "kdna_plan_load", "kdna_load", "kdna_review"],
     }
-
-
-def _run(argv: list[str], cwd: Optional[str], timeout: int = _DEFAULT_TIMEOUT) -> dict[str, Any]:
-    """Run a KDNA CLI command, returning a structured result dict.
-
-    Never raises on a non-zero exit — the agent needs the CLI's own error text to recover
-    (e.g. a validation failure is a normal, informative outcome, not a crash).
-    """
-    try:
-        proc = subprocess.run(
-            argv,
-            capture_output=True,
-            text=True,
-            cwd=cwd,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "error": f"command timed out after {timeout}s", "argv": argv}
-    except FileNotFoundError as exc:
-        return {
-            "ok": False,
-            "error": (
-                f"KDNA CLI not found ({exc}). Install it with "
-                f"`npm install -g {_KDNA_CLI_PKG}` (and {_KDNA_STUDIO_PKG} for authoring), "
-                "or ensure Node/npm is available for the npx fallback."
-            ),
-            "argv": argv,
-        }
-
-    stdout = (proc.stdout or "")[:_MAX_OUTPUT]
-    stderr = (proc.stderr or "")[:_MAX_OUTPUT]
-    result: dict[str, Any] = {
-        "ok": proc.returncode == 0,
-        "exit_code": proc.returncode,
-        "stdout": stdout,
-        "stderr": stderr.strip(),
-    }
-    # Many kdna commands emit JSON; surface a parsed copy when we can, for cleaner agent use.
-    stripped = stdout.strip()
-    if stripped.startswith("{") or stripped.startswith("["):
-        try:
-            result["json"] = json.loads(stripped)
-        except json.JSONDecodeError:
-            pass
-    return result
 
 
 def _abs(workspace: Optional[str], path: str) -> str:
@@ -235,7 +87,7 @@ _INSPECT_SCHEMA = {
         "name": "kdna_inspect",
         "description": (
             "Inspect a .kdna judgment-asset container: manifest identity, version/lineage, "
-            "access mode, and entry inventory — without loading the judgment. Read-only. "
+            "access mode, and entry inventory — without loading judgment bodies. Read-only. "
             "Use it first to see what an asset is before deciding to validate or load it."
         ),
         "parameters": {
@@ -253,9 +105,9 @@ _VALIDATE_SCHEMA = {
     "function": {
         "name": "kdna_validate",
         "description": (
-            "Validate a .kdna asset's structure, integrity (digests), provenance and "
-            "authorization facts against the KDNA Core contract. With runtime=True it also "
-            "checks the runtime loading contract. Read-only. Note: passing validation means "
+            "Validate a .kdna asset's structure, integrity (digests), provenance, and "
+            "authorization facts against the KDNA 0.6.0 contract. With runtime=True it also "
+            "runs system-level checks (--system). Read-only. Note: passing validation means "
             "the asset is well-formed — it is NOT a judgment of content quality or correctness."
         ),
         "parameters": {
@@ -264,7 +116,7 @@ _VALIDATE_SCHEMA = {
                 "asset": {"type": "string", "description": "Path to the .kdna file."},
                 "runtime": {
                     "type": "boolean",
-                    "description": "Also verify the runtime loading contract (default false).",
+                    "description": "Also run system-level integrity checks (default false).",
                 },
             },
             "required": ["asset"],
@@ -280,7 +132,7 @@ _PLAN_LOAD_SCHEMA = {
             "Produce the LoadPlan for a .kdna asset as JSON: the load profiles available, "
             "decryption/authorization requirements, token hints, and compatibility notes. "
             "This is the mandatory step before load in the compatible consumption contract "
-            "(inspect → plan-load → load). Read-only."
+            "(inspect -> plan-load -> load). Read-only."
         ),
         "parameters": {
             "type": "object",
@@ -297,10 +149,9 @@ _LOAD_SCHEMA = {
     "function": {
         "name": "kdna_load",
         "description": (
-            "Load/project a .kdna asset through the official loader and return its Runtime "
-            "Capsule (the structured judgment projection an Agent/Host consumes). Fails closed "
-            "for remote/licensed assets lacking authorization. Always run kdna_plan_load first. "
-            "Output is the projected capsule (JSON or prompt text) — never raw payload bytes."
+            "Load/project a .kdna asset through the official Container 0.6.0 loader and return its "
+            "structured judgment projection. Fails closed for protected assets lacking authorization. "
+            "Always run kdna_plan_load first. Output is the projected capsule — never raw payload bytes."
         ),
         "parameters": {
             "type": "object",
@@ -321,13 +172,60 @@ _LOAD_SCHEMA = {
     },
 }
 
+_DIFF_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "kdna_diff",
+        "description": (
+            "Compare two Container 0.6.0 .kdna assets via the pinned native CLI (`kdna diff`): "
+            "identity, digests, added/removed/changed judgments, conditions, relationships, and "
+            "downstream affected judgments. Read-only."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "left": {"type": "string", "description": "Path to the baseline .kdna file."},
+                "right": {"type": "string", "description": "Path to the updated .kdna file."},
+                "verbose": {
+                    "type": "boolean",
+                    "description": "Include full IR edge detail (default false).",
+                },
+            },
+            "required": ["left", "right"],
+        },
+    },
+}
+
+_REVIEW_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "kdna_review",
+        "description": (
+            "Render a complete one-page author review sheet for a Container 0.6.0 .kdna asset "
+            "via the pinned native CLI (`kdna review --allow-read`). Read-only."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "asset": {"type": "string", "description": "Path to the .kdna file."},
+                "format": {
+                    "type": "string",
+                    "enum": ["markdown", "human", "json"],
+                    "description": "Review output format (default markdown).",
+                },
+            },
+            "required": ["asset"],
+        },
+    },
+}
+
 _PACK_SCHEMA = {
     "type": "function",
     "function": {
         "name": "kdna_pack",
         "description": (
-            "Pack an authoring source directory (manifest + payload + optional attachments) "
-            "into a single portable .kdna container. Writes the output file. Requires approval."
+            "Pack an authoring source directory into a .kdna container. Writes the output file. "
+            "Requires approval."
         ),
         "parameters": {
             "type": "object",
@@ -345,8 +243,9 @@ _UNPACK_SCHEMA = {
     "function": {
         "name": "kdna_unpack",
         "description": (
-            "Unpack a .kdna container into a directory to view its manifest and entries. "
-            "Writes files to the destination. Requires approval."
+            "Unsupported on the controlled native Container 0.6.0 CLI; returns a structured "
+            "explanation and read-only alternatives (kdna_inspect / kdna_validate / kdna_load / "
+            "kdna_review). Requires approval."
         ),
         "parameters": {
             "type": "object",
@@ -359,129 +258,105 @@ _UNPACK_SCHEMA = {
     },
 }
 
-_STUDIO_CREATE_SCHEMA = {
-    "type": "function",
-    "function": {
-        "name": "kdna_studio_create",
-        "description": (
-            "Create a new KDNA Studio authoring project for a judgment domain. Writes a project "
-            "directory. Requires approval. Follow up with kdna_studio_card_add and "
-            "kdna_studio_export to produce a .kdna file."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "domain": {"type": "string", "description": "Project directory name."},
-                "name": {
-                    "type": "string",
-                    "description": "Scoped asset name, e.g. '@yourscope/my-domain'.",
-                },
-            },
-            "required": ["domain"],
-        },
-    },
-}
-
-_STUDIO_EXPORT_SCHEMA = {
-    "type": "function",
-    "function": {
-        "name": "kdna_studio_export",
-        "description": (
-            "Export a KDNA Studio authoring project to a .kdna file. Writes the output file. "
-            "Requires approval. Validate the result with kdna_validate + kdna_plan_load."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "domain": {"type": "string", "description": "Project directory name."},
-                "out": {"type": "string", "description": "Output .kdna file path."},
-            },
-            "required": ["domain", "out"],
-        },
-    },
-}
-
-
 _CREATE_SCHEMA = {
     "type": "function",
     "function": {
         "name": "kdna_create",
         "description": (
-            "Create a new .kdna judgment asset from structured inputs. Builds a schema-compliant "
-            "manifest + CBOR payload, packs them into a deterministic container, then validates "
-            "through the five-gate pipeline. You provide the semantic judgment content (axioms, "
-            "boundaries, highest_question, etc.); all container mechanics are handled internally. "
-            "At minimum, provide asset_id, title, and at least one axiom. Writes the output file. "
-            "Requires approval."
+            "Create a new Container 0.6.0 .kdna judgment asset via the official `kdna.draft/1` "
+            "contract and pinned `@aikdna/kdna-cli@0.47.1` (`kdna create --draft`). Never overwrites "
+            "existing files. Provide `asset_id`, `title`, and at least one structured judgment. "
+            "Writes a new .kdna file (to `out` inside the workspace, or installs into the local "
+            "library when `out` is omitted). Requires approval."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "asset_id": {
                     "type": "string",
-                    "description": "Identifier with namespace prefix, e.g. 'kdna:my-scope:code-review'.",
+                    "description": "Lowercase slug identifier (e.g. 'code-review-standards' or 'asset:code-review-standards').",
                 },
                 "title": {
                     "type": "string",
                     "description": "Short human-readable title for the asset.",
                 },
-                "version": {
-                    "type": "string",
-                    "description": "Semver version string (default '0.1.0').",
-                },
-                "axioms": {
+                "judgments": {
                     "type": "array",
                     "items": {
-                        "oneOf": [
-                            {"type": "string"},
-                            {
-                                "type": "object",
-                                "properties": {
-                                    "one_sentence": {"type": "string"},
-                                    "full_statement": {"type": "string"},
-                                    "applies_when": {"type": "array", "items": {"type": "string"}},
-                                    "does_not_apply_when": {"type": "array", "items": {"type": "string"}},
-                                },
-                            },
-                        ],
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string"},
+                            "focus": {"type": "string"},
+                            "statement": {"type": "string"},
+                            "applies_when": {"type": "string"},
+                            "form": {"type": "string", "enum": ["conclusion", "rule"]},
+                            "formation_rule": {},
+                            "answer_kind": {"type": "string"},
+                            "answer_other": {},
+                            "method": {},
+                            "boundaries": {"type": "string"},
+                            "exceptions": {"type": "array", "items": {"type": "object"}},
+                            "misuse": {"type": "array", "items": {"type": "string"}},
+                            "reasons": {"type": "array"},
+                            "source_refs": {"type": "array", "items": {"type": "string"}},
+                            "example": {"type": "object"},
+                        },
+                        "required": ["id", "focus", "statement", "applies_when"],
                     },
-                    "description": "Core judgment statements (at least one required). Each is a string or an object with one_sentence/full_statement and optional applicability conditions.",
+                    "description": "Structured Container 0.6.0 judgments (at least one required).",
                 },
-                "highest_question": {
-                    "type": "string",
-                    "description": "The single most important question this judgment system answers.",
-                },
-                "boundaries": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Explicit out-of-scope statements.",
-                },
-                "worldview": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Scoped assumptions used at qualitative judgment forks.",
-                },
-                "value_order": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Ordered qualitative priorities, highest first.",
-                },
-                "judgment_role": {
-                    "type": "object",
-                    "properties": {
-                        "acts_as": {"type": "string"},
-                        "does_not_act_as": {"type": "string"},
-                        "responsibility": {"type": "string"},
-                    },
-                    "description": "The authority this asset exercises and responsibilities outside it.",
-                },
-                "summary": {"type": "string", "description": "One-line summary for discovery."},
-                "description": {"type": "string", "description": "Longer description of the asset."},
+                "summary": {"type": "string", "description": "One-sentence summary for discovery."},
+                "scope": {"type": "string", "description": "Asset scope statement (what it covers and excludes)."},
+                "highest_question": {"type": "string", "description": "The central question this judgment system answers."},
+                "version": {"type": "string", "description": "Semantic version MAJOR.MINOR.PATCH (default '0.1.0')."},
                 "language": {"type": "string", "description": "BCP-47 language tag (default 'en')."},
+                "asset_type": {
+                    "type": "string",
+                    "enum": sorted(_authoring.ASSET_TYPES),
+                    "description": "Official Core asset_type enum (default 'domain').",
+                },
+                "creator": {"type": "string", "description": "Creator display name (default 'Author')."},
+                "boundaries": {"type": "string", "description": "Asset-level out-of-scope or limit statement."},
+                "exceptions": {"type": "array", "items": {"type": "object"}, "description": "Asset-level conditional exceptions."},
+                "misuse": {"type": "array", "items": {"type": "string"}, "description": "Asset-level misuse warnings."},
+                "worldview": {"type": "array", "items": {"type": "string"}, "description": "Shared worldview assumptions."},
+                "value_order": {"type": "array", "items": {"type": "string"}, "description": "Ordered priority values, highest first."},
+                "sources": {"type": "array", "items": {"type": "object"}, "description": "Structured external sources referenced by source_refs."},
+                "sections": {"type": "array", "items": {"type": "object"}, "description": "Optional reading sections (kdna.reading-sections/1)."},
+                "relationships": {"type": "array", "items": {"type": "object"}, "description": "Relationships between judgments (support/complement/qualify/conflict)."},
                 "keywords": {"type": "array", "items": {"type": "string"}, "description": "Discovery keywords."},
-                "out": {"type": "string", "description": "Output .kdna file path (default: derived from asset_id)."},
+                "description": {"type": "string", "description": "Longer asset description."},
+                "license": {"type": "object", "description": "Optional license object {identifier, uri?}."},
+                "lineage": {"type": "array", "items": {"type": "object"}, "description": "Optional lineage entries."},
+                "out": {"type": "string", "description": "Optional output .kdna path inside workspace; omit to install into local library."},
             },
-            "required": ["asset_id", "title", "axioms"],
+            "required": ["asset_id", "title", "judgments"],
+        },
+    },
+}
+
+_REVISE_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "kdna_revise",
+        "description": (
+            "Create a new immutable Container 0.6.0 revision of an installed library asset via "
+            "the official native `source-open` / `source-pack` contract (`@aikdna/kdna-cli@0.47.1`). "
+            "Never overwrites the base version. Requires approval."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "asset_id": {"type": "string", "description": "Installed library asset_id."},
+                "base_version": {"type": "string", "description": "Exact installed base version to revise."},
+                "draft": {
+                    "type": "object",
+                    "description": "Studio draft payload containing the new version, title, and updated/added issues.",
+                },
+                "language": {"type": "string", "description": "BCP-47 language tag (default 'en')."},
+                "note": {"type": "string", "description": "Optional revision history summary note."},
+            },
+            "required": ["asset_id", "base_version", "draft"],
         },
     },
 }
@@ -492,7 +367,7 @@ def kdna_tools(workspace: Optional[str] = None) -> list:
 
     ws = str(Path(workspace).resolve()) if workspace else None
 
-    # ---- consumption (read-only, Python Core first) ---------------------- #
+    # ---- consumption (read-only, pinned Container 0.6.0) ------------------ #
 
     def kdna_inspect(asset: str) -> dict[str, Any]:
         return _core.inspect(asset, workspace=ws)
@@ -506,86 +381,51 @@ def kdna_tools(workspace: Optional[str] = None) -> list:
     def kdna_load(asset: str, profile: str = "compact", as_format: str = "json") -> dict[str, Any]:
         return _core.load(asset, profile=profile or "compact", workspace=ws)
 
-    # ---- authoring / packaging (writes → approval-gated) ------------------ #
+    def kdna_diff(left: str, right: str, verbose: bool = False) -> dict[str, Any]:
+        return _native.diff(left, right, verbose=bool(verbose), workspace=ws)
+
+    def kdna_review(asset: str, format: str = "markdown") -> dict[str, Any]:
+        return _native.review(asset, format=format or "markdown", workspace=ws)
+
+    # ---- authoring / revision / packaging (writes -> approval-gated) ------ #
 
     def kdna_pack(source_dir: str, out: str) -> dict[str, Any]:
         return _core.pack(source_dir, out, workspace=ws)
 
     def kdna_unpack(asset: str, dest_dir: str) -> dict[str, Any]:
         try:
-            abs_asset = _abs(ws, asset)
-            abs_dest = _abs(ws, dest_dir)
+            _abs(ws, asset)
+            _abs(ws, dest_dir)
         except (ValueError, OSError) as exc:
             return {"ok": False, "error": "KDNA_PATH_INVALID", "message": f"无效路径：{exc}"}
         binding, err = _resolve_native_kdna_binding()
         if err is not None or binding is None:
             return err or {"ok": False, "error": "KDNA_CLI_UNAVAILABLE"}
-        cli_ver = str(binding.get("cli_version") or "")
-        if cli_ver in _UNPACK_UNSUPPORTED_CLI_VERSIONS:
-            return _unpack_unsupported_error(cli_ver)
-        res = _run([binding["node"], binding["js"], "unpack", abs_asset, abs_dest], cwd=ws)
-        payload = res.get("json")
-        if (
-            not res.get("ok")
-            and isinstance(payload, dict)
-            and payload.get("code") == "KDNA_COMMAND_UNAVAILABLE"
-        ):
-            return _unpack_unsupported_error(cli_ver)
-        return res
-
-    def kdna_studio_create(domain: str, name: Optional[str] = None) -> dict[str, Any]:
-        domain_err = _validate_studio_arg("domain", domain)
-        if domain_err is not None:
-            return domain_err
-        if name is not None:
-            name_err = _validate_studio_arg("name", name)
-            if name_err is not None:
-                return name_err
-        cmd = _resolve_cmd("kdna-studio", _KDNA_STUDIO_PKG)
-        argv = [*cmd, "create", domain]
-        if name is not None:
-            argv += ["--name", name]
-        return _run(argv, cwd=ws)
-
-    def kdna_studio_export(domain: str, out: str) -> dict[str, Any]:
-        domain_err = _validate_studio_arg("domain", domain)
-        if domain_err is not None:
-            return domain_err
-        try:
-            abs_out = _abs(ws, out)
-        except (ValueError, OSError) as exc:
-            return {"ok": False, "error": "KDNA_PATH_INVALID", "message": f"无效输出路径：{exc}"}
-        if ws:
-            ws_root = Path(ws).resolve()
-            out_path = Path(abs_out)
-            if not out_path.is_relative_to(ws_root) or out_path == ws_root:
-                return {
-                    "ok": False,
-                    "error": "KDNA_PATH_OUTSIDE_WORKSPACE",
-                    "message": "导出目标路径必须位于当前工作区内",
-                }
-        from ..memory.privacy import privacy_blocked
-
-        blocked = privacy_blocked(domain)
-        if blocked:
-            return blocked
-        cmd = _resolve_cmd("kdna-studio", _KDNA_STUDIO_PKG)
-        return _run([*cmd, "export", domain, "--out", abs_out], cwd=ws)
+        return _unpack_unsupported_error(str(binding.get("cli_version") or _native.CLI_VERSION))
 
     def kdna_create(
         asset_id: str,
         title: str,
-        axioms: list,
-        version: str = "0.1.0",
-        highest_question: Optional[str] = None,
-        boundaries: Optional[list] = None,
-        worldview: Optional[list] = None,
-        value_order: Optional[list] = None,
-        judgment_role: Optional[dict] = None,
+        judgments: list[dict[str, Any]],
         summary: Optional[str] = None,
-        description: Optional[str] = None,
+        scope: Optional[str] = None,
+        highest_question: Optional[str] = None,
+        version: str = "0.1.0",
         language: str = "en",
-        keywords: Optional[list] = None,
+        asset_type: str = "domain",
+        creator: Optional[str] = None,
+        boundaries: Optional[str] = None,
+        exceptions: Optional[list[dict[str, Any]]] = None,
+        misuse: Optional[list[str]] = None,
+        worldview: Optional[list[str]] = None,
+        value_order: Optional[list[str]] = None,
+        sources: Optional[list[dict[str, Any]]] = None,
+        sections: Optional[list[dict[str, Any]]] = None,
+        relationships: Optional[list[dict[str, Any]]] = None,
+        keywords: Optional[list[str]] = None,
+        description: Optional[str] = None,
+        license: Optional[dict[str, Any]] = None,
+        lineage: Optional[list[dict[str, Any]]] = None,
         out: Optional[str] = None,
     ) -> dict[str, Any]:
         from ..memory.privacy import privacy_blocked
@@ -593,22 +433,114 @@ def kdna_tools(workspace: Optional[str] = None) -> list:
         blocked = privacy_blocked(asset_id)
         if blocked:
             return blocked
-        return _core.create(
+
+        if asset_type not in _authoring.ASSET_TYPES:
+            return {
+                "ok": False,
+                "error": "KDNA_AUTHORING_ASSET_TYPE_INVALID",
+                "message": f"asset_type must be one of {sorted(_authoring.ASSET_TYPES)}",
+            }
+
+        abs_out: Optional[str] = None
+        if out is not None:
+            try:
+                abs_out = _abs(ws, out)
+            except (ValueError, OSError) as exc:
+                return {"ok": False, "error": "KDNA_PATH_INVALID", "message": f"无效输出路径：{exc}"}
+            if ws:
+                ws_root = Path(ws).resolve()
+                out_path = Path(abs_out)
+                if not out_path.is_relative_to(ws_root) or out_path == ws_root:
+                    return {
+                        "ok": False,
+                        "error": "KDNA_PATH_OUTSIDE_WORKSPACE",
+                        "message": "输出路径必须位于当前工作区内",
+                    }
+
+        if not isinstance(judgments, list) or not judgments:
+            return {
+                "ok": False,
+                "error": "KDNA_AUTHORING_JUDGMENT_REQUIRED",
+                "message": "judgments must contain at least one judgment",
+            }
+
+        raw_slug = asset_id[len("asset:") :] if asset_id.startswith("asset:") else asset_id
+        slug = _authoring._slug(raw_slug, "asset")
+        try:
+            norm_ver, _ = _authoring.normalize_version(version)
+        except _authoring.AuthoringError as exc:
+            return exc.as_dict()
+
+        summary_text = (summary or "").strip() or title.strip()
+        first_focus = ""
+        if isinstance(judgments[0], dict):
+            first_focus = str(judgments[0].get("focus") or judgments[0].get("question") or "").strip()
+
+        asset_block: dict[str, Any] = {
+            "id": slug,
+            "type": asset_type,
+            "title": title.strip(),
+            "summary": summary_text,
+            "language": (language or "en").strip() or "en",
+            "version": norm_ver,
+        }
+        if description and description.strip():
+            asset_block["description"] = description.strip()
+        if keywords:
+            asset_block["keywords"] = [k.strip() for k in keywords if isinstance(k, str) and k.strip()]
+        if license is not None:
+            asset_block["license"] = license
+        if lineage is not None:
+            asset_block["lineage"] = lineage
+
+        draft_doc: dict[str, Any] = {
+            "format": _authoring.DRAFT_FORMAT,
+            "asset": asset_block,
+            "scope": (scope or "").strip() or summary_text,
+            "actors": [{"id": "author", "name": (creator or "").strip() or "Author", "kind": "person"}],
+            "highest_question": (highest_question or "").strip() or first_focus or title.strip(),
+            "boundaries": (boundaries.strip() if isinstance(boundaries, str) and boundaries.strip() else None),
+            "judgments": judgments,
+        }
+        if exceptions:
+            draft_doc["exceptions"] = exceptions
+        if misuse:
+            draft_doc["misuse"] = misuse
+        if worldview:
+            draft_doc["worldview"] = worldview
+        if value_order:
+            draft_doc["value_order"] = value_order
+        if sources:
+            draft_doc["sources"] = sources
+        if sections:
+            draft_doc["sections"] = sections
+        if relationships:
+            draft_doc["relationships"] = relationships
+
+        return _authoring.create_from_kdna_draft(
+            draft_doc,
+            install=abs_out is None,
+            output_file=abs_out,
+        )
+
+    def kdna_revise(
+        asset_id: str,
+        base_version: str,
+        draft: dict[str, Any],
+        language: str = "en",
+        note: Optional[str] = None,
+    ) -> dict[str, Any]:
+        from ..memory.privacy import privacy_blocked
+
+        blocked = privacy_blocked(asset_id)
+        if blocked:
+            return blocked
+        return _revision.revise_from_draft(
+            draft,
             asset_id=asset_id,
-            title=title,
-            version=version,
-            axioms=axioms,
-            highest_question=highest_question,
-            boundaries=boundaries,
-            worldview=worldview,
-            value_order=value_order,
-            judgment_role=judgment_role,
-            summary=summary,
-            description=description,
-            language=language,
-            keywords=keywords,
-            out=out,
-            workspace=ws,
+            base_version=base_version,
+            language=language or "en",
+            note=note,
         )
 
     # ---- annotate each tool for the registry ------------------------------ #
@@ -632,11 +564,12 @@ def kdna_tools(workspace: Optional[str] = None) -> list:
         _annotate(kdna_validate, _VALIDATE_SCHEMA, "kdna", "low", False, read_caps),
         _annotate(kdna_plan_load, _PLAN_LOAD_SCHEMA, "kdna", "low", False, read_caps),
         _annotate(kdna_load, _LOAD_SCHEMA, "kdna", "low", False, read_caps),
+        _annotate(kdna_diff, _DIFF_SCHEMA, "kdna", "low", False, read_caps),
+        _annotate(kdna_review, _REVIEW_SCHEMA, "kdna", "low", False, read_caps),
         _annotate(kdna_create, _CREATE_SCHEMA, "kdna", "medium", True, write_caps),
+        _annotate(kdna_revise, _REVISE_SCHEMA, "kdna", "medium", True, write_caps),
         _annotate(kdna_pack, _PACK_SCHEMA, "kdna", "medium", True, write_caps),
         _annotate(kdna_unpack, _UNPACK_SCHEMA, "kdna", "medium", True, write_caps),
-        _annotate(kdna_studio_create, _STUDIO_CREATE_SCHEMA, "kdna", "medium", True, write_caps),
-        _annotate(kdna_studio_export, _STUDIO_EXPORT_SCHEMA, "kdna", "medium", True, write_caps),
     ]
 
 

@@ -2,27 +2,40 @@ import { aeskw, gcm } from "@noble/ciphers/aes";
 import { scryptAsync } from "@noble/hashes/scrypt.js";
 import { describe, expect, it } from "vitest";
 import {
+  VIEW_STYLE_CATALOG,
+  VIEW_STYLE_PROFILES,
+  VIEW_STYLE_STORAGE_KEY,
   WORK_KEYCHAIN_MAX_BUDGET,
   BrowserWorkerReadSource,
   WorkKeychainSidecarReadSource,
+  applyViewStyleToDocument,
   assetView,
+  bindJudgmentDrawers,
   buildSpecimenModel,
   buildTopologyScene,
   bytesToBase64,
   createReadSession,
   expansionView,
+  extractSpecimenProfile,
   getLanguage,
+  getViewStylePrefs,
   inspectExternalKdnaUnlock,
   issueDepth,
   judgmentContextView,
   judgmentView,
   listSectionRanges,
   onLanguageChange,
+  onViewStyleChange,
   projectProblemNavigation,
+  renderJudgmentOverview,
   renderPage,
+  renderSpecimenPage,
   resolveSectionHeaders,
+  resolveViewStyle,
   setLanguage,
+  setViewStylePrefs,
   t,
+  toggleAllJudgmentDrawers,
   unlockExternalKdnaBytes,
   wholeView,
 } from "./index";
@@ -323,7 +336,7 @@ function makeLibraryLoanEnvelopes({
       asset_uid: "01955555-7777-7000-8000-000000000002",
       version: assetVersion,
       judgment_version: "1.0.0",
-      title: "馆藏借阅与归还判断集",
+      title: "图书借阅与归还判断集",
       summary: "面向读者的图书归还时限、顺延例外与逾期判定规则。",
       languages: ["zh-CN"],
       scope: { statement: "主馆普通纸质藏书借阅流程" },
@@ -333,7 +346,7 @@ function makeLibraryLoanEnvelopes({
       },
       attributions: {
         state: "provided",
-        value: [{ role: "creator", actor_ids: ["actor:librarian"], statement: "馆藏管理处编写" }],
+        value: [{ role: "creator", actor_ids: ["actor:librarian"], statement: "图书管理处编写" }],
       },
       extensions: [
         {
@@ -1336,5 +1349,150 @@ describe("reader language bridge and problem navigation", () => {
     expect(filtered.matches).toHaveLength(1);
     expect(filtered.matches[0].issue.id).toBe("j:5");
     expect(filtered.progress).toBe("1 个匹配");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 6. KDNA Reader v0.3.7 parity: 8 Atlas view styles, pure-CSS fullscreen icon,
+//    specimen statement extraction, and Judgment overview modular drawers
+// ---------------------------------------------------------------------------
+
+describe("KDNA Reader v0.3.7 core modules", () => {
+  it("exposes all 8 Atlas view-style profiles (L1-L4 Light, D1-D4 Dark) and persists prefs cleanly", () => {
+    expect(VIEW_STYLE_CATALOG).toHaveLength(8);
+    for (const option of VIEW_STYLE_CATALOG) {
+      expect(Object.prototype.hasOwnProperty.call(VIEW_STYLE_PROFILES, option.id)).toBe(true);
+    }
+    expect(VIEW_STYLE_STORAGE_KEY).not.toMatch(/\bV[0-9]+\b|-v[0-9]+\b/);
+
+    const events: string[] = [];
+    const unsub = onViewStyleChange((evt) => events.push(evt.activeStyle));
+    try {
+      setViewStylePrefs({ lightViewStyle: "warm-paper", darkViewStyle: "spectral-fiber" }, { theme: "light" });
+      expect(getViewStylePrefs()).toEqual({
+        lightViewStyle: "warm-paper",
+        darkViewStyle: "spectral-fiber",
+      });
+      expect(resolveViewStyle("light")).toBe("warm-paper");
+      expect(resolveViewStyle("dark")).toBe("spectral-fiber");
+      expect(applyViewStyleToDocument("dark")).toBe("spectral-fiber");
+      expect(document.documentElement.dataset.viewStyle).toBe("spectral-fiber");
+      expect(events).toContain("warm-paper");
+    } finally {
+      unsub();
+      setViewStylePrefs({ lightViewStyle: "silk-glass", darkViewStyle: "cyan-amber" }, { theme: "light" });
+    }
+  });
+
+  it("extracts statement inside extractSpecimenProfile for focus-card lead excerpts", () => {
+    const profile = extractSpecimenProfile("j:1", {
+      kind: "public-current-expansion",
+      target: { kind: "judgment", id: "j:1" },
+      content: { kind: "text", text: "" },
+      assetEntry: {
+        data: {
+          id: "j:1",
+          core_expression: { statement: "常规读者一次最多可借阅 5 册图书。" },
+          form: { term: "direct" },
+          answer_kind: { term: "conclusion" },
+          method: { method: "threshold_check", components: [{ id: "c1" }] },
+          boundaries: { state: "provided", value: [{ id: "b1", statement: "仅限常规借阅" }] },
+          misuse: { state: "absent" },
+          exceptions: { state: "absent" },
+        },
+      },
+      data: {
+        tuple: { container: "0.6.0", payload_version: "0.5.1" },
+        nodes: [{ role: "reason", value: { id: "r1", judgment_ref: "j:1" } }],
+      },
+    });
+    expect(profile).not.toBeNull();
+    expect(profile?.statement).toBe("常规读者一次最多可借阅 5 册图书。");
+    expect(profile?.specimenCounts).toEqual({ boundaries: 1, misuses: 0, reasons: 1 });
+  });
+
+  it("renders v0.3.7 specimen fullscreen button with pure CSS icon (zero inline <svg>)", () => {
+    const mockAsset = {
+      id: "asset:test",
+      title: "Test Asset",
+      version: "1.0.0",
+      catalog: [{ id: "j:1", question: "Q1?" }],
+      relations: [],
+      file: { sha256: "e344944a53f8d4bb2ca40a8d42bcd3c104e3067bfa92dce99e327cbc5aed40aa" },
+    } as unknown as AssetView;
+    const html = renderSpecimenPage(mockAsset, null);
+    expect(html).toContain("data-specimen-fullscreen");
+    expect(html).toContain("specimen-fs-icon is-expand");
+    expect(html.toLowerCase()).not.toContain("<svg");
+  });
+
+  it("renders v0.3.7 judgment folio header and synchronizes expand/collapse all drawers", () => {
+    setLanguage("zh");
+    const mockAsset = {
+      id: "asset:test",
+      title: "Test Asset",
+      version: "1.0.0",
+      catalog: [
+        { id: "j:1", question: "Q1?", section: "一 · 定位与起源" },
+        { id: "j:2", question: "Q2?", section: "一 · 定位与起源" },
+      ],
+      data: { asset: { asset_id: "asset:test", asset_version: "1.0.0", judgment_version: "1.0.0" }, nodes: [] },
+    } as unknown as AssetView;
+    const mockJudgment = {
+      id: "j:1",
+      currentRead: true,
+      question: "Q1?",
+      statement: "核心判断陈述。",
+      statementSource: "core_expression",
+      form: { term: "direct", label: "直接判断" },
+      answer: { term: "conclusion", label: "结论" },
+      method: { term: "threshold_check", label: "阈值校验", state: "provided", declarationPresence: null, componentCount: 0, bindingCount: 0 },
+      components: [],
+      bindings: [],
+      conditions: [],
+      formation: null,
+      result: null,
+      resultContract: { kind: "text", text: "" },
+      nature: { state: "absent", label: "未声明" },
+      additional: [],
+      subject: { declaration: { state: "absent", label: "未声明" }, actors: [], overridden: false },
+      scope: { refinement: { state: "absent", label: "未声明" }, refinementIsAssetScope: true },
+      boundaries: { state: "provided", label: "已声明", items: [{ id: "b1", statement: "仅限适用范围" }] },
+      exceptions: { state: "absent", label: "未声明" },
+      misuse: { state: "absent", label: "未声明" },
+      reasons: [],
+      materials: [],
+      sources: [],
+      sourceUses: [],
+      relations: [],
+      states: {},
+      omissions: [],
+      coordinates: {},
+    } as unknown as import("./types").JudgmentView;
+
+    const html = renderJudgmentOverview(mockAsset, mockJudgment);
+    expect(html).toContain("judgment-folio-header");
+    expect(html).toContain("01");
+    expect(html).toContain("/ 02");
+    expect(html).toContain("一 · 定位与起源");
+    expect(html).toContain("data-toggle-all-drawers");
+
+    const host = document.createElement("div");
+    host.innerHTML = html;
+    const unbind = bindJudgmentDrawers(host);
+    try {
+      const opened = toggleAllJudgmentDrawers(host);
+      expect(opened).toBe(true);
+      const btn = host.querySelector<HTMLButtonElement>("[data-toggle-all-drawers]");
+      expect(btn?.getAttribute("aria-expanded")).toBe("true");
+      expect(btn?.textContent).toBe("全部收起");
+
+      const closed = toggleAllJudgmentDrawers(host);
+      expect(closed).toBe(false);
+      expect(btn?.getAttribute("aria-expanded")).toBe("false");
+      expect(btn?.textContent).toBe("全部展开");
+    } finally {
+      unbind();
+    }
   });
 });

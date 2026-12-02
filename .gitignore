@@ -50,6 +50,7 @@ kdna-work/stt/target/
 *.kdna
 # ...except bundled sample & test fixture assets shipped in the repository:
 !kdna-work/coworker/data/samples/*.kdna
+!kdna-work/surfaces/gui/src-tauri/resources/samples/*.kdna
 !kdna-work/tests/fixtures/native-060-samples/*.kdna
 !e2e-workspace/judgment.kdna
 

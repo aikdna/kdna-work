@@ -65,6 +65,7 @@ import { WorkspaceSafeToggle } from "./WorkspaceSafeToggle";
 import { RecoverySection } from "./RecoverySection";
 import { GrowthSection } from "./GrowthSection";
 import { MemoryPreferencesView } from "./MemoryPreferencesView";
+import { ReaderViewStyleSettings } from "./KdnaEmbeddedReader";
 import { PageShell, PageBack } from "./PageShell";
 import { AsyncNote } from "./AsyncState";
 
@@ -618,6 +619,12 @@ function AppearanceSection() {
           ))}
         </div>
         <div className={FIELD_HELP}>{t("shell.themeHelp")}</div>
+      </div>
+
+      <div className={CARD + " p-4 mb-4"} data-testid="settings-reader-view-style">
+        <div className={FIELD_LABEL}>{t("shell.readerViewStyle")}</div>
+        <div className={FIELD_HELP + " mb-3"}>{t("shell.readerViewStyleHelp")}</div>
+        <ReaderViewStyleSettings hideHeading />
       </div>
 
       <div className={CARD + " p-4 mb-4"}>

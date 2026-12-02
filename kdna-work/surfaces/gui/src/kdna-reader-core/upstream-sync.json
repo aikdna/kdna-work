@@ -1,12 +1,12 @@
 {
   "schema": "kdna-work.reader-core-sync/1",
   "upstream": {
-    "source": "KDNA Reader 0.3.4 (Apache-2.0)",
+    "source": "KDNA Reader 0.3.7 (Apache-2.0)",
     "license": "Apache-2.0",
-    "release": "0.3.4",
+    "release": "0.3.7",
     "pinnedPackages": {
-      "@aikdna/kdna-core": "0.37.11",
-      "@aikdna/kdna-read": "0.13.5",
+      "@aikdna/kdna-core": "0.37.12",
+      "@aikdna/kdna-read": "0.13.6",
       "@noble/hashes": "1.8.0",
       "@noble/ciphers": "1.3.0"
     }
@@ -25,7 +25,7 @@
       "upstreamFeedback": true
     },
     "extracted-app-js-710-784-reading-sections": {
-      "summary": "Extract pure reading-section header and issue-depth helpers (kdna.reading-sections/1 extension, explicit sections, group labels, whitepaper fallback) from the KDNA Reader 0.3.4 reading-section resolver without shell DOM coupling.",
+      "summary": "Extract pure reading-section header and issue-depth helpers (kdna.reading-sections/1 extension, explicit sections, group labels, whitepaper fallback) from the KDNA Reader 0.3.7 reading-section resolver without shell DOM coupling.",
       "upstreamFeedback": true
     },
     "work-vite-protected-sdk": {
@@ -50,6 +50,26 @@
     },
     "work-esm-exports": {
       "summary": "Expose pure ESM named exports (project, SEARCH_MIN_COUNT) from problem-navigation.js alongside optional window global assignment.",
+      "upstreamFeedback": true
+    },
+    "work-view-style-bridge": {
+      "summary": "Import resolveViewStyle and onViewStyleChange from Work's pure view-styles.mjs instead of Reader's standalone settings.mjs.",
+      "upstreamFeedback": true
+    },
+    "work-css-fullscreen-icons": {
+      "summary": "Replace inline SVG fullscreen icons in specimen-view.js with pure CSS geometric span icons so sanitizeReaderHtml keeps svg tags completely banned.",
+      "upstreamFeedback": true
+    },
+    "extracted-view-styles": {
+      "summary": "Extract pure L1-L4 Light and D1-D4 Dark view-style constants, swatch metadata, normalizers, and document attribute bridge from Reader settings.mjs and index.html.",
+      "upstreamFeedback": true
+    },
+    "extracted-judgment-overview": {
+      "summary": "Extract pure Judgment reading overview renderer (folio header, hero statement, drawer toggle-all toolbar, modular cards) and drawer sync helpers from Reader app.js.",
+      "upstreamFeedback": true
+    },
+    "extracted-mode-transition": {
+      "summary": "Extract pure FLIP/WAAPI dual-mode transition helper supporting scoped embedded containers and prefers-reduced-motion from Reader app.js.",
       "upstreamFeedback": true
     }
   },
@@ -110,8 +130,8 @@
       "localPath": "section-headers.mjs",
       "upstreamPath": "src/renderer/app.js",
       "mode": "extracted",
-      "upstreamSha256": "5b189c45b0cc1e60897cb3bd66e1e62983612e48ca7343bbe3d960774fbf5662",
-      "localSha256": "5b484efe94ec378db57f7b0be8927d524fb6efc98e608c4350d94859c3958221",
+      "upstreamSha256": "9826bbc79755f988f809a1f3e8095fb0f6abefd5c4f6dde056f66b1ce7343820",
+      "localSha256": "ec88ba6a5b66c29fa338160e0da2866b8ebb5a455613f2bcdaf4689c1c70c4da",
       "bytes": 6245,
       "patches": [
         "extracted-app-js-710-784-reading-sections"
@@ -177,9 +197,9 @@
       "localPath": "public-read-worker.mjs",
       "upstreamPath": "shells/tauri/src/public-read-worker.mjs",
       "mode": "patched",
-      "upstreamSha256": "d955ea10d0469b6196dfb644179858eb856bd7de771840012d532fab4951de4b",
-      "localSha256": "699da3386e2a1094ad2f665ba36ef9b24709dd72afddfa7519fdd743234d4e10",
-      "bytes": 2831,
+      "upstreamSha256": "79ecb407d3628e6fe19c16e7a56866b3efb7db28f4639f8c6c8cde924d1f81d9",
+      "localSha256": "321ed5980c8b2eb3980fae59705f3bb5fe62772c23249b0a71f1c031cb63f920",
+      "bytes": 2986,
       "patches": [
         "work-worker-source-import"
       ]
@@ -199,9 +219,9 @@
       "localPath": "reading-language.js",
       "upstreamPath": "src/renderer/reading-language.js",
       "mode": "patched",
-      "upstreamSha256": "4fb23a3b0c49ff7b3c63e081c9ea3965fb801028f42fa54dba9f02e17cc2e79b",
-      "localSha256": "7987e2e28a13f307ca988b002bc9a837df43943c48c60ea3cffcd31e9137eba3",
-      "bytes": 60694,
+      "upstreamSha256": "47e007625f809b9309680a8e55a334e6bf5f7343991baa94cbe4a5f55092f82d",
+      "localSha256": "c381e8bfeb888a9ae486e2927895d8f48e97e458962d0eec8ed8b1f18c5036eb",
+      "bytes": 66806,
       "patches": [
         "work-flat-import",
         "work-judgment-exception-when"
@@ -211,19 +231,21 @@
       "localPath": "reading-pages.js",
       "upstreamPath": "src/renderer/reading-pages.js",
       "mode": "verbatim",
-      "upstreamSha256": "3d6216fc897276ab66f822638b8c9832498c556d008c112624bd3c68418b82c6",
-      "localSha256": "3d6216fc897276ab66f822638b8c9832498c556d008c112624bd3c68418b82c6",
-      "bytes": 51023,
+      "upstreamSha256": "ff72f8673e1ce401e40e3b9c8d6633c1d1e1a82a9a6f810ddec7f1404d801fb1",
+      "localSha256": "ff72f8673e1ce401e40e3b9c8d6633c1d1e1a82a9a6f810ddec7f1404d801fb1",
+      "bytes": 52987,
       "patches": []
     },
     {
       "localPath": "specimen-view.js",
       "upstreamPath": "src/renderer/specimen-view.js",
       "mode": "patched",
-      "upstreamSha256": "d5c16b0f6ca4cc7c05a90511254be696a887c532456712d70c0f4b7cb2e24695",
-      "localSha256": "0264b8b1b10363bc8e3353dcc2fd6887ff4351ee628482d11a3ad5f412214a4d",
-      "bytes": 100489,
+      "upstreamSha256": "9e494e6e2380f9ff35d56aa28635216ea24000868d259a67a0ac5af1e520f5c5",
+      "localSha256": "c94ea7edb8855dc9a353bf114ded41e800b1fb0f16f2c82c97ba940cef89daa1",
+      "bytes": 217128,
       "patches": [
+        "work-view-style-bridge",
+        "work-css-fullscreen-icons",
         "work-naming-gate-comment"
       ]
     },
@@ -242,9 +264,9 @@
       "localPath": "i18n.mjs",
       "upstreamPath": "src/renderer/i18n.mjs",
       "mode": "patched",
-      "upstreamSha256": "14cd30d87f80f07c01231abaef49c9fbaf9876a0e181a481d40c80620168d9f2",
-      "localSha256": "c433625a1003af67bf0013a0012fc1cae1cf0add5fa29222412a7482a907069d",
-      "bytes": 121746,
+      "upstreamSha256": "3a414db02bcb545504184cc23dd156ada0c646f48aa49a2222fada6b6babcf21",
+      "localSha256": "c0e0d696a3363d7515cfc00e224f426a05b3bb3909392aa8087621abae4fa71b",
+      "bytes": 130658,
       "patches": [
         "work-language-bridge"
       ]
@@ -277,6 +299,39 @@
       "localSha256": "3aa7444b26aacbe0313ebe9f7ff383225496c89baa9f823ef4f38cf4b1a4f633",
       "bytes": 1478,
       "patches": []
+    },
+    {
+      "localPath": "view-styles.mjs",
+      "upstreamPath": "src/renderer/settings.mjs",
+      "mode": "extracted",
+      "upstreamSha256": "c2ddd411dce73903b0771eed339bf891b532d974715deed6992c599799646478",
+      "localSha256": "9a1a6063faa7d2e9ef837650c945c92657cecace3ebc531388de52199f559b5a",
+      "bytes": 6402,
+      "patches": [
+        "extracted-view-styles"
+      ]
+    },
+    {
+      "localPath": "judgment-overview.mjs",
+      "upstreamPath": "src/renderer/app.js",
+      "mode": "extracted",
+      "upstreamSha256": "9826bbc79755f988f809a1f3e8095fb0f6abefd5c4f6dde056f66b1ce7343820",
+      "localSha256": "22df027917623d21f136d91c6a88de6800190f92003126efc47508c4d47168e3",
+      "bytes": 9817,
+      "patches": [
+        "extracted-judgment-overview"
+      ]
+    },
+    {
+      "localPath": "mode-transition.mjs",
+      "upstreamPath": "src/renderer/app.js",
+      "mode": "extracted",
+      "upstreamSha256": "9826bbc79755f988f809a1f3e8095fb0f6abefd5c4f6dde056f66b1ce7343820",
+      "localSha256": "3b99de89ba4418f817f8219c066720204cd64e322de631b8cda2d7594da93426",
+      "bytes": 3748,
+      "patches": [
+        "extracted-mode-transition"
+      ]
     }
   ],
   "localModules": [
@@ -286,5 +341,15 @@
     "index.ts",
     "readerCore.test.ts",
     "upstream-sync.json"
-  ]
+  ],
+  "upstreamStylesheet": {
+    "path": "src/components/KdnaEmbeddedReader/kdnaReaderUpstream.css",
+    "sha256": "f0a6eb8646993740ac524fc6458d1ccaba219c09821e1ae4b5dd28594b505823",
+    "bytes": 253612,
+    "sources": [
+      "src/renderer/styles.css",
+      "src/renderer/overview.css",
+      "src/renderer/reading-pages.css"
+    ]
+  }
 }

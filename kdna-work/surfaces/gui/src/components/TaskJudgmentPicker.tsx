@@ -81,6 +81,7 @@ export type TaskJudgmentDraft = {
   assetTitle?: string;
   judgmentTitles?: string[];
   protectedAuthorization?: ProtectedTaskAuthorizationRequest | null;
+  protectedAuthorizations?: ProtectedTaskAuthorizationRequest[] | null;
 };
 
 export function taskJudgmentErrorKey(code?: string): string | undefined {

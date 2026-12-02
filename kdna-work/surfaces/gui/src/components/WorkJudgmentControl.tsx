@@ -12,7 +12,6 @@ import {
 import {
   getProtectedAuthorizationReceipt,
   isProtectedEntry,
-  isZhLocale,
   listProtectedPersonalAssets,
   parseExplicitModelTarget,
   previewProtectedTaskAuthorization,
@@ -23,7 +22,9 @@ import {
 } from "../api/protectedTask";
 import { usePanelDialog } from "../usePanelDialog";
 import { Icon } from "./Icon";
-import { KdnaRealReader } from "./KdnaRealLibrary";
+import { KdnaReaderHost } from "./KdnaEmbeddedReader";
+import { TaskJudgmentReadScope } from "./TaskJudgmentReadScope";
+import { ProtectedTaskAuthModal } from "./ProtectedTaskAuthModal";
 import { TaskJudgmentPicker, type TaskJudgmentChoice, type TaskJudgmentDraft } from "./TaskJudgmentPicker";
 
 const MAX_MULTI_ASSETS = 5;
@@ -45,6 +46,15 @@ function selectionListOf(choice?: TaskJudgmentPayload): TaskJudgmentSelection[] 
 
 function assetKey(asset_id: string, version: string) {
   return `${asset_id}@${version}`;
+}
+
+function receiptChoiceOf(receipt?: TaskJudgmentDetail | null): TaskJudgmentPayload | undefined {
+  if (!receipt) return undefined;
+  if (receipt.mode === "none") return "none";
+  if (receipt.mode === "auto") return "auto";
+  if (receipt.multi && receipt.selections?.length) return { selections: receipt.selections };
+  if (receipt.selection) return receipt.selection;
+  return undefined;
 }
 
 function receiptEntriesOf(receipt?: TaskJudgmentDetail | null): Array<{
@@ -108,20 +118,26 @@ export function WorkJudgmentControl({
     authorization: ProtectedTaskAuthorizationRequest,
   ) => Promise<{ ok: boolean; code?: string; error?: string }>;
 }) {
-  const { t, i18n } = useTranslation();
-  const zh = isZhLocale(i18n.language);
+  const { t } = useTranslation();
   const [pending, setPending] = useState<TaskJudgmentDraft | undefined>(draft);
   const [pendingProtectedAuth, setPendingProtectedAuth] = useState<ProtectedTaskAuthorizationRequest | null>(null);
   const [view, setView] = useState<"choose" | "fine" | "read" | null>(null);
   const [fineInitial, setFineInitial] = useState<TaskJudgmentChoice | undefined>(undefined);
   const [activeReadIndex, setActiveReadIndex] = useState(0);
 
-  // Multi-select picker local state while dialog is open.
+  // Multi-select picker local state while dialog is open (supports mixing encrypted + domain assets).
   const [libraryState, setLibraryState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [libraryRows, setLibraryRows] = useState<LibraryAssetEntry[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [checkedKeys, setCheckedKeys] = useState<string[]>([]);
   const [limitNotice, setLimitNotice] = useState(false);
+
+  // Inline multi-select protected authorization map keyed by `${asset_id}@${version}`.
+  const [multiAuthMap, setMultiAuthMap] = useState<Record<string, ProtectedTaskAuthorizationRequest>>({});
+  const [authModalAsset, setAuthModalAsset] = useState<LibraryAssetEntry | null>(null);
+  const [authPreview, setAuthPreview] = useState<ProtectedTaskPreviewResult | null>(null);
+  const [authVerifying, setAuthVerifying] = useState(false);
+  const [authError, setAuthError] = useState<{ code?: string; message?: string } | null>(null);
 
   const heading = useId();
   const dialog = useRef<HTMLDivElement>(null);
@@ -130,6 +146,8 @@ export function WorkJudgmentControl({
     provider: targetProvider,
     model: targetModel,
   });
+
+  const canEdit = editable;
 
   useEffect(() => {
     if (readRequest && readRequest !== lastReadRequest.current) {
@@ -144,43 +162,55 @@ export function WorkJudgmentControl({
     setPendingProtectedAuth(null);
   }, [draft]);
 
+  const prevReceiptRef = useRef(receipt);
+  // When a new turn receipt arrives, clear the prior turn's draft delta & single-turn auth so
+  // Turn 2 sends judgmentSelection=undefined unless the user explicitly makes a new mid-session change.
   useEffect(() => {
+    if (receipt === prevReceiptRef.current) return;
+    prevReceiptRef.current = receipt;
     if (!receipt) return;
     setPendingProtectedAuth(null);
-    setPending((cur) => {
-      if (!cur?.protectedAuthorization) return cur;
-      const { protectedAuthorization: _wiped, ...rest } = cur;
-      return rest;
-    });
-    if (draft?.protectedAuthorization) {
-      const { protectedAuthorization: _wiped, ...rest } = draft;
-      onDraft(rest);
-    }
-  }, [receipt, draft, onDraft]);
+    setMultiAuthMap({});
+    setPending(undefined);
+    onDraft(undefined);
+  }, [receipt, onDraft]);
 
-  // Target provider/model switch revokes any in-memory protected authorization immediately.
+  // Target provider/model switch revokes any in-memory protected authorization immediately (P1-2).
   useEffect(() => {
     const prev = lastTargetRef.current;
     const targetChanged = prev.provider !== targetProvider || prev.model !== targetModel;
     lastTargetRef.current = { provider: targetProvider, model: targetModel };
-    if (!targetChanged || receipt) return;
-    const activeAuth = pending?.protectedAuthorization ?? pendingProtectedAuth;
-    if (!activeAuth) return;
+    if (!targetChanged) return;
+    const activeAuths: ProtectedTaskAuthorizationRequest[] = [
+      ...(pending?.protectedAuthorizations || []),
+      ...(pending?.protectedAuthorization ? [pending.protectedAuthorization] : []),
+      ...(pendingProtectedAuth ? [pendingProtectedAuth] : []),
+      ...Object.values(multiAuthMap),
+    ];
+    if (!activeAuths.length) return;
     const nextTarget = splitModelTarget(targetModel, targetProvider);
-    const stillMatches =
+    const allMatch =
       Boolean(nextTarget.target_provider) &&
       Boolean(nextTarget.target_model) &&
-      activeAuth.target_provider === nextTarget.target_provider &&
-      activeAuth.target_model === nextTarget.target_model;
-    if (!stillMatches) {
+      activeAuths.every(
+        (auth) =>
+          auth.target_provider === nextTarget.target_provider &&
+          auth.target_model === nextTarget.target_model,
+      );
+    if (!allMatch) {
       setPendingProtectedAuth(null);
-      if (pending?.protectedAuthorization || isProtectedEntry(pending?.asset)) {
-        const next: TaskJudgmentDraft = { choice: "none" };
-        setPending(next);
-        onDraft(next);
+      setMultiAuthMap({});
+      if (
+        pending?.protectedAuthorization ||
+        pending?.protectedAuthorizations?.length ||
+        isProtectedEntry(pending?.asset) ||
+        pending?.assets?.some(isProtectedEntry)
+      ) {
+        setPending(undefined);
+        onDraft(undefined);
       }
     }
-  }, [targetProvider, targetModel, receipt, pending, pendingProtectedAuth, onDraft]);
+  }, [targetProvider, targetModel, pending, pendingProtectedAuth, multiAuthMap, onDraft]);
 
   const loadLibrary = useCallback(async () => {
     setLibraryState("loading");
@@ -215,10 +245,37 @@ export function WorkJudgmentControl({
     }
   }, [allowProtected]);
 
+  const effectiveChoice: TaskJudgmentPayload =
+    pending?.choice ?? receiptChoiceOf(receipt) ?? "auto";
+
+  const isCustomMode = effectiveChoice !== "auto";
+  const selectedList = selectionListOf(effectiveChoice);
+  const protectedReceipt = getProtectedAuthorizationReceipt(receipt);
+  const isProtectedActive = Boolean(
+    protectedReceipt || pending?.protectedAuthorization || pending?.protectedAuthorizations?.length,
+  );
+
   const openMultiPicker = (trigger?: HTMLButtonElement | null, currentChoice?: TaskJudgmentPayload) => {
     trigger?.focus({ preventScroll: true });
-    const existingList = selectionListOf(currentChoice ?? pending?.choice);
+    const existingList = selectionListOf(currentChoice ?? effectiveChoice);
     setCheckedKeys(existingList.map((s) => assetKey(s.asset_id, s.asset_version)));
+    // Seed existing authorizations from draft if present.
+    const seededAuth: Record<string, ProtectedTaskAuthorizationRequest> = {};
+    const draftAuths = pending?.protectedAuthorizations?.length
+      ? pending.protectedAuthorizations
+      : pending?.protectedAuthorization
+        ? [pending.protectedAuthorization]
+        : [];
+    for (const auth of draftAuths) {
+      if (auth.asset_id && auth.asset_version) {
+        seededAuth[assetKey(auth.asset_id, auth.asset_version)] = auth;
+      } else if (pending?.asset) {
+        seededAuth[assetKey(pending.asset.asset_id, pending.asset.version)] = auth;
+      }
+    }
+    setMultiAuthMap(seededAuth);
+    setAuthModalAsset(null);
+    setAuthError(null);
     setSearchQuery("");
     setLimitNotice(false);
     setView("choose");
@@ -229,39 +286,28 @@ export function WorkJudgmentControl({
     setView(null);
     setFineInitial(undefined);
     setPendingProtectedAuth(null);
+    setAuthModalAsset(null);
+    setAuthError(null);
     setLimitNotice(false);
   };
-  usePanelDialog(dialog, view !== null, heading, close);
-
-  const effectiveChoice: TaskJudgmentPayload =
-    receipt?.mode === "none"
-      ? "none"
-      : receipt?.mode === "auto"
-        ? "auto"
-        : receipt?.multi && receipt.selections?.length
-          ? { selections: receipt.selections }
-          : receipt?.selection
-            ? receipt.selection
-            : pending?.choice ?? "auto";
-
-  const isCustomMode = effectiveChoice !== "auto";
-  const selectedList = selectionListOf(effectiveChoice);
-  const protectedReceipt = getProtectedAuthorizationReceipt(receipt);
-  const isProtectedActive = Boolean(protectedReceipt || pending?.protectedAuthorization);
+  usePanelDialog(dialog, view !== null && !authModalAsset, heading, close);
 
   const readItems = useMemo(() => {
-    if (receipt) return receiptEntriesOf(receipt);
     const out: Array<{ entry: LibraryAssetEntry; selection: TaskJudgmentSelection; detail?: TaskJudgmentDetail }> = [];
-    if (isSingleSelection(pending?.choice) && pending?.asset) {
-      out.push({ entry: pending.asset, selection: pending.choice });
-    } else if (isMultiSelection(pending?.choice) && pending?.assets?.length) {
-      for (const sel of pending.choice.selections) {
-        const found = pending.assets.find(
-          (a) => a.asset_id === sel.asset_id && a.version === sel.asset_version,
-        );
-        if (found) out.push({ entry: found, selection: sel });
+    if (pending && pending.choice !== "auto" && pending.choice !== "none") {
+      if (isSingleSelection(pending.choice) && pending.asset) {
+        out.push({ entry: pending.asset, selection: pending.choice });
+      } else if (isMultiSelection(pending.choice) && pending.assets?.length) {
+        for (const sel of pending.choice.selections) {
+          const found = pending.assets.find(
+            (a) => a.asset_id === sel.asset_id && a.version === sel.asset_version,
+          );
+          if (found) out.push({ entry: found, selection: sel });
+        }
       }
+      if (out.length > 0) return out;
     }
+    if (receipt) return receiptEntriesOf(receipt);
     return out;
   }, [receipt, pending]);
 
@@ -269,71 +315,115 @@ export function WorkJudgmentControl({
     const q = searchQuery.trim().toLowerCase();
     if (!q) return libraryRows;
     return libraryRows.filter((row) =>
-      [row.title, row.asset_id, row.domain, row.summary, ...(row.keywords || [])]
+      [row.title, row.label, row.asset_id, row.domain, row.summary, ...(row.keywords || [])]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q)),
     );
   }, [libraryRows, searchQuery]);
 
-  if (!editable && !receipt) return null;
+  if (!canEdit && !receipt) return null;
 
-  // Switching capsule segments before sending.
+  // Switching capsule segments — works BEFORE Turn 1 AND MID-SESSION!
   const selectAuto = () => {
-    if (!editable || receipt) return;
+    if (!canEdit) return;
     const next: TaskJudgmentDraft = { choice: "auto" };
     setPending(next);
     setPendingProtectedAuth(null);
+    setMultiAuthMap({});
     onDraft(next);
   };
 
   const selectCustom = (trigger: HTMLButtonElement) => {
-    if (!editable || receipt) return;
-    // Open the picker without mutating the active draft so Cancel/Close leaves
-    // the previous mode (Auto or prior Custom selection) intact.
-    openMultiPicker(trigger, isCustomMode ? pending?.choice : "none");
+    if (!canEdit) return;
+    // Open picker without mutating active draft so Cancel/Close preserves prior mode intact.
+    openMultiPicker(trigger, isCustomMode ? effectiveChoice : "none");
   };
 
-  const toggleAssetCheck = (entry: LibraryAssetEntry) => {
-    if (isProtectedEntry(entry)) {
-      // Protected assets require explicit single-task authorization via the fine-grained flow.
-      setFineInitial({ asset_id: entry.asset_id, asset_version: entry.version, judgment_ids: [] });
-      setView("fine");
-      return;
+  const startInlineProtectedAuth = async (entry: LibraryAssetEntry) => {
+    setAuthModalAsset(entry);
+    setAuthPreview(null);
+    setAuthError(null);
+    const sel: TaskJudgmentSelection = {
+      asset_id: entry.asset_id,
+      asset_version: entry.version,
+      judgment_ids: [ALL_JUDGMENTS],
+    };
+    try {
+      const previewFn =
+        onPreviewProtectedAuthorization ??
+        ((s: TaskJudgmentSelection) => {
+          const explicit = parseExplicitModelTarget(targetModel, targetProvider);
+          return explicit
+            ? previewProtectedTaskAuthorization({
+                selection: s,
+                scope: "session_turn",
+                target_provider: explicit.target_provider,
+                target_model: explicit.target_model,
+              })
+            : previewProtectedTaskAuthorization({
+                selection: s,
+                target_provider: targetProvider,
+                target_model: targetModel,
+              });
+        });
+      const res = await previewFn(sel);
+      setAuthPreview(res);
+    } catch {
+      setAuthPreview(null);
     }
+  };
+
+  // Encrypted personal assets can now be multi-selected alongside domain assets!
+  const toggleAssetCheck = (entry: LibraryAssetEntry) => {
     const key = assetKey(entry.asset_id, entry.version);
     setLimitNotice(false);
-    setCheckedKeys((cur) => {
-      if (cur.includes(key)) return cur.filter((item) => item !== key);
-      if (cur.length >= MAX_MULTI_ASSETS) {
-        setLimitNotice(true);
-        return cur;
-      }
-      return [...cur, key];
-    });
+    if (checkedKeys.includes(key)) {
+      setCheckedKeys((cur) => cur.filter((item) => item !== key));
+      setMultiAuthMap((cur) => {
+        if (!(key in cur)) return cur;
+        const copy = { ...cur };
+        delete copy[key];
+        return copy;
+      });
+      return;
+    }
+    if (checkedKeys.length >= MAX_MULTI_ASSETS) {
+      setLimitNotice(true);
+      return;
+    }
+    setCheckedKeys((cur) => [...cur, key]);
+    if (isProtectedEntry(entry) && !multiAuthMap[key]) {
+      void startInlineProtectedAuth(entry);
+    }
   };
 
+  const checkedAssets = useMemo(
+    () =>
+      checkedKeys
+        .map((key) => libraryRows.find((r) => assetKey(r.asset_id, r.version) === key))
+        .filter((r): r is LibraryAssetEntry => Boolean(r)),
+    [checkedKeys, libraryRows],
+  );
+
+  const unauthorizedProtectedAssets = useMemo(
+    () =>
+      checkedAssets.filter(
+        (entry) => isProtectedEntry(entry) && !multiAuthMap[assetKey(entry.asset_id, entry.version)],
+      ),
+    [checkedAssets, multiAuthMap],
+  );
+
   const confirmMultiChoice = () => {
-    if (!editable || receipt) return;
-    if (checkedKeys.length === 0) {
+    if (!canEdit || unauthorizedProtectedAssets.length > 0) return;
+    if (checkedAssets.length === 0) {
       const next: TaskJudgmentDraft = { choice: "none" };
       setPending(next);
       onDraft(next);
       close();
       return;
     }
-    const chosenAssets = checkedKeys
-      .map((key) => libraryRows.find((r) => assetKey(r.asset_id, r.version) === key))
-      .filter((r): r is LibraryAssetEntry => Boolean(r));
-    if (chosenAssets.length === 0) {
-      const next: TaskJudgmentDraft = { choice: "none" };
-      setPending(next);
-      onDraft(next);
-      close();
-      return;
-    }
-    // Preserve exact fine-grained judgment_ids if the user kept an already-refined single selection unchanged.
-    const existingList = selectionListOf(pending?.choice);
-    const selections: TaskJudgmentSelection[] = chosenAssets.map((entry) => {
+    const existingList = selectionListOf(effectiveChoice);
+    const selections: TaskJudgmentSelection[] = checkedAssets.map((entry) => {
       const prev = existingList.find(
         (s) => s.asset_id === entry.asset_id && s.asset_version === entry.version,
       );
@@ -343,22 +433,36 @@ export function WorkJudgmentControl({
         judgment_ids: prev?.judgment_ids?.length ? prev.judgment_ids : [ALL_JUDGMENTS],
       };
     });
+    const collectedAuths = checkedAssets
+      .filter(isProtectedEntry)
+      .map((entry) => multiAuthMap[assetKey(entry.asset_id, entry.version)])
+      .filter((auth): auth is ProtectedTaskAuthorizationRequest => Boolean(auth));
+
     if (selections.length === 1) {
-      const onlyAsset = chosenAssets[0];
+      const onlyAsset = checkedAssets[0];
       const next: TaskJudgmentDraft = {
         choice: selections[0],
         asset: onlyAsset,
         assets: [onlyAsset],
-        assetTitle: onlyAsset.title || onlyAsset.asset_id,
+        assetTitle: (isProtectedEntry(onlyAsset) && onlyAsset.label?.trim()) || onlyAsset.title || onlyAsset.asset_id,
+        ...(collectedAuths.length > 0
+          ? { protectedAuthorization: collectedAuths[0], protectedAuthorizations: collectedAuths }
+          : {}),
       };
       setPending(next);
       onDraft(next);
     } else {
       const next: TaskJudgmentDraft = {
         choice: { selections },
-        asset: chosenAssets[0],
-        assets: chosenAssets,
-        assetTitle: chosenAssets[0].title || chosenAssets[0].asset_id,
+        asset: checkedAssets[0],
+        assets: checkedAssets,
+        assetTitle:
+          (isProtectedEntry(checkedAssets[0]) && checkedAssets[0].label?.trim()) ||
+          checkedAssets[0].title ||
+          checkedAssets[0].asset_id,
+        ...(collectedAuths.length > 0
+          ? { protectedAuthorization: collectedAuths[0], protectedAuthorizations: collectedAuths }
+          : {}),
       };
       setPending(next);
       onDraft(next);
@@ -366,13 +470,12 @@ export function WorkJudgmentControl({
     close();
   };
 
-  // Label for the Custom summary chip beside the capsule.
   const customChipLabel = (() => {
     if (selectedList.length === 0) return t("workJudgment.pureModelShort");
     if (selectedList.length === 1) {
-      const entry = pending?.asset;
+      const entry = pending?.asset || receipt?.asset;
       const singleTitle =
-        (entry && isProtectedEntry(entry) && entry.label?.trim()) ||
+        (entry && "label" in entry && isProtectedEntry(entry) && entry.label?.trim()) ||
         pending?.assetTitle ||
         entry?.title ||
         selectedList[0].asset_id;
@@ -381,8 +484,7 @@ export function WorkJudgmentControl({
     return t("workJudgment.selectedCountShort", { count: selectedList.length });
   })();
 
-  // Read-only receipt badge once the task has started.
-  const renderReceipt = () => {
+  const renderReadOnlyReceipt = () => {
     if (!receipt) return null;
     if (receipt.mode === "none") {
       return (
@@ -421,15 +523,10 @@ export function WorkJudgmentControl({
         </button>
       );
     }
-    // Selected (single or multi)
-    const assets = receipt.assets?.length
-      ? receipt.assets
-      : receipt.asset
-        ? [receipt.asset]
-        : [];
+    const assets = receipt.assets?.length ? receipt.assets : receipt.asset ? [receipt.asset] : [];
     const first = assets[0];
     const firstTitle =
-      (protectedReceipt && first?.title) || first?.title || first?.asset_id || receipt.selection?.asset_id || "";
+      first?.title || first?.asset_id || receipt.selection?.asset_id || "";
     const label =
       assets.length > 1
         ? t("workJudgment.selectedMultiReceipt", { count: assets.length, first: firstTitle })
@@ -458,17 +555,63 @@ export function WorkJudgmentControl({
               <rect x="4" y="11" width="16" height="10" rx="2" />
               <path d="M8 11V7a4 4 0 0 1 8 0v4" />
             </svg>
-            <span>{zh ? "已按单次任务授权 · 零明文落盘" : "Authorized for single task · Zero plaintext persisted"}</span>
+            <span>{t("workJudgment.encryptedAuthorizedTaskBadge")}</span>
           </span>
         )}
       </>
     );
   };
 
+  const resolvedTarget = splitModelTarget(
+    authPreview?.target_model || targetModel,
+    authPreview?.target_provider || targetProvider,
+  );
+  const singleReadFocus =
+    readItems.length === 1 && pending?.judgmentTitles?.length
+      ? pending.judgmentTitles.join(" / ")
+      : undefined;
+  const readFocusDescId = singleReadFocus ? "work-judgment-read-focus" : undefined;
+
   return (
     <div className="wj-control" data-testid="work-judgment-control">
-      {editable && !receipt ? (
+      {canEdit ? (
         <div className="wj-bar">
+          {readItems.length > 0 && (
+            <>
+              <button
+                type="button"
+                className="wj-receipt-pill is-clickable"
+                data-testid="work-judgment-read"
+                aria-haspopup="dialog"
+                aria-describedby={readFocusDescId}
+                title={t("workJudgment.readInReader")}
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  setActiveReadIndex(0);
+                  setView("read");
+                }}
+              >
+                <Icon name="book" size={12} className="shrink-0" />
+                <span className="truncate">
+                  {readItems.length === 1
+                    ? [
+                        t("workJudgment.selected"),
+                        readItems[0].entry.title || readItems[0].entry.asset_id,
+                        readItems[0].entry.version || "",
+                        singleReadFocus || "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
+                    : t("workJudgment.selectedCountShort", { count: readItems.length })}
+                </span>
+              </button>
+              {singleReadFocus && readFocusDescId && (
+                <span id={readFocusDescId} className="sr-only">
+                  {singleReadFocus}
+                </span>
+              )}
+            </>
+          )}
           {isCustomMode && (
             <button
               type="button"
@@ -482,7 +625,7 @@ export function WorkJudgmentControl({
               <Icon name="chevronDown" size={11} className="shrink-0 opacity-70" />
             </button>
           )}
-          {isProtectedActive && isCustomMode && selectedList.length > 0 && (
+          {isProtectedActive && (
             <span
               className="inline-flex items-center gap-1 rounded-pill border border-accent/40 bg-accent-soft px-t2 py-0.5 text-caption text-accent"
               data-testid="work-judgment-protected-badge"
@@ -491,7 +634,11 @@ export function WorkJudgmentControl({
                 <rect x="4" y="11" width="16" height="10" rx="2" />
                 <path d="M8 11V7a4 4 0 0 1 8 0v4" />
               </svg>
-              <span>{zh ? "已授权" : "Authorized"}</span>
+              <span>
+                {receipt
+                  ? t("workJudgment.encryptedAuthorizedTaskBadge")
+                  : t("workJudgment.encryptedAuthorizedBadge")}
+              </span>
             </span>
           )}
           <div className="wj-capsule" role="group" aria-label={t("workJudgment.modeLabel")} data-testid="work-judgment-capsule">
@@ -519,282 +666,410 @@ export function WorkJudgmentControl({
           </div>
         </div>
       ) : (
-        renderReceipt()
+        renderReadOnlyReceipt()
       )}
 
-      {view && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-t3">
-          <div
-            ref={dialog}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={heading}
-            tabIndex={-1}
-            className="wj-modal"
-          >
-            {view === "read" && readItems.length > 0 ? (
-              <>
-                <h2 id={heading} className="sr-only">{t("workJudgment.reader")}</h2>
-                {readItems.length > 1 && (
-                  <div className="wj-read-tabs" role="tablist">
-                    {readItems.map((item, idx) => (
-                      <button
-                        key={assetKey(item.entry.asset_id, item.entry.version)}
-                        type="button"
-                        role="tab"
-                        aria-selected={idx === activeReadIndex}
-                        className={`wj-read-tab${idx === activeReadIndex ? " is-active" : ""}`}
-                        onClick={() => setActiveReadIndex(idx)}
-                      >
-                        {item.entry.title || item.entry.asset_id}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {(() => {
-                  const active = readItems[Math.min(activeReadIndex, readItems.length - 1)];
-                  return (
-                    <KdnaRealReader
-                      entry={active.entry}
-                      initialSelection={active.selection}
-                      onBack={close}
-                      taskJudgment={active.detail ?? receipt ?? undefined}
-                    />
-                  );
-                })()}
-              </>
-            ) : view === "fine" ? (
-              <>
-                <div className="wj-modal-head">
-                  <h2 id={heading} className="wj-modal-title">{t("workJudgment.choose")}</h2>
-                  <button
-                    type="button"
-                    className="wj-text-btn"
-                    onClick={() => {
-                      setFineInitial(undefined);
-                      setView("choose");
-                    }}
-                  >
-                    {t("workJudgment.pickerBackToList")}
-                  </button>
-                </div>
-                <TaskJudgmentPicker
-                  testPrefix="work-select"
-                  initialChoice={
-                    fineInitial ??
-                    (isSingleSelection(pending?.choice)
-                      ? pending?.choice
-                      : pending?.choice === "none"
-                        ? "none"
-                        : undefined)
-                  }
-                  onChange={() => {}}
-                  disabled={!editable || !!receipt}
-                  allowProtected={allowProtected}
-                  targetProvider={targetProvider}
-                  targetModel={targetModel}
-                  onPreviewProtectedAuthorization={
-                    onPreviewProtectedAuthorization ??
-                    ((sel) => {
-                      const explicit = parseExplicitModelTarget(targetModel, targetProvider);
-                      return explicit
-                        ? previewProtectedTaskAuthorization({
-                            selection: sel,
-                            scope: "session_turn",
-                            target_provider: explicit.target_provider,
-                            target_model: explicit.target_model,
-                          })
-                        : previewProtectedTaskAuthorization({
-                            selection: sel,
-                            target_provider: targetProvider,
-                            target_model: targetModel,
-                          });
-                    })
-                  }
-                  onVerifyProtectedAuthorization={
-                    onVerifyProtectedAuthorization ??
-                    ((sel, auth) =>
-                      verifyProtectedTaskAuthorization({
-                        selection: sel,
-                        protected_authorization: auth,
-                        scope: "session_turn",
-                        target_provider: auth.target_provider,
-                        target_model: auth.target_model,
-                      }))
-                  }
-                  onProtectedAuthorizationChange={setPendingProtectedAuth}
-                >
-                  {(selected, _, selectedAsset, selectedTitles) => (
-                    <div className="wj-modal-footer">
-                      <span className="wj-modal-status" />
-                      <div className="wj-modal-actions">
-                        <button type="button" className="btn" onClick={close}>{t("common.cancel")}</button>
+      {view &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-t3">
+            <div
+              ref={dialog}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={heading}
+              tabIndex={-1}
+              className={`wj-modal${view === "read" ? " wj-modal-reader" : ""}`}
+            >
+              {view === "read" && readItems.length > 0 ? (
+                <>
+                  <h2 id={heading} className="sr-only">
+                    {t("workJudgment.reader")}
+                  </h2>
+                  {receipt && (
+                    <div className="px-4 pt-3 pb-1 border-b border-line shrink-0">
+                      <TaskJudgmentReadScope judgment={receipt} />
+                    </div>
+                  )}
+                  {readItems.length > 1 && (
+                    <div className="wj-read-tabs" role="tablist">
+                      {readItems.map((item, idx) => (
                         <button
+                          key={assetKey(item.entry.asset_id, item.entry.version)}
                           type="button"
-                          className="btn primary"
-                          data-testid="work-judgment-confirm"
-                          disabled={!selected || !editable || !!receipt}
-                          onClick={() => {
-                            if (!selected) return;
-                            const authorization = isProtectedEntry(selectedAsset) ? pendingProtectedAuth : null;
-                            const next: TaskJudgmentDraft = {
-                              choice: selected,
-                              asset: selectedAsset,
-                              assets: selectedAsset ? [selectedAsset] : undefined,
-                              judgmentTitles: selectedTitles,
-                              ...(authorization ? { protectedAuthorization: authorization } : {}),
-                            };
-                            setPending(next);
-                            onDraft(next);
-                            close();
-                          }}
+                          role="tab"
+                          aria-selected={idx === activeReadIndex}
+                          className={`wj-read-tab${idx === activeReadIndex ? " is-active" : ""}`}
+                          onClick={() => setActiveReadIndex(idx)}
                         >
-                          {t("workJudgment.confirm")}
+                          {item.entry.title || item.entry.asset_id}
                         </button>
-                      </div>
+                      ))}
                     </div>
                   )}
-                </TaskJudgmentPicker>
-              </>
-            ) : (
-              <>
-                <div className="wj-modal-head">
-                  <div>
-                    <h2 id={heading} className="wj-modal-title">{t("workJudgment.pickerTitle")}</h2>
-                    <p className="wj-modal-sub">{t("workJudgment.pickerSub", { max: MAX_MULTI_ASSETS })}</p>
-                  </div>
-                  <button type="button" className="wj-close-btn" aria-label={t("common.close")} onClick={close}>
-                    <Icon name="x" size={16} />
-                  </button>
-                </div>
-
-                {libraryRows.length >= 4 && (
-                  <div className="wj-search-wrap">
-                    <input
-                      type="search"
-                      className="wj-search-input"
-                      placeholder={t("workJudgment.pickerSearch")}
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                    />
-                  </div>
-                )}
-
-                <div className="wj-list hairline-scroll" data-testid="work-judgment-asset-list">
-                  {libraryState === "loading" ? (
-                    <div className="wj-empty">{t("common.loading")}</div>
-                  ) : libraryRows.length === 0 ? (
-                    <div className="wj-empty" data-testid="work-judgment-empty">
-                      <strong>{t("workJudgment.pickerEmpty")}</strong>
-                      <span>{t("workJudgment.pickerEmptyHint")}</span>
-                    </div>
-                  ) : filteredRows.length === 0 ? (
-                    <div className="wj-empty">{t("workJudgment.pickerNoResults")}</div>
-                  ) : (
-                    filteredRows.map((entry) => {
-                      const key = assetKey(entry.asset_id, entry.version);
-                      const checked = checkedKeys.includes(key);
-                      const isProt = isProtectedEntry(entry);
-                      const titleText = (isProt && entry.label?.trim()) || entry.title || entry.asset_id;
-                      return (
-                        <div
-                          key={key}
-                          className={`wj-asset-row${checked ? " is-checked" : ""}`}
-                          data-testid={`work-multi-asset-${key}`}
-                        >
-                          <button
-                            type="button"
-                            className="wj-asset-main"
-                            aria-pressed={checked}
-                            onClick={() => toggleAssetCheck(entry)}
-                          >
-                            <span className={`wj-checkbox${checked ? " is-checked" : ""}`} aria-hidden="true">
-                              {checked ? "✓" : ""}
-                            </span>
-                            <span className="wj-asset-body">
-                              <span className="wj-asset-top">
-                                <strong className="truncate">{titleText}</strong>
-                                <span className="wj-asset-ver">v{entry.version}</span>
-                                {isProt && (
-                                  <span className="wj-asset-tag">{zh ? "个人加密" : "Encrypted"}</span>
-                                )}
-                                {!isProt && entry.domain && (
-                                  <span className="wj-asset-tag">{entry.domain}</span>
-                                )}
-                              </span>
-                              {entry.summary && (
-                                <span className="wj-asset-summary truncate">{entry.summary}</span>
-                              )}
-                            </span>
-                          </button>
-                          {!isProt && (
-                            <button
-                              type="button"
-                              className="wj-fine-btn"
-                              onClick={() => {
-                                setFineInitial({
-                                  asset_id: entry.asset_id,
-                                  asset_version: entry.version,
-                                  judgment_ids: [],
-                                });
-                                setView("fine");
-                              }}
-                            >
-                              {t("workJudgment.pickerFineGrained")}
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-
-                {limitNotice && (
-                  <div className="wj-limit-note" role="status">
-                    {t("workJudgment.pickerLimitReached", { max: MAX_MULTI_ASSETS })}
-                  </div>
-                )}
-
-                <div className="wj-modal-footer">
-                  <div className="wj-modal-status">
-                    <span>
-                      {checkedKeys.length === 0
-                        ? t("workJudgment.pickerStatusNone")
-                        : t("workJudgment.pickerStatusCount", { count: checkedKeys.length, max: MAX_MULTI_ASSETS })}
-                    </span>
-                    {checkedKeys.length > 0 && (
-                      <button
-                        type="button"
-                        className="wj-text-btn"
-                        data-testid="work-judgment-clear"
-                        onClick={() => {
-                          setCheckedKeys([]);
-                          setLimitNotice(false);
-                        }}
-                      >
-                        {t("workJudgment.pickerClear")}
-                      </button>
-                    )}
-                  </div>
-                  <div className="wj-modal-actions">
-                    <button type="button" className="btn" onClick={close}>{t("common.cancel")}</button>
+                  {(() => {
+                    const active = readItems[Math.min(activeReadIndex, readItems.length - 1)];
+                    const firstJid =
+                      active.selection.judgment_ids?.[0] && active.selection.judgment_ids[0] !== ALL_JUDGMENTS
+                        ? active.selection.judgment_ids[0]
+                        : null;
+                    return (
+                      <KdnaReaderHost
+                        tabId={`work-read-${assetKey(active.entry.asset_id, active.entry.version)}`}
+                        active
+                        descriptor={
+                          isProtectedEntry(active.entry)
+                            ? { kind: "library-protected", entry: active.entry }
+                            : { kind: "library-public", entry: active.entry }
+                        }
+                        initialEntry={firstJid ? "judgment" : "asset"}
+                        initialJudgmentId={firstJid}
+                        onBack={close}
+                      />
+                    );
+                  })()}
+                </>
+              ) : view === "fine" ? (
+                <>
+                  <div className="wj-modal-head">
+                    <h2 id={heading} className="wj-modal-title">
+                      {t("workJudgment.choose")}
+                    </h2>
                     <button
                       type="button"
-                      className="btn primary"
-                      data-testid="work-judgment-confirm"
-                      onClick={confirmMultiChoice}
+                      className="wj-text-btn"
+                      onClick={() => {
+                        setFineInitial(undefined);
+                        setView("choose");
+                      }}
                     >
-                      {checkedKeys.length === 0
-                        ? t("workJudgment.pickerConfirmNone")
-                        : t("workJudgment.pickerConfirmSelected", { count: checkedKeys.length })}
+                      {t("workJudgment.pickerBackToList")}
                     </button>
                   </div>
-                </div>
-              </>
-            )}
-          </div>
-        </div>,
-        document.body,
+                  <TaskJudgmentPicker
+                    testPrefix="work-select"
+                    initialChoice={
+                      fineInitial ??
+                      (isSingleSelection(effectiveChoice)
+                        ? effectiveChoice
+                        : effectiveChoice === "none"
+                          ? "none"
+                          : undefined)
+                    }
+                    onChange={() => {}}
+                    disabled={!canEdit}
+                    allowProtected={allowProtected}
+                    targetProvider={targetProvider}
+                    targetModel={targetModel}
+                    onPreviewProtectedAuthorization={
+                      onPreviewProtectedAuthorization ??
+                      ((sel) => {
+                        const explicit = parseExplicitModelTarget(targetModel, targetProvider);
+                        return explicit
+                          ? previewProtectedTaskAuthorization({
+                              selection: sel,
+                              scope: "session_turn",
+                              target_provider: explicit.target_provider,
+                              target_model: explicit.target_model,
+                            })
+                          : previewProtectedTaskAuthorization({
+                              selection: sel,
+                              target_provider: targetProvider,
+                              target_model: targetModel,
+                            });
+                      })
+                    }
+                    onVerifyProtectedAuthorization={
+                      onVerifyProtectedAuthorization ??
+                      ((sel, auth) =>
+                        verifyProtectedTaskAuthorization({
+                          selection: sel,
+                          protected_authorization: auth,
+                          scope: "session_turn",
+                          target_provider: auth.target_provider,
+                          target_model: auth.target_model,
+                        }))
+                    }
+                    onProtectedAuthorizationChange={setPendingProtectedAuth}
+                  >
+                    {(selected, _, selectedAsset, selectedTitles) => (
+                      <div className="wj-modal-footer">
+                        <span className="wj-modal-status" />
+                        <div className="wj-modal-actions">
+                          <button type="button" className="btn" onClick={close}>
+                            {t("common.cancel")}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn primary"
+                            data-testid="work-judgment-confirm"
+                            disabled={!selected || !canEdit}
+                            onClick={() => {
+                              if (!selected) return;
+                              const authorization = isProtectedEntry(selectedAsset) ? pendingProtectedAuth : null;
+                              const next: TaskJudgmentDraft = {
+                                choice: selected,
+                                asset: selectedAsset,
+                                assets: selectedAsset ? [selectedAsset] : undefined,
+                                judgmentTitles: selectedTitles,
+                                ...(authorization
+                                  ? {
+                                      protectedAuthorization: authorization,
+                                      protectedAuthorizations: [authorization],
+                                    }
+                                  : {}),
+                              };
+                              setPending(next);
+                              onDraft(next);
+                              close();
+                            }}
+                          >
+                            {t("workJudgment.confirm")}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </TaskJudgmentPicker>
+                </>
+              ) : (
+                <>
+                  <div className="wj-modal-head">
+                    <div>
+                      <h2 id={heading} className="wj-modal-title">
+                        {t("workJudgment.pickerTitle")}
+                      </h2>
+                      <p className="wj-modal-sub">{t("workJudgment.pickerSub", { max: MAX_MULTI_ASSETS })}</p>
+                    </div>
+                    <button type="button" className="wj-close-btn" aria-label={t("common.close")} onClick={close}>
+                      <Icon name="x" size={16} />
+                    </button>
+                  </div>
+
+                  {libraryRows.length >= 4 && (
+                    <div className="wj-search-wrap">
+                      <input
+                        type="search"
+                        className="wj-search-input"
+                        placeholder={t("workJudgment.pickerSearch")}
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                      />
+                    </div>
+                  )}
+
+                  <div className="wj-list hairline-scroll" data-testid="work-judgment-asset-list">
+                    {libraryState === "loading" ? (
+                      <div className="wj-empty">{t("common.loading")}</div>
+                    ) : libraryRows.length === 0 ? (
+                      <div className="wj-empty" data-testid="work-judgment-empty">
+                        <strong>{t("workJudgment.pickerEmpty")}</strong>
+                        <span>{t("workJudgment.pickerEmptyHint")}</span>
+                      </div>
+                    ) : filteredRows.length === 0 ? (
+                      <div className="wj-empty">{t("workJudgment.pickerNoResults")}</div>
+                    ) : (
+                      filteredRows.map((entry) => {
+                        const key = assetKey(entry.asset_id, entry.version);
+                        const checked = checkedKeys.includes(key);
+                        const isProt = isProtectedEntry(entry);
+                        const hasAuth = Boolean(multiAuthMap[key]);
+                        const titleText = (isProt && entry.label?.trim()) || entry.title || entry.asset_id;
+                        return (
+                          <div
+                            key={key}
+                            className={`wj-asset-row${checked ? " is-checked" : ""}`}
+                            data-testid={`work-multi-asset-${key}`}
+                          >
+                            <button
+                              type="button"
+                              className="wj-asset-main"
+                              aria-pressed={checked}
+                              onClick={() => toggleAssetCheck(entry)}
+                            >
+                              <span className={`wj-checkbox${checked ? " is-checked" : ""}`} aria-hidden="true">
+                                {checked ? "✓" : ""}
+                              </span>
+                              <span className="wj-asset-body">
+                                <span className="wj-asset-top">
+                                  <strong className="truncate">{titleText}</strong>
+                                  <span className="wj-asset-ver">{`v${entry.version}`}</span>
+                                  {isProt && (
+                                    <span className="wj-asset-tag">{t("workJudgment.encryptedTag")}</span>
+                                  )}
+                                  {isProt && checked && hasAuth && (
+                                    <span className="wj-asset-tag is-authorized" data-testid={`work-multi-authorized-${key}`}>
+                                      {t("workJudgment.encryptedAuthorizedBadge")}
+                                    </span>
+                                  )}
+                                  {!isProt && entry.domain && (
+                                    <span className="wj-asset-tag">{entry.domain}</span>
+                                  )}
+                                </span>
+                                {entry.summary && (
+                                  <span className="wj-asset-summary truncate">{entry.summary}</span>
+                                )}
+                              </span>
+                            </button>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {isProt && checked && !hasAuth && (
+                                <button
+                                  type="button"
+                                  className="wj-fine-btn"
+                                  data-testid={`work-multi-auth-${key}`}
+                                  onClick={() => void startInlineProtectedAuth(entry)}
+                                >
+                                  {t("workJudgment.encryptedAuthorize")}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="wj-fine-btn"
+                                data-testid={`work-multi-fine-${key}`}
+                                onClick={() => {
+                                  const existingSel = selectedList.find(
+                                    (s) => s.asset_id === entry.asset_id && s.asset_version === entry.version,
+                                  );
+                                  setFineInitial({
+                                    asset_id: entry.asset_id,
+                                    asset_version: entry.version,
+                                    judgment_ids: existingSel?.judgment_ids ? [...existingSel.judgment_ids] : [],
+                                  });
+                                  setView("fine");
+                                }}
+                              >
+                                {t("workJudgment.pickerFineGrained")}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {limitNotice && (
+                    <div className="wj-limit-note" role="status">
+                      {t("workJudgment.pickerLimitReached", { max: MAX_MULTI_ASSETS })}
+                    </div>
+                  )}
+
+                  {unauthorizedProtectedAssets.length > 0 && (
+                    <div className="wj-limit-note" role="status" data-testid="work-judgment-auth-pending">
+                      {t("workJudgment.encryptedAuthPending", { count: unauthorizedProtectedAssets.length })}
+                    </div>
+                  )}
+
+                  <div className="wj-modal-footer">
+                    <div className="wj-modal-status">
+                      <span>
+                        {checkedKeys.length === 0
+                          ? t("workJudgment.pickerStatusNone")
+                          : t("workJudgment.pickerStatusCount", { count: checkedKeys.length, max: MAX_MULTI_ASSETS })}
+                      </span>
+                      {checkedKeys.length > 0 && (
+                        <button
+                          type="button"
+                          className="wj-text-btn"
+                          data-testid="work-judgment-clear"
+                          onClick={() => {
+                            setCheckedKeys([]);
+                            setMultiAuthMap({});
+                            setLimitNotice(false);
+                          }}
+                        >
+                          {t("workJudgment.pickerClear")}
+                        </button>
+                      )}
+                    </div>
+                    <div className="wj-modal-actions">
+                      <button type="button" className="btn" onClick={close}>
+                        {t("common.cancel")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn primary"
+                        data-testid="work-judgment-confirm"
+                        disabled={unauthorizedProtectedAssets.length > 0}
+                        onClick={confirmMultiChoice}
+                      >
+                        {checkedKeys.length === 0
+                          ? t("workJudgment.pickerConfirmNone")
+                          : t("workJudgment.pickerConfirmSelected", { count: checkedKeys.length })}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {authModalAsset && (
+        <ProtectedTaskAuthModal
+          open
+          asset={authModalAsset}
+          selectedJudgments={[{ judgment_id: ALL_JUDGMENTS, focus: t("workJudgment.encryptedAuthInlineHint") }]}
+          targetProvider={resolvedTarget.target_provider}
+          targetModel={resolvedTarget.target_model}
+          deviceKeyAvailable={
+            authPreview?.unlock?.device_key_available ?? Boolean(authModalAsset.protection?.key_ref)
+          }
+          hasRecovery={
+            authPreview?.unlock?.has_recovery ?? Boolean(authModalAsset.protection?.has_recovery)
+          }
+          recoverySlotIndex={
+            authPreview?.unlock?.recovery_slot_index ?? authModalAsset.protection?.recovery_slot_index ?? null
+          }
+          verifying={authVerifying}
+          errorCode={authError?.code}
+          errorMessage={authError?.message}
+          onCancel={() => {
+            setAuthModalAsset(null);
+            setAuthError(null);
+          }}
+          onConfirm={async (authorization) => {
+            const targetAsset = authModalAsset;
+            const sel: TaskJudgmentSelection = {
+              asset_id: targetAsset.asset_id,
+              asset_version: targetAsset.version,
+              judgment_ids: [ALL_JUDGMENTS],
+            };
+            const authWithAsset: ProtectedTaskAuthorizationRequest = {
+              ...authorization,
+              asset_id: targetAsset.asset_id,
+              asset_version: targetAsset.version,
+            };
+            setAuthVerifying(true);
+            setAuthError(null);
+            try {
+              const verifyFn =
+                onVerifyProtectedAuthorization ??
+                ((s: TaskJudgmentSelection, auth: ProtectedTaskAuthorizationRequest) =>
+                  verifyProtectedTaskAuthorization({
+                    selection: s,
+                    protected_authorization: auth,
+                    scope: "session_turn",
+                    target_provider: auth.target_provider,
+                    target_model: auth.target_model,
+                  }));
+              const res = await verifyFn(sel, authWithAsset);
+              if (!res.ok) {
+                setAuthError({ code: res.code, message: res.error });
+                return;
+              }
+              const key = assetKey(targetAsset.asset_id, targetAsset.version);
+              setMultiAuthMap((cur) => ({ ...cur, [key]: authWithAsset }));
+              setAuthModalAsset(null);
+              setAuthError(null);
+            } catch (exc) {
+              setAuthError({
+                code: "KDNA_TASK_PROTECTED_UNLOCK_FAILED",
+                message: exc instanceof Error ? exc.message : String(exc),
+              });
+            } finally {
+              setAuthVerifying(false);
+            }
+          }}
+        />
       )}
     </div>
   );

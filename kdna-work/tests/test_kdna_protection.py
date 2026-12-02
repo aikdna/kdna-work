@@ -245,12 +245,18 @@ def test_create_neutral_metadata_permissions_and_one_slot_lifecycle(
     assert requires_key["code"] == "KDNA_PROTECTION_REQUIRES_KEY"
     public_cli = kdna_native.read(str(path), "catalog", 1_000_000)
     assert public_cli["ok"] is False
-    # The public CLI rejects the encrypted member as an admission rejection;
-    # its diagnostic carries the field, not a stable code. The protection host
-    # is the only path that may read this representation.
+    # Without a password source, @aikdna/kdna-cli@0.47.1 fails closed with
+    # KDNA_PASSWORD_REQUIRED and names the encrypted payload entry in metadata.
     assert public_cli["kind"] == "read_rejection"
     assert public_cli["status"] == "rejected"
-    assert public_cli["diagnostic"]["field"] == "/payload.kdnab"
+    assert public_cli["error"] == "KDNA_PASSWORD_REQUIRED"
+    assert public_cli["payload"]["action_authorized"] is False
+    encrypted_entries = (
+        (public_cli["payload"].get("unencrypted_manifest") or {})
+        .get("protection", {})
+        .get("encrypted_entries", [])
+    )
+    assert "payload.kdnab" in encrypted_entries
 
     revised = service.revise_personal(
         draft("1.0.1"),

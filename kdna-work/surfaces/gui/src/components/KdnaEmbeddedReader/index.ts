@@ -4,6 +4,23 @@ export { KdnaSpecimenStage } from "./KdnaSpecimenStage";
 export { KdnaUnlockModal } from "./KdnaUnlockModal";
 export { KdnaReaderWorkBar } from "./KdnaReaderWorkBar";
 export {
+  ReaderViewStyleSettings,
+  ReaderViewStylePopover,
+  useReaderViewStyle,
+  type ReaderViewStyleSettingsProps,
+  type UseReaderViewStyleResult,
+} from "./ReaderViewStyleSettings";
+export {
+  listBundledSamples,
+  selectBundledSample,
+  listLocalRecentAssets,
+  recordLocalRecentAsset,
+  removeLocalRecentAsset,
+  type BundledSampleMeta,
+  type SelectedBundledSample,
+  type LocalRecentAssetItem,
+} from "./bundledSamples";
+export {
   descriptorFileName,
   descriptorInitialTitle,
   descriptorTabKey,

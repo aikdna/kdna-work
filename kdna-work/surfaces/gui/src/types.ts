@@ -161,6 +161,30 @@ export interface TurnKdna {
   applied?: boolean;
 }
 
+export interface PersonalContextTrace {
+  memory_count: number;
+  memory_ids: string[];
+  soul_active: boolean;
+  soul_topic_count: number;
+  ephemeral: boolean;
+}
+
+export interface ReadTraceAsset {
+  asset_id: string;
+  asset_version: string;
+  file_sha256?: string;
+  title: string;
+  read_judgment_ids: string[];
+  cited_judgment_ids: string[];
+  unverified_citation_count: number;
+  truncated_total: number;
+}
+
+export interface ReadTrace {
+  mode: "auto" | "custom" | "none" | "legacy" | string;
+  assets: ReadTraceAsset[];
+}
+
 // 阶段 15B 交付 2c — the independent reviewer's own verdict, as the engine recorded it
 // (`coworker/review.py::ReviewOutcome.to_dict`). The card shows `reason` verbatim: it is the
 // reviewer's own words for why it hesitated, not a second copy invented by the UI.
@@ -219,7 +243,7 @@ export type Item =
   | { kind: "connector"; source: MessageSource }
   // A satellite delivery result (W-7 T2), rendered as a ResultCard (pure presentation).
   | { kind: "result"; result: ResultData }
-  | { kind: "assistant"; text: string; ts?: number; reasoning?: string; kdna?: TurnKdna; artifactReplyId?: string; artifactLinkedWrites?: LinkedArtifactWrite[] }
+  | { kind: "assistant"; text: string; ts?: number; reasoning?: string; kdna?: TurnKdna; readTrace?: ReadTrace; personalContextTrace?: PersonalContextTrace; artifactReplyId?: string; artifactLinkedWrites?: LinkedArtifactWrite[] }
   // `hidden` = results the user's privacy filters removed before the agent saw them
   // (from the tool message's `_display` sidecar; the agent-visible content has no trace).
   // `standingRule` = the task-scoped rule that auto-allowed this call ("tool → target").

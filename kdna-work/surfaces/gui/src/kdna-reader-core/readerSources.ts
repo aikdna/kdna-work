@@ -136,9 +136,17 @@ export function extractSpecimenProfile(
   const boundaries = value.boundaries as { state?: string } | undefined;
   const misuse = value.misuse as { state?: string } | undefined;
   const exceptions = value.exceptions as { state?: string } | undefined;
+  const coreExpression = value.core_expression as { statement?: unknown } | undefined;
+  const statement =
+    typeof coreExpression?.statement === "string"
+      ? coreExpression.statement
+      : typeof value.statement === "string"
+        ? value.statement
+        : "";
   return {
     id: judgmentId,
     parentRef: (value.parent_ref as string | null | undefined) ?? undefined,
+    statement,
     form: { term: formTerm },
     answer: { term: answerTerm },
     method: {

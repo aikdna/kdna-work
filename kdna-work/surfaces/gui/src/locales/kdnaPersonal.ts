@@ -1,10 +1,7 @@
 export const kdnaPersonalZh = {
   sectionTitle: "个人加密",
   sectionHint: "判断正文加密；标题、摘要、版本记录不会加密。",
-  otherRealAssets: "其他真实资产",
   noOtherRealAssets: "没有其他真实资产。个人加密资产在上方。",
-  defaultJourneyLabel: "我的第一份判断",
-  linkSaveFailed: "加密资产已经生成，但预览里的关联没有保存；仍可在个人区打开它。",
   neutralTitle: "个人加密资产",
   emptyTitle: "还没有个人加密资产",
   emptyBody: "把一份真实草稿保存为个人加密资产。判断正文加密，标签会以明文保存在本机库索引。",
@@ -188,10 +185,7 @@ export const kdnaPersonalZh = {
 export const kdnaPersonalEn = {
   sectionTitle: "Personal encryption",
   sectionHint: "The judgment body is encrypted; titles, summaries and version records are not.",
-  otherRealAssets: "Other real assets",
   noOtherRealAssets: "No other real assets. Personal encrypted assets are above.",
-  defaultJourneyLabel: "My first judgment",
-  linkSaveFailed: "The encrypted asset was created, but the link in the preview was not saved; it is still available in the personal section.",
   neutralTitle: "Encrypted personal judgment",
   emptyTitle: "No encrypted personal judgments yet",
   emptyBody: "Save a real draft as a personal encrypted asset. The judgment body is encrypted; the label is stored in plaintext in this device's library index.",

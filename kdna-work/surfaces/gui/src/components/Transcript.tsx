@@ -2,7 +2,14 @@ import { useEffect, useId, useRef, useState } from "react";
 import { summarizeToolActions, toolPresentation } from "../toolPresentation";
 import { useTranslation } from "react-i18next";
 import type { PersonalMemorySaveResult } from "../api";
-import { artifactReplyIdOf, type ApprovalDecision, type Item, type TurnKdna } from "../types";
+import {
+  artifactReplyIdOf,
+  type ApprovalDecision,
+  type Item,
+  type PersonalContextTrace,
+  type ReadTrace,
+  type TurnKdna,
+} from "../types";
 import { type HumanLine } from "../humanize";
 import { ArtifactChip, Markdown, visibleArtifactPaths } from "./Markdown";
 import { ConnectorMessageCard } from "./ConnectorMessageCard";
@@ -502,6 +509,190 @@ interface Props {
   // that index wears a short-lived highlight so the eye lands where the scroll stopped — the
   // scroll alone leaves the reader searching for what moved.
   flashItem?: number | null;
+  liveReadTrace?: ReadTrace | null;
+  livePersonalContextTrace?: PersonalContextTrace | null;
+  onOpenCitation?: (target: {
+    assetId: string;
+    version?: string;
+    judgmentId?: string | null;
+    title?: string;
+  }) => void;
+}
+
+function PersonalContextPills({ trace }: { trace?: PersonalContextTrace | null }) {
+  const { t } = useTranslation();
+  if (!trace) return null;
+  const showMemory = trace.memory_count > 0;
+  const showSoul = trace.soul_active;
+  const showEphemeral = trace.ephemeral;
+  if (!showMemory && !showSoul && !showEphemeral) return null;
+  return (
+    <div className="personal-context-pills" data-testid="personal-context-trace">
+      {showEphemeral && (
+        <span className="personal-context-pill ephemeral" data-testid="trace-pill-ephemeral">
+          {t("turnAttribution.ephemeralPill")}
+        </span>
+      )}
+      {showMemory && (
+        <span className="personal-context-pill memory" data-testid="trace-pill-memory">
+          {t("turnAttribution.memoryPill", { count: trace.memory_count })}
+        </span>
+      )}
+      {showSoul && (
+        <span className="personal-context-pill soul" data-testid="trace-pill-soul">
+          {t("turnAttribution.soulPill")}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function readTraceModeLabel(mode: ReadTrace["mode"], t: (key: string) => string): string {
+  switch (mode) {
+    case "auto":
+      return t("turnAttribution.readTraceModeAuto");
+    case "custom":
+      return t("turnAttribution.readTraceModeCustom");
+    case "none":
+      return t("turnAttribution.readTraceModeNone");
+    case "legacy":
+      return t("turnAttribution.readTraceModeLegacy");
+    default:
+      return mode;
+  }
+}
+
+function ReadTraceDisclosure({
+  trace,
+  streaming = false,
+  onOpenCitation,
+}: {
+  trace?: ReadTrace | null;
+  streaming?: boolean;
+  onOpenCitation?: Props["onOpenCitation"];
+}) {
+  const { t } = useTranslation();
+  if (!trace) return null;
+  const assets = trace.assets || [];
+  if (!streaming && assets.length === 0) return null;
+  const totalJudgments = assets.reduce(
+    (sum, a) => sum + Math.max(a.read_judgment_ids.length, a.cited_judgment_ids.length),
+    0,
+  );
+  const totalUnverified = assets.reduce((sum, a) => sum + (a.unverified_citation_count || 0), 0);
+  const totalTruncated = assets.reduce((sum, a) => sum + (a.truncated_total || 0), 0);
+  return (
+    <details
+      className="read-trace-disclosure"
+      data-testid="turn-read-trace"
+      data-streaming={streaming ? "true" : undefined}
+    >
+      <summary className="read-trace-summary">
+        <Icon name="diamond" size={11} />
+        <span className="read-trace-mode">{readTraceModeLabel(trace.mode, t)}</span>
+        <span className="read-trace-summary-text">
+          {streaming && assets.length === 0
+            ? t("turnAttribution.readTraceStreaming")
+            : t("turnAttribution.readTraceToggle", {
+                assets: assets.length,
+                judgments: totalJudgments,
+              })}
+        </span>
+        {totalUnverified > 0 && (
+          <span className="read-trace-flag warn" data-testid="read-trace-unverified-flag">
+            !
+          </span>
+        )}
+      </summary>
+      <div className="read-trace-body">
+        {assets.map((asset) => {
+          const title = asset.title || asset.asset_id;
+          const firstTargetId = asset.cited_judgment_ids[0] ?? asset.read_judgment_ids[0] ?? null;
+          return (
+            <div
+              key={`${asset.asset_id}@${asset.asset_version}`}
+              className="read-trace-asset"
+              data-testid="read-trace-asset"
+            >
+              <div className="read-trace-asset-head">
+                <button
+                  type="button"
+                  className="read-trace-asset-title"
+                  onClick={() =>
+                    onOpenCitation?.({
+                      assetId: asset.asset_id,
+                      version: asset.asset_version,
+                      judgmentId: firstTargetId,
+                      title,
+                    })
+                  }
+                >
+                  <span>{title}</span>
+                  {asset.asset_version && (
+                    <span className="read-trace-asset-version">v{asset.asset_version}</span>
+                  )}
+                </button>
+                <span className="read-trace-asset-counts">
+                  {t("turnAttribution.readTraceReadSummary", {
+                    read: asset.read_judgment_ids.length,
+                    cited: asset.cited_judgment_ids.length,
+                  })}
+                </span>
+              </div>
+              {asset.cited_judgment_ids.length > 0 && (
+                <div className="read-trace-citations" data-testid="read-trace-citations">
+                  <span className="read-trace-citations-label">
+                    {t("turnAttribution.readTraceCitedTitle")}
+                  </span>
+                  <div className="read-trace-citation-list">
+                    {asset.cited_judgment_ids.map((jid) => (
+                      <button
+                        key={jid}
+                        type="button"
+                        className="read-trace-citation-card"
+                        data-testid="read-trace-citation-card"
+                        data-asset-id={asset.asset_id}
+                        data-judgment-id={jid}
+                        title={t("turnAttribution.readTraceOpenCitation", { id: jid })}
+                        onClick={() =>
+                          onOpenCitation?.({
+                            assetId: asset.asset_id,
+                            version: asset.asset_version,
+                            judgmentId: jid,
+                            title,
+                          })
+                        }
+                      >
+                        <span className="read-trace-verified-mark" aria-hidden="true">✓</span>
+                        <span>{jid}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {asset.unverified_citation_count > 0 && (
+                <div className="read-trace-warn" role="status" data-testid="read-trace-unverified-warn">
+                  {t("turnAttribution.readTraceUnverifiedWarn", {
+                    count: asset.unverified_citation_count,
+                  })}
+                </div>
+              )}
+              {asset.truncated_total > 0 && (
+                <div className="read-trace-note" data-testid="read-trace-truncated-warn">
+                  {t("turnAttribution.readTraceTruncatedWarn", {
+                    count: asset.truncated_total,
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {assets.length === 0 && totalUnverified === 0 && totalTruncated === 0 && streaming && (
+          <div className="read-trace-note">{t("turnAttribution.readTraceStreaming")}</div>
+        )}
+      </div>
+    </details>
+  );
 }
 
 // ── D7 ① step 7: the judgment chip, plus what the asset declares about itself ──────────────
@@ -665,6 +856,9 @@ export function Transcript({
   sessionId,
   replyArtifacts,
   flashItem = null,
+  liveReadTrace = null,
+  livePersonalContextTrace = null,
+  onOpenCitation,
 }: Props) {
   const { t } = useTranslation();
   const replySessionId = replyArtifacts ? sessionId : undefined;
@@ -864,7 +1058,12 @@ export function Transcript({
                   )}
                 </div>}
                 {item.reasoning && <ThinkingBlock text={item.reasoning} />}
+                <PersonalContextPills trace={item.personalContextTrace} />
                 <Markdown text={item.text} artifactReply={replyOf(item.artifactReplyId)} />
+                <ReadTraceDisclosure
+                  trace={item.readTrace}
+                  onOpenCitation={onOpenCitation}
+                />
                 {hasJudgment && item.kdna && (
                   <div
                     className="turn-attribution-bar"
@@ -978,6 +1177,16 @@ export function Transcript({
             return null;
         }
       })}
+      {running && (livePersonalContextTrace || liveReadTrace) && (
+        <div className="turn-live-traces" data-testid="turn-live-traces">
+          <PersonalContextPills trace={livePersonalContextTrace} />
+          <ReadTraceDisclosure
+            trace={liveReadTrace}
+            streaming
+            onOpenCitation={onOpenCitation}
+          />
+        </div>
+      )}
       {running && streamingText && <div className="turn-narr" data-testid="turn-live-stream"><Markdown text={streamingText} artifactReply={replyOf()}/><span className="stream-cursor">▍</span></div>}
     </div>
   );

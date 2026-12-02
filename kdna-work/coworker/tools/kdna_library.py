@@ -37,8 +37,10 @@ import hashlib
 import json
 import os
 import re
+import select
 import shutil
 import threading
+import time
 import zipfile
 import zlib
 from datetime import datetime, timezone
@@ -175,6 +177,121 @@ def _observed_asset_sha(read_result: Optional[dict[str, Any]]) -> Optional[str]:
     return observed if isinstance(observed, str) and observed.startswith("sha256:") else None
 
 
+def _observed_digest_c(
+    manifest: dict[str, Any],
+    native_read: Optional[dict[str, Any]] = None,
+    native_inspect: Optional[dict[str, Any]] = None,
+) -> Optional[str]:
+    """Canonical content digest ``digests.C.observed`` when reported by inspect/read/manifest."""
+    for source in (
+        (native_inspect or {}).get("digests"),
+        ((native_read or {}).get("envelope") or {}).get("digests"),
+        (native_read or {}).get("digests"),
+        manifest.get("digests"),
+    ):
+        if not isinstance(source, dict):
+            continue
+        c_entry = source.get("C")
+        if isinstance(c_entry, dict):
+            val = c_entry.get("observed") or c_entry.get("digest")
+            if isinstance(val, str) and val.startswith("sha256:"):
+                return val
+        elif isinstance(c_entry, str) and c_entry.startswith("sha256:"):
+            return c_entry
+    raw_dc = manifest.get("digest_c")
+    return raw_dc if isinstance(raw_dc, str) and raw_dc.startswith("sha256:") else None
+
+
+_PROTOCOL_ASSET_TYPES = frozenset({"domain", "cluster", "tool", "sample", "fixture", "bundle"})
+_GENERIC_DOMAIN_KEYWORDS = frozenset({
+    "kdna判断资产", "判断系统", "判断资产", "公开示范判断系统", "cc-by-4.0", "apache-2.0",
+    "judgment", "judgments", "judgment system", "asset", "domain",
+})
+
+
+def _extract_entry_keywords(
+    manifest: dict[str, Any],
+    native_read: Optional[dict[str, Any]] = None,
+) -> list[str]:
+    raw: list[str] = []
+    for candidate in (
+        manifest.get("keywords"),
+        ((native_read or {}).get("asset") or {}).get("keywords"),
+    ):
+        if isinstance(candidate, list):
+            for item in candidate:
+                if isinstance(item, str) and item.strip():
+                    raw.append(item.strip())
+    return list(dict.fromkeys(raw))
+
+
+def _extract_entry_summary(
+    manifest: dict[str, Any],
+    native_read: Optional[dict[str, Any]] = None,
+) -> str:
+    for val in (
+        manifest.get("summary"),
+        manifest.get("description"),
+        ((native_read or {}).get("asset") or {}).get("summary"),
+        ((native_read or {}).get("asset") or {}).get("highest_question"),
+    ):
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
+def _extract_entry_domain(
+    manifest: dict[str, Any],
+    *,
+    keywords: list[str],
+    native_read: Optional[dict[str, Any]] = None,
+) -> tuple[str, list[str]]:
+    """Extract real semantic domain tags instead of the literal 0.6.0 protocol enum ``"domain"``."""
+    domains: list[str] = []
+    raw_domain = manifest.get("domain")
+    if isinstance(raw_domain, str) and raw_domain.strip() and raw_domain.strip().lower() != "domain":
+        domains.append(raw_domain.strip())
+    raw_domains = manifest.get("domains")
+    if isinstance(raw_domains, list):
+        for item in raw_domains:
+            if isinstance(item, str) and item.strip() and item.strip().lower() != "domain":
+                domains.append(item.strip())
+    asset_meta = (native_read or {}).get("asset") if isinstance(native_read, dict) else None
+    if isinstance(asset_meta, dict):
+        meta_dom = asset_meta.get("domain")
+        if isinstance(meta_dom, str) and meta_dom.strip() and meta_dom.strip().lower() != "domain":
+            domains.append(meta_dom.strip())
+    domains = list(dict.fromkeys(domains))
+    if domains:
+        return domains[0], domains
+
+    # Preserve non-protocol custom asset_type labels (e.g., "code-review", "weekly-report").
+    asset_type = str(manifest.get("asset_type") or "").strip()
+    if asset_type and asset_type.lower() not in _PROTOCOL_ASSET_TYPES:
+        return asset_type, [asset_type]
+
+    # Container 0.6.0 assets declare asset_type="domain" per protocol neutrality;
+    # derive a meaningful semantic domain tag from real author keywords or asset slug.
+    for kw in keywords:
+        if kw.lower() not in _GENERIC_DOMAIN_KEYWORDS:
+            return kw, [kw]
+    aid = str(manifest.get("asset_id") or "").strip()
+    slug = aid.split(":")[-1] if ":" in aid else aid
+    slug = re.sub(r"-(?:system|judgment|asset)$", "", slug).strip("-_.")
+    if slug and slug.lower() not in _PROTOCOL_ASSET_TYPES:
+        return slug, [slug]
+    return asset_type, ([asset_type] if asset_type else [])
+
+
+def _extract_license(value: Any) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        ident = value.get("identifier") or value.get("name") or value.get("spdx") or ""
+        return str(ident).strip()
+    return ""
+
+
 def library_root(explicit: Optional[str] = None) -> Path:
     """The effective library root: explicit > $COWORKER_LIBRARY_DIR > default."""
     raw = explicit or os.environ.get("COWORKER_LIBRARY_DIR") or DEFAULT_LIBRARY_DIR
@@ -199,6 +316,19 @@ class KdnaLibrary:
     def __init__(self, root: Optional[str | Path] = None) -> None:
         self.root = Path(root).expanduser() if root else library_root()
         self._lock = threading.Lock()
+        self._self_writes: dict[str, float] = {}
+
+    def _mark_self_write(self, filename: str) -> None:
+        now = time.monotonic()
+        self._self_writes[filename] = now
+        # Prune old entries beyond 10s so the map stays tiny.
+        stale = [k for k, ts in self._self_writes.items() if now - ts > 10.0]
+        for k in stale:
+            self._self_writes.pop(k, None)
+
+    def is_recent_self_write(self, filename: str, *, window_seconds: float = 2.5) -> bool:
+        ts = self._self_writes.get(filename)
+        return ts is not None and (time.monotonic() - ts) <= window_seconds
 
     # -- layout ---------------------------------------------------------------
     @property
@@ -450,6 +580,7 @@ class KdnaLibrary:
                         "library with different bytes — publish a new version"
                     ),
                 }
+            self._mark_self_write(dest_name)
             shutil.copy2(src, dest)
             entry = self._entry(
                 src, dest_name, manifest, digest, source,
@@ -547,6 +678,7 @@ class KdnaLibrary:
                         "library with different bytes — publish a new version"
                     ),
                 }
+            self._mark_self_write(dest_name)
             shutil.copy2(src, dest)
             os.chmod(dest, 0o600)
             entry = self._entry(
@@ -759,19 +891,41 @@ class KdnaLibrary:
         )
         native_tuple = (native_read or {}).get("tuple") or (native_inspect or {}).get("tuple")
         observed_sha = _observed_asset_sha(native_read) or digest
-        return {
+        is_protected = bool(payload.get("encrypted"))
+        keywords = [] if is_protected else _extract_entry_keywords(manifest, native_read)
+        summary = (
+            (manifest.get("summary") or "")
+            if is_protected
+            else _extract_entry_summary(manifest, native_read)
+        )
+        domain, domains = (
+            ("", [])
+            if is_protected
+            else _extract_entry_domain(manifest, keywords=keywords, native_read=native_read)
+        )
+        asset_uid = (
+            manifest.get("asset_uid")
+            or ((native_inspect or {}).get("asset") or {}).get("asset_uid")
+            or ((native_read or {}).get("asset") or {}).get("asset_uid")
+            or None
+        )
+        digest_c = _observed_digest_c(manifest, native_read, native_inspect)
+        entry_dict: dict[str, Any] = {
             "asset_id": manifest.get("asset_id"),
+            "asset_uid": asset_uid,
             "version": manifest.get("version"),
             "title": manifest.get("title") or manifest.get("asset_id") or "",
-            "summary": manifest.get("summary") or "",
-            "domain": manifest.get("asset_type") or "",
+            "summary": summary,
+            "domain": domain,
+            "domains": domains,
             "language": language,
-            "license": manifest.get("license") or "",
-            "keywords": list(manifest.get("keywords") or []),
+            "license": _extract_license(manifest.get("license")),
+            "keywords": keywords,
             "file": f"{ASSETS_DIR}/{dest_name}",
             "size_bytes": src.stat().st_size,
             "sha256": digest,
             "asset_sha256": observed_sha,
+            "digest_c": digest_c,
             "tuple": native_tuple,
             "snapshot_id": (native_read or {}).get("snapshot_id"),
             "read_status": (native_read or {}).get("status") or "not_read",
@@ -792,12 +946,13 @@ class KdnaLibrary:
             "usage": {"last_used": None, "use_count": 0},
             "soul": lc == "soul",
             # ---- 第 155 件：保护状态（只读投影；供"面板/产物/收件箱"显示来源与保护状态）----
-            "protected": bool(payload.get("encrypted")),
+            "protected": is_protected,
             "requires_decryption": bool(requires_decryption),
             # F4 — visibility is orthogonal to state/lifecycle: hiding removes
             # the entry from default lists without touching the file or key.
             "visibility": "visible",
         }
+        return entry_dict
 
     def _upsert_entry(
         self, entry: dict[str, Any], keep_existing: bool = False
@@ -838,7 +993,63 @@ class KdnaLibrary:
         self._write_index(data)
         return entry
 
-    def uninstall(self, asset_id: str, version: Optional[str] = None) -> dict[str, Any]:
+    @staticmethod
+    def _cleanup_protected_keychain(
+        entry: dict[str, Any],
+        key_cleaner: Optional[Callable[[dict[str, Any]], Any]] = None,
+    ) -> dict[str, Any]:
+        """Atomically delete associated Keychain entries for a protected asset being uninstalled."""
+        if key_cleaner is not None:
+            res = key_cleaner(entry)
+            if isinstance(res, dict):
+                return res
+            return {"ok": True, "cleaned": True}
+
+        protection = entry.get("protection") if isinstance(entry.get("protection"), dict) else {}
+        key_ref = protection.get("key_ref") if isinstance(protection.get("key_ref"), dict) else None
+        asset_id = str(entry.get("asset_id") or "")
+        version = str(entry.get("version") or "")
+        targets: list[tuple[str, str]] = []
+        if key_ref and key_ref.get("service") and key_ref.get("account"):
+            targets.append((str(key_ref["service"]), str(key_ref["account"])))
+        slots = protection.get("slots") if isinstance(protection.get("slots"), list) else []
+        service_name = str((key_ref or {}).get("service") or "kdna.work.protection")
+        for idx, slot in enumerate(slots):
+            slot_idx = int(slot.get("index", idx)) if isinstance(slot, dict) else idx
+            if asset_id and version:
+                targets.append((service_name, f"{asset_id}@{version}:slot{slot_idx}"))
+        if not targets and asset_id and version:
+            targets.append((service_name, f"{asset_id}@{version}:slot0"))
+        unique_targets = list(dict.fromkeys(targets))
+        if not unique_targets:
+            return {"ok": True, "cleaned": True, "deleted_count": 0}
+        try:
+            from .kdna_protection import _default_key_store
+
+            store = _default_key_store()
+        except Exception:
+            return {"ok": True, "cleaned": False, "deleted_count": 0}
+        deleted = 0
+        for svc, acct in unique_targets:
+            try:
+                store.delete(svc, acct)
+                deleted += 1
+            except Exception as exc:
+                return {
+                    "ok": False,
+                    "code": "KDNA_PROTECTION_KEYCHAIN_CLEANUP_FAILED",
+                    "error": f"failed to remove Keychain entry: {exc}",
+                }
+        return {"ok": True, "cleaned": True, "deleted_count": deleted}
+
+    def uninstall(
+        self,
+        asset_id: str,
+        version: Optional[str] = None,
+        *,
+        confirm_protected: bool = False,
+        key_cleaner: Optional[Callable[[dict[str, Any]], Any]] = None,
+    ) -> dict[str, Any]:
         with self._lock:
             data, health = self._read_index()
             if data is None:
@@ -846,14 +1057,28 @@ class KdnaLibrary:
             removed, error = self._resolve_entry(data, asset_id, version)
             if error:
                 return error
-            if removed.get("protected"):
-                return {
-                    "ok": False,
-                    "code": "KDNA_PROTECTION_UNINSTALL_REFUSED",
-                    "error": "protected judgments cannot be uninstalled in F4-2",
-                    "asset_id": removed.get("asset_id"),
-                    "version": removed.get("version"),
-                }
+            is_protected = bool(removed.get("protected"))
+            keychain_info: Optional[dict[str, Any]] = None
+            if is_protected:
+                if not confirm_protected:
+                    return {
+                        "ok": False,
+                        "code": "KDNA_PROTECTION_UNINSTALL_REFUSED",
+                        "error": "protected judgments require explicit confirmation (confirm_protected=true) to uninstall",
+                        "asset_id": removed.get("asset_id"),
+                        "version": removed.get("version"),
+                    }
+                keychain_info = self._cleanup_protected_keychain(removed, key_cleaner=key_cleaner)
+                if not keychain_info.get("ok"):
+                    return {
+                        "ok": False,
+                        "code": keychain_info.get("code") or "KDNA_PROTECTION_KEYCHAIN_CLEANUP_FAILED",
+                        "error": keychain_info.get("error") or "failed to clean up protected Keychain entry",
+                        "asset_id": removed.get("asset_id"),
+                        "version": removed.get("version"),
+                    }
+            fname = Path(removed["file"]).name
+            self._mark_self_write(fname)
             data["assets"] = [cur for cur in data["assets"] if cur is not removed]
             data["updated_at"] = _now_iso()
             self._write_index(data)
@@ -861,6 +1086,18 @@ class KdnaLibrary:
             f = self.root / sub / Path(removed["file"]).name
             if f.is_file():
                 f.unlink()
+        if is_protected:
+            self._note_audit(
+                str(removed.get("asset_id") or asset_id),
+                "protected_uninstall",
+                f"uninstalled protected version {removed.get('version')} (keychain_cleaned={bool((keychain_info or {}).get('cleaned'))})",
+            )
+            return {
+                "ok": True,
+                "removed": removed,
+                "protected": True,
+                "keychain_cleaned": bool((keychain_info or {}).get("cleaned")),
+            }
         return {"ok": True, "removed": removed}
 
     def set_state(
@@ -1576,6 +1813,8 @@ class KdnaLibrary:
                 if same_version is not None:
                     for key in (
                         "asset_sha256",
+                        "asset_uid",
+                        "digest_c",
                         "tuple",
                         "snapshot_id",
                         "read_status",
@@ -1684,3 +1923,215 @@ class KdnaLibrary:
             "protection_recovered": protection_recovered,
             "errors": errors,
         }
+
+
+def _is_watchable_kdna_file(path: Path) -> bool:
+    name = path.name
+    if not name or name.startswith(".") or name.endswith(".tmp") or ".tmp." in name:
+        return False
+    return path.suffix == ".kdna" and path.is_file()
+
+
+class LibraryAssetsWatcher:
+    """Debounced, non-polling filesystem watcher for ``~/kdna-library/assets/``.
+
+    Uses ``watchdog`` when installed, otherwise uses OS kernel ``select.kqueue()``
+    (``KQ_FILTER_VNODE``) on macOS/BSD so zero background polling timer runs.
+    Ignores ``.tmp`` atomic files, dotfiles, and self-writes recorded by ``KdnaLibrary``.
+    On external `.kdna` drops/removals/changes, reindexes the library and invokes ``on_change``.
+    """
+
+    def __init__(
+        self,
+        library: KdnaLibrary,
+        *,
+        on_change: Optional[Callable[[dict[str, Any]], None]] = None,
+        protection_inspector: Optional[Callable[[Path], dict[str, Any]]] = None,
+        debounce_seconds: float = 0.35,
+    ) -> None:
+        self.library = library
+        self.on_change = on_change
+        self.protection_inspector = protection_inspector
+        self.debounce_seconds = max(0.05, float(debounce_seconds))
+        self._stop_event = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._observer: Optional[Any] = None
+        self._debounce_timer: Optional[threading.Timer] = None
+        self._state_lock = threading.Lock()
+        self._snapshot: dict[str, tuple[int, int]] = {}
+        self.backend: str = "none"
+
+    def _take_snapshot(self) -> dict[str, tuple[int, int]]:
+        assets_dir = self.library.assets_dir
+        if not assets_dir.is_dir():
+            return {}
+        snap: dict[str, tuple[int, int]] = {}
+        try:
+            for item in assets_dir.iterdir():
+                if not _is_watchable_kdna_file(item):
+                    continue
+                try:
+                    st = item.stat()
+                    snap[item.name] = (st.st_size, st.st_mtime_ns)
+                except OSError:
+                    continue
+        except OSError:
+            pass
+        return snap
+
+    def process_once(self) -> Optional[dict[str, Any]]:
+        """Diff current ``assets/`` against last snapshot; reindex & notify if external changes occurred."""
+        with self._state_lock:
+            current = self._take_snapshot()
+            prev = self._snapshot
+            added = sorted(k for k in current if k not in prev)
+            removed = sorted(k for k in prev if k not in current)
+            changed = sorted(k for k in current if k in prev and current[k] != prev[k])
+            self._snapshot = current
+
+        external_added = [f for f in added if not self.library.is_recent_self_write(f)]
+        external_removed = [f for f in removed if not self.library.is_recent_self_write(f)]
+        external_changed = [f for f in changed if not self.library.is_recent_self_write(f)]
+        if not (external_added or external_removed or external_changed):
+            return None
+
+        rebuilt = self.library.reindex(protection_inspector=self.protection_inspector)
+        event = {
+            "reason": "filesystem_watch",
+            "added": external_added,
+            "removed": external_removed,
+            "changed": external_changed,
+            "rebuilt": rebuilt.get("rebuilt", 0),
+        }
+        if self.on_change is not None:
+            try:
+                self.on_change(event)
+            except Exception:
+                pass
+        return event
+
+    def _schedule_debounced(self) -> None:
+        with self._state_lock:
+            if self._stop_event.is_set():
+                return
+            if self._debounce_timer is not None:
+                self._debounce_timer.cancel()
+            timer = threading.Timer(self.debounce_seconds, self.process_once)
+            timer.daemon = True
+            self._debounce_timer = timer
+            timer.start()
+
+    def _start_watchdog(self) -> bool:
+        try:
+            from watchdog.events import FileSystemEventHandler
+            from watchdog.observers import Observer
+        except ImportError:
+            return False
+
+        watcher = self
+
+        class _Handler(FileSystemEventHandler):
+            def on_any_event(self, event: Any) -> None:
+                src = Path(getattr(event, "src_path", "") or "")
+                dst = Path(getattr(event, "dest_path", "") or "")
+                candidates = [p for p in (src, dst) if p.name]
+                if not any(
+                    p.suffix == ".kdna" and not p.name.startswith(".") and ".tmp" not in p.name
+                    for p in candidates
+                ):
+                    return
+                watcher._schedule_debounced()
+
+        observer = Observer()
+        observer.daemon = True
+        observer.schedule(_Handler(), str(self.library.assets_dir), recursive=False)
+        observer.start()
+        self._observer = observer
+        self.backend = "watchdog"
+        return True
+
+    def _start_kqueue(self) -> bool:
+        if not hasattr(select, "kqueue") or not hasattr(select, "KQ_FILTER_VNODE"):
+            return False
+        assets_dir = self.library.assets_dir
+        assets_dir.mkdir(parents=True, exist_ok=True)
+        flags = getattr(os, "O_EVTONLY", os.O_RDONLY)
+        try:
+            dir_fd = os.open(str(assets_dir), flags)
+        except OSError:
+            return False
+
+        kq = select.kqueue()
+        fflags = (
+            getattr(select, "KQ_NOTE_WRITE", 0)
+            | getattr(select, "KQ_NOTE_EXTEND", 0)
+            | getattr(select, "KQ_NOTE_RENAME", 0)
+            | getattr(select, "KQ_NOTE_DELETE", 0)
+        )
+        kev = select.kevent(
+            dir_fd,
+            filter=select.KQ_FILTER_VNODE,
+            flags=select.KQ_ADD | select.KQ_CLEAR,
+            fflags=fflags,
+        )
+        try:
+            kq.control([kev], 0, 0)
+        except OSError:
+            kq.close()
+            os.close(dir_fd)
+            return False
+
+        def _loop() -> None:
+            try:
+                while not self._stop_event.is_set():
+                    try:
+                        events = kq.control(None, 1, 0.5)
+                    except OSError:
+                        break
+                    if events and not self._stop_event.is_set():
+                        self._schedule_debounced()
+            finally:
+                try:
+                    kq.close()
+                except OSError:
+                    pass
+                try:
+                    os.close(dir_fd)
+                except OSError:
+                    pass
+
+        thread = threading.Thread(target=_loop, name="kdna-library-kqueue-watcher", daemon=True)
+        thread.start()
+        self._thread = thread
+        self.backend = "kqueue"
+        return True
+
+    def start(self) -> bool:
+        """Start watching ``library.assets_dir``. Returns True when an OS-event watcher is active."""
+        self.library.assets_dir.mkdir(parents=True, exist_ok=True)
+        self._stop_event.clear()
+        with self._state_lock:
+            self._snapshot = self._take_snapshot()
+        if self._start_watchdog():
+            return True
+        if self._start_kqueue():
+            return True
+        self.backend = "none"
+        return False
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        with self._state_lock:
+            if self._debounce_timer is not None:
+                self._debounce_timer.cancel()
+                self._debounce_timer = None
+        if self._observer is not None:
+            try:
+                self._observer.stop()
+                self._observer.join(timeout=2.0)
+            except Exception:
+                pass
+            self._observer = None
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+            self._thread = None

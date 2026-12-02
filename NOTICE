@@ -19,19 +19,23 @@ respective licenses:
   Copyright (c) 2024 Andrew Ng and aisuite contributors
   Licensed under the MIT License.
 
-- KDNA Protocol, Toolchain, Built-In Library & Embedded Reader Core
+- KDNA Protocol, Toolchain, Embedded Reader Core & Built-In Reference Work
   Copyright 2026 AIKDNA and KDNA Contributors
   - KDNA Python Core (vendor/kdna-python-sdk) — Apache License, Version 2.0
     (see vendor/kdna-python-sdk/LICENSE and https://github.com/aikdna/kdna).
-  - Embedded pure-ESM KDNA Reader core (22 modules under
+  - Embedded pure-ESM KDNA Reader core modules under
     kdna-work/surfaces/gui/src/kdna-reader-core/ and browser bundles under
-    kdna-work/surfaces/gui/vendor/kdna-reader-browser/) — contributed and
+    kdna-work/surfaces/gui/vendor/kdna-reader-browser/ — contributed and
     licensed by AIKDNA under the Apache License, Version 2.0, with transitive
     browser dependency notices preserved in
     kdna-work/surfaces/gui/vendor/kdna-reader-browser/distribution-notices/.
-  - Built-in starter judgment library assets (95 JSON files under
-    kdna-work/coworker/data/library/) — licensed under the Apache License,
-    Version 2.0.
+  - KDNA Whitepaper (Bilingual Built-In Reference Work, version 1.0.2):
+    《KDNA 白皮书》 / KDNA Whitepaper (kdna-whitepaper-1.0.2.zh-CN.kdna and
+    kdna-whitepaper-1.0.2.en.kdna under kdna-work/coworker/data/samples/ and
+    kdna-work/surfaces/gui/src-tauri/resources/samples/)
+    Author / Copyright: 张零 (Zhang Ling) / AIKDNA
+    Licensed under the Creative Commons Attribution 4.0 International License
+    (CC-BY-4.0, https://creativecommons.org/licenses/by/4.0/).
 
 - SheetJS Community Edition (xlsx 0.20.3)
   Source archive: https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz

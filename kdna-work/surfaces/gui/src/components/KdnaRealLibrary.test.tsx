@@ -6,12 +6,20 @@ import { KdnaRealLibrarySection, KdnaRealReader } from "./KdnaRealLibrary";
 import { pickAssetFile } from "../tauri";
 import { libraryAssets, libraryInstall, libraryNativeRead, libraryStatus, type LibraryAssetEntry } from "../api";
 
-vi.mock("../api", () => ({
-  libraryStatus: vi.fn(),
-  libraryAssets: vi.fn(),
-  libraryInstall: vi.fn(),
-  libraryNativeRead: vi.fn(),
-}));
+vi.mock("../api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api")>();
+  return {
+    ...actual,
+    libraryStatus: vi.fn(),
+    libraryAssets: vi.fn(),
+    libraryInstall: vi.fn(),
+    libraryNativeRead: vi.fn(),
+    libraryPersonalAssets: vi.fn().mockResolvedValue({ ok: true, assets: [] }),
+    libraryCatalog: vi.fn().mockResolvedValue({ ok: true, items: [] }),
+    libraryEncyclopedia: vi.fn().mockResolvedValue({ ok: true, items: [] }),
+    libraryUninstall: vi.fn().mockResolvedValue({ ok: true }),
+  };
+});
 vi.mock("../tauri", async (original) => ({ ...await original<typeof import("../tauri")>(), pickAssetFile: vi.fn() }));
 
 initI18n();
@@ -197,7 +205,8 @@ describe("KdnaRealLibrarySection", () => {
     const onOpen = vi.fn();
     render(<KdnaRealLibrarySection active onOpen={onOpen} />);
 
-    fireEvent.click(screen.getByText("从本机路径导入"));
+    const techDetails = screen.getByTestId("kdna-library-tech-inspector");
+    techDetails.setAttribute("open", "");
     fireEvent.change(screen.getByRole("textbox", { name: "本机 .kdna 文件路径" }), {
       target: { value: "/tmp/official white paper.kdna" },
     });
@@ -283,8 +292,8 @@ describe("KdnaRealLibrarySection", () => {
     const onOpen = vi.fn();
     render(<KdnaRealLibrarySection active onOpen={onOpen} />);
     const row = await screen.findByTestId("kdna-real-asset-row");
-    expect(row.textContent).toContain("asset:test");
-    expect(row.textContent).toContain("已读目录");
+    expect(row.textContent).toContain("Test asset");
+    expect(row.textContent).toContain("1.1.0");
     expect(screen.getByTestId("kdna-real-status").textContent).toContain("/tmp/lib");
     fireEvent.click(row);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ asset_id: "asset:test" }));

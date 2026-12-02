@@ -19,7 +19,8 @@ import { CARD } from "./kdna-ui";
 import { TaskCreatePanel } from "./TaskCreatePanel";
 import { TaskDetailView } from "./TaskDetailView";
 import { MobilePairingPanel } from "./MobilePairingPanel";
-import { KdnaRealReader } from "./KdnaRealLibrary";
+import { KdnaReaderHost } from "./KdnaEmbeddedReader";
+import { protectedEntry } from "./KdnaPersonalCopy";
 import { isApprovalDenied, isBindingFailure, pendingTaskLabel, taskFailureCode } from "./taskPresentation";
 
 // Remote work inbox: requests originate on a phone/channel; desktop reviews and continues them.
@@ -319,9 +320,25 @@ export function TasksView({
   // A task's real reader performs fresh catalog/exact reads; the detail page never
   // passes stored content into it.
   if (body) {
+    const isProt = protectedEntry(body.entry);
     return (
       <PageShell testId="tasks-surface">
-        <KdnaRealReader entry={body.entry} initialSelection={body.selection} onBack={() => setBody(null)} />
+        <KdnaReaderHost
+          tabId={`task-read-${body.entry.asset_id}@${body.entry.version}`}
+          active
+          descriptor={
+            isProt
+              ? { kind: "library-protected", entry: body.entry }
+              : { kind: "library-public", entry: body.entry }
+          }
+          initialEntry={body.selection?.judgment_ids?.[0] && body.selection.judgment_ids[0] !== "*" ? "judgment" : "asset"}
+          initialJudgmentId={
+            body.selection?.judgment_ids?.[0] && body.selection.judgment_ids[0] !== "*"
+              ? body.selection.judgment_ids[0]
+              : null
+          }
+          onBack={() => setBody(null)}
+        />
       </PageShell>
     );
   }

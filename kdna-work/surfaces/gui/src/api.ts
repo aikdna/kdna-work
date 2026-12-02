@@ -599,6 +599,8 @@ export interface ConversationMessage {
   usage?: import("./types").TurnUsage;
   // Compact body-free per-turn KDNA judgment attribution persisted on assistant messages.
   kdna?: Record<string, unknown> | null;
+  read_trace?: import("./types").ReadTrace | null;
+  personal_context_trace?: import("./types").PersonalContextTrace | null;
   [key: string]: any;
 }
 
@@ -4676,12 +4678,22 @@ export class Session {
    * exactly what the user sees — immune to set_model races across reconnects (a new cowork
    * session always reconnects once to adopt its scratch dir, which could drop a queued
    * set_model and leave the engine on a stale/resumed model; found 2026-07-04). */
-  userMessage(text: string, attachments?: unknown[], model?: string, skill?: string,
-    clientMessageId: string = crypto.randomUUID(), judgmentSelection?: TaskJudgmentPayload,
-    protectedAuthorization?: ProtectedTaskAuthorizationRequest | null) {
+  userMessage(
+    text: string,
+    attachments?: unknown[],
+    model?: string,
+    skill?: string,
+    clientMessageId: string = crypto.randomUUID(),
+    judgmentSelection?: TaskJudgmentPayload,
+    protectedAuthorization?: ProtectedTaskAuthorizationRequest | ProtectedTaskAuthorizationRequest[] | null,
+    options?: { ephemeral?: boolean; soulMuted?: boolean },
+  ) {
     // User input is never queued for a future connection. A synchronous failure
     // must reach the composer while it still owns the complete draft.
     if(this.ws.readyState!==WebSocket.OPEN||(this.accountContext&&this.accountContext!==assistantContext))throw new Error("message_not_sent");
+    const hasProtAuth = Array.isArray(protectedAuthorization)
+      ? protectedAuthorization.length > 0
+      : Boolean(protectedAuthorization);
     this.ws.send(JSON.stringify({
       type: "user_message",
       client_message_id:clientMessageId,
@@ -4689,7 +4701,9 @@ export class Session {
       ...(model ? { model } : {}),
       ...(attachments?.length ? { attachments } : {}),
       ...(judgmentSelection === undefined ? {} : { judgment_selection: judgmentSelection }),
-      ...(protectedAuthorization ? { protected_authorization: protectedAuthorization } : {}),
+      ...(hasProtAuth ? { protected_authorization: protectedAuthorization } : {}),
+      ...(options?.ephemeral ? { ephemeral: true } : {}),
+      ...(options?.soulMuted ? { soul_muted: true } : {}),
       // Force-run (SKILLS-SPEC §4.1): the composer's /skill pick rides as its own field;
       // the server validates it against the session's effective menu and frames the turn.
       ...(skill ? { skill } : {}),
@@ -4782,7 +4796,6 @@ export interface KdnaStatus {
   workspace: string | null;
   cli: {
     kdna: KdnaCliInfo;
-    "kdna-studio": KdnaCliInfo;
   };
 }
 
@@ -5813,6 +5826,10 @@ export interface LibraryAssetEntry {
   source: string;
   lifecycle?: string;
   soul?: boolean;
+  official?: boolean;
+  builtin?: boolean;
+  asset_uid?: string;
+  digest_c?: string;
   added_at?: string;
   usage?: { last_used: string | null; use_count: number };
   // F1 native identity (additive; legacy entries may omit these).
@@ -5930,6 +5947,161 @@ export async function libraryPersonalAssets(): Promise<{ ok: boolean; assets: Li
   );
   if (!res.ok) throw new Error(i18n.t("api.judgmentAssetsUnreadable"));
   return res.json();
+}
+
+export interface LibraryEncyclopediaVariant {
+  slug?: string;
+  lang: "zh-CN" | "en" | string;
+  title?: string;
+  version?: string;
+  filename?: string;
+  sha256?: string;
+  size_bytes?: number;
+  available?: boolean;
+}
+
+export interface LibraryEncyclopediaResponse {
+  ok: boolean;
+  version?: string;
+  variants?: LibraryEncyclopediaVariant[];
+  samples?: LibraryEncyclopediaVariant[];
+  error?: string;
+}
+
+export async function libraryEncyclopedia(): Promise<LibraryEncyclopediaResponse> {
+  const res = await fetch(`${httpBase()}/v1/library/encyclopedia`);
+  if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+  return res.json();
+}
+
+export async function libraryEncyclopediaRawBytes(
+  lang: "zh-CN" | "en",
+): Promise<{ ok: true; bytes: Uint8Array; fileName: string; sha256?: string } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`${httpBase()}/v1/library/encyclopedia/raw-bytes?lang=${encodeURIComponent(lang)}`);
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    const buf = await res.arrayBuffer();
+    const sha256 = res.headers.get("X-KDNA-SHA256") || undefined;
+    const fileName = lang === "en" ? "kdna-whitepaper-1.0.2.en.kdna" : "kdna-whitepaper-1.0.2.zh-CN.kdna";
+    return { ok: true, bytes: new Uint8Array(buf), fileName, sha256 };
+  } catch (exc) {
+    return { ok: false, error: exc instanceof Error ? exc.message : String(exc) };
+  }
+}
+
+export interface LibraryCatalogItem {
+  slug?: string;
+  asset_id: string;
+  version: string;
+  title: string;
+  title_zh?: string;
+  title_en?: string;
+  summary?: string;
+  summary_zh?: string;
+  summary_en?: string;
+  domain?: string;
+  language?: string;
+  license?: string;
+  sha256?: string;
+  size_bytes?: number;
+  builtin?: boolean;
+  built_in?: boolean;
+  installed?: boolean;
+  downloaded?: boolean;
+  official?: boolean;
+}
+
+export interface LibraryCatalogResponse {
+  ok: boolean;
+  schema?: string;
+  source?: string;
+  refreshed?: boolean;
+  updated_at?: string | null;
+  items?: LibraryCatalogItem[];
+  assets?: LibraryCatalogItem[];
+  error?: string;
+}
+
+export async function libraryCatalog(options?: { refresh?: boolean }): Promise<LibraryCatalogResponse> {
+  const qs = options?.refresh ? "?refresh=1" : "";
+  const res = await fetch(`${httpBase()}/v1/library/catalog${qs}`);
+  if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+  return res.json();
+}
+
+export interface LibraryCatalogDownloadResult {
+  ok: boolean;
+  entry?: LibraryAssetEntry;
+  already_installed?: boolean;
+  code?: string;
+  error?: string;
+}
+
+export async function libraryCatalogDownload(params: {
+  asset_id: string;
+  version?: string;
+  slug?: string;
+  lang?: string;
+}): Promise<LibraryCatalogDownloadResult> {
+  const res = await fetch(`${httpBase()}/v1/library/catalog/download`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    return {
+      ok: false,
+      code: body?.code,
+      error: body?.error || `HTTP ${res.status}`,
+    };
+  }
+  return body || { ok: true };
+}
+
+export interface LibraryUninstallResult {
+  ok: boolean;
+  removed?: boolean;
+  code?: string;
+  error?: string;
+}
+
+export async function libraryUninstall(
+  assetId: string,
+  version: string,
+  options?: { confirmProtected?: boolean },
+): Promise<LibraryUninstallResult> {
+  const qs = options?.confirmProtected ? "?confirm_protected=true" : "";
+  const res = await fetch(
+    `${httpBase()}/v1/library/assets/${encodeURIComponent(assetId)}/${encodeURIComponent(version)}${qs}`,
+    { method: "DELETE" },
+  );
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    return {
+      ok: false,
+      code: body?.code,
+      error: body?.error || `HTTP ${res.status}`,
+    };
+  }
+  return body || { ok: true, removed: true };
+}
+
+export async function libraryAssetRawBytes(
+  assetId: string,
+  version: string,
+): Promise<{ ok: true; bytes: Uint8Array; sha256?: string } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(
+      `${httpBase()}/v1/library/assets/${encodeURIComponent(assetId)}/${encodeURIComponent(version)}/raw-bytes`,
+    );
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    const buf = await res.arrayBuffer();
+    const sha256 = res.headers.get("X-KDNA-SHA256") || undefined;
+    return { ok: true, bytes: new Uint8Array(buf), sha256 };
+  } catch (exc) {
+    return { ok: false, error: exc instanceof Error ? exc.message : String(exc) };
+  }
 }
 
 export interface LibraryAuthorCreateResult {

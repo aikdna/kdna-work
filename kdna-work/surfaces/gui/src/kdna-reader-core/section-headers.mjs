@@ -1,4 +1,4 @@
-// Pure reading-section header resolver (KDNA Reader 0.3.4, Apache-2.0).
+// Pure reading-section header resolver (KDNA Reader 0.3.7, Apache-2.0).
 // Resolves kdna.reading-sections/1 extension entries, explicit section arrays, per-item section
 // labels, and the whitepaper five-aspect fallback into 0-based catalog-index section headers.
 

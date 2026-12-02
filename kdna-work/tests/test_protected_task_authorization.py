@@ -773,3 +773,108 @@ def test_protected_task_routes_preview_and_verify(tmp_path, monkeypatch):
         assert secret not in ok_resp.text
     assert _scan_dir_for_leaks(tmp_path / "library", (*SENTINELS, recovery_code, device_key)) == []
     assert _scan_dir_for_leaks(tmp_path / "work", (*SENTINELS, recovery_code, device_key)) == []
+
+
+@requires_cli
+def test_multi_asset_custom_selection_allows_authorized_protected_asset_with_domain_asset(tmp_path):
+    """Multi-asset Custom selection may combine an authorized protected asset alongside a
+    normal domain asset, while failing closed if per-asset authorization is missing."""
+    from coworker.tools.kdna_authoring import create_from_draft
+
+    library, store, service, created, entry, prot_spec = _make_protected_env(tmp_path)
+    recovery_code = created["recovery_code"]
+    device_key = store.get(SERVICE, f"{created['asset_id']}@{created['version']}:slot0")
+
+    # Create a second non-protected domain asset in the same library.
+    domain_draft = {
+        "id": "domain-companion-draft",
+        "title": "Domain Engineering Rules",
+        "summary": "Standard domain judgment rules.",
+        "domain": "engineering",
+        "relation": "mine",
+        "version": "1.0",
+        "issues": [
+            {
+                "id": "domain-rule-1",
+                "question": "How should pull requests be checked?",
+                "judgment": "Verify tests and error boundaries before merge.",
+                "why": "Prevent regressions.",
+                "conditions": "all engineering PRs",
+                "source": "team-handbook",
+                "answer_kind": "guidance",
+            }
+        ],
+    }
+    domain_created = create_from_draft(domain_draft, language="en", library=library)
+    assert domain_created["ok"] is True, domain_created
+    domain_spec = {
+        "asset_id": domain_created["asset_id"],
+        "asset_version": domain_created["version"],
+        "judgment_ids": ["domain-rule-1"],
+    }
+    multi_spec = {"selections": [prot_spec, domain_spec]}
+
+    # 1. Missing protected_authorization -> fail closed!
+    with pytest.raises(KdnaTaskBindingError) as missing_exc:
+        prepare_selected_binding(
+            multi_spec,
+            library,
+            protection_service=service,
+            target_provider="openai",
+            target_model="gpt-4o",
+        )
+    assert missing_exc.value.code == "KDNA_TASK_SELECTION_PROTECTED_UNSUPPORTED"
+
+    # 2. Explicit per-asset protected_authorization -> succeeds cleanly with zero secret/plaintext residue!
+    auth = _auth_payload(
+        prot_spec,
+        entry,
+        target_provider="openai",
+        target_model="gpt-4o",
+        unlock_method="device_key",
+    )
+    binding, prepared = prepare_selected_binding(
+        multi_spec,
+        library,
+        protected_authorization=[auth],
+        protection_service=service,
+        target_provider="openai",
+        target_model="gpt-4o",
+    )
+    assert binding["mode"] == "selected"
+    assert binding.get("multi") is True
+    assert len(binding["items"]) == 2
+    prot_item = next(it for it in binding["items"] if it["asset"]["asset_id"] == prot_spec["asset_id"])
+    dom_item = next(it for it in binding["items"] if it["asset"]["asset_id"] == domain_spec["asset_id"])
+    assert prot_item["protected_authorization"]["authorized"] is True
+    assert prot_item["protected_authorization"]["plaintext_persisted"] is False
+    assert "protected_authorization" not in dom_item
+    assert "content" not in _all_keys(binding)
+    assert "password" not in _all_keys(binding)
+    assert "recovery_code" not in _all_keys(binding)
+
+    # Prepared block includes both the protected rule and the domain rule.
+    assert SENTINELS[3] in prepared["block"]
+    assert "Verify tests and error boundaries before merge." in prepared["block"]
+    assert prepared["meta"]["protected"] is True
+
+    # Execution-time context re-verification succeeds with matching target and fails closed on drift.
+    ctx = context_from_binding(
+        binding,
+        library,
+        protection_service=service,
+        target_provider="openai",
+        target_model="gpt-4o",
+    )
+    assert ctx["block"] == prepared["block"]
+    with pytest.raises(KdnaTaskBindingError) as drift_exc:
+        context_from_binding(
+            binding,
+            library,
+            protection_service=service,
+            target_provider="openai",
+            target_model="gpt-4o-mini",
+        )
+    assert drift_exc.value.code == "KDNA_TASK_PROTECTED_TARGET_MISMATCH"
+    assert _scan_dir_for_leaks(tmp_path / "library", (*SENTINELS, recovery_code, device_key)) == []
+    assert _scan_dir_for_leaks(tmp_path / "work", (*SENTINELS, recovery_code, device_key)) == []

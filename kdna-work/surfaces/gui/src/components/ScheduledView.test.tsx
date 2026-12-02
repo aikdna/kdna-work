@@ -305,7 +305,7 @@ it("the empty state does not promise creating an automation from a session", asy
   // deliberately unchanged here (that is an Owner product decision).
   api.getAutomations.mockResolvedValue([]);
   render(<ScheduledView onRunNow={vi.fn()} onOpenRun={vi.fn()} />);
-  await waitFor(() => expect(screen.getByTestId("work-home-intro-automations").textContent).toContain("让重复的工作，按计划推进"));
+  await waitFor(() => expect(screen.getByTestId("work-home-intro-automations").textContent).toContain("自动化仅在本机运行时按计划触发"));
   expect(document.body.textContent).not.toContain("在会话中直接告诉");
   expect(document.body.textContent).not.toContain("ask kdna work in a session");
 });

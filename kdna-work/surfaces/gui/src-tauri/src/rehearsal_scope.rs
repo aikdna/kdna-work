@@ -6,7 +6,7 @@ use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-pub(super) const IDENTIFIER: &str = "com.aikdna.kdna-work.rehearsal";
+pub(super) const IDENTIFIER: &str = "com.aikdna.kdnawork.rehearsal";
 
 type Checked<T> = Result<T, &'static str>;
 

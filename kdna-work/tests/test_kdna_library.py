@@ -62,7 +62,7 @@ def test_install_indexes_manifest_metadata_and_copies_file(lib, tmp_path):
     assert res["ok"] and not res["already_present"]
     entry = res["entry"]
     assert entry["asset_id"] == "kdna:test:content-review"
-    assert entry["domain"] == "domain"
+    assert entry["domain"] == "评审"
     assert entry["keywords"] == ["评审", "content-review"]
     assert entry["state"] == "enabled"
     # sanitized file name (no colons), under assets/

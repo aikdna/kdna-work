@@ -973,13 +973,20 @@ class TurnEngine:
         # transcript. In particular, inserting into an imported history would move
         # its compaction boundary. Only a genuinely new conversation gets the
         # historical initial-system record; None/empty keep legacy behavior.
+        self._initial_directory_base_instructions = instructions
         self._directory_base_instructions = instructions
         self.work_base_instructions = instructions
         self._work_review_judgment = ""
         self._work_review_boundaries: tuple[dict[str, Any], ...] = ()
         self._work_judgment_mode: Optional[str] = None
         self._work_judgment_dirty: bool = False
+        self._work_judgment_active_binding: Optional[dict[str, Any]] = None
+        self._turn_ephemeral: bool = False
+        self._turn_soul_muted: bool = False
+        self._turn_read_trace: Optional[dict[str, Any]] = None
+        self._turn_personal_context_trace: Optional[dict[str, Any]] = None
         self.work_judgment_resolver: Optional[Callable[..., tuple[dict, dict]]] = None
+        self.personal_context_resolver: Optional[Callable[..., dict[str, Any]]] = None
         self._directory_registry_key = (
             self._tool_directory_registry_key()
             if str(tool_directory or "") and self.tool_loading == "codemode" else None
@@ -1852,43 +1859,144 @@ class TurnEngine:
             return " ".join(parts).strip()
         return ""
 
+    _EPHEMERAL_MEMORY_WRITE_TOOLS = frozenset({
+        "remember", "forget", "memory",
+        "memory_save", "memory_update", "memory_forget",
+        "personal_memory_save", "personal_memory_forget",
+        "bounded_memory_add", "bounded_memory_replace",
+        "bounded_memory_delete", "bounded_memory_merge",
+    })
+    _EPHEMERAL_MEMORY_READ_TOOLS = frozenset({
+        "memory_list", "memory_search", "personal_memory_list",
+        "bounded_memory_read", "bounded_memory_list",
+    })
+
+    @staticmethod
+    def _strip_memory_sections_for_ephemeral(instructions: str) -> str:
+        """Remove any pre-injected personal/bounded/known memory blocks on ephemeral turns."""
+        if not instructions:
+            return instructions
+        text = re.sub(r"\s*<user_memory>.*?</user_memory>\s*", "\n\n", instructions, flags=re.DOTALL)
+        # Strip `## Personal memory` block rendered by format_memory_asset
+        text = re.sub(
+            r"\n*## Personal memory\n.*?(?:on interaction style\.|\Z)",
+            "\n\n",
+            text,
+            flags=re.DOTALL,
+        )
+        # Strip `## Bounded memory (reference, not authority)` block rendered by bounded_memory_block
+        text = re.sub(
+            r"\n*## Bounded memory \(reference, not authority\)\n.*?(?:visible from the NEXT session\.|\Z)",
+            "\n\n",
+            text,
+            flags=re.DOTALL,
+        )
+        # Strip `Known memories (from earlier sessions):` block
+        text = re.sub(
+            r"\n*Known memories \(from earlier sessions\):\n(?:- \[#\d+\][^\n]*\n?)*",
+            "\n\n",
+            text,
+        )
+        return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+    @staticmethod
+    def _strip_soul_section(instructions: str) -> str:
+        if not instructions:
+            return instructions
+        text = re.sub(r"\s*<soul_kdna>.*?</soul_kdna>\s*", "\n\n", instructions, flags=re.DOTALL)
+        return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+    def _prepare_personal_context(
+        self,
+        *,
+        ephemeral: bool = False,
+        soul_muted: bool = False,
+    ) -> None:
+        from .task_judgment import build_personal_context_trace
+
+        self._turn_ephemeral = bool(ephemeral)
+        self._turn_soul_muted = bool(soul_muted)
+        resolved: dict[str, Any] = {}
+        if self.personal_context_resolver is not None:
+            try:
+                resolved = self.personal_context_resolver(
+                    ephemeral=self._turn_ephemeral,
+                    soul_muted=self._turn_soul_muted,
+                ) or {}
+            except Exception:
+                logger.exception("personal_context_resolver failed")
+                resolved = {}
+
+        base = self._directory_base_instructions or ""
+        if self._turn_ephemeral:
+            base = self._strip_memory_sections_for_ephemeral(base)
+        else:
+            mem_block = str(resolved.get("memory_block") or "").strip()
+            if mem_block and mem_block not in base:
+                base = f"{base}\n\n{mem_block}" if base else mem_block
+
+        if self._turn_soul_muted:
+            base = self._strip_soul_section(base)
+        else:
+            soul_block = str(resolved.get("soul_block") or "").strip()
+            if soul_block and soul_block not in base:
+                base = f"{base}\n\n{soul_block}" if base else soul_block
+
+        if base != (self._directory_base_instructions or ""):
+            self._directory_base_instructions = base
+            self._current_instructions = base
+            self._refresh_tool_directory(force=True)
+
+        self._turn_personal_context_trace = build_personal_context_trace(
+            memory_ids=resolved.get("memory_ids") if not self._turn_ephemeral else [],
+            memory_count=resolved.get("memory_count") if not self._turn_ephemeral else 0,
+            soul_active=bool(resolved.get("soul_active")) and not self._turn_soul_muted,
+            soul_topic_count=int(resolved.get("soul_topic_count") or 0) if not self._turn_soul_muted else 0,
+            ephemeral=self._turn_ephemeral,
+        )
+
     def record_auto_judgment_load(
         self, loaded_binding: dict[str, Any], loaded_context: dict[str, Any]
     ) -> None:
         """Record a dynamically loaded confirmed library asset during an Auto-mode turn
         and activate post-write deliverable verification against it."""
-        from .task_judgment import MODE_AUTO, conversation_binding
+        from .task_judgment import MODE_AUTO, build_read_trace, conversation_binding
 
-        existing = conversation_binding(self.messages)
+        existing = self._work_judgment_active_binding or conversation_binding(self.messages)
         if isinstance(existing, dict) and existing.get("mode") == MODE_AUTO:
             loaded_list = existing.setdefault("loaded_assets", [])
-            new_coord = (
-                loaded_binding["asset"]["asset_id"],
-                loaded_binding["asset"]["version"],
-                tuple(loaded_binding["selection"]["judgment_ids"]),
-            )
-            already = any(
-                (
-                    item["asset"]["asset_id"],
-                    item["asset"]["version"],
-                    tuple(item["selection"]["judgment_ids"]),
-                ) == new_coord
-                for item in loaded_list
-            )
-            if not already:
+            new_aid = loaded_binding["asset"]["asset_id"]
+            new_ver = loaded_binding["asset"]["version"]
+            new_jids = tuple(loaded_binding["selection"]["judgment_ids"])
+            replaced = False
+            already = False
+            for idx, item in enumerate(loaded_list):
+                if item["asset"]["asset_id"] == new_aid and item["asset"]["version"] == new_ver:
+                    if tuple(item["selection"]["judgment_ids"]) == new_jids:
+                        already = True
+                    else:
+                        loaded_list[idx] = loaded_binding
+                        replaced = True
+                        self._work_judgment_dirty = True
+                    break
+            if not already and not replaced:
                 loaded_list.append(loaded_binding)
                 self._work_judgment_dirty = True
+            self._work_judgment_active_binding = existing
             self.kdna_active = {
                 "selection_mode": MODE_AUTO,
                 "asset_id": loaded_list[0]["asset"]["asset_id"],
                 "title": loaded_list[0]["asset"].get("title") or "",
                 "version": loaded_list[0]["asset"]["version"],
+                "asset_sha256": loaded_list[0]["asset"].get("asset_sha256") or "",
                 "loaded_assets": [
                     {
                         "asset_id": item["asset"]["asset_id"],
                         "title": item["asset"].get("title") or "",
                         "version": item["asset"]["version"],
+                        "asset_sha256": item["asset"].get("asset_sha256") or "",
                         "judgment_ids": list(item["selection"]["judgment_ids"]),
+                        "truncated_total": int((item.get("read") or {}).get("truncated_total") or 0),
                     }
                     for item in loaded_list
                 ],
@@ -1896,6 +2004,7 @@ class TurnEngine:
                     jid for item in loaded_list for jid in item["selection"]["judgment_ids"]
                 ],
             }
+            self._turn_read_trace = build_read_trace(existing, meta=self.kdna_active)
         block = str(loaded_context.get("block") or "").strip()
         if block and self._work_artifact_review_enabled():
             if not loaded_context.get("meta", {}).get("protected"):
@@ -1922,21 +2031,48 @@ class TurnEngine:
         user_text: str = "",
     ):
         import inspect
-        from .task_judgment import MODE_AUTO, MODE_SELECTED, KdnaTaskBindingError, conversation_binding
+        from .task_judgment import (
+            MODE_AUTO,
+            MODE_SELECTED,
+            KdnaTaskBindingError,
+            build_read_trace,
+            conversation_binding,
+        )
 
         self._work_review_judgment = ""
         self._work_review_boundaries = ()
         self._work_judgment_mode = None
         self._work_judgment_dirty = False
+        self._work_judgment_active_binding = None
         existing = conversation_binding(self.messages)
         if selection is None and existing is None:
+            # Reset base instructions cleanly on turns without explicit work judgment binding
+            # so ephemeral/soul overrides from a previous turn never bleed into this turn,
+            # while preserving any workspace-active capsule attached at engine creation.
+            if self._initial_directory_base_instructions is not None and (
+                self._directory_base_instructions != self._initial_directory_base_instructions
+            ):
+                self._directory_base_instructions = self._initial_directory_base_instructions
+                self._current_instructions = self._directory_base_instructions
+                self._refresh_tool_directory(force=True)
+            self._turn_read_trace = build_read_trace(None, meta=self.kdna_active)
             return None
         if self.work_judgment_resolver is None:
             raise KdnaTaskBindingError("KDNA_WORK_SELECTION_UNAVAILABLE", "this conversation does not support a desktop judgment selection")
-        if selection is not None and any(message.get("role") == "user" for message in self.messages):
-            raise KdnaTaskBindingError("KDNA_WORK_SELECTION_LOCKED", "the initial judgment cannot be changed after the task starts")
+        # Mid-session switching (Turn 2+): when a new `selection` is supplied, resolve it as a fresh
+        # turn delta instead of locking on Turn 1; earlier user messages keep their immutable bindings.
+        effective_existing = None if selection is not None else existing
         resolver = self.work_judgment_resolver
-        existing_protected = isinstance(existing, dict) and existing.get("protected_authorization") is not None
+        existing_protected = (
+            isinstance(effective_existing, dict)
+            and (
+                effective_existing.get("protected_authorization") is not None
+                or any(
+                    isinstance(sub, dict) and sub.get("protected_authorization") is not None
+                    for sub in (effective_existing.get("items") or [])
+                )
+            )
+        )
         accepts_target_model = False
         accepts_user_text = False
         try:
@@ -1956,18 +2092,21 @@ class TurnEngine:
             kwargs["user_text"] = user_text
         if kwargs:
             prepared = await self._interruptible(
-                asyncio.to_thread(resolver, selection, existing, **kwargs),
+                asyncio.to_thread(resolver, selection, effective_existing, **kwargs),
                 None,
             )
         else:
             prepared = await self._interruptible(
-                asyncio.to_thread(resolver, selection, existing), None,
+                asyncio.to_thread(resolver, selection, effective_existing), None,
             )
         if prepared is None or self._cancel.is_set():
             raise KdnaTaskBindingError("KDNA_WORK_SELECTION_INTERRUPTED", "judgment preparation was interrupted")
         binding, context = prepared
         mode = binding.get("mode")
         self._work_judgment_mode = mode
+        self._work_judgment_active_binding = binding
+        if context.get("preloaded_dirty"):
+            self._work_judgment_dirty = True
         block = context["block"]
         self._directory_base_instructions = (f"{self.work_base_instructions}\n\n{block}"
                                              if block else self.work_base_instructions)
@@ -1992,6 +2131,7 @@ class TurnEngine:
             self.kdna_active = None
         if isinstance(block, str) and block.strip():
             self.has_preloaded_private_context = True
+        self._turn_read_trace = build_read_trace(binding, meta=context.get("meta"))
         return binding if selection is not None else None
 
     async def run(
@@ -2005,6 +2145,8 @@ class TurnEngine:
         project_delivery: Optional[dict[str, Any]] = None,
         judgment_selection: Any = None,
         protected_authorization: Any = None,
+        ephemeral: bool = False,
+        soul_muted: bool = False,
         max_steps: Optional[int] = None,
         max_cost_usd: Optional[float] = None,
     ) -> AsyncIterator[Event]:
@@ -2031,6 +2173,7 @@ class TurnEngine:
             protected_authorization=protected_authorization,
             user_text=self._plain_user_text(user_input),
         )
+        self._prepare_personal_context(ephemeral=bool(ephemeral), soul_muted=bool(soul_muted))
         source = _persistable_source(source)
         message: dict[str, Any] = {
             "role": "user",
@@ -2046,6 +2189,10 @@ class TurnEngine:
             message["_client_message_digest"] = client_message_digest
         if work_judgment is not None:
             message["_work_judgment"] = work_judgment
+        if ephemeral:
+            message["_ephemeral"] = True
+        if soul_muted:
+            message["_soul_muted"] = True
         if self.reply_artifact_history and project_delivery is None:
             message["_artifact_turn_id"] = uuid4().hex
         if project_delivery is not None:
@@ -2291,6 +2438,10 @@ class TurnEngine:
         data: dict[str, Any] = {"input": input_, **extra}
         if self.kdna_active is not None:
             data["kdna"] = self.kdna_active
+        if self._turn_read_trace is not None:
+            data["read_trace"] = deepcopy(self._turn_read_trace)
+        if self._turn_personal_context_trace is not None:
+            data["personal_context_trace"] = deepcopy(self._turn_personal_context_trace)
         # **W28 前置小件（2026-09-27 第 50 回合）**：**"本轮含外部内容"标记**在**每一轮开头清空**
         # ——生命周期就是"这一轮"：`TURN_START` 起、`TURN_END` 止（读过的来源记在
         # `self.turn_external_content`，只读、**不阻断任何东西**）。
@@ -2318,6 +2469,12 @@ class TurnEngine:
         self.turn_origin = _normalize_origin(extra.get("source"))
         return Event(EventType.TURN_START, data)
 
+    def _last_user_turn_flags(self) -> tuple[bool, bool]:
+        for msg in reversed(self.messages):
+            if msg.get("role") == "user":
+                return bool(msg.get("_ephemeral")), bool(msg.get("_soul_muted"))
+        return False, False
+
     async def retry(self) -> AsyncIterator[Event]:
         """Re-run the model loop after a provider error — no new user message; the failed
         turn's input is already the tail of history. Guarded on the tail being an error
@@ -2330,6 +2487,8 @@ class TurnEngine:
             return
         self._cancel.clear()
         await self._prepare_work_judgment()
+        ephemeral_flag, soul_muted_flag = self._last_user_turn_flags()
+        self._prepare_personal_context(ephemeral=ephemeral_flag, soul_muted=soul_muted_flag)
         # 阶段 13 (audit fix P0-3①): a retry re-drives the tool loop, so it is a new
         # snapshot turn exactly like `run()`. Without this the retried turn's first write
         # overwrote a file that had no pre-change snapshot at all.
@@ -2379,6 +2538,8 @@ class TurnEngine:
             return
         self._cancel.clear()
         await self._prepare_work_judgment()
+        ephemeral_flag, soul_muted_flag = self._last_user_turn_flags()
+        self._prepare_personal_context(ephemeral=ephemeral_flag, soul_muted=soul_muted_flag)
         # 阶段 13 (audit fix P0-3①): a resume executes the pending tool-calls (including
         # recoverable deletes and writes), so it opens its own snapshot run too.
         self._begin_recovery_turn(pre_turn_message_count=len(self.messages))
@@ -3180,8 +3341,26 @@ class TurnEngine:
                 if not turn.tool_calls and (turn.text or turn.reasoning)
                 else None
             )
+            final_read_trace: Optional[dict[str, Any]] = None
+            final_personal_trace: Optional[dict[str, Any]] = None
+            if not turn.tool_calls and (turn.text or turn.reasoning):
+                from .task_judgment import build_read_trace, conversation_binding
+
+                active_binding = self._work_judgment_active_binding or conversation_binding(self.messages)
+                final_read_trace = build_read_trace(
+                    active_binding,
+                    meta=self.kdna_active,
+                    response_text=turn.text or "",
+                )
+                self._turn_read_trace = final_read_trace
+                if self._turn_personal_context_trace is not None:
+                    final_personal_trace = deepcopy(self._turn_personal_context_trace)
             if compact_kdna is not None:
                 message["kdna"] = compact_kdna
+            if final_read_trace is not None:
+                message["read_trace"] = final_read_trace
+            if final_personal_trace is not None:
+                message["personal_context_trace"] = final_personal_trace
             self.messages.append(message)
             payload: dict[str, Any] = {
                 "text": turn.text,
@@ -3199,6 +3378,10 @@ class TurnEngine:
                 payload["artifact_reply_id"] = artifact_reply_id
             if compact_kdna is not None:
                 payload["kdna"] = compact_kdna
+            if final_read_trace is not None:
+                payload["read_trace"] = final_read_trace
+            if final_personal_trace is not None:
+                payload["personal_context_trace"] = final_personal_trace
             yield Event(EventType.ASSISTANT_MESSAGE, payload)
 
             if not turn.tool_calls:
@@ -4274,10 +4457,10 @@ class TurnEngine:
                 )
                 if preserved is not None:
                     message["_host_shell_invocation"] = preserved
-        # Retrieval already has a hard page limit and continuation offsets.
-        # Spilling it again hides the requested text behind a new locator.
-        # Keep Unicode pages inline too; turn/context budgets apply separately.
-        if tool_call.name == "read_tool_output" and status == "ok":
+        # Retrieval and KDNA judgment loads already enforce strict byte budgets.
+        # Spilling them hides the requested text / binding judgment standards behind a locator.
+        # Keep Unicode pages and loaded KDNA blocks inline; turn/context budgets apply separately.
+        if tool_call.name in {"read_tool_output", "kdna_library_load", "kdna_library_search"} and status == "ok":
             return message
         # **W33 补半件（第 109 回合）**：**截断层在最外层**（先判"极端长"）——
         # 撞到就"留头 200 行 ＋ 全文落盘"；没撞到再走 W33 那层"单条 2,000 字符"。
@@ -5798,6 +5981,21 @@ class TurnEngine:
         所以上面那层"失败信封"的判读一个字都不用改。
         """
 
+        if self._turn_ephemeral:
+            if tool_call.name in self._EPHEMERAL_MEMORY_WRITE_TOOLS:
+                return {
+                    "ok": False,
+                    "code": "EPHEMERAL_TURN_MEMORY_WRITE_BLOCKED",
+                    "error": "Ephemeral turn: memory writes and Soul extraction are disabled.",
+                }
+            if tool_call.name in self._EPHEMERAL_MEMORY_READ_TOOLS:
+                return {
+                    "ok": True,
+                    "ephemeral": True,
+                    "items": [],
+                    "memory": [],
+                    "note": "Ephemeral turn: memory reads are disabled.",
+                }
         self._note_shell_scope_before_execution(tool_call)
         if self.registry.get(tool_call.name) is not None:
             return self.registry.execute(tool_call.name, tool_call.arguments)
@@ -6372,10 +6570,14 @@ class TurnEngine:
         if self._work_judgment_dirty:
             from .task_judgment import binding_detail, conversation_binding
 
-            existing = conversation_binding(self.messages)
+            existing = self._work_judgment_active_binding or conversation_binding(self.messages)
             if existing is not None:
                 data["work_judgment"] = binding_detail(existing)
             self._work_judgment_dirty = False
+        if self._turn_read_trace is not None:
+            data["read_trace"] = deepcopy(self._turn_read_trace)
+        if self._turn_personal_context_trace is not None:
+            data["personal_context_trace"] = deepcopy(self._turn_personal_context_trace)
         return Event(EventType.TURN_END, data)
 
     def _shell_progress(
@@ -6581,17 +6783,19 @@ class TurnEngine:
             result_preview=_preview(result),
         )
         rule = self._standing_notes.pop(tool_call.id, "")
-        return Event(
-            EventType.TOOL_FINISHED,
-            {
-                "tool_call_id": tool_call.id, "name": tool_call.name,
-                "status": status,
-                "result_preview": _preview(result),
-                **({"artifact_reply_id": artifact_reply_id} if artifact_reply_id is not None else {}),
-                **({"display": display} if display else {}),
-                **({"standing_rule": rule} if rule else {}),
-            },
-        )
+        tool_event_data: dict[str, Any] = {
+            "tool_call_id": tool_call.id, "name": tool_call.name,
+            "status": status,
+            "result_preview": _preview(result),
+            **({"artifact_reply_id": artifact_reply_id} if artifact_reply_id is not None else {}),
+            **({"display": display} if display else {}),
+            **({"standing_rule": rule} if rule else {}),
+        }
+        if self._turn_read_trace is not None:
+            from .providers.dual_routing import is_kdna_judgment_tool
+            if is_kdna_judgment_tool(tool_call.name):
+                tool_event_data["read_trace"] = deepcopy(self._turn_read_trace)
+        return Event(EventType.TOOL_FINISHED, tool_event_data)
 
     def _audit(self, tool_call: ToolCall, **event: Any) -> None:
         if self.audit_sink is None:
@@ -7047,6 +7251,7 @@ class TurnEngine:
             "source", "_display", "ts", "reasoning", "usage", "_model_source",
             "_client_message_id", "_client_message_digest", "_work_judgment",
             "kdna",  # compact text-free per-turn KDNA attribution sidecar (display/reload only)
+            "read_trace", "personal_context_trace", "_ephemeral", "_soul_muted",
             "_artifact_turn_id", "_artifact_steering", "_artifact_write_uncertain", "_artifact_reply",
             "_artifact_readback",  # host receipt from the existing read tool
             "_artifact_review_attempted", "_artifact_review_dispatch", "_artifact_review_evidence",

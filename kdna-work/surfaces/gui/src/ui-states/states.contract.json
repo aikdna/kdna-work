@@ -1999,8 +1999,8 @@
       ],
       "covered_by": {
         "vitest": [
-          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×2 (handle: data-surface + \"kdna\")",
-          "kdna-work/surfaces/gui/src/components/KdnaPanel.test.tsx ×9 (handle: <KdnaPanel)",
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×1 (handle: data-surface + \"kdna\")",
+          "kdna-work/surfaces/gui/src/components/KdnaPanel.test.tsx ×4 (handle: <KdnaPanel)",
           "kdna-work/surfaces/gui/src/designTokens.test.ts ×1 (handle: KdnaPanel)"
         ],
         "e2e": [
@@ -2496,6 +2496,9 @@
         ],
         [
           "gallery-link"
+        ],
+        [
+          "settings-reader-view-style"
         ],
         [
           "settings-update-failed"
@@ -3487,7 +3490,7 @@
     },
     "gates": {
       "vitest": {
-        "files": 208,
+        "files": 209,
         "states": 52
       },
       "e2e": {

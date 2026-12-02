@@ -298,8 +298,8 @@ describe("live session cost limits", () => {
     } }));
     expect(limitRequests()).toEqual([limitsPath(first.id), limitsPath(first.id)]);
     await act(async () => oldResponse.resolve(response(99)));
-    fireEvent.click(await screen.findByTestId("turn-cost-meter-trigger"));
-    expect((screen.getByTestId("turn-cost-limit-turn-input") as HTMLInputElement).value).toBe("2.5");
+    const chip = await screen.findByTestId("usage-chip");
+    await waitFor(() => expect(chip.getAttribute("data-turn-cost-limit")).toBe("2.5"));
   });
 });
 
@@ -456,6 +456,8 @@ it("keeps the exact Reader draft through Cancel and replaces it only after a con
   const summary = () => screen.getByTestId("work-judgment-read").textContent;
   const open = async () => {
     fireEvent.click(change);
+    const outer = within(screen.getByRole("dialog", { name: "Select judgment assets" }));
+    fireEvent.click(await outer.findByTestId(`work-multi-fine-${current.asset_id}@${current.version}`));
     const modal = within(screen.getByRole("dialog", { name: "Choose judgments" }));
     expect((await modal.findByTestId(`work-select-judgment-${original.judgment_id}`) as HTMLInputElement).checked).toBe(true);
     expect(modal.getByTestId(`work-select-asset-${current.asset_id}@${current.version}`).getAttribute("aria-pressed")).toBe("true");
@@ -493,35 +495,27 @@ it("keeps the exact Reader draft through Cancel and replaces it only after a con
 });
 
 describe("retained KDNA management entry", () => {
-  it("lets an already active cold-start account manage its real asset, then clears that entry at the account wall", async () => {
+  it("opens the 3-layer Active Context rail and Judgment Asset Library cleanly without legacy activation writes, then resets at the account wall", async () => {
     api.realSidebar = true; api.realRail = true; api.realKdnaPanel = true;
     localStorage.setItem("coworker:rail-open:v1", "1");
     api.health.mockResolvedValue({ ...health, default_workspace: "/ws" });
-    const assetPath = "/ws/kdna-samples/judgment.kdna";
-    const record = { path: assetPath, name: "Persisted judgment", asset_id: "kdna:example:content-review", version: "1.0.0",
-      state: "active", profile: "default", activated_at: "2026-10-08T01:00:00Z", plan_summary: {}, capsule_summary: {} };
     const writes = vi.fn();
     vi.stubGlobal("fetch", async (url: RequestInfo | URL) => {
       const path = new URL(String(url), "http://test").pathname;
       if (/\/v1\/kdna\/(?:sample\/install|inspect|validate|plan-load|load|activate|deactivate|activation\/state)$/.test(path)) writes(path);
-      const data = path === "/v1/kdna/activation" ? { workspace: "/ws", active: assetPath, active_record: record, assets: [record] }
-        : path === "/v1/kdna/assets" ? { assets: [{ path: assetPath, name: "judgment.kdna", relative: "kdna-samples/judgment.kdna", size_bytes: 6531 }] }
-        : path === "/v1/kdna/status" ? { workspace: "/ws", cli: { kdna: { available: true, command: ["kdna"] } } }
-        : path === "/v1/kdna/lineage" ? { ok: true, title: record.name, summary: "A real persisted asset" }
+      const data = path === "/v1/library/status" ? { ok: true, root: "/ws/.kdna", index_health: "ok", schema_version: 2, asset_count: 0, assets_dir: "/ws/.kdna/assets" }
+        : path === "/v1/library/assets" || path === "/v1/library/personal/assets" ? { ok: true, assets: [] }
         : path === "/v1/super-assistant" ? { ok: true, authenticated: false, context: "local" }
-        : path === "/v1/projects" ? { ok: true, projects: [], team: [], residents: [] } : {};
+        : path === "/v1/projects" ? { ok: true, projects: [], team: [], residents: [] } : { ok: true };
       return { ok: true, json: async () => data } as Response;
     });
     await enter(); await ready();
     fireEvent.click(screen.getByTestId("rail-add-view"));
     fireEvent.click(screen.getByTestId("rail-add-kdna"));
-    const active = await screen.findByTestId("rail-kdna-active");
-    expect(screen.queryByTestId("rail-kdna-create")).toBeNull();
-    fireEvent.click(within(active).getByRole("button", { name: i18n.t("railKdna.manage") }));
-    const asset = await screen.findByText("judgment.kdna");
-    expect(asset.closest("[hidden]")).toBeNull();
-    fireEvent.click(asset);
-    expect((await screen.findByRole("button", { name: i18n.t("panel.deactivate") })).closest("[hidden]")).toBeNull();
+    const panel = await screen.findByTestId("active-context-panel");
+    fireEvent.click(within(panel).getByTestId("rail-kdna-pick"));
+    const library = await screen.findByTestId("kdna-real-library-section");
+    expect(library.closest("[hidden]")).toBeNull();
     expect(writes).not.toHaveBeenCalled();
 
     api.wall.mockResolvedValue({ enabled: true, signed_in: false });
@@ -1591,6 +1585,7 @@ describe("session entry sequencing", () => {
     await screen.findByRole("dialog", { name: "setup" }, { timeout: 3000 });
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(api.inbox).not.toHaveBeenCalled();
+    api.settings.mockResolvedValue({ ...settings, onboarded: true });
     fireEvent.click(screen.getByRole("button", { name: "skip setup" }));
     // Skipping setup must not stack a second entry dialog: the Cowork first screen is the app.
     await waitFor(() => expect(api.sockets).toHaveLength(1));
@@ -1729,11 +1724,12 @@ describe("session entry sequencing", () => {
     await act(async () => pending.reject(new Error("obsolete inbox failure")));
     expect(screen.queryByTestId("prompt-response-error")).toBeNull();
     api.inbox.mockResolvedValue([]); fireEvent.click(screen.getByRole("button", { name: "skip setup" }));
-    expect(screen.getByRole("textbox")).toBe(box); expect(box.value).toBe("retained draft");
+    const restoredBox = screen.getByRole("textbox") as HTMLTextAreaElement;
+    expect(restoredBox.value).toBe("retained draft");
     expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
     await act(async () => oldSocket.callbacks.onEvent({ type: "mode_changed", data: { session_id: oldSocket.id, mode: "auto" } }));
     expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
-    await ready("INVALID"); fireEvent.keyDown(box, { key: "Enter" }); expect(api.send).not.toHaveBeenCalled();
+    await ready("INVALID"); fireEvent.keyDown(restoredBox, { key: "Enter" }); expect(api.send).not.toHaveBeenCalled();
     await ready(); expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false);
   });
   it("a refused permission-mode change keeps the product's words, never String(error)", async () => {
@@ -2216,8 +2212,7 @@ describe("choosing a workspace for a new task", () => {
     fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [attachment] } });
     await screen.findByText(attachment.name);
     fireEvent.click(screen.getByTestId("work-judgment-choose"));
-    fireEvent.click(screen.getByTestId("work-select-mode-selected"));
-    fireEvent.click(await screen.findByTestId(`work-select-asset-${asset.asset_id}@${asset.version}`));
+    fireEvent.click(await screen.findByTestId(`work-multi-fine-${asset.asset_id}@${asset.version}`));
     fireEvent.click(await screen.findByTestId(`work-select-judgment-${judgment.judgment_id}`));
     fireEvent.click(screen.getByTestId("work-judgment-confirm"));
 
@@ -2265,8 +2260,7 @@ describe("choosing a workspace for a new task", () => {
     fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [attachment] } });
     await screen.findByText(attachment.name);
     fireEvent.click(screen.getByTestId("work-judgment-choose"));
-    fireEvent.click(screen.getByTestId("work-select-mode-selected"));
-    fireEvent.click(await screen.findByTestId(`work-select-asset-${asset.asset_id}@${asset.version}`));
+    fireEvent.click(await screen.findByTestId(`work-multi-fine-${asset.asset_id}@${asset.version}`));
     fireEvent.click(await screen.findByTestId(`work-select-judgment-${judgment.judgment_id}`));
     fireEvent.click(screen.getByTestId("work-judgment-confirm"));
 

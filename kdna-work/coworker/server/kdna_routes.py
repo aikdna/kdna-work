@@ -50,12 +50,19 @@ if getattr(_sys, "frozen", False):
     _SAMPLE_DIR = Path(_sys._MEIPASS) / "coworker" / "data" / "samples"  # type: ignore[attr-defined]
 else:
     _SAMPLE_DIR = Path(__file__).resolve().parent.parent / "data" / "samples"
-_SAMPLE_NAME = "judgment.kdna"
+_SAMPLE_NAME = "kdna-whitepaper-1.0.2.zh-CN.kdna"
+_SAMPLE_NAME_EN = "kdna-whitepaper-1.0.2.en.kdna"
 
 
-def sample_source_path() -> Optional[Path]:
-    """The bundled first-run sample asset path (None when not bundled)."""
-    src = _SAMPLE_DIR / _SAMPLE_NAME
+def sample_source_path(lang: str = "zh-CN") -> Optional[Path]:
+    """The bundled built-in starter sample asset path (bilingual KDNA Whitepaper 1.0.2)."""
+    from .library_routes import find_bundled_encyclopedia_file
+
+    _, found = find_bundled_encyclopedia_file(lang or "zh-CN")
+    if found is not None and found.is_file():
+        return found
+    filename = _SAMPLE_NAME_EN if str(lang or "").strip().lower() == "en" else _SAMPLE_NAME
+    src = _SAMPLE_DIR / filename
     return src if src.is_file() else None
 
 
@@ -213,9 +220,9 @@ def _resolve_contained_path(
     )
 
 
-def install_sample_to(workspace: str) -> dict[str, Any]:
-    """Copy the bundled sample into ``<workspace>/kdna-samples`` (idempotent)."""
-    src = sample_source_path()
+def install_sample_to(workspace: str, *, lang: str = "zh-CN") -> dict[str, Any]:
+    """Copy the bundled bilingual Whitepaper 1.0.2 into ``<workspace>/kdna-samples`` (idempotent)."""
+    src = sample_source_path(lang)
     if src is None:
         return {"ok": False, "error": "sample asset not bundled"}
     try:
@@ -223,7 +230,7 @@ def install_sample_to(workspace: str) -> dict[str, Any]:
     except (ValueError, OSError) as exc:
         return {"ok": False, "error": "KDNA_PATH_INVALID", "message": str(exc)}
     dest_dir = ws_root / "kdna-samples"
-    dest = dest_dir / _SAMPLE_NAME
+    dest = dest_dir / src.name
     if dest_dir.is_symlink() or dest.is_symlink():
         return {
             "ok": False,
@@ -372,31 +379,49 @@ def register_kdna_routes(app, manager) -> None:
         return _core.lineage(abs_asset, workspace=ws)
 
     # ------------------------------------------------------------------ #
-    # GET /v1/kdna/sample — metadata for the bundled first-run sample
+    # GET /v1/kdna/sample — metadata for the bundled bilingual Whitepaper 1.0.2
     # ------------------------------------------------------------------ #
     @app.get("/v1/kdna/sample")
-    def kdna_sample() -> dict[str, Any]:
-        src = sample_source_path()
+    def kdna_sample(lang: str = "zh-CN") -> dict[str, Any]:
+        import hashlib
+        from ..tools.kdna_library import _native_manifest
+
+        src = sample_source_path(lang)
         if src is None:
             return {"ok": False, "available": False, "error": "sample asset not bundled"}
-        info = _core.lineage(str(src))
+        raw = src.read_bytes()
+        sha = "sha256:" + hashlib.sha256(raw).hexdigest()
+        manifest = _native_manifest(src)
         return {
             "ok": True,
             "available": True,
-            "name": _SAMPLE_NAME,
-            "size_bytes": src.stat().st_size,
-            "info": info if info.get("ok") else None,
+            "name": src.name,
+            "asset_id": manifest.get("asset_id") or "asset:kdna-whitepaper",
+            "version": manifest.get("version") or "1.0.2",
+            "title": manifest.get("title") or ("KDNA Whitepaper" if lang == "en" else "KDNA 白皮书"),
+            "language": "en" if str(lang or "").strip().lower() == "en" else "zh-CN",
+            "format_version": manifest.get("format_version") or "0.6.0",
+            "sha256": sha,
+            "size_bytes": len(raw),
+            "info": {
+                "ok": True,
+                "asset_id": manifest.get("asset_id") or "asset:kdna-whitepaper",
+                "version": manifest.get("version") or "1.0.2",
+                "title": manifest.get("title") or "",
+                "summary": manifest.get("summary") or "",
+                "license": manifest.get("license"),
+            },
         }
 
     # ------------------------------------------------------------------ #
     # POST /v1/kdna/sample/install — copy the bundled sample into workspace
     # ------------------------------------------------------------------ #
     @app.post("/v1/kdna/sample/install")
-    def kdna_sample_install() -> Any:
+    def kdna_sample_install(lang: str = "zh-CN") -> Any:
         ws = _ws()
         if not ws:
             return {"ok": False, "error": "no workspace configured"}
-        res = install_sample_to(ws)
+        res = install_sample_to(ws, lang=lang)
         if not res.get("ok") and res.get("error") in (
             "KDNA_PATH_INVALID",
             "KDNA_PATH_SYMLINK_FORBIDDEN",

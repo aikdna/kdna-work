@@ -23,7 +23,7 @@ from coworker.server.manager import _write_asset_reference
 from coworker.tools.kdna_activation import KdnaActivationStore
 from coworker.tools.kdna_library import KdnaLibrary
 
-STANDIN = Path(__file__).resolve().parents[1] / "coworker" / "data" / "samples" / "judgment.kdna"
+STANDIN = Path(__file__).resolve().parents[1] / "coworker" / "data" / "samples" / "kdna-whitepaper-1.0.2.zh-CN.kdna"
 
 
 def _activate(workspace: Path) -> dict:
@@ -56,7 +56,7 @@ def test_slot3_adopted_items_carry_stable_coordinates(tmp_path):
     adopted = active_asset_meta(tmp_path)["adopted"]
     assert adopted, "the stand-in capsule renders items, so the projection must not be empty"
     for item in adopted:
-        assert item["section"] in {"highest_question", "axioms", "boundaries", "patterns", "value_order"}
+        assert item["section"] in {"highest_question", "axioms", "boundaries", "patterns", "value_order", "judgments", "misuse", "exceptions"}
         assert isinstance(item["index"], int) and item["index"] >= 1
         assert len(item["digest"]) == 12
     # 同一条目两次读到的坐标必须一样（"稳定 key"这一半是我们能保证的）
@@ -68,7 +68,9 @@ def test_slot3_projection_does_not_copy_the_item_text(tmp_path):
     """边界：投影**只给坐标不给正文**（正文已经在注入的 capsule 块里，别把它抄第二遍）。"""
     _activate(tmp_path)
     for item in active_asset_meta(tmp_path)["adopted"]:
-        assert set(item) == {"section", "index", "digest"}
+        keys = set(item)
+        assert {"section", "index", "digest"} <= keys
+        assert keys <= {"section", "index", "digest", "judgment_id"}
 
 
 def test_slot3_no_record_means_no_adopted():

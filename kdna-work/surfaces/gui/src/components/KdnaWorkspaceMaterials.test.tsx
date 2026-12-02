@@ -147,36 +147,17 @@ it("keeps the source through an ordinary revision, a first replacement and an ex
   expect(requests.map(request => request.route)).toEqual(["extract", "save", "revise", "revise", "revise", "revise"]);
 });
 
-it("removes kdna-studio-preview header noise and hydrates persisted domains in KdnaWorkspace", async () => {
+it("removes kdna-studio-preview header noise and renders clean Judgment Asset Library and Notes pillars", async () => {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string) => {
-      if (String(url).endsWith("/v1/kdna/domains")) {
-        return {
-          ok: true,
-          json: async () => ({
-            ok: true,
-            domains: [
-              {
-                id: "domain-persisted-ws",
-                name: "写作规范",
-                focus: "让结论先于背景出现",
-                sources: [],
-                documentIds: [],
-              },
-            ],
-          }),
-        };
-      }
-      return { ok: true, json: async () => ({ ok: true, assets: [] }) };
-    }),
+    vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, assets: [] }) })),
   );
 
   const { container, rerender } = render(<KdnaWorkspace active assetRequest={{ key: 2, view: "manage" }} />);
   await waitFor(() => expect(container.querySelector(".kdna-studio-preview")).toBeNull());
   expect(screen.queryByText("界面预览")).toBeNull();
+  expect(await screen.findByTestId("kdna-real-library-section")).toBeTruthy();
 
-  rerender(<KdnaWorkspace active assetRequest={{ key: 3, view: "domains" }} />);
-  expect(await screen.findByText("写作规范")).toBeTruthy();
-  expect(screen.getByText("让结论先于背景出现")).toBeTruthy();
+  rerender(<KdnaWorkspace active assetRequest={{ key: 3, view: "notes" }} />);
+  expect(await screen.findByTestId("kdna-notes-view")).toBeTruthy();
 });

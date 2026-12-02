@@ -48,7 +48,7 @@ type ServerProcess = sidecar_watch::SidecarWatch<Child>;
 /// The active keep-awake guard while keep-awake is on (None when off). Dropping the guard
 /// releases the hold (kills `caffeinate` on macOS, clears the execution state on Windows).
 struct KeepAwake(Mutex<Option<KeepAwakeGuard>>);
-struct DesktopStateDir(PathBuf);
+pub(crate) struct DesktopStateDir(pub(crate) PathBuf);
 
 struct TrayItems {
     quick_ask: MenuItem<tauri::Wry>,
@@ -832,6 +832,11 @@ pub fn run() {
             kdna_file_io::read_claimed_kdna_bytes,
             kdna_file_io::release_kdna_selection,
             kdna_file_io::save_kdna_original,
+            kdna_file_io::list_bundled_samples,
+            kdna_file_io::select_bundled_sample,
+            kdna_file_io::list_recent_kdna_assets,
+            kdna_file_io::record_recent_kdna_asset,
+            kdna_file_io::remove_recent_kdna_asset,
         ])
         .setup(move |app| {
             let desktop_state = &app.state::<DesktopStateDir>().inner().0;
@@ -920,7 +925,7 @@ pub fn run() {
             //    Overlay title bar (macOS): traffic lights float over the edge-to-edge UI.
             let mut builder =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    .title("kdna work")
+                    .title("KDNA Work")
                     .inner_size(1360.0, 900.0)
                     .min_inner_size(980.0, 640.0)
                     // Let the WEBVIEW receive OS file drags: Tauri's own drag-drop handler
@@ -973,7 +978,7 @@ pub fn run() {
             // it for light/dark automatically — not the full-color app icon.
             let tray_icon = tauri::image::Image::new(include_bytes!("../icons/tray.rgba"), 44, 44);
             TrayIconBuilder::new()
-                .tooltip("kdna work")
+                .tooltip("KDNA Work")
                 .icon(tray_icon)
                 .icon_as_template(true)
                 .menu(&menu)
