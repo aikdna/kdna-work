@@ -42,6 +42,37 @@ pub mod sidecar_watch;
 pub mod terminal;
 // Safe `.kdna` cold/hot open handover queue, opaque selection_id leases, and atomic original export.
 pub mod kdna_file_io;
+// Native OS biometric/passcode authentication IPC for Soul KDNA fork export.
+pub mod os_auth;
+
+const DEFAULT_QUICK_ASK_SHORTCUT: &str = "CommandOrControl+Shift+Space";
+
+fn read_quick_ask_shortcut_pref(state: &Path) -> String {
+    if let Ok(env_val) = std::env::var("KDNAWORK_QUICK_ASK_SHORTCUT") {
+        let trimmed = env_val.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    std::fs::read_to_string(state.join("desktop.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| {
+            v.get("quick_ask_shortcut")
+                .and_then(|s| s.as_str())
+                .map(|s| s.trim().to_string())
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_QUICK_ASK_SHORTCUT.to_string())
+}
+
+fn trigger_quick_ask(app: &tauri::AppHandle) {
+    show_main(app);
+    let _ = app.emit("coworker:quick-ask", ());
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.eval("window.dispatchEvent(new CustomEvent('coworker:quick-ask'))");
+    }
+}
 
 /// The owner of the sidecar child and its restart worker.
 type ServerProcess = sidecar_watch::SidecarWatch<Child>;
@@ -285,9 +316,15 @@ fn read_keep_awake_pref(state: &Path) -> bool {
 
 fn write_keep_awake_pref(state: &Path, enabled: bool) {
     let _ = std::fs::create_dir_all(state);
+    let mut obj = std::fs::read_to_string(state.join("desktop.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    obj.insert("keep_awake".to_string(), serde_json::Value::Bool(enabled));
     let _ = std::fs::write(
         state.join("desktop.json"),
-        serde_json::json!({ "keep_awake": enabled }).to_string(),
+        serde_json::Value::Object(obj).to_string(),
     );
 }
 
@@ -766,6 +803,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(DesktopStateDir(state))
+        .manage(os_auth::AuthSecret(api_token.clone()))
         .manage(kdna_file_io::KdnaFileState::default())
         // MUST be the first plugin: when a second launch happens (e.g. the user relaunches
         // while the window is closed-to-tray, or double-clicks a `.kdna` file on Windows/Linux),
@@ -799,10 +837,22 @@ pub fn run() {
         // Self-controlled auto-update (A1): the plugin provides the check/verify/
         // install machinery; the channel + feed are ours (see src/updater.rs).
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // System-wide Quick Capture hotkey (`⌘⇧Space` / `Ctrl+Shift+Space`), active even
+        // when unfocused or hidden to the system tray.
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        trigger_quick_ask(app);
+                    }
+                })
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             updater::check_for_update,
             updater::apply_update,
             updater::current_update_channel,
+            os_auth::authenticate_os_user,
             pick_folder,
             pick_file,
             get_autostart,
@@ -983,14 +1033,7 @@ pub fn run() {
                 .icon_as_template(true)
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
-                    "quick-ask" => {
-                        show_main(app);
-                        if let Some(w) = app.get_webview_window("main") {
-                            let _ = w.eval(
-                                "window.dispatchEvent(new CustomEvent('coworker:quick-ask'))",
-                            );
-                        }
-                    }
+                    "quick-ask" => trigger_quick_ask(app),
                     "open" => show_main(app),
                     "settings" => {
                         show_main(app);
@@ -1004,6 +1047,19 @@ pub fn run() {
                     _ => {}
                 })
                 .build(app)?;
+
+            // 3b. Register system-wide global shortcut (`CommandOrControl+Shift+Space` by default,
+            // configurable via `desktop.json` `quick_ask_shortcut` or `KDNAWORK_QUICK_ASK_SHORTCUT`).
+            // Failure to grab a taken hotkey is logged, never fatal to desktop startup.
+            {
+                use tauri_plugin_global_shortcut::GlobalShortcutExt;
+                let shortcut_spec = read_quick_ask_shortcut_pref(desktop_state);
+                if let Err(err) = app.global_shortcut().register(shortcut_spec.as_str()) {
+                    eprintln!(
+                        "[kdna-work] global shortcut {shortcut_spec:?} could not be registered: {err}"
+                    );
+                }
+            }
 
             // 4. Auto-update: check this build's channel feed a few seconds in
             //    (deferred so startup isn't slowed by the network round-trip).

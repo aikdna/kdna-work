@@ -146,6 +146,8 @@ import {
   type WorkspaceAutonomyMode,
 } from "./components/CommandPalette";
 import { QuickCaptureModal, useQuickCaptureShortcut } from "./components/QuickCaptureModal";
+import { ChatHistoryMemoryDrawer, type ChatDrawerTab } from "./components/ChatHistoryMemoryDrawer";
+import { createNote, createUnifiedMemory } from "./api/soulMemoryNotes";
 import { FeedbackToJudgmentSheet } from "./components/FeedbackToJudgmentSheet";
 import { listTurnCheckpoints, type TurnCheckpoint } from "./api/turnCheckpoints";
 import type { AssetTaskRerunPayload } from "./api/kdnaFeedback";
@@ -166,7 +168,7 @@ import { getSessionLimits } from "./api/routingAndLimits";
 import { useKdnaFact } from "./useKdnaFact";
 import { IntegrationsView } from "./components/IntegrationsView";
 import { kdnaNavigationView, type KdnaNavigationView } from "./components/KdnaNavigationModel";
-import { KdnaPanel } from "./components/KdnaPanel";
+import { KdnaPanel, type CreationStudioSeed } from "./components/KdnaPanel";
 import { useReaderViewStyle } from "./components/KdnaEmbeddedReader";
 import { SettingsView, type SetTab } from "./components/SettingsView";
 import { PersonaView } from "./components/PersonaView";
@@ -615,11 +617,42 @@ export function App() {
   // `memberId`：点**员工行**时带上 ⇒ 进"员工界面"（Owner 20:5x 定稿：点员工＝一个人＋一条流）。
   const [projectSelection, setProjectSelection] = useState<{id: string; taskId?: string; memberId?: string} | null>(null);
   const [kdnaVisited, setKdnaVisited] = useState(false);
+  const kdnaVisitedRef = useRef(false);
+  kdnaVisitedRef.current = kdnaVisited;
+  const [kdnaStudioSeed, setKdnaStudioSeed] = useState<CreationStudioSeed | null>(null);
+  const openCreationStudioWithSeed = useCallback((seed?: CreationStudioSeed | null) => {
+    if (!kdnaVisitedRef.current && seed?.startingPath) {
+      setKdnaStudioSeed(seed);
+    }
+    setSurface("kdna");
+  }, []);
+  useEffect(() => {
+    const onOpenStudio = (event: Event) => {
+      const detail = (event as CustomEvent<CreationStudioSeed>).detail;
+      openCreationStudioWithSeed(detail);
+    };
+    window.addEventListener("coworker:open-creation-studio", onOpenStudio);
+    return () => window.removeEventListener("coworker:open-creation-studio", onOpenStudio);
+  }, [openCreationStudioWithSeed]);
   const [kdnaAssetRequest, setKdnaAssetRequest] = useState<{ key: number; path?: string; documentId?: string; view?: KdnaNavigationView; scope?: string }>({ key: 0 });
   const [kdnaCurrentView, setKdnaCurrentView] = useState("manage");
   const [kdnaRecent, setKdnaRecent] = useState<{ scope: string; assets: {path: string; name: string}[] }>({scope: "", assets: []});
   const [kdnaLibraryKey, setKdnaLibraryKey] = useState(0);
+  const [kdnaSoulKey, setKdnaSoulKey] = useState(0);
   const [kdnaReaderTabCount, setKdnaReaderTabCount] = useState(0);
+  const [soulCandidateCount, setSoulCandidateCount] = useState(0);
+  const [soulCandidateDismissed, setSoulCandidateDismissed] = useState(false);
+  const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
+  const [chatDrawerTab, setChatDrawerTab] = useState<ChatDrawerTab>("history");
+  const openChatDrawer = useCallback((tab: ChatDrawerTab = "history") => {
+    setChatDrawerTab(tab);
+    setChatDrawerOpen(true);
+  }, []);
+  const openSoulScreen = useCallback(() => {
+    setSoulCandidateDismissed(true);
+    setKdnaSoulKey((k) => k + 1);
+    setSurface("kdna");
+  }, []);
   const [kdnaReaderJump, setKdnaReaderJump] = useState<{
     key: number;
     assetId: string;
@@ -978,6 +1011,7 @@ export function App() {
     if (wallGate || !accountReady) {
       setPaletteOpen(false);
       setQuickCaptureOpen(false);
+      setChatDrawerOpen(false);
     }
   }, [wallGate, accountReady]);
   useEffect(() => {
@@ -3401,6 +3435,24 @@ export function App() {
         window.dispatchEvent(new CustomEvent("coworker:library-changed"));
         return;
       }
+      if (msg.type === "soul_candidates_updated") {
+        const d = (msg.data ?? {}) as Record<string, unknown>;
+        const nextCount = Number(d.pending_count ?? d.count ?? d.added_count ?? 0);
+        if (Number.isFinite(nextCount)) {
+          setSoulCandidateCount(nextCount);
+          if (nextCount > 0) setSoulCandidateDismissed(false);
+        }
+        window.dispatchEvent(new CustomEvent("coworker:soul-candidates-updated", { detail: msg.data }));
+        return;
+      }
+      if (msg.type === "memory_updated") {
+        window.dispatchEvent(new CustomEvent("coworker:memory-updated", { detail: msg.data }));
+        return;
+      }
+      if (msg.type === "notes_updated") {
+        window.dispatchEvent(new CustomEvent("coworker:notes-updated", { detail: msg.data }));
+        return;
+      }
       if (msg.type === "data_changed") {
         const scope = (msg.data ?? {}).scope;
         if (scope === "library") {
@@ -3982,6 +4034,10 @@ export function App() {
       (rawSurface !== "employee" || employeeHistoryReady),
   });
   const kdnaScope = JSON.stringify([draftOwner, wallCheckEpoch, workspace || ""]);
+  const openNotesScreen = useCallback(() => {
+    setKdnaAssetRequest((value) => ({ key: value.key + 1, view: "notes", scope: kdnaScope }));
+    setSurface("kdna");
+  }, [kdnaScope]);
   useEffect(() => {
     setEphemeral(false);
     setSoulMuted(false);
@@ -4765,6 +4821,10 @@ export function App() {
           onAssetOpened={(asset) => setKdnaRecent(value => ({scope:kdnaScope, assets:[asset, ...(value.scope === kdnaScope ? value.assets : []).filter(a => a.path !== asset.path)].slice(0,8)}))}
           onSampleHandled={() => setKdnaSampleKey(0)}
           openCreateKey={kdnaCreateKey} openLibraryKey={kdnaLibraryKey} openSampleKey={kdnaSampleKey}
+          openSoulKey={kdnaSoulKey}
+          initialSeed={kdnaStudioSeed}
+          onSeedConsumed={() => setKdnaStudioSeed(null)}
+          onSoulStatusChanged={(st) => setSoulCandidateCount(st.pending_candidate_count)}
           onCreateConversation={() => setCreateKdnaOpen(true)}
           onStartTask={assistantConversation ? undefined : startTaskWithJudgment}
           onRerunTask={assistantConversation ? undefined : (payload: AssetTaskRerunPayload) => {
@@ -4992,7 +5052,18 @@ export function App() {
             cannot move the panel, the transcript or the composer. Its doors are the only
             interactive things inside it, and every one of them goes to the surface that OWNS the
             fact — the card itself writes nothing. */}
-        <div className={"main-workspace" + (railHidden ? " rail-hidden" : "")}>
+        <div
+          className={"main-workspace" + (railHidden ? " rail-hidden" : "")}
+          onClick={(event) => {
+            const target = event.target as HTMLElement | null;
+            if (!target?.closest) return;
+            if (target.closest('[data-testid="trace-pill-memory"], [data-testid="active-context-memory"]')) {
+              openChatDrawer("memory");
+            } else if (target.closest('[data-testid="trace-pill-soul"], [data-testid="active-context-soul-status"]')) {
+              openSoulScreen();
+            }
+          }}
+        >
           {/* Step 8 (D18): `first-screen` switches this column into the centred hero layout —
               the whole group (title / segment / chips / box / strip) is centred as ONE block in
               the column instead of being stacked at its bottom. A conversation (and every other
@@ -5148,6 +5219,16 @@ export function App() {
                       <Icon name="globe" size={18} />
                     </button>
                   )}
+                  <button
+                    className="session-action-btn"
+                    data-testid="session-action-drawer"
+                    aria-label={t("chatDrawer.drawerBtnLabel")}
+                    title={t("chatDrawer.drawerBtnHint")}
+                    aria-expanded={chatDrawerOpen}
+                    onClick={() => openChatDrawer("history")}
+                  >
+                    <Icon name="list" size={18} />
+                  </button>
                   {(
                     <button
                       className="session-action-btn"
@@ -5875,6 +5956,31 @@ export function App() {
         open={quickCaptureOpen}
         onClose={() => setQuickCaptureOpen(false)}
         workspaceLabel={workspace ? baseName(workspace) : undefined}
+        onSaveNote={async (text) => {
+          const res = await createNote({ text, domain_id: null, origin: "quick_capture" });
+          if (res.ok) {
+            window.dispatchEvent(new CustomEvent("coworker:notes-updated"));
+            if ((res.soul_candidates_added || 0) > 0) {
+              setSoulCandidateCount((c) => Math.max(c, res.soul_candidates_added || 0));
+              setSoulCandidateDismissed(false);
+              window.dispatchEvent(new CustomEvent("coworker:soul-candidates-updated"));
+            }
+            return { ok: true };
+          }
+          return { ok: false, error: res.error || t("quickCapture.submitFailed") };
+        }}
+        onSaveMemory={async (text) => {
+          try {
+            const res = await createUnifiedMemory({ category: "preference", content: text });
+            if (res.ok) {
+              window.dispatchEvent(new CustomEvent("coworker:memory-updated"));
+              return { ok: true };
+            }
+          } catch {
+            // Fall back to legacy personal memory endpoint when sidecar lacks unified route.
+          }
+          return savePersonalMemory(text);
+        }}
         onSubmitTask={(text) => {
           if (
             surface === "session" &&
@@ -5894,6 +6000,48 @@ export function App() {
         }}
         onSavePreference={(text) => savePersonalMemory(text)}
       />
+      <ChatHistoryMemoryDrawer
+        open={chatDrawerOpen}
+        initialTab={chatDrawerTab}
+        onClose={() => setChatDrawerOpen(false)}
+        sessions={sessions}
+        activeSessionId={sessionId}
+        onSelectSession={(id, ws, ag) => {
+          void selectSession(id, ws, ag);
+        }}
+        onRenameSession={renameConversation}
+        onDeleteSession={deleteConversation}
+        onOpenNotes={openNotesScreen}
+        onOpenSoul={openSoulScreen}
+      />
+      {soulCandidateCount > 0 && !soulCandidateDismissed && !kdnaMode && accountReady && (
+        <div
+          className="soul-candidate-pill-bar"
+          role="status"
+          data-testid="soul-candidate-pill"
+        >
+          <Icon name="sparkle" size={14} className="text-accent shrink-0" />
+          <span>{t("soulBanner.candidatePillText", { count: soulCandidateCount })}</span>
+          <button
+            type="button"
+            className="soul-candidate-pill-action"
+            data-testid="soul-candidate-pill-open"
+            onClick={openSoulScreen}
+          >
+            {t("soulBanner.candidatePillReview")}
+          </button>
+          <button
+            type="button"
+            className="soul-candidate-pill-dismiss"
+            data-testid="soul-candidate-pill-dismiss"
+            aria-label={t("soulBanner.candidatePillDismiss")}
+            title={t("soulBanner.candidatePillDismiss")}
+            onClick={() => setSoulCandidateDismissed(true)}
+          >
+            <Icon name="x" size={13} />
+          </button>
+        </div>
+      )}
       {feedbackSheet && (
         <FeedbackToJudgmentSheet
           open
@@ -5907,6 +6055,10 @@ export function App() {
           onConfirmed={() => {
             setFeedbackSheet(null);
             reloadKdnaFact();
+          }}
+          onOpenInStudio={(seed) => {
+            setFeedbackSheet(null);
+            openCreationStudioWithSeed(seed);
           }}
         />
       )}

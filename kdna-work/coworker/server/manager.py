@@ -459,6 +459,11 @@ class SessionManager:
             )
         self.mcp = MCPManager(secrets=self.secrets)
         self._work_turn_preparations: dict[str, tuple[object, TurnEngine]] = {}
+        self._bitemporal_memory = None
+        self._soul_service = None
+        self._notes_store = None
+        self._personal_learning_tasks: set[asyncio.Task] = set()
+        self._last_learned_turn: dict[str, str] = {}
         # Ephemeral single-task credentials (recovery_code/password) for protected
         # personal .kdna assets — strictly in-memory, never persisted or logged,
         # popped on first consumption or task cancellation.
@@ -1272,11 +1277,23 @@ class SessionManager:
                 if engine.registry.get(tool_fn.__name__) is None:
                     engine.registry.register(tool_fn)
         if _project_permit is None and not project_scoped:
-            engine.personal_context_resolver = (
-                lambda *, ephemeral=False, soul_muted=False, sid=session_id: self.resolve_personal_context(
-                    sid, ephemeral=ephemeral, soul_muted=soul_muted
-                )
-            )
+            def _resolve_personal(
+                *,
+                ephemeral: bool = False,
+                soul_muted: bool = False,
+                query: str = "",
+                sid: str = session_id,
+            ) -> dict[str, Any]:
+                try:
+                    return self.resolve_personal_context(
+                        sid, ephemeral=ephemeral, soul_muted=soul_muted, query=query
+                    )
+                except TypeError:
+                    return self.resolve_personal_context(
+                        sid, ephemeral=ephemeral, soul_muted=soul_muted
+                    )
+
+            engine.personal_context_resolver = _resolve_personal
         if not private_actor and not project_scoped and session_id.startswith(TASK_SESSION_PREFIX):
             engine.provenance.on_persisted_write = lambda write: self._retain_task_artifact_write(session_id, write)
         if member_conversation is not None:
@@ -5697,6 +5714,43 @@ class SessionManager:
             if not loop.is_closed():
                 raise
 
+    def _emit_ws_event_threadsafe(self, event_type: str, payload: dict[str, Any]) -> None:
+        loop = self._event_loop
+        if loop is None or loop.is_closed():
+            return
+        try:
+            loop.call_soon_threadsafe(
+                lambda: loop.create_task(
+                    self.broadcast_event({"type": event_type, "data": dict(payload)})
+                )
+            )
+        except RuntimeError:
+            if not loop.is_closed():
+                raise
+
+    def notify_soul_candidates_updated(self, detail: Optional[dict[str, Any]] = None) -> None:
+        """Thread-safe fire-and-forget ``soul_candidates_updated`` push over ``/ws/events``."""
+        payload = dict(detail or {})
+        self._emit_ws_event_threadsafe("soul_candidates_updated", payload)
+
+    def notify_memory_updated(self, detail: Optional[dict[str, Any]] = None) -> None:
+        """Thread-safe fire-and-forget ``memory_updated`` push over ``/ws/events``."""
+        payload = dict(detail or {})
+        self._emit_ws_event_threadsafe("memory_updated", payload)
+
+    def notify_notes_updated(self, action: str = "update") -> None:
+        """Thread-safe fire-and-forget ``notes_updated`` push over ``/ws/events``."""
+        try:
+            listing = self.notes_store().list_notes()
+            payload = {
+                "note_count": len(listing.get("notes") or []),
+                "domain_count": len(listing.get("domains") or []),
+                "action": action,
+            }
+        except Exception:  # noqa: BLE001
+            payload = {"note_count": 0, "domain_count": 0, "action": action}
+        self._emit_ws_event_threadsafe("notes_updated", payload)
+
     def start_library_watcher(self) -> None:
         """Start the debounced filesystem watcher over ``~/kdna-library/assets`` (idempotent)."""
         if self._library_watcher is not None:
@@ -7438,12 +7492,92 @@ class SessionManager:
             self._kdna_library = KdnaLibrary()
         return self._kdna_library
 
+    def bitemporal_memory(self):
+        """Canonical unified bi-temporal memory store with one-time lossless Silo 1-5 migration."""
+        if self._bitemporal_memory is None:
+            from ..memory.bitemporal import BiTemporalMemoryStore
+
+            store = BiTemporalMemoryStore(self.data_dir)
+            try:
+                store.migrate_legacy_silos(
+                    personal_store=getattr(self, "personal_memory_store", None),
+                    bounded_store=getattr(self, "bounded_memory", None),
+                    sqlite_store=getattr(self, "memory_store", None),
+                    assistant_workspace_path=self.data_dir / "assistant-workspace.sqlite3",
+                )
+            except Exception:  # noqa: BLE001 — migration must never break runtime
+                logger.debug("legacy memory silo migration failed", exc_info=True)
+            self._bitemporal_memory = store
+        return self._bitemporal_memory
+
+    def soul_service(self):
+        """Account-free encrypted Soul KDNA cognitive mirror service."""
+        if self._soul_service is None:
+            from ..soul_kdna import SoulKdnaService
+
+            self._soul_service = SoulKdnaService(
+                self.data_dir,
+                on_candidates_changed=self.notify_soul_candidates_updated,
+            )
+        return self._soul_service
+
+    def notes_store(self):
+        """Fragmented Notes & NoteDomains atomic store."""
+        if self._notes_store is None:
+            from ..notes_store import NotesStore
+
+            self._notes_store = NotesStore(self.data_dir)
+        return self._notes_store
+
+    def has_configured_llm(self) -> bool:
+        """True when a default model and real ProviderRouter are available for lightweight calls.
+
+        Deliberately requires ``ProviderRouter`` so background hooks never steal turns
+        from ``ScriptedProvider`` test doubles (which fall back cleanly to deterministic mode).
+        """
+        return bool(self.model and isinstance(self.provider, ProviderRouter))
+
+    def lightweight_llm_complete(self, messages: list[dict[str, str]]) -> str:
+        """Run one tool-free lightweight completion using the configured provider."""
+        from ..account_wall import production_allowed
+
+        if not production_allowed():
+            raise RuntimeError("authentication_required")
+        if not self.has_configured_llm():
+            raise RuntimeError("no_llm_configured")
+        response = self.provider.complete(model=self.model, messages=messages, tools=None)
+        if response is None:
+            raise RuntimeError("empty_llm_response")
+        text = getattr(response, "text", None)
+        if isinstance(text, str):
+            return text
+        if isinstance(response, dict):
+            return str(response.get("text") or response.get("content") or "")
+        return str(response)
+
+    def extract_soul_from_note(self, note: dict[str, Any]) -> int:
+        """Extract Soul candidates from a non-protected note >= 12 chars."""
+        if not isinstance(note, dict) or note.get("protected"):
+            return 0
+        text = str(note.get("text") or "").strip()
+        if len(text) < 12:
+            return 0
+        llm_fn = self.lightweight_llm_complete if self.has_configured_llm() else None
+        res = self.soul_service().extract_candidates(
+            text,
+            source_kind="note",
+            source_label="碎片记录",
+            llm_complete=llm_fn,
+        )
+        return len(res.get("added") or [])
+
     def resolve_personal_context(
         self,
         session_id: str,
         *,
         ephemeral: bool = False,
         soul_muted: bool = False,
+        query: str = "",
     ) -> dict[str, Any]:
         """Resolve per-turn Memory & confirmed Soul KDNA state for context injection and trace.
 
@@ -7452,83 +7586,105 @@ class SessionManager:
         """
         memory_ids: list[str] = []
         memory_count = 0
+        memory_block = ""
         if not ephemeral and self.memory_enabled():
             try:
-                axioms = self.personal_memory_store.committed_axioms()
-                for idx, ax in enumerate(axioms, 1):
-                    aid = str((ax or {}).get("id") or f"personal:{idx}")
-                    memory_ids.append(aid)
+                bitemp = self.bitemporal_memory()
+                memory_block, memory_ids = bitemp.build_prompt_block(query)
+                memory_count = len(memory_ids)
             except Exception:
-                pass
-            try:
-                snap = self.bounded_memory.snapshot()
-                for f in (snap or {}).get("files", []):
-                    kind = str(f.get("kind") or "bounded")
-                    lines = [ln.strip() for ln in str(f.get("text") or "").splitlines() if ln.strip()]
-                    for idx, _ln in enumerate(lines, 1):
-                        memory_ids.append(f"bounded:{kind}:{idx}")
-            except Exception:
-                pass
-            memory_count = len(memory_ids)
+                logger.debug("bitemporal memory context resolution failed", exc_info=True)
+            if not memory_ids:
+                try:
+                    axioms = self.personal_memory_store.committed_axioms()
+                    for idx, ax in enumerate(axioms, 1):
+                        aid = str((ax or {}).get("id") or f"personal:{idx}")
+                        memory_ids.append(aid)
+                except Exception:
+                    pass
+                try:
+                    snap = self.bounded_memory.snapshot()
+                    for f in (snap or {}).get("files", []):
+                        kind = str(f.get("kind") or "bounded")
+                        lines = [ln.strip() for ln in str(f.get("text") or "").splitlines() if ln.strip()]
+                        for idx, _ln in enumerate(lines, 1):
+                            memory_ids.append(f"bounded:{kind}:{idx}")
+                except Exception:
+                    pass
+                memory_count = len(memory_ids)
 
         soul_active = False
         soul_topic_count = 0
         soul_block = ""
         if not soul_muted:
+            # 1. Primary hot-path: RAM-cached confirmed Soul KDNA (active even on ephemeral turns!)
             try:
-                lib = self.kdna_library()
-                soul_entries = [
-                    e for e in lib.assets(include_disabled=False, include_hidden=True)
-                    if e.get("soul") is True and e.get("state") == "enabled"
-                ]
-                if soul_entries:
-                    soul_active = True
-                    topics: list[str] = []
-                    for entry in soul_entries:
-                        aid = str(entry.get("asset_id") or "")
-                        ver = str(entry.get("version") or "")
-                        title = str(entry.get("title") or aid or "Soul KDNA")
-                        if not entry.get("protected"):
-                            try:
-                                cat = lib.native_read(aid, ver or None, mode="catalog", budget=500_000)
-                                rows = (
-                                    cat.get("catalog")
-                                    or ((cat.get("envelope") or {}).get("content") or {}).get("catalog")
-                                    or []
-                                )
-                                for row in rows:
-                                    if isinstance(row, dict):
-                                        focus = str(row.get("focus") or row.get("title") or row.get("judgment_id") or "").strip()
-                                        if focus:
-                                            topics.append(focus)
-                            except Exception:
-                                pass
-                        if not topics:
-                            kws = [str(k).strip() for k in (entry.get("keywords") or []) if str(k).strip()]
-                            if kws:
-                                topics.extend(kws)
-                            elif str(entry.get("summary") or "").strip():
-                                topics.append(str(entry.get("summary")).strip())
-                            else:
-                                topics.append(title)
-                    soul_topic_count = len(topics)
-                    preview_lines = [f"- {t[:180]}" for t in topics[:12]]
-                    body = "\n".join(preview_lines)[:1400]
-                    soul_block = (
-                        "<soul_kdna>\n"
-                        "Confirmed Soul KDNA (read-only personal foundational boundaries; "
-                        "subordinate to the current explicit user request and selected/auto Domain KDNA, "
-                        "superior to descriptive <user_memory>; never cite Soul topics as domain judgment IDs):\n"
-                        f"{body}\n"
-                        "</soul_kdna>"
-                    )
+                svc = self.soul_service()
+                if svc.is_initialized():
+                    s_block, s_topic_ids = svc.build_prompt_block(query)
+                    if s_block:
+                        soul_block = s_block
+                        soul_active = True
+                        soul_topic_count = len(s_topic_ids)
             except Exception:
-                logger.debug("soul context resolution skipped for %s", session_id, exc_info=True)
+                logger.debug("soul_service prompt resolution skipped for %s", session_id, exc_info=True)
+
+            # 2. Legacy library soul=True fallback (preserves Wave 1 compatibility)
+            if not soul_active:
+                try:
+                    lib = self.kdna_library()
+                    soul_entries = [
+                        e for e in lib.assets(include_disabled=False, include_hidden=True)
+                        if e.get("soul") is True and e.get("state") == "enabled"
+                    ]
+                    if soul_entries:
+                        soul_active = True
+                        topics: list[str] = []
+                        for entry in soul_entries:
+                            aid = str(entry.get("asset_id") or "")
+                            ver = str(entry.get("version") or "")
+                            title = str(entry.get("title") or aid or "Soul KDNA")
+                            if not entry.get("protected"):
+                                try:
+                                    cat = lib.native_read(aid, ver or None, mode="catalog", budget=500_000)
+                                    rows = (
+                                        cat.get("catalog")
+                                        or ((cat.get("envelope") or {}).get("content") or {}).get("catalog")
+                                        or []
+                                    )
+                                    for row in rows:
+                                        if isinstance(row, dict):
+                                            focus = str(row.get("focus") or row.get("title") or row.get("judgment_id") or "").strip()
+                                            if focus:
+                                                topics.append(focus)
+                                except Exception:
+                                    pass
+                            if not topics:
+                                kws = [str(k).strip() for k in (entry.get("keywords") or []) if str(k).strip()]
+                                if kws:
+                                    topics.extend(kws)
+                                elif str(entry.get("summary") or "").strip():
+                                    topics.append(str(entry.get("summary")).strip())
+                                else:
+                                    topics.append(title)
+                        soul_topic_count = len(topics)
+                        preview_lines = [f"- {t[:180]}" for t in topics[:12]]
+                        body = "\n".join(preview_lines)[:1400]
+                        soul_block = (
+                            '<soul_kdna type="confirmed_personal_judgments">\n'
+                            "Confirmed Soul KDNA (read-only personal foundational boundaries; "
+                            "subordinate to the current explicit user request and selected/auto Domain KDNA, "
+                            "superior to descriptive <user_memory>; never cite Soul topics as domain judgment IDs):\n"
+                            f"{body}\n"
+                            "</soul_kdna>"
+                        )
+                except Exception:
+                    logger.debug("soul context resolution skipped for %s", session_id, exc_info=True)
 
         return {
             "memory_ids": memory_ids,
             "memory_count": memory_count,
-            "memory_block": "",
+            "memory_block": memory_block,
             "soul_active": soul_active,
             "soul_topic_count": soul_topic_count,
             "soul_block": soul_block,
@@ -10305,7 +10461,11 @@ class SessionManager:
         if runtime and runtime.protected_session(session_id):
             return  # No shared memory, auto-title, reflection or curator for project actors.
         if self.assistant_access.binding(session_id):
-            return  # Shared memory/learning and model auto-title are not wired for this actor.
+            # Wave 2: Super Assistant turns participate in Bi-Temporal Memory & Soul candidate
+            # extraction (skipping ephemeral/protected turns), while legacy Pillar E1 proposal
+            # files & auto-title remain excluded for assistant-bound actors.
+            self._maybe_learn_personal_context(session_id, source_kind="assistant")
+            return
         # Every turn path (WS, background delivery, durable resume) marks idle when it
         # finishes — the one shared post-turn moment, so auto-titling hooks in here and
         # can never add latency to the response itself.
@@ -10320,6 +10480,7 @@ class SessionManager:
         self._maybe_reflect(session_id)
         self._maybe_curate_skills()
         self._maybe_consolidate_memory(session_id)
+        self._maybe_learn_personal_context(session_id, source_kind="chat")
 
     # -- 阶段 12: growth loop (reflection + skill curation) -----------------------
     def _growth_settings_now(self) -> dict[str, Any]:
@@ -10502,6 +10663,167 @@ class SessionManager:
                 )
         except Exception:  # noqa: BLE001 — post-turn hook must never disturb a finished turn
             logger.exception("sleep-time memory consolidation hook failed")
+
+    def run_personal_learning_sync(
+        self, session_id: str, *, source_kind: str = "chat"
+    ) -> dict[str, Any]:
+        """Run Bi-Temporal Memory consolidation & Soul candidate extraction for latest turn.
+
+        Covers both Work tasks and Super Assistant turns; strictly skips ephemeral,
+        protected, or internal ``__`` turns. Never raises.
+        """
+        try:
+            from ..account_wall import production_allowed
+
+            if not production_allowed():
+                return {"ok": True, "skipped": "auth_wall_locked"}
+
+            sid = str(session_id or "").strip()
+            if not sid or sid.startswith("__"):
+                return {"ok": True, "skipped": "internal_session"}
+            if self._is_member_conversation(sid):
+                return {"ok": True, "skipped": "member_conversation"}
+            runtime = getattr(self, "assistant_project_runtime", None)
+            if runtime and runtime.protected_session(sid):
+                return {"ok": True, "skipped": "protected_session"}
+
+            eng = self._engines.get(sid)
+            if eng is not None:
+                if getattr(eng, "_turn_ephemeral", False):
+                    return {"ok": True, "skipped": "ephemeral_turn"}
+                cancel_evt = getattr(eng, "_cancel", None)
+                if cancel_evt is not None and cancel_evt.is_set():
+                    return {"ok": True, "skipped": "cancelled_turn"}
+                if source_kind == "assistant":
+                    lease = getattr(eng, "assistant_lease", None)
+                    if lease is not None and not self.assistant_access.live(lease):
+                        return {"ok": True, "skipped": "assistant_lease_revoked"}
+
+            messages = None
+            if eng is not None and getattr(eng, "messages", None):
+                messages = list(eng.messages)
+            else:
+                rec = self.session_store.load(sid)
+                if rec is not None and getattr(rec, "messages", None):
+                    messages = list(rec.messages)
+            if not messages:
+                return {"ok": True, "skipped": "no_messages"}
+
+            from ..memory.sleep_consolidation import (
+                _extract_plain_message_text,
+                consolidate_turn_bitemporal,
+            )
+
+            last_user_idx = -1
+            for idx in range(len(messages) - 1, -1, -1):
+                if isinstance(messages[idx], dict) and messages[idx].get("role") == "user":
+                    last_user_idx = idx
+                    break
+            if last_user_idx < 0:
+                return {"ok": True, "skipped": "no_user_message"}
+
+            user_msg = messages[last_user_idx]
+            if user_msg.get("_ephemeral"):
+                return {"ok": True, "skipped": "ephemeral_message"}
+
+            user_text = _extract_plain_message_text(user_msg.get("content")).strip()
+            if not user_text:
+                return {"ok": True, "skipped": "empty_user_text"}
+
+            assistant_text = ""
+            for msg in messages[last_user_idx + 1 :]:
+                if isinstance(msg, dict) and msg.get("role") == "assistant":
+                    t = _extract_plain_message_text(msg.get("content")).strip()
+                    if t:
+                        assistant_text = t
+                        break
+            if not assistant_text:
+                return {"ok": True, "skipped": "incomplete_or_aborted_turn"}
+
+            turn_id = str(
+                user_msg.get("_client_message_id")
+                or user_msg.get("ts")
+                or last_user_idx
+            )
+            turn_fp = hashlib.sha256(f"{turn_id}:{user_text}".encode("utf-8")).hexdigest()[:16]
+            if self._last_learned_turn.get(sid) == turn_fp:
+                return {"ok": True, "skipped": "already_learned"}
+            if len(self._last_learned_turn) > 400:
+                self._last_learned_turn.clear()
+            self._last_learned_turn[sid] = turn_fp
+
+            llm_fn = self.lightweight_llm_complete if self.has_configured_llm() else None
+
+            mem_res: dict[str, Any] = {"ok": True, "added": 0, "superseded": 0}
+            if self.memory_enabled():
+                bitemp = self.bitemporal_memory()
+                mem_res = consolidate_turn_bitemporal(
+                    bitemp,
+                    conversation_id=sid,
+                    user_text=user_text,
+                    assistant_text=assistant_text,
+                    turn_id=turn_id,
+                    ephemeral=False,
+                    protected=False,
+                    llm_complete=llm_fn,
+                )
+                if mem_res.get("added") or mem_res.get("superseded"):
+                    self.notify_memory_updated(
+                        {
+                            "active_count": len(bitemp.active_items()),
+                            "action": "consolidate",
+                        }
+                    )
+
+            soul_res: dict[str, Any] = {"ok": True, "added": []}
+            if len(user_text) >= 6:
+                svc = self.soul_service()
+                if svc.is_initialized() or self.has_configured_llm():
+                    soul_res = svc.extract_candidates(
+                        user_text,
+                        source_kind=source_kind,
+                        source_label="超级助手" if source_kind == "assistant" else "工作对话",
+                        ephemeral=False,
+                        protected=False,
+                        llm_complete=llm_fn,
+                    )
+
+            return {"ok": True, "memory": mem_res, "soul": soul_res}
+        except Exception:  # noqa: BLE001 — background learning never breaks a turn
+            logger.exception("post-turn personal learning failed for %s", session_id)
+            return {"ok": False}
+
+    def _maybe_learn_personal_context(
+        self, session_id: str, *, source_kind: str = "chat"
+    ) -> None:
+        """Schedule async post-turn Bi-Temporal Memory & Soul extraction off the hot path."""
+        try:
+            for t in list(self._personal_learning_tasks):
+                if t.done():
+                    self._personal_learning_tasks.discard(t)
+            loop = self._event_loop
+            if loop is None or loop.is_closed():
+                try:
+                    loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    loop = None
+            if loop is not None and not loop.is_closed():
+                def _spawn() -> None:
+                    task = loop.create_task(
+                        asyncio.to_thread(
+                            self.run_personal_learning_sync,
+                            session_id,
+                            source_kind=source_kind,
+                        )
+                    )
+                    self._personal_learning_tasks.add(task)
+                    task.add_done_callback(self._personal_learning_tasks.discard)
+
+                loop.call_soon_threadsafe(_spawn)
+            else:
+                self.run_personal_learning_sync(session_id, source_kind=source_kind)
+        except Exception:  # noqa: BLE001
+            logger.debug("personal learning scheduling skipped", exc_info=True)
 
     def _commit_personal_memory(self) -> None:
         """Flush the personal-memory session buffer to the asset. Never raises."""
@@ -12624,6 +12946,21 @@ class SessionManager:
         # ...and closes its pending Inbox items — an orphaned approval/question can never be
         # meaningfully answered (owner call, 2026-07-03).
         self.inbox.resolve_session(session_id)
+        # Wave 2: cascade-delete all unified bi-temporal memories sourced from this conversation.
+        deleted_memories = 0
+        try:
+            bitemp = self.bitemporal_memory()
+            cascade = bitemp.cascade_delete_by_conversation(session_id)
+            deleted_memories = int(cascade.get("deleted_count") or 0)
+            if deleted_memories > 0:
+                self.notify_memory_updated(
+                    {
+                        "active_count": len(bitemp.active_items()),
+                        "action": "delete",
+                    }
+                )
+        except Exception:  # noqa: BLE001 — cascade cleanup never blocks session deletion
+            logger.debug("memory cascade delete skipped for %s", session_id, exc_info=True)
         # ...and its scratch dir. STRICTLY scoped: only a directory inside scratch_base is
         # removed — a real project folder the user picked is never touched.
         if ok and record and record.workspace:
@@ -12639,7 +12976,7 @@ class SessionManager:
                     shutil.rmtree(resolved)
             except OSError:
                 pass  # a stale/foreign path must not fail the delete
-        return {"ok": ok, "session_id": session_id}
+        return {"ok": ok, "session_id": session_id, "deleted_memories": deleted_memories}
 
     # -- provider proxy ---------------------------------------------------------
     def provider_complete(self, model, messages, tools=None):

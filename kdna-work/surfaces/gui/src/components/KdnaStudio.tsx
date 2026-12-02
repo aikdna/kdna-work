@@ -1,234 +1,1783 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import type { KdnaCandidate, LibraryAssetEntry, RealSaveResult } from "../api";
-import { Composer, type ComposerDraft } from "./Composer";
+import type { LibraryAssetEntry } from "../api";
+import {
+  addStudioJudgment,
+  addStudioMaterial,
+  authorizeStudioResearch,
+  deleteStudioMaterial,
+  getStudioSession,
+  patchStudioJudgment,
+  patchStudioSession,
+  previewStudioKdna,
+  publishStudioSession,
+  sendStudioTurn,
+  subscribeStudioEvents,
+  uploadStudioMaterialFiles,
+  type PublishStudioRequest,
+} from "../api/creationStudio";
+import type { ReaderSource } from "../kdna-reader-core";
 import { Icon } from "./Icon";
-import { LineIllustration } from "./LineIllustration";
-import { PageAction, PageActions } from "./PageShell";
+import { KdnaReaderHost } from "./KdnaEmbeddedReader";
 import { KdnaRealSavePanel } from "./KdnaRealSavePanel";
-import type { StudioChoice, StudioDocument, StudioIssue, StudioSession } from "./KdnaStudioTypes";
+import { PageAction, PageActions } from "./PageShell";
+import {
+  computeAdoptionStats,
+  decodeBase64Bytes,
+  defaultAdoptionForMode,
+  parseLinesList,
+  parsePublicHttpsUrls,
+} from "./KdnaStudioModel";
+import type {
+  JudgmentAdoption,
+  MaterialOwnership,
+  StudioDiffSummary,
+  StudioDraftSession,
+  StudioJudgment,
+  StudioPreviewDiagnostic,
+  StudioPublishResult,
+  StudioToolEvent,
+} from "./KdnaStudioTypes";
 
-const CHOICES: StudioChoice[] = ["conclusion", "situation", "context", "uncertain", "other"];
-const REPLIES: Record<StudioChoice,string> = {conclusion:"replyConclusion",situation:"replySituation",context:"replyContext",uncertain:"replyUncertain",other:"replyOther"};
-const JUDGMENTS: Record<StudioChoice,string> = {conclusion:"revisedConclusion",situation:"revisedSituation",context:"revisedContext",uncertain:"revisedUncertain",other:"revisedOther"};
+type RightTab = "draft" | "preview";
+type SideOverlay = "none" | "materials" | "save";
+type JudgmentFilter = "all" | "adopted" | "pending" | "set_aside";
+type MaterialInputTab = "paste" | "local_paths" | "obsidian" | "feishu" | "web";
 
-export function KdnaStudio({active, session, versions, onChange, onExample, onSave, onRevise, onSavePersonal, onReadReal, onRetryMaterial}: {
-  active: boolean; session: StudioSession; versions: StudioDocument[];
-  onChange: (session: StudioSession)=>void; onExample:()=>void;
-  onSave:(doc: StudioDocument)=>Promise<RealSaveResult>;
-  onRevise:(doc: StudioDocument, note: string)=>Promise<RealSaveResult>;
-  onSavePersonal:(doc: StudioDocument)=>void;
-  onReadReal:(entry: LibraryAssetEntry)=>void;
-  onRetryMaterial?: (title: string) => void;
-}) {
-  const {t} = useTranslation();
-  const [pane,setPane] = useState<"conversation"|"document">("conversation");
-  const [panel,setPanel] = useState<"document"|"materials"|"save">("document");
-  const [saveResetKey,setSaveResetKey] = useState(0);
-  const [issueId,setIssueId] = useState(session.document.issues[0]?.id || "");
-  const [focusId,setFocusId] = useState("");
-  const [editing,setEditing] = useState<StudioIssue|null>(null);
-  const [editNotice,setEditNotice] = useState(false);
-  const [materialInput,setMaterialInput] = useState("");
-  const [status,setStatus] = useState("");
-  const draft = useRef<ComposerDraft>({text:"",attachments:[]});
-  const [editingChoice,setEditingChoice] = useState(false);
-  const documentHeading = useRef<HTMLHeadingElement|null>(null);
-  const topics = useRef<HTMLDetailsElement|null>(null);
-  const editor = useRef<HTMLFormElement|null>(null);
-  const scroll = useRef<HTMLDivElement|null>(null);
-  const reply = useRef<HTMLDivElement|null>(null);
-  const issue = session.document.issues.find(item=>item.id===issueId) || session.document.issues[0];
-  const focused = session.document.issues.find(item=>item.id===focusId);
-  const isInterview = session.id === "example-personal";
-  const material = session.materialReview;
-  const hasPastedSource = session.document.issues.some(item => !!item.material_source_digest);
-  const changed = !!session.confirmedChoice || !!session.skipped;
-  const clarified = changed && !session.skipped && !!session.confirmedChoice && session.confirmedChoice !== "uncertain" && session.confirmedChoice !== "other";
+type JudgmentEditorState = {
+  id: string;
+  isNew: boolean;
+  focus: string;
+  statement: string;
+  method: string;
+  reasonsText: string;
+  appliesWhen: string;
+  boundaries: string;
+  exceptionsText: string;
+  misuseText: string;
+};
 
-  useEffect(()=>{
-    if(active && changed && reply.current && scroll.current) scroll.current.scrollTo({top:reply.current.offsetTop - scroll.current.offsetTop - 24,behavior:"auto"});
-  },[active,changed,session.confirmedChoice]);
+type LivePreviewState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "error"; message: string; diagnostics: StudioPreviewDiagnostic[] }
+  | {
+      status: "ready";
+      bytes: Uint8Array;
+      filename: string;
+      sha256?: string;
+      byteSize: number;
+      diagnostics: StudioPreviewDiagnostic[];
+      diffSummary: StudioDiffSummary | null;
+      nonce: number;
+    };
 
-  const blockPendingEdit = () => {
-    if(!editing) return false;
-    setEditNotice(true); setPanel("document"); setPane("document");
-    requestAnimationFrame(()=>editor.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus());
-    return true;
+function toEditorState(judgment?: StudioJudgment): JudgmentEditorState {
+  if (!judgment) {
+    return {
+      id: `manual-${Date.now()}`,
+      isNew: true,
+      focus: "",
+      statement: "",
+      method: "",
+      reasonsText: "",
+      appliesWhen: "",
+      boundaries: "",
+      exceptionsText: "",
+      misuseText: "",
+    };
+  }
+  return {
+    id: judgment.id,
+    isNew: false,
+    focus: judgment.focus,
+    statement: judgment.statement,
+    method: judgment.method || "",
+    reasonsText: judgment.reasons.join("\n"),
+    appliesWhen: judgment.applies_when,
+    boundaries: judgment.boundaries,
+    exceptionsText: judgment.exceptions.join("\n"),
+    misuseText: judgment.misuse.join("\n"),
   };
-  const cancelEdit = () => {setEditing(null);setEditNotice(false);};
-  const choose = (value:StudioChoice) => onChange({...session,choice:value});
-  const confirm = (choice:StudioChoice, skipped=false) => {
-    if(blockPendingEdit()) return;
-    const pending = skipped || choice === "uncertain" || choice === "other";
-    const issues = session.document.issues.map(item=>item.id === "opening" ? {...item,judgment:t(`kdnaStudio.${JUDGMENTS[choice]}`),conditions:t(pending ? "kdnaStudio.initialConditions" : "kdnaStudio.revisedConditions"),source:t(pending ? "kdnaStudio.pendingSource" : "kdnaStudio.choiceSource")} : item);
-    const choiceChanges = [t("kdnaStudio.choiceChange"),t("kdnaStudio.pendingChange")];
-    onChange({...session,choice:skipped ? undefined : choice,confirmedChoice:skipped ? undefined : choice,skipped,document:{...session.document,issues,changes:[t(pending ? "kdnaStudio.pendingChange" : "kdnaStudio.choiceChange"),...session.document.changes.filter(change=>!choiceChanges.includes(change))]}});
-    setEditingChoice(false); setEditing(null); setIssueId("opening"); setPanel("document"); setStatus(t(pending ? "kdnaStudio.pending" : "kdnaStudio.clarified"));
-  };
-  const startEdit = (value?:StudioIssue) => {
-    if(blockPendingEdit()) return;
-    setEditNotice(false);
-    setEditing(value ? {...value} : {id:`issue-${Date.now()}`,question:"",judgment:"",why:"",conditions:"",source:t("kdnaStudio.manualSource")});
-    setPanel("document"); setPane("document");
-  };
-  const editMaterialCandidate = (candidate: KdnaCandidate, index: number) => {
-    if (!material?.digest || !candidate.source_refs.includes(material.title) || session.document.realSave || session.document.personalSave) return;
-    startEdit({
-      id: `material-judgment-${index + 1}`,
-      question: t(`kdnaStudio.materialQuestions.${candidate.kind}`),
-      judgment: candidate.statement,
-      why: "",
-      conditions: [candidate.applies_when, candidate.not_when && t("kdnaStudio.materialNotWhen", { exception:candidate.not_when })].filter(Boolean).join("\n"),
-      source: material.title,
-      form: candidate.kind === "axiom" || candidate.kind === "boundary" ? "rule" : "conclusion",
-      material_source_digest: material.digest,
-    });
-    requestAnimationFrame(() => editor.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus());
-  };
-  const keepEdit = () => {
-    if(!editing?.question.trim() || !editing.judgment.trim()) return;
-    const previous = session.document.issues.find(item=>item.id===editing.id);
-    const next = {...editing,question:editing.question.trim(),judgment:editing.judgment.trim()};
-    if(previous && (["question","judgment","why","conditions"] as const).every(field=>previous[field]===next[field])) {cancelEdit();return;}
-    if(previous) {
-      const contribution = t("kdnaStudio.manualContribution");
-      next.source = previous.source.endsWith(contribution) ? previous.source : t("kdnaStudio.manualRevisionSource",{source:previous.source || t("kdnaStudio.manualSource"),contribution});
+}
+
+function originLabelKey(origin: string | undefined): string {
+  switch (origin) {
+    case "user":
+    case "manual":
+    case "user_authored":
+    case "user_edited":
+      return "kdnaStudio.originUser";
+    case "material":
+    case "material_extracted":
+    case "works":
+      return "kdnaStudio.originMaterial";
+    case "source_asset":
+    case "existing_asset":
+      return "kdnaStudio.originSource";
+    default:
+      return "kdnaStudio.originAi";
+  }
+}
+
+export interface KdnaStudioProps {
+  active: boolean;
+  session: StudioDraftSession;
+  onSessionChange: (next: StudioDraftSession) => void;
+  onPublished?: (result: StudioPublishResult) => void;
+  onReadReal: (entry: LibraryAssetEntry) => void;
+  previewReadSourceOverride?: ReaderSource<unknown>;
+}
+
+export function KdnaStudio({
+  active,
+  session,
+  onSessionChange,
+  onPublished,
+  onReadReal,
+  previewReadSourceOverride,
+}: KdnaStudioProps) {
+  const { t } = useTranslation();
+
+  // Pane / tab / overlay state
+  const [mobilePane, setMobilePane] = useState<"conversation" | "draft" | "preview">("conversation");
+  const [rightTab, setRightTab] = useState<RightTab>("draft");
+  const [overlay, setOverlay] = useState<SideOverlay>("none");
+  const [saveResetKey, setSaveResetKey] = useState(0);
+
+  // Co-authoring conversation state
+  const [composerText, setComposerText] = useState("");
+  const [focusedJudgmentId, setFocusedJudgmentId] = useState<string>("");
+  const [sendingTurn, setSendingTurn] = useState(false);
+  const [turnError, setTurnError] = useState<{ code?: string; message: string } | null>(null);
+  const [streamingText, setStreamingText] = useState("");
+  const [liveToolEvents, setLiveToolEvents] = useState<StudioToolEvent[]>([]);
+
+  // Dilemma card state
+  const [selectedChoice, setSelectedChoice] = useState<"A" | "B" | "neither" | "">("");
+  const [rationaleText, setRationaleText] = useState("");
+  const [submittingCard, setSubmittingCard] = useState(false);
+
+  // Research Authorization Gate state
+  const [researchScope, setResearchScope] = useState(
+    session.research_plan?.scope_summary || session.summary || "",
+  );
+  const [researchUrlsText, setResearchUrlsText] = useState(
+    (session.research_plan?.urls || []).join("\n"),
+  );
+  const [researchQueriesText, setResearchQueriesText] = useState(
+    (session.research_plan?.queries || []).join(", "),
+  );
+  const [researchAuthBusy, setResearchAuthBusy] = useState(false);
+  const [researchAuthError, setResearchAuthError] = useState("");
+
+  // Draft metadata & judgment review state
+  const [draftTitle, setDraftTitle] = useState(session.title);
+  const [draftSummary, setDraftSummary] = useState(session.summary);
+  const [draftDomain, setDraftDomain] = useState(session.domain);
+  const [judgmentFilter, setJudgmentFilter] = useState<JudgmentFilter>("all");
+  const [editor, setEditor] = useState<JudgmentEditorState | null>(null);
+  const [savingJudgment, setSavingJudgment] = useState(false);
+  const [updatingJudgmentId, setUpdatingJudgmentId] = useState<string | null>(null);
+
+  // Materials ingest state
+  const [materialTab, setMaterialTab] = useState<MaterialInputTab>("paste");
+  const [materialOwnership, setMaterialOwnership] = useState<MaterialOwnership>(
+    session.epistemic_mode === "research" ? "research" : "works",
+  );
+  const [materialTitle, setMaterialTitle] = useState("");
+  const [materialPayload, setMaterialPayload] = useState("");
+  const [materialBusy, setMaterialBusy] = useState(false);
+  const [materialNotice, setMaterialNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(
+    null,
+  );
+  const [dragOver, setDragOver] = useState(false);
+
+  // Live 3D & Reader Preview state
+  const [previewState, setPreviewState] = useState<LivePreviewState>({ status: "idle" });
+  const [cachedDiffSummary, setCachedDiffSummary] = useState<StudioDiffSummary | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const dialogueScrollRef = useRef<HTMLDivElement | null>(null);
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const previewSeqRef = useRef(0);
+
+  // Sync editable metadata when switching drafts or receiving backend updates
+  useEffect(() => {
+    setDraftTitle(session.title);
+    setDraftSummary(session.summary);
+    setDraftDomain(session.domain);
+    setMaterialOwnership(session.epistemic_mode === "research" ? "research" : "works");
+    if (session.research_plan) {
+      setResearchScope(session.research_plan.scope_summary || "");
+      setResearchUrlsText((session.research_plan.urls || []).join("\n"));
+      setResearchQueriesText((session.research_plan.queries || []).join(", "));
     }
-    const revisesInterview = isInterview && next.id === "opening";
-    onChange({...session,...(revisesInterview ? {choice:undefined,confirmedChoice:undefined,skipped:false} : {}),document:{...session.document,issues:previous ? session.document.issues.map(item=>item.id===next.id ? next : item) : [...session.document.issues,next],changes:[t("kdnaStudio.manualChange"),...session.document.changes.filter(change=>change!==t("kdnaStudio.manualChange") && (!revisesInterview || (change!==t("kdnaStudio.choiceChange") && change!==t("kdnaStudio.pendingChange"))))]}});
-    setIssueId(next.id); cancelEdit(); setStatus(t("kdnaStudio.edited"));
-  };
-  const openPanel = (value:"materials"|"save") => {
-    if(blockPendingEdit()) return;
-    setPanel(value); setPane("document");
-  };
-  const closePanel = () => {
-    const previous=panel; setPanel("document");
-    if(previous === "save") setSaveResetKey(key=>key+1);
-    requestAnimationFrame(()=> document.querySelector<HTMLButtonElement>(`[data-testid="${previous === "materials" ? "kdna-materials-open" : "kdna-save-open"}"]`)?.focus({preventScroll:true}));
-  };
-  const discuss = () => {if(issue){setFocusId(issue.id);setPane("conversation"); requestAnimationFrame(()=>scroll.current?.parentElement?.querySelector<HTMLTextAreaElement>("textarea")?.focus({preventScroll:true}));}};
+  }, [session.draft_id, session.title, session.summary, session.domain, session.epistemic_mode, session.research_plan]);
 
-  return <section className="kdna-studio" data-testid="kdna-studio" data-pane={pane}>
-    {active && <PageActions><span className="kdna-studio-top-status" data-testid="kdna-studio-status"><span className="kdna-studio-dot"/>{t(session.document.personalSave ? "kdnaStudio.personalSavedState" : session.document.realSave ? "kdnaStudio.realSavedState" : session.example ? "kdnaStudio.example" : material ? "kdnaStudio.draft" : "kdnaStudio.preview")}</span>
-      <PageAction className="kdna-studio-action" onClick={()=>openPanel("materials")} label={t("kdnaStudio.materials")} data-testid="kdna-materials-open"><Icon name="folder" size={15}/><span>{t("kdnaStudio.materials")}</span></PageAction>
-      <PageAction className="kdna-studio-action kdna-studio-save-action" onClick={()=>openPanel("save")} label={t("kdnaStudio.save")} data-testid="kdna-save-open"><Icon name="book" size={15}/><span>{t("kdnaStudio.save")}</span></PageAction>
-    </PageActions>}
-    <div className="kdna-studio-mobile-switch" role="group" aria-label={t("kdnaStudio.creationTitle")}>
-      <button type="button" aria-pressed={pane==="conversation"} onClick={()=>setPane("conversation")}>{t("kdnaStudio.conversation")}</button>
-      <button type="button" aria-pressed={pane==="document"} onClick={()=>setPane("document")} data-testid="kdna-mobile-document">{t("kdnaStudio.document")}<span>{session.document.issues.length}</span></button>
-    </div>
-    <div className="kdna-studio-columns">
-      <div className="kdna-studio-dialogue">
-        <div className="kdna-studio-dialogue-scroll hairline-scroll" ref={scroll}>
-          {isInterview ? <details className="kdna-studio-start-context"><summary>{t("kdnaStudio.startContext")}</summary><div className="kdna-studio-intent"><p>{session.intent}</p></div><p className="kdna-studio-progress">{t("kdnaStudio.sampleProgress")}</p></details> : material ? (
-            <details className="kdna-studio-start-context" data-testid="kdna-pasted-material"><summary>{material.title}</summary><div className="kdna-studio-intent"><p>{session.intent}</p></div></details>
-          ) : <div className="kdna-studio-intent"><p>{session.intent}</p></div>}
-          {isInterview ? <>
-            <div className="kdna-studio-agent-copy"><p>{t("kdnaStudio.sampleOpening")}</p></div>
-            <div className="kdna-studio-source-pair"><blockquote><small>{t("kdnaStudio.earlyLabel")}</small><p>{t("kdnaStudio.earlyQuote")}</p></blockquote><blockquote><small>{t("kdnaStudio.recentLabel")}</small><p>{t("kdnaStudio.recentQuote")}</p></blockquote></div>
-            {!changed || editingChoice ? <fieldset className="kdna-studio-interview" data-testid="kdna-interview"><legend>{t("kdnaStudio.interviewQuestion")}</legend><p>{t("kdnaStudio.interviewHint")}</p>
-              <div className="kdna-studio-choices">{CHOICES.map(choice=><label key={choice} className={session.choice===choice?"is-selected":""}>
-                <input type="radio" name={`choice-${session.id}`} value={choice} checked={session.choice===choice} onChange={()=>choose(choice)} data-testid={`kdna-choice-${choice}`}/>
-                <span><strong>{t(`kdnaStudio.choices.${choice}`)}</strong>{session.choice===choice && <small>{t(`kdnaStudio.choiceHints.${choice}`)}</small>}</span>
-              </label>)}</div>
-              <button type="button" className="kdna-studio-primary" disabled={!session.choice} onClick={()=>session.choice&&confirm(session.choice)} data-testid="kdna-confirm-choice">{t("kdnaStudio.confirmChoice")}<Icon name="chevronRight" size={15}/></button>
-              <details className="kdna-studio-skip"><summary>{t("kdnaStudio.skipInterview")}</summary><p>{t("kdnaStudio.skipHint")}</p><button type="button" className="kdna-studio-text-button" onClick={()=>confirm("uncertain",true)}>{t("kdnaStudio.skipInterview")}<Icon name="chevronRight" size={13}/></button></details>
-            </fieldset> : <div className="kdna-studio-reply" ref={reply}>
-              <div className="kdna-studio-user-choice"><Icon name="chat" size={14}/><span>{t(session.skipped ? "kdnaStudio.skipInterview" : `kdnaStudio.choices.${session.confirmedChoice || "uncertain"}`)}</span><button type="button" onClick={()=>setEditingChoice(true)} aria-label={t("kdnaStudio.updateChoice")}><Icon name="pencil" size={14}/></button></div>
-              <p>{t(session.skipped ? "kdnaStudio.replySkipped" : `kdnaStudio.${REPLIES[session.confirmedChoice || "uncertain"]}`)}</p>
-              <button type="button" className="kdna-studio-changed" onClick={()=>{setPane("document");setPanel("document");documentHeading.current?.focus({preventScroll:true});}}><span><Icon name="pencil" size={15}/>{t("kdnaStudio.changed")}</span><strong>{session.document.issues.find(item=>item.id==="opening")?.question}</strong><Icon name="chevronRight" size={16}/></button>
-            </div>}
-          </> : material ? (
-            <section className="kdna-studio-pending" data-testid="kdna-material-review">
-              <h2>{t("kdnaStudio.materialCandidates")}</h2>
-              {material.status === "loading" && <p role="status">{t("kdnaStudio.materialExtracting")}</p>}
-              {material.status === "error" && (
-                <>
-                  <p role="alert" data-testid="kdna-material-error">{t(material.error === "no_llm_configured" || material.error === "llm_call_failed"
-                    ? "kdnaStudio.materialModelUnavailable" : material.error === "material_too_long" ? "kdnaStudio.materialTooLong" : "kdnaStudio.materialExtractFailed")}</p>
-                  {material.error !== "material_too_long" && <button type="button" className="kdna-studio-secondary" onClick={() => onRetryMaterial?.(material.title)}>{t("kdnaStudio.materialRetry")}</button>}
-                </>
-              )}
-              {material.status === "ready" && <>
-                <p>{t("kdnaStudio.materialReviewHint")}</p>
-                <ul className="space-y-t2">
-                  {material.candidates.map((candidate, index) => {
-                    const adopted = session.document.issues.find(item => item.id === `material-judgment-${index + 1}`);
-                    const rejected = material.rejected.includes(index);
-                    const sourced = candidate.source_refs.includes(material.title);
-                    const canReview = !adopted && !rejected && !session.document.realSave && !session.document.personalSave;
-                    return (
-                      <li key={index} className="rounded-tok border border-line p-t3 [overflow-wrap:anywhere]" data-testid={`kdna-material-candidate-${index}`}>
-                        <h3 className="mb-t2 text-body text-ink">{adopted?.judgment || candidate.statement}</h3>
-                        {!adopted && candidate.applies_when && <p>{candidate.applies_when}</p>}
-                        {!adopted && candidate.not_when && <p>{t("kdnaStudio.materialNotWhen", { exception:candidate.not_when })}</p>}
-                        {!sourced && <p>{t("kdnaStudio.materialUnverified")}</p>}
-                        {adopted && <p>{t("kdnaStudio.materialAdopted")}</p>}
-                        {rejected && <p>{t("kdnaStudio.materialRejected")}</p>}
-                        {canReview && <div className="flex flex-wrap gap-t2">
-                          {sourced && <button type="button" className="kdna-studio-secondary" onClick={() => editMaterialCandidate(candidate, index)}>{t("kdnaStudio.materialEditAdopt")}</button>}
-                          <button type="button" className="kdna-studio-text-button" onClick={() => {
-                            if (!blockPendingEdit()) onChange({...session, materialReview:{...material, rejected:[...material.rejected, index]}});
-                          }}>{t("kdnaStudio.materialReject")}</button>
-                        </div>}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </>}
-            </section>
-          ) : <div className="kdna-studio-pending" data-testid="kdna-pending-research"><Icon name="pencil" size={20}/><h2>{t("kdnaStudio.intentRecorded")}</h2><p>{t("kdnaStudio.pendingResearch")}</p><button type="button" className="kdna-studio-text-button" onClick={()=>{if(!blockPendingEdit()) onExample();}}>{t("kdnaStudio.sample")}<Icon name="chevronRight" size={14}/></button></div>}
-          {session.notes.map((note,index)=><div className="kdna-studio-recorded-note" key={index}><p>{note}</p><small>{t("kdnaStudio.noteRecorded")}</small></div>)}
-        </div>
-        <div className="kdna-studio-composer-dock">
-          {focused && <div className="kdna-studio-focus"><Icon name="quote" size={13}/><span>{focused.question}</span><button type="button" aria-label={t("kdnaStudio.clearFocus")} onClick={()=>setFocusId("")}><Icon name="x" size={13}/></button></div>}
-          {active && <Composer minimal mode="discuss" modeReady configurationDisabled connected running={false} model=""
-            retainedDraft={draft} draftIdentity={`kdna-${session.id}`} dictationOwner={`kdna-${session.id}`} placeholder={t("kdnaStudio.inputHint")}
-            onSend={(text,attachments=[])=>{onChange({...session,notes:[...session.notes,focused ? `${focused.question}\n${text}` : text],materials:[...session.materials,...attachments.map(item=>item.name)]});return true;}}
-            onInterrupt={()=>{}} onModeChange={()=>{}} onModelChange={()=>{}}/>}
-          <p className="kdna-studio-composer-note">{t("kdnaStudio.conversationNote")}</p>
-        </div>
+  // Reset pending choice whenever a new dilemma card arrives
+  useEffect(() => {
+    setSelectedChoice("");
+    setRationaleText("");
+  }, [session.pending_question_card?.question_id]);
+
+  // Subscribe to real-time `/ws/events` streaming for this draft
+  useEffect(() => {
+    if (!active || !session.draft_id) return;
+    return subscribeStudioEvents(session.draft_id, {
+      onTokenDelta: ({ delta }) => {
+        setStreamingText((prev) => prev + delta);
+      },
+      onToolStatus: ({ event }) => {
+        setLiveToolEvents((prev) => {
+          const idx = prev.findIndex((item) => item.tool === event.tool && item.label === event.label);
+          if (idx >= 0) {
+            const copy = [...prev];
+            copy[idx] = event;
+            return copy;
+          }
+          return [...prev.slice(-7), event];
+        });
+      },
+      onQuestionCard: ({ card }) => {
+        onSessionChange({
+          ...sessionRef.current,
+          pending_question_card: card,
+        });
+      },
+      onCandidateProposed: ({ judgment }) => {
+        const cur = sessionRef.current;
+        const exists = cur.judgments.some((j) => j.id === judgment.id);
+        const nextJudgments = exists
+          ? cur.judgments.map((j) => (j.id === judgment.id ? judgment : j))
+          : [...cur.judgments, judgment];
+        onSessionChange({ ...cur, judgments: nextJudgments });
+      },
+      onDraftUpdated: () => {
+        void getStudioSession(session.draft_id).then((res) => {
+          if (res.ok && res.session) onSessionChange(res.session);
+        });
+      },
+    });
+  }, [active, session.draft_id, onSessionChange]);
+
+  // Scroll conversation to bottom on new messages or streaming deltas
+  useEffect(() => {
+    const el = dialogueScrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [session.messages.length, streamingText, session.pending_question_card?.question_id]);
+
+  const stats = useMemo(() => computeAdoptionStats(session.judgments), [session.judgments]);
+  const focusedJudgment = useMemo(
+    () => session.judgments.find((j) => j.id === focusedJudgmentId) || null,
+    [session.judgments, focusedJudgmentId],
+  );
+
+  const filteredJudgments = useMemo(() => {
+    return session.judgments.filter((j) => {
+      if (judgmentFilter === "adopted") return j.adoption === "personal" || j.adoption === "research";
+      if (judgmentFilter === "pending") return j.adoption === "pending";
+      if (judgmentFilter === "set_aside") return j.adoption === "set_aside";
+      return true;
+    });
+  }, [session.judgments, judgmentFilter]);
+
+  const isRevisionSession = session.source_asset?.mode === "revise";
+  const needsResearchAuthorization =
+    session.starting_path === "research" && !session.research_authorized;
+
+  const loadLivePreview = useCallback(async () => {
+    const seq = ++previewSeqRef.current;
+    const activeCount = sessionRef.current.judgments.filter((j) => j.adoption !== "set_aside").length;
+    if (activeCount === 0) {
+      setPreviewState({ status: "idle" });
+      return;
+    }
+    setPreviewState({ status: "loading" });
+    const res = await previewStudioKdna(sessionRef.current.draft_id);
+    if (seq !== previewSeqRef.current) return;
+    if (!res.ok || !res.bytes_b64) {
+      setPreviewState({
+        status: "error",
+        message: res.error || t("kdnaStudio.previewError"),
+        diagnostics: res.diagnostics || [],
+      });
+      return;
+    }
+    const bytes = decodeBase64Bytes(res.bytes_b64);
+    if (res.diff_summary) setCachedDiffSummary(res.diff_summary);
+    setPreviewState({
+      status: "ready",
+      bytes,
+      filename: res.filename || `${sessionRef.current.draft_id}.kdna`,
+      sha256: res.sha256,
+      byteSize: res.byte_size || bytes.byteLength,
+      diagnostics: res.diagnostics || [],
+      diffSummary: res.diff_summary ?? null,
+      nonce: seq,
+    });
+  }, [t]);
+
+  useEffect(() => {
+    if (rightTab === "preview" && overlay === "none") {
+      void loadLivePreview();
+    }
+  }, [rightTab, overlay, session.updated_at, loadLivePreview]);
+
+  const openOverlay = (next: SideOverlay) => {
+    setOverlay(next);
+    if (next === "save" && isRevisionSession && !cachedDiffSummary) {
+      void previewStudioKdna(session.draft_id).then((res) => {
+        if (res.ok && res.diff_summary) setCachedDiffSummary(res.diff_summary);
+      });
+    }
+    if (next !== "none") setMobilePane("draft");
+  };
+
+  const closeOverlay = () => {
+    if (overlay === "save") setSaveResetKey((k) => k + 1);
+    setOverlay("none");
+  };
+
+  const persistMetadata = async () => {
+    const trimmedTitle = draftTitle.trim();
+    const trimmedSummary = draftSummary.trim();
+    const trimmedDomain = draftDomain.trim();
+    if (
+      trimmedTitle === session.title &&
+      trimmedSummary === session.summary &&
+      trimmedDomain === session.domain
+    ) {
+      return;
+    }
+    const res = await patchStudioSession(session.draft_id, {
+      title: trimmedTitle || session.title,
+      summary: trimmedSummary,
+      domain: trimmedDomain,
+    });
+    if (res.ok && res.session) onSessionChange(res.session);
+  };
+
+  const handleOwnershipSwitch = async (nextOwnership: MaterialOwnership) => {
+    setMaterialOwnership(nextOwnership);
+    if (session.starting_path === "materials" || session.starting_path === "data_interview") {
+      const nextMode = nextOwnership === "research" ? "research" : "works";
+      if (nextMode !== session.epistemic_mode) {
+        const res = await patchStudioSession(session.draft_id, { epistemic_mode: nextMode });
+        if (res.ok && res.session) onSessionChange(res.session);
+      }
+    }
+  };
+
+  const handleAuthorizeResearch = async (event: FormEvent) => {
+    event.preventDefault();
+    if (researchAuthBusy) return;
+    const scope = researchScope.trim() || session.title || t("kdnaStudio.starts.research.title");
+    const { valid: urls, invalid } = parsePublicHttpsUrls(researchUrlsText);
+    if (invalid.length > 0) {
+      setResearchAuthError(t("kdnaStudio.researchUrlsInvalid", { urls: invalid.join(", ") }));
+      return;
+    }
+    const queries = parseLinesList(researchQueriesText);
+    setResearchAuthBusy(true);
+    setResearchAuthError("");
+    try {
+      const res = await authorizeStudioResearch(session.draft_id, {
+        approved: true,
+        scope_summary: scope,
+        urls,
+        queries,
+      });
+      if (!res.ok) {
+        setResearchAuthError(res.error || t("kdnaStudio.composerTurnFailed"));
+        return;
+      }
+      if (res.session) onSessionChange(res.session);
+    } finally {
+      setResearchAuthBusy(false);
+    }
+  };
+
+  const handleSendMessage = async (retryText?: string) => {
+    const text = (retryText ?? composerText).trim();
+    if (!text || sendingTurn) return;
+    setSendingTurn(true);
+    setTurnError(null);
+    setStreamingText("");
+    setLiveToolEvents([]);
+    if (!retryText) setComposerText("");
+    try {
+      const res = await sendStudioTurn(session.draft_id, {
+        message: text,
+        ...(focusedJudgmentId ? { focused_judgment_id: focusedJudgmentId } : {}),
+      });
+      if (res.session) onSessionChange(res.session);
+      if (!res.ok) {
+        setTurnError({
+          code: res.code || res.error,
+          message:
+            res.code === "no_llm_configured" || res.error === "no_llm_configured"
+              ? t("kdnaStudio.composerModelUnavailable")
+              : res.error || t("kdnaStudio.composerTurnFailed"),
+        });
+      } else {
+        setFocusedJudgmentId("");
+      }
+    } finally {
+      setSendingTurn(false);
+      setStreamingText("");
+    }
+  };
+
+  const handleAnswerDilemma = async (event: FormEvent) => {
+    event.preventDefault();
+    const card = session.pending_question_card;
+    if (!card || !selectedChoice || submittingCard) return;
+    setSubmittingCard(true);
+    setTurnError(null);
+    setStreamingText("");
+    setLiveToolEvents([]);
+    try {
+      const res = await sendStudioTurn(session.draft_id, {
+        answer_card: {
+          question_id: card.question_id,
+          choice: selectedChoice,
+          ...(rationaleText.trim() ? { rationale: rationaleText.trim() } : {}),
+        },
+      });
+      if (res.session) onSessionChange(res.session);
+      if (!res.ok) {
+        setTurnError({
+          code: res.code || res.error,
+          message:
+            res.code === "no_llm_configured" || res.error === "no_llm_configured"
+              ? t("kdnaStudio.composerModelUnavailable")
+              : res.error || t("kdnaStudio.composerTurnFailed"),
+        });
+      } else {
+        setSelectedChoice("");
+        setRationaleText("");
+      }
+    } finally {
+      setSubmittingCard(false);
+      setStreamingText("");
+    }
+  };
+
+  const handleAdoptionToggle = async (judgment: StudioJudgment, targetAdoption: JudgmentAdoption) => {
+    if (updatingJudgmentId) return;
+    setUpdatingJudgmentId(judgment.id);
+    try {
+      const res = await patchStudioJudgment(session.draft_id, judgment.id, {
+        adoption: targetAdoption,
+      });
+      if (res.ok && res.session) {
+        onSessionChange(res.session);
+      } else if (res.ok) {
+        onSessionChange({
+          ...session,
+          judgments: session.judgments.map((j) =>
+            j.id === judgment.id ? { ...j, adoption: targetAdoption } : j,
+          ),
+        });
+      }
+    } finally {
+      setUpdatingJudgmentId(null);
+    }
+  };
+
+  const handleSaveJudgmentEditor = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!editor || !editor.focus.trim() || !editor.statement.trim() || savingJudgment) return;
+    setSavingJudgment(true);
+    const adoption = defaultAdoptionForMode(session.epistemic_mode);
+    const payload = {
+      focus: editor.focus.trim(),
+      statement: editor.statement.trim(),
+      method: editor.method.trim() || undefined,
+      reasons: parseLinesList(editor.reasonsText),
+      applies_when: editor.appliesWhen.trim(),
+      boundaries: editor.boundaries.trim(),
+      exceptions: parseLinesList(editor.exceptionsText),
+      misuse: parseLinesList(editor.misuseText),
+      adoption,
+    };
+    try {
+      const res = editor.isNew
+        ? await addStudioJudgment(session.draft_id, payload)
+        : await patchStudioJudgment(session.draft_id, editor.id, payload);
+      if (res.ok && res.session) {
+        onSessionChange(res.session);
+        setEditor(null);
+        return;
+      }
+      if (res.ok && res.judgment) {
+        const nextJudgments = editor.isNew
+          ? [...session.judgments, res.judgment]
+          : session.judgments.map((j) => (j.id === editor.id ? res.judgment! : j));
+        onSessionChange({ ...session, judgments: nextJudgments });
+        setEditor(null);
+      }
+    } finally {
+      setSavingJudgment(false);
+    }
+  };
+
+  const handleFileUpload = async (files: FileList | File[]) => {
+    const list = Array.from(files);
+    if (!list.length || materialBusy) return;
+    setMaterialBusy(true);
+    setMaterialNotice(null);
+    try {
+      const res = await uploadStudioMaterialFiles(session.draft_id, list, materialOwnership);
+      if (!res.ok) {
+        setMaterialNotice({ tone: "error", text: res.error || t("kdnaStudio.materialAddFailed") });
+        return;
+      }
+      if (res.session) onSessionChange(res.session);
+      setMaterialNotice({ tone: "ok", text: t("kdnaStudio.materialAdded") });
+    } finally {
+      setMaterialBusy(false);
+    }
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDragOver(false);
+    if (event.dataTransfer?.files?.length) {
+      void handleFileUpload(event.dataTransfer.files);
+    }
+  };
+
+  const handleAddStructuredMaterial = async (event: FormEvent) => {
+    event.preventDefault();
+    const raw = materialPayload.trim();
+    if (!raw || materialBusy) return;
+    if (materialTab === "web") {
+      const { valid, invalid } = parsePublicHttpsUrls(raw);
+      if (invalid.length > 0 || valid.length === 0) {
+        setMaterialNotice({
+          tone: "error",
+          text: t("kdnaStudio.researchUrlsInvalid", { urls: invalid.join(", ") || raw }),
+        });
+        return;
+      }
+    }
+    setMaterialBusy(true);
+    setMaterialNotice(null);
+    try {
+      const obsidianLines = parseLinesList(raw);
+      const res = await addStudioMaterial(session.draft_id, {
+        origin: materialTab,
+        ownership: materialTab === "web" ? "research" : materialOwnership,
+        title: materialTitle.trim() || undefined,
+        ...(materialTab === "paste" ? { text: raw, content: raw } : {}),
+        ...(materialTab === "local_paths" ? { local_paths: parseLinesList(raw) } : {}),
+        ...(materialTab === "obsidian"
+          ? {
+              obsidian: {
+                vault: obsidianLines[0] || raw,
+                ...(obsidianLines.length > 1 ? { paths: obsidianLines.slice(1) } : {}),
+              },
+            }
+          : {}),
+        ...(materialTab === "feishu"
+          ? {
+              feishu: {
+                doc: raw,
+                ...(materialTitle.trim() ? { title: materialTitle.trim() } : {}),
+              },
+            }
+          : {}),
+        ...(materialTab === "web" ? { urls: parsePublicHttpsUrls(raw).valid } : {}),
+      });
+      if (!res.ok) {
+        setMaterialNotice({ tone: "error", text: res.error || t("kdnaStudio.materialAddFailed") });
+        return;
+      }
+      if (res.session) onSessionChange(res.session);
+      setMaterialTitle("");
+      setMaterialPayload("");
+      setMaterialNotice({ tone: "ok", text: t("kdnaStudio.materialAdded") });
+    } finally {
+      setMaterialBusy(false);
+    }
+  };
+
+  const handleRemoveMaterial = async (materialId: string) => {
+    const res = await deleteStudioMaterial(session.draft_id, materialId);
+    if (res.ok && res.session) onSessionChange(res.session);
+  };
+
+  const handlePublish = async (payload: PublishStudioRequest): Promise<StudioPublishResult> => {
+    if (
+      (payload.title && payload.title !== session.title) ||
+      (payload.domain !== undefined && payload.domain !== session.domain)
+    ) {
+      const patched = await patchStudioSession(session.draft_id, {
+        ...(payload.title ? { title: payload.title } : {}),
+        ...(payload.domain !== undefined ? { domain: payload.domain } : {}),
+      });
+      if (patched.ok && patched.session) onSessionChange(patched.session);
+    }
+    const result = await publishStudioSession(session.draft_id, payload);
+    if (result.ok) {
+      if (result.session) onSessionChange(result.session);
+      onPublished?.(result);
+    }
+    return result;
+  };
+
+  const modeLabel = t(`kdnaStudio.modes.${session.epistemic_mode}`);
+  const adoptTarget = defaultAdoptionForMode(session.epistemic_mode);
+
+  return (
+    <section
+      className="kdna-studio"
+      data-testid="kdna-studio"
+      data-pane={mobilePane}
+      data-starting-path={session.starting_path}
+      data-epistemic-mode={session.epistemic_mode}
+    >
+      {active && (
+        <PageActions>
+          <span className="kdna-studio-top-status" data-testid="kdna-studio-status">
+            <span className="kdna-studio-dot" />
+            {session.published_asset ? t("kdnaStudio.realSavedState") : modeLabel}
+          </span>
+          <PageAction
+            className="kdna-studio-action"
+            onClick={() => openOverlay(overlay === "materials" ? "none" : "materials")}
+            label={t("kdnaStudio.materials")}
+            data-testid="kdna-materials-open"
+          >
+            <Icon name="folder" size={15} />
+            <span>
+              {t("kdnaStudio.materials")}
+              {session.materials.length > 0 ? ` · ${session.materials.length}` : ""}
+            </span>
+          </PageAction>
+          <PageAction
+            className="kdna-studio-action kdna-studio-save-action"
+            onClick={() => openOverlay(overlay === "save" ? "none" : "save")}
+            label={t("kdnaStudio.save")}
+            data-testid="kdna-save-open"
+          >
+            <Icon name="book" size={15} />
+            <span>{t(isRevisionSession ? "kdnaStudio.stickyReviseCta" : "kdnaStudio.save")}</span>
+          </PageAction>
+        </PageActions>
+      )}
+
+      {/* Narrow-screen pane switcher */}
+      <div className="kdna-studio-mobile-switch" role="group" aria-label={t("kdnaStudio.creationTitle")}>
+        <button
+          type="button"
+          aria-pressed={mobilePane === "conversation"}
+          onClick={() => setMobilePane("conversation")}
+        >
+          {t("kdnaStudio.paneConversation")}
+        </button>
+        <button
+          type="button"
+          aria-pressed={mobilePane === "draft"}
+          onClick={() => {
+            setMobilePane("draft");
+            setRightTab("draft");
+            setOverlay("none");
+          }}
+          data-testid="kdna-mobile-document"
+        >
+          {t("kdnaStudio.paneDraft")}
+          <span>{session.judgments.length}</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={mobilePane === "preview"}
+          onClick={() => {
+            setMobilePane("preview");
+            setRightTab("preview");
+            setOverlay("none");
+          }}
+          data-testid="kdna-mobile-preview"
+        >
+          {t("kdnaStudio.panePreview")}
+        </button>
       </div>
 
-      <aside className="kdna-studio-candidate hairline-scroll" aria-label={t("kdnaStudio.document")} data-testid="kdna-candidate">
-        <div hidden={panel !== "save"}>
-          <KdnaRealSavePanel session={session} versions={versions} onSave={onSave} onRevise={onRevise} onSavePersonal={hasPastedSource ? undefined : onSavePersonal} onReadReal={onReadReal} onClose={closePanel} resetKey={saveResetKey}/>
+      <div className="kdna-studio-columns">
+        {/* ── LEFT PANE: Live Co-Authoring Dialogue & Dilemma Cards ──────── */}
+        <div
+          className={`kdna-studio-dialogue${dragOver ? " is-drag-over" : ""}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={handleDrop}
+        >
+          <div className="kdna-studio-context-strip" data-testid="kdna-studio-context">
+            <span className="kdna-studio-mode-pill">{modeLabel}</span>
+            {session.source_asset && (
+              <span className="kdna-studio-lineage-pill" data-testid="kdna-studio-lineage-banner">
+                <Icon name="branch" size={13} />
+                {session.source_asset.mode === "revise"
+                  ? t("kdnaStudio.revisingBanner", {
+                      title: session.source_asset.title || session.source_asset.asset_id,
+                      version: session.source_asset.version,
+                    })
+                  : t("kdnaStudio.derivingBanner", {
+                      title: session.source_asset.title || session.source_asset.asset_id,
+                      version: session.source_asset.version,
+                    })}
+              </span>
+            )}
+            {session.research_authorized && (
+              <span className="kdna-studio-auth-pill" data-testid="kdna-research-authorized-badge">
+                <Icon name="globe" size={12} />
+                {t("kdnaStudio.researchAuthorizedBadge")}
+              </span>
+            )}
+            {(session.starting_path === "materials" || session.starting_path === "data_interview") && (
+              <div className="kdna-studio-ownership-switch" role="group" aria-label={t("kdnaStudio.ownershipLabel")}>
+                <button
+                  type="button"
+                  aria-pressed={materialOwnership === "works"}
+                  onClick={() => void handleOwnershipSwitch("works")}
+                  data-testid="kdna-ownership-works"
+                >
+                  {t("kdnaStudio.ownershipWorks")}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={materialOwnership === "research"}
+                  onClick={() => void handleOwnershipSwitch("research")}
+                  data-testid="kdna-ownership-research"
+                >
+                  {t("kdnaStudio.ownershipResearch")}
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="kdna-studio-dialogue-scroll hairline-scroll" ref={dialogueScrollRef}>
+            {/* Explicit User Authorization Gate for Research path (K05) */}
+            {needsResearchAuthorization && (
+              <form
+                className="kdna-research-gate"
+                data-testid="kdna-research-gate"
+                onSubmit={(e) => void handleAuthorizeResearch(e)}
+              >
+                <div className="kdna-research-gate-head">
+                  <Icon name="globe" size={18} />
+                  <h3>{t("kdnaStudio.researchGateTitle")}</h3>
+                </div>
+                <p className="kdna-research-k05" data-testid="kdna-research-k05-notice">
+                  <Icon name="shield" size={14} />
+                  <span>{t("kdnaStudio.researchGateK05Notice")}</span>
+                </p>
+                <label className="kdna-studio-field">
+                  <span>{t("kdnaStudio.researchScopeLabel")}</span>
+                  <textarea
+                    rows={2}
+                    value={researchScope}
+                    placeholder={t("kdnaStudio.researchScopePlaceholder")}
+                    onChange={(e) => {
+                      setResearchScope(e.target.value);
+                      setResearchAuthError("");
+                    }}
+                    data-testid="kdna-research-scope-input"
+                  />
+                </label>
+                <label className="kdna-studio-field">
+                  <span>{t("kdnaStudio.researchUrlsLabel")}</span>
+                  <textarea
+                    rows={2}
+                    value={researchUrlsText}
+                    placeholder={t("kdnaStudio.researchUrlsPlaceholder")}
+                    onChange={(e) => {
+                      setResearchUrlsText(e.target.value);
+                      setResearchAuthError("");
+                    }}
+                    data-testid="kdna-research-urls-input"
+                  />
+                </label>
+                <label className="kdna-studio-field">
+                  <span>{t("kdnaStudio.researchQueriesLabel")}</span>
+                  <input
+                    type="text"
+                    value={researchQueriesText}
+                    placeholder={t("kdnaStudio.researchQueriesPlaceholder")}
+                    onChange={(e) => setResearchQueriesText(e.target.value)}
+                    data-testid="kdna-research-queries-input"
+                  />
+                </label>
+                {researchAuthError && (
+                  <p role="alert" className="kdna-studio-form-error" data-testid="kdna-research-gate-error">
+                    {researchAuthError}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  className="kdna-studio-primary"
+                  disabled={researchAuthBusy}
+                  data-testid="kdna-research-authorize-btn"
+                >
+                  {researchAuthBusy
+                    ? t("kdnaStudio.researchGateAuthorizing")
+                    : t("kdnaStudio.researchGateAuthorize")}
+                  <Icon name="chevronRight" size={15} />
+                </button>
+              </form>
+            )}
+
+            {/* Empty conversation guidance */}
+            {session.messages.length === 0 && !session.pending_question_card && !needsResearchAuthorization && (
+              <div className="kdna-studio-empty-chat" data-testid="kdna-studio-empty-chat">
+                <Icon name="chat" size={20} />
+                <p>{t("kdnaStudio.emptyConversation")}</p>
+              </div>
+            )}
+
+            {/* Real conversation turns: distinct "我说过的话" vs "AI 整理的判断" */}
+            <div className="kdna-studio-messages" data-testid="kdna-studio-messages">
+              {session.messages.map((msg) => {
+                const isUser = msg.role === "user";
+                const isSystem = msg.role === "system";
+                return (
+                  <article
+                    key={msg.id}
+                    className={`kdna-studio-msg is-${msg.role}`}
+                    data-testid={`kdna-msg-${msg.role}`}
+                    data-origin={msg.role}
+                  >
+                    <div className="kdna-studio-msg-meta">
+                      <span className="kdna-studio-msg-origin">
+                        {isUser
+                          ? t("kdnaStudio.myWordsBadge")
+                          : isSystem
+                            ? t("kdnaStudio.systemBadge")
+                            : t("kdnaStudio.aiSynthesisBadge")}
+                      </span>
+                    </div>
+                    {msg.tool_events && msg.tool_events.length > 0 && (
+                      <div className="kdna-studio-tool-pills">
+                        {msg.tool_events.map((ev, idx) => (
+                          <span key={`${ev.tool}-${idx}`} className={`kdna-tool-pill is-${ev.status}`}>
+                            {ev.label}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <p className="kdna-studio-msg-body">{msg.text}</p>
+                    {msg.citations && msg.citations.length > 0 && (
+                      <div className="kdna-studio-citations" data-testid="kdna-msg-citations">
+                        <span className="kdna-studio-citations-label">{t("kdnaStudio.researchCitations")}</span>
+                        <ul>
+                          {msg.citations.map((cite, idx) => (
+                            <li key={idx}>
+                              {cite.url || cite.uri ? (
+                                <a href={cite.url || cite.uri} target="_blank" rel="noopener noreferrer">
+                                  {cite.title || cite.url || cite.uri}
+                                </a>
+                              ) : (
+                                <strong>{cite.title}</strong>
+                              )}
+                              {cite.quote && <blockquote>{cite.quote}</blockquote>}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+
+              {/* Live streaming tool pills + assistant token delta */}
+              {(sendingTurn || submittingCard || streamingText || liveToolEvents.length > 0) && (
+                <article className="kdna-studio-msg is-assistant is-streaming" data-testid="kdna-studio-streaming">
+                  <div className="kdna-studio-msg-meta">
+                    <span className="kdna-studio-msg-origin">{t("kdnaStudio.aiSynthesisBadge")}</span>
+                  </div>
+                  {liveToolEvents.length > 0 && (
+                    <div className="kdna-studio-tool-pills" data-testid="kdna-live-tool-pills">
+                      {liveToolEvents.map((ev, idx) => (
+                        <span key={`${ev.tool}-${idx}`} className={`kdna-tool-pill is-${ev.status}`}>
+                          {ev.label}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <p className="kdna-studio-msg-body">
+                    {streamingText || t("kdnaStudio.streamingStatus")}
+                  </p>
+                </article>
+              )}
+            </div>
+
+            {/* Interactive A/B/neither Dilemma Card */}
+            {session.pending_question_card && (
+              <form
+                className="kdna-dilemma-card"
+                data-testid="kdna-dilemma-card"
+                onSubmit={(e) => void handleAnswerDilemma(e)}
+              >
+                <div className="kdna-dilemma-head">
+                  <span className="kdna-dilemma-eyebrow">{t("kdnaStudio.dilemmaTitle")}</span>
+                  {session.pending_question_card.k05_scope_only && (
+                    <span className="kdna-dilemma-k05">{t("kdnaStudio.dilemmaK05Tag")}</span>
+                  )}
+                </div>
+                <h3 className="kdna-dilemma-prompt">{session.pending_question_card.prompt}</h3>
+                {session.pending_question_card.context && (
+                  <p className="kdna-dilemma-context">{session.pending_question_card.context}</p>
+                )}
+                {session.pending_question_card.source_quotes &&
+                  session.pending_question_card.source_quotes.length > 0 && (
+                    <div className="kdna-studio-source-pair">
+                      {session.pending_question_card.source_quotes.map((q, idx) => (
+                        <blockquote key={idx}>
+                          {q.label && <small>{q.label}</small>}
+                          <p>{q.text}</p>
+                        </blockquote>
+                      ))}
+                    </div>
+                  )}
+                <div className="kdna-studio-choices" role="radiogroup" aria-label={session.pending_question_card.prompt}>
+                  {(
+                    [
+                      {
+                        key: "A" as const,
+                        label: session.pending_question_card.option_a.label,
+                        desc: session.pending_question_card.option_a.description,
+                      },
+                      {
+                        key: "B" as const,
+                        label: session.pending_question_card.option_b.label,
+                        desc: session.pending_question_card.option_b.description,
+                      },
+                      {
+                        key: "neither" as const,
+                        label:
+                          session.pending_question_card.neither_label || t("kdnaStudio.dilemmaNeither"),
+                        desc: undefined,
+                      },
+                    ] as const
+                  ).map((opt) => (
+                    <label
+                      key={opt.key}
+                      className={selectedChoice === opt.key ? "is-selected" : ""}
+                      data-testid={`kdna-dilemma-option-${opt.key}`}
+                    >
+                      <input
+                        type="radio"
+                        name={`dilemma-${session.pending_question_card!.question_id}`}
+                        value={opt.key}
+                        checked={selectedChoice === opt.key}
+                        onChange={() => setSelectedChoice(opt.key)}
+                      />
+                      <span className="kdna-studio-option-letter">
+                        {opt.key === "neither" ? "…" : opt.key}
+                      </span>
+                      <span>
+                        <strong>{opt.label}</strong>
+                        {opt.desc && <small>{opt.desc}</small>}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                {session.pending_question_card.allow_rationale && (
+                  <label className="kdna-studio-field">
+                    <span>{t("kdnaStudio.dilemmaRationaleLabel")}</span>
+                    <textarea
+                      rows={2}
+                      value={rationaleText}
+                      placeholder={t("kdnaStudio.dilemmaRationalePlaceholder")}
+                      onChange={(e) => setRationaleText(e.target.value)}
+                      data-testid="kdna-dilemma-rationale"
+                    />
+                  </label>
+                )}
+                <button
+                  type="submit"
+                  className="kdna-studio-primary"
+                  disabled={!selectedChoice || submittingCard}
+                  data-testid="kdna-dilemma-submit"
+                >
+                  {submittingCard ? t("kdnaStudio.dilemmaSubmitting") : t("kdnaStudio.dilemmaSubmit")}
+                  <Icon name="chevronRight" size={15} />
+                </button>
+              </form>
+            )}
+
+            {/* Turn error banner (e.g. no_llm_configured) */}
+            {turnError && (
+              <div className="kdna-studio-turn-error" role="alert" data-testid="kdna-turn-error">
+                <p>{turnError.message}</p>
+                {turnError.code !== "no_llm_configured" && (
+                  <button
+                    type="button"
+                    className="kdna-studio-secondary"
+                    onClick={() => setTurnError(null)}
+                  >
+                    {t("kdnaStudio.composerRetry")}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Real Co-Authoring Composer Dock */}
+          <div className="kdna-studio-composer-dock">
+            {focusedJudgment && (
+              <div className="kdna-studio-focus" data-testid="kdna-focused-judgment">
+                <Icon name="quote" size={13} />
+                <span>
+                  {t("kdnaStudio.focusChip")}: {focusedJudgment.focus || focusedJudgment.statement}
+                </span>
+                <button
+                  type="button"
+                  aria-label={t("kdnaStudio.clearFocus")}
+                  onClick={() => setFocusedJudgmentId("")}
+                >
+                  <Icon name="x" size={13} />
+                </button>
+              </div>
+            )}
+            <form
+              className="kdna-live-composer"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSendMessage();
+              }}
+              data-testid="kdna-studio-composer"
+            >
+              <textarea
+                ref={composerInputRef}
+                rows={2}
+                value={composerText}
+                placeholder={t("kdnaStudio.composerPlaceholder")}
+                disabled={sendingTurn}
+                onChange={(e) => setComposerText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void handleSendMessage();
+                  }
+                }}
+                data-testid="kdna-studio-composer-input"
+              />
+              <div className="kdna-live-composer-bar">
+                <div className="kdna-live-composer-tools">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    accept=".md,.txt,.pdf,.docx,.xlsx,.pptx"
+                    hidden
+                    onChange={(e) => {
+                      if (e.target.files?.length) void handleFileUpload(e.target.files);
+                      e.target.value = "";
+                    }}
+                    data-testid="kdna-inline-file-input"
+                  />
+                  <button
+                    type="button"
+                    className="kdna-studio-ghost-btn"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={materialBusy}
+                    data-testid="kdna-inline-attach-btn"
+                  >
+                    <Icon name="plus" size={14} />
+                    <span>{t("kdnaStudio.pickFiles")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="kdna-studio-ghost-btn"
+                    onClick={() => openOverlay("materials")}
+                    data-testid="kdna-inline-materials-btn"
+                  >
+                    <Icon name="folder" size={14} />
+                    <span>{t("kdnaStudio.attachMaterial")}</span>
+                  </button>
+                </div>
+                <button
+                  type="submit"
+                  className="kdna-studio-primary"
+                  disabled={!composerText.trim() || sendingTurn}
+                  data-testid="kdna-studio-send-btn"
+                >
+                  {sendingTurn ? t("kdnaStudio.composerSending") : t("kdnaStudio.composerSend")}
+                  <Icon name="chevronRight" size={14} />
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
-        {panel === "materials" ? <section className="kdna-studio-side-panel" data-testid="kdna-materials">
-          <div className="kdna-studio-panel-heading"><h2>{t("kdnaStudio.materialTitle")}</h2><button type="button" onClick={closePanel} aria-label={t("kdnaStudio.close")}><Icon name="x" size={17}/></button></div>
-          <p>{t("kdnaStudio.materialHint")}</p>
-          {isInterview && <><p className="kdna-studio-example-note">{t("kdnaStudio.materialExample")}</p><div className="kdna-studio-material-row"><Icon name="folder" size={22}/><span><strong>{t("kdnaStudio.sourceArticles")}</strong><small>{t("kdnaStudio.sourceArticlesHint")}</small></span></div><div className="kdna-studio-material-row"><Icon name="file" size={22}/><span><strong>{t("kdnaStudio.sourceNotes")}</strong><small>{t("kdnaStudio.sourceNotesHint")}</small></span></div></>}
-          {material && <div className="kdna-studio-material-row"><Icon name="file" size={19}/><span>{material.title}</span></div>}
-          {!isInterview && !material && !session.materials.length && <p className="kdna-studio-material-empty">{t("kdnaStudio.noMaterials")}</p>}
-          {session.materials.map((material,index)=><div className="kdna-studio-material-row" key={index}><Icon name="file" size={19}/><span>{material}</span><button type="button" aria-label={`${t("kdnaStudio.remove")} ${material}`} onClick={()=>onChange({...session,materials:session.materials.filter((_,i)=>i!==index)})}><Icon name="x" size={14}/></button></div>)}
-          <form onSubmit={event=>{event.preventDefault();if(materialInput.trim()){onChange({...session,materials:[...session.materials,materialInput.trim()]});setMaterialInput("");}}} className="kdna-studio-material-form"><label htmlFor={`material-${session.id}`}>{t("kdnaStudio.addMaterial")}</label><textarea id={`material-${session.id}`} value={materialInput} onChange={event=>setMaterialInput(event.target.value)} placeholder={t("kdnaStudio.materialPlaceholder")}/><button type="submit" className="kdna-studio-secondary" disabled={!materialInput.trim()}><Icon name="plus" size={15}/>{t("kdnaStudio.add")}</button></form>
-        </section> : panel === "save" ? null : <>
-          <div className="kdna-studio-document-heading"><span><Icon name="book" size={15}/>{t("kdnaStudio.document")}</span><span>{t("kdnaStudio.draft")}</span></div>
-          <h2 className="kdna-studio-document-title" ref={documentHeading} tabIndex={-1}>{session.document.title}</h2>
-          <p className="kdna-studio-document-summary">{session.document.summary}</p>
-          {session.document.issues.length > 0 && <details ref={topics} className="kdna-studio-topic-picker"><summary><span>{issue?.question}</span><small>{t("kdnaStudio.allTopics",{count:session.document.issues.length})}<Icon name="chevronDown" size={13}/></small></summary><nav className="kdna-studio-topic-list" aria-label={t("kdnaStudio.topics")}>
-            {session.document.issues.map((item,index)=><button type="button" key={item.id} aria-current={issue?.id===item.id ? "true" : undefined} onClick={()=>{if(!blockPendingEdit()){setIssueId(item.id);if(topics.current){topics.current.open=false;topics.current.querySelector("summary")?.focus();}}}}><span>{String(index+1).padStart(2,"0")}</span><span>{item.question}</span>{item.id==="opening"&&isInterview&&<i className={clarified?"is-resolved":""} aria-label={t(clarified?"kdnaStudio.clarified":"kdnaStudio.pending")}/>}</button>)}
-          </nav></details>}
-          {editing ? <form className="kdna-studio-editor" ref={editor} onSubmit={event=>{event.preventDefault();keepEdit();}} data-testid="kdna-issue-editor">
-            {editNotice && <p className="kdna-studio-form-error" role="alert" data-testid="kdna-pending-edit">{t("kdnaStudio.pendingEdit")}</p>}
-            {([['question','editQuestion'],['judgment','editJudgment']] as const).map(([field,key])=><label key={field}><span>{t(`kdnaStudio.${key}`)}</span><textarea aria-label={t(`kdnaStudio.${key}`)} value={editing[field]} onChange={event=>setEditing({...editing,[field]:event.target.value})} rows={field==='judgment'?5:2} required/></label>)}
-            <details className="kdna-studio-edit-support"><summary>{t("kdnaStudio.editSupport")}{(editing.why.trim() || editing.conditions.trim()) && <span> · {t("kdnaStudio.hasContent")}</span>}</summary>
-              {([['why','editWhy'],['conditions','editConditions']] as const).map(([field,key])=><label key={field}><span>{t(`kdnaStudio.${key}`)}</span><textarea aria-label={t(`kdnaStudio.${key}`)} value={editing[field]} onChange={event=>setEditing({...editing,[field]:event.target.value})} rows={3}/></label>)}
-            </details>
-            <div className="kdna-studio-editor-actions"><button type="submit" className="kdna-studio-primary" disabled={!editing.question.trim()||!editing.judgment.trim()}>{t(editing.material_source_digest && !session.document.issues.some(item => item.id === editing.id) ? "kdnaStudio.materialAdopt" : "kdnaStudio.applyEdit")}</button><button type="button" className="kdna-studio-text-button" onClick={cancelEdit}>{t("kdnaStudio.cancel")}</button></div>
-          </form> : issue ? <article className="kdna-studio-issue" data-testid="kdna-current-issue">
-            <div className="kdna-studio-issue-heading"><span>{t("kdnaStudio.editJudgment")}</span><button type="button" onClick={()=>startEdit(issue)} data-testid="kdna-edit-issue"><Icon name="pencil" size={13}/>{t("kdnaStudio.edit")}</button></div>
-            <p className="kdna-studio-judgment">{issue.judgment}</p>
-            {(issue.why.trim() || issue.conditions.trim()) && <details open className="kdna-studio-reasoning"><summary>{t("kdnaStudio.details")}</summary>{issue.why.trim() && <><h3>{t("kdnaStudio.why")}</h3><p>{issue.why}</p></>}{issue.conditions.trim() && <><h3>{t("kdnaStudio.when")}</h3><p>{issue.conditions}</p></>}</details>}
-            <details className="kdna-studio-source-details"><summary>{t("kdnaStudio.source")}</summary><p className="kdna-studio-source-note">{issue.source}</p></details>
-            <button type="button" className="kdna-studio-secondary" onClick={discuss}><Icon name="chat" size={14}/>{t("kdnaStudio.discuss")}</button>
-          </article> : <div className="kdna-studio-empty-document"><LineIllustration name="material-distillation"/><h3>{t("kdnaStudio.emptyTitle")}</h3><p>{t("kdnaStudio.emptyHint")}</p><button type="button" className="kdna-studio-secondary" onClick={()=>startEdit()}><Icon name="pencil" size={15}/>{t("kdnaStudio.newIssue")}</button></div>}
-          {!editing&&session.document.issues.length>0&&<button type="button" className="kdna-studio-add-issue" onClick={()=>startEdit()}><Icon name="plus" size={14}/>{t("kdnaStudio.addIssue")}</button>}
-          {status&&<p className="kdna-studio-inline-status" role="status">{status}</p>}
-        </>}
-      </aside>
-    </div>
-  </section>;
+
+        {/* ── RIGHT PANE: Draft & Review / Live 3D Reader Preview / Overlays ── */}
+        <aside
+          className="kdna-studio-candidate"
+          aria-label={t("kdnaStudio.paneDraft")}
+          data-testid="kdna-candidate"
+        >
+          {/* Publish / Revision Slide-over */}
+          {overlay === "save" ? (
+            <KdnaRealSavePanel
+              studioDraft={session}
+              diffSummary={cachedDiffSummary}
+              onPublishStudio={handlePublish}
+              onReadReal={onReadReal}
+              onClose={closeOverlay}
+              resetKey={saveResetKey}
+            />
+          ) : overlay === "materials" ? (
+            /* Materials & Provenance Slide-over */
+            <section className="kdna-studio-side-panel kdna-materials-drawer hairline-scroll" data-testid="kdna-materials">
+              <div className="kdna-studio-panel-heading">
+                <h2>{t("kdnaStudio.materialTitle")}</h2>
+                <button type="button" onClick={closeOverlay} aria-label={t("kdnaStudio.close")}>
+                  <Icon name="x" size={17} />
+                </button>
+              </div>
+              <p>{t("kdnaStudio.materialHint")}</p>
+
+              {/* Ownership choice */}
+              <div className="kdna-ownership-cards">
+                <button
+                  type="button"
+                  className={materialOwnership === "works" ? "is-active" : ""}
+                  onClick={() => void handleOwnershipSwitch("works")}
+                  data-testid="kdna-materials-ownership-works"
+                >
+                  <strong>{t("kdnaStudio.ownershipWorks")}</strong>
+                  <small>{t("kdnaStudio.ownershipWorksHint")}</small>
+                </button>
+                <button
+                  type="button"
+                  className={materialOwnership === "research" ? "is-active" : ""}
+                  onClick={() => void handleOwnershipSwitch("research")}
+                  data-testid="kdna-materials-ownership-research"
+                >
+                  <strong>{t("kdnaStudio.ownershipResearch")}</strong>
+                  <small>{t("kdnaStudio.ownershipResearchHint")}</small>
+                </button>
+              </div>
+
+              {/* Unified Dropzone */}
+              <div
+                className={`kdna-dropzone${dragOver ? " is-drag-over" : ""}`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOver(true);
+                }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={handleDrop}
+                data-testid="kdna-materials-dropzone"
+              >
+                <Icon name="folder" size={20} />
+                <strong>{t("kdnaStudio.dropzoneTitle")}</strong>
+                <small>{t("kdnaStudio.dropzoneHint")}</small>
+                <button
+                  type="button"
+                  className="kdna-studio-secondary"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={materialBusy}
+                >
+                  {t("kdnaStudio.pickFiles")}
+                </button>
+              </div>
+
+              {/* Multi-source material form */}
+              <div className="kdna-material-source-tabs" role="tablist">
+                {(
+                  [
+                    ["paste", "kdnaStudio.tabPaste"],
+                    ["local_paths", "kdnaStudio.tabPaths"],
+                    ["obsidian", "kdnaStudio.tabObsidian"],
+                    ["feishu", "kdnaStudio.tabFeishu"],
+                    ["web", "kdnaStudio.tabUrl"],
+                  ] as const
+                ).map(([tabId, labelKey]) => (
+                  <button
+                    key={tabId}
+                    type="button"
+                    role="tab"
+                    aria-selected={materialTab === tabId}
+                    onClick={() => {
+                      setMaterialTab(tabId);
+                      setMaterialNotice(null);
+                    }}
+                    data-testid={`kdna-material-tab-${tabId}`}
+                  >
+                    {t(labelKey)}
+                  </button>
+                ))}
+              </div>
+
+              <form className="kdna-studio-material-form" onSubmit={(e) => void handleAddStructuredMaterial(e)}>
+                {materialTab === "paste" && (
+                  <input
+                    type="text"
+                    value={materialTitle}
+                    placeholder={t("kdnaStudio.pasteTitlePlaceholder")}
+                    onChange={(e) => setMaterialTitle(e.target.value)}
+                    data-testid="kdna-material-title-input"
+                  />
+                )}
+                <textarea
+                  rows={materialTab === "paste" ? 5 : 3}
+                  value={materialPayload}
+                  onChange={(e) => {
+                    setMaterialPayload(e.target.value);
+                    setMaterialNotice(null);
+                  }}
+                  placeholder={t(
+                    materialTab === "paste"
+                      ? "kdnaStudio.pasteLongPlaceholder"
+                      : materialTab === "local_paths"
+                        ? "kdnaStudio.pathsPlaceholder"
+                        : materialTab === "obsidian"
+                          ? "kdnaStudio.obsidianPlaceholder"
+                          : materialTab === "feishu"
+                            ? "kdnaStudio.feishuPlaceholder"
+                            : "kdnaStudio.urlPlaceholder",
+                  )}
+                  data-testid="kdna-material-payload-input"
+                />
+                {materialNotice && (
+                  <p
+                    role={materialNotice.tone === "error" ? "alert" : "status"}
+                    className={
+                      materialNotice.tone === "error"
+                        ? "kdna-studio-form-error"
+                        : "kdna-studio-inline-status"
+                    }
+                    data-testid="kdna-material-notice"
+                  >
+                    {materialNotice.text}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  className="kdna-studio-secondary"
+                  disabled={!materialPayload.trim() || materialBusy}
+                  data-testid="kdna-material-add-btn"
+                >
+                  <Icon name="plus" size={15} />
+                  {materialBusy ? t("kdnaStudio.addingMaterial") : t("kdnaStudio.addMaterialAction")}
+                </button>
+              </form>
+
+              {/* Ingested materials list */}
+              <div className="kdna-material-list" data-testid="kdna-material-list">
+                {session.materials.length === 0 ? (
+                  <p className="kdna-studio-material-empty">{t("kdnaStudio.noMaterials")}</p>
+                ) : (
+                  session.materials.map((mat) => (
+                    <div className="kdna-studio-material-row" key={mat.material_id} data-testid={`kdna-material-row-${mat.material_id}`}>
+                      <Icon name={mat.origin === "web" ? "globe" : "file"} size={18} />
+                      <span>
+                        <strong>{mat.title}</strong>
+                        <small>
+                          {mat.ownership === "research"
+                            ? t("kdnaStudio.ownershipResearch")
+                            : t("kdnaStudio.ownershipWorks")}
+                          {typeof mat.char_count === "number" && (
+                            <> · {t("kdnaStudio.materialChunks", { chars: mat.char_count, chunks: mat.chunk_count || 1 })}</>
+                          )}
+                          {mat.sha256 && <> · {mat.sha256.replace(/^sha256:/, "").slice(0, 10)}</>}
+                        </small>
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`${t("kdnaStudio.remove")} ${mat.title}`}
+                        onClick={() => void handleRemoveMaterial(mat.material_id)}
+                      >
+                        <Icon name="x" size={14} />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+          ) : (
+            /* Main 2-Tab Right Pane: Draft & Review | Live 3D & Reader Preview */
+            <div className="kdna-studio-right-shell">
+              <div className="kdna-studio-right-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === "draft"}
+                  onClick={() => setRightTab("draft")}
+                  data-testid="kdna-tab-draft"
+                >
+                  <Icon name="pencil" size={14} />
+                  <span>{t("kdnaStudio.paneDraft")}</span>
+                  <span className="kdna-tab-count">{session.judgments.length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === "preview"}
+                  onClick={() => setRightTab("preview")}
+                  data-testid="kdna-tab-preview"
+                >
+                  <Icon name="book" size={14} />
+                  <span>{t("kdnaStudio.panePreview")}</span>
+                </button>
+              </div>
+
+              {rightTab === "draft" ? (
+                <>
+                  <div className="kdna-studio-right-scroll hairline-scroll" data-testid="kdna-draft-review-pane">
+                    {/* Editable Title & Summary */}
+                    <div className="kdna-draft-meta">
+                      <input
+                        type="text"
+                        className="kdna-draft-title-input"
+                        value={draftTitle}
+                        placeholder={t("kdnaStudio.draftTitlePlaceholder")}
+                        aria-label={t("kdnaStudio.titleLabel")}
+                        onChange={(e) => setDraftTitle(e.target.value)}
+                        onBlur={() => void persistMetadata()}
+                        data-testid="kdna-draft-title-input"
+                      />
+                      <input
+                        type="text"
+                        className="kdna-draft-summary-input"
+                        value={draftSummary}
+                        placeholder={t("kdnaStudio.draftSummaryPlaceholder")}
+                        aria-label={t("kdnaStudio.domainField")}
+                        onChange={(e) => setDraftSummary(e.target.value)}
+                        onBlur={() => void persistMetadata()}
+                        data-testid="kdna-draft-summary-input"
+                      />
+                    </div>
+
+                    {/* Filter & Manual Add toolbar */}
+                    <div className="kdna-judgment-toolbar">
+                      <div className="kdna-judgment-filters" role="group" aria-label={t("kdnaStudio.paneDraft")}>
+                        {(
+                          [
+                            ["all", t("kdnaStudio.filterAll", { count: stats.total })],
+                            ["adopted", t("kdnaStudio.filterAdopted", { count: stats.adopted })],
+                            ["pending", t("kdnaStudio.filterPending", { count: stats.pending })],
+                            ["set_aside", t("kdnaStudio.filterSetAside", { count: stats.setAside })],
+                          ] as const
+                        ).map(([filterKey, label]) => (
+                          <button
+                            key={filterKey}
+                            type="button"
+                            aria-pressed={judgmentFilter === filterKey}
+                            onClick={() => setJudgmentFilter(filterKey)}
+                            data-testid={`kdna-filter-${filterKey}`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        className="kdna-studio-ghost-btn"
+                        onClick={() => setEditor(toEditorState())}
+                        data-testid="kdna-add-judgment"
+                      >
+                        <Icon name="plus" size={14} />
+                        <span>{t("kdnaStudio.addManualJudgment")}</span>
+                      </button>
+                    </div>
+
+                    {/* Inline Judgment Editor (for New or Revise) */}
+                    {editor && (
+                      <form
+                        className="kdna-judgment-editor"
+                        data-testid="kdna-judgment-editor"
+                        onSubmit={(e) => void handleSaveJudgmentEditor(e)}
+                      >
+                        <label className="kdna-studio-field">
+                          <span>{t("kdnaStudio.editFocus")}</span>
+                          <input
+                            type="text"
+                            value={editor.focus}
+                            onChange={(e) => setEditor({ ...editor, focus: e.target.value })}
+                            required
+                            data-testid="kdna-editor-focus"
+                          />
+                        </label>
+                        <label className="kdna-studio-field">
+                          <span>{t("kdnaStudio.editStatement")}</span>
+                          <textarea
+                            rows={3}
+                            value={editor.statement}
+                            onChange={(e) => setEditor({ ...editor, statement: e.target.value })}
+                            required
+                            data-testid="kdna-editor-statement"
+                          />
+                        </label>
+                        <details className="kdna-studio-edit-support" open>
+                          <summary>{t("kdnaStudio.detailsToggle")}</summary>
+                          <label className="kdna-studio-field">
+                            <span>{t("kdnaStudio.editMethod")}</span>
+                            <input
+                              type="text"
+                              value={editor.method}
+                              onChange={(e) => setEditor({ ...editor, method: e.target.value })}
+                            />
+                          </label>
+                          <label className="kdna-studio-field">
+                            <span>{t("kdnaStudio.editReasons")}</span>
+                            <textarea
+                              rows={2}
+                              value={editor.reasonsText}
+                              onChange={(e) => setEditor({ ...editor, reasonsText: e.target.value })}
+                            />
+                          </label>
+                          <label className="kdna-studio-field">
+                            <span>{t("kdnaStudio.editAppliesWhen")}</span>
+                            <input
+                              type="text"
+                              value={editor.appliesWhen}
+                              onChange={(e) => setEditor({ ...editor, appliesWhen: e.target.value })}
+                            />
+                          </label>
+                          <label className="kdna-studio-field">
+                            <span>{t("kdnaStudio.editBoundaries")}</span>
+                            <input
+                              type="text"
+                              value={editor.boundaries}
+                              onChange={(e) => setEditor({ ...editor, boundaries: e.target.value })}
+                            />
+                          </label>
+                          <label className="kdna-studio-field">
+                            <span>{t("kdnaStudio.editExceptions")}</span>
+                            <textarea
+                              rows={2}
+                              value={editor.exceptionsText}
+                              onChange={(e) => setEditor({ ...editor, exceptionsText: e.target.value })}
+                            />
+                          </label>
+                          <label className="kdna-studio-field">
+                            <span>{t("kdnaStudio.editMisuse")}</span>
+                            <textarea
+                              rows={2}
+                              value={editor.misuseText}
+                              onChange={(e) => setEditor({ ...editor, misuseText: e.target.value })}
+                            />
+                          </label>
+                        </details>
+                        <div className="kdna-studio-editor-actions">
+                          <button
+                            type="submit"
+                            className="kdna-studio-primary"
+                            disabled={!editor.focus.trim() || !editor.statement.trim() || savingJudgment}
+                            data-testid="kdna-editor-save"
+                          >
+                            {savingJudgment ? t("kdnaStudio.savingJudgment") : t("kdnaStudio.saveJudgment")}
+                          </button>
+                          <button
+                            type="button"
+                            className="kdna-studio-text-button"
+                            onClick={() => setEditor(null)}
+                          >
+                            {t("kdnaStudio.cancel")}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {/* Judgment Cards */}
+                    {filteredJudgments.length === 0 && !editor ? (
+                      <div className="kdna-studio-empty-document" data-testid="kdna-empty-judgments">
+                        <h3>{t("kdnaStudio.emptyJudgmentsTitle")}</h3>
+                        <p>{t("kdnaStudio.emptyJudgmentsHint")}</p>
+                        <button
+                          type="button"
+                          className="kdna-studio-secondary"
+                          onClick={() => setEditor(toEditorState())}
+                        >
+                          <Icon name="pencil" size={14} />
+                          {t("kdnaStudio.addManualJudgment")}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="kdna-judgment-cards" data-testid="kdna-judgment-list">
+                        {filteredJudgments.map((j) => {
+                          const isAdopted = j.adoption === "personal" || j.adoption === "research";
+                          const isSetAside = j.adoption === "set_aside";
+                          const busy = updatingJudgmentId === j.id;
+                          return (
+                            <article
+                              key={j.id}
+                              className={`kdna-judgment-card${isAdopted ? " is-adopted" : ""}${isSetAside ? " is-set-aside" : ""}`}
+                              data-testid={`kdna-judgment-card-${j.id}`}
+                              data-adoption={j.adoption}
+                            >
+                              <header className="kdna-judgment-card-head">
+                                <h3 className="kdna-judgment-focus">{j.focus || j.id}</h3>
+                                <div className="kdna-judgment-badges">
+                                  <span className="kdna-origin-badge">{t(originLabelKey(j.origin))}</span>
+                                  {j.quote_verified ? (
+                                    <span
+                                      className="kdna-quote-badge is-verified"
+                                      data-testid={`kdna-quote-verified-${j.id}`}
+                                    >
+                                      {t("kdnaStudio.quoteVerified")}
+                                    </span>
+                                  ) : (j.source_refs.length > 0 || j.quotes.length > 0) ? (
+                                    <span
+                                      className="kdna-quote-badge is-unverified"
+                                      data-testid={`kdna-quote-unverified-${j.id}`}
+                                    >
+                                      {t("kdnaStudio.quoteUnverified")}
+                                    </span>
+                                  ) : null}
+                                </div>
+                              </header>
+
+                              <p className="kdna-judgment-statement">{j.statement}</p>
+
+                              {(j.method ||
+                                j.reasons.length > 0 ||
+                                j.applies_when ||
+                                j.boundaries ||
+                                j.exceptions.length > 0 ||
+                                j.misuse.length > 0 ||
+                                j.source_refs.length > 0 ||
+                                j.quotes.length > 0) && (
+                                <details className="kdna-judgment-details">
+                                  <summary>{t("kdnaStudio.detailsToggle")}</summary>
+                                  <dl className="kdna-judgment-dl">
+                                    {j.method && (
+                                      <div>
+                                        <dt>{t("kdnaStudio.methodLabel")}</dt>
+                                        <dd>{j.method}</dd>
+                                      </div>
+                                    )}
+                                    {j.reasons.length > 0 && (
+                                      <div>
+                                        <dt>{t("kdnaStudio.reasonsLabel")}</dt>
+                                        <dd>{j.reasons.join("；")}</dd>
+                                      </div>
+                                    )}
+                                    {j.applies_when && (
+                                      <div>
+                                        <dt>{t("kdnaStudio.appliesWhenLabel")}</dt>
+                                        <dd>{j.applies_when}</dd>
+                                      </div>
+                                    )}
+                                    {j.boundaries && (
+                                      <div>
+                                        <dt>{t("kdnaStudio.boundariesLabel")}</dt>
+                                        <dd>{j.boundaries}</dd>
+                                      </div>
+                                    )}
+                                    {j.exceptions.length > 0 && (
+                                      <div>
+                                        <dt>{t("kdnaStudio.exceptionsLabel")}</dt>
+                                        <dd>{j.exceptions.join("；")}</dd>
+                                      </div>
+                                    )}
+                                    {j.misuse.length > 0 && (
+                                      <div>
+                                        <dt>{t("kdnaStudio.misuseLabel")}</dt>
+                                        <dd>{j.misuse.join("；")}</dd>
+                                      </div>
+                                    )}
+                                    {j.source_refs.length > 0 && (
+                                      <div>
+                                        <dt>{t("kdnaStudio.sourceRefsLabel")}</dt>
+                                        <dd>{j.source_refs.join(" · ")}</dd>
+                                      </div>
+                                    )}
+                                  </dl>
+                                  {j.quotes.length > 0 && (
+                                    <div className="kdna-judgment-quotes">
+                                      {j.quotes.map((q, idx) => (
+                                        <blockquote key={idx}>{q}</blockquote>
+                                      ))}
+                                    </div>
+                                  )}
+                                </details>
+                              )}
+
+                              <footer className="kdna-judgment-actions">
+                                <button
+                                  type="button"
+                                  className={`kdna-adoption-btn${isAdopted ? " is-active" : ""}`}
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void handleAdoptionToggle(j, isAdopted ? "pending" : adoptTarget)
+                                  }
+                                  data-testid={`kdna-adopt-${j.id}`}
+                                >
+                                  {isAdopted ? t("kdnaStudio.adoptedBadge") : t("kdnaStudio.adoptAction")}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="kdna-adoption-btn"
+                                  disabled={busy}
+                                  onClick={() => setEditor(toEditorState(j))}
+                                  data-testid={`kdna-edit-${j.id}`}
+                                >
+                                  <Icon name="pencil" size={12} />
+                                  {t("kdnaStudio.reviseInlineAction")}
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`kdna-adoption-btn${isSetAside ? " is-muted-active" : ""}`}
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void handleAdoptionToggle(j, isSetAside ? "pending" : "set_aside")
+                                  }
+                                  data-testid={`kdna-set-aside-${j.id}`}
+                                >
+                                  {isSetAside
+                                    ? t("kdnaStudio.restoreAction")
+                                    : t("kdnaStudio.setAsideAction")}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="kdna-studio-text-button"
+                                  onClick={() => {
+                                    setFocusedJudgmentId(j.id);
+                                    setMobilePane("conversation");
+                                    composerInputRef.current?.focus();
+                                  }}
+                                >
+                                  <Icon name="chat" size={12} />
+                                  {t("kdnaStudio.discussThis")}
+                                </button>
+                              </footer>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Sticky Publish Footer — always reachable even with 40+ judgments */}
+                  <div className="kdna-studio-sticky-footer" data-testid="kdna-sticky-publish-bar">
+                    <span className="kdna-sticky-summary">
+                      {t("kdnaStudio.stickyPublishSummary", {
+                        adopted: stats.adopted,
+                        total: stats.total,
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      className="kdna-studio-primary"
+                      onClick={() => openOverlay("save")}
+                      data-testid="kdna-sticky-publish-btn"
+                    >
+                      {t(
+                        isRevisionSession
+                          ? "kdnaStudio.stickyReviseCta"
+                          : "kdnaStudio.stickyPublishCta",
+                      )}
+                      <Icon name="chevronRight" size={15} />
+                    </button>
+                  </div>
+                </>
+              ) : (
+                /* Tab 2: Live 3D & Embedded Reader Preview */
+                <div className="kdna-studio-preview-pane" data-testid="kdna-live-preview-pane">
+                  <div className="kdna-preview-toolbar">
+                    <span>
+                      {previewState.status === "ready"
+                        ? t("kdnaStudio.previewCompiledMeta", {
+                            size: Math.max(1, Math.round(previewState.byteSize / 1024)),
+                          })
+                        : t("kdnaStudio.panePreview")}
+                    </span>
+                    <button
+                      type="button"
+                      className="kdna-studio-ghost-btn"
+                      onClick={() => void loadLivePreview()}
+                      disabled={previewState.status === "loading"}
+                      data-testid="kdna-preview-refresh"
+                    >
+                      <Icon name="refresh" size={14} />
+                      <span>{t("kdnaStudio.previewRefresh")}</span>
+                    </button>
+                  </div>
+
+                  {previewState.status === "ready" && previewState.diffSummary && (
+                    <div className="kdna-preview-diff-banner" data-testid="kdna-preview-diff-banner">
+                      {t("kdnaStudio.previewDiffBanner", {
+                        added: previewState.diffSummary.added.length,
+                        modified: previewState.diffSummary.modified.length,
+                        unchanged: previewState.diffSummary.unchanged_count,
+                        withdrawn: previewState.diffSummary.withdrawn.length,
+                      })}
+                    </div>
+                  )}
+
+                  {(previewState.status === "ready" || previewState.status === "error") &&
+                    previewState.diagnostics.length > 0 && (
+                      <details className="kdna-preview-diagnostics" data-testid="kdna-preview-diagnostics">
+                        <summary>
+                          {t("kdnaStudio.previewDiagnostics", {
+                            count: previewState.diagnostics.length,
+                          })}
+                        </summary>
+                        <ul>
+                          {previewState.diagnostics.map((d, idx) => (
+                            <li key={idx}>{d.message}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+
+                  {previewState.status === "loading" && (
+                    <p className="kdna-preview-status" role="status" data-testid="kdna-preview-loading">
+                      {t("kdnaStudio.previewLoading")}
+                    </p>
+                  )}
+
+                  {previewState.status === "idle" && (
+                    <p className="kdna-preview-status" data-testid="kdna-preview-empty">
+                      {t("kdnaStudio.previewEmpty")}
+                    </p>
+                  )}
+
+                  {previewState.status === "error" && (
+                    <div className="kdna-preview-error" role="alert" data-testid="kdna-preview-error">
+                      <p>{previewState.message}</p>
+                      <button
+                        type="button"
+                        className="kdna-studio-secondary"
+                        onClick={() => void loadLivePreview()}
+                      >
+                        {t("kdnaStudio.previewRefresh")}
+                      </button>
+                    </div>
+                  )}
+
+                  {previewState.status === "ready" && (
+                    <div className="kdna-preview-reader-host" data-testid="kdna-preview-reader-host">
+                      <KdnaReaderHost
+                        tabId={`studio-preview-${session.draft_id}-${previewState.nonce}`}
+                        active={active && rightTab === "preview" && overlay === "none"}
+                        descriptor={{
+                          kind: "bytes",
+                          fileName: previewState.filename,
+                          bytes: previewState.bytes,
+                          sha256: previewState.sha256,
+                        }}
+                        readSourceOverride={previewReadSourceOverride}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </aside>
+      </div>
+    </section>
+  );
 }

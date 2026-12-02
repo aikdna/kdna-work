@@ -25,6 +25,7 @@ import {
   type AssetTaskRerunPayload,
 } from "../api/kdnaFeedback";
 import { listConsolidationProposals } from "../api/memoryConsolidation";
+import { getSoulStatus, type SoulStatus } from "../api/soulMemoryNotes";
 import { selectBundledSample } from "./KdnaEmbeddedReader";
 import type { ReaderSourceDescriptor } from "./KdnaEmbeddedReader/kdnaReaderTypes";
 import { displayPersonalTitle, protectedEntry } from "./KdnaPersonalCopy";
@@ -202,6 +203,7 @@ export function KdnaRealLibrarySection({
   onOpenExternal,
   onCreate,
   onCreateSoul,
+  onOpenSoul,
   onRerunTask,
   onOpenLocalReader,
   openReaderTabCount = 0,
@@ -215,6 +217,7 @@ export function KdnaRealLibrarySection({
   onOpenExternal?: (descriptor: ReaderSourceDescriptor) => void;
   onCreate?: () => void;
   onCreateSoul?: () => void;
+  onOpenSoul?: () => void;
   onRerunTask?: (payload: AssetTaskRerunPayload) => void;
   onOpenLocalReader?: () => void;
   openReaderTabCount?: number;
@@ -228,6 +231,7 @@ export function KdnaRealLibrarySection({
   const [status, setStatus] = useState<LibraryStatus | null>(null);
   const [assets, setAssets] = useState<LibraryAssetEntry[]>([]);
   const [personalAssets, setPersonalAssets] = useState<LibraryAssetEntry[]>([]);
+  const [soulStatus, setSoulStatus] = useState<SoulStatus | null>(null);
   const [soulCandidateCount, setSoulCandidateCount] = useState<number>(0);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -290,14 +294,29 @@ export function KdnaRealLibrarySection({
       if (typeof libraryEncyclopedia === "function") {
         secondary.push(libraryEncyclopedia().catch(() => null));
       }
+      let soulStatusProvidedCount = false;
+      secondary.push(
+        getSoulStatus()
+          .then((res) => {
+            if (res?.ok && (res.initialized || res.asset_id || res.candidates.length > 0 || res.topics.length > 0)) {
+              setSoulStatus(res);
+              setSoulCandidateCount(res.pending_candidate_count ?? res.candidates.length);
+              soulStatusProvidedCount = true;
+            }
+          })
+          .catch(() => null),
+      );
       if (typeof listConsolidationProposals === "function") {
         secondary.push(
-          listConsolidationProposals({ refresh: false }).then((res) => {
-            if (res?.ok) {
-              const count = typeof res.pending_count === "number" ? res.pending_count : res.proposals.length;
-              setSoulCandidateCount(count);
-            }
-          }),
+          listConsolidationProposals({ refresh: false })
+            .then((res) => {
+              if (!soulStatusProvidedCount && res?.ok) {
+                const count =
+                  typeof res.pending_count === "number" ? res.pending_count : res.proposals.length;
+                setSoulCandidateCount((prev) => (prev > 0 ? prev : count));
+              }
+            })
+            .catch(() => null),
         );
       }
       if (secondary.length > 0) void Promise.allSettled(secondary);
@@ -311,6 +330,22 @@ export function KdnaRealLibrarySection({
   useEffect(() => {
     if (active) void load();
   }, [active, load, refreshKey]);
+
+  useEffect(() => {
+    const onSoulUpdated = () => {
+      if (!active) return;
+      void getSoulStatus()
+        .then((res) => {
+          if (res?.ok) {
+            setSoulStatus(res);
+            setSoulCandidateCount(res.pending_candidate_count ?? res.candidates.length);
+          }
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("coworker:soul-candidates-updated", onSoulUpdated);
+    return () => window.removeEventListener("coworker:soul-candidates-updated", onSoulUpdated);
+  }, [active]);
 
   useEffect(() => {
     if (!active) {
@@ -650,7 +685,7 @@ export function KdnaRealLibrarySection({
         aria-label={t("kdnaLibrary.real.heroShelfAria")}
         data-testid="kdna-library-hero-shelf"
       >
-        {/* Book #1: Soul KDNA */}
+        {/* Book #1: Soul KDNA Cognitive Mirror (zero external lock clutter) */}
         <article className="kdna-hero-card kdna-hero-soul" data-testid="kdna-hero-soul">
           <div className="kdna-hero-top">
             <span className="kdna-hero-badge">{t("kdnaLibrary.real.soulBookBadge")}</span>
@@ -670,29 +705,37 @@ export function KdnaRealLibrarySection({
           <p className="kdna-hero-desc">{t("kdnaLibrary.real.soulBookDesc")}</p>
           <div className="kdna-hero-footer">
             <span className="kdna-hero-status">
-              {soulAsset
-                ? t("kdnaLibrary.real.soulBookReady", { version: soulAsset.version })
-                : t("kdnaLibrary.real.soulBookEmpty")}
+              {soulStatus?.initialized
+                ? t("kdnaLibrary.real.soulBookReady", { version: soulStatus.version })
+                : soulAsset
+                  ? t("kdnaLibrary.real.soulBookReady", { version: soulAsset.version })
+                  : t("kdnaLibrary.real.soulBookEmpty")}
             </span>
-            {soulAsset ? (
-              <button
-                type="button"
-                className="kdna-hero-btn is-primary"
-                data-testid="kdna-hero-soul-open"
-                onClick={() => onOpen(soulAsset)}
-              >
-                {t("kdnaLibrary.real.soulBookOpen")}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="kdna-hero-btn is-primary"
-                data-testid="kdna-hero-soul-create"
-                onClick={() => (onCreateSoul ? onCreateSoul() : onCreate?.())}
-              >
-                {t("kdnaLibrary.real.soulBookCreate")}
-              </button>
-            )}
+            <button
+              type="button"
+              className="kdna-hero-btn is-primary"
+              data-testid={soulStatus?.initialized || soulAsset ? "kdna-hero-soul-open" : "kdna-hero-soul-create"}
+              onClick={() => {
+                if (onOpenSoul) {
+                  onOpenSoul();
+                  return;
+                }
+                const ev = new CustomEvent("coworker:open-soul-kdna", { cancelable: true });
+                window.dispatchEvent(ev);
+                if (ev.defaultPrevented) return;
+                if (soulAsset) {
+                  onOpen(soulAsset);
+                } else if (onCreateSoul) {
+                  onCreateSoul();
+                } else {
+                  onCreate?.();
+                }
+              }}
+            >
+              {soulStatus?.initialized || soulAsset
+                ? t("kdnaLibrary.real.soulBookOpen")
+                : t("kdnaLibrary.real.soulBookCreate")}
+            </button>
           </div>
         </article>
 

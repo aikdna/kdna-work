@@ -1876,7 +1876,12 @@ class TurnEngine:
         """Remove any pre-injected personal/bounded/known memory blocks on ephemeral turns."""
         if not instructions:
             return instructions
-        text = re.sub(r"\s*<user_memory>.*?</user_memory>\s*", "\n\n", instructions, flags=re.DOTALL)
+        text = re.sub(
+            r"\s*<user_memory\b[^>]*>.*?</user_memory>\s*",
+            "\n\n",
+            instructions,
+            flags=re.DOTALL,
+        )
         # Strip `## Personal memory` block rendered by format_memory_asset
         text = re.sub(
             r"\n*## Personal memory\n.*?(?:on interaction style\.|\Z)",
@@ -1903,7 +1908,12 @@ class TurnEngine:
     def _strip_soul_section(instructions: str) -> str:
         if not instructions:
             return instructions
-        text = re.sub(r"\s*<soul_kdna>.*?</soul_kdna>\s*", "\n\n", instructions, flags=re.DOTALL)
+        text = re.sub(
+            r"\s*<soul_kdna\b[^>]*>.*?</soul_kdna>\s*",
+            "\n\n",
+            instructions,
+            flags=re.DOTALL,
+        )
         return re.sub(r"\n{3,}", "\n\n", text).strip()
 
     def _prepare_personal_context(
@@ -1911,6 +1921,7 @@ class TurnEngine:
         *,
         ephemeral: bool = False,
         soul_muted: bool = False,
+        query: str = "",
     ) -> None:
         from .task_judgment import build_personal_context_trace
 
@@ -1919,27 +1930,41 @@ class TurnEngine:
         resolved: dict[str, Any] = {}
         if self.personal_context_resolver is not None:
             try:
-                resolved = self.personal_context_resolver(
-                    ephemeral=self._turn_ephemeral,
-                    soul_muted=self._turn_soul_muted,
-                ) or {}
+                try:
+                    resolved = self.personal_context_resolver(
+                        ephemeral=self._turn_ephemeral,
+                        soul_muted=self._turn_soul_muted,
+                        query=query,
+                    ) or {}
+                except TypeError:
+                    resolved = self.personal_context_resolver(
+                        ephemeral=self._turn_ephemeral,
+                        soul_muted=self._turn_soul_muted,
+                    ) or {}
             except Exception:
                 logger.exception("personal_context_resolver failed")
                 resolved = {}
 
         base = self._directory_base_instructions or ""
+        # Always replace any prior turn's `<user_memory>` / `<soul_kdna>` block cleanly
+        base = re.sub(
+            r"\s*<user_memory\b[^>]*>.*?</user_memory>\s*",
+            "\n\n",
+            base,
+            flags=re.DOTALL,
+        ).strip()
+        base = self._strip_soul_section(base)
+
         if self._turn_ephemeral:
             base = self._strip_memory_sections_for_ephemeral(base)
         else:
             mem_block = str(resolved.get("memory_block") or "").strip()
-            if mem_block and mem_block not in base:
+            if mem_block:
                 base = f"{base}\n\n{mem_block}" if base else mem_block
 
-        if self._turn_soul_muted:
-            base = self._strip_soul_section(base)
-        else:
+        if not self._turn_soul_muted:
             soul_block = str(resolved.get("soul_block") or "").strip()
-            if soul_block and soul_block not in base:
+            if soul_block:
                 base = f"{base}\n\n{soul_block}" if base else soul_block
 
         if base != (self._directory_base_instructions or ""):
@@ -2173,7 +2198,11 @@ class TurnEngine:
             protected_authorization=protected_authorization,
             user_text=self._plain_user_text(user_input),
         )
-        self._prepare_personal_context(ephemeral=bool(ephemeral), soul_muted=bool(soul_muted))
+        self._prepare_personal_context(
+            ephemeral=bool(ephemeral),
+            soul_muted=bool(soul_muted),
+            query=self._plain_user_text(user_input),
+        )
         source = _persistable_source(source)
         message: dict[str, Any] = {
             "role": "user",

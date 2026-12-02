@@ -3875,6 +3875,23 @@ def create_app(manager: SessionManager) -> FastAPI:
 
     register_project_worktree_routes(app, manager)
 
+    # ---- Wave 2: Soul KDNA, Unified Bi-Temporal Memory, Notes, Creation Studio ---- #
+    from .soul_routes import register_soul_routes
+
+    register_soul_routes(app, manager)
+
+    from .unified_memory_routes import register_unified_memory_routes
+
+    register_unified_memory_routes(app, manager)
+
+    from .notes_routes import register_notes_routes
+
+    register_notes_routes(app, manager)
+
+    from .creation_studio_routes import register_creation_studio_routes
+
+    register_creation_studio_routes(app, manager)
+
     @app.websocket("/ws/session/{session_id}")
     async def ws_session(ws: WebSocket, session_id: str) -> None:
         from .. import account_wall

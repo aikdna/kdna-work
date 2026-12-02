@@ -19,6 +19,7 @@ from ..kdna_feedback_loop import (
     confirm_judgment_proposal,
     discard_judgment_proposal,
     get_judgment_proposal,
+    handoff_proposal_to_studio,
     list_judgment_proposals,
     list_tasks_using_asset,
     propose_judgment_from_feedback,
@@ -43,10 +44,25 @@ def register_kdna_feedback_routes(
     *,
     library_provider: Any = None,
     state_dir_override: Optional[str | Path] = None,
+    complete_provider: Any = None,
 ) -> None:
     """Attach feedback-to-judgment, asset-task attribution, and persistent Domains routes."""
 
     _cache: dict[str, Any] = {}
+
+    def _configured_complete() -> tuple[Any, str]:
+        if callable(complete_provider):
+            return complete_provider()
+        if manager is None:
+            return None, ""
+        if hasattr(manager, "provider") and getattr(manager, "provider", None) is None:
+            return None, ""
+        raw_model = getattr(manager, "model", "")
+        model = raw_model.strip() if isinstance(raw_model, str) else ""
+        complete = getattr(manager, "provider_complete", None)
+        if not model or not callable(complete):
+            return None, ""
+        return complete, model
 
     def resolve_state_dir() -> Path:
         if state_dir_override is not None:
@@ -84,6 +100,7 @@ def register_kdna_feedback_routes(
     @app.post("/v1/kdna/feedback/propose")
     def kdna_feedback_propose(body: dict[str, Any]) -> Any:
         body = body or {}
+        complete, model = _configured_complete()
         result = propose_judgment_from_feedback(
             resolve_state_dir(),
             task_id=str(body.get("task_id") or ""),
@@ -95,12 +112,18 @@ def register_kdna_feedback_routes(
             library=resolve_library(),
             language=str(body.get("language") or "zh"),
             title=body.get("title"),
-            question=body.get("question"),
+            question=body.get("question") or body.get("focus"),
             why=body.get("why"),
-            conditions=body.get("conditions"),
+            conditions=body.get("conditions") or body.get("applies_when"),
+            boundaries=body.get("boundaries"),
+            exceptions=body.get("exceptions") if isinstance(body.get("exceptions"), list) else None,
+            reasons=body.get("reasons") if isinstance(body.get("reasons"), list) else None,
             form=body.get("form"),
             answer_kind=body.get("answer_kind"),
             existing_judgment=body.get("existing_judgment"),
+            complete=complete,
+            model=model,
+            handoff_to_studio=bool(body.get("handoff_to_studio", False)),
         )
         return _result_response(result)
 
@@ -139,6 +162,24 @@ def register_kdna_feedback_routes(
             library=resolve_library(),
             language=body.get("language"),
             note=body.get("note"),
+        )
+        if result.get("ok") is True and manager is not None and callable(getattr(manager, "notify_library_changed", None)):
+            try:
+                manager.notify_library_changed({
+                    "reason": "feedback_confirmed",
+                    "asset_id": result.get("asset_id"),
+                    "version": result.get("version"),
+                })
+            except Exception:  # noqa: BLE001
+                pass
+        return _result_response(result)
+
+    @app.post("/v1/kdna/feedback/proposals/{proposal_id}/handoff-studio")
+    def kdna_feedback_proposal_handoff_studio(proposal_id: str) -> Any:
+        result = handoff_proposal_to_studio(
+            resolve_state_dir(),
+            proposal_id,
+            library=resolve_library(),
         )
         return _result_response(result)
 

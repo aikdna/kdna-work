@@ -272,4 +272,90 @@ describe("FeedbackToJudgmentSheet", () => {
     expect(extendedSelect.value).toBe("priority");
     expect(Array.from(extendedSelect.options).map((o) => o.value)).toContain("priority");
   });
+
+  it("localizes all 17 CORE_ANSWER_KIND_OPTIONS cleanly in Chinese and English with zero raw schema tokens in Chinese UI", async () => {
+    const { rerender } = render(
+      <FeedbackToJudgmentSheet
+        open
+        taskId="t000000000001"
+        turnId="turn-4"
+        feedbackText={reviseProposal.provenance.feedback_text}
+        initialProposal={reviseProposal}
+        onClose={() => {}}
+      />,
+    );
+
+    const zhSelect = screen.getByTestId("kdna-feedback-kind-select") as HTMLSelectElement;
+    expect(zhSelect.options.length).toBe(17);
+    for (const option of Array.from(zhSelect.options)) {
+      // Every option value stays canonical English schema token, while visible label is Chinese
+      expect(/^[a-z]+$/.test(option.value)).toBe(true);
+      expect(/[\u4e00-\u9fff]/.test(option.textContent || "")).toBe(true);
+      expect(option.textContent).not.toBe(option.value);
+    }
+
+    await initI18n().changeLanguage("en");
+    rerender(
+      <FeedbackToJudgmentSheet
+        open
+        taskId="t000000000001"
+        turnId="turn-4"
+        feedbackText={reviseProposal.provenance.feedback_text}
+        initialProposal={reviseProposal}
+        onClose={() => {}}
+      />,
+    );
+    const enSelect = screen.getByTestId("kdna-feedback-kind-select") as HTMLSelectElement;
+    expect(enSelect.options[0].textContent).toBe("Guidance");
+    expect(Array.from(enSelect.options).find((o) => o.value === "applicability")?.textContent).toBe(
+      "Applicability",
+    );
+  });
+
+  it("provides 3-way feedback triage clarity and 1-click Continue in Creation Studio handoff", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: true, json: async () => ({ ok: true }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onClose = vi.fn();
+    const onOpenInStudio = vi.fn();
+
+    render(
+      <FeedbackToJudgmentSheet
+        open
+        taskId="t000000000001"
+        turnId="turn-4"
+        feedbackText={reviseProposal.provenance.feedback_text}
+        initialProposal={reviseProposal}
+        onClose={onClose}
+        onOpenInStudio={onOpenInStudio}
+      />,
+    );
+
+    // 3-way triage options exist
+    expect(screen.getByTestId("kdna-feedback-triage-once")).toBeTruthy();
+    expect(screen.getByTestId("kdna-feedback-triage-exception")).toBeTruthy();
+    expect(screen.getByTestId("kdna-feedback-triage-lasting")).toBeTruthy();
+
+    // Switch to once_only — hides KDNA save form
+    fireEvent.click(screen.getByTestId("kdna-feedback-triage-once"));
+    expect(screen.getByTestId("kdna-feedback-once-panel")).toBeTruthy();
+    expect(screen.queryByTestId("kdna-feedback-confirm")).toBeNull();
+
+    // Switch to one_time_exception
+    fireEvent.click(screen.getByTestId("kdna-feedback-triage-exception"));
+    expect(screen.getByTestId("kdna-feedback-exception-panel")).toBeTruthy();
+
+    // Switch back to lasting_judgment and trigger 1-click Creation Studio handoff
+    fireEvent.click(screen.getByTestId("kdna-feedback-triage-lasting"));
+    fireEvent.click(screen.getByTestId("kdna-feedback-open-studio"));
+    expect(onOpenInStudio).toHaveBeenCalledWith(
+      expect.objectContaining({
+        startingPath: "revise_or_derive",
+        sourceAssetId: "asset:work:report",
+        sourceAssetVersion: "1.0.0",
+        revisionMode: "revise",
+      }),
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/confirm"))).toBe(false);
+  });
 });

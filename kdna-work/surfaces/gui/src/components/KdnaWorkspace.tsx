@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useTranslation } from "react-i18next";
-import type { Attachment } from "../types";
+import type { SessionInfo } from "../types";
 import { releaseKdnaSelection } from "../tauri";
 import { PageBack, PageTitle } from "./PageShell";
-import { Icon, type IconName } from "./Icon";
-import { Composer, type ComposerDraft } from "./Composer";
+import { Icon } from "./Icon";
 import { LineIllustration } from "./LineIllustration";
-import { getStudioExamples } from "./KdnaStudioExamples";
 import type { KdnaNavigationView } from "./KdnaNavigationModel";
 import { KdnaStudio } from "./KdnaStudio";
 import { KdnaRealLibrarySection } from "./KdnaRealLibrary";
@@ -26,34 +24,38 @@ import {
   type StartTaskJudgmentOptions,
 } from "./KdnaEmbeddedReader";
 import {
-  kdnaCreateExtract,
+  getAssistantSessions,
+  getSessions,
   libraryAssets,
-  libraryAuthorCreate,
-  libraryAuthorRevise,
   libraryPersonalAssets,
   type LibraryAssetEntry,
-  type LibraryAuthorCreateResult,
-  type LibraryAuthorReviseResult,
-  type RealSaveResult,
 } from "../api";
+import {
+  addStudioMaterial,
+  createStudioFromSessions,
+  createStudioSession,
+  deleteStudioSession,
+  getStudioSession,
+  listStudioSessions,
+  uploadStudioMaterialFiles,
+} from "../api/creationStudio";
 import type { AssetTaskRerunPayload } from "../api/kdnaFeedback";
 import {
-  ensureWorkAssetId,
-  findExistingAsset,
-  mapAuthorCreateFailure,
-  mapAuthorCreateSuccess,
-  mapRevisionFailure,
-  mapRevisionSuccess,
-  newWorkAssetId,
-  receiptFromResult,
-} from "./KdnaRealSave";
+  CREATION_STARTING_PATHS,
+  epistemicModeForPath,
+  findMatchingLibraryAssets,
+  isProtectedLibraryAsset,
+  parseLinesList,
+  parsePublicHttpsUrls,
+} from "./KdnaStudioModel";
 import type {
+  CreationStartingPath,
+  CreationStudioSeed,
+  MaterialOwnership,
   PersonalSaveReceipt,
   StudioDocument,
-  StudioEntry,
-  StudioMaterialReview,
-  StudioRevisionDocument,
-  StudioSession,
+  StudioDraftSession,
+  StudioDraftSummary,
 } from "./KdnaStudioTypes";
 import { KdnaPersonalSection } from "./KdnaPersonalSection";
 import { KdnaPersonalSavePanel } from "./KdnaPersonalSavePanel";
@@ -61,6 +63,8 @@ import { nextPersonalVersion, protectedEntry } from "./KdnaPersonalCopy";
 import "./KdnaStudio.css";
 import "./KdnaPageIntro.css";
 import "./KdnaPersonal.css";
+
+export type { CreationStudioSeed } from "./KdnaStudioTypes";
 
 export type KdnaWorkspaceRequest = {
   key: number;
@@ -89,7 +93,6 @@ type View =
 type PersonalDraft = {
   document: StudioDocument;
   origin: "studio";
-  sessionId?: string;
   existing?: PersonalSaveReceipt;
   existingEntry?: LibraryAssetEntry;
   returnView: View;
@@ -100,6 +103,8 @@ type FragmentedNote = {
   text: string;
   createdAt: string;
 };
+
+type EntryMaterialTab = "paste" | "local_paths" | "obsidian" | "feishu" | "web";
 
 const NOTES_STORAGE_KEY = "kdna-work:fragmented-notes";
 
@@ -126,13 +131,6 @@ function writeFragmentedNotes(notes: FragmentedNote[]) {
   }
 }
 
-const STARTS: { id: StudioEntry; icon: IconName }[] = [
-  { id: "materials", icon: "folder" },
-  { id: "personal", icon: "pencil" },
-  { id: "interview", icon: "chat" },
-  { id: "research", icon: "search" },
-];
-
 const cloneDocument = (doc: StudioDocument): StudioDocument => ({
   ...doc,
   domains: doc.domains ? [...doc.domains] : undefined,
@@ -141,6 +139,27 @@ const cloneDocument = (doc: StudioDocument): StudioDocument => ({
   realSave: doc.realSave ? { ...doc.realSave } : undefined,
   personalSave: doc.personalSave ? { ...doc.personalSave } : undefined,
 });
+
+export interface KdnaWorkspaceProps {
+  onViewChange?: (view: string) => void;
+  onReaderTabCountChange?: (count: number) => void;
+  active: boolean;
+  assetRequest?: KdnaWorkspaceRequest;
+  externalOpenRequest?: { key: number; files: ExternalReaderOpenInput[] };
+  onExternalOpenHandled?: (key: number) => void;
+  readerJumpRequest?: KdnaReaderJumpRequest;
+  onReaderJumpHandled?: (key: number) => void;
+  openLibraryKey?: number;
+  onAssetOpened?: (asset: { path: string; name: string }) => void;
+  ownerId?: string;
+  onStartTask?: (asset: { path: string; name: string }, options?: StartTaskJudgmentOptions) => void;
+  onRerunTask?: (payload: AssetTaskRerunPayload) => void;
+  /** Pre-seeded Creation Studio launch payload from Notes, Library, or Feedback sheet. */
+  initialSeed?: CreationStudioSeed | null;
+  onSeedConsumed?: () => void;
+  /** Routes Soul KDNA card click up to SoulKdnaScreen hosted by KdnaPanel/App. */
+  onOpenSoul?: () => void;
+}
 
 export function KdnaWorkspace({
   active,
@@ -156,43 +175,56 @@ export function KdnaWorkspace({
   ownerId = "",
   onStartTask,
   onRerunTask,
-}: {
-  onViewChange?: (view: string) => void;
-  onReaderTabCountChange?: (count: number) => void;
-  active: boolean;
-  assetRequest?: KdnaWorkspaceRequest;
-  externalOpenRequest?: { key: number; files: ExternalReaderOpenInput[] };
-  onExternalOpenHandled?: (key: number) => void;
-  readerJumpRequest?: KdnaReaderJumpRequest;
-  onReaderJumpHandled?: (key: number) => void;
-  openLibraryKey?: number;
-  onAssetOpened?: (asset: { path: string; name: string }) => void;
-  ownerId?: string;
-  onStartTask?: (asset: { path: string; name: string }, options?: StartTaskJudgmentOptions) => void;
-  onRerunTask?: (payload: AssetTaskRerunPayload) => void;
-}) {
+  initialSeed = null,
+  onSeedConsumed,
+  onOpenSoul,
+}: KdnaWorkspaceProps) {
   const { t, i18n } = useTranslation();
   const [view, setView] = useState<View>("manage");
-  const [entry, setEntry] = useState<StudioEntry>("personal");
-  const [sessions, setSessions] = useState<StudioSession[]>([]);
-  const [currentId, setCurrentId] = useState("");
-  const [prefill, setPrefill] = useState<{ text: string; nonce: number }>();
+  const [startingPath, setStartingPath] = useState<CreationStartingPath>("interview");
+
+  // Persisted Creation Studio drafts (backed by /v1/kdna/studio/sessions)
+  const [draftSummaries, setDraftSummaries] = useState<StudioDraftSummary[]>([]);
+  const [draftsLoading, setDraftsLoading] = useState(false);
+  const [draftsOffline, setDraftsOffline] = useState(false);
+  const [activeStudioSession, setActiveStudioSession] = useState<StudioDraftSession | null>(null);
+
+  // Entry setup state for all 6 paths (retained across active flips)
+  const [entryTitle, setEntryTitle] = useState("");
+  const [entryDomain, setEntryDomain] = useState("");
+  const [entryOpeningText, setEntryOpeningText] = useState("");
+  const [entryOwnership, setEntryOwnership] = useState<MaterialOwnership>("works");
+  const [entryFiles, setEntryFiles] = useState<File[]>([]);
+  const [entryMaterialTab, setEntryMaterialTab] = useState<EntryMaterialTab>("paste");
+  const [entryMaterialExtra, setEntryMaterialExtra] = useState("");
+  const [entryResearchUrls, setEntryResearchUrls] = useState("");
+  const [entryResearchQueries, setEntryResearchQueries] = useState("");
+  const [entryDragOver, setEntryDragOver] = useState(false);
+  const [entryBusy, setEntryBusy] = useState(false);
+  const [entryError, setEntryError] = useState("");
+
+  // Work records picker state (`work_records` path)
+  const [workSessions, setWorkSessions] = useState<SessionInfo[]>([]);
+  const [workSessionsLoading, setWorkSessionsLoading] = useState(false);
+  const [selectedWorkSessionIds, setSelectedWorkSessionIds] = useState<string[]>([]);
+
+  // Revise / Derive library picker state (`revise_or_derive` path)
+  const [editableLibraryAssets, setEditableLibraryAssets] = useState<LibraryAssetEntry[]>([]);
+  const [reviseMode, setReviseMode] = useState<"revise" | "derive">("revise");
+  const [reviseSearch, setReviseSearch] = useState("");
+  const [revisePassphrase, setRevisePassphrase] = useState("");
+
+  // Library / Personal Vault / Fallback Notes / Embedded Reader state
   const [libraryRefreshKey, setLibraryRefreshKey] = useState(0);
   const [personalStateKey, setPersonalStateKey] = useState(0);
   const [personalDraft, setPersonalDraft] = useState<PersonalDraft | null>(null);
   const [personalLinkError, setPersonalLinkError] = useState("");
   const [notes, setNotes] = useState<FragmentedNote[]>(() => readFragmentedNotes());
   const [noteInput, setNoteInput] = useState("");
-  const intentDraft = useRef<ComposerDraft>({ text: "", attachments: [] });
-  const realSaving = useRef<Set<string>>(new Set());
-  const extracting = useRef<Set<string>>(new Set());
-  const serial = useRef(0);
 
-  const examples = useMemo(
-    () => getStudioExamples(i18n.language).map((doc) => ({ ...doc, example: true })),
-    [i18n.language],
-  );
-  const current = sessions.find((session) => session.id === currentId);
+  const entryFileInputRef = useRef<HTMLInputElement | null>(null);
+  const serial = useRef(0);
+  const consumedSeedRef = useRef<CreationStudioSeed | null>(null);
 
   const [readerTabs, setReaderTabs] = useState<ReaderTabItem[]>([]);
   const readerTabsRef = useRef<ReaderTabItem[]>(readerTabs);
@@ -200,6 +232,67 @@ export function KdnaWorkspace({
   const [activeReaderTabId, setActiveReaderTabId] = useState<string | null>(null);
   const [recentShelf, setRecentShelf] = useState<RecentShelfItem[]>(() => readRecentShelf());
   const readerTabSerial = useRef(0);
+
+  const refreshDraftSummaries = useCallback(async () => {
+    setDraftsLoading(true);
+    const res = await listStudioSessions();
+    setDraftsLoading(false);
+    if (!res.ok) {
+      setDraftsOffline(res.code === "KDNA_WORK_BACKEND_UNAVAILABLE");
+      return;
+    }
+    setDraftsOffline(false);
+    setDraftSummaries(res.sessions);
+  }, []);
+
+  const loadLibraryCatalogForPicker = useCallback(async () => {
+    try {
+      const [pubRes, protRes] = await Promise.all([
+        libraryAssets().catch(() => ({ ok: false, assets: [] as LibraryAssetEntry[] })),
+        libraryPersonalAssets().catch(() => ({ ok: false, assets: [] as LibraryAssetEntry[] })),
+      ]);
+      setEditableLibraryAssets([...(pubRes.assets || []), ...(protRes.assets || [])]);
+    } catch {
+      setEditableLibraryAssets([]);
+    }
+  }, []);
+
+  const loadWorkSessionsForPicker = useCallback(async () => {
+    setWorkSessionsLoading(true);
+    try {
+      const [regular, assistant] = await Promise.all([
+        getSessions().catch(() => [] as SessionInfo[]),
+        getAssistantSessions().catch(() => [] as SessionInfo[]),
+      ]);
+      const byId = new Map<string, SessionInfo>();
+      for (const s of [...regular, ...assistant]) {
+        if (s?.session_id && !byId.has(s.session_id)) byId.set(s.session_id, s);
+      }
+      const list = [...byId.values()].sort((a, b) =>
+        (b.updated_at || "").localeCompare(a.updated_at || ""),
+      );
+      setWorkSessions(list);
+    } finally {
+      setWorkSessionsLoading(false);
+    }
+  }, []);
+
+  // Load persistent drafts whenever Creation Studio home becomes active
+  useEffect(() => {
+    if (active && view === "create") {
+      void refreshDraftSummaries();
+    }
+  }, [active, view, refreshDraftSummaries]);
+
+  // Load Work sessions or Library assets when entering their respective setup screens
+  useEffect(() => {
+    if (!active || view !== "create-input") return;
+    if (startingPath === "work_records") {
+      void loadWorkSessionsForPicker();
+    } else if (startingPath === "revise_or_derive") {
+      void loadLibraryCatalogForPicker();
+    }
+  }, [active, view, startingPath, loadWorkSessionsForPicker, loadLibraryCatalogForPicker]);
 
   useEffect(() => {
     onReaderTabCountChange?.(readerTabs.length);
@@ -215,7 +308,6 @@ export function KdnaWorkspace({
     };
   }, []);
 
-  // Listen to backend library_changed events (from filesystem watcher) to refresh cleanly.
   useEffect(() => {
     const onLibChanged = () => {
       setLibraryRefreshKey((k) => k + 1);
@@ -344,7 +436,6 @@ export function KdnaWorkspace({
         setView("real-detail");
         return;
       }
-      // First check if a tab is already open for this asset/path.
       const existingTab = readerTabsRef.current.find(
         (tab) =>
           tab.fileName === target ||
@@ -383,7 +474,6 @@ export function KdnaWorkspace({
     [openLibraryEntryInReader],
   );
 
-  // Route sidebar navigation & recent `.kdna` clicks directly to the 4 clean pillars (never KdnaFileCollection!).
   useEffect(() => {
     if (!assetRequest?.key) return;
     if (assetRequest.path) {
@@ -405,14 +495,12 @@ export function KdnaWorkspace({
     if (openLibraryKey) setView("manage");
   }, [openLibraryKey]);
 
-  // Handle cold/hot double-click & window drag-drop `.kdna` handover directly into reader tabs.
   useEffect(() => {
     if (!externalOpenRequest?.key || !externalOpenRequest.files.length) return;
     openDescriptorsInReader(externalOpenRequest.files);
     onExternalOpenHandled?.(externalOpenRequest.key);
   }, [externalOpenRequest, openDescriptorsInReader, onExternalOpenHandled]);
 
-  // Handle direct jump from Work citation cards / ReadTrace into exact judgment in KdnaReaderHost.
   useEffect(() => {
     if (!readerJumpRequest?.key) return;
     let cancelled = false;
@@ -447,264 +535,258 @@ export function KdnaWorkspace({
     };
   }, [readerJumpRequest, openLibraryEntryInReader, onReaderJumpHandled]);
 
-  const startEntry = (next: StudioEntry) => {
-    setEntry(next);
+  // Launch a pre-seeded Creation Studio session (from Notes, Library, or Feedback Sheet)
+  const launchSeed = useCallback(
+    async (seed: CreationStudioSeed) => {
+      setEntryError("");
+      setEntryBusy(true);
+      try {
+        if (seed.startingPath === "work_records" && seed.sessionIds && seed.sessionIds.length > 0) {
+          const res = await createStudioFromSessions({
+            session_ids: seed.sessionIds,
+            domain: seed.domainName,
+          });
+          if (res.ok && res.session) {
+            setActiveStudioSession(res.session);
+            setView("studio");
+            void refreshDraftSummaries();
+            return;
+          }
+        }
+
+        const shouldLaunchDirect = Boolean(
+          seed.sourceAssetId ||
+            (seed.noteItems && seed.noteItems.length > 0) ||
+            (seed.sessionIds && seed.sessionIds.length > 0) ||
+            seed.openingText,
+        );
+
+        if (shouldLaunchDirect) {
+          const res = await createStudioSession({
+            starting_path: seed.startingPath,
+            epistemic_mode: seed.epistemicMode ?? epistemicModeForPath(seed.startingPath),
+            domain: seed.domainName,
+            language: i18n.resolvedLanguage || i18n.language || "zh",
+            opening_text: seed.openingText,
+            source_asset_id: seed.sourceAssetId,
+            source_asset_version: seed.sourceAssetVersion,
+            source_asset_title: seed.sourceAssetTitle,
+            revision_mode: seed.revisionMode || "revise",
+            note_items: seed.noteItems,
+            session_ids: seed.sessionIds,
+          });
+          if (res.ok && res.session) {
+            setActiveStudioSession(res.session);
+            setView("studio");
+            void refreshDraftSummaries();
+            return;
+          }
+          setEntryError(res.error || t("kdnaStudio.createFailed"));
+        }
+
+        // Fall back to pre-populated entry screen
+        setStartingPath(seed.startingPath);
+        if (seed.domainName) setEntryDomain(seed.domainName);
+        if (seed.openingText) setEntryOpeningText(seed.openingText);
+        if (seed.revisionMode) setReviseMode(seed.revisionMode);
+        setView("create-input");
+      } finally {
+        setEntryBusy(false);
+      }
+    },
+    [i18n.language, i18n.resolvedLanguage, refreshDraftSummaries, t],
+  );
+
+  // Consume initialSeed prop from KdnaPanel / Notes / Library
+  useEffect(() => {
+    if (!initialSeed || initialSeed === consumedSeedRef.current) return;
+    consumedSeedRef.current = initialSeed;
+    onSeedConsumed?.();
+    void launchSeed(initialSeed);
+  }, [initialSeed, onSeedConsumed, launchSeed]);
+
+  // Listen to FeedbackToJudgmentSheet's "Continue in Creation Studio" custom event
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<CreationStudioSeed>).detail;
+      if (detail?.startingPath) void launchSeed(detail);
+    };
+    window.addEventListener("coworker:open-creation-studio", handler);
+    return () => window.removeEventListener("coworker:open-creation-studio", handler);
+  }, [launchSeed]);
+
+  const openStartingPath = (path: CreationStartingPath) => {
+    setStartingPath(path);
+    setEntryError("");
+    setEntryOwnership(path === "research" ? "research" : "works");
     setView("create-input");
   };
 
-  const openExample = () => {
-    const id = "example-personal";
-    if (!sessions.some((session) => session.id === id)) {
-      const example = cloneDocument(examples[0]);
-      example.summary = t("kdnaStudio.initialSummary");
-      example.issues = example.issues.map((issue) =>
-        issue.id === "opening"
-          ? {
-              ...issue,
-              judgment: t("kdnaStudio.revisedUncertain"),
-              why: t("kdnaStudio.initialWhy"),
-              conditions: t("kdnaStudio.initialConditions"),
-              source: t("kdnaStudio.initialSource"),
-            }
-          : issue,
-      );
-      setSessions((items) => [
-        ...items,
-        {
-          id,
-          entry: "personal",
-          intent: t("kdnaStudio.sampleIntent"),
-          example: true,
-          document: { ...example, stage: "draft" },
-          materials: [],
-          notes: [],
-        },
-      ]);
-    }
-    setCurrentId(id);
-    setView("studio");
-  };
-
-  const extractMaterial = async (id: string, title: string, content: string) => {
-    if (extracting.current.has(id)) return;
-    extracting.current.add(id);
-    const initial: StudioMaterialReview = { title, status: "loading", candidates: [], rejected: [] };
-    const update = (materialReview: StudioMaterialReview) =>
-      setSessions((items) => items.map((item) => (item.id === id ? { ...item, materialReview } : item)));
-    update(initial);
-    try {
-      const result = await kdnaCreateExtract(t("kdnaStudio.materialExtractIntent"), [
-        { source: "paste", title, content },
-      ]);
-      if (result.ok && result.candidates?.length && /^sha256:[0-9a-f]{64}$/.test(result.source_digest ?? "")) {
-        update({ ...initial, status: "ready", candidates: result.candidates, digest: result.source_digest });
-      } else {
-        update({ ...initial, status: "error", error: result.error });
-      }
-    } catch {
-      update({ ...initial, status: "error" });
-    } finally {
-      extracting.current.delete(id);
+  const resumeDraft = async (draftId: string) => {
+    setEntryError("");
+    const res = await getStudioSession(draftId);
+    if (res.ok && res.session) {
+      setActiveStudioSession(res.session);
+      setView("studio");
+    } else {
+      setEntryError(res.error || t("kdnaStudio.draftOffline"));
     }
   };
 
-  const begin = (text: string, attachments: Attachment[] = []) => {
-    const id = `draft-${++serial.current}`;
-    const content = text.trim();
-    const materials = attachments.map((item) => item.name);
-    const canExtract = entry === "materials" && !!content && !materials.length;
-    const materialTitle = t("kdnaStudio.pastedMaterialLabel");
-    const title = canExtract
-      ? t("kdnaStudio.materialDraftTitle")
-      : content.split(/\n/)[0].slice(0, 60) || t("kdnaStudio.untitled");
-    const doc: StudioDocument = {
-      id,
-      title,
-      summary: canExtract ? "" : content,
-      domain: t("kdnaSpace.domains.unclassified"),
-      relation: "mine",
-      stage: "draft",
-      version: "0.1",
-      updated: t("kdnaStudio.savedWindow"),
-      author: t("kdnaStudio.savedWindow"),
-      source: t("kdnaStudio.manualSource"),
-      issues: [],
-      changes: [],
-    };
-    setSessions((items) => [
-      ...items,
-      { id, entry, intent: content, example: false, document: doc, materials, notes: [] },
-    ]);
-    if (canExtract) void extractMaterial(id, materialTitle, content);
-    intentDraft.current = { ...intentDraft.current, text: "", attachments: [] };
-    setCurrentId(id);
-    setView("studio");
-    return true;
-  };
-
-  const nextDraftVersion = (doc: StudioDocument) => {
-    const versions = sessions
-      .map((s) => s.document)
-      .filter((item) => item.id === doc.id)
-      .map((item) => item.version);
-    const parsedMajor = Number.parseInt(doc.version);
-    const major = Number.isFinite(parsedMajor) ? parsedMajor : 1;
-    let minor = (Number.parseInt(doc.version.split(".")[1]) || 0) + 1;
-    while (versions.includes(`${major}.${minor}`)) minor++;
-    return `${major}.${minor}`;
-  };
-
-  const updateSession = (next: StudioSession) => {
-    const previous = sessions.find((item) => item.id === next.id);
-    const contentChanged = previous && JSON.stringify(previous.document) !== JSON.stringify(next.document);
-    const updated =
-      previous?.document.stage === "saved" && contentChanged
-        ? { ...next, document: { ...next.document, stage: "draft" as const, version: nextDraftVersion(previous.document) } }
-        : next;
-    setSessions((items) => items.map((item) => (item.id === updated.id ? updated : item)));
-  };
-
-  const saveRealDocument = async (sessionId: string, doc: StudioDocument): Promise<RealSaveResult> => {
-    const session = sessions.find((item) => item.id === sessionId);
-    if (!session) return { ok: false, code: "KDNA_WORK_SESSION_MISSING", error: "draft session not found" };
-    if (session.document.realSave)
-      return { ok: false, code: "KDNA_WORK_REVISION_REQUIRED", error: "this draft already has a real version" };
-    if (session.materials.length > 0)
-      return {
-        ok: false,
-        code: "KDNA_WORK_ATTACHMENTS_UNSUPPORTED",
-        error: "materials are not supported by the current native create",
-      };
-    if (realSaving.current.has(sessionId))
-      return { ok: false, code: "KDNA_WORK_SAVE_IN_PROGRESS", error: "a save is already in progress" };
-    realSaving.current.add(sessionId);
-    try {
-      const assetId = session.document.assetId || newWorkAssetId();
-      const withId = ensureWorkAssetId({ ...doc, assetId });
-      if (!session.document.assetId) {
-        setSessions((items) =>
-          items.map((item) => (item.id === sessionId ? { ...item, document: { ...item.document, assetId } } : item)),
-        );
+  const removeDraft = async (draftId: string) => {
+    const res = await deleteStudioSession(draftId);
+    if (res.ok) {
+      setDraftSummaries((prev) => prev.filter((item) => item.draft_id !== draftId));
+      if (activeStudioSession?.draft_id === draftId) {
+        setActiveStudioSession(null);
       }
-      let existing;
-      try {
-        existing = await libraryAssets();
-      } catch (exc) {
-        return {
-          ok: false,
-          code: "KDNA_WORK_BACKEND_UNAVAILABLE",
-          error: exc instanceof Error ? exc.message : String(exc),
-        };
-      }
-      if (!existing.ok) return { ok: false, code: "KDNA_WORK_BACKEND_UNAVAILABLE", error: "the library index is unreadable" };
-      if (findExistingAsset(existing.assets, assetId)) {
-        return { ok: false, code: "KDNA_WORK_REVISION_REQUIRED", error: `${assetId} already exists in the real library` };
-      }
-      let response: LibraryAuthorCreateResult;
-      const materialSource =
-        session.materialReview && withId.issues.some((issue) => issue.material_source_digest)
-          ? { title: session.materialReview.title, content: session.intent }
-          : undefined;
-      try {
-        response = await libraryAuthorCreate({
-          draft: materialSource ? { ...withId, material_source: materialSource } : withId,
-          language: i18n.language || "en",
-          asset_id: assetId,
-          choice: session.skipped ? "uncertain" : session.confirmedChoice || session.choice,
-        });
-      } catch (exc) {
-        return {
-          ok: false,
-          code: "KDNA_WORK_BACKEND_UNAVAILABLE",
-          error: exc instanceof Error ? exc.message : String(exc),
-        };
-      }
-      if (!response.ok) return mapAuthorCreateFailure(response);
-      const success = mapAuthorCreateSuccess(response);
-      if (!success.ok || !success.entry) return success;
-      const receipt = receiptFromResult(success, withId.title);
-      if (!receipt) return { ok: false, code: "KDNA_WORK_ENTRY_MISSING", error: "the save receipt could not be formed" };
-      const savedDoc: StudioDocument = {
-        ...cloneDocument(withId),
-        version: success.version || withId.version,
-        stage: "saved",
-        assetId,
-        realSave: receipt,
-      };
-      setSessions((items) => items.map((item) => (item.id === sessionId ? { ...item, document: savedDoc } : item)));
-      setLibraryRefreshKey((key) => key + 1);
-      return success;
-    } finally {
-      realSaving.current.delete(sessionId);
     }
   };
 
-  const reviseRealDocument = async (
-    sessionId: string,
-    doc: StudioRevisionDocument,
-    note: string,
-  ): Promise<RealSaveResult> => {
-    const session = sessions.find((item) => item.id === sessionId);
-    if (!session) return { ok: false, code: "KDNA_WORK_SESSION_MISSING", error: "draft session not found" };
-    const receipt = session.document.realSave;
-    if (!receipt)
-      return { ok: false, code: "KDNA_WORK_REVISION_BASE_MISSING", error: "this draft has no real version to revise" };
-    if (session.materials.length > 0)
-      return {
-        ok: false,
-        code: "KDNA_WORK_ATTACHMENTS_UNSUPPORTED",
-        error: "materials are not supported by the current native create",
-      };
-    if (realSaving.current.has(sessionId))
-      return { ok: false, code: "KDNA_WORK_SAVE_IN_PROGRESS", error: "a save is already in progress" };
-    realSaving.current.add(sessionId);
+  const startStandardSession = async (opts: { blank?: boolean } = {}) => {
+    if (entryBusy) return;
+    setEntryError("");
+
+    if (startingPath === "research" && entryResearchUrls.trim()) {
+      const { invalid } = parsePublicHttpsUrls(entryResearchUrls);
+      if (invalid.length > 0) {
+        setEntryError(t("kdnaStudio.researchUrlsInvalid", { urls: invalid.join(", ") }));
+        return;
+      }
+    }
+
+    setEntryBusy(true);
     try {
-      let response: LibraryAuthorReviseResult;
-      const savedLimitIds = new Set(
-        session.document.issues.filter((issue) => issue.replacement_limit).map((issue) => issue.id),
-      );
-      const editedLimitIds = new Set(doc.replacement_limit_edits);
-      const requestIssues = doc.issues.map((issue) => {
-        if (!savedLimitIds.has(issue.id) || editedLimitIds.has(issue.id)) return issue;
-        const { replacement_limit: _savedLimit, ...rest } = issue;
-        return rest;
+      const mode = epistemicModeForPath(startingPath, entryOwnership);
+      const opening = opts.blank ? "" : entryOpeningText.trim();
+      const created = await createStudioSession({
+        starting_path: startingPath,
+        epistemic_mode: mode,
+        title: entryTitle.trim() || undefined,
+        domain: entryDomain.trim() || undefined,
+        language: i18n.resolvedLanguage || i18n.language || "zh",
+        opening_text: opening || undefined,
       });
-      try {
-        response = await libraryAuthorRevise({
-          draft: { ...doc, issues: requestIssues },
-          asset_id: receipt.asset_id,
-          base_version: receipt.version,
-          language: i18n.language || "en",
-          choice: session.skipped ? "uncertain" : session.confirmedChoice || session.choice,
-          note,
-        });
-      } catch (exc) {
-        return {
-          ok: false,
-          code: "KDNA_WORK_BACKEND_UNAVAILABLE",
-          error: exc instanceof Error ? exc.message : String(exc),
-        };
+      if (!created.ok || !created.session) {
+        setEntryError(created.error || t("kdnaStudio.createFailed"));
+        return;
       }
-      if (!response.ok) return mapRevisionFailure(response);
-      const success = mapRevisionSuccess(response);
-      if (!success.ok || !success.entry) return success;
-      const newReceipt = receiptFromResult(success, doc.title);
-      if (!newReceipt)
-        return { ok: false, code: "KDNA_WORK_ENTRY_MISSING", error: "the revision receipt could not be formed" };
-      const { withdrawn_judgment_ids = [], replacement_limit_edits: _limitEdits, ...revisedDocument } = doc;
-      const activeIssues = revisedDocument.issues.filter((issue) => !withdrawn_judgment_ids.includes(issue.id));
-      const savedDoc: StudioDocument = {
-        ...cloneDocument({ ...revisedDocument, issues: activeIssues }),
-        version: success.version || doc.version,
-        stage: "saved",
-        assetId: receipt.asset_id,
-        realSave: newReceipt,
-      };
-      setSessions((items) => items.map((item) => (item.id === sessionId ? { ...item, document: savedDoc } : item)));
-      setLibraryRefreshKey((key) => key + 1);
-      return success;
+
+      let currentSession = created.session;
+
+      // Upload queued local files if provided on materials / data_interview entry
+      if (entryFiles.length > 0) {
+        const uploaded = await uploadStudioMaterialFiles(
+          currentSession.draft_id,
+          entryFiles,
+          entryOwnership,
+        );
+        if (uploaded.ok && uploaded.session) currentSession = uploaded.session;
+      }
+
+      // Ingest optional structured material (paste >4K, local paths, Obsidian, Feishu, URL)
+      const extra = entryMaterialExtra.trim();
+      if (extra && (startingPath === "materials" || startingPath === "data_interview")) {
+        const lines = parseLinesList(extra);
+        const added = await addStudioMaterial(currentSession.draft_id, {
+          origin: entryMaterialTab,
+          ownership: entryMaterialTab === "web" ? "research" : entryOwnership,
+          ...(entryMaterialTab === "paste" ? { text: extra, content: extra } : {}),
+          ...(entryMaterialTab === "local_paths" ? { local_paths: lines } : {}),
+          ...(entryMaterialTab === "obsidian"
+            ? {
+                obsidian: {
+                  vault: lines[0] || extra,
+                  ...(lines.length > 1 ? { paths: lines.slice(1) } : {}),
+                },
+              }
+            : {}),
+          ...(entryMaterialTab === "feishu" ? { feishu: { doc: extra } } : {}),
+          ...(entryMaterialTab === "web" ? { urls: parsePublicHttpsUrls(extra).valid } : {}),
+        });
+        if (added.ok && added.session) currentSession = added.session;
+      }
+
+      // Pre-populate research plan draft URLs & queries locally for the Authorization Gate
+      if (startingPath === "research") {
+        const validUrls = parsePublicHttpsUrls(entryResearchUrls).valid;
+        const queries = parseLinesList(entryResearchQueries);
+        if (validUrls.length || queries.length || opening) {
+          currentSession = {
+            ...currentSession,
+            research_plan: {
+              approved: false,
+              scope_summary: opening || currentSession.summary || currentSession.title,
+              urls: validUrls,
+              queries,
+            },
+          };
+        }
+      }
+
+      setActiveStudioSession(currentSession);
+      setEntryFiles([]);
+      setEntryMaterialExtra("");
+      setEntryOpeningText("");
+      setEntryTitle("");
+      setView("studio");
+      void refreshDraftSummaries();
     } finally {
-      realSaving.current.delete(sessionId);
+      setEntryBusy(false);
+    }
+  };
+
+  const startWorkRecordsSession = async () => {
+    if (!selectedWorkSessionIds.length || entryBusy) return;
+    setEntryBusy(true);
+    setEntryError("");
+    try {
+      const res = await createStudioFromSessions({
+        session_ids: selectedWorkSessionIds,
+        title: entryTitle.trim() || undefined,
+        domain: entryDomain.trim() || undefined,
+      });
+      if (!res.ok || !res.session) {
+        setEntryError(res.error || t("kdnaStudio.createFailed"));
+        return;
+      }
+      setActiveStudioSession(res.session);
+      setSelectedWorkSessionIds([]);
+      setView("studio");
+      void refreshDraftSummaries();
+    } finally {
+      setEntryBusy(false);
+    }
+  };
+
+  const startReviseOrDeriveSession = async (asset: LibraryAssetEntry, explicitMode?: "revise" | "derive") => {
+    if (entryBusy) return;
+    setEntryBusy(true);
+    setEntryError("");
+    const chosenMode = explicitMode ?? reviseMode;
+    try {
+      const res = await createStudioSession({
+        starting_path: "revise_or_derive",
+        epistemic_mode: "works",
+        title: chosenMode === "revise" ? asset.title : undefined,
+        domain: asset.domain || entryDomain.trim() || undefined,
+        language: i18n.resolvedLanguage || i18n.language || "zh",
+        source_asset_id: asset.asset_id,
+        source_asset_version: asset.version,
+        source_asset_title: asset.title,
+        revision_mode: chosenMode,
+        ...(revisePassphrase.trim() ? { source_passphrase: revisePassphrase.trim() } : {}),
+      });
+      if (!res.ok || !res.session) {
+        setEntryError(res.error || t("kdnaStudio.createFailed"));
+        return;
+      }
+      setActiveStudioSession(res.session);
+      setRevisePassphrase("");
+      setView("studio");
+      void refreshDraftSummaries();
+    } finally {
+      setEntryBusy(false);
     }
   };
 
@@ -808,24 +890,11 @@ export function KdnaWorkspace({
       source: `${t("kdnaStudio.derivedFrom")} ${ctx.asset.title || ctx.asset.id} · ${ctx.asset.version || ""}`,
       issues,
       changes: [t("kdnaStudio.reviseChange")],
-      ...(ctx.libraryEntry && !protectedEntry(ctx.libraryEntry)
-        ? {
-            realSave: {
-              asset_id: ctx.libraryEntry.asset_id,
-              version: ctx.libraryEntry.version,
-              title: ctx.libraryEntry.title || ctx.asset.title || ctx.libraryEntry.asset_id,
-              file: ctx.libraryEntry.file || "",
-              sha256: ctx.libraryEntry.asset_sha256 || ctx.libraryEntry.sha256 || "",
-              saved_at: ctx.libraryEntry.added_at || new Date().toISOString(),
-            },
-          }
-        : {}),
     };
   };
 
   const openPersonalSave = (
     document: StudioDocument,
-    sessionId?: string,
     existing?: PersonalSaveReceipt,
     existingEntry?: LibraryAssetEntry,
   ) => {
@@ -833,7 +902,6 @@ export function KdnaWorkspace({
     setPersonalDraft({
       document: cloneDocument(document),
       origin: "studio",
-      sessionId,
       existing: existing || document.personalSave,
       existingEntry,
       returnView: view,
@@ -847,63 +915,26 @@ export function KdnaWorkspace({
     setView(target?.returnView || "manage");
   };
 
-  const personalSaved = (receipt: PersonalSaveReceipt) => {
+  const personalSaved = (_receipt: PersonalSaveReceipt) => {
     setPersonalLinkError("");
-    if (personalDraft?.sessionId) {
-      const sessionId = personalDraft.sessionId;
-      setSessions((items) =>
-        items.map((item) =>
-          item.id === sessionId ? { ...item, document: { ...item.document, personalSave: receipt } } : item,
-        ),
-      );
-    }
     setPersonalStateKey((key) => key + 1);
     setLibraryRefreshKey((key) => key + 1);
   };
 
-  const sourceForPersonalEntry = (assetEntry: LibraryAssetEntry): PersonalDraft | null => {
-    const session = sessions.find(
-      (item) =>
-        item.document.personalSave?.asset_id === assetEntry.asset_id &&
-        item.document.personalSave.version === assetEntry.version,
-    );
-    if (session) {
-      return {
-        document: session.document,
-        origin: "studio",
-        sessionId: session.id,
-        existing: session.document.personalSave,
-        existingEntry: assetEntry,
-        returnView: "real-detail",
-      };
-    }
-    return null;
-  };
-
   const reviseFromReader = (ctx: ReaderRevisionContext) => {
     if (ctx.libraryEntry && protectedEntry(ctx.libraryEntry)) {
-      const existingSource = sourceForPersonalEntry(ctx.libraryEntry);
-      if (existingSource) {
-        openPersonalSave(
-          existingSource.document,
-          existingSource.sessionId,
-          existingSource.existing,
-          existingSource.existingEntry,
-        );
-        return;
-      }
       const doc = buildStudioDocFromReader(ctx);
-      openPersonalSave(doc, undefined, undefined, ctx.libraryEntry);
+      openPersonalSave(doc, undefined, ctx.libraryEntry);
       return;
     }
-    const doc = buildStudioDocFromReader(ctx);
-    const id = `revision-${++serial.current}`;
-    setSessions((items) => [
-      ...items,
-      { id, entry: "personal", intent: doc.title, example: false, document: doc, materials: [], notes: [] },
-    ]);
-    setCurrentId(id);
-    setView("studio");
+    void launchSeed({
+      startingPath: "revise_or_derive",
+      sourceAssetId: ctx.libraryEntry?.asset_id || ctx.asset.id,
+      sourceAssetVersion: ctx.libraryEntry?.version || ctx.asset.version,
+      sourceAssetTitle: ctx.asset.title || ctx.libraryEntry?.title,
+      domainName: ctx.libraryEntry?.domain,
+      revisionMode: "revise",
+    });
   };
 
   const savePublicToVaultFromReader = (ctx: ReaderRevisionContext) => {
@@ -916,20 +947,28 @@ export function KdnaWorkspace({
     openLibraryEntryInReader(assetEntry);
   };
 
-  const back = () =>
-    setView(
-      view === "create-input"
-        ? "create"
-        : view === "personal-save"
-          ? personalDraft?.returnView || "manage"
-          : "manage",
-    );
+  const back = () => {
+    if (view === "studio") {
+      void refreshDraftSummaries();
+      setView("create");
+    } else if (view === "create-input") {
+      setView("create");
+    } else if (view === "personal-save") {
+      setView(personalDraft?.returnView || "manage");
+    } else {
+      setView("manage");
+    }
+  };
 
   const saveNote = () => {
     const trimmed = noteInput.trim();
     if (!trimmed) return;
     const next: FragmentedNote[] = [
-      { id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: trimmed, createdAt: new Date().toISOString() },
+      {
+        id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        text: trimmed,
+        createdAt: new Date().toISOString(),
+      },
       ...notes,
     ];
     setNotes(next);
@@ -943,10 +982,28 @@ export function KdnaWorkspace({
     writeFragmentedNotes(next);
   };
 
-  const distillNoteToStudio = (text: string) => {
-    setEntry("materials");
-    setPrefill({ text, nonce: ++serial.current });
-    setView("create-input");
+  const distillNoteToStudio = (note: FragmentedNote) => {
+    void launchSeed({
+      startingPath: "materials",
+      noteItems: [{ id: note.id, text: note.text, originalText: note.text }],
+    });
+  };
+
+  const libraryMatches = useMemo(
+    () =>
+      findMatchingLibraryAssets(editableLibraryAssets, {
+        domainName: entryDomain,
+        query: reviseSearch,
+      }),
+    [editableLibraryAssets, entryDomain, reviseSearch],
+  );
+
+  const handleEntryDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setEntryDragOver(false);
+    if (event.dataTransfer?.files?.length) {
+      setEntryFiles((prev) => [...prev, ...Array.from(event.dataTransfer.files)]);
+    }
   };
 
   return (
@@ -962,33 +1019,41 @@ export function KdnaWorkspace({
         )}
         {active && view === "real-detail" && (
           <>
-            <PageBack label={t("kdnaReader.backToLibrary")} onClick={() => setView("manage")} testId="kdna-real-back" />
+            <PageBack
+              label={t("kdnaReader.backToLibrary")}
+              onClick={() => setView("manage")}
+              testId="kdna-real-back"
+            />
             <PageTitle>
-              {(readerTabs.find((tab) => tab.tabId === activeReaderTabId) ?? readerTabs[readerTabs.length - 1])
-                ?.title || t("kdnaSpace.pillarLibrary")}
+              {(readerTabs.find((tab) => tab.tabId === activeReaderTabId) ??
+                readerTabs[readerTabs.length - 1])?.title || t("kdnaSpace.pillarLibrary")}
             </PageTitle>
           </>
         )}
         {active && view !== "manage" && view !== "real-detail" && view !== "personal-save" && (
           <>
             <PageBack
-              label={t(view === "create-input" ? "kdnaStudio.backCreateHome" : "kdnaStudio.backLibrary")}
+              label={t(
+                view === "create-input" || view === "studio"
+                  ? "kdnaStudio.backCreateHome"
+                  : "kdnaStudio.backLibrary",
+              )}
               onClick={back}
-              testId={view === "create-input" ? "kdna-back-creation-home" : undefined}
+              testId={view === "create-input" || view === "studio" ? "kdna-back-creation-home" : undefined}
             />
             <PageTitle>
               {view === "notes"
                 ? t("kdnaSpace.notesTitle")
                 : view === "studio"
-                  ? current?.document.title
+                  ? activeStudioSession?.title || t("kdnaStudio.untitled")
                   : view === "create-input"
-                    ? t(`kdnaStudio.starts.${entry}.title`)
+                    ? t(`kdnaStudio.starts.${startingPath}.title`)
                     : t("kdnaSpace.pillarStudio")}
             </PageTitle>
           </>
         )}
 
-        {/* Pillar 1: Redesigned Judgment Asset Library (Default KDNA View) */}
+        {/* Pillar 1: Judgment Asset Library (Default KDNA View) */}
         <section hidden={view !== "manage"} data-testid="kdna-manager" className="kdna-studio-library">
           <KdnaRealLibrarySection
             active={active && view === "manage"}
@@ -996,9 +1061,10 @@ export function KdnaWorkspace({
             onOpen={openLibraryEntryInReader}
             onOpenExternal={(descriptor) => openDescriptorsInReader([descriptor])}
             onCreate={() => setView("create")}
+            onOpenSoul={onOpenSoul}
             onCreateSoul={() => {
-              setEntry("personal");
-              setView("create-input");
+              if (onOpenSoul) onOpenSoul();
+              else setView("create");
             }}
             onRerunTask={onRerunTask}
             openReaderTabCount={readerTabs.length}
@@ -1023,80 +1089,102 @@ export function KdnaWorkspace({
           />
         </section>
 
-        {/* Pillar 2: Creation Studio */}
+        {/* Pillar 2: Creation Studio Home — 6 Clean Starting Paths + Persistent Drafts */}
         {view === "create" && (
           <section
-            className={`kdna-studio-home is-entry kdna-page-home${sessions.length ? " has-drafts" : ""}`}
+            className={`kdna-studio-home is-entry kdna-page-home${draftSummaries.length ? " has-drafts" : ""}`}
             data-testid="kdna-creation"
           >
-            {sessions.length > 0 && (
-              <div className="kdna-studio-resume">
+            {draftsOffline && (
+              <p className="kdna-studio-offline-banner" role="status" data-testid="kdna-drafts-offline">
+                {t("kdnaStudio.draftOffline")}
+              </p>
+            )}
+
+            {draftSummaries.length > 0 && (
+              <div className="kdna-studio-resume" data-testid="kdna-draft-list">
                 <div>
                   <h2>{t("kdnaStudio.continue")}</h2>
-                  <span>{t("kdnaStudio.savedWindow")}</span>
+                  <span>
+                    {t("kdnaStudio.savedLocally")} · {t("kdnaStudio.draftCount", { count: draftSummaries.length })}
+                  </span>
                 </div>
-                {sessions
-                  .slice(-3)
-                  .reverse()
-                  .map((session) => (
+                {draftSummaries.map((draft) => (
+                  <div className="kdna-studio-resume-row" key={draft.draft_id} data-testid={`kdna-draft-row-${draft.draft_id}`}>
                     <button
                       type="button"
-                      key={session.id}
-                      onClick={() => {
-                        setCurrentId(session.id);
-                        setView("studio");
-                      }}
+                      className="kdna-studio-resume-open"
+                      onClick={() => void resumeDraft(draft.draft_id)}
                       data-testid="kdna-resume"
                     >
                       <span className="kdna-studio-resume-icon">
-                        <Icon name="pencil" size={18} />
+                        <Icon name="pencil" size={17} />
                       </span>
                       <span>
-                        <strong>{session.document.title}</strong>
+                        <strong>{draft.title || t("kdnaStudio.untitled")}</strong>
                         <small>
-                          {session.document.realSave
-                            ? t("kdnaStudio.realSavedState")
-                            : session.example
-                              ? t("kdnaStudio.example")
-                              : t(session.document.stage === "saved" ? "kdnaStudio.savedState" : "kdnaStudio.notStarted")}{" "}
-                          · {t("kdnaStudio.topics")} {session.document.issues.length}
+                          {t(`kdnaStudio.starts.${draft.starting_path}.title`)} ·{" "}
+                          {t("kdnaStudio.adoptedCount", { count: draft.adopted_count })} /{" "}
+                          {draft.judgment_count} {t("kdnaStudio.topics")}
+                          {draft.material_count > 0 && (
+                            <> · {t("kdnaStudio.materialCountLabel", { count: draft.material_count })}</>
+                          )}
                         </small>
                       </span>
                       <Icon name="chevronRight" size={17} />
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      className="kdna-studio-resume-delete"
+                      aria-label={t("kdnaStudio.deleteDraft")}
+                      onClick={() => void removeDraft(draft.draft_id)}
+                      data-testid={`kdna-delete-draft-${draft.draft_id}`}
+                    >
+                      <Icon name="trash" size={14} />
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
+
+            {draftsLoading && draftSummaries.length === 0 && (
+              <p className="kdna-studio-drafts-loading" role="status">
+                {t("kdnaStudio.draftLoading")}
+              </p>
+            )}
+
             <div className="kdna-page-intro kdna-page-intro--center">
-              {!sessions.length && (
+              {!draftSummaries.length && (
                 <LineIllustration
-                  name={entry === "materials" ? "material-distillation" : "judgment-co-create"}
+                  name="judgment-co-create"
                   className="kdna-page-intro-illustration"
                 />
               )}
               <h2 className="kdna-page-intro-title">{t("kdnaStudio.homeTitle")}</h2>
               <p className="kdna-page-intro-description">{t("kdnaStudio.homeIntro")}</p>
-              <div className="kdna-studio-starts" aria-label={t("kdnaStudio.beginWith")}>
-                {STARTS.map((start) => (
+
+              {/* 6 Clean Starting Paths Grid (Zero Soul KDNA form) */}
+              <div className="kdna-studio-starts kdna-studio-starts-6" aria-label={t("kdnaStudio.beginWith")}>
+                {CREATION_STARTING_PATHS.map((pathMeta) => (
                   <button
                     type="button"
-                    key={start.id}
-                    onClick={() => startEntry(start.id)}
-                    data-testid={`kdna-start-${start.id}`}
+                    key={pathMeta.id}
+                    onClick={() => openStartingPath(pathMeta.id)}
+                    data-testid={`kdna-start-${pathMeta.id}`}
                   >
-                    <Icon name={start.icon} size={19} />
-                    <strong>{t(`kdnaStudio.starts.${start.id}.title`)}</strong>
-                    <span>{t(`kdnaStudio.starts.${start.id}.hint`)}</span>
+                    <Icon name={pathMeta.icon} size={19} />
+                    <div className="kdna-start-card-head">
+                      <strong>{t(`kdnaStudio.starts.${pathMeta.id}.title`)}</strong>
+                      <em className="kdna-start-card-badge">
+                        {t(`kdnaStudio.starts.${pathMeta.id}.badge`)}
+                      </em>
+                    </div>
+                    <span>{t(`kdnaStudio.starts.${pathMeta.id}.hint`)}</span>
                   </button>
                 ))}
               </div>
+
               <div className="kdna-studio-home-links">
-                <button type="button" onClick={openExample} data-testid="kdna-example-start">
-                  <Icon name="play" size={14} />
-                  {t("kdnaStudio.sample")}
-                  <Icon name="chevronRight" size={13} />
-                </button>
-                <span aria-hidden="true" />
                 <button type="button" onClick={() => setView("manage")} data-testid="kdna-browse">
                   <Icon name="book" size={15} />
                   {t("kdnaSpace.pillarLibrary")}
@@ -1106,65 +1194,499 @@ export function KdnaWorkspace({
           </section>
         )}
 
+        {/* Path-specific Entry Setup (retained smoothly across active switches) */}
         {view === "create-input" && (
           <section className="kdna-studio-entry-input" data-testid="kdna-creation-input">
-            <p className="kdna-studio-entry-input-intro">{t(`kdnaStudio.starts.${entry}.description`)}</p>
-            <div className="kdna-studio-home-composer" data-testid="kdna-intent-composer">
-              {active && (
-                <Composer
-                  minimal
-                  mode="discuss"
-                  modeReady
-                  configurationDisabled
-                  model=""
-                  connected
-                  running={false}
-                  retainedDraft={intentDraft}
-                  draftIdentity="kdna-creation-intent"
-                  dictationOwner="kdna-creation-intent"
-                  placeholder={t("kdnaStudio.placeholder", {
-                    example: t(`kdnaStudio.starts.${entry}.prompt`),
-                  })}
-                  prefill={prefill}
-                  onPrefillConsumed={() => setPrefill(undefined)}
-                  onSend={begin}
-                  onInterrupt={() => {}}
-                  onModeChange={() => {}}
-                  onModelChange={() => {}}
-                />
-              )}
-            </div>
-            <p className="kdna-studio-entry-boundary">
-              {t(entry === "materials" ? "kdnaStudio.materialInputBoundary" : "kdnaStudio.inputBoundary")}
+            <p className="kdna-studio-entry-input-intro">
+              {t(`kdnaStudio.starts.${startingPath}.description`)}
             </p>
+
+            {/* Path 5: Work Records Picker */}
+            {startingPath === "work_records" ? (
+              <div className="kdna-entry-panel" data-testid="kdna-work-records-picker">
+                <div className="kdna-entry-meta-row">
+                  <label className="kdna-studio-field">
+                    <span>{t("kdnaStudio.titleField")}</span>
+                    <input
+                      type="text"
+                      value={entryTitle}
+                      placeholder={t("kdnaStudio.titleFieldPlaceholder")}
+                      onChange={(e) => setEntryTitle(e.target.value)}
+                    />
+                  </label>
+                  <label className="kdna-studio-field">
+                    <span>{t("kdnaStudio.domainField")}</span>
+                    <input
+                      type="text"
+                      value={entryDomain}
+                      placeholder={t("kdnaStudio.domainFieldPlaceholder")}
+                      onChange={(e) => setEntryDomain(e.target.value)}
+                    />
+                  </label>
+                </div>
+
+                <h3>{t("kdnaStudio.workRecordsTitle")}</h3>
+                <p className="kdna-entry-sub">{t("kdnaStudio.workRecordsHint")}</p>
+
+                {workSessionsLoading ? (
+                  <p role="status">{t("kdnaStudio.workRecordsLoading")}</p>
+                ) : workSessions.length === 0 ? (
+                  <p className="kdna-studio-material-empty" data-testid="kdna-work-records-empty">
+                    {t("kdnaStudio.workRecordsEmpty")}
+                  </p>
+                ) : (
+                  <div className="kdna-work-session-list">
+                    {workSessions.map((ws) => {
+                      const checked = selectedWorkSessionIds.includes(ws.session_id);
+                      return (
+                        <label
+                          key={ws.session_id}
+                          className={`kdna-work-session-row${checked ? " is-selected" : ""}`}
+                          data-testid={`kdna-work-session-${ws.session_id}`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setSelectedWorkSessionIds((prev) =>
+                                e.target.checked
+                                  ? [...prev, ws.session_id]
+                                  : prev.filter((id) => id !== ws.session_id),
+                              )
+                            }
+                          />
+                          <span>
+                            <strong>{ws.title || ws.session_id}</strong>
+                            <small>
+                              {t("kdnaStudio.workRecordsMessages", { count: ws.messages })}
+                              {ws.updated_at ? ` · ${ws.updated_at.slice(0, 10)}` : ""}
+                            </small>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {entryError && (
+                  <p role="alert" className="kdna-studio-form-error" data-testid="kdna-entry-error">
+                    {entryError}
+                  </p>
+                )}
+                <div className="kdna-entry-actions">
+                  <span className="kdna-entry-selected-count">
+                    {t("kdnaStudio.workRecordsSelected", { count: selectedWorkSessionIds.length })}
+                  </span>
+                  <button
+                    type="button"
+                    className="kdna-studio-primary"
+                    disabled={!selectedWorkSessionIds.length || entryBusy}
+                    onClick={() => void startWorkRecordsSession()}
+                    data-testid="kdna-work-records-submit"
+                  >
+                    {entryBusy ? t("kdnaStudio.creatingSession") : t("kdnaStudio.workRecordsCreate")}
+                    <Icon name="chevronRight" size={15} />
+                  </button>
+                </div>
+              </div>
+            ) : startingPath === "revise_or_derive" ? (
+              /* Path 6: Same-Work Revision (prioritized) / Explicit Derivation */
+              <div className="kdna-entry-panel" data-testid="kdna-revise-derive-picker">
+                <div className="kdna-ownership-cards" role="group" aria-label={t("kdnaStudio.starts.revise_or_derive.title")}>
+                  <button
+                    type="button"
+                    className={reviseMode === "revise" ? "is-active" : ""}
+                    onClick={() => setReviseMode("revise")}
+                    data-testid="kdna-lineage-mode-revise"
+                  >
+                    <strong>{t("kdnaStudio.reviseModeRevise")}</strong>
+                    <small>{t("kdnaStudio.reviseModeReviseHint")}</small>
+                  </button>
+                  <button
+                    type="button"
+                    className={reviseMode === "derive" ? "is-active" : ""}
+                    onClick={() => setReviseMode("derive")}
+                    data-testid="kdna-lineage-mode-derive"
+                  >
+                    <strong>{t("kdnaStudio.reviseModeDerive")}</strong>
+                    <small>{t("kdnaStudio.reviseModeDeriveHint")}</small>
+                  </button>
+                </div>
+
+                <div className="kdna-entry-meta-row">
+                  <label className="kdna-studio-field">
+                    <span>{t("kdnaStudio.domainField")}</span>
+                    <input
+                      type="text"
+                      value={entryDomain}
+                      placeholder={t("kdnaStudio.domainFieldPlaceholder")}
+                      onChange={(e) => setEntryDomain(e.target.value)}
+                    />
+                  </label>
+                  <label className="kdna-studio-field">
+                    <span>{t("kdnaStudio.reviseSearchPlaceholder")}</span>
+                    <input
+                      type="search"
+                      value={reviseSearch}
+                      placeholder={t("kdnaStudio.reviseSearchPlaceholder")}
+                      onChange={(e) => setReviseSearch(e.target.value)}
+                      data-testid="kdna-revise-search"
+                    />
+                  </label>
+                </div>
+
+                {libraryMatches.excludedOnlineCount > 0 && (
+                  <p className="kdna-entry-sub" data-testid="kdna-revise-online-excluded">
+                    {t("kdnaStudio.reviseOnlineExcluded", { count: libraryMatches.excludedOnlineCount })}
+                  </p>
+                )}
+
+                {libraryMatches.sameDomain.length > 0 && (
+                  <div className="kdna-revise-group" data-testid="kdna-revise-same-domain">
+                    <h3>{t("kdnaStudio.revisePrioritizedTitle")}</h3>
+                    {libraryMatches.sameDomain.map((asset) => (
+                      <div key={asset.asset_id} className="kdna-revise-asset-row is-recommended">
+                        <div>
+                          <strong>{asset.title || asset.asset_id}</strong>
+                          <small>
+                            {asset.domain || t("kdnaSpace.domains.unclassified")} · {asset.version}
+                          </small>
+                        </div>
+                        <button
+                          type="button"
+                          className="kdna-studio-primary"
+                          disabled={entryBusy}
+                          onClick={() => void startReviseOrDeriveSession(asset, "revise")}
+                          data-testid={`kdna-revise-continue-${asset.asset_id}`}
+                        >
+                          {t("kdnaStudio.reviseContinueWork", { title: asset.title || asset.asset_id })}
+                          <Icon name="chevronRight" size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {libraryMatches.otherEditable.length > 0 && (
+                  <div className="kdna-revise-group" data-testid="kdna-revise-other-assets">
+                    <h3>{t("kdnaStudio.reviseOtherTitle")}</h3>
+                    {libraryMatches.otherEditable.map((asset) => (
+                      <div key={asset.asset_id} className="kdna-revise-asset-row">
+                        <div>
+                          <strong>{asset.title || asset.asset_id}</strong>
+                          <small>
+                            {asset.domain || t("kdnaSpace.domains.unclassified")} · {asset.version}
+                          </small>
+                        </div>
+                        <button
+                          type="button"
+                          className={reviseMode === "revise" ? "kdna-studio-primary" : "kdna-studio-secondary"}
+                          disabled={entryBusy}
+                          onClick={() => void startReviseOrDeriveSession(asset, reviseMode)}
+                          data-testid={`kdna-revise-pick-${asset.asset_id}`}
+                        >
+                          {reviseMode === "revise"
+                            ? t("kdnaStudio.reviseContinueWork", { title: asset.title || asset.asset_id })
+                            : t("kdnaStudio.deriveStartAction")}
+                          <Icon name="chevronRight" size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {libraryMatches.sameDomain.length === 0 && libraryMatches.otherEditable.length === 0 && (
+                  <p className="kdna-studio-material-empty" data-testid="kdna-revise-empty">
+                    {t("kdnaStudio.reviseNoAssets")}
+                  </p>
+                )}
+
+                {editableLibraryAssets.some(isProtectedLibraryAsset) && (
+                  <label className="kdna-studio-field">
+                    <span>{t("kdnaStudio.reviseProtectedPassphrase")}</span>
+                    <input
+                      type="password"
+                      value={revisePassphrase}
+                      onChange={(e) => setRevisePassphrase(e.target.value)}
+                      data-testid="kdna-revise-passphrase"
+                    />
+                  </label>
+                )}
+
+                {entryError && (
+                  <p role="alert" className="kdna-studio-form-error" data-testid="kdna-entry-error">
+                    {entryError}
+                  </p>
+                )}
+              </div>
+            ) : (
+              /* Paths 1–4: interview, materials, data_interview, research */
+              <div className="kdna-entry-panel">
+                {(startingPath === "materials" || startingPath === "data_interview") && (
+                  <div className="kdna-ownership-cards" role="group" aria-label={t("kdnaStudio.ownershipLabel")}>
+                    <button
+                      type="button"
+                      className={entryOwnership === "works" ? "is-active" : ""}
+                      onClick={() => setEntryOwnership("works")}
+                      data-testid="kdna-entry-ownership-works"
+                    >
+                      <strong>{t("kdnaStudio.ownershipWorks")}</strong>
+                      <small>{t("kdnaStudio.ownershipWorksHint")}</small>
+                    </button>
+                    <button
+                      type="button"
+                      className={entryOwnership === "research" ? "is-active" : ""}
+                      onClick={() => setEntryOwnership("research")}
+                      data-testid="kdna-entry-ownership-research"
+                    >
+                      <strong>{t("kdnaStudio.ownershipResearch")}</strong>
+                      <small>{t("kdnaStudio.ownershipResearchHint")}</small>
+                    </button>
+                  </div>
+                )}
+
+                <div className="kdna-entry-meta-row">
+                  <label className="kdna-studio-field">
+                    <span>{t("kdnaStudio.titleField")}</span>
+                    <input
+                      type="text"
+                      value={entryTitle}
+                      placeholder={t("kdnaStudio.titleFieldPlaceholder")}
+                      onChange={(e) => setEntryTitle(e.target.value)}
+                      data-testid="kdna-entry-title"
+                    />
+                  </label>
+                  <label className="kdna-studio-field">
+                    <span>{t("kdnaStudio.domainField")}</span>
+                    <input
+                      type="text"
+                      value={entryDomain}
+                      placeholder={t("kdnaStudio.domainFieldPlaceholder")}
+                      onChange={(e) => setEntryDomain(e.target.value)}
+                      data-testid="kdna-entry-domain"
+                    />
+                  </label>
+                </div>
+
+                {(startingPath === "materials" || startingPath === "data_interview") && (
+                  <>
+                    <div
+                      className={`kdna-dropzone${entryDragOver ? " is-drag-over" : ""}`}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setEntryDragOver(true);
+                      }}
+                      onDragLeave={() => setEntryDragOver(false)}
+                      onDrop={handleEntryDrop}
+                      data-testid="kdna-entry-dropzone"
+                    >
+                      <input
+                        ref={entryFileInputRef}
+                        type="file"
+                        multiple
+                        accept=".md,.txt,.pdf,.docx,.xlsx,.pptx"
+                        hidden
+                        onChange={(e) => {
+                          if (e.target.files?.length) {
+                            setEntryFiles((prev) => [...prev, ...Array.from(e.target.files!)]);
+                          }
+                          e.target.value = "";
+                        }}
+                      />
+                      <Icon name="folder" size={20} />
+                      <strong>{t("kdnaStudio.dropzoneTitle")}</strong>
+                      <small>{t("kdnaStudio.dropzoneHint")}</small>
+                      <button
+                        type="button"
+                        className="kdna-studio-secondary"
+                        onClick={() => entryFileInputRef.current?.click()}
+                      >
+                        {t("kdnaStudio.pickFiles")}
+                      </button>
+                    </div>
+
+                    {entryFiles.length > 0 && (
+                      <ul className="kdna-entry-file-chips" data-testid="kdna-entry-files">
+                        {entryFiles.map((file, idx) => (
+                          <li key={`${file.name}-${idx}`}>
+                            <span>{file.name}</span>
+                            <button
+                              type="button"
+                              aria-label={`${t("kdnaStudio.remove")} ${file.name}`}
+                              onClick={() => setEntryFiles((prev) => prev.filter((_, i) => i !== idx))}
+                            >
+                              <Icon name="x" size={12} />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+
+                    <div className="kdna-material-source-tabs" role="tablist">
+                      {(
+                        [
+                          ["paste", "kdnaStudio.tabPaste"],
+                          ["local_paths", "kdnaStudio.tabPaths"],
+                          ["obsidian", "kdnaStudio.tabObsidian"],
+                          ["feishu", "kdnaStudio.tabFeishu"],
+                          ["web", "kdnaStudio.tabUrl"],
+                        ] as const
+                      ).map(([tabId, labelKey]) => (
+                        <button
+                          key={tabId}
+                          type="button"
+                          role="tab"
+                          aria-selected={entryMaterialTab === tabId}
+                          onClick={() => setEntryMaterialTab(tabId)}
+                        >
+                          {t(labelKey)}
+                        </button>
+                      ))}
+                    </div>
+                    <textarea
+                      rows={4}
+                      className="kdna-entry-textarea"
+                      value={entryMaterialExtra}
+                      onChange={(e) => setEntryMaterialExtra(e.target.value)}
+                      placeholder={t(
+                        entryMaterialTab === "paste"
+                          ? "kdnaStudio.pasteLongPlaceholder"
+                          : entryMaterialTab === "local_paths"
+                            ? "kdnaStudio.pathsPlaceholder"
+                            : entryMaterialTab === "obsidian"
+                              ? "kdnaStudio.obsidianPlaceholder"
+                              : entryMaterialTab === "feishu"
+                                ? "kdnaStudio.feishuPlaceholder"
+                                : "kdnaStudio.urlPlaceholder",
+                      )}
+                      data-testid="kdna-entry-material-extra"
+                    />
+                  </>
+                )}
+
+                {startingPath === "research" && (
+                  <>
+                    <p className="kdna-research-k05" data-testid="kdna-entry-research-k05">
+                      <Icon name="shield" size={14} />
+                      <span>{t("kdnaStudio.researchGateK05Notice")}</span>
+                    </p>
+                    <label className="kdna-studio-field">
+                      <span>{t("kdnaStudio.researchUrlsLabel")}</span>
+                      <textarea
+                        rows={3}
+                        value={entryResearchUrls}
+                        placeholder={t("kdnaStudio.researchUrlsPlaceholder")}
+                        onChange={(e) => {
+                          setEntryResearchUrls(e.target.value);
+                          setEntryError("");
+                        }}
+                        data-testid="kdna-entry-research-urls"
+                      />
+                    </label>
+                    <label className="kdna-studio-field">
+                      <span>{t("kdnaStudio.researchQueriesLabel")}</span>
+                      <input
+                        type="text"
+                        value={entryResearchQueries}
+                        placeholder={t("kdnaStudio.researchQueriesPlaceholder")}
+                        onChange={(e) => setEntryResearchQueries(e.target.value)}
+                        data-testid="kdna-entry-research-queries"
+                      />
+                    </label>
+                  </>
+                )}
+
+                {/* Opening prompt / intent composer (retained when inactive) */}
+                <div className="kdna-studio-home-composer" data-testid="kdna-intent-composer">
+                  <textarea
+                    rows={3}
+                    className="kdna-entry-textarea"
+                    value={entryOpeningText}
+                    onChange={(e) => setEntryOpeningText(e.target.value)}
+                    placeholder={t("kdnaStudio.placeholder", {
+                      example: t(`kdnaStudio.starts.${startingPath}.prompt`),
+                    })}
+                    data-testid="kdna-entry-opening-input"
+                  />
+                </div>
+
+                {entryError && (
+                  <p role="alert" className="kdna-studio-form-error" data-testid="kdna-entry-error">
+                    {entryError}
+                  </p>
+                )}
+
+                <div className="kdna-entry-actions">
+                  {startingPath === "interview" && (
+                    <button
+                      type="button"
+                      className="kdna-studio-secondary"
+                      disabled={entryBusy}
+                      onClick={() => void startStandardSession({ blank: true })}
+                      data-testid="kdna-start-blank-interview"
+                    >
+                      {t("kdnaStudio.startBlankAction")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="kdna-studio-primary"
+                    disabled={entryBusy}
+                    onClick={() => void startStandardSession()}
+                    data-testid="kdna-create-submit"
+                  >
+                    {entryBusy ? t("kdnaStudio.creatingSession") : t("kdnaStudio.startCreateAction")}
+                    <Icon name="chevronRight" size={15} />
+                  </button>
+                </div>
+              </div>
+            )}
           </section>
         )}
 
-        {sessions.map((session) => (
-          <div
-            key={session.id}
-            className="kdna-studio-retained"
-            hidden={view !== "studio" || currentId !== session.id}
-          >
+        {/* Active Split-Pane Creation & Revision Studio */}
+        {activeStudioSession && (
+          <div className="kdna-studio-retained" hidden={view !== "studio"}>
             <KdnaStudio
-              active={active && view === "studio" && currentId === session.id}
-              session={session}
-              versions={[
-                ...examples.filter((doc) => doc.stage === "saved"),
-                ...sessions.filter((item) => item.id !== session.id).map((item) => item.document),
-              ].filter((doc) => !doc.realSave && doc.id === session.document.id)}
-              onRetryMaterial={(title) => void extractMaterial(session.id, title, session.intent)}
-              onChange={updateSession}
-              onExample={openExample}
-              onSave={(doc) => saveRealDocument(session.id, doc)}
-              onRevise={(doc, note) => reviseRealDocument(session.id, doc, note)}
-              onSavePersonal={(doc) => openPersonalSave(doc, session.id)}
+              active={active && view === "studio"}
+              session={activeStudioSession}
+              onSessionChange={(next) => {
+                setActiveStudioSession(next);
+                setDraftSummaries((prev) => {
+                  const adopted = next.judgments.filter(
+                    (j) => j.adoption === "personal" || j.adoption === "research",
+                  ).length;
+                  const summary: StudioDraftSummary = {
+                    draft_id: next.draft_id,
+                    starting_path: next.starting_path,
+                    epistemic_mode: next.epistemic_mode,
+                    title: next.title,
+                    summary: next.summary,
+                    domain: next.domain,
+                    judgment_count: next.judgments.length,
+                    adopted_count: adopted,
+                    material_count: next.materials.length,
+                    source_asset: next.source_asset,
+                    published_asset: next.published_asset,
+                    updated_at: next.updated_at,
+                  };
+                  const exists = prev.some((item) => item.draft_id === next.draft_id);
+                  return exists
+                    ? prev.map((item) => (item.draft_id === next.draft_id ? summary : item))
+                    : [summary, ...prev];
+                });
+              }}
+              onPublished={() => {
+                setLibraryRefreshKey((key) => key + 1);
+                setPersonalStateKey((key) => key + 1);
+                void refreshDraftSummaries();
+              }}
               onReadReal={(assetEntry) => openLibraryEntryInReader(assetEntry)}
             />
           </div>
-        ))}
+        )}
 
-        {/* Pillar 3: Fragmented Notes (Wave 2 ready) */}
+        {/* Fallback Fragmented Notes view (when KdnaWorkspace is rendered directly with view="notes") */}
         {view === "notes" && (
           <section className="max-w-3xl mx-auto py-4 space-y-5" data-testid="kdna-notes-view">
             <div>
@@ -1215,7 +1737,7 @@ export function KdnaWorkspace({
                         <button
                           type="button"
                           className="text-accent hover:underline"
-                          onClick={() => distillNoteToStudio(note.text)}
+                          onClick={() => distillNoteToStudio(note)}
                         >
                           {t("kdnaSpace.notesToStudio")}
                         </button>
@@ -1252,7 +1774,7 @@ export function KdnaWorkspace({
           </section>
         )}
 
-        {/* Pillar 4: Single Authoritative Embedded Reader (KdnaReaderTabs -> KdnaReaderHost) */}
+        {/* Pillar 4: Authoritative Embedded Reader (KdnaReaderTabs -> KdnaReaderHost) */}
         {(view === "real-detail" || readerTabs.length > 0) && (
           <section data-testid="kdna-real-detail" hidden={view !== "real-detail"}>
             <KdnaReaderTabs

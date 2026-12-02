@@ -1,0 +1,788 @@
+import type { LibraryAssetEntry } from "../api";
+import type { IconName } from "./Icon";
+import type {
+  CreationStartingPath,
+  EpistemicMode,
+  JudgmentAdoption,
+  MaterialOwnership,
+  StudioDiffChange,
+  StudioDiffSummary,
+  StudioDocument,
+  StudioDraftSession,
+  StudioDraftSummary,
+  StudioJudgment,
+  StudioMaterialItem,
+  StudioMessage,
+  StudioPreviewDiagnostic,
+  StudioPublishedAsset,
+  StudioQuestionCard,
+  StudioResearchPlan,
+  StudioSourceAssetRef,
+  StudioSourceRecord,
+  StudioToolEvent,
+} from "./KdnaStudioTypes";
+
+export interface StartingPathMeta {
+  id: CreationStartingPath;
+  icon: IconName;
+  defaultMode: EpistemicMode;
+  supportsMaterials: boolean;
+  requiresResearchGate: boolean;
+}
+
+/**
+ * The 6 clean Creation Studio starting paths mapped onto the 3 canonical
+ * epistemological modes (`interview`, `works`, `research`).
+ * Soul KDNA is strictly a Cognitive Mirror and is never created here.
+ */
+export const CREATION_STARTING_PATHS: readonly StartingPathMeta[] = [
+  {
+    id: "interview",
+    icon: "chat",
+    defaultMode: "interview",
+    supportsMaterials: true,
+    requiresResearchGate: false,
+  },
+  {
+    id: "materials",
+    icon: "folder",
+    defaultMode: "works",
+    supportsMaterials: true,
+    requiresResearchGate: false,
+  },
+  {
+    id: "data_interview",
+    icon: "pencil",
+    defaultMode: "works",
+    supportsMaterials: true,
+    requiresResearchGate: false,
+  },
+  {
+    id: "research",
+    icon: "globe",
+    defaultMode: "research",
+    supportsMaterials: true,
+    requiresResearchGate: true,
+  },
+  {
+    id: "work_records",
+    icon: "clock",
+    defaultMode: "works",
+    supportsMaterials: true,
+    requiresResearchGate: false,
+  },
+  {
+    id: "revise_or_derive",
+    icon: "branch",
+    defaultMode: "works",
+    supportsMaterials: true,
+    requiresResearchGate: false,
+  },
+] as const;
+
+export function startingPathMeta(path: CreationStartingPath): StartingPathMeta {
+  return CREATION_STARTING_PATHS.find((item) => item.id === path) ?? CREATION_STARTING_PATHS[0];
+}
+
+export function epistemicModeForPath(
+  path: CreationStartingPath,
+  ownership?: MaterialOwnership,
+): EpistemicMode {
+  if (path === "interview") return "interview";
+  if (path === "research") return "research";
+  if ((path === "materials" || path === "data_interview") && ownership === "research") {
+    return "research";
+  }
+  return "works";
+}
+
+export function defaultAdoptionForMode(mode: EpistemicMode): Exclude<JudgmentAdoption, "pending" | "set_aside"> {
+  return mode === "research" ? "research" : "personal";
+}
+
+export function isSoulLibraryAsset(entry: LibraryAssetEntry): boolean {
+  if (entry.soul === true) return true;
+  const id = (entry.asset_id || "").toLowerCase();
+  return id.includes(":soul:") || id.endsWith(":soul");
+}
+
+/**
+ * Online-licensed / store-locked assets may not be derived from locally.
+ * Only public or locally unlocked `.kdna` assets are eligible for revision/derivation.
+ */
+export function isOnlineLicensedAsset(entry: LibraryAssetEntry): boolean {
+  const source = (entry.source || "").toLowerCase();
+  const raw = entry as unknown as Record<string, unknown>;
+  const mode = String(raw.license_mode || "").toLowerCase();
+  const access = String(raw.access || "").toLowerCase();
+  if (source.includes("online-license") || source.includes("licensed-remote")) return true;
+  if (mode === "online" || mode === "remote_license" || access === "online_licensed") return true;
+  return Boolean(raw.online_licensed === true);
+}
+
+export function isProtectedLibraryAsset(entry: LibraryAssetEntry): boolean {
+  return Boolean(entry.protected || entry.protection);
+}
+
+export interface LibraryAssetMatchGroup {
+  sameDomain: LibraryAssetEntry[];
+  otherEditable: LibraryAssetEntry[];
+  excludedOnlineCount: number;
+}
+
+function compareSemverDesc(a: string, b: string): number {
+  const pa = a.split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b.split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i += 1) {
+    const da = pa[i] ?? 0;
+    const db = pb[i] ?? 0;
+    if (da !== db) return db - da;
+  }
+  return b.localeCompare(a);
+}
+
+/**
+ * Deduplicate library assets to latest version per `asset_id` and prioritize
+ * same-domain existing works so `继续修订《作品名》` is surfaced before creating duplicates.
+ */
+export function findMatchingLibraryAssets(
+  assets: LibraryAssetEntry[],
+  opts: { domainName?: string; sourceAssetId?: string; query?: string } = {},
+): LibraryAssetMatchGroup {
+  const latestById = new Map<string, LibraryAssetEntry>();
+  let excludedOnlineCount = 0;
+
+  for (const entry of assets) {
+    if (!entry?.asset_id || isSoulLibraryAsset(entry)) continue;
+    if (isOnlineLicensedAsset(entry)) {
+      excludedOnlineCount += 1;
+      continue;
+    }
+    const prev = latestById.get(entry.asset_id);
+    if (!prev || compareSemverDesc(entry.version || "0.0.0", prev.version || "0.0.0") < 0) {
+      latestById.set(entry.asset_id, entry);
+    }
+  }
+
+  const domainKey = (opts.domainName || "").trim().toLowerCase();
+  const queryKey = (opts.query || "").trim().toLowerCase();
+  const targetId = (opts.sourceAssetId || "").trim();
+
+  const sameDomain: LibraryAssetEntry[] = [];
+  const otherEditable: LibraryAssetEntry[] = [];
+
+  for (const entry of latestById.values()) {
+    if (queryKey) {
+      const hay = `${entry.title || ""} ${entry.domain || ""} ${entry.asset_id} ${entry.summary || ""}`.toLowerCase();
+      if (!hay.includes(queryKey)) continue;
+    }
+    const entryDomain = (entry.domain || "").trim().toLowerCase();
+    const matchesTarget = Boolean(targetId && entry.asset_id === targetId);
+    const matchesDomain = Boolean(
+      domainKey &&
+        entryDomain &&
+        (entryDomain === domainKey || entryDomain.includes(domainKey) || domainKey.includes(entryDomain)),
+    );
+    if (matchesTarget) {
+      sameDomain.unshift(entry);
+    } else if (matchesDomain) {
+      sameDomain.push(entry);
+    } else {
+      otherEditable.push(entry);
+    }
+  }
+
+  return { sameDomain, otherEditable, excludedOnlineCount };
+}
+
+export function isPublicHttpsUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1" ||
+      host.endsWith(".local") ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    ) {
+      return false;
+    }
+    return host.includes(".");
+  } catch {
+    return false;
+  }
+}
+
+export function parseLinesList(raw: string): string[] {
+  return raw
+    .split(/[\n,，]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+export function parsePublicHttpsUrls(raw: string): { valid: string[]; invalid: string[] } {
+  const valid: string[] = [];
+  const invalid: string[] = [];
+  const seen = new Set<string>();
+  for (const token of raw.split(/[\n,\s]+/).map((s) => s.trim()).filter(Boolean)) {
+    if (seen.has(token)) continue;
+    seen.add(token);
+    if (isPublicHttpsUrl(token)) valid.push(token);
+    else invalid.push(token);
+  }
+  return { valid, invalid };
+}
+
+function asString(value: unknown, fallback = ""): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.filter((item) => typeof item === "string" && item.trim()).join("\n");
+  return fallback;
+}
+
+function asStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => {
+        if (typeof item === "string") return item.trim();
+        if (item && typeof item === "object") {
+          const rec = item as Record<string, unknown>;
+          return String(rec.statement || rec.when || rec.text || rec.label || rec.title || "").trim();
+        }
+        return "";
+      })
+      .filter(Boolean);
+  }
+  if (typeof value === "string" && value.trim()) {
+    return value
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function normalizeMethodText(raw: unknown): string | undefined {
+  if (typeof raw === "string") return raw.trim() || undefined;
+  if (raw && typeof raw === "object") {
+    const rec = raw as Record<string, unknown>;
+    const term = asString(rec.term || rec.name || rec.kind).trim();
+    const rolesObj = rec.roles && typeof rec.roles === "object" ? (rec.roles as Record<string, unknown>) : null;
+    const roleParts = rolesObj
+      ? Object.entries(rolesObj)
+          .map(([k, v]) => {
+            const val = asString(v).trim();
+            return val ? `${k}: ${val}` : "";
+          })
+          .filter(Boolean)
+      : [];
+    if (term && roleParts.length) return `${term} (${roleParts.join("; ")})`;
+    if (term) return term;
+    if (roleParts.length) return roleParts.join("; ");
+  }
+  return undefined;
+}
+
+function normalizePath(raw: unknown): CreationStartingPath {
+  const valid: CreationStartingPath[] = [
+    "interview",
+    "materials",
+    "data_interview",
+    "research",
+    "work_records",
+    "revise_or_derive",
+  ];
+  return typeof raw === "string" && (valid as string[]).includes(raw)
+    ? (raw as CreationStartingPath)
+    : "interview";
+}
+
+function normalizeMode(raw: unknown, path: CreationStartingPath): EpistemicMode {
+  if (raw === "interview" || raw === "works" || raw === "research") return raw;
+  return epistemicModeForPath(path);
+}
+
+function normalizeAdoption(raw: unknown): JudgmentAdoption {
+  if (raw === "pending" || raw === "personal" || raw === "research" || raw === "set_aside") {
+    return raw;
+  }
+  if (raw === "adopted") return "personal";
+  if (raw === "rejected" || raw === "shelved") return "set_aside";
+  return "pending";
+}
+
+export function normalizeQuestionCard(raw: unknown): StudioQuestionCard | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const prompt = asString(r.prompt || r.question).trim();
+  if (!prompt) return null;
+
+  const parseOption = (opt: unknown, fallbackLabel: string) => {
+    if (typeof opt === "string") return { label: opt.trim() || fallbackLabel };
+    if (opt && typeof opt === "object") {
+      const o = opt as Record<string, unknown>;
+      return {
+        label: asString(o.label || o.title || o.text, fallbackLabel).trim() || fallbackLabel,
+        description: asString(o.description || o.detail).trim() || undefined,
+      };
+    }
+    return { label: fallbackLabel };
+  };
+
+  const optionsList = Array.isArray(r.options) ? r.options : [];
+  const option_a = parseOption(r.option_a ?? optionsList[0], "A");
+  const option_b = parseOption(r.option_b ?? optionsList[1], "B");
+
+  const sourceQuotesRaw = Array.isArray(r.source_quotes) ? r.source_quotes : [];
+  const source_quotes = sourceQuotesRaw
+    .filter((q): q is Record<string, unknown> => Boolean(q && typeof q === "object"))
+    .map((q) => ({
+      label: asString(q.label || q.source).trim() || undefined,
+      text: asString(q.text || q.quote).trim(),
+    }))
+    .filter((q) => Boolean(q.text));
+
+  return {
+    question_id: asString(r.question_id || r.id, `q-${Date.now()}`),
+    prompt,
+    context: asString(r.context || r.rationale).trim() || undefined,
+    option_a,
+    option_b,
+    neither_label: asString(r.neither_label).trim() || undefined,
+    allow_rationale: r.allow_rationale !== false,
+    target_judgment_id: asString(r.target_judgment_id).trim() || undefined,
+    k05_scope_only: Boolean(r.k05_scope_only),
+    ...(source_quotes.length ? { source_quotes } : {}),
+  };
+}
+
+export function normalizeJudgment(raw: unknown, index = 0): StudioJudgment {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const quotes = asStringArray(r.quotes);
+  if (!quotes.length && typeof r.source_quote === "string" && r.source_quote.trim()) {
+    quotes.push(r.source_quote.trim());
+  }
+  return {
+    id: asString(r.id || r.judgment_id, `judgment-${index + 1}`),
+    focus: asString(r.focus || r.question).trim(),
+    statement: asString(r.statement || r.judgment).trim(),
+    form: r.form === "conclusion" ? "conclusion" : r.form === "rule" ? "rule" : undefined,
+    answer_kind: asString(r.answer_kind).trim() || undefined,
+    method: normalizeMethodText(r.method),
+    reasons: asStringArray(r.reasons ?? r.why),
+    applies_when: asString(r.applies_when ?? r.conditions).trim(),
+    boundaries: asString(r.boundaries).trim(),
+    exceptions: asStringArray(r.exceptions),
+    misuse: asStringArray(r.misuse),
+    source_refs: asStringArray(r.source_refs),
+    quotes,
+    quote_verified: Boolean(r.quote_verified),
+    adoption: normalizeAdoption(r.adoption),
+    origin: asString(r.origin).trim() || undefined,
+    untouched_from_source: Boolean(r.untouched_from_source),
+  };
+}
+
+export function normalizeMaterial(raw: unknown, index = 0): StudioMaterialItem {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  return {
+    material_id: asString(r.material_id || r.id, `mat-${index + 1}`),
+    title: asString(r.title || r.filename || r.uri, `Material ${index + 1}`),
+    origin: asString(r.origin, "paste"),
+    ownership: r.ownership === "research" ? "research" : "works",
+    sha256: asString(r.sha256).trim() || undefined,
+    char_count: typeof r.char_count === "number" ? r.char_count : undefined,
+    chunk_count: typeof r.chunk_count === "number" ? r.chunk_count : undefined,
+    uri: asString(r.uri || r.url).trim() || undefined,
+    filename: asString(r.filename).trim() || undefined,
+    fetched_at: asString(r.fetched_at).trim() || undefined,
+    original_text: asString(r.original_text).trim() || undefined,
+    chunks: Array.isArray(r.chunks) ? r.chunks.filter((c): c is string => typeof c === "string") : undefined,
+    added_at: asString(r.added_at).trim() || undefined,
+  };
+}
+
+export function normalizeToolEvent(raw: unknown): StudioToolEvent | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const tool = asString(r.tool || r.name).trim();
+  const label = asString(r.label || r.message || tool).trim();
+  if (!tool && !label) return null;
+  return {
+    id: asString(r.id).trim() || undefined,
+    tool: tool || "tool",
+    status: asString(r.status, "done"),
+    label: label || tool,
+    detail: asString(r.detail).trim() || undefined,
+  };
+}
+
+export function normalizeMessage(raw: unknown, index = 0): StudioMessage {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const role = r.role === "user" || r.role === "system" ? r.role : "assistant";
+  const toolEvents = Array.isArray(r.tool_events)
+    ? r.tool_events.map(normalizeToolEvent).filter((e): e is StudioToolEvent => Boolean(e))
+    : undefined;
+  const citations = Array.isArray(r.citations)
+    ? r.citations
+        .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === "object"))
+        .map((c) => ({
+          title: asString(c.title).trim() || undefined,
+          uri: asString(c.uri || c.url).trim() || undefined,
+          url: asString(c.url || c.uri).trim() || undefined,
+          quote: asString(c.quote || c.excerpt).trim() || undefined,
+        }))
+    : undefined;
+
+  return {
+    id: asString(r.id || r.message_id, `msg-${index + 1}`),
+    role,
+    text: asString(r.text ?? r.content),
+    kind: asString(r.kind).trim() || undefined,
+    card: normalizeQuestionCard(r.card ?? r.question_card),
+    ...(toolEvents?.length ? { tool_events: toolEvents } : {}),
+    ...(citations?.length ? { citations } : {}),
+    created_at: asString(r.created_at).trim() || undefined,
+  };
+}
+
+export function normalizeDiffSummary(raw: unknown): StudioDiffSummary | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (r.ok === false) return null;
+  const left = r.left && typeof r.left === "object" ? (r.left as Record<string, unknown>) : null;
+  const right = r.right && typeof r.right === "object" ? (r.right as Record<string, unknown>) : null;
+  const normalizeChangeList = (input: unknown): StudioDiffChange[] => {
+    if (!Array.isArray(input)) return [];
+    return input.map((item, idx) => {
+      if (typeof item === "string") return { id: item, focus: item };
+      if (item && typeof item === "object") {
+        const rec = item as Record<string, unknown>;
+        return {
+          id: asString(rec.id || rec.judgment_id, `item-${idx + 1}`),
+          focus: asString(rec.focus || rec.question).trim() || undefined,
+          statement: asString(rec.statement).trim() || undefined,
+          before: asString(rec.before).trim() || undefined,
+          after: asString(rec.after).trim() || undefined,
+          fields: Array.isArray(rec.fields) ? rec.fields.filter((f): f is string => typeof f === "string") : undefined,
+        };
+      }
+      return { id: `item-${idx + 1}` };
+    });
+  };
+  const added = normalizeChangeList(r.added);
+  const modified = normalizeChangeList(r.modified ?? r.changed);
+  const withdrawn = normalizeChangeList(r.withdrawn ?? r.removed);
+  const unchanged_count =
+    typeof r.unchanged_count === "number"
+      ? r.unchanged_count
+      : Array.isArray(r.unchanged)
+        ? r.unchanged.length
+        : 0;
+  const summary_lines = asStringArray(r.summary_lines ?? r.lines);
+  return {
+    base_asset_id:
+      asString(
+        r.base_asset_id || r.asset_id || left?.asset_id || left?.id || right?.asset_id || right?.id,
+      ).trim() || undefined,
+    base_version:
+      asString(r.base_version || r.from_version || left?.version || left?.asset_version).trim() ||
+      undefined,
+    target_version:
+      asString(r.target_version || r.to_version || right?.version || right?.asset_version).trim() ||
+      undefined,
+    added,
+    modified,
+    withdrawn,
+    unchanged_count,
+    summary_lines,
+  };
+}
+
+export function normalizeDiagnostics(raw: unknown): StudioPreviewDiagnostic[] {
+  const out: StudioPreviewDiagnostic[] = [];
+  const seen = new Set<string>();
+
+  const pushEntry = (level: string, message: string, code?: string) => {
+    const cleanMsg = message.trim();
+    if (!cleanMsg) return;
+    const cleanLevel = level.trim() || "info";
+    const dedupeKey = `${cleanLevel}|${code || ""}|${cleanMsg}`;
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    out.push({ level: cleanLevel, ...(code ? { code } : {}), message: cleanMsg });
+  };
+
+  const collectList = (items: unknown, defaultLevel = "info") => {
+    if (!Array.isArray(items)) return;
+    for (const item of items) {
+      if (typeof item === "string") {
+        pushEntry(defaultLevel, item);
+      } else if (item && typeof item === "object") {
+        const r = item as Record<string, unknown>;
+        const message = asString(r.message || r.detail || r.error || r.code);
+        const level = asString(r.level || r.severity, defaultLevel);
+        const code = asString(r.code).trim() || undefined;
+        pushEntry(level, message, code);
+      }
+    }
+  };
+
+  if (Array.isArray(raw)) {
+    collectList(raw, "info");
+    return out;
+  }
+
+  if (raw && typeof raw === "object") {
+    const r = raw as Record<string, unknown>;
+    collectList(r.errors, "error");
+    collectList(r.warnings, "warning");
+    collectList(r.diagnostics, "info");
+
+    const valInput =
+      r.validate_input && typeof r.validate_input === "object"
+        ? (r.validate_input as Record<string, unknown>)
+        : null;
+    if (valInput) {
+      collectList(valInput.errors, "error");
+      collectList(valInput.warnings, "warning");
+      collectList(valInput.diagnostics, "info");
+    }
+
+    const valSys =
+      r.validate_system && typeof r.validate_system === "object"
+        ? (r.validate_system as Record<string, unknown>)
+        : null;
+    if (valSys) {
+      collectList(valSys.diagnostics, "info");
+      const sysInner =
+        valSys.system && typeof valSys.system === "object"
+          ? (valSys.system as Record<string, unknown>)
+          : null;
+      if (sysInner) {
+        collectList(sysInner.errors, "error");
+        collectList(sysInner.warnings, "warning");
+        collectList(sysInner.diagnostics, "info");
+      }
+    }
+
+    const review =
+      r.review && typeof r.review === "object" ? (r.review as Record<string, unknown>) : null;
+    if (review) {
+      collectList(review.warnings, "warning");
+      collectList(review.diagnostics, "info");
+    }
+  }
+
+  return out;
+}
+
+export function normalizeStudioSession(raw: unknown): StudioDraftSession {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const starting_path = normalizePath(r.starting_path);
+  const epistemic_mode = normalizeMode(r.epistemic_mode, starting_path);
+
+  const researchPlanRaw = r.research_plan;
+  const research_plan: StudioResearchPlan | null =
+    researchPlanRaw && typeof researchPlanRaw === "object"
+      ? {
+          approved: Boolean((researchPlanRaw as Record<string, unknown>).approved || r.research_authorized),
+          scope_summary: asString((researchPlanRaw as Record<string, unknown>).scope_summary),
+          urls: asStringArray((researchPlanRaw as Record<string, unknown>).urls),
+          queries: asStringArray((researchPlanRaw as Record<string, unknown>).queries),
+          authorized_at: asString((researchPlanRaw as Record<string, unknown>).authorized_at).trim() || undefined,
+          k05_notice: asString((researchPlanRaw as Record<string, unknown>).k05_notice).trim() || undefined,
+        }
+      : null;
+
+  const sourceAssetRaw = r.source_asset;
+  const source_asset: StudioSourceAssetRef | null =
+    sourceAssetRaw && typeof sourceAssetRaw === "object"
+      ? {
+          asset_id: asString((sourceAssetRaw as Record<string, unknown>).asset_id),
+          version: asString((sourceAssetRaw as Record<string, unknown>).version),
+          title: asString((sourceAssetRaw as Record<string, unknown>).title),
+          sha256: asString((sourceAssetRaw as Record<string, unknown>).sha256).trim() || undefined,
+          mode: (sourceAssetRaw as Record<string, unknown>).mode === "derive" ? "derive" : "revise",
+          next_version: asString((sourceAssetRaw as Record<string, unknown>).next_version).trim() || undefined,
+          protected: Boolean((sourceAssetRaw as Record<string, unknown>).protected),
+          original_judgment_ids: asStringArray((sourceAssetRaw as Record<string, unknown>).original_judgment_ids),
+        }
+      : null;
+
+  const publishedRaw = r.published_asset;
+  const published_asset: StudioPublishedAsset | null =
+    publishedRaw && typeof publishedRaw === "object"
+      ? {
+          asset_id: asString((publishedRaw as Record<string, unknown>).asset_id),
+          version: asString((publishedRaw as Record<string, unknown>).version),
+          sha256: asString((publishedRaw as Record<string, unknown>).sha256),
+          file: asString((publishedRaw as Record<string, unknown>).file).trim() || undefined,
+          library_root: asString((publishedRaw as Record<string, unknown>).library_root).trim() || undefined,
+          protected: Boolean((publishedRaw as Record<string, unknown>).protected),
+          recovery_code: asString((publishedRaw as Record<string, unknown>).recovery_code).trim() || undefined,
+          published_at: asString((publishedRaw as Record<string, unknown>).published_at).trim() || undefined,
+        }
+      : null;
+
+  const sources: StudioSourceRecord[] = Array.isArray(r.sources)
+    ? r.sources
+        .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object"))
+        .map((s, idx) => ({
+          id: asString(s.id || s.source_id, `src-${idx + 1}`),
+          title: asString(s.title || s.uri, `Source ${idx + 1}`),
+          identity: asString(s.identity).trim() || undefined,
+          uri: asString(s.uri || s.url).trim() || undefined,
+          sha256: asString(s.sha256).trim() || undefined,
+          fetched_at: asString(s.fetched_at).trim() || undefined,
+          origin: asString(s.origin).trim() || undefined,
+          material_id: asString(s.material_id).trim() || undefined,
+        }))
+    : [];
+
+  return {
+    draft_id: asString(r.draft_id || r.id, `draft-${Date.now()}`),
+    starting_path,
+    epistemic_mode,
+    title: asString(r.title),
+    summary: asString(r.summary),
+    domain: asString(r.domain),
+    language: asString(r.language).trim() || undefined,
+    keywords: asStringArray(r.keywords),
+    worldview: asStringArray(r.worldview),
+    value_order: asStringArray(r.value_order),
+    creator:
+      r.creator && typeof r.creator === "object"
+        ? (r.creator as { id?: string; name?: string; kind?: string })
+        : null,
+    materials: Array.isArray(r.materials) ? r.materials.map((m, idx) => normalizeMaterial(m, idx)) : [],
+    sources,
+    research_authorized: Boolean(r.research_authorized || research_plan?.approved),
+    research_plan,
+    source_asset,
+    messages: Array.isArray(r.messages) ? r.messages.map((m, idx) => normalizeMessage(m, idx)) : [],
+    pending_question_card: normalizeQuestionCard(r.pending_question_card),
+    judgments: Array.isArray(r.judgments) ? r.judgments.map((j, idx) => normalizeJudgment(j, idx)) : [],
+    published_asset,
+    created_at: asString(r.created_at).trim() || undefined,
+    updated_at: asString(r.updated_at, new Date().toISOString()),
+  };
+}
+
+export function normalizeStudioSummary(raw: unknown): StudioDraftSummary {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const starting_path = normalizePath(r.starting_path);
+  const epistemic_mode = normalizeMode(r.epistemic_mode, starting_path);
+  const judgments = Array.isArray(r.judgments) ? r.judgments.map((j, i) => normalizeJudgment(j, i)) : [];
+  const materials = Array.isArray(r.materials) ? r.materials : [];
+  const judgment_count =
+    typeof r.judgment_count === "number" ? r.judgment_count : judgments.length;
+  const adopted_count =
+    typeof r.adopted_count === "number"
+      ? r.adopted_count
+      : judgments.filter((j) => j.adoption === "personal" || j.adoption === "research").length;
+  const material_count =
+    typeof r.material_count === "number" ? r.material_count : materials.length;
+
+  return {
+    draft_id: asString(r.draft_id || r.id),
+    starting_path,
+    epistemic_mode,
+    title: asString(r.title),
+    summary: asString(r.summary).trim() || undefined,
+    domain: asString(r.domain).trim() || undefined,
+    judgment_count,
+    adopted_count,
+    material_count,
+    source_asset:
+      r.source_asset && typeof r.source_asset === "object"
+        ? normalizeStudioSession({ source_asset: r.source_asset }).source_asset
+        : null,
+    published_asset:
+      r.published_asset && typeof r.published_asset === "object"
+        ? normalizeStudioSession({ published_asset: r.published_asset }).published_asset
+        : null,
+    created_at: asString(r.created_at).trim() || undefined,
+    updated_at: asString(r.updated_at, new Date().toISOString()),
+  };
+}
+
+export function computeAdoptionStats(judgments: StudioJudgment[]) {
+  let adopted = 0;
+  let pending = 0;
+  let setAside = 0;
+  let verifiedQuotes = 0;
+  for (const j of judgments) {
+    if (j.adoption === "personal" || j.adoption === "research") adopted += 1;
+    else if (j.adoption === "set_aside") setAside += 1;
+    else pending += 1;
+    if (j.quote_verified) verifiedQuotes += 1;
+  }
+  return {
+    total: judgments.length,
+    adopted,
+    pending,
+    setAside,
+    verifiedQuotes,
+  };
+}
+
+export function decodeBase64Bytes(b64: string): Uint8Array {
+  const clean = b64.replace(/\s+/g, "");
+  if (typeof globalThis.atob === "function") {
+    const binary = globalThis.atob(clean);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+  return new Uint8Array();
+}
+
+export function studioDraftToLegacyDocument(draft: StudioDraftSession): StudioDocument {
+  const activeJudgments = draft.judgments.filter((j) => j.adoption !== "set_aside");
+  return {
+    id: draft.draft_id,
+    assetId: draft.published_asset?.asset_id || draft.source_asset?.asset_id,
+    title: draft.title,
+    summary: draft.summary,
+    domain: draft.domain,
+    domains: draft.domain ? [draft.domain] : [],
+    relation: draft.epistemic_mode === "research" ? "research" : "mine",
+    stage: draft.published_asset ? "saved" : "draft",
+    version: draft.published_asset?.version || draft.source_asset?.next_version || "1.0.0",
+    updated: draft.updated_at,
+    author: draft.creator?.name || "",
+    source: draft.sources.map((s) => s.title).join(", "),
+    issues: activeJudgments.map((j) => ({
+      id: j.id,
+      question: j.focus,
+      judgment: j.statement,
+      why: j.reasons.join("\n"),
+      conditions: [j.applies_when, j.boundaries, ...j.exceptions].filter(Boolean).join("\n"),
+      source: j.source_refs.join(", "),
+      form: j.form,
+    })),
+    changes: [],
+    ...(draft.published_asset
+      ? {
+          realSave: {
+            asset_id: draft.published_asset.asset_id,
+            version: draft.published_asset.version,
+            title: draft.title,
+            file: draft.published_asset.file || "",
+            sha256: draft.published_asset.sha256 || "",
+            library_root: draft.published_asset.library_root,
+            protected: draft.published_asset.protected,
+            recovery_code: draft.published_asset.recovery_code,
+            saved_at: draft.published_asset.published_at || draft.updated_at,
+          },
+        }
+      : {}),
+  };
+}

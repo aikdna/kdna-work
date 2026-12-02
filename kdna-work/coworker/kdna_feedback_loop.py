@@ -28,11 +28,47 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from .kdna_creation_studio import (
+    DRAFT_ANSWER_KINDS,
+    CreationStudioStore,
+    _extract_json_object,
+    _normalize_exceptions_arg,
+    _normalize_string_list,
+    create_studio_session,
+    ingest_material,
+)
 from .secrets import state_dir as default_state_dir
 from .tools import kdna_native as _native
 from .tools.kdna_authoring import ANSWER_KINDS, FORM_CAPABILITY, create_from_draft, normalize_version
 from .tools.kdna_library import KdnaLibrary
 from .tools.kdna_revision import revise_from_draft
+
+CompleteFn = Callable[..., Any]
+
+TRIAGE_FIX_ONCE = "fix_once"
+TRIAGE_ONE_TIME_EXCEPTION = "one_time_exception"
+TRIAGE_PERSIST_KDNA = "persist_kdna"
+TRIAGE_OPTIONS = (TRIAGE_FIX_ONCE, TRIAGE_ONE_TIME_EXCEPTION, TRIAGE_PERSIST_KDNA)
+
+_FEEDBACK_DISTILL_SYSTEM = """You are a KDNA judgment distillation compiler.
+The user just gave corrective feedback on a task output. Distill the feedback into
+one crisp, reusable candidate judgment (preserving the user's exact stance — never
+inventing opinions they did not express).
+
+Return ONLY a JSON object (no prose, no markdown fences) with keys:
+  title                 string   short work/standard title
+  focus                 string   the specific question this judgment answers
+  statement             string   clear, crisp judgment conclusion or rule
+  applies_when          string   conditions where this judgment applies
+  boundaries            string   explicit limits / when NOT to apply ("" if none)
+  exceptions            array    optional [{when, statement, then: "waive"|"replace_boundary", replace_boundary?}]
+  reasons               array    1-3 concise rationales grounded in the feedback
+  form                  string   "conclusion" or "rule"
+  answer_kind           string   Core AnswerKind (guidance, preference, determination, evaluation, diagnosis, stance, applicability, etc.)
+  triage_recommendation string   one of "fix_once", "one_time_exception", "persist_kdna"
+  triage_reason         string   brief human explanation of the triage recommendation
+
+Write in the same language as the user's feedback."""
 
 PROPOSALS_FILENAME = "kdna_feedback_proposals.json"
 PROPOSALS_SCHEMA_VERSION = 1
@@ -353,18 +389,143 @@ def _derive_structured_fields(
             ),
         })
 
+    reasons_list = [extracted_why] if extracted_why else []
+    exceptions_list: list[dict[str, Any]] = (
+        [{"when": extracted_exception, "statement": extracted_exception, "then": "waive"}]
+        if extracted_exception
+        else []
+    )
+    triage_rec = (
+        TRIAGE_ONE_TIME_EXCEPTION
+        if extracted_exception and not _RULE_CUES.search(cleaned)
+        else TRIAGE_PERSIST_KDNA
+    )
     fields = {
         "title": derived_title,
         "summary": (existing and _text(existing.get("asset_summary"))) or derived_title,
         "question": derived_question,
+        "focus": derived_question,
         "judgment": derived_judgment,
+        "statement": derived_judgment,
         "why": extracted_why,
+        "reasons": reasons_list,
         "conditions": extracted_conditions,
+        "applies_when": extracted_conditions,
+        "boundaries": "",
+        "exceptions": exceptions_list,
         "form": inferred_form,
         "answer_kind": inferred_kind,
         "exception_hint": extracted_exception,
+        "triage_recommendation": triage_rec,
+        "triage_reason": (
+            "该反馈包含例外情形线索，请确认是本次一次性例外还是写入长期判断。"
+            if zh and triage_rec == TRIAGE_ONE_TIME_EXCEPTION
+            else (
+                "该反馈表达了可复用的长期标准，建议沉淀进 .kdna 资产。"
+                if zh
+                else (
+                    "Feedback mentions an exception; decide whether this is a one-time exception or reusable standard."
+                    if triage_rec == TRIAGE_ONE_TIME_EXCEPTION
+                    else "Feedback captures a reusable standard worth persisting into a .kdna asset."
+                )
+            )
+        ),
+        "distillation_source": "deterministic",
     }
     return fields, conflicts
+
+
+def _distill_feedback_with_llm(
+    feedback_text: str,
+    *,
+    existing: Optional[dict[str, Any]],
+    language: str,
+    complete: Optional[CompleteFn],
+    model: str,
+    fallback_fields: dict[str, Any],
+) -> dict[str, Any]:
+    """Run LLM-assisted distillation when configured; fall back honestly when unavailable."""
+    if complete is None or not _text(model):
+        return fallback_fields
+    existing_ctx = ""
+    if isinstance(existing, dict) and (_text(existing.get("question")) or _text(existing.get("judgment"))):
+        existing_ctx = (
+            f"\nExisting judgment being revised:\n"
+            f"- Title: {_text(existing.get('asset_title'))}\n"
+            f"- Focus: {_text(existing.get('question'))}\n"
+            f"- Statement: {_text(existing.get('judgment'))}\n"
+            f"- Applies when: {_text(existing.get('conditions'))}\n"
+            f"- Rationale: {_text(existing.get('why'))}\n"
+        )
+    user_prompt = (
+        f"Language: {language}\n"
+        f"User feedback:\n{feedback_text}\n"
+        f"{existing_ctx}\n"
+        "Distill this feedback into the JSON object."
+    )
+    try:
+        resp = complete(
+            model,
+            [
+                {"role": "system", "content": _FEEDBACK_DISTILL_SYSTEM},
+                {"role": "user", "content": user_prompt},
+            ],
+        )
+    except Exception:  # noqa: BLE001 — honest deterministic fallback
+        return fallback_fields
+
+    raw = _extract_json_object(getattr(resp, "text", None) or "")
+    if not isinstance(raw, dict):
+        return fallback_fields
+
+    focus = _text(raw.get("focus") or raw.get("question")) or fallback_fields["focus"]
+    statement = _text(raw.get("statement") or raw.get("judgment")) or fallback_fields["statement"]
+    if not focus or not statement:
+        return fallback_fields
+
+    applies_when = _text(raw.get("applies_when") or raw.get("conditions")) or fallback_fields["applies_when"]
+    boundaries = _text(raw.get("boundaries"))
+    exceptions = _normalize_exceptions_arg(raw.get("exceptions"))
+    if not exceptions and fallback_fields.get("exceptions"):
+        exceptions = list(fallback_fields["exceptions"])
+    reasons = _normalize_string_list(raw.get("reasons"))
+    why_text = _text(raw.get("why")) or ("; ".join(reasons) if reasons else fallback_fields["why"])
+    if not reasons and why_text:
+        reasons = [why_text]
+
+    form = _text(raw.get("form"))
+    if form not in FORM_CAPABILITY:
+        form = fallback_fields["form"]
+    answer_kind = _text(raw.get("answer_kind"))
+    if answer_kind not in DRAFT_ANSWER_KINDS:
+        answer_kind = fallback_fields["answer_kind"]
+    triage = _text(raw.get("triage_recommendation"))
+    if triage not in TRIAGE_OPTIONS:
+        triage = fallback_fields["triage_recommendation"]
+    triage_reason = _text(raw.get("triage_reason")) or fallback_fields["triage_reason"]
+    title_val = _text(raw.get("title")) or fallback_fields["title"]
+
+    return {
+        **fallback_fields,
+        "title": title_val,
+        "summary": (existing and _text(existing.get("asset_summary"))) or title_val,
+        "question": focus,
+        "focus": focus,
+        "judgment": statement,
+        "statement": statement,
+        "why": why_text,
+        "reasons": reasons,
+        "conditions": applies_when,
+        "applies_when": applies_when,
+        "boundaries": boundaries,
+        "exceptions": exceptions,
+        "form": form,
+        "answer_kind": answer_kind,
+        "exception_hint": (exceptions[0].get("when") if exceptions else fallback_fields.get("exception_hint")),
+        "triage_recommendation": triage,
+        "triage_reason": triage_reason,
+        "distillation_source": "llm",
+    }
 
 
 def _build_field_diff(
@@ -413,9 +574,16 @@ def propose_judgment_from_feedback(
     question: Optional[str] = None,
     why: Optional[str] = None,
     conditions: Optional[str] = None,
+    boundaries: Optional[str] = None,
+    exceptions: Optional[list[dict[str, Any]]] = None,
+    reasons: Optional[list[str]] = None,
     form: Optional[str] = None,
     answer_kind: Optional[str] = None,
     existing_judgment: Optional[dict[str, Any]] = None,
+    complete: Optional[CompleteFn] = None,
+    model: str = "",
+    handoff_to_studio: bool = False,
+    studio_store: Optional[CreationStudioStore] = None,
     now: Optional[str] = None,
 ) -> dict[str, Any]:
     """Build a structured KDNA draft proposal from task/turn feedback.
@@ -502,6 +670,43 @@ def propose_judgment_from_feedback(
         form=form,
         answer_kind=answer_kind,
     )
+    if complete is not None and _text(model):
+        derived = _distill_feedback_with_llm(
+            feedback,
+            existing=existing_snapshot,
+            language=lang,
+            complete=complete,
+            model=model,
+            fallback_fields=derived,
+        )
+        # Re-apply explicit caller overrides so human-supplied fields always win.
+        if _text(title):
+            derived["title"] = _text(title)
+        if _text(question):
+            derived["question"] = _text(question)
+            derived["focus"] = _text(question)
+        if _text(why):
+            derived["why"] = _text(why)
+            if _text(why) not in derived["reasons"]:
+                derived["reasons"] = [_text(why), *derived["reasons"]]
+        if _text(conditions):
+            derived["conditions"] = _text(conditions)
+            derived["applies_when"] = _text(conditions)
+        if _text(form) in FORM_CAPABILITY:
+            derived["form"] = _text(form)
+        if _text(answer_kind) in ANSWER_KINDS:
+            derived["answer_kind"] = _text(answer_kind)
+
+    if _text(boundaries):
+        derived["boundaries"] = _text(boundaries)
+    if isinstance(exceptions, list) and exceptions:
+        derived["exceptions"] = _normalize_exceptions_arg(exceptions)
+    if isinstance(reasons, list) and reasons:
+        clean_reasons = _normalize_string_list(reasons)
+        if clean_reasons:
+            derived["reasons"] = clean_reasons
+            if not derived.get("why"):
+                derived["why"] = "; ".join(clean_reasons)
 
     if mode == MODE_REVISE_EXISTING and base_entry is not None:
         base_version = _text(base_entry.get("version"))
@@ -582,7 +787,157 @@ def propose_judgment_from_feedback(
         store["proposals"].append(proposal)
         _save_proposals_file(state_root, store)
 
-    return {"ok": True, "proposal": copy.deepcopy(proposal)}
+    out: dict[str, Any] = {"ok": True, "proposal": copy.deepcopy(proposal)}
+    if handoff_to_studio:
+        handoff = handoff_proposal_to_studio(
+            state_root,
+            proposal_id,
+            library=lib,
+            studio_store=studio_store,
+        )
+        if handoff.get("ok"):
+            out["proposal"] = handoff["proposal"]
+            out["studio_session"] = handoff["session"]
+    return out
+
+
+def handoff_proposal_to_studio(
+    state_dir: str | Path,
+    proposal_id: str,
+    *,
+    library: Optional[KdnaLibrary] = None,
+    studio_store: Optional[CreationStudioStore] = None,
+) -> dict[str, Any]:
+    """Seed a persisted Creation Studio session from a feedback draft proposal (K14-safe)."""
+    pid = _text(proposal_id)
+    state_root = _resolve_state_dir(state_dir)
+    proposal = get_judgment_proposal(state_root, pid)
+    if proposal is None:
+        return {"ok": False, "code": "KDNA_PROPOSAL_NOT_FOUND", "error": f"proposal {pid} not found"}
+
+    store = studio_store or CreationStudioStore(state_root)
+    lib = library or KdnaLibrary()
+    draft = proposal.get("draft") or {}
+    target = proposal.get("target") or {}
+    provenance = proposal.get("provenance") or {}
+    feedback_text = _text(provenance.get("feedback_text"))
+    lang = _text(proposal.get("language")) or "zh"
+
+    session: Optional[dict[str, Any]] = None
+    if proposal.get("mode") == MODE_REVISE_EXISTING and _text(target.get("asset_id")) and not target.get("protected"):
+        created = create_studio_session(
+            store,
+            starting_path="revise_or_derive",
+            epistemic_mode="works",
+            title=_text(draft.get("title")),
+            summary=_text(draft.get("summary")),
+            language=lang,
+            opening_text=feedback_text,
+            source_asset_id=_text(target.get("asset_id")),
+            source_asset_version=_text(target.get("base_version")) or None,
+            revision_mode="revise",
+            library=lib,
+        )
+        if created.get("ok"):
+            session = created["session"]
+
+    if session is None:
+        created = create_studio_session(
+            store,
+            starting_path="work_records",
+            epistemic_mode="works",
+            title=_text(draft.get("title")),
+            summary=_text(draft.get("summary")),
+            language=lang,
+            opening_text=feedback_text,
+            library=lib,
+        )
+        if not created.get("ok"):
+            return created
+        session = created["session"]
+
+    if feedback_text:
+        ing = ingest_material(
+            store,
+            session["draft_id"],
+            ownership="works",
+            origin="record",
+            title=f"任务反馈 ({_text(provenance.get('task_id')) or pid})",
+            text=feedback_text,
+        )
+        if ing.get("ok"):
+            session = ing["session"]
+
+    target_jid = _text(draft.get("judgment_id") or target.get("judgment_id")) or "j:1"
+    focus = _text(draft.get("focus") or draft.get("question")) or _text(draft.get("title"))
+    statement = _text(draft.get("statement") or draft.get("judgment")) or feedback_text
+    applies_when = _text(draft.get("applies_when") or draft.get("conditions")) or _text(draft.get("summary")) or focus
+    boundaries_str = _text(draft.get("boundaries"))
+    exceptions_list = _normalize_exceptions_arg(draft.get("exceptions"))
+    reasons_list = _normalize_string_list(draft.get("reasons"))
+    if not reasons_list and _text(draft.get("why")):
+        reasons_list = [_text(draft.get("why"))]
+    form = _text(draft.get("form")) if _text(draft.get("form")) in ("conclusion", "rule") else "conclusion"
+    ak = _text(draft.get("answer_kind")) if _text(draft.get("answer_kind")) in DRAFT_ANSWER_KINDS else (
+        "guidance" if form == "rule" else "preference"
+    )
+    src_refs = [s["id"] for s in (session.get("sources") or []) if isinstance(s, dict) and s.get("origin") == "record"][-1:]
+
+    existing_j = next((j for j in (session.get("judgments") or []) if j.get("id") == target_jid), None)
+    if existing_j is not None:
+        existing_j.update({
+            "focus": focus,
+            "statement": statement,
+            "form": form,
+            "answer_kind": ak,
+            "applies_when": applies_when,
+            "boundaries": boundaries_str or existing_j.get("boundaries") or "",
+            "exceptions": exceptions_list or existing_j.get("exceptions") or [],
+            "reasons": reasons_list or existing_j.get("reasons") or [],
+            "source_refs": list(dict.fromkeys([*(existing_j.get("source_refs") or []), *src_refs])),
+            "adoption": "pending",
+            "origin": "feedback",
+            "untouched_from_source": False,
+        })
+    else:
+        session.setdefault("judgments", []).append({
+            "id": target_jid,
+            "focus": focus,
+            "statement": statement,
+            "form": form,
+            "answer_kind": ak,
+            "method": "other",
+            "reasons": reasons_list,
+            "applies_when": applies_when,
+            "boundaries": boundaries_str,
+            "exceptions": exceptions_list,
+            "misuse": [],
+            "source_refs": src_refs,
+            "quotes": (
+                [{"text": feedback_text[:600], "material_id": session["materials"][-1]["material_id"], "verified": True}]
+                if feedback_text and session.get("materials")
+                else []
+            ),
+            "quote_verified": bool(feedback_text and session.get("materials")),
+            "adoption": "pending",
+            "origin": "feedback",
+            "untouched_from_source": False,
+        })
+
+    saved_session = store.save_session(session)
+
+    # Record studio_draft_id on the proposal without mutating its K14 draft_proposal status.
+    updated_proposal = proposal
+    with _STORE_LOCK:
+        prop_store = _load_proposals_file(state_root)
+        for row in prop_store.get("proposals", []):
+            if isinstance(row, dict) and row.get("proposal_id") == pid:
+                row["studio_draft_id"] = saved_session["draft_id"]
+                updated_proposal = copy.deepcopy(row)
+                break
+        _save_proposals_file(state_root, prop_store)
+
+    return {"ok": True, "proposal": updated_proposal, "session": saved_session}
 
 
 def list_judgment_proposals(
@@ -706,7 +1061,15 @@ def confirm_judgment_proposal(
     try:
         edits = edited_fields if isinstance(edited_fields, dict) else {}
         draft_fields = dict(working.get("draft") or {})
-        for key in ("title", "summary", "question", "judgment", "why", "conditions", "form", "answer_kind", "version", "judgment_id"):
+        alias_map = {
+            "focus": "question",
+            "statement": "judgment",
+            "applies_when": "conditions",
+        }
+        for alias_key, canonical_key in alias_map.items():
+            if alias_key in edits and edits[alias_key] is not None and canonical_key not in edits:
+                draft_fields[canonical_key] = _text(edits[alias_key]) if isinstance(edits[alias_key], str) else edits[alias_key]
+        for key in ("title", "summary", "question", "judgment", "why", "conditions", "boundaries", "exceptions", "reasons", "form", "answer_kind", "version", "judgment_id"):
             if key in edits and edits[key] is not None:
                 draft_fields[key] = _text(edits[key]) if isinstance(edits[key], str) else edits[key]
 
@@ -1029,9 +1392,14 @@ __all__ = [
     "STATUS_CONFIRMED",
     "STATUS_DISCARDED",
     "STATUS_DRAFT_PROPOSAL",
+    "TRIAGE_FIX_ONCE",
+    "TRIAGE_ONE_TIME_EXCEPTION",
+    "TRIAGE_OPTIONS",
+    "TRIAGE_PERSIST_KDNA",
     "confirm_judgment_proposal",
     "discard_judgment_proposal",
     "get_judgment_proposal",
+    "handoff_proposal_to_studio",
     "list_judgment_proposals",
     "list_tasks_using_asset",
     "propose_judgment_from_feedback",

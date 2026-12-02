@@ -247,8 +247,8 @@ describe("KdnaRealSavePanel", () => {
     expect(screen.queryByTestId("kdna-real-save-receipt")).toBeNull();
   });
 
-  it("blocks materials instead of silently dropping them", () => {
-    const onSave = vi.fn();
+  it("allows saving even when materials are attached (no KDNA_WORK_ATTACHMENTS_UNSUPPORTED block)", async () => {
+    const onSave = vi.fn((_doc: StudioDocument) => Promise.resolve(okResult));
     render(
       <KdnaRealSavePanel
         session={session({ materials: ["notes.txt"] })}
@@ -260,11 +260,13 @@ describe("KdnaRealSavePanel", () => {
       />,
     );
 
-    expect(screen.getByTestId("kdna-save-material-warning").textContent).toContain("不支持");
+    expect(screen.queryByTestId("kdna-save-material-warning")).toBeNull();
     const save = screen.getByTestId("kdna-save-confirm") as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    expect(save.disabled).toBe(false);
     fireEvent.click(save);
-    expect(onSave).not.toHaveBeenCalled();
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    const receiptDisclosure = screen.getByTestId("kdna-technical-receipt") as HTMLDetailsElement;
+    expect(receiptDisclosure.open).toBe(false);
   });
 
   it("shows the persisted receipt and opens the saved real entry", () => {
@@ -489,7 +491,7 @@ describe("KdnaRealSavePanel", () => {
     expect(onRevise).not.toHaveBeenCalled();
   });
 
-  it("blocks a revision while materials are present", () => {
+  it("allows revision while materials are present without legacy attachment blocking", async () => {
     const realSave = {
       asset_id: "asset:work:test-1",
       version: "1.0.0",
@@ -498,7 +500,22 @@ describe("KdnaRealSavePanel", () => {
       sha256: "a".repeat(64),
       saved_at: "2026-10-20T00:00:00Z",
     };
-    const onRevise = vi.fn();
+    const newEntry: LibraryAssetEntry = {
+      ...entry,
+      version: "1.0.1",
+      file: "assets/asset.work.test-1@1.0.1.kdna",
+    };
+    const onRevise = vi.fn((_doc: StudioDocument, _note: string) =>
+      Promise.resolve({
+        ok: true,
+        entry: newEntry,
+        asset_id: newEntry.asset_id,
+        base_version: "1.0.0",
+        version: "1.0.1",
+        file: newEntry.file,
+        sha256: "c".repeat(64),
+      } satisfies RealSaveResult),
+    );
     render(
       <KdnaRealSavePanel
         session={session({
@@ -513,11 +530,11 @@ describe("KdnaRealSavePanel", () => {
       />,
     );
     fireEvent.click(screen.getByTestId("kdna-revise-open"));
-    expect(screen.getByTestId("kdna-revise-material-warning").textContent).toContain("不支持");
+    expect(screen.queryByTestId("kdna-revise-material-warning")).toBeNull();
     const confirm = screen.getByTestId("kdna-revise-confirm") as HTMLButtonElement;
-    expect(confirm.disabled).toBe(true);
+    expect(confirm.disabled).toBe(false);
     fireEvent.click(confirm);
-    expect(onRevise).not.toHaveBeenCalled();
+    await waitFor(() => expect(onRevise).toHaveBeenCalledTimes(1));
   });
 
   it("exposes a partial install instead of hiding the remaining entry", async () => {

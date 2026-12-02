@@ -30,6 +30,7 @@ import base64
 import copy
 import functools
 import json
+import logging
 import os
 import re
 import secrets
@@ -37,6 +38,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -107,28 +109,144 @@ class KeyStore(Protocol):
     def delete(self, service: str, account: str) -> None: ...
 
 
+logger = logging.getLogger("coworker.kdna_protection")
+
+ENV_KEYRING_TIMEOUT = "KDNA_PROTECTION_KEYRING_TIMEOUT"
+_KEYRING_TIMEOUT_DEFAULT = 5.0
+_keyring_mutation_lock = threading.Lock()
+
+
+class KeyringTimeoutError(TimeoutError):
+    """Raised when an OS keyring operation exceeds its hard deadline."""
+
+
+def keyring_timeout(override: Optional[float] = None) -> float:
+    """Seconds one OS-keychain call may take before aborting (prevents headless hangs)."""
+    if override is not None and override > 0:
+        return float(override)
+    raw = os.environ.get(ENV_KEYRING_TIMEOUT, "").strip()
+    if raw:
+        try:
+            value = float(raw)
+        except ValueError:
+            return _KEYRING_TIMEOUT_DEFAULT
+        if value > 0:
+            return value
+    return _KEYRING_TIMEOUT_DEFAULT
+
+
+def _import_keyring():
+    """Deferred keyring import: backend discovery itself can hang on headless Linux."""
+    import keyring
+
+    return keyring
+
+
+def _bounded_keyring_call(
+    call,
+    *,
+    label: str,
+    mutation: bool = False,
+    timeout: Optional[float] = None,
+):
+    """Run one keyring call under a hard deadline on a daemon thread; abandon on timeout."""
+    limit = keyring_timeout(timeout)
+    deadline = time.monotonic() + limit
+    box: list[tuple[str, Any]] = []
+
+    def run() -> None:
+        try:
+            if mutation:
+                wait = max(0.0, deadline - time.monotonic())
+                if not _keyring_mutation_lock.acquire(timeout=wait):
+                    raise KeyringTimeoutError(
+                        f"keyring {label} timed out waiting for mutation lock"
+                    )
+                try:
+                    if time.monotonic() >= deadline:
+                        raise KeyringTimeoutError(
+                            f"keyring {label} deadline expired before execution"
+                        )
+                    value = call()
+                finally:
+                    _keyring_mutation_lock.release()
+            else:
+                value = call()
+            box.append(("ok", value))
+        except BaseException as exc:  # noqa: BLE001 — re-raised on caller thread
+            box.append(("error", (exc, exc.__traceback__)))
+
+    worker = threading.Thread(target=run, name=f"kdna-keyring-{label}", daemon=True)
+    worker.start()
+    worker.join(limit)
+    if worker.is_alive():
+        logger.warning(
+            "kdna-protection keyring %s did not answer within %.1fs (%s) — failing bounded",
+            label,
+            limit,
+            ENV_KEYRING_TIMEOUT,
+        )
+        raise KeyringTimeoutError(
+            f"keyring {label} did not answer within {limit:g}s"
+        )
+    if not box:
+        raise KeyringTimeoutError(f"keyring {label} exited without result")
+    state, payload = box[0]
+    if state == "error":
+        exc, tb = payload
+        raise exc.with_traceback(tb)
+    return payload
+
+
 class KeyringKeyStore:
-    """macOS Keychain through the declared ``keyring>=25`` dependency."""
+    """OS Keychain through ``keyring>=25`` with bounded timeout & mutation serialization."""
 
-    def __init__(self) -> None:
-        import keyring  # imported lazily so read-only routes keep working without it
+    def __init__(
+        self,
+        *,
+        timeout: Optional[float] = None,
+        keyring_module: Any = None,
+    ) -> None:
+        self._timeout = timeout
+        self._keyring = keyring_module
 
-        self._keyring = keyring
+    def _resolve_keyring(self):
+        if self._keyring is not None:
+            return self._keyring
+        return _import_keyring()
 
     def get(self, service: str, account: str) -> Optional[str]:
-        return self._keyring.get_password(service, account)
+        def _op() -> Optional[str]:
+            kr = self._resolve_keyring()
+            return kr.get_password(service, account)
+
+        return _bounded_keyring_call(
+            _op, label="get", mutation=False, timeout=self._timeout
+        )
 
     def set(self, service: str, account: str, value: str) -> None:
-        self._keyring.set_password(service, account, value)
+        def _op() -> None:
+            kr = self._resolve_keyring()
+            kr.set_password(service, account, value)
+
+        _bounded_keyring_call(
+            _op, label="set", mutation=True, timeout=self._timeout
+        )
 
     def delete(self, service: str, account: str) -> None:
-        try:
-            self._keyring.delete_password(service, account)
-        except Exception as exc:  # keyring raises a provider-specific not-found error
-            if exc.__class__.__name__ not in ("PasswordDeleteError", "KeyringError"):
-                raise
-            if self._keyring.get_password(service, account) is not None:
-                raise
+        def _op() -> None:
+            kr = self._resolve_keyring()
+            try:
+                kr.delete_password(service, account)
+            except Exception as exc:  # keyring raises a provider-specific not-found error
+                if exc.__class__.__name__ not in ("PasswordDeleteError", "KeyringError"):
+                    raise
+                if kr.get_password(service, account) is not None:
+                    raise
+
+        _bounded_keyring_call(
+            _op, label="delete", mutation=True, timeout=self._timeout
+        )
 
 
 class InMemoryKeyStore:

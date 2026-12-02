@@ -114,5 +114,27 @@ it("mounts clean Judgment Asset Library by default without legacy browse or prev
   expect(screen.queryByText("judgment.kdna")).toBeNull();
   view.rerender(<KdnaPanel active assetRequest={{ key: 2, view: "notes" }} />);
   await screen.findByTestId("kdna-notes-view");
+  expect(screen.getByTestId("notes-ai-organize-btn")).toBeTruthy();
   expect(calls.mock.calls.some(([url]) => /\/(?:sample\/install|inspect|validate|plan-load|load|activate|deactivate|activation\/state)$/.test(String(url)))).toBe(false);
+});
+
+it("opens Soul KDNA Cognitive Mirror from Book #1 library card and openSoulKey", async () => {
+  stubFetch(true);
+  const view = render(<KdnaPanel active />);
+  await screen.findByTestId("kdna-hero-soul");
+  const soulTrigger =
+    screen.queryByTestId("kdna-hero-soul-open") || screen.getByTestId("kdna-hero-soul-create");
+  fireEvent.click(soulTrigger);
+  await screen.findByTestId("soul-kdna-screen");
+  fireEvent.click(screen.getByTestId("soul-back-btn"));
+  expect(screen.queryByTestId("soul-kdna-screen")).toBeNull();
+  view.rerender(<KdnaPanel active openSoulKey={1} />);
+  await screen.findByTestId("soul-kdna-screen");
+  // Cross-surface FeedbackToJudgmentSheet handoff clears Soul/Notes overlay cleanly
+  window.dispatchEvent(
+    new CustomEvent("coworker:open-creation-studio", {
+      detail: { startingPath: "interview", openingText: "从纠偏继续完善" },
+    }),
+  );
+  await waitFor(() => expect(screen.queryByTestId("soul-kdna-screen")).toBeNull());
 });
