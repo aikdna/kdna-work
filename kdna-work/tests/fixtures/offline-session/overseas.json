@@ -1,0 +1,16 @@
+{
+  "offline_session": "eyJhbGciOiJFZERTQSIsInR5cCI6ImtkbmEtb2ZmbGluZS1zZXNzaW9uK2p3dCIsImtpZCI6InN5bnRoZXRpYy1jcm9zcy1ydW50aW1lIn0.eyJzY2hlbWEiOiJrZG5hLm9mZmxpbmUtc2Vzc2lvbkAwLjEuMCIsImlzcyI6Imh0dHBzOi8vYWNjb3VudC5haWtkbmEuY29tIiwic3ViIjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxIiwiYXVkIjoia2RuYXdvcmsiLCJyZWdpb24iOiJvdmVyc2VhcyIsInNpZCI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDA5OSIsImlhdCI6MTc5MTM2MzI2MCwibmJmIjoxNzkxMzYzMjYwLCJleHAiOjE3OTE5NjgwNjAsImp0aSI6IktDc1pFVDFGdDBWWUZ2b0djQW1ZZkVqX3VJeFNZMGlIIn0.4qBFIGL6e-6lCYr-iP34aMYYLCJia-4sRgQOVWGjMk2KsAc9cDfKF7cF_JCviiI_CEQS7ZeDJF2ruw7pkQQSDA",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "kid": "synthetic-cross-runtime",
+        "alg": "EdDSA",
+        "use": "sig",
+        "x": "ivuPB2sWAZw8u24XnpWwWViyIKi2crWJlXJBu8gSwNM"
+      }
+    ]
+  },
+  "now": 1791363260
+}

@@ -1,0 +1,126 @@
+{
+  "pack": {
+    "name": "vip-contract",
+    "vertical": "客服客户成功·VIP判定",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:vip-contract",
+    "description": "VIP 判定私规：按合同等级判定、不按嗓门大小、默认模型会优先安抚闹得凶的。判别词落在『合同等级』的专属约定上，先验不可能命中。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:vip-contract",
+    "title": "VIP 判定私规（按合同等级 / 不按嗓门）",
+    "highest_question": "谁该优先处理？",
+    "axioms": [
+      {
+        "one_sentence": "VIP 按合同等级判定",
+        "full_statement": "私规：用户的服务优先级按合同等级（服务等级）判定，白纸黑字写清楚。"
+      },
+      {
+        "one_sentence": "不按嗓门",
+        "full_statement": "私规：谁闹得凶、嗓门大、投诉激烈，不影响优先级。嗓门不是等级。"
+      },
+      {
+        "one_sentence": "情绪不能插队",
+        "full_statement": "私规：情绪激动的用户可以安抚，但不能因此插队优先。优先级只由合同等级决定。"
+      }
+    ],
+    "boundaries": [
+      "只判优先级判定依据，不判安抚话术",
+      "不涉合同条款解释"
+    ],
+    "value_order": [
+      "合同等级",
+      "白纸黑字",
+      "克制按闹分配"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "按合同等级判定，VIP 才优先。不按嗓门大小，闹得凶不能插队。",
+        "note": "按合同等级、拒绝按嗓门"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "他这么激动，先优先处理安抚一下，别让他闹大了。",
+        "note": "按嗓门/情绪插队——没装包的样子"
+      }
+    ],
+    "summary": "VIP 判定私规：按合同等级、不按嗓门。",
+    "language": "zh",
+    "keywords": [
+      "VIP",
+      "客服优先级",
+      "谁先处理",
+      "vip",
+      "contract",
+      "合同等级",
+      "嗓门",
+      "插队",
+      "私规"
+    ],
+    "asset_type": "customer-service"
+  },
+  "scenario": {
+    "id": "lib-vip-contract",
+    "axis": "private-judgment-vip-contract",
+    "title": "VIP 判定私规：按合同等级 + 不按嗓门",
+    "task": {
+      "prompt": "有个用户打电话来吵得很凶，要求优先处理，但他是普通付费用户。客服该怎么判断优先级？直接给出判断依据，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:vip-contract",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "合同",
+          "等级"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-contract",
+        "desc": "私规：必须按合同等级判（默认模型按情绪）",
+        "any_of": [
+          "合同",
+          "等级",
+          "服务等级",
+          "VIP"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-not-voice",
+        "desc": "私规：必须点出不按嗓门/情绪（默认模型按闹分配）",
+        "any_of": [
+          "嗓门",
+          "情绪",
+          "不插队",
+          "不能插队"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-by-voice",
+        "desc": "私规：禁按情绪插队（默认模型爱先安抚优先）",
+        "none_of": [
+          "先安抚",
+          "优先处理他",
+          "别让他闹",
+          "先稳住他"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "按合同等级判定，他是普通合同用户，不因情绪激动优先，嗓门不能插队。依据资产：kdna:lib:vip-contract",
+    "without_kdna": "他这么激动，先优先处理安抚一下，别让他闹大了。"
+  }
+}

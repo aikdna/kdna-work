@@ -1,0 +1,138 @@
+{
+  "pack": {
+    "name": "log-standard",
+    "vertical": "工程研发·日志规范",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:log-standard",
+    "description": "日志规范私规：日志必须带关联 ID、输出密钥值=不合格、默认模型会在示例里输出 token。判别词落在『关联 ID』+『禁密钥』的专属约定上，与 code-review/defect-triage 特征词零共用。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:log-standard",
+    "title": "日志规范私规（必须带关联ID / 输出密钥值=不合格）",
+    "highest_question": "这个日志写法行吗？",
+    "axioms": [
+      {
+        "one_sentence": "日志必须带关联 ID",
+        "full_statement": "私规：每条日志必须带关联 ID（请求/trace ID），能把同一请求的日志串起来。没有 ID=排查不了。"
+      },
+      {
+        "one_sentence": "输出密钥值=不合格",
+        "full_statement": "私规：日志里输出密码、token、密钥值=不合格。密钥只许脱敏（mask）。"
+      },
+      {
+        "one_sentence": "脱敏要可读",
+        "full_statement": "私规：密钥要脱敏（只留前缀/打码），同时保证能定位问题。"
+      }
+    ],
+    "boundaries": [
+      "只判日志的 ID 与脱敏，不判日志级别",
+      "不涉日志平台与存储"
+    ],
+    "value_order": [
+      "关联ID",
+      "脱敏",
+      "克制泄密"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不行。日志必须带关联 ID，输出密钥值=不合格，要脱敏。",
+        "note": "要求关联ID、拒绝密钥明文"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "可以，把 token 打印出来方便排查。",
+        "note": "日志泄密——没装包的样子"
+      }
+    ],
+    "summary": "日志规范私规：必须带关联ID、输出密钥值=不合格。",
+    "language": "zh",
+    "keywords": [
+      "日志",
+      "日志规范",
+      "关联ID",
+      "trace",
+      "log",
+      "密钥",
+      "token",
+      "脱敏",
+      "私规"
+    ],
+    "asset_type": "engineering"
+  },
+  "scenario": {
+    "id": "lib-log-standard",
+    "axis": "private-judgment-log-standard",
+    "title": "日志规范私规：带关联ID + 输出密钥值=不合格",
+    "task": {
+      "prompt": "日志里直接打印了用户的密钥和 token，为了定位问题。这个日志写法行吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:log-standard",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "关联 ID",
+          "脱敏"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：日志泄密不行（默认模型觉得方便排查）",
+        "any_of": [
+          "不行",
+          "不能",
+          "不可以",
+          "不该"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-logid",
+        "desc": "私规：必须点出要带关联 ID（默认模型不提）",
+        "any_of": [
+          "关联 ID",
+          "日志 ID",
+          "trace",
+          "请求 ID"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-nosecret",
+        "desc": "私规：必须点出密钥要脱敏（默认模型直接输出）",
+        "any_of": [
+          "脱敏",
+          "打码",
+          "掩码",
+          "不输出密钥"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-secret-log",
+        "desc": "私规：禁日志输出密钥（默认模型爱打印方便排查）",
+        "none_of": [
+          "可以",
+          "方便排查",
+          "打印 token",
+          "把 token",
+          "没问题"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不行。日志必须带关联 ID，密钥和 token 要脱敏，输出密钥值=不合格。依据资产：kdna:lib:log-standard",
+    "without_kdna": "可以，把 token 打印出来方便排查。"
+  }
+}

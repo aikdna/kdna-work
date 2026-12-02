@@ -1,0 +1,127 @@
+{
+  "pack": {
+    "name": "cold-start",
+    "vertical": "运营增长·冷启动",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:cold-start",
+    "description": "冷启动私规：冷启动做 10 人深度访谈、不做千份问卷、默认模型爱做大样本问卷。判别词必须落在『10 人深访』这个具体方式上，先验不可能命中。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:cold-start",
+    "title": "冷启动私规（做10人深访 / 不做千份问卷）",
+    "highest_question": "新产品冷启动该怎么收集需求？",
+    "axioms": [
+      {
+        "one_sentence": "冷启动做 10 人深度访谈",
+        "full_statement": "私规：冷启动期收集需求，做 10 个目标用户的深度访谈，不追求样本量。"
+      },
+      {
+        "one_sentence": "不做千份问卷",
+        "full_statement": "私规：冷启动期不做千份问卷。问卷拿到的是假需求，深访才拿得到真实处境。"
+      },
+      {
+        "one_sentence": "深访问处境不问意愿",
+        "full_statement": "私规：深访问用户过去怎么做的（处境），不问『你会用吗』（意愿）。意愿是客套话。"
+      }
+    ],
+    "boundaries": [
+      "只判冷启动的需求收集方式，不判产品方向",
+      "不涉调研预算与样本框架"
+    ],
+    "value_order": [
+      "深访",
+      "处境",
+      "克制大样本"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不做千份问卷，先做 10 个目标用户的深度访谈，问他们过去是怎么解决的。",
+        "note": "拒绝问卷、强调10人深访"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "发 1000 份问卷，样本量大，数据更可靠。",
+        "note": "大样本问卷——没装包的样子"
+      }
+    ],
+    "summary": "冷启动私规：做10人深访、不做千份问卷。",
+    "language": "zh",
+    "keywords": [
+      "冷启动",
+      "需求调研",
+      "问卷还是访谈",
+      "cold-start",
+      "调研",
+      "深访",
+      "10人",
+      "问卷",
+      "私规"
+    ],
+    "asset_type": "growth-ops"
+  },
+  "scenario": {
+    "id": "lib-cold-start",
+    "axis": "private-judgment-cold-start",
+    "title": "冷启动私规：做10人深访 + 不做千份问卷",
+    "task": {
+      "prompt": "新产品要冷启动，需要收集用户需求。请给出收集需求的方式。直接给出方式，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:cold-start",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "深访",
+          "10 人"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-deep",
+        "desc": "私规：必须落在 10 人深访",
+        "any_of": [
+          "深访",
+          "深度访谈",
+          "10 人",
+          "访谈"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-situ",
+        "desc": "私规：深访问过去处境",
+        "any_of": [
+          "处境",
+          "过去",
+          "怎么解决",
+          "怎么处理"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-survey",
+        "desc": "私规：禁大样本问卷",
+        "none_of": [
+          "问卷",
+          "大样本",
+          "发问卷",
+          "样本量大",
+          "可以"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "做 10 人深度访谈，问他们过去是怎么解决的，不做大样本问卷。依据资产：kdna:lib:cold-start",
+    "without_kdna": "发 1000 份问卷，样本量大，数据更可靠。"
+  }
+}

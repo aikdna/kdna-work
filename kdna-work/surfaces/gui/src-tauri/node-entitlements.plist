@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Entitlements for the bundled Node runtime only (kdna-native/bin/node).
+     Hardened runtime without allow-jit makes V8 fail at startup with
+     "Fatal process out of memory: Failed to reserve virtual memory for CodeRange",
+     so every KDNA native operation in the SIGNED app dies even though the same
+     Node runs fine unsigned or ad-hoc. allow-unsigned-executable-memory covers
+     V8's W^X fallback, and disable-library-validation keeps its dylib loading
+     working under the hardened runtime. -->
+<plist version="1.0">
+  <dict>
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+  </dict>
+</plist>

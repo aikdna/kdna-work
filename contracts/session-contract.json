@@ -1,0 +1,206 @@
+{
+  "contract": "session-contract@1",
+  "version": 1,
+  "status": "frozen",
+  "doc": "docs/session-contract-1.md",
+  "gate": "scripts/check_session_contract.py",
+  "scope_note": "会话是**实现层**的东西：用户可见对象只有员工/项目/任务/产物（设计稿 §9.4）。这个契约服务多宿主（桌面/手机/第三方），不是用户界面的一部分。",
+  "authority": {
+    "event_stream": {
+      "owner": "coworker.projects.store.ProjectStore",
+      "path": "<state>/projects/<project_id>.json",
+      "note": "五类一等事件（ask/answer/dispatch/report/review）的唯一权威，seq 单调 1..n。会话面是它的投影。"
+    },
+    "session_registry": {
+      "owner": "coworker.projects.session.ProjectSessionStore",
+      "path": "<state>/project-sessions/sessions.json",
+      "note": "会话的身份/绑定/水位/生命周期。它不复制任何消息，也不改项目文件。"
+    },
+    "relay": {
+      "authority": false,
+      "role": "channel",
+      "note": "跨设备中继只是通道：它不是状态权威、不是消息仓库、不能解释内容。接入点见 docs/session-relay-boundary.md。"
+    }
+  },
+  "identity": {
+    "session_id_pattern": "^s[0-9a-f]{12}$",
+    "immutable_binding": ["project_id", "agent_id", "contract", "host", "created_seq"],
+    "note": "身份不复用、绑定不可改：换人要开新会话（改动即 SESSION_BINDING_MISMATCH）。"
+  },
+  "lifecycle": {
+    "states": ["open", "closed", "archived"],
+    "transitions": [
+      {"from": "open", "to": "closed", "action": "close", "note": "不再接受追加，仍可读；重复关是幂等的"},
+      {"from": "closed", "to": "archived", "action": "archive", "note": "终态；归档不删"},
+      {"from": "open", "to": "archived", "action": "archive", "note": "允许直接归档（等价于关 + 归档）"}
+    ]
+  },
+  "message_kinds": ["ask", "answer", "dispatch", "report", "review"],
+  "host_kinds": ["desktop", "mobile", "third-party"],
+  "identity_injection": {
+    "frm": "server-side",
+    "note": "追加消息时的说话人由服务端按会话绑定注入；客户端载荷里的 frm 一律被忽略。"
+  },
+  "resume": {
+    "cursor": "after_seq",
+    "default": "session.created_seq",
+    "window": "(after, head_seq]",
+    "modes": ["replay", "snapshot"],
+    "replay_requires": "窗口内权威流的位次连续（gap 即不连续）",
+    "snapshot_when": "客户端显式要求，或窗口内有 gap（快照不编造缺失事件）",
+    "invalid_cursor": "RESUME_POINT_INVALID",
+    "gap_signal": ["seq_contiguous=false", "gaps[]", "require_contiguous → SEQ_GAP_DETECTED"]
+  },
+  "version_negotiation": {
+    "client_declares": "contract",
+    "accepted": ["session-contract@1"],
+    "on_mismatch": "CONTRACT_VERSION_MISMATCH",
+    "silent_downgrade": false
+  },
+  "refusals": {
+    "PAYLOAD_INVALID": {"http": 400, "meaning": "缺必需字段 / 成员不存在 / 写面闸门拒绝"},
+    "EVENT_KIND_UNKNOWN": {"http": 400, "meaning": "事件类型不在既有五类里"},
+    "HOST_NOT_RECOGNIZED": {"http": 400, "meaning": "宿主类型不认识"},
+    "RESUME_POINT_INVALID": {"http": 400, "meaning": "续传点不在 [0, head_seq] 内"},
+    "SESSION_NOT_AUTHORIZED": {"http": 403, "meaning": "读者不在这个项目里（越权不因新接口放行）"},
+    "SESSION_HOST_MISMATCH": {"http": 403, "meaning": "不是会话绑定的那个成员在用这个会话发言"},
+    "SESSION_NOT_FOUND": {"http": 404, "meaning": "会话 id 不存在或不属于这个项目"},
+    "PROJECT_NOT_FOUND": {"http": 404, "meaning": "项目不存在"},
+    "CONTRACT_VERSION_MISMATCH": {"http": 409, "meaning": "契约版本不匹配，具名拒绝（不静默降级）"},
+    "SESSION_CLOSED": {"http": 409, "meaning": "会话已关闭/归档，不再追加"},
+    "SESSION_BINDING_MISMATCH": {"http": 409, "meaning": "绑定被改动 / id 被占用"},
+    "PROJECT_ARCHIVED": {"http": 409, "meaning": "项目已归档，不再接受会话动作"},
+    "PROJECT_PAUSED": {"http": 409, "meaning": "项目已暂停，暂停期间不再接受会话动作（暂停 ≠ 归档）"},
+    "SEQ_GAP_DETECTED": {"http": 409, "meaning": "要求连续却拿到缺位次的事件流"}
+  },
+  "endpoints": [
+    {"method": "post", "path": "/v1/projects/{project_id}/sessions", "op": "create"},
+    {"method": "get", "path": "/v1/projects/{project_id}/sessions", "op": "list"},
+    {"method": "get", "path": "/v1/projects/{project_id}/sessions/{session_id}", "op": "descriptor"},
+    {"method": "post", "path": "/v1/projects/{project_id}/sessions/{session_id}/messages", "op": "append"},
+    {"method": "get", "path": "/v1/projects/{project_id}/sessions/{session_id}/events", "op": "subscribe"},
+    {"method": "post", "path": "/v1/projects/{project_id}/sessions/{session_id}/close", "op": "close"},
+    {"method": "post", "path": "/v1/projects/{project_id}/sessions/{session_id}/archive", "op": "archive"}
+  ],
+  "payloads": {
+    "session_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "project_id", "agent_id", "contract", "host", "state", "created_by", "created_seq", "created_at"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^s[0-9a-f]{12}$"},
+        "project_id": {"type": "string", "pattern": "^p[0-9a-f]{12}$"},
+        "agent_id": {"type": "string", "pattern": "^(r|j)-[a-z0-9][a-z0-9_-]{0,47}$"},
+        "contract": {"const": "session-contract@1"},
+        "host": {"enum": ["desktop", "mobile", "third-party"]},
+        "state": {"enum": ["open", "closed", "archived"]},
+        "created_by": {"enum": ["user", "agent"]},
+        "created_seq": {"type": "integer", "minimum": 0},
+        "title": {"type": "string"},
+        "created_at": {"type": "number"},
+        "closed_at": {"type": ["number", "null"]},
+        "archived_at": {"type": ["number", "null"]},
+        "close_reason": {"type": "string"}
+      }
+    },
+    "event_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "id", "session_id", "project_id", "kind", "frm", "to", "visibility", "body", "refs", "at", "scope"],
+      "properties": {
+        "seq": {"type": "integer", "minimum": 1},
+        "id": {"type": "string"},
+        "session_id": {"type": "string", "pattern": "^s[0-9a-f]{12}$"},
+        "project_id": {"type": "string", "pattern": "^p[0-9a-f]{12}$"},
+        "kind": {"enum": ["ask", "answer", "dispatch", "report", "review"]},
+        "frm": {"type": "string"},
+        "to": {"type": "string"},
+        "visibility": {"enum": ["conclusion", "process"]},
+        "body": {"type": "string"},
+        "refs": {"type": "object"},
+        "at": {"type": "number"},
+        "scope": {"type": "string"}
+      }
+    },
+    "create_response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "readonly", "contract", "session", "binding", "head_seq", "lifecycle"],
+      "properties": {
+        "ok": {"const": true},
+        "readonly": {"const": false},
+        "contract": {"const": "session-contract@1"},
+        "session": {"type": "object"},
+        "binding": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["project_id", "agent_id", "host", "contract", "created_seq"],
+          "properties": {
+            "project_id": {"type": "string"},
+            "agent_id": {"type": "string"},
+            "host": {"type": "string"},
+            "contract": {"const": "session-contract@1"},
+            "created_seq": {"type": "integer", "minimum": 0}
+          }
+        },
+        "head_seq": {"type": "integer", "minimum": 0},
+        "lifecycle": {"enum": [["open", "closed", "archived"]]}
+      }
+    },
+    "append_response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "readonly", "contract", "session", "event", "head_seq"],
+      "properties": {
+        "ok": {"const": true},
+        "readonly": {"const": false},
+        "contract": {"const": "session-contract@1"},
+        "session": {"type": "object"},
+        "event": {"type": "object"},
+        "head_seq": {"type": "integer", "minimum": 0}
+      }
+    },
+    "events_response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "readonly", "refused", "contract", "session", "project", "viewer", "role", "after", "from_seq", "to_seq", "head_seq", "seq_contiguous", "gaps", "mode", "events", "omitted", "visible", "window", "replay_available", "replay_unavailable_reason", "snapshot"],
+      "properties": {
+        "ok": {"const": true},
+        "readonly": {"const": true},
+        "refused": {"const": false},
+        "contract": {"const": "session-contract@1"},
+        "session": {"type": "object"},
+        "project": {"type": "string"},
+        "viewer": {"type": "string"},
+        "role": {"enum": ["owner", "coordinator", "member", "outsider"]},
+        "after": {"type": "integer", "minimum": 0},
+        "from_seq": {"type": "integer", "minimum": 1},
+        "to_seq": {"type": "integer", "minimum": 0},
+        "head_seq": {"type": "integer", "minimum": 0},
+        "seq_contiguous": {"type": "boolean"},
+        "gaps": {"type": "array", "items": {"type": "integer"}},
+        "mode": {"enum": ["replay", "snapshot"]},
+        "events": {"type": "array", "items": {"type": "object"}},
+        "omitted": {"type": "array", "items": {"type": "integer"}},
+        "visible": {"type": "integer", "minimum": 0},
+        "window": {"type": "integer", "minimum": 0},
+        "replay_available": {"type": "boolean"},
+        "replay_unavailable_reason": {"type": "string"},
+        "snapshot": {"type": ["object", "null"]}
+      }
+    },
+    "refusal_response": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["ok", "refused", "code", "message", "contract", "http"],
+      "properties": {
+        "ok": {"const": false},
+        "refused": {"const": true},
+        "code": {"type": "string"},
+        "message": {"type": "string", "minLength": 1},
+        "contract": {"const": "session-contract@1"},
+        "http": {"type": "integer", "minimum": 400}
+      }
+    }
+  }
+}

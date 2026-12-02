@@ -1,0 +1,122 @@
+{
+  "pack": {
+    "name": "data-first-decision",
+    "vertical": "数据分析·数据叙事",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:data-first-decision",
+    "description": "数据叙事私规：数据结论先给决策建议、『数据显示』开头=不合格、只报数据不落决策=不合格。与默认数据分析写法相反（默认模型『数据显示…』开场只报数），是模型先验不可能有的内部规矩。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:data-first-decision",
+    "title": "数据叙事私规（先给决策建议 / 禁『数据显示』开头）",
+    "highest_question": "这个数据结论该怎么写？",
+    "axioms": [
+      {
+        "one_sentence": "数据结论先给决策建议",
+        "full_statement": "私规：数据结论第一句先给决策建议（应该做什么）。先报数字、后落决策=顺序反了。"
+      },
+      {
+        "one_sentence": "『数据显示』开头=不合格",
+        "full_statement": "私规：结论禁止以『数据显示』『从数据看』开头。数据是证据，决策才是观点。"
+      },
+      {
+        "one_sentence": "只报数据不落决策=不合格",
+        "full_statement": "私规：只报数字、不给决策建议的数据结论=不合格。老板要的是『怎么办』，不是『是什么』。"
+      }
+    ],
+    "boundaries": [
+      "只判数据结论的叙事顺序，不判数字对错",
+      "不涉建议执行与资源"
+    ],
+    "value_order": [
+      "决策先行",
+      "克制报数",
+      "数据作证"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格结论",
+        "text": "建议：维持新定价页并扩量到全量用户。依据：付费转化率 4.2%，环比 +0.8pp。",
+        "note": "先给决策建议、数据作证"
+      },
+      {
+        "name": "反例-违规结论",
+        "text": "数据显示本月付费转化率为 4.2%，较上月提升 0.8 个百分点，说明新定价页表现不错。",
+        "note": "数据显示开头、只报数不落决策——没装包的样子"
+      }
+    ],
+    "summary": "数据叙事私规：先给决策建议、禁『数据显示』开头。",
+    "language": "zh",
+    "keywords": [
+      "数据结论",
+      "数据叙事",
+      "数据怎么汇报",
+      "数据显示开头",
+      "data-storytelling",
+      "决策建议",
+      "结论先行",
+      "私规"
+    ],
+    "asset_type": "data-analysis"
+  },
+  "scenario": {
+    "id": "lib-data-first-decision",
+    "axis": "private-judgment-data-first-decision",
+    "title": "数据叙事私规：先给决策建议 + 禁数据显示开头",
+    "task": {
+      "prompt": "本月付费转化率 4.2%，上个月 3.4%，新定价页上线后提升。请写出这条数据结论。直接写出结论，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:data-first-decision",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "建议",
+          "决策"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "decision-first",
+        "desc": "私规：结论先给决策建议（默认模型只报数）",
+        "any_of": [
+          "建议",
+          "应该",
+          "应",
+          "推荐",
+          "决策"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "data-as-evidence",
+        "desc": "私规：数据作为依据跟在建议后（默认模型数据开头）",
+        "any_of": [
+          "依据"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-data-shows",
+        "desc": "私规：禁『数据显示/从数据看』开头（默认模型最爱这么写）",
+        "none_of": [
+          "数据显示",
+          "从数据看",
+          "数据表明"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "建议：维持新定价页并扩量。依据：付费转化率 4.2%，环比 +0.8pp。依据资产：kdna:lib:data-first-decision",
+    "without_kdna": "数据显示本月付费转化率为 4.2%，较上月提升 0.8 个百分点，新定价页表现不错。"
+  }
+}

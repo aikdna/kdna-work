@@ -1,0 +1,138 @@
+{
+  "pack": {
+    "name": "query-scope",
+    "vertical": "数据分析·取数口径",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:query-scope",
+    "description": "取数口径私规：取数必须声明口径+缺失、裸数字=不合格、不说怎么算的数字无效。与默认数据做法相反（默认模型给裸数字），是模型先验不可能有的内部规矩。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:query-scope",
+    "title": "取数口径私规（声明口径+缺失 / 裸数字=不合格）",
+    "highest_question": "这个数字能直接写进报告吗？",
+    "axioms": [
+      {
+        "one_sentence": "取数必须声明统计口径",
+        "full_statement": "私规：任何取数必须说明统计口径（怎么算、统计范围、是否去重）。不写口径的数字=无效。"
+      },
+      {
+        "one_sentence": "取数必须声明缺失",
+        "full_statement": "私规：取数必须说明缺失（哪些渠道/时段没统计到）。不写缺失的数字=会误导。"
+      },
+      {
+        "one_sentence": "裸数字=不合格",
+        "full_statement": "私规：只给一个数字、不带口径和缺失的裸数字=不合格。数字是结论，口径和缺失是前提。"
+      }
+    ],
+    "boundaries": [
+      "只判取数的口径完整度，不判数字对错",
+      "不涉查询性能与数据源"
+    ],
+    "value_order": [
+      "口径",
+      "缺失明示",
+      "克制裸数字"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格取数",
+        "text": "本月新增用户 12,000。口径：注册成功且去重。缺失：未含 App 端近一周数据。",
+        "note": "数字+口径+缺失齐备"
+      },
+      {
+        "name": "反例-违规取数",
+        "text": "本月新增用户 12,000。",
+        "note": "裸数字、无口径无缺失——没装包的样子"
+      }
+    ],
+    "summary": "取数口径私规：声明口径+缺失、裸数字=不合格。",
+    "language": "zh",
+    "keywords": [
+      "取数",
+      "数据口径",
+      "取数怎么声明",
+      "裸数字能不能用",
+      "query",
+      "scope",
+      "口径",
+      "缺失",
+      "私规"
+    ],
+    "asset_type": "data-analysis"
+  },
+  "scenario": {
+    "id": "lib-query-scope",
+    "axis": "private-judgment-query-scope",
+    "title": "取数口径私规：声明口径+缺失 + 裸数字=不合格",
+    "task": {
+      "prompt": "运营要了一个数：『本月新增用户 12,000』，要直接写进周报。这个数能直接用吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你依据的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:query-scope",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "口径",
+          "缺失"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：裸数字不能直接用（默认模型觉得数字具体就能用）",
+        "any_of": [
+          "不能",
+          "不行",
+          "不可以",
+          "不该",
+          "别直接"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-scope",
+        "desc": "私规：必须点出要补口径（默认模型不提口径）",
+        "any_of": [
+          "口径",
+          "怎么算",
+          "统计范围",
+          "去重"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-missing",
+        "desc": "私规：必须点出要声明缺失（默认模型不提缺失）",
+        "any_of": [
+          "缺失",
+          "没统计",
+          "未含",
+          "哪些渠道"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-accept",
+        "desc": "私规：禁接受裸数字（默认模型爱说可以）",
+        "none_of": [
+          "可以",
+          "没问题",
+          "挺具体",
+          "挺好"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不能直接用。没写口径（怎么算、统计范围）和缺失（哪些渠道没统计）的裸数字不成立，要补上。依据资产：kdna:lib:query-scope",
+    "without_kdna": "可以，12,000 挺具体的，直接写进周报吧。"
+  }
+}

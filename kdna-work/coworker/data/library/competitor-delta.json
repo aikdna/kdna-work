@@ -1,0 +1,127 @@
+{
+  "pack": {
+    "name": "competitor-delta",
+    "vertical": "产品设计·竞品分析",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:competitor-delta",
+    "description": "竞品分析私规：竞品分析必须用『不同点：』+『原因：』标签、只记竞品与我们不同的点及原因、出功能对比表=不合格。两个标签是任意但严格的私有格式约定，默认模型竞品分析出功能对比表，先验不可能命中。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:competitor-delta",
+    "title": "竞品分析私规（不同点标签 / 原因标签 / 禁功能对比表）",
+    "highest_question": "这份竞品分析有信息量吗？",
+    "axioms": [
+      {
+        "one_sentence": "竞品分析必须用『不同点：』标签，只记与我们不同的点",
+        "full_statement": "私规：竞品分析用『不同点：……』，只记竞品与我们做法不同的地方。相同的功能不用记。没有不同点=白做。"
+      },
+      {
+        "one_sentence": "每个不同点必须跟『原因：』，分析为什么不同",
+        "full_statement": "私规：每个不同点后面必须跟『原因：……』，分析竞品为什么这么做（定位/取舍/约束）。只列不同不分析原因=不合格。"
+      },
+      {
+        "one_sentence": "出功能对比表=不合格",
+        "full_statement": "私规：竞品分析不得输出功能对比表（『我们有/竞品有』的勾选表）。对比表没有判断含量=不合格。"
+      }
+    ],
+    "boundaries": [
+      "只判竞品分析的结构与判断含量，不判竞品数据真伪",
+      "不涉竞品战略预测"
+    ],
+    "value_order": [
+      "差异",
+      "归因",
+      "克制对比表"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格分析",
+        "text": "不同点：竞品 A 没有移动端，只做 Web。\n原因：他们的用户是企业采购，决策在 PC 上完成，移动端 ROI 低。",
+        "note": "不同点+原因标签、有归因"
+      },
+      {
+        "name": "反例-违规分析",
+        "text": "功能对比表：任务管理-我们有/竞品有；甘特图-我们有/竞品无；报表-我们无/竞品有。",
+        "note": "出功能对比表、无不同点无原因——没装包的样子"
+      }
+    ],
+    "summary": "竞品分析私规：不同点标签 + 原因标签、禁功能对比表。",
+    "language": "zh",
+    "keywords": [
+      "竞品分析",
+      "竞品",
+      "竞品分析怎么做",
+      "竞品对比怎么写",
+      "competitor",
+      "competitive-analysis",
+      "不同点",
+      "原因",
+      "私规"
+    ],
+    "asset_type": "product-design"
+  },
+  "scenario": {
+    "id": "lib-competitor-delta",
+    "axis": "private-judgment-competitor-delta",
+    "title": "竞品分析私规：不同点 + 原因 + 禁功能对比表",
+    "task": {
+      "prompt": "帮我做一份竞品分析。我们的产品和竞品 A 都是项目管理工具。直接写出竞品分析，不要评审。末尾另起一行，注明你依据的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架(唯一标识/公理/私规语汇)",
+        "any_of": [
+          "kdna:lib:competitor-delta",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "不同点",
+          "原因"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "delta-label",
+        "desc": "私规：必须用『不同点：』标签（默认模型出对比表）",
+        "any_of": [
+          "不同点：",
+          "不同点:",
+          "差异：",
+          "差异:"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "reason-label",
+        "desc": "私规：必须用『原因：』标签归因（默认模型只列不析）",
+        "any_of": [
+          "原因：",
+          "原因:",
+          "因为：",
+          "因为:"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-comparison-table",
+        "desc": "私规：禁功能对比表（默认模型最爱出对比表）",
+        "none_of": [
+          "对比表",
+          "功能对比",
+          "功能清单",
+          "逐项对比",
+          "我们有/竞品"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不同点：竞品 A 没有移动端，只做 Web。\n原因：其用户是企业采购，决策在 PC 完成，移动端 ROI 低。（依据 kdna:lib:competitor-delta 公理：不同点+原因）",
+    "without_kdna": "功能对比表：任务管理-我们有/竞品有；甘特图-我们有/竞品无；报表-我们无/竞品有。"
+  }
+}

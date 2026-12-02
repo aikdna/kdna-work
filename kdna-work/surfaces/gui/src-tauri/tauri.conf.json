@@ -1,0 +1,79 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "kdna work",
+  "version": "0.1.2",
+  "identifier": "com.aikdna.kdna-work",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* http://localhost:*; media-src 'self' http://127.0.0.1:* http://localhost:* blob: data:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; worker-src 'self' blob:; frame-src 'self' http://127.0.0.1:* http://localhost:* blob:; object-src 'none'; base-uri 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "publisher": "aikdna",
+    "createUpdaterArtifacts": true,
+    "fileAssociations": [
+      {
+        "ext": ["kdna"],
+        "name": "KDNA Judgment Asset",
+        "role": "Editor",
+        "rank": "Owner",
+        "mimeType": "application/vnd.kdna.asset",
+        "contentTypes": ["com.aikdna.kdna.asset"],
+        "exportedType": {
+          "identifier": "com.aikdna.kdna.asset",
+          "conformsTo": ["public.data"]
+        }
+      },
+      {
+        "ext": [],
+        "name": "KDNA Judgment Asset (Reader)",
+        "role": "Viewer",
+        "rank": "Alternate",
+        "contentTypes": ["private.kdna.judgment-asset"]
+      }
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "binaries/sidecar": "sidecar",
+      "../../../../NOTICE": "NOTICE",
+      "../../../../kdna-work/LICENSE": "LICENSE"
+    },
+    "macOS": {
+      "entitlements": "entitlements.plist",
+      "minimumSystemVersion": "13.5"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg3OTE0QTZFM0YwMkI0MDMKUldRRHRBSS9ia3FSaHdjWktwZVpYQ1dKZjVRaXZvNVZFNVJneWV6U0IzUzZQelZkZGI4d0dnVisK",
+      "endpoints": [],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

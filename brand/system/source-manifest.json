@@ -1,0 +1,57 @@
+{
+  "status": "Existing input assets are embedded byte-for-byte; vector candidates generated from geometry.json. Third-party marks excluded.",
+  "sources": [
+    {
+      "path": "brand/kdnawork-judgment.html",
+      "sha256": "f91c1cd11d25d707e90a5b3d11aa0efa307f3cdaf87a2360ec0e947673b1ace2"
+    },
+    {
+      "path": "brand/kdnawork-working.html",
+      "sha256": "d61eb28b378b63bdf44abdd56387bc4c7d9e5e38f3186386b7027ab37d4be9be"
+    },
+    {
+      "path": "brand/svg-sources/kdnawork-logo-full.svg",
+      "sha256": "020a7d5dfce3394bf9dfbc2edd83def2583a7ff32e0a6d24f4827cb9e27e177c"
+    },
+    {
+      "path": "brand/system/licenses/Manrope-OFL.txt",
+      "sha256": "d6a309fcfb963d329a93baf9df66fa5f3c23a4be2b5f67edf24d6cafecde12ac"
+    },
+    {
+      "path": "kdna-work/surfaces/gui/src/assets/icons/files/file-document-tile.svg",
+      "sha256": "a6891a1ca3d89a596b7f8c968a00db6c4b06a9b2f79ca6f212f86a511995eec7"
+    },
+    {
+      "path": "kdna-work/surfaces/gui/src/assets/icons/files/file-kdna.svg",
+      "sha256": "4fa56591d254b1f4e4ba88e3779d7eb016fdd13f3774e5eb9c50235b04cd970d"
+    },
+    {
+      "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/careful-revision.png",
+      "sha256": "9e43138e5af6a582702608fdd4077461b1886a0bda5dcd713c887fe1bbd4c641"
+    },
+    {
+      "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/content-repurpose.png",
+      "sha256": "fe72bccdc2dc8ed860def808c99aa3a392ac660af6c1e68d21c82831996f1b7e"
+    },
+    {
+      "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/judgment-co-create.png",
+      "sha256": "ae64f8398d8733f95f8df22fd7d8ae26ca91152b1426e6cfada1fdef57bdad28"
+    },
+    {
+      "path": "kdna-work/surfaces/gui/src/assets/visual-system/tokens.css",
+      "sha256": "658e7b50de5a5468a37cea6321dc0641a9c8f760af678ef97ff2eb3d6e53902a"
+    },
+    {
+      "path": "kdna-work/surfaces/gui/src/assets/visual-system/tokens.json",
+      "sha256": "b88cffc9390f005f4d60414a95fb453f0071a04c78d7463c2d0c50b09f40992d"
+    },
+    {
+      "path": "kdna-work/surfaces/gui/src/assets/visual-system/visual-dna.json",
+      "sha256": "541e377a34879d142c116a8f2f4ebc73372fd8d1bb50e53aec314b8545bfe4da"
+    },
+    {
+      "path": "kdna-work/surfaces/gui/src/fonts/manrope-700.woff2",
+      "sha256": "d2a12c85a831e4b5db341767d0347fa3d1361d22a1fcb3e361a16b6c90080f71"
+    }
+  ]
+}

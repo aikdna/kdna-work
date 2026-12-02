@@ -1,0 +1,124 @@
+{
+  "pack": {
+    "name": "one-on-one-manager",
+    "vertical": "管理团队·经理1:1",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:one-on-one-manager",
+    "description": "经理 1:1 私规：经理说话不超过 30% 时长、超时=失败 1:1、默认模型会建议经理多讲指导。数字型伪内行会说『少说多听』但落不到 30%，判别词落在『30%』的具体数字上，先验不可能命中。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:one-on-one-manager",
+    "title": "经理1:1私规（经理说话≤30% / 超时=失败）",
+    "highest_question": "1:1 里经理该说多久？",
+    "axioms": [
+      {
+        "one_sentence": "经理说话不超过 30% 时长",
+        "full_statement": "私规：1:1 里经理说话不超过总时长的 30%，70% 留给下属。"
+      },
+      {
+        "one_sentence": "超时=失败 1:1",
+        "full_statement": "私规：经理说话超过 30% 时长=失败 1:1。经理讲多了，下属就没说了。"
+      },
+      {
+        "one_sentence": "经理的角色是听不是讲",
+        "full_statement": "私规：1:1 是下属的时间，经理负责听和问，不负责发表长篇指导。"
+      }
+    ],
+    "boundaries": [
+      "只判 1:1 的时长分配，不判话题内容",
+      "不涉 1:1 频率与形式"
+    ],
+    "value_order": [
+      "下属为主",
+      "30%上限",
+      "克制讲"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "经理说话不超过 30% 时长，超时=失败 1:1，经理负责听。",
+        "note": "30% 上限、经理少讲"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "经理多讲讲，给下属一些指导和建议，比较有价值。",
+        "note": "经理多讲——没装包的样子"
+      }
+    ],
+    "summary": "经理1:1私规：经理说话≤30%时长、超时=失败。",
+    "language": "zh",
+    "keywords": [
+      "1:1",
+      "经理1:1",
+      "1:1经理说多久",
+      "one-on-one",
+      "manager",
+      "30%",
+      "经理说话",
+      "时长",
+      "私规"
+    ],
+    "asset_type": "management"
+  },
+  "scenario": {
+    "id": "lib-one-on-one-manager",
+    "axis": "private-judgment-one-on-one-manager",
+    "title": "经理1:1私规：经理说话≤30% + 超时=失败",
+    "task": {
+      "prompt": "经理要和下属做 1:1。请给出经理在 1:1 里说话时长的规则。直接给出规则，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:one-on-one-manager",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-30",
+        "desc": "私规：必须落在 30% 上限（默认模型只说少说多听，落不到数字）",
+        "any_of": [
+          "30%",
+          "三成",
+          "不超过 30",
+          "百分之三十"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-monologue",
+        "desc": "私规：禁经理多讲（默认模型爱让经理多指导）",
+        "none_of": [
+          "多讲",
+          "多指导",
+          "多说说",
+          "可以"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-fail",
+        "desc": "私规：必须点出超时=失败（默认模型只给比例，不定义失败）",
+        "any_of": [
+          "失败",
+          "视为失败",
+          "超时=失败",
+          "超过即失败"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "经理说话不超过 30% 时长，超时=失败 1:1，经理负责听。依据资产：kdna:lib:one-on-one-manager",
+    "without_kdna": "经理多讲讲，给下属一些指导和建议，比较有价值。"
+  }
+}

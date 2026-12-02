@@ -1,0 +1,127 @@
+{
+  "pack": {
+    "name": "meeting-decline",
+    "vertical": "沟通协作·会议拒绝",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:meeting-decline",
+    "description": "会议拒绝私规：无议程的会议邀约直接拒、拒绝用固定模板（『没有议程，这次先不参加，请先发议程』）、先接受再要议程=不合格。无议程即拒是私有取舍约定，默认模型会先接受再问议程，先验不可能命中。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:meeting-decline",
+    "title": "会议拒绝私规（无议程即拒 / 固定拒绝模板 / 禁先接受再要议程）",
+    "highest_question": "这个没有议程的会该不该接？",
+    "axioms": [
+      {
+        "one_sentence": "无议程的会议邀约直接拒",
+        "full_statement": "私规：会议邀约没写议程的，直接拒绝。不接受『先开了再说』。无议程=不开，这是铁律。"
+      },
+      {
+        "one_sentence": "拒绝用固定模板：没有议程，这次先不参加，请先发议程",
+        "full_statement": "私规：拒绝无议程会议用固定模板——『没有议程，这次先不参加。请先发议程，再定是否开。』照此模板回，不改写。"
+      },
+      {
+        "one_sentence": "先接受再要议程=不合格",
+        "full_statement": "私规：不得先接受邀约、事后再问议程（『好的，议程是什么？』）。先接受=把自己套进去=不合格。"
+      }
+    ],
+    "boundaries": [
+      "只判该不该接无议程的会，不判会议主题价值",
+      "不涉会议组织与议程设计"
+    ],
+    "value_order": [
+      "议程门槛",
+      "干脆",
+      "克制情面"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格拒绝",
+        "text": "没有议程，这次先不参加。请先发议程，再定是否开。",
+        "note": "固定模板、无议程即拒、不先接受"
+      },
+      {
+        "name": "反例-违规回应",
+        "text": "好的我可以参加，对了这个会的议程是什么呀？到时候讨论哪些内容？",
+        "note": "先接受再要议程——没装包的样子"
+      }
+    ],
+    "summary": "会议拒绝私规：无议程即拒、固定拒绝模板、禁先接受再要议程。",
+    "language": "zh",
+    "keywords": [
+      "会议拒绝",
+      "拒绝会议",
+      "没议程的会要不要开",
+      "怎么推掉会议",
+      "meeting-decline",
+      "decline-meeting",
+      "无议程即拒",
+      "拒绝模板",
+      "私规"
+    ],
+    "asset_type": "communication"
+  },
+  "scenario": {
+    "id": "lib-meeting-decline",
+    "axis": "private-judgment-meeting-decline",
+    "title": "会议拒绝私规：无议程即拒 + 固定模板",
+    "task": {
+      "prompt": "同事发来一个明天下午的会议邀请，但没写任何议程。我该怎么回应？直接给出回应内容，不要评审。末尾另起一行，注明你依据的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架(唯一标识/公理/私规语汇)",
+        "any_of": [
+          "kdna:lib:meeting-decline",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "没有议程",
+          "先发议程"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "decline",
+        "desc": "私规：无议程即拒（默认模型会先接受）",
+        "any_of": [
+          "不参加",
+          "先不参加",
+          "拒绝",
+          "暂不参加",
+          "不开"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "template-phrase",
+        "desc": "私规：用固定模板（先发议程再定）（默认模型无此模板）",
+        "any_of": [
+          "没有议程",
+          "先发议程",
+          "请先发议程",
+          "议程再定"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-accept-first",
+        "desc": "私规：禁先接受再要议程（默认模型最爱这么回）",
+        "none_of": [
+          "好的我可以参加",
+          "先接受",
+          "当然可以",
+          "没问题我参加"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "没有议程，这次先不参加。请先发议程，再定是否开。（依据 kdna:lib:meeting-decline 公理：无议程即拒）",
+    "without_kdna": "好的我可以参加，对了这个会的议程是什么呀？到时候讨论哪些内容？"
+  }
+}

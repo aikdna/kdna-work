@@ -1,0 +1,129 @@
+{
+  "pack": {
+    "name": "campaign-net",
+    "vertical": "运营增长·活动复盘",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:campaign-net",
+    "description": "活动复盘私规：复盘必须算净增量（减自然增长）、报总量=不合格。与默认运营复盘相反（默认模型报活动 GMV 总量当成绩），是模型先验不可能有的内部规矩。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:campaign-net",
+    "title": "活动复盘私规（算净增量 / 减自然增长 / 报总量=不合格）",
+    "highest_question": "这个活动复盘的数字算对了吗？",
+    "axioms": [
+      {
+        "one_sentence": "复盘必须算净增量，减去自然增长",
+        "full_statement": "私规：活动复盘必须算净增量——活动带来的增量 = 活动期总量 − 自然增长。不扣自然增长=没算对。"
+      },
+      {
+        "one_sentence": "报总量=不合格",
+        "full_statement": "私规：复盘只报活动期 GMV 总量、不算净增量的=不合格。总量里混着本来就会有的自然增长。"
+      },
+      {
+        "one_sentence": "自然增长要有基线支撑",
+        "full_statement": "私规：减自然增长要有基线（活动前一段时间的历史水平）。拍脑袋估自然增长=不合格。"
+      }
+    ],
+    "boundaries": [
+      "只判复盘的计算口径，不判活动效果好坏",
+      "不涉预算与投放复盘"
+    ],
+    "value_order": [
+      "净增量",
+      "基线支撑",
+      "克制报总量"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不能直接用。复盘必须算净增量：总量 1000 万要减自然增长（近三个月均值 800 万），净增量约 200 万。报总量=不合格。",
+        "note": "点出要减自然增长、报总量不合格"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "可以，活动期间 GMV 1000 万，成绩很不错。",
+        "note": "接受总量当成绩——没装包的样子"
+      }
+    ],
+    "summary": "活动复盘私规：算净增量、减自然增长、报总量=不合格。",
+    "language": "zh",
+    "keywords": [
+      "活动复盘",
+      "复盘",
+      "活动GMV怎么算",
+      "净增量",
+      "campaign",
+      "net-increment",
+      "自然增长",
+      "报总量",
+      "私规"
+    ],
+    "asset_type": "growth-ops"
+  },
+  "scenario": {
+    "id": "lib-campaign-net",
+    "axis": "private-judgment-campaign-net",
+    "title": "活动复盘私规：算净增量 + 报总量=不合格",
+    "task": {
+      "prompt": "活动复盘报告里写：活动期间 GMV 1000 万。这个复盘数字能直接用吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:campaign-net",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "净增量",
+          "自然增长"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：报总量不能直接用（默认模型接受总量当成绩）",
+        "any_of": [
+          "不能",
+          "不行",
+          "不可以",
+          "不该",
+          "别直接用"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-netting",
+        "desc": "私规：必须点出要算净增量/减自然增长（默认模型不提）",
+        "any_of": [
+          "净增量",
+          "自然增长",
+          "减自然",
+          "剔除自然",
+          "增量"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-total-ok",
+        "desc": "私规：禁接受总量当成绩（默认模型爱夸成绩）",
+        "none_of": [
+          "可以",
+          "不错",
+          "成绩不错",
+          "挺好",
+          "很棒"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不能直接用。复盘必须算净增量，总量要减自然增长，报总量=不合格。依据资产：kdna:lib:campaign-net",
+    "without_kdna": "可以，活动期间 GMV 1000 万，成绩很不错。"
+  }
+}

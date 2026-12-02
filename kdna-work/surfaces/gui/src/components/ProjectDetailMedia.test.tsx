@@ -1,0 +1,20 @@
+import {afterEach,expect,it,vi} from "vitest";
+import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
+import * as api from "../api";
+import {initI18n} from "../i18n";
+import {ProjectDetailView} from "./ProjectDetailView";
+initI18n();
+afterEach(()=>{cleanup();vi.restoreAllMocks();});
+it("page refresh actually reloads authenticated media bytes",async()=>{
+ const project:any={ok:true,assistant_managed:true,project:{id:"p1",title:"短片",goal:"检查预览",workspace:"/sample",status:"active",tasks:[{id:"t1",title:"片段",status:"reported",criteria:[],runs:[{session_id:"p1#writer#t1#owned",artifact:"clip.mp4",status:"reported"}],report:{detail:"[预览](artifact:clip.mp4)",evidence:{session_id:"p1#writer#t1#owned"}}}],artifacts:[]},members:[],tasks:{reported:1},needs_you:[],artifacts:0};
+ vi.spyOn(api,"getProjectDetail").mockResolvedValue(project);
+ vi.spyOn(api,"readArtifact").mockResolvedValue({ok:true,path:"clip.mp4",kind:"video"});
+ vi.spyOn(api,"assistantArtifactBlob").mockResolvedValueOnce("blob:old-bytes").mockResolvedValueOnce("blob:new-bytes");
+ Object.defineProperty(URL,"revokeObjectURL",{value:vi.fn(),configurable:true,writable:true});
+ render(<ProjectDetailView selection={{id:"p1",taskId:"t1"}}/>);
+ fireEvent.click(await screen.findByTestId("artifact-chip"));
+ await waitFor(()=>expect(document.querySelector("video")?.getAttribute("src")).toBe("blob:old-bytes"));
+ fireEvent.click(screen.getByTestId("project-detail-refresh"));
+ await waitFor(()=>expect(document.querySelector("video")?.getAttribute("src")).toBe("blob:new-bytes"));
+ expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:old-bytes");
+});

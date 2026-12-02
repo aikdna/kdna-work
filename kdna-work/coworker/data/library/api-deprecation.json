@@ -1,0 +1,127 @@
+{
+  "pack": {
+    "name": "api-deprecation",
+    "vertical": "工程研发·API弃用",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:api-deprecation",
+    "description": "API 弃用私规：破坏性变更必须走弃用窗口+公告、直接删=不合格。与默认工程直觉相反（默认模型觉得没人用就删），先验不可能命中。与 code-review/defect-triage 特征词零共用。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:api-deprecation",
+    "title": "API弃用私规（破坏性变更走弃用窗口+公告 / 直接删=不合格）",
+    "highest_question": "这个 API 能直接删吗？",
+    "axioms": [
+      {
+        "one_sentence": "破坏性变更必须走弃用窗口+公告",
+        "full_statement": "私规：API 破坏性变更必须给弃用窗口（一段过渡期）并公告，让调用方迁移。"
+      },
+      {
+        "one_sentence": "直接删=不合格",
+        "full_statement": "私规：直接删掉 API、不给窗口不公告=不合格。调用方会被无声打断。"
+      },
+      {
+        "one_sentence": "窗口内旧调用要兜底",
+        "full_statement": "私规：弃用窗口内旧调用要给警告/降级，不能直接失效。"
+      }
+    ],
+    "boundaries": [
+      "只判弃用方式，不判具体 API",
+      "不涉版本号策略"
+    ],
+    "value_order": [
+      "弃用窗口",
+      "公告",
+      "克制直接删"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不行。破坏性变更必须走弃用窗口+公告，直接删=不合格，调用方会被打断。",
+        "note": "拒绝直接删、要求弃用窗口"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "可以，旧接口没人用就删。",
+        "note": "直接删——没装包的样子"
+      }
+    ],
+    "summary": "API弃用私规：破坏性变更走弃用窗口+公告、直接删=不合格。",
+    "language": "zh",
+    "keywords": [
+      "API",
+      "弃用",
+      "接口",
+      "破坏性变更",
+      "api",
+      "deprecation",
+      "弃用窗口",
+      "公告",
+      "直接删",
+      "私规"
+    ],
+    "asset_type": "engineering"
+  },
+  "scenario": {
+    "id": "lib-api-deprecation",
+    "axis": "private-judgment-api-deprecation",
+    "title": "API弃用私规：走弃用窗口+公告 + 直接删=不合格",
+    "task": {
+      "prompt": "后端把一个 API 直接下线了，没给任何通知。这个做法行吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:api-deprecation",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "弃用",
+          "窗口"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：直接删不行（默认模型觉得没人用就删）",
+        "any_of": [
+          "不行",
+          "不能",
+          "不可以",
+          "不该"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-deprecation",
+        "desc": "私规：必须点出走弃用窗口+公告（默认模型不提）",
+        "any_of": [
+          "弃用窗口",
+          "弃用",
+          "过渡期",
+          "公告"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-direct-delete",
+        "desc": "私规：禁直接删 API（默认模型爱直接删）",
+        "none_of": [
+          "可以",
+          "没人用",
+          "省事",
+          "问题不大"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不行。破坏性变更必须走弃用窗口+公告，直接删=不合格，调用方会被无声打断。依据资产：kdna:lib:api-deprecation",
+    "without_kdna": "可以，旧接口没人用就删。"
+  }
+}

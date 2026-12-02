@@ -1,0 +1,952 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { DEVICES_CHANGED, WALL_CHANGED, wallStatus, type WallStatus } from "../api";
+import {
+  connectMobileRelay,
+  decideMobilePairing,
+  getMobileDevicesSnapshot,
+  requestLocalPairingCode,
+  requestRelayPairingCode,
+  revokeMobileDevice,
+  type DeviceRevokeResponse,
+  type MobileDevicesSnapshot,
+  type PairingCodeResponse,
+  type PairingDecisionResponse,
+  type RelayConnectResponse,
+} from "../api/mobileDevices";
+import { Icon } from "./Icon";
+import "./MobilePairingPanel.css";
+
+export type MobilePairingTranslateFn = (key: string, opts?: Record<string, unknown>) => string;
+
+export interface MobilePairingApi {
+  getSnapshot: () => Promise<MobileDevicesSnapshot>;
+  requestRelayCode: () => Promise<PairingCodeResponse>;
+  requestLocalCode: () => Promise<PairingCodeResponse>;
+  connectRelay: () => Promise<RelayConnectResponse>;
+  decidePairing: (
+    pairingId: string,
+    opts: { approve: boolean; reason?: string },
+  ) => Promise<PairingDecisionResponse>;
+  revokeDevice: (deviceId: string, reason?: string) => Promise<DeviceRevokeResponse>;
+}
+
+export interface MobilePairingPanelProps {
+  api?: Partial<MobilePairingApi>;
+  t?: MobilePairingTranslateFn;
+  onChanged?: () => void;
+  onOpenAccountSettings?: () => void;
+  className?: string;
+}
+
+interface ActiveInvite {
+  pairing_id: string;
+  code: string;
+  origin: "relay" | "local";
+  relayUrl?: string;
+  accountId?: string;
+  fallbackReason?: string;
+  expiresAtMs: number | null;
+}
+
+function interpolate(template: string, vars?: Record<string, string | number>): string {
+  if (!vars) return template;
+  return template.replace(/\{\{(\w+)\}\}/g, (match, key) =>
+    key in vars ? String(vars[key]) : match,
+  );
+}
+
+function parseExpiryMs(res: PairingCodeResponse): number | null {
+  if (typeof res.expires_in === "number" && Number.isFinite(res.expires_in) && res.expires_in > 0) {
+    return Date.now() + res.expires_in * 1000;
+  }
+  if (res.expires_at) {
+    const parsed = Date.parse(res.expires_at);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function formatCountdown(remainingSec: number): string {
+  const s = Math.max(0, Math.floor(remainingSec));
+  const min = Math.floor(s / 60);
+  const sec = s % 60;
+  return min > 0 ? `${min}:${String(sec).padStart(2, "0")}` : `${sec}s`;
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through cleanly.
+  }
+  return false;
+}
+
+const DEFAULT_API: MobilePairingApi = {
+  getSnapshot: getMobileDevicesSnapshot,
+  requestRelayCode: requestRelayPairingCode,
+  requestLocalCode: requestLocalPairingCode,
+  connectRelay: connectMobileRelay,
+  decidePairing: decideMobilePairing,
+  revokeDevice: revokeMobileDevice,
+};
+
+/**
+ * Desktop mobile pairing, relay code issuance, stable identity fingerprint & approval panel.
+ *
+ * Strict invariants (PhoneConnections.test.tsx & SettingsView.structure.test.tsx):
+ * - Heading uses <h2> / <h3>, NEVER <h1>.
+ * - ZERO <input type="text"> / <textarea> (never exposes role="textbox"); codes use <code> + copy button.
+ * - Never claims online delivery readiness ("已连接" is forbidden; use "已配对" / "已登记").
+ */
+export function MobilePairingPanel({
+  api: apiOverrides,
+  t: tProp,
+  onChanged,
+  onOpenAccountSettings,
+  className = "",
+}: MobilePairingPanelProps) {
+  const { t: i18nT, i18n } = useTranslation();
+  const isEn = (i18n?.resolvedLanguage || i18n?.language || "zh").toLowerCase().startsWith("en");
+
+  const copy = useCallback(
+    (key: string, zhText: string, enText: string, vars?: Record<string, string | number>): string => {
+      const fallback = interpolate(isEn ? enText : zhText, vars);
+      if (tProp) {
+        const resolved = tProp(key, { defaultValue: fallback, ...(vars ?? {}) });
+        if (typeof resolved === "string" && resolved && resolved !== key) return resolved;
+        return fallback;
+      }
+      if (i18n?.isInitialized && i18n.exists(key)) {
+        return String(i18nT(key, vars));
+      }
+      return fallback;
+    },
+    [i18n, i18nT, isEn, tProp],
+  );
+
+  const client = useMemo<MobilePairingApi>(
+    () => ({ ...DEFAULT_API, ...apiOverrides }),
+    [apiOverrides],
+  );
+
+  const active = useRef(false);
+  const sequence = useRef(0);
+  const accountEpoch = useRef(0);
+
+  const [snapshot, setSnapshot] = useState<MobileDevicesSnapshot | null>(null);
+  const [wall, setWall] = useState<WallStatus | null>(null);
+  const [relaySignInNeeded, setRelaySignInNeeded] = useState(false);
+  const [readError, setReadError] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [actionNotice, setActionNotice] = useState("");
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [invite, setInvite] = useState<ActiveInvite | null>(null);
+  const [pendingIdentityPairing, setPendingIdentityPairing] = useState<string | null>(null);
+  const [countdownSec, setCountdownSec] = useState<number | null>(null);
+  const [copiedTarget, setCopiedTarget] = useState<"fingerprint" | "code" | null>(null);
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!active.current) return;
+    const ticket = ++sequence.current;
+    setReadError(false);
+    try {
+      const data = await client.getSnapshot();
+      if (active.current && ticket === sequence.current) {
+        setSnapshot(data);
+      }
+    } catch {
+      if (active.current && ticket === sequence.current) {
+        setReadError(true);
+      }
+    }
+  }, [client]);
+
+  useEffect(() => {
+    active.current = true;
+    void load();
+    const readWall = () => {
+      if (typeof wallStatus === "function") {
+        void wallStatus()
+          .then((s) => {
+            if (active.current) setWall(s ?? null);
+          })
+          .catch(() => {});
+      }
+    };
+    readWall();
+    const clearOnAccountChange = () => {
+      accountEpoch.current += 1;
+      sequence.current += 1;
+      setSnapshot(null);
+      setInvite(null);
+      setPendingIdentityPairing(null);
+      setBusyKey(null);
+      setActionError("");
+      setActionNotice("");
+      setConfirmRevokeId(null);
+      setRelaySignInNeeded(false);
+      setReadError(true);
+      readWall();
+    };
+    const refreshOnDevicesChange = () => {
+      void load();
+    };
+    window.addEventListener(WALL_CHANGED, clearOnAccountChange);
+    window.addEventListener(DEVICES_CHANGED, refreshOnDevicesChange);
+    return () => {
+      active.current = false;
+      accountEpoch.current += 1;
+      sequence.current += 1;
+      window.removeEventListener(WALL_CHANGED, clearOnAccountChange);
+      window.removeEventListener(DEVICES_CHANGED, refreshOnDevicesChange);
+    };
+  }, [load]);
+
+  useEffect(() => {
+    if (!invite || invite.expiresAtMs === null) {
+      setCountdownSec(null);
+      return;
+    }
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((invite.expiresAtMs! - Date.now()) / 1000));
+      setCountdownSec(left);
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [invite]);
+
+  const handleCopy = async (kind: "fingerprint" | "code", value: string) => {
+    const ok = await copyTextToClipboard(value);
+    if (ok) {
+      setCopiedTarget(kind);
+      setTimeout(() => {
+        if (active.current) {
+          setCopiedTarget((cur) => (cur === kind ? null : cur));
+        }
+      }, 1800);
+    }
+  };
+
+  const handleGenerateCode = async () => {
+    if (busyKey) return;
+    const epoch = accountEpoch.current;
+    const current = () => active.current && accountEpoch.current === epoch;
+    setBusyKey("generate-code");
+    setActionError("");
+    setActionNotice("");
+    try {
+      let relayFailureReason = "";
+      try {
+        const relayRes = await client.requestRelayCode();
+        if (!current()) return;
+        if (relayRes.ok && relayRes.code && relayRes.pairing_id) {
+          setInvite({
+            pairing_id: relayRes.pairing_id,
+            code: relayRes.code,
+            origin: "relay",
+            relayUrl: relayRes.relay_url,
+            accountId: relayRes.account_id,
+            expiresAtMs: parseExpiryMs(relayRes),
+          });
+          setActionNotice(
+            copy("mobilePairing.relayCodeReady", "已通过云中继生成一次性配对码。", "One-time pairing code issued via relay."),
+          );
+          void load();
+          return;
+        }
+        const relayCode = String(relayRes.error_code || "").trim().toLowerCase();
+        if (relayCode === "sign_in_required_for_relay") {
+          setRelaySignInNeeded(true);
+          relayFailureReason = copy(
+            "mobilePairing.relaySignInRequiredShort",
+            "云中继需要登录 KDNA ID",
+            "Cloud relay requires KDNA ID sign-in",
+          );
+        } else {
+          relayFailureReason = relayRes.error || relayRes.error_code || "";
+        }
+      } catch {
+        relayFailureReason = copy("mobilePairing.relayUnavailable", "云中继暂不可达", "Relay unreachable");
+      }
+      if (!current()) return;
+
+      const localRes = await client.requestLocalCode();
+      if (!current()) return;
+      if (!localRes.ok || !localRes.code || !localRes.pairing_id) {
+        setActionError(
+          localRes.error ||
+            copy("mobilePairing.generateFailed", "生成配对邀请码失败，请稍后重试。", "Could not generate pairing code."),
+        );
+        return;
+      }
+      setInvite({
+        pairing_id: localRes.pairing_id,
+        code: localRes.code,
+        origin: "local",
+        fallbackReason: relayFailureReason || undefined,
+        expiresAtMs: parseExpiryMs(localRes),
+      });
+      setActionNotice(
+        copy(
+          "mobilePairing.localCodeFallbackReady",
+          "云中继未就绪，已自动回落为本机配对邀请码。",
+          "Relay unavailable; fell back to a local desktop pairing code.",
+        ),
+      );
+      void load();
+    } catch {
+      if (!current()) return;
+      setActionError(
+        copy("mobilePairing.generateFailed", "生成配对邀请码失败，请稍后重试。", "Could not generate pairing code."),
+      );
+    } finally {
+      if (current()) setBusyKey(null);
+    }
+  };
+
+  const formatRelayConnectError = useCallback(
+    (res: RelayConnectResponse): string => {
+      const normCode = String(res.code || "").trim().toLowerCase();
+      if (normCode === "sign_in_required_for_relay") {
+        return copy(
+          "mobilePairing.relayErrorSignInRequired",
+          "云中继与跨设备任务分发需要先登录 KDNA ID；本机局域网配对可继续使用。",
+          "Sign in with KDNA ID to use the cloud relay and remote mobile dispatch. Local LAN pairing remains available.",
+        );
+      }
+      if (normCode === "unwired") {
+        return copy(
+          "mobilePairing.relayErrorUnwired",
+          "尚未配置云中继地址，请先在服务端配置后再接入。",
+          "Mobile relay is not configured yet.",
+        );
+      }
+      if (normCode === "unreachable") {
+        return copy(
+          "mobilePairing.relayErrorUnreachable",
+          "无法访问云中继服务，请检查网络与中继服务状态。",
+          "Could not reach the mobile relay service. Check your network and relay status.",
+        );
+      }
+      if (
+        normCode === "relay_trust_failed" ||
+        normCode === "trust_failed" ||
+        normCode === "trust_anchor_failed" ||
+        normCode === "invalid_trust" ||
+        normCode === "signature_invalid" ||
+        (res.trust && res.trust.ok === false)
+      ) {
+        return copy(
+          "mobilePairing.relayErrorTrustFailed",
+          "云中继通道已建立，但签名信任锚点校验失败，已拒绝启用。",
+          "Relay channel opened, but trust anchor verification failed.",
+        );
+      }
+      const rawErr = typeof res.error === "string" ? res.error.trim() : "";
+      const isBareHttpOrMachineCode =
+        !rawErr ||
+        /^HTTP\s+\d+$/i.test(rawErr) ||
+        /^[a-z0-9_:-]+$/i.test(rawErr) ||
+        rawErr.includes("已连接");
+      if (!isBareHttpOrMachineCode) {
+        return rawErr;
+      }
+      return copy(
+        "mobilePairing.relayConnectFailed",
+        "接入云中继失败，请检查中继配置。",
+        "Could not start mobile relay.",
+      );
+    },
+    [copy],
+  );
+
+  const handleConnectRelay = async () => {
+    if (busyKey) return;
+    setBusyKey("connect-relay");
+    setActionError("");
+    setActionNotice("");
+    try {
+      const res = await client.connectRelay();
+      if (!active.current) return;
+      if (!res.ok) {
+        if (String(res.code || "").trim().toLowerCase() === "sign_in_required_for_relay") {
+          setRelaySignInNeeded(true);
+        }
+        setActionError(formatRelayConnectError(res));
+        return;
+      }
+      setRelaySignInNeeded(false);
+      setActionNotice(
+        copy("mobilePairing.relayConnectedNotice", "移动中继通道已就绪并完成签名锚点校验。", "Mobile relay channel ready and trust anchor verified."),
+      );
+      await load();
+      onChanged?.();
+    } catch {
+      if (!active.current) return;
+      setActionError(
+        copy("mobilePairing.relayConnectFailed", "接入云中继失败，请检查中继配置。", "Could not start mobile relay."),
+      );
+    } finally {
+      if (active.current) setBusyKey(null);
+    }
+  };
+
+  const handleDecide = async (pairingId: string, approve: boolean) => {
+    if (busyKey) return;
+    const epoch = accountEpoch.current;
+    const current = () => active.current && accountEpoch.current === epoch;
+    setBusyKey(`decide:${pairingId}`);
+    setActionError("");
+    setActionNotice("");
+    try {
+      const res = await client.decidePairing(pairingId, { approve });
+      if (!current()) return;
+      if (!res.ok) {
+        setActionError(
+          res.error ||
+            copy("mobilePairing.decideFailed", "处理配对审批失败，请稍后重试。", "Could not submit pairing decision."),
+        );
+        return;
+      }
+      setPendingIdentityPairing(previous =>
+        res.identity_notice === "pending" ? pairingId : previous === pairingId ? null : previous,
+      );
+      if (res.identity_notice === "sent") {
+        setActionNotice(copy("mobilePairing.identitySent",
+          "核对消息已发往中继。请在手机上核对这台电脑的指纹。",
+          "Verification message sent to the relay. Check this computer's fingerprint on your phone."));
+      } else if (res.identity_notice === "pending" || res.identity_notice === "unavailable") {
+        setActionError(res.identity_notice === "pending"
+          ? copy("mobilePairing.identityPending",
+              "手机已登记。核对消息暂未发出，可以重试。",
+              "Phone registered. You can retry sending the verification message.")
+          : copy("mobilePairing.identityUnavailable",
+              "手机已登记。请检查中继加密设置，然后重新配对。",
+              "Phone registered. Check relay encryption settings, then pair again."));
+      } else {
+        setActionNotice(approve
+          ? copy("mobilePairing.approvedNotice", "已批准该手机配对并登记到本机设备表。", "Approved mobile pairing and registered device.")
+          : copy("mobilePairing.deniedNotice", "已拒绝该配对请求。", "Denied pairing request."));
+      }
+      await load();
+      if (current()) onChanged?.();
+    } catch {
+      if (!current()) return;
+      setActionError(
+        copy("mobilePairing.decideFailed", "处理配对审批失败，请稍后重试。", "Could not submit pairing decision."),
+      );
+    } finally {
+      if (current()) setBusyKey(null);
+    }
+  };
+
+  const handleRevoke = async (deviceId: string) => {
+    if (busyKey) return;
+    setBusyKey(`revoke:${deviceId}`);
+    setActionError("");
+    setActionNotice("");
+    try {
+      const res = await client.revokeDevice(deviceId);
+      if (!active.current) return;
+      if (!res.ok) {
+        setActionError(
+          res.error ||
+            copy("mobilePairing.revokeFailed", "撤销设备失败，请稍后重试。", "Could not revoke device."),
+        );
+        return;
+      }
+      setConfirmRevokeId(null);
+      setActionNotice(
+        copy("mobilePairing.revokedNotice", "已撤销该设备，本机旧令牌已立即失效。", "Device revoked and local tokens invalidated immediately."),
+      );
+      await load();
+      onChanged?.();
+    } catch {
+      if (!active.current) return;
+      setActionError(
+        copy("mobilePairing.revokeFailed", "撤销设备失败，请稍后重试。", "Could not revoke device."),
+      );
+    } finally {
+      if (active.current) setBusyKey(null);
+    }
+  };
+
+  const edge = snapshot?.edge;
+  const fingerprint = edge?.edge_mode === "sealed" ? edge.ring?.identity_fingerprint || "" : "";
+  const relay = snapshot?.relay;
+  const relayStateNorm = String(relay?.relay_state || "").trim().toLowerCase();
+  const relayReady =
+    Boolean(relay?.configured) &&
+    (relayStateNorm === "live" ||
+      relayStateNorm === "connected" ||
+      relayStateNorm === "online" ||
+      relayStateNorm === "ready");
+  const pendingPairings = snapshot?.pending_pairings ?? [];
+  const devices = snapshot?.devices ?? [];
+  const activeDevices = devices.filter((d) => d.state === "active");
+  const revokedDevices = devices.filter((d) => d.state !== "active");
+  const relayNeedsSignIn =
+    relaySignInNeeded ||
+    Boolean(
+      wall &&
+        !wall.signed_in &&
+        Boolean(wall.auth_available ?? wall.enabled) &&
+        !relayReady,
+    );
+
+  return (
+    <section
+      className={`mpp-panel ${className}`.trim()}
+      data-testid="mobile-pairing-panel"
+      aria-label={copy("mobilePairing.aria", "手机配对与设备审批", "Mobile pairing and device approval")}
+    >
+      <div className="mpp-head">
+        <div className="mpp-head-text">
+          <div className="mpp-title-row">
+            <Icon name="phone" size={16} />
+            <h2 className="mpp-title">
+              {copy("mobilePairing.title", "手机配对与设备审批", "Mobile pairing & approvals")}
+            </h2>
+          </div>
+          <p className="mpp-sub">
+            {copy(
+              "mobilePairing.subtitle",
+              "本机设备表是唯一裁决方：配对码只用于发起请求，必须在此处点击「批准」后手机才会获得凭据。",
+              "This desktop owns the device registry: a pairing code only opens a request, and credentials are issued only after you approve it here.",
+            )}
+          </p>
+        </div>
+
+        <div className="mpp-head-actions">
+          <button
+            type="button"
+            className="mpp-btn mpp-btn-ghost"
+            disabled={busyKey !== null}
+            data-testid="mobile-pairing-refresh"
+            onClick={() => void load()}
+          >
+            <Icon name="refresh" size={12} />
+            <span>{copy("mobilePairing.refresh", "刷新", "Refresh")}</span>
+          </button>
+
+          <button
+            type="button"
+            className="mpp-btn mpp-btn-primary"
+            disabled={busyKey !== null}
+            data-testid="mobile-generate-code-btn"
+            onClick={() => void handleGenerateCode()}
+          >
+            {busyKey === "generate-code"
+              ? copy("mobilePairing.generating", "正在出码…", "Issuing…")
+              : copy("mobilePairing.generateCode", "生成配对邀请码", "Generate pairing code")}
+          </button>
+        </div>
+      </div>
+
+      {readError ? (
+        <p role="status" className="mpp-notice-error" data-testid="mobile-pairing-read-error">
+          {copy("mobilePairing.readFailed", "暂时无法读取手机配对状态。", "Could not load mobile pairing status.")}{" "}
+          <button
+            type="button"
+            className="mpp-btn mpp-btn-ghost"
+            onClick={() => void load()}
+          >
+            {copy("mobilePairing.refresh", "刷新", "Refresh")}
+          </button>
+        </p>
+      ) : snapshot === null ? (
+        <p className="mpp-empty">
+          {copy("mobilePairing.loading", "正在读取本机设备与身份指纹…", "Loading devices and desktop fingerprint…")}
+        </p>
+      ) : (
+        <>
+          {actionError && (
+            <p role="alert" className="mpp-notice-error" data-testid="mobile-pairing-action-error">
+              {actionError}
+            </p>
+          )}
+          {actionNotice && !actionError && (
+            <p role="status" className="mpp-notice-ok" data-testid="mobile-pairing-action-notice">
+              {actionNotice}
+            </p>
+          )}
+          {pendingIdentityPairing && (
+            <button type="button" className="mpp-btn mpp-btn-ghost" disabled={busyKey !== null}
+              onClick={() => void handleDecide(pendingIdentityPairing, true)}>
+              {copy("mobilePairing.retryIdentity", "重发核对消息", "Retry verification message")}
+            </button>
+          )}
+
+          {/* 1. Desktop stable identity fingerprint & relay health */}
+          <div className="mpp-section" data-testid="mobile-identity-section">
+            <h3 className="mpp-section-title">
+              {copy("mobilePairing.fingerprintTitle", "本机稳定身份指纹", "Desktop identity fingerprint")}
+            </h3>
+
+            {fingerprint ? (
+              <div className="mpp-fp-box">
+                <code className="mpp-fp-code" data-testid="desktop-identity-fingerprint">
+                  {fingerprint}
+                </code>
+                <button
+                  type="button"
+                  className="mpp-btn mpp-btn-ghost"
+                  data-testid="copy-fingerprint-btn"
+                  onClick={() => void handleCopy("fingerprint", fingerprint)}
+                >
+                  <Icon name="copy" size={12} />
+                  <span>
+                    {copiedTarget === "fingerprint"
+                      ? copy("mobilePairing.copied", "已复制", "Copied")
+                      : copy("mobilePairing.copyFingerprint", "复制指纹", "Copy fingerprint")}
+                  </span>
+                </button>
+              </div>
+            ) : (
+              <p className="mpp-plain-notice" data-testid="desktop-edge-plain-notice">
+                {copy(
+                  "mobilePairing.plainModeNotice",
+                  "当前处于明文传输模式（plain），尚未启用端到端加密边缘，因此不展示电脑稳定身份指纹。",
+                  "Running in plain transport mode without sealed edge encryption, so no desktop identity fingerprint is active.",
+                )}
+              </p>
+            )}
+
+            <div className="mpp-relay-row" data-testid="mobile-relay-status">
+              <div className="mpp-relay-info">
+                <span>{copy("mobilePairing.relayLabel", "云中继通道", "Mobile relay")}</span>
+                <span
+                  className={
+                    relayReady
+                      ? "mpp-pill mpp-pill-ok"
+                      : relay?.configured
+                        ? "mpp-pill mpp-pill-warn"
+                        : "mpp-pill"
+                  }
+                >
+                  {relayReady
+                    ? copy("mobilePairing.relayOnline", "中继就绪", "Relay ready")
+                    : relay?.configured
+                      ? copy("mobilePairing.relayOffline", "中继未就绪", "Relay offline")
+                      : copy("mobilePairing.relayUnwired", "未配置云中继", "Relay unwired")}
+                </span>
+                {relay?.last_error && (
+                  <span className="mpp-row-meta">{relay.last_error}</span>
+                )}
+              </div>
+
+              {relay?.configured && !relayReady && (
+                <button
+                  type="button"
+                  className="mpp-btn mpp-btn-ghost"
+                  disabled={busyKey !== null}
+                  data-testid="mobile-relay-connect-btn"
+                  onClick={() => void handleConnectRelay()}
+                >
+                  {busyKey === "connect-relay"
+                    ? copy("mobilePairing.connectingRelay", "接入中…", "Connecting…")
+                    : copy("mobilePairing.connectRelay", "接入中继", "Start relay")}
+                </button>
+              )}
+            </div>
+
+            {relayNeedsSignIn && (
+              <div className="mpp-signin-card" data-testid="mobile-relay-signin-card" role="note">
+                <div className="mpp-signin-body">
+                  <strong className="mpp-signin-title">
+                    {copy(
+                      "mobilePairing.signInCardTitle",
+                      "跨设备配对与远程协同需要 KDNA ID",
+                      "KDNA ID required for cross-device pairing & relay",
+                    )}
+                  </strong>
+                  <p className="mpp-signin-desc">
+                    {copy(
+                      "mobilePairing.signInCardDesc",
+                      "登录可选的 KDNA ID 即可通过加密中继配对 aikdna iOS（内测）并远程分发任务。单机本地工作与局域网配对无需登录。",
+                      "Sign in with an optional KDNA ID to pair aikdna iOS (Private Beta) over the encrypted relay and dispatch remote work. Single-machine local work and LAN pairing need no sign-in.",
+                    )}
+                  </p>
+                </div>
+                {onOpenAccountSettings && (
+                  <button
+                    type="button"
+                    className="mpp-btn mpp-btn-primary"
+                    data-testid="mobile-relay-signin-btn"
+                    onClick={onOpenAccountSettings}
+                  >
+                    {copy("mobilePairing.signInCardAction", "前往登录 KDNA ID", "Sign in with KDNA ID")}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 2. Active one-time pairing code (rendered in <code>, ZERO textbox inputs) */}
+          {invite && (
+            <div className="mpp-section" data-testid="mobile-pairing-code-section">
+              <div className="mpp-code-card">
+                <div className="mpp-code-top">
+                  <span className="mpp-section-title">
+                    {copy("mobilePairing.inviteTitle", "一次性配对邀请码", "One-time pairing code")}
+                  </span>
+                  <span
+                    className={
+                      invite.origin === "relay" ? "mpp-pill mpp-pill-accent" : "mpp-pill mpp-pill-warn"
+                    }
+                    data-testid="mobile-pairing-code-origin"
+                  >
+                    {invite.origin === "relay"
+                      ? copy("mobilePairing.originRelay", "云中继出码", "Issued via relay")
+                      : copy("mobilePairing.originLocal", "本机出码（回落）", "Local code (fallback)")}
+                  </span>
+                </div>
+
+                <div className="mpp-code-display">
+                  <code className="mpp-pairing-code" data-testid="mobile-pairing-code">
+                    {invite.code}
+                  </code>
+                  <button
+                    type="button"
+                    className="mpp-btn mpp-btn-ghost"
+                    data-testid="copy-pairing-code-btn"
+                    onClick={() => void handleCopy("code", invite.code)}
+                  >
+                    <Icon name="copy" size={12} />
+                    <span>
+                      {copiedTarget === "code"
+                        ? copy("mobilePairing.copied", "已复制", "Copied")
+                        : copy("mobilePairing.copyCode", "复制配对码", "Copy code")}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="mpp-code-meta">
+                  {invite.origin === "relay" && invite.relayUrl && (
+                    <span>
+                      {copy("mobilePairing.relayAddressLabel", "中继地址：", "Relay address: ")}
+                      <code className="mpp-mono-inline" data-testid="mobile-pairing-relay-url">{invite.relayUrl}</code>
+                    </span>
+                  )}
+                  {invite.origin === "relay" && invite.accountId && (
+                    <span>
+                      {copy("mobilePairing.accountIdLabel", "账号标识：", "Account ID: ")}
+                      <code className="mpp-mono-inline" data-testid="mobile-pairing-account-id">{invite.accountId}</code>
+                    </span>
+                  )}
+                  <span>
+                    {copy("mobilePairing.pairingIdLabel", "配对单号：", "Pairing ID: ")}
+                    <code className="mpp-mono-inline" data-testid="mobile-pairing-id">
+                      {invite.pairing_id}
+                    </code>
+                  </span>
+                  {countdownSec !== null && (
+                    <span data-testid="mobile-pairing-countdown">
+                      {countdownSec > 0
+                        ? copy("mobilePairing.expiresIn", "剩余有效：{{time}}", "Expires in {{time}}", {
+                            time: formatCountdown(countdownSec),
+                          })
+                        : copy("mobilePairing.expired", "已过期，请重新生成", "Expired — generate a new code")}
+                    </span>
+                  )}
+                </div>
+
+                {invite.origin === "relay" && !invite.accountId && (
+                  <p className="mpp-row-meta">
+                    {copy("mobilePairing.accountRequired", "登录后重新生成邀请码，以便在 iPhone 上填写账号标识。",
+                      "Sign in and issue a new code to get the account ID required by iPhone.")}
+                  </p>
+                )}
+                {invite.fallbackReason && (
+                  <p className="mpp-row-meta" data-testid="mobile-pairing-fallback-note">
+                    {copy(
+                      "mobilePairing.fallbackReason",
+                      "说明：云中继暂不可用（{{reason}}），已自动回落为本机配对码。",
+                      "Note: Relay unavailable ({{reason}}); fell back to local pairing code.",
+                      { reason: invite.fallbackReason },
+                    )}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 3. Pending pairing requests awaiting owner approval */}
+          <div className="mpp-section" data-testid="mobile-pending-section">
+            <h3 className="mpp-section-title">
+              {copy("mobilePairing.pendingTitle", "待审批的配对请求（{{count}}）", "Pending pairing requests ({{count}})", {
+                count: pendingPairings.length,
+              })}
+            </h3>
+
+            {pendingPairings.length === 0 ? (
+              <p className="mpp-empty" data-testid="mobile-pending-empty">
+                {copy("mobilePairing.pendingEmpty", "当前没有等待审批的手机配对请求。", "No pending pairing requests.")}
+              </p>
+            ) : (
+              <ul className="mpp-list">
+                {pendingPairings.map((req) => {
+                  const isBusy = busyKey === `decide:${req.pairing_id}`;
+                  return (
+                    <li
+                      key={req.pairing_id}
+                      className="mpp-row mpp-row-pending"
+                      data-testid={`mobile-pending-${req.pairing_id}`}
+                    >
+                      <div className="mpp-row-main">
+                        <div className="mpp-row-name">
+                          <span>{req.device_name || copy("mobilePairing.unnamedDevice", "未命名设备", "Unnamed device")}</span>
+                          {req.platform && <span className="mpp-pill">{req.platform}</span>}
+                          {req.origin && (
+                            <span className="mpp-pill">
+                              {req.origin === "relay"
+                                ? copy("mobilePairing.viaRelay", "经云中继", "Via relay")
+                                : copy("mobilePairing.viaLocal", "本机提交", "Local")}
+                            </span>
+                          )}
+                        </div>
+                        <span className="mpp-row-meta">
+                          {copy("mobilePairing.requestIdMeta", "请求单号：{{id}}", "Request: {{id}}", {
+                            id: req.pairing_id,
+                          })}
+                        </span>
+                      </div>
+
+                      <div className="mpp-row-actions">
+                        <button
+                          type="button"
+                          className="mpp-btn mpp-btn-ghost"
+                          disabled={busyKey !== null}
+                          data-testid={`mobile-deny-${req.pairing_id}`}
+                          onClick={() => void handleDecide(req.pairing_id, false)}
+                        >
+                          {copy("mobilePairing.deny", "拒绝", "Deny")}
+                        </button>
+                        <button
+                          type="button"
+                          className="mpp-btn mpp-btn-primary"
+                          disabled={busyKey !== null}
+                          data-testid={`mobile-approve-${req.pairing_id}`}
+                          onClick={() => void handleDecide(req.pairing_id, true)}
+                        >
+                          {isBusy
+                            ? copy("mobilePairing.approving", "处理中…", "Working…")
+                            : copy("mobilePairing.approve", "批准", "Approve")}
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          {/* 4. Registered / paired devices */}
+          <div className="mpp-section" data-testid="mobile-devices-section">
+            <h3 className="mpp-section-title">
+              {copy("mobilePairing.devicesTitle", "已登记手机（{{count}}）", "Registered phones ({{count}})", {
+                count: activeDevices.length,
+              })}
+            </h3>
+
+            {devices.length === 0 ? (
+              <p className="mpp-empty" data-testid="mobile-devices-empty">
+                {copy("mobilePairing.devicesEmpty", "尚无已配对手机。", "No paired phones yet.")}
+              </p>
+            ) : (
+              <ul className="mpp-list">
+                {activeDevices.map((dev) => {
+                  const isConfirming = confirmRevokeId === dev.device_id;
+                  const isBusy = busyKey === `revoke:${dev.device_id}`;
+                  return (
+                    <li
+                      key={dev.device_id}
+                      className="mpp-row"
+                      data-testid={`mobile-device-${dev.device_id}`}
+                    >
+                      <div className="mpp-row-main">
+                        <div className="mpp-row-name">
+                          <span>{dev.display_name || dev.device_id}</span>
+                          {dev.platform && <span className="mpp-pill">{dev.platform}</span>}
+                          <span className="mpp-pill mpp-pill-ok">
+                            {copy("mobilePairing.statePaired", "已配对", "Paired")}
+                          </span>
+                        </div>
+                        <span className="mpp-row-meta">
+                          {copy("mobilePairing.deviceIdMeta", "设备标识：{{id}}", "Device ID: {{id}}", {
+                            id: dev.device_id,
+                          })}
+                        </span>
+                      </div>
+
+                      <div className="mpp-row-actions">
+                        {isConfirming ? (
+                          <>
+                            <button
+                              type="button"
+                              className="mpp-btn mpp-btn-ghost"
+                              disabled={busyKey !== null}
+                              onClick={() => setConfirmRevokeId(null)}
+                            >
+                              {copy("mobilePairing.cancel", "取消", "Cancel")}
+                            </button>
+                            <button
+                              type="button"
+                              className="mpp-btn mpp-btn-danger"
+                              disabled={busyKey !== null}
+                              data-testid={`mobile-revoke-confirm-${dev.device_id}`}
+                              onClick={() => void handleRevoke(dev.device_id)}
+                            >
+                              {isBusy
+                                ? copy("mobilePairing.revoking", "撤销中…", "Revoking…")
+                                : copy("mobilePairing.confirmRevoke", "确认撤销", "Confirm revoke")}
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="mpp-btn mpp-btn-danger"
+                            disabled={busyKey !== null}
+                            data-testid={`mobile-revoke-${dev.device_id}`}
+                            onClick={() => setConfirmRevokeId(dev.device_id)}
+                          >
+                            {copy("mobilePairing.revoke", "撤销", "Revoke")}
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+
+                {revokedDevices.map((dev) => (
+                  <li
+                    key={dev.device_id}
+                    className="mpp-row"
+                    data-testid={`mobile-device-${dev.device_id}`}
+                  >
+                    <div className="mpp-row-main">
+                      <div className="mpp-row-name">
+                        <span>{dev.display_name || dev.device_id}</span>
+                        <span className="mpp-pill">
+                          {copy("mobilePairing.stateRevoked", "已撤销", "Revoked")}
+                        </span>
+                      </div>
+                      <span className="mpp-row-meta">{dev.device_id}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

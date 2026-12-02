@@ -1,0 +1,419 @@
+.kdna-personal-section {
+  width: 100%;
+  min-width: 0;
+  margin: 0 auto var(--space-7);
+  padding-bottom: var(--space-6);
+  border-bottom: var(--hairline) solid var(--line);
+  color: var(--ink);
+}
+.kdna-personal-section *,
+.kdna-personal-panel *,
+.kdna-personal-recovery-panel * { box-sizing: border-box; }
+
+.kdna-personal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-5);
+  margin-bottom: var(--space-4);
+}
+.kdna-personal-header h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: calc(var(--text-body) * 1.08);
+  font-weight: 600;
+}
+.kdna-personal-header h2 svg { color: var(--accent); }
+.kdna-personal-header p {
+  margin: var(--space-2) 0 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: 1.7;
+}
+
+.kdna-personal-primary,
+.kdna-personal-secondary,
+.kdna-personal-text,
+.kdna-personal-icon {
+  font: inherit;
+  cursor: pointer;
+}
+.kdna-personal-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 38px;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+.kdna-personal-primary:disabled { opacity: .5; cursor: default; }
+.kdna-personal-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: var(--space-2) var(--space-3);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-caption);
+}
+.kdna-personal-secondary:hover:not(:disabled) { background: var(--panel); }
+.kdna-personal-secondary:disabled { opacity: .5; cursor: default; }
+.kdna-personal-text {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--text-caption);
+}
+.kdna-personal-text:disabled { opacity: .5; cursor: default; }
+.kdna-personal-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+}
+.kdna-personal-icon:hover { background: var(--panel); color: var(--ink); }
+
+.kdna-personal-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  padding: var(--space-7) var(--space-5);
+  border: var(--hairline) dashed var(--line-strong);
+  border-radius: var(--radius-md);
+  text-align: center;
+  background: var(--panel);
+}
+.kdna-personal-empty-illustration { width: 120px; height: 96px; opacity: .9; }
+.kdna-personal-empty h3 { margin: 0; font-size: var(--text-body); }
+.kdna-personal-empty p {
+  max-width: 36em;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: 1.75;
+}
+
+.kdna-personal-groups,
+.kdna-personal-versions ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+.kdna-personal-group {
+  display: grid;
+  gap: var(--space-2);
+}
+.kdna-personal-row {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+}
+.kdna-personal-row-main {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.kdna-personal-row-main:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.kdna-personal-lock {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.kdna-personal-row-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.kdna-personal-row-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.kdna-personal-row-copy small { color: var(--muted); font-size: var(--text-caption); }
+.kdna-personal-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-left: calc(30px + var(--space-3));
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.kdna-personal-badges { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.kdna-personal-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 1px 7px;
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-pill, 999px);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-micro);
+}
+button.kdna-personal-badge { cursor: pointer; font: inherit; }
+.kdna-personal-badge.is-warn {
+  border-color: var(--warn-ink);
+  color: var(--warn-ink);
+  background: var(--warn-soft);
+}
+.kdna-personal-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-left: calc(30px + var(--space-3));
+}
+.kdna-personal-row-actions small { color: var(--muted); font-size: var(--text-micro); }
+.kdna-personal-versions {
+  margin-left: calc(30px + var(--space-3));
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.kdna-personal-versions > summary { cursor: pointer; min-height: 30px; display: flex; align-items: center; }
+.kdna-personal-versions ul { margin-top: var(--space-2); }
+.kdna-personal-versions .kdna-personal-row { background: transparent; }
+
+.kdna-personal-pending {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: var(--hairline) solid var(--warn-ink);
+  border-left: 3px solid var(--warn-ink);
+  border-radius: var(--radius-md);
+  background: var(--warn-soft);
+  color: var(--ink);
+}
+.kdna-personal-pending p { margin: 0; color: var(--muted); font-size: var(--text-caption); line-height: 1.7; }
+
+.kdna-personal-other-heading {
+  margin: var(--space-5) 0 var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  letter-spacing: .02em;
+}
+.kdna-personal-reader-actions { margin-top: var(--space-6); padding-top: var(--space-4); border-top: var(--hairline) solid var(--line); }
+.kdna-personal-muted { color: var(--muted); font-size: var(--text-caption); line-height: 1.7; }
+.kdna-personal-eyebrow { margin: 0; color: var(--muted); font-size: var(--text-caption); }
+.kdna-personal-error {
+  margin: var(--space-3) 0;
+  padding: var(--space-3) var(--space-4);
+  border: var(--hairline) solid var(--line-strong);
+  border-left: 3px solid var(--danger);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: var(--ink);
+  font-size: var(--text-caption);
+  line-height: 1.7;
+}
+.kdna-personal-error p { margin: 0 0 var(--space-2); }
+.kdna-personal-technical { margin-top: var(--space-2); color: var(--muted); }
+.kdna-personal-technical > summary { cursor: pointer; min-height: 28px; display: flex; align-items: center; }
+.kdna-personal-technical code { overflow-wrap: anywhere; font-size: var(--text-micro); }
+
+.kdna-personal-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
+  background: color-mix(in srgb, var(--ink) 28%, transparent);
+}
+.kdna-personal-dialog {
+  position: relative;
+  width: min(560px, 100%);
+  max-height: min(88vh, 820px);
+  overflow: auto;
+  padding: var(--space-5);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-lg, 14px);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, .24);
+}
+.kdna-personal-dialog h2 { margin: 0 0 var(--space-2); font-size: calc(var(--text-body) * 1.08); }
+.kdna-personal-dialog p { margin: 0 0 var(--space-3); color: var(--muted); font-size: var(--text-caption); line-height: 1.75; }
+.kdna-personal-dialog-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.kdna-personal-dialog-heading p { margin: var(--space-1) 0 0; }
+.kdna-personal-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+.kdna-personal-footer-stack { align-items: stretch; flex-direction: column; }
+.kdna-personal-footer-stack .kdna-personal-primary,
+.kdna-personal-footer-stack .kdna-personal-secondary { width: 100%; }
+
+.kdna-personal-panel {
+  width: min(720px, 100%);
+  margin: 0 auto;
+  padding: var(--space-6) 0 var(--space-8);
+  color: var(--ink);
+}
+.kdna-personal-panel h1 {
+  margin: 0 0 var(--space-3);
+  font-size: calc(var(--text-body) * 1.35);
+  font-weight: 600;
+  letter-spacing: -.015em;
+}
+.kdna-personal-boundary {
+  margin: 0 0 var(--space-4);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: 1.8;
+}
+.kdna-personal-notice {
+  margin: 0 0 var(--space-5);
+  padding: var(--space-4);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+}
+.kdna-personal-notice strong { display: block; margin-bottom: var(--space-2); font-size: var(--text-caption); }
+.kdna-personal-notice p { margin: 0; color: var(--muted); font-size: var(--text-caption); line-height: 1.8; }
+.kdna-personal-form { display: grid; gap: var(--space-4); }
+.kdna-personal-field { display: grid; gap: var(--space-1); }
+.kdna-personal-field > span { font-size: var(--text-caption); font-weight: 600; }
+.kdna-personal-field input,
+.kdna-personal-field textarea,
+.kdna-personal-field select {
+  width: 100%;
+  min-height: 38px;
+  padding: var(--space-2) var(--space-3);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-caption);
+}
+.kdna-personal-field textarea { min-height: 92px; resize: vertical; }
+.kdna-personal-field small { color: var(--muted); font-size: var(--text-micro); line-height: 1.6; }
+.kdna-personal-slot-note { margin: 0; color: var(--muted); font-size: var(--text-caption); }
+.kdna-personal-slot-note code { overflow-wrap: anywhere; }
+.kdna-personal-check { display: flex; align-items: flex-start; gap: var(--space-2); font-size: var(--text-caption); line-height: 1.6; cursor: pointer; }
+.kdna-personal-check input { margin-top: 3px; }
+
+.kdna-personal-receipt { display: grid; gap: var(--space-2); margin: var(--space-4) 0; }
+.kdna-personal-receipt > div { display: grid; grid-template-columns: 7em minmax(0, 1fr); gap: var(--space-3); }
+.kdna-personal-receipt dt { color: var(--muted); font-size: var(--text-caption); }
+.kdna-personal-receipt dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: var(--text-caption); font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); }
+
+.kdna-personal-recovery {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-lg, 14px);
+  background: var(--paper);
+}
+.kdna-personal-recovery-heading { display: flex; align-items: center; gap: var(--space-3); }
+.kdna-personal-recovery-heading h2 { margin: 0; font-size: calc(var(--text-body) * 1.08); }
+.kdna-personal-recovery-heading .kdna-personal-lock { width: 38px; height: 38px; }
+.kdna-personal-code {
+  padding: var(--space-4);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  color: var(--ink);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: clamp(13px, 2.4vw, 18px);
+  font-weight: 600;
+  letter-spacing: .06em;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.kdna-personal-code-actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.kdna-personal-code-meta { color: var(--muted); font-size: var(--text-micro); }
+.kdna-personal-verify { color: var(--muted); font-size: var(--text-caption); display: flex; gap: var(--space-3); flex-wrap: wrap; }
+.kdna-personal-verify[data-state="ok"] { color: var(--ok); }
+.kdna-personal-verify[data-state="failed"] { color: var(--danger); }
+.kdna-personal-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3);
+  border-left: 3px solid var(--warn-ink);
+  background: var(--warn-soft);
+  color: var(--ink);
+  font-size: var(--text-caption);
+  line-height: 1.7;
+}
+.kdna-personal-warning svg { flex: none; margin-top: 2px; color: var(--warn-ink); }
+.kdna-personal-success-illustration { width: 160px; height: 120px; margin-bottom: var(--space-3); }
+.kdna-personal-recovery-panel { width: min(640px, 100%); }
+.kdna-personal-recovery-panel .kdna-personal-recovery { border: 0; padding: 0; }
+
+@media (max-width: 720px) {
+  .kdna-personal-header { flex-direction: column; }
+  .kdna-personal-row-meta,
+  .kdna-personal-row-actions,
+  .kdna-personal-versions { padding-left: 0; margin-left: 0; }
+  .kdna-personal-receipt > div { grid-template-columns: 1fr; gap: 2px; }
+  .kdna-personal-dialog { padding: var(--space-4); }
+  .kdna-personal-panel { padding-top: var(--space-4); }
+}
+
+/* F4-2b2b import: two header actions (import + save) and the inspected slots. */
+.kdna-personal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.kdna-personal-slots {
+  margin: var(--space-2) 0 0;
+  padding-left: 1.1em;
+  color: var(--ink);
+  font-size: var(--text-caption);
+}
+.kdna-personal-slots li { margin: 2px 0; }
+.kdna-personal-slots small { color: var(--muted); }

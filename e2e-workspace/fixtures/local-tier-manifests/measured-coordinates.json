@@ -1,0 +1,46 @@
+{
+  "source_commit": "2058f26358177c17bfe230488a27fa5787ff3661",
+  "historical_index": {
+    "path": "e2e-evidence/17q-local-tier-20260921/index.json",
+    "sha256": "a6ab84a3813fa35a053e47a37996c7dd595fefe4ea782c776668cb2532b318df"
+  },
+  "limitation": "The B1 sweep captured the model-layer digest and size, not a full distribution manifest. Historical full manifests are not available locally; current snapshots are not historical measurement evidence.",
+  "models": [
+    {
+      "model": "qwen3.5:4b",
+      "model_layer_digest": "sha256:81fb60c7daa80fc1123380b98970b320ae233409f0f71a72ed7b9b0d62f40490",
+      "model_layer_bytes": 3389971840,
+      "total_bytes": 3389983735,
+      "quant": "Q4_K_M",
+      "bench": [
+        {
+          "path": "e2e-workspace/fixtures/local-tier-manifests/measurement-sources/sweep-1785846162.json",
+          "sha256": "cc7d7456bfa8937bb4b484bfd163da307df5f6edcb553234b1893cdfd7cca833"
+        },
+        {
+          "path": "e2e-workspace/fixtures/local-tier-manifests/measurement-sources/sweep-1785846684.json",
+          "sha256": "68d19dafa472aa18028fca9b4d2209d0aa2bf66ea6c5791b51c0b98789358c23"
+        }
+      ],
+      "historical_full_manifest": null
+    },
+    {
+      "model": "llama3.2:3b",
+      "model_layer_digest": "sha256:dde5aa3fc5ffc17176b5e8bdc82f587b24b2678c6c66101bf7da77af9f7ccdff",
+      "model_layer_bytes": 2019377376,
+      "total_bytes": 2019393189,
+      "quant": "Q4_K_M",
+      "bench": [
+        {
+          "path": "e2e-workspace/fixtures/local-tier-manifests/measurement-sources/sweep-1785847396.json",
+          "sha256": "ae20066ce978db6245b56af4bccddc17fa7b4a174b1478d99680136b774a105b"
+        },
+        {
+          "path": "e2e-workspace/fixtures/local-tier-manifests/measurement-sources/sweep-1785847651.json",
+          "sha256": "fac0f2a6d8b827bc3107fd155528b50b3ef4b024f0e4a4522df584f5694da5ef"
+        }
+      ],
+      "historical_full_manifest": null
+    }
+  ]
+}

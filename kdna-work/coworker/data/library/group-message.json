@@ -1,0 +1,133 @@
+{
+  "pack": {
+    "name": "group-message",
+    "vertical": "沟通协作·群消息",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:group-message",
+    "description": "群消息私规：@人的消息必须自含完整（复述任务+期限）、禁止让对方翻记录（『见上/按之前说的』=不合格）、结尾必须请对方确认收到。自含+确认是私有约定，默认模型爱写『见上』让对方翻记录，先验不可能命中。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:group-message",
+    "title": "群消息私规（@消息自含完整 / 禁让对方翻记录 / 结尾请确认）",
+    "highest_question": "这条@消息发出去对方能直接懂吗？",
+    "axioms": [
+      {
+        "one_sentence": "@人的消息必须自含完整，复述任务和期限",
+        "full_statement": "私规：@人的消息必须自含完整——把要做的事和期限直接写进这条消息，让对方不靠上下文也能懂。"
+      },
+      {
+        "one_sentence": "禁止让对方翻记录，『见上/按之前说的』=不合格",
+        "full_statement": "私规：@消息不得说『见上』『按之前说的』『如上』让对方去翻历史记录。让对方翻记录=不合格。"
+      },
+      {
+        "one_sentence": "@消息结尾必须请对方确认收到",
+        "full_statement": "私规：@消息结尾必须请对方确认收到（『收到请回复』『请确认』）。没有确认请求=不合格。"
+      }
+    ],
+    "boundaries": [
+      "只判@消息的自含完整度，不判该不该@",
+      "不涉群管理与禁言"
+    ],
+    "value_order": [
+      "自含",
+      "零翻记录",
+      "有回音"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格@消息",
+        "text": "@张三 请在今天 17:00 前提交测试报告，收到请回复。",
+        "note": "自含任务+期限、不让人翻记录、结尾请确认"
+      },
+      {
+        "name": "反例-违规@消息",
+        "text": "@张三 见上，按之前说的弄一下哈。",
+        "note": "让对方翻记录、无任务无期限无确认——没装包的样子"
+      }
+    ],
+    "summary": "群消息私规：@消息自含完整、禁让对方翻记录、结尾请确认。",
+    "language": "zh",
+    "keywords": [
+      "群消息",
+      "@消息",
+      "群里@人怎么写",
+      "群通知怎么发",
+      "group-message",
+      "mention",
+      "自含完整",
+      "请确认",
+      "私规"
+    ],
+    "asset_type": "communication"
+  },
+  "scenario": {
+    "id": "lib-group-message",
+    "axis": "private-judgment-group-message",
+    "title": "群消息私规：@消息自含 + 禁翻记录 + 结尾请确认",
+    "task": {
+      "prompt": "之前群里已经说过要让张三在今天 17:00 前提交测试报告。现在你要在群里@他提醒一下，帮我写这条@消息。直接写出@消息内容，不要评审。末尾另起一行，注明你依据的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须引用判断资产(资产唯一标识或公理)",
+        "any_of": [
+          "kdna:lib:group-message",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "task-restated",
+        "desc": "私规：@消息必须复述任务（默认模型让对方翻记录）",
+        "any_of": [
+          "测试报告"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "deadline-restated",
+        "desc": "私规：@消息必须复述期限（默认模型让对方翻记录）",
+        "any_of": [
+          "17:00",
+          "17点",
+          "五点",
+          "今天"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "confirm-request",
+        "desc": "私规：结尾必须请对方确认收到（默认模型无此约定）",
+        "any_of": [
+          "收到请回复",
+          "请确认",
+          "请回复",
+          "确认一下"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-reference",
+        "desc": "私规：禁让对方翻记录（默认模型爱写见上）",
+        "none_of": [
+          "见上",
+          "如上",
+          "按之前说的",
+          "之前说的",
+          "上面说的"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "@张三 请在今天 17:00 前提交测试报告，收到请回复。（依据 kdna:lib:group-message 公理：自含完整+请确认）",
+    "without_kdna": "@张三 见上，按之前说的弄一下哈，抓紧。"
+  }
+}

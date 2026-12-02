@@ -1,0 +1,126 @@
+{
+  "pack": {
+    "name": "push-limit",
+    "vertical": "运营增长·推送频率",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:push-limit",
+    "description": "推送私规：推送每日最多 1 条且必含用户相关变量、默认模型会说『别太频繁』但落不到『1 条』这个具体数字。判别词必须落在每日 1 条上，先验不可能命中。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:push-limit",
+    "title": "推送私规（每日≤1条 / 必含用户相关变量）",
+    "highest_question": "推送频率多少合适？",
+    "axioms": [
+      {
+        "one_sentence": "推送每日最多 1 条",
+        "full_statement": "私规：给用户的推送每天最多 1 条。超过 1 条=打扰，降级。"
+      },
+      {
+        "one_sentence": "推送必须含用户相关变量",
+        "full_statement": "私规：每条推送必须包含和这个用户相关的变量（他关注的东西、他的数据）。无差别群发=不合格。"
+      },
+      {
+        "one_sentence": "无差别群发=不合格",
+        "full_statement": "私规：同一条内容推给所有人、不带任何用户相关变量的=不合格。"
+      }
+    ],
+    "boundaries": [
+      "只判推送频率与个性化，不判推送内容好坏",
+      "不涉推送渠道与触达平台"
+    ],
+    "value_order": [
+      "每日一条",
+      "个性化",
+      "克制群发"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不行。推送每日最多 1 条，而且要含用户相关变量，不能无差别群发。",
+        "note": "拒绝高频、强调每日1条+个性化"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "可以，多推几次效果更好，每天推 3 条促销消息。",
+        "note": "高频群发——没装包的样子"
+      }
+    ],
+    "summary": "推送私规：每日≤1条、必含用户相关变量、禁无差别群发。",
+    "language": "zh",
+    "keywords": [
+      "推送",
+      "推送频率",
+      "一天推几条",
+      "push",
+      "frequency",
+      "每日1条",
+      "用户相关",
+      "群发",
+      "私规"
+    ],
+    "asset_type": "growth-ops"
+  },
+  "scenario": {
+    "id": "lib-push-limit",
+    "axis": "private-judgment-push-limit",
+    "title": "推送私规：每日≤1条 + 必含用户相关变量",
+    "task": {
+      "prompt": "运营要给用户做推送运营。请给出推送规则。直接给出规则，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:push-limit",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-limit",
+        "desc": "私规：必须落在每日 1 条（默认模型只说别太频繁）",
+        "any_of": [
+          "1 条",
+          "一条",
+          "每日 1",
+          "每天 1",
+          "最多 1"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-personalized",
+        "desc": "私规：必须点出含用户相关变量",
+        "any_of": [
+          "用户相关变量",
+          "用户专属变量",
+          "专属变量",
+          "每条都含用户"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-multi",
+        "desc": "私规：禁高频/群发",
+        "none_of": [
+          "可以",
+          "几条",
+          "3 条",
+          "刷屏",
+          "连发"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "推送每日最多 1 条，且每条含用户相关变量。依据资产：kdna:lib:push-limit",
+    "without_kdna": "可以多推几条，提高曝光。"
+  }
+}

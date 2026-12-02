@@ -1,0 +1,90 @@
+.assistant-nav { display:flex; align-items:center; gap:11px; margin:8px 10px 3px; padding:11px 12px; text-align:left; color:var(--ink); border-radius:10px; min-height:59px; flex-shrink:0; background:transparent; box-shadow:inset 0 0 0 1px var(--line); }
+.assistant-nav:hover { background:color-mix(in srgb, var(--ink) 4%, transparent); }
+.assistant-nav.is-active { background:color-mix(in srgb, var(--ink) 7%, var(--paper)); box-shadow:inset 0 0 0 1px var(--line-strong); }
+.assistant-nav-icon { width:29px; height:29px; display:grid; place-items:center; border:1px solid var(--line-strong); border-radius:9px; flex:none; }
+.assistant-nav-label { min-width:0; display:flex; flex-direction:column; gap:2px; }
+.assistant-nav-label strong { font-size:14px; font-weight:600; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+/* **F-21（第 39 回合）**：超助那行的**副标题是文字**（说这个助手是干什么的）⇒ caption，不再是 11px。 */
+.assistant-nav-label small { font-size:var(--text-caption); color:var(--muted); }
+.assistant-page { flex:1; min-width:0; overflow:auto; padding:58px clamp(24px, 6vw, 88px) 48px; background:var(--panel); color:var(--ink); }
+.assistant-page-header, .assistant-tabs, .assistant-section { max-width:760px; margin-left:auto; margin-right:auto; }
+.assistant-page-header { display:flex; align-items:center; gap:15px; margin-bottom:32px; }
+.assistant-page-header h1 { font-size:24px; line-height:1.35; font-weight:600; letter-spacing:-.025em; overflow-wrap:anywhere; }
+.assistant-page-header p { color:var(--muted); margin-top:5px; font-size:13px; }
+.assistant-monogram { display:grid; place-items:center; width:48px; height:48px; background:var(--paper); border:1px solid var(--line); border-radius:14px; flex:none; color:var(--ink); font-size:21px; }
+.assistant-tabs { display:flex; gap:26px; border-bottom:1px solid var(--line); overflow-x:auto; }
+.assistant-tabs button { white-space:nowrap; padding:10px 0 13px; color:var(--muted); font-size:14px; border-bottom:2px solid transparent; }
+.assistant-tabs button[aria-current] { border-bottom-color:var(--ink); color:var(--ink); }
+.assistant-section { padding-top:38px; }
+.assistant-section h2 { font-size:18px; font-weight:600; margin-bottom:11px; }
+.assistant-section p { max-width:570px; color:var(--muted); font-size:14px; line-height:1.8; }
+.assistant-scope { margin-top:36px; padding-top:24px; border-top:1px solid var(--line); }
+.assistant-scope h2:not(:first-child) { margin-top:28px; }
+.assistant-naming { min-height:100dvh; display:grid; place-items:center; background:var(--panel); color:var(--ink); padding:40px 24px; }
+.assistant-naming-content { width:100%; max-width:420px; }
+.assistant-naming .assistant-monogram { margin-bottom:28px; }
+.assistant-naming h1 { font-size:26px; font-weight:600; margin:8px 0 14px; letter-spacing:-.025em; }
+.assistant-description { color:var(--muted); font-size:14px; line-height:1.8; margin-bottom:24px; }
+.assistant-name-form { max-width:420px; }
+.assistant-name-form label { display:block; margin-bottom:8px; font-size:13px; font-weight:500; }
+.assistant-name-form input { display:block; width:100%; background:var(--paper); border:1px solid var(--line-strong); border-radius:8px; color:var(--ink); padding:11px 12px; font-size:15px; }
+.assistant-name-form p { margin:10px 0 18px; }
+.assistant-name-form button { min-height:38px; }
+.assistant-page button:focus-visible, .assistant-nav:focus-visible, .assistant-name-form input:focus-visible, .assistant-name-form button:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+@media (max-width:680px) { .assistant-page { padding:48px 22px 32px; } .assistant-tabs { gap:20px; } .assistant-page-header { margin-bottom:22px; } }
+
+.assistant-history { display: grid; gap: 2px; }
+.assistant-history-row { display: flex; justify-content: space-between; gap: 16px; padding: 14px 0; text-align: start; border-bottom: 1px solid var(--line); background: transparent; }
+.assistant-history-row time { color: var(--muted); font-size: 12px; }
+.assistant-history-row:hover { color: var(--accent); }
+.assistant-phone [role=status] { min-height:26px; margin:12px 0; }
+.phone-device { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:12px; padding:18px 0; border-bottom:1px solid var(--line); }
+.phone-device label { display:flex; align-items:center; gap:12px; min-width:0; cursor:pointer; }
+.phone-device label span { display:grid; min-width:0; gap:5px; overflow-wrap:anywhere; }
+.phone-device small, .phone-task small { color:var(--muted); font-size:12px; }
+.phone-device input { accent-color:var(--accent); width:18px; height:18px; flex:none; }
+.phone-device:has(.phone-confirm) > label { grid-column:1 / -1; }
+.phone-confirm { grid-column:1 / -1; min-width:0; width:100%; }
+.phone-confirm .btn { margin:0 8px 8px 0; }
+.phone-dispatch { margin-top:32px; }
+.phone-dispatch label { display:block; font-size:14px; margin-bottom:12px; }
+.phone-dispatch textarea { width:100%; min-height:100px; resize:vertical; border:1px solid var(--line-strong); border-radius:10px; padding:13px; background:var(--paper); color:var(--ink); font:inherit; font-size:16px; }
+.phone-dispatch textarea:focus-visible, .phone-task summary:focus-visible, .phone-device input:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.phone-dispatch form > p { margin:10px 0 16px; }
+.phone-tasks { margin-top:28px; }
+.phone-task { padding:16px 0; border-top:1px solid var(--line); }
+.phone-task summary { display:flex; justify-content:space-between; gap:16px; cursor:pointer; list-style:revert; }
+.phone-task summary span { min-width:0; overflow-wrap:anywhere; }
+.phone-task small { flex:none; }
+.phone-task-provenance { color:var(--muted); font-size:var(--text-caption); overflow-wrap:anywhere; }
+.phone-task-result { color:var(--ink); overflow-wrap:anywhere; }
+.phone-task p { margin:12px 0; white-space:pre-wrap; }
+.phone-error code { overflow-wrap:anywhere; }
+.assistant-phone .btn { min-height:36px; touch-action:manipulation; }
+@media(max-width:680px) { .phone-device { align-items:flex-start; gap:12px; flex-wrap:wrap; } .assistant-phone .btn { min-height:44px; } }
+
+.phone-requests { margin:24px 0; border-top:1px solid var(--line); padding-top:20px; }
+.phone-requests h3 { font-size:15px; font-weight:600; }
+.phone-request { padding:16px 0; border-bottom:1px solid var(--line); }
+.phone-request p { margin:8px 0; }
+.phone-request code { font-size:12px; overflow-wrap:anywhere; }
+.phone-request-text { white-space:pre-wrap; color:var(--ink) !important; }
+.phone-request .btn { margin:8px 12px 8px 0; }
+
+/* The assistant uses the same subpage shell; sidebar/naming remain unchanged. */
+.assistant-page { padding:0; overflow:visible; background:transparent; }
+.assistant-page-header, .assistant-tabs, .assistant-section { max-width:none; }
+.assistant-page-header { margin-bottom:20px; gap:12px; }
+.assistant-page-header .assistant-monogram { width:36px; height:36px; border-radius:10px; font-size:17px; }
+.assistant-page-header p { margin:0; }
+.assistant-tabs { gap:24px; }
+.assistant-section { padding-top:24px; }
+.assistant-section h2 { font-size:17px; }
+.assistant-section p { font-size:13px; line-height:1.75; }
+.assistant-scope { margin-top:28px; padding-top:20px; }
+.assistant-phone [role=status]:empty { min-height:0; margin:0; }
+.assistant-phone > h2 { display:none; }
+.phone-request > p:first-child code { display:block; font-size:11px; color:var(--faint); margin-top:4px; }
+.phone-model-settings { margin:16px 0; }
+.phone-dispatch form { padding:20px; margin-top:12px; background:var(--panel); border:1px solid var(--line); border-radius:10px; }
+.assistant-page .phone-tasks { margin-top:24px; }

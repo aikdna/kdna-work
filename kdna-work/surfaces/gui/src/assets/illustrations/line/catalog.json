@@ -1,0 +1,2022 @@
+{
+  "title": "KDNA Work 线条插画库",
+  "prepared_at": "2026-10-03T13:54:21.859251+00:00",
+  "base_commit": "8e49d42d5f731015ba3e6772f27ea8e56a8c0aec",
+  "scope": "48 illustrations: 24 preserved from the accepted first library plus 24 creator reserve scenes. Five remain in current product use; all other assets are reserved, not feature-shipping evidence.",
+  "generation_tool": "built-in image_gen; reference-derived new scenes, originals preserved",
+  "theme": "Transparent alpha artwork recolored with CSS mask and current theme ink. One source per scene.",
+  "do_not_use_for": [
+    "loading",
+    "unreadable or failed data",
+    "unknown execution outcome",
+    "permission approval cards",
+    "search with no matches"
+  ],
+  "sources_note": "Local whitepaper text, including uncommitted D379–D381 maintenance drafts, informs product direction only; it is not evidence that a capability has shipped.",
+  "illustrations": [
+    {
+      "id": "project-collaboration",
+      "file": "project-collaboration.png",
+      "title": "项目协作",
+      "group": "work",
+      "composition": "hero",
+      "origin": "existing",
+      "integration": "in_use",
+      "status": "preserved",
+      "recommended_width_px": [
+        560,
+        800
+      ],
+      "purpose": "把背景、分工和进展放在同一项目里。",
+      "suggested_uses": [
+        "项目欢迎",
+        "项目创建方式介绍"
+      ],
+      "scene": "Open folder, two colleagues at one desk, task board, finished document.",
+      "source_basis": "已接受的项目欢迎页；DESIGN-JUDGMENTS §8",
+      "style_reference": "project-collaboration.png",
+      "prompt": null,
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "1d9b0e894854368fcaf992ec56065895f7841c10ccdbc4858d4bda099062ded7",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "task-start",
+      "file": "task-start.png",
+      "title": "开始一件工作",
+      "group": "work",
+      "composition": "scene",
+      "origin": "existing",
+      "integration": "in_use",
+      "status": "preserved",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "表达意图，开始普通任务。",
+      "suggested_uses": [
+        "新任务",
+        "通用工作入口"
+      ],
+      "scene": "One colleague with notebook and laptop; a continuous line carries the idea into three blank pages.",
+      "source_basis": "SessionIntro；DESIGN-JUDGMENTS §8",
+      "style_reference": "project-collaboration.png",
+      "prompt": null,
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "d5dff944d2bfe6f876284fcf9e47c632ab287041bff03955fccf4c365d1c8442",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "goal-path",
+      "file": "goal-path.png",
+      "title": "向目标推进",
+      "group": "work",
+      "composition": "scene",
+      "origin": "existing",
+      "integration": "in_use",
+      "status": "preserved",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "围绕目标规划并持续推进。",
+      "suggested_uses": [
+        "目标欢迎或真实空态"
+      ],
+      "scene": "Colleague holding a plan, curved route with stepping stones and a destination flag.",
+      "source_basis": "GoalsView",
+      "style_reference": "project-collaboration.png",
+      "prompt": null,
+      "natural_width_px": 2167,
+      "natural_height_px": 725,
+      "sha256": "8ab7ef8ba0bb8152f069ca099babd45310ec0abc7af0d624d926e984fff4f91a",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2167:725",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "automation-rhythm",
+      "file": "automation-rhythm.png",
+      "title": "周期工作的节奏",
+      "group": "work",
+      "composition": "scene",
+      "origin": "existing",
+      "integration": "in_use",
+      "status": "preserved",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "安排按规则重复开展的工作。",
+      "suggested_uses": [
+        "自动化首次介绍或真实空态"
+      ],
+      "scene": "Clock, source folder, task sheets, colleague and result along a continuous desk line.",
+      "source_basis": "ScheduledView",
+      "style_reference": "project-collaboration.png",
+      "prompt": null,
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "cc5ea0af5aca12bf3a56ed7a3c342b6b607520624789e77f15f7ea682c060ff7",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "employee-team",
+      "file": "employee-team.png",
+      "title": "各有分工的团队",
+      "group": "work",
+      "composition": "scene",
+      "origin": "existing",
+      "integration": "in_use",
+      "status": "preserved",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "认识协作的员工与分工。",
+      "suggested_uses": [
+        "员工名册真实空态",
+        "团队介绍"
+      ],
+      "scene": "Three colleagues with notebook, laptop and magnifying glass around one desk.",
+      "source_basis": "EmployeeRosterView",
+      "style_reference": "project-collaboration.png",
+      "prompt": null,
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "6b2aa05779ca95548e26d1239bea0aae3df790b385dd0dd55019770a2d80c3ac",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "judgment-library",
+      "file": "judgment-library.png",
+      "title": "自己的判断库",
+      "group": "kdna",
+      "composition": "hero",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        560,
+        800
+      ],
+      "purpose": "一个人可以持续持有和发展多套领域判断。",
+      "suggested_uses": [
+        "KDNA模式欢迎",
+        "判断资产库首次介绍",
+        "多领域组织导览"
+      ],
+      "scene": "A quiet personal study in one horizontal scene: a person at the left selects one thin folded-corner folio from a low open shelf at center. The shelf contains only three small groups of distinct folios, differentiated by simple circle, line and triangle tabs, never words. One folio lies open on a small reading surface to the right. Show deliberate selection and a modest personal collection, not a huge archive. The same distinctive thin folded-corner folio silhouette will recur across this family.",
+      "source_basis": "白皮书·核心主张/多领域判断；Work产品正文 §1双模式",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A quiet personal study in one horizontal scene: a person at the left selects one thin folded-corner folio from a low open shelf at center. The shelf contains only three small groups of distinct folios, differentiated by simple circle, line and triangle tabs, never words. One folio lies open on a small reading surface to the right. Show deliberate selection and a modest personal collection, not a huge archive. The same distinctive thin folded-corner folio silhouette will recur across this family.\nIntended meaning: 一个人可以持续持有和发展多套领域判断。\nComposition role: A generous page-introduction scene.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "eb0781da476529247dffb9efb358c98881b19d6f1f8eb1c3fc79896ef3a8abd0",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "judgment-co-create",
+      "file": "judgment-co-create.png",
+      "title": "共同形成判断",
+      "group": "kdna",
+      "composition": "hero",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        560,
+        800
+      ],
+      "purpose": "在案例比较与对话中，与Agent共同形成新的判断。",
+      "suggested_uses": [
+        "创建KDNA介绍",
+        "访谈开场",
+        "比较案例导览"
+      ],
+      "scene": "One thoughtful person seated on the left, holding a pencil over two different simple example cards at the center of the desk. A modest open laptop on the right shows only an empty speech bubble outline, representing an AI conversation without a robot or face. The person draws a new simple connection on a separate folded-corner folio between the cards and laptop. Show comparison and thinking, not dictation, copying, completion or a magic transformation. Keep the composition open and calm.",
+      "source_basis": "判断时代主文 §共同创造；创作主文 §3/§16",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: One thoughtful person seated on the left, holding a pencil over two different simple example cards at the center of the desk. A modest open laptop on the right shows only an empty speech bubble outline, representing an AI conversation without a robot or face. The person draws a new simple connection on a separate folded-corner folio between the cards and laptop. Show comparison and thinking, not dictation, copying, completion or a magic transformation. Keep the composition open and calm.\nIntended meaning: 在案例比较与对话中，与Agent共同形成新的判断。\nComposition role: A generous page-introduction scene.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "ae64f8398d8733f95f8df22fd7d8ae26ca91152b1426e6cfada1fdef57bdad28",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "material-distillation",
+      "file": "material-distillation.png",
+      "title": "从材料中提炼",
+      "group": "kdna",
+      "composition": "scene",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "从获准使用的材料形成有范围的判断，保留原始材料。",
+      "suggested_uses": [
+        "材料创作入口",
+        "提炼方式说明"
+      ],
+      "scene": "A small open book and two loose source sheets on the left remain intact. In the center, a single pair of human hands deliberately selects and arranges two small notes. On the right sits one clean folded-corner folio with only one large branching relationship drawn inside and two restrained tabs. Link the arrangement with a light tabletop line, not arrows, funnels, conveyor belts or a machine. The source sheets are clearly not being stuffed wholesale into the folio.",
+      "source_basis": "创作主文 §3/§13；Work产品正文 §8",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A small open book and two loose source sheets on the left remain intact. In the center, a single pair of human hands deliberately selects and arranges two small notes. On the right sits one clean folded-corner folio with only one large branching relationship drawn inside and two restrained tabs. Link the arrangement with a light tabletop line, not arrows, funnels, conveyor belts or a machine. The source sheets are clearly not being stuffed wholesale into the folio.\nIntended meaning: 从获准使用的材料形成有范围的判断，保留原始材料。\nComposition role: A small supporting scene with one clear focal action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "211641a9cf15758473a2677e3a95a88190162f6264353d5e4dbfd02ed7a398bb",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "judgment-reading",
+      "file": "judgment-reading.png",
+      "title": "看懂判断与条件",
+      "group": "kdna",
+      "composition": "scene",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "理解一份判断的主张、条件和适用边界。",
+      "suggested_uses": [
+        "资产阅读介绍",
+        "概述空态",
+        "条件与例外说明"
+      ],
+      "scene": "A large open folded-corner folio at the center on a simple reading stand. A person on the left uses a thin pointer or bookmark to follow one main line. Two small margin note cards on the right are visibly connected to different places on that line, suggesting conditions and exceptions. Keep all marks abstract and sparse, no readable writing, no checkmarks, no scoring. Emphasize careful reading rather than a path to a triumphant destination.",
+      "source_basis": "白皮书 §6；Reader产品正文 §阅读目的",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A large open folded-corner folio at the center on a simple reading stand. A person on the left uses a thin pointer or bookmark to follow one main line. Two small margin note cards on the right are visibly connected to different places on that line, suggesting conditions and exceptions. Keep all marks abstract and sparse, no readable writing, no checkmarks, no scoring. Emphasize careful reading rather than a path to a triumphant destination.\nIntended meaning: 理解一份判断的主张、条件和适用边界。\nComposition role: A small supporting scene with one clear focal action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "d197812994ed5d4ba131ac690b58ba1edf13b83c83eb2f2f19ae2a0a9aafb85b",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "judgment-selection",
+      "file": "judgment-selection.png",
+      "title": "为当前任务选择判断",
+      "group": "kdna",
+      "composition": "scene",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "明确选择这次任务适用的判断，文件和任务保持独立。",
+      "suggested_uses": [
+        "选择判断导览",
+        "附加资产说明",
+        "任务采用前介绍"
+      ],
+      "scene": "Three separate folded-corner folios lie on the left. A human hand deliberately moves exactly one selected folio into the middle, beside an open laptop and a separate task sheet on the right. Two unselected folios remain behind. The selected folio and task sheet must remain visibly separate objects. No checkmarks, automatic arrows, gears or implied activation glow.",
+      "source_basis": "采用与演进主文 §任务采用；Work产品正文 §1",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: Three separate folded-corner folios lie on the left. A human hand deliberately moves exactly one selected folio into the middle, beside an open laptop and a separate task sheet on the right. Two unselected folios remain behind. The selected folio and task sheet must remain visibly separate objects. No checkmarks, automatic arrows, gears or implied activation glow.\nIntended meaning: 明确选择这次任务适用的判断，文件和任务保持独立。\nComposition role: A small supporting scene with one clear focal action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "c862e6deaa581269a5c398586d145fb308d446f4b2a8419db65e3a39826991a2",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "judgment-revision",
+      "file": "judgment-revision.png",
+      "title": "让判断继续发展",
+      "group": "kdna",
+      "composition": "scene",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "把反馈形成可审阅的修订候选，并保留之前的版本。",
+      "suggested_uses": [
+        "判断迭代介绍",
+        "反馈转为候选",
+        "版本维护导览"
+      ],
+      "scene": "At the left, one intact closed folded-corner folio rests safely on a low shelf. In the center, a person places a small feedback note beside an open new folio. On the right side of that new folio, a pencil edits one small branching relationship while the rest remains undisturbed. Show a single intentional localized update with an older edition still present. No circular infinity arrow, growing machine, checkmark or automatic learning symbol.",
+      "source_basis": "采用与演进主文 §反馈/修订；Work产品正文 §1连续工作",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: At the left, one intact closed folded-corner folio rests safely on a low shelf. In the center, a person places a small feedback note beside an open new folio. On the right side of that new folio, a pencil edits one small branching relationship while the rest remains undisturbed. Show a single intentional localized update with an older edition still present. No circular infinity arrow, growing machine, checkmark or automatic learning symbol.\nIntended meaning: 把反馈形成可审阅的修订候选，并保留之前的版本。\nComposition role: A small supporting scene with one clear focal action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "dd20a568801a0ea33c85a896b6c3a41e47e67a61b979928a241b4daa2f33cdf6",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "portable-judgment",
+      "file": "portable-judgment.png",
+      "title": "把判断带走",
+      "group": "kdna",
+      "composition": "scene",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "持有独立文件，在支持它的工作环境之间携带和使用。",
+      "suggested_uses": [
+        "导出与带走说明",
+        "跨工具使用介绍"
+      ],
+      "scene": "A clearly recognizable folded-corner folio is held by a human hand in the center. A modest laptop sits separately on the left and a simple upright desktop screen on the right. Keep generous open space between the three groups, with only one low ground line connecting the composition, no universal network, wires, platform logos, replication copies or success symbols. The folio, not either device, is the focal object.",
+      "source_basis": "创新主文 §独立文件；产品版本正文 §取得与使用",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A clearly recognizable folded-corner folio is held by a human hand in the center. A modest laptop sits separately on the left and a simple upright desktop screen on the right. Keep generous open space between the three groups, with only one low ground line connecting the composition, no universal network, wires, platform logos, replication copies or success symbols. The folio, not either device, is the focal object.\nIntended meaning: 持有独立文件，在支持它的工作环境之间携带和使用。\nComposition role: A small supporting scene with one clear focal action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "abe1d1713fba549ab02b17773409ce5dd7aded1c1940370d7c046abd2fa6d37c",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "judgment-exchange",
+      "file": "judgment-exchange.png",
+      "title": "发现与借鉴判断",
+      "group": "kdna",
+      "composition": "hero",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        560,
+        800
+      ],
+      "purpose": "阅读、比较不同作者的判断作品，形成自己的选择。",
+      "suggested_uses": [
+        "资产发现导览",
+        "共享作品介绍",
+        "外部资产阅读欢迎"
+      ],
+      "scene": "A small open display table holds three distinct folded-corner folio covers on simple book stands. A curious reader stands on the right and leafs through one selected folio, while the other works remain on display. A second distant small folio on a stand can suggest another author, but no crowd, seller, cash, price tags, logos or automatic approval marks. Calm independent discovery and study, not a marketplace transaction.",
+      "source_basis": "定位主文·分享/采用；产品版本正文·不同作者解读",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A small open display table holds three distinct folded-corner folio covers on simple book stands. A curious reader stands on the right and leafs through one selected folio, while the other works remain on display. A second distant small folio on a stand can suggest another author, but no crowd, seller, cash, price tags, logos or automatic approval marks. Calm independent discovery and study, not a marketplace transaction.\nIntended meaning: 阅读、比较不同作者的判断作品，形成自己的选择。\nComposition role: A generous page-introduction scene.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "4ef0987f8cedf689fc1d65e4e08b6cc74c9d2d81aeef86a059937e1cf014d720",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "materials-workbench",
+      "file": "materials-workbench.png",
+      "title": "理清手头材料",
+      "group": "work",
+      "composition": "scene",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "理解并组织手头的资料，让当前任务有清楚的起点。",
+      "suggested_uses": [
+        "资料分析任务导览",
+        "未来材料入口"
+      ],
+      "scene": "A top-down-leaning editorial still life: a notebook with a few abstract lines on the left, three overlapping source sheets with simple tabs in the center, and a tidy single outline page on the right. One hand uses a paper clip to group related sheets, with a pencil resting nearby. Preserve the original sheets. No specialized folded-corner judgment folio, no arrows, magic or checkmarks.",
+      "source_basis": "Work产品正文 §1基础能力",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A top-down-leaning editorial still life: a notebook with a few abstract lines on the left, three overlapping source sheets with simple tabs in the center, and a tidy single outline page on the right. One hand uses a paper clip to group related sheets, with a pencil resting nearby. Preserve the original sheets. No specialized folded-corner judgment folio, no arrows, magic or checkmarks.\nIntended meaning: 理解并组织手头的资料，让当前任务有清楚的起点。\nComposition role: A small supporting scene with one clear focal action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "aa9489ca7bfcc91b4f850ca2202040f0396c70de588ae3149953c75616cc266f",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "creative-studio",
+      "file": "creative-studio.png",
+      "title": "把内容做成作品",
+      "group": "work",
+      "composition": "hero",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        560,
+        800
+      ],
+      "purpose": "通过写作与专业制作，把内容表达成可使用的作品。",
+      "suggested_uses": [
+        "创作任务介绍",
+        "专业表达能力介绍",
+        "作品入口欢迎"
+      ],
+      "scene": "One colleague standing at an uncluttered creative workbench. A single large landscape composition board is the center focal point, with a small manuscript page on the left and exactly three simple storyboard frames arranged as a short strip on the right. The colleague adjusts one sheet on the board. Represent writing, visual composition and sequence through objects, without app UI, file extensions, labels, logos or finished-success marks. No brushes splashes or lavish art-studio clutter.",
+      "source_basis": "Work产品正文 §3；产品分工·专业引擎",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: One colleague standing at an uncluttered creative workbench. A single large landscape composition board is the center focal point, with a small manuscript page on the left and exactly three simple storyboard frames arranged as a short strip on the right. The colleague adjusts one sheet on the board. Represent writing, visual composition and sequence through objects, without app UI, file extensions, labels, logos or finished-success marks. No brushes splashes or lavish art-studio clutter.\nIntended meaning: 通过写作与专业制作，把内容表达成可使用的作品。\nComposition role: A generous page-introduction scene.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "51b9833f9a6039916605d4d035b020f286bc7cc3e4c4d69dad7717e0cdad46e0",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "careful-revision",
+      "file": "careful-revision.png",
+      "title": "保留原稿，继续修改",
+      "group": "work",
+      "composition": "scene",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "把具体反馈落实到新稿，同时保留原稿。",
+      "suggested_uses": [
+        "成果修改导览",
+        "另存修订介绍"
+      ],
+      "scene": "An intact original manuscript clipped neatly at the left. A second draft is open flat at the center with a human hand using a pencil to change one small rectangular area. A single feedback note points toward the changed area on the right. The two editions are physically distinct and both remain complete. Use a short tabletop line. No branching judgment diagram, score, stamp, delete mark or final acceptance check.",
+      "source_basis": "Work产品正文 §3/§2；ProjectFeedbackPanel",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: An intact original manuscript clipped neatly at the left. A second draft is open flat at the center with a human hand using a pencil to change one small rectangular area. A single feedback note points toward the changed area on the right. The two editions are physically distinct and both remain complete. Use a short tabletop line. No branching judgment diagram, score, stamp, delete mark or final acceptance check.\nIntended meaning: 把具体反馈落实到新稿，同时保留原稿。\nComposition role: A small supporting scene with one clear focal action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "9e43138e5af6a582702608fdd4077461b1886a0bda5dcd713c887fe1bbd4c641",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "continue-work",
+      "file": "continue-work.png",
+      "title": "接着上次的工作",
+      "group": "work",
+      "composition": "scene",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "回到保留的材料、草稿和上下文，继续工作。",
+      "suggested_uses": [
+        "持续助手首次介绍",
+        "继续工作导览"
+      ],
+      "scene": "A quiet desk after a pause: a large open workbook with a ribbon bookmark is centered, two previous pages are neatly held by a clip on the left, and a pencil with a small cup sits to the right. A hand enters gently from the right to turn the bookmarked page. The scene feels ready to continue, not already running. No circular arrows, progress spinner, clock, success mark or repaired-connection symbol.",
+      "source_basis": "Work产品正文 §1连续工作；超级助手入口",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A quiet desk after a pause: a large open workbook with a ribbon bookmark is centered, two previous pages are neatly held by a clip on the left, and a pencil with a small cup sits to the right. A hand enters gently from the right to turn the bookmarked page. The scene feels ready to continue, not already running. No circular arrows, progress spinner, clock, success mark or repaired-connection symbol.\nIntended meaning: 回到保留的材料、草稿和上下文，继续工作。\nComposition role: A small supporting scene with one clear focal action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "b9c89292e171215b628aef02f87d037207a5a4cc15fc0f955bcbc5d122ee4033",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "connected-tools",
+      "file": "connected-tools.png",
+      "title": "把工具接到工作台",
+      "group": "work",
+      "composition": "scene",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "在明确连接范围后，将工具和资料入口用于工作。",
+      "suggested_uses": [
+        "连接器首次介绍",
+        "MCP接入导览"
+      ],
+      "scene": "A laptop and an open work page on a compact desk at the left. A single simple cable runs along the baseline toward a small organizer box on the right containing one envelope and one calendar sheet with blank squares. Show the cable resting near its socket, with no light, checkmark or implied completed authorization. No brand logos, clouds, network mesh or multiple dangling plugs.",
+      "source_basis": "IntegrationsView/ConnectorsSection现有入口",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A laptop and an open work page on a compact desk at the left. A single simple cable runs along the baseline toward a small organizer box on the right containing one envelope and one calendar sheet with blank squares. Show the cable resting near its socket, with no light, checkmark or implied completed authorization. No brand logos, clouds, network mesh or multiple dangling plugs.\nIntended meaning: 在明确连接范围后，将工具和资料入口用于工作。\nComposition role: A small supporting scene with one clear focal action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "cddbf671e1de05cb32ce989ffa1b63559f6e961234a3c379ea59e65dc0af62e8",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "mobile-continuity",
+      "file": "mobile-continuity.png",
+      "title": "手机与桌面接续",
+      "group": "work",
+      "composition": "scene",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "在不同设备上围绕同一份工作继续交流。",
+      "suggested_uses": [
+        "手机与渠道首次介绍",
+        "配对前说明"
+      ],
+      "scene": "A smartphone upright on the left and an open laptop on the right, both oriented toward one shared paper document at the center. A loose continuous ground line gently passes beneath them. Screens are quiet blank outlines, with at most one simple message bubble on the phone. Keep devices separated by open space. No connection lights, arrows, checkmarks, locks or platform logos.",
+      "source_basis": "PhoneConnections/AssistantPhoneContact现有入口",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A smartphone upright on the left and an open laptop on the right, both oriented toward one shared paper document at the center. A loose continuous ground line gently passes beneath them. Screens are quiet blank outlines, with at most one simple message bubble on the phone. Keep devices separated by open space. No connection lights, arrows, checkmarks, locks or platform logos.\nIntended meaning: 在不同设备上围绕同一份工作继续交流。\nComposition role: A small supporting scene with one clear focal action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "8bbe5267ade3859c67c1841b1647b34b39d30a362edf1390cfd06a8d141a8a11",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "deliverables-shelf",
+      "file": "deliverables-shelf.png",
+      "title": "成果有处可找",
+      "group": "work",
+      "composition": "compact",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        160,
+        280
+      ],
+      "purpose": "让用户知道成果会收纳在哪里，空位等待真实作品。",
+      "suggested_uses": [
+        "成果区已确认空态",
+        "项目成果首次介绍"
+      ],
+      "scene": "A low simple document rack occupies the center, with two visibly empty compartments and one loose blank outline sheet leaning beside it. A single small label clip and a pencil provide context. Generous transparent space, no people, no trophies, no checkmarks, no claimed finished deliverables, no folder tree or detailed filing cabinet.",
+      "source_basis": "RightRail任务文件空态；ProjectHomeContent成果区",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A low simple document rack occupies the center, with two visibly empty compartments and one loose blank outline sheet leaning beside it. A single small label clip and a pencil provide context. Generous transparent space, no people, no trophies, no checkmarks, no claimed finished deliverables, no folder tree or detailed filing cabinet.\nIntended meaning: 让用户知道成果会收纳在哪里，空位等待真实作品。\nComposition role: A compact still life for an introduction or a confirmed empty state. Keep it sparse and immediately recognizable.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "f055768e401bff79965f7f0e0bcba1fdf377b4e67713f8b83b0411d9885290e0",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "quiet-inbox",
+      "file": "quiet-inbox.png",
+      "title": "安静的收件托盘",
+      "group": "work",
+      "composition": "compact",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        160,
+        280
+      ],
+      "purpose": "当前没有待处理事项，仍然清楚下一条事项会在哪里出现。",
+      "suggested_uses": [
+        "收件箱已确认空态"
+      ],
+      "scene": "One shallow empty paper inbox tray sits along a light baseline. A small upright blank note card rests at its back edge and a single bent paper clip sits to the side. Very sparse, no envelope bursting out, no stack of completed work, no checkmark, celebration, bell, confetti or person. Quiet readiness rather than everything in life being completed.",
+      "source_basis": "InboxView真实空状态",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: One shallow empty paper inbox tray sits along a light baseline. A small upright blank note card rests at its back edge and a single bent paper clip sits to the side. Very sparse, no envelope bursting out, no stack of completed work, no checkmark, celebration, bell, confetti or person. Quiet readiness rather than everything in life being completed.\nIntended meaning: 当前没有待处理事项，仍然清楚下一条事项会在哪里出现。\nComposition role: A compact still life for an introduction or a confirmed empty state. Keep it sparse and immediately recognizable.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "5b0cda2157e2a3d96d53958054c7c98ac17f9052781db1d5f3bf65c85149fe75",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "search-discovery",
+      "file": "search-discovery.png",
+      "title": "查找与发现",
+      "group": "shared",
+      "composition": "compact",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        160,
+        280
+      ],
+      "purpose": "在资料与作品之间找到需要的内容。",
+      "suggested_uses": [
+        "查找功能导览",
+        "资料发现介绍"
+      ],
+      "scene": "A single magnifying glass is held just above three large overlapping blank index cards, with a small bookmark standing between two of them. Arrange the three objects in a clean horizontal still life, simple thin outlines only. No search input UI, question mark, error X, checkmark or implication that a query has already found an answer.",
+      "source_basis": "SearchModal及资产管理查找入口；仅功能介绍储备",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A single magnifying glass is held just above three large overlapping blank index cards, with a small bookmark standing between two of them. Arrange the three objects in a clean horizontal still life, simple thin outlines only. No search input UI, question mark, error X, checkmark or implication that a query has already found an answer.\nIntended meaning: 在资料与作品之间找到需要的内容。\nComposition role: A compact still life for an introduction or a confirmed empty state. Keep it sparse and immediately recognizable.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "1f520d88f99d4e3edd4f5a3aaf05fc5212e820880adc877fea6f8230fd8d8167",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "private-workspace",
+      "file": "private-workspace.png",
+      "title": "私有工作区与可交付成果",
+      "group": "shared",
+      "composition": "scene",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "区分私有创作材料与选定的独立成品。",
+      "suggested_uses": [
+        "创作工作区说明",
+        "导出前范围说明",
+        "数据与材料介绍"
+      ],
+      "scene": "A small personal desk drawer at the left holds an open notebook and a few private working sheets. At center, a hand selects one clean standalone folded-corner folio and places it on an otherwise clear tabletop to the right. A very small closed clasp on the drawer suggests a personal workspace, without a giant shield or security seal. Raw notes remain in the drawer; the selected folio is visibly separate. No arrow that uploads everything, no checkmark and no promise of automatic privacy filtering.",
+      "source_basis": "Work产品正文 §8；创作主文 §13私有输入与成品",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A small personal desk drawer at the left holds an open notebook and a few private working sheets. At center, a hand selects one clean standalone folded-corner folio and places it on an otherwise clear tabletop to the right. A very small closed clasp on the drawer suggests a personal workspace, without a giant shield or security seal. Raw notes remain in the drawer; the selected folio is visibly separate. No arrow that uploads everything, no checkmark and no promise of automatic privacy filtering.\nIntended meaning: 区分私有创作材料与选定的独立成品。\nComposition role: A small supporting scene with one clear focal action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "4cab65aabf91b30f6ae15841ade966e9bb57198249d9de5bd07472648f677af3",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "help-dialogue",
+      "file": "help-dialogue.png",
+      "title": "一起把问题讲清楚",
+      "group": "shared",
+      "composition": "compact",
+      "origin": "new",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        160,
+        280
+      ],
+      "purpose": "通过帮助和反馈，找到理解问题与继续工作的入口。",
+      "suggested_uses": [
+        "帮助中心介绍",
+        "反馈入口欢迎",
+        "初次使用说明"
+      ],
+      "scene": "A modest open guidebook at center with one blank speech bubble floating just above its margin. A pencil lies to the left and a single folded note stands to the right. Three clear object groups, horizontal, simple and welcoming. No mascot, headset agent, robot, question mark, wrench, error symbol or tiny text.",
+      "source_basis": "现有帮助/反馈入口；持续服务的设计储备",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A modest open guidebook at center with one blank speech bubble floating just above its margin. A pencil lies to the left and a single folded note stands to the right. Three clear object groups, horizontal, simple and welcoming. No mascot, headset agent, robot, question mark, wrench, error symbol or tiny text.\nIntended meaning: 通过帮助和反馈，找到理解问题与继续工作的入口。\nComposition role: A compact still life for an introduction or a confirmed empty state. Keep it sparse and immediately recognizable.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "c85d43cddbd40ce710b08ee611fe6ff1eb03e2325f8f34cf3eb49079e1640797",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      }
+    },
+    {
+      "id": "audience-positioning",
+      "file": "audience-positioning.png",
+      "title": "先想清楚写给谁",
+      "group": "creator",
+      "creator_stage": "strategy",
+      "composition": "hero",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        560,
+        800
+      ],
+      "purpose": "把受众处境、希望带来的变化和内容范围放到一起。",
+      "personas": [
+        "博主",
+        "作者",
+        "品牌内容团队"
+      ],
+      "user_problem": "内容面向太多人，难以决定说什么。",
+      "work_support": "把受众处境、希望带来的变化和内容范围放到一起。",
+      "kdna_judgment_role": "帮助辨认受众真正关心的问题与沟通边界。",
+      "suggested_uses": [
+        "受众定位",
+        "创作简报"
+      ],
+      "scene": "A creator at the left gently arranges three simple audience portrait cards on a low table. At the right is one larger blank brief card with a single outlined focus circle. One portrait card is pulled slightly forward. Clearly show choosing whom the work is for, with no bullseye arrows, demographics, words or checkmarks.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A creator at the left gently arranges three simple audience portrait cards on a low table. At the right is one larger blank brief card with a single outlined focus circle. One portrait card is pulled slightly forward. Clearly show choosing whom the work is for, with no bullseye arrows, demographics, words or checkmarks.\nIntended meaning: 把受众处境、希望带来的变化和内容范围放到一起。\nComposition role: A generous page-introduction scene.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "a16f7b2f78fb7a500d7cdbee168229ecfb4ebea93ea8c2a36777e38c914b46fc",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "topic-selection",
+      "file": "topic-selection.png",
+      "title": "从问题中选出角度",
+      "group": "creator",
+      "creator_stage": "strategy",
+      "composition": "scene",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "比较真实问题、已有经验与不同切入角度。",
+      "personas": [
+        "博主",
+        "作者",
+        "讲师"
+      ],
+      "user_problem": "选题很多，却不知道哪一个值得做。",
+      "work_support": "比较真实问题、已有经验与不同切入角度。",
+      "kdna_judgment_role": "用作者自己的选题标准比较价值，而不追逐空泛热度。",
+      "suggested_uses": [
+        "选题工作台",
+        "系列内容开场"
+      ],
+      "scene": "A small board holds four loose blank question cards at left. A standing creator in the center takes one card from the board and lays it on a short open notebook at the right. Keep the board sparse, cards large and separated, one concrete act of choosing a topic, no trophy or lightbulb cloud.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A small board holds four loose blank question cards at left. A standing creator in the center takes one card from the board and lays it on a short open notebook at the right. Keep the board sparse, cards large and separated, one concrete act of choosing a topic, no trophy or lightbulb cloud.\nIntended meaning: 比较真实问题、已有经验与不同切入角度。\nComposition role: A restrained supporting scene for one concrete creative action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "0c9e152742323c04461b996159f54cf2e43df1279a19963b14925b8782391e18",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "research-sources",
+      "file": "research-sources.png",
+      "title": "把论据找到出处",
+      "group": "creator",
+      "creator_stage": "strategy",
+      "composition": "scene",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "围绕问题收集材料，并把论据与出处对应。",
+      "personas": [
+        "作者",
+        "顾问",
+        "编辑"
+      ],
+      "user_problem": "资料很多，观点和来源混在一起。",
+      "work_support": "围绕问题收集材料，并把论据与出处对应。",
+      "kdna_judgment_role": "帮助判断材料相关性、证据强弱与尚待查证处。",
+      "suggested_uses": [
+        "研究任务",
+        "资料核查介绍"
+      ],
+      "scene": "An open reference book with two large index tabs rests at left. In the center a researcher holds one source sheet beside a short note. At right a small stack has three distinct large citation tabs represented only as simple shapes. No magnifying glass; emphasize source-to-note comparison and careful reading rather than searching a pile.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: An open reference book with two large index tabs rests at left. In the center a researcher holds one source sheet beside a short note. At right a small stack has three distinct large citation tabs represented only as simple shapes. No magnifying glass; emphasize source-to-note comparison and careful reading rather than searching a pile.\nIntended meaning: 围绕问题收集材料，并把论据与出处对应。\nComposition role: A restrained supporting scene for one concrete creative action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "43e6470056c47ab8f8ba605ad658e1f1f6228276a55830641522d0e29a7e8cdc",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "interview-notes",
+      "file": "interview-notes.png",
+      "title": "把经历访谈出来",
+      "group": "creator",
+      "creator_stage": "strategy",
+      "composition": "hero",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        560,
+        800
+      ],
+      "purpose": "用连续追问形成访谈笔记，保留原话和语境。",
+      "personas": [
+        "作者",
+        "博主",
+        "顾问"
+      ],
+      "user_problem": "有真实经历与经验，却难以讲清。",
+      "work_support": "用连续追问形成访谈笔记，保留原话和语境。",
+      "kdna_judgment_role": "提供追问与判断线索，帮助作者澄清自己的认识。",
+      "suggested_uses": [
+        "创作访谈",
+        "客户访谈",
+        "经验整理"
+      ],
+      "scene": "Two seated people face each other across a small table. One is talking with an open gesture and a single empty speech balloon, the other holds a short notebook and listens. A small tabletop audio recorder sits between them. All limbs are clear and natural, no audience crowd, no transcript text.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: Two seated people face each other across a small table. One is talking with an open gesture and a single empty speech balloon, the other holds a short notebook and listens. A small tabletop audio recorder sits between them. All limbs are clear and natural, no audience crowd, no transcript text.\nIntended meaning: 用连续追问形成访谈笔记，保留原话和语境。\nComposition role: A generous page-introduction scene.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "69dff43e1cdcfed861e8929ac4ff4c24a8817931c5f8ecf606df35deb578de3c",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "narrative-outline",
+      "file": "narrative-outline.png",
+      "title": "让结构带着读者走",
+      "group": "creator",
+      "creator_stage": "writing",
+      "composition": "scene",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "比较段落、情节或论点的顺序。",
+      "personas": [
+        "作者",
+        "编剧",
+        "博主"
+      ],
+      "user_problem": "材料齐了，故事或论述仍然散。",
+      "work_support": "比较段落、情节或论点的顺序。",
+      "kdna_judgment_role": "依据叙事和沟通原则检查承接、张力与因果。",
+      "suggested_uses": [
+        "文章大纲",
+        "故事节拍",
+        "长篇章节规划"
+      ],
+      "scene": "Four large index cards sit along a very simple shallow curved line on a desk. A single pair of hands reorders the middle two cards. At left an open thin notebook contains only three broad strokes. Each card carries one simple distinct geometric picture, not text. This is a deliberate narrative sequence, not an automation conveyor belt.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: Four large index cards sit along a very simple shallow curved line on a desk. A single pair of hands reorders the middle two cards. At left an open thin notebook contains only three broad strokes. Each card carries one simple distinct geometric picture, not text. This is a deliberate narrative sequence, not an automation conveyor belt.\nIntended meaning: 比较段落、情节或论点的顺序。\nComposition role: A restrained supporting scene for one concrete creative action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "c24fe48b15565174a0ff26747bd4c4beb690286a0208baf1bcc489cde7368086",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "writing-draft",
+      "file": "writing-draft.png",
+      "title": "把想法写成一篇稿",
+      "group": "creator",
+      "creator_stage": "writing",
+      "composition": "hero",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        560,
+        800
+      ],
+      "purpose": "从明确意图和材料写出可继续修改的初稿。",
+      "personas": [
+        "作者",
+        "博主",
+        "顾问"
+      ],
+      "user_problem": "知道想表达什么，却迟迟无法成稿。",
+      "work_support": "从明确意图和材料写出可继续修改的初稿。",
+      "kdna_judgment_role": "让取舍、论证与表达遵循本次选定的创作原则。",
+      "suggested_uses": [
+        "文章写作",
+        "长文与书稿",
+        "报告初稿"
+      ],
+      "scene": "A writer sits at a quiet desk, writing by hand on one broad manuscript page. A small open book at the left and three neatly offset completed pages at the right suggest sustained writing. The writer leans into the work, one hand writes and the other steadies the page; no laptop, no typewriter and no floating objects.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A writer sits at a quiet desk, writing by hand on one broad manuscript page. A small open book at the left and three neatly offset completed pages at the right suggest sustained writing. The writer leans into the work, one hand writes and the other steadies the page; no laptop, no typewriter and no floating objects.\nIntended meaning: 从明确意图和材料写出可继续修改的初稿。\nComposition role: A generous page-introduction scene.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "ed3c32d2ad2111e44ec44c7444bbeb7b97f1d5d3f334bd4c52a605ece2a22035",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "voice-and-tone",
+      "file": "voice-and-tone.png",
+      "title": "写得像自己",
+      "group": "creator",
+      "creator_stage": "writing",
+      "composition": "scene",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "对照过去作品，调整当前稿的用词、节奏和态度。",
+      "personas": [
+        "作者",
+        "品牌内容团队",
+        "博主"
+      ],
+      "user_problem": "稿子通顺，却像谁都能写的。",
+      "work_support": "对照过去作品，调整当前稿的用词、节奏和态度。",
+      "kdna_judgment_role": "用有依据的表达判断指导修改，不把一条临时反馈自动变长期偏好。",
+      "suggested_uses": [
+        "语言润色",
+        "风格对照",
+        "品牌语气"
+      ],
+      "scene": "Two small open reference folios at left show visibly different broad line rhythms. At center-right a pair of hands edits one new manuscript with a pencil, keeping most lines intact and changing only one short passage. Add a small curved margin annotation without letters. Emphasize nuanced editing against examples, not copying an entire page.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: Two small open reference folios at left show visibly different broad line rhythms. At center-right a pair of hands edits one new manuscript with a pencil, keeping most lines intact and changing only one short passage. Add a small curved margin annotation without letters. Emphasize nuanced editing against examples, not copying an entire page.\nIntended meaning: 对照过去作品，调整当前稿的用词、节奏和态度。\nComposition role: A restrained supporting scene for one concrete creative action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "12e6ad53769d379e10b4060b96a53efe6be6337ec459d5a271d3e731a98a15b7",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "fact-check",
+      "file": "fact-check.png",
+      "title": "把事实与推测分开",
+      "group": "creator",
+      "creator_stage": "writing",
+      "composition": "scene",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "把关键主张与证据逐项对照，留下待核实项。",
+      "personas": [
+        "编辑",
+        "顾问",
+        "科普作者"
+      ],
+      "user_problem": "稿件中的数字、引文和判断需要核实。",
+      "work_support": "把关键主张与证据逐项对照，留下待核实项。",
+      "kdna_judgment_role": "帮助区分事实、推断与未确认信息。",
+      "suggested_uses": [
+        "事实核查",
+        "编辑复核",
+        "研究交付前检查"
+      ],
+      "scene": "A careful editor at the center compares two large pages on separate tilted stands: source page at left and draft at right. The editor uses a thin ruler to align one passage across them. A single small blank sticky note marks an unresolved passage. No ticks, badges, shield, or all-clear symbols; the work is in progress.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A careful editor at the center compares two large pages on separate tilted stands: source page at left and draft at right. The editor uses a thin ruler to align one passage across them. A single small blank sticky note marks an unresolved passage. No ticks, badges, shield, or all-clear symbols; the work is in progress.\nIntended meaning: 把关键主张与证据逐项对照，留下待核实项。\nComposition role: A restrained supporting scene for one concrete creative action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "ee8dfbc9dc07ba2877e107c0e4160327c3f5a71ae97cabe2e0146b6ef958f00e",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "script-writing",
+      "file": "script-writing.png",
+      "title": "让脚本能被说出来",
+      "group": "creator",
+      "creator_stage": "media",
+      "composition": "scene",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "把核心意思转成有开场、推进和收束的脚本。",
+      "personas": [
+        "视频博主",
+        "编剧",
+        "课程作者"
+      ],
+      "user_problem": "文章可以读，直接口播却生硬。",
+      "work_support": "把核心意思转成有开场、推进和收束的脚本。",
+      "kdna_judgment_role": "依据听众理解与叙事节奏判断句子和段落。",
+      "suggested_uses": [
+        "口播脚本",
+        "短视频脚本",
+        "讲稿"
+      ],
+      "scene": "A broad script sheet with two clearly separated vertical columns rests on a low writing stand. A creator at left speaks softly toward it, holding a pencil near a single annotation. A small tabletop microphone at right indicates spoken delivery. Only sparse horizontal line marks, no actual text, numbers or screenplay labels.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A broad script sheet with two clearly separated vertical columns rests on a low writing stand. A creator at left speaks softly toward it, holding a pencil near a single annotation. A small tabletop microphone at right indicates spoken delivery. Only sparse horizontal line marks, no actual text, numbers or screenplay labels.\nIntended meaning: 把核心意思转成有开场、推进和收束的脚本。\nComposition role: A restrained supporting scene for one concrete creative action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "749681e2cbebc06f089d336c6d3afe4c4091d2472588d1c3d3737c6d760858d2",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "storyboard-plan",
+      "file": "storyboard-plan.png",
+      "title": "把意思拆成镜头",
+      "group": "creator",
+      "creator_stage": "media",
+      "composition": "hero",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        560,
+        800
+      ],
+      "purpose": "将内容安排为镜头、构图和必要的转场。",
+      "personas": [
+        "视频作者",
+        "导演",
+        "课程作者"
+      ],
+      "user_problem": "知道要讲什么，却不知道画面如何接续。",
+      "work_support": "将内容安排为镜头、构图和必要的转场。",
+      "kdna_judgment_role": "用视觉叙事原则检查每个镜头承担什么作用。",
+      "suggested_uses": [
+        "分镜规划",
+        "教学视频",
+        "镜头说明"
+      ],
+      "scene": "Three broad storyboard frames in one horizontal row are clipped to a low drawing board. They show the same simple leaf motif moving from wide view to close view to a hand holding it. A person at the right adjusts the middle frame with one hand. Keep frames and images very simple, no filmstrip perforations, text or complex scene details.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: Three broad storyboard frames in one horizontal row are clipped to a low drawing board. They show the same simple leaf motif moving from wide view to close view to a hand holding it. A person at the right adjusts the middle frame with one hand. Keep frames and images very simple, no filmstrip perforations, text or complex scene details.\nIntended meaning: 将内容安排为镜头、构图和必要的转场。\nComposition role: A generous page-introduction scene.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "88776f24e7ae68c36a48365fae4c78fd6b643fc273216c5e984370126c8a26c0",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "video-editing",
+      "file": "video-editing.png",
+      "title": "让画面有合适的节奏",
+      "group": "creator",
+      "creator_stage": "media",
+      "composition": "hero",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        560,
+        800
+      ],
+      "purpose": "比较镜头长度、顺序和声音配合。",
+      "personas": [
+        "视频博主",
+        "剪辑师",
+        "课程作者"
+      ],
+      "user_problem": "镜头有了，节奏、停顿与重点还不对。",
+      "work_support": "比较镜头长度、顺序和声音配合。",
+      "kdna_judgment_role": "依据叙事意图与观看体验判断应保留和删减的部分。",
+      "suggested_uses": [
+        "视频修改",
+        "节奏审阅",
+        "粗剪介绍"
+      ],
+      "scene": "A video editor sits at left beside a widescreen monitor. The screen shows one simple large picture and below it only three wide timeline blocks with one block being gently moved by the editor. At right sits a small pair of headphones. Make the action about arranging duration, not a detailed software screenshot; no transport buttons or UI labels.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A video editor sits at left beside a widescreen monitor. The screen shows one simple large picture and below it only three wide timeline blocks with one block being gently moved by the editor. At right sits a small pair of headphones. Make the action about arranging duration, not a detailed software screenshot; no transport buttons or UI labels.\nIntended meaning: 比较镜头长度、顺序和声音配合。\nComposition role: A generous page-introduction scene.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "c44928266d4510216cc8f765f672ca4bf581d22e97a5c772a03adb4d558a6a60",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "cover-design",
+      "file": "cover-design.png",
+      "title": "让封面先说清主题",
+      "group": "creator",
+      "creator_stage": "media",
+      "composition": "scene",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "比较主体、构图与文字留白的不同方案。",
+      "personas": [
+        "博主",
+        "设计师",
+        "课程作者"
+      ],
+      "user_problem": "封面很热闹，主题却看不出来。",
+      "work_support": "比较主体、构图与文字留白的不同方案。",
+      "kdna_judgment_role": "以受众与表达重点判断可辨识度和信息层次。",
+      "suggested_uses": [
+        "视频封面",
+        "海报",
+        "文章头图"
+      ],
+      "scene": "Three tall cover mockup cards stand on a small ledge, each using the same simple circle-and-leaf subject with a different amount of empty space. A single hand at the right points to the spacious middle composition with a pencil. No embedded headlines, fake logos, badges, stars or decorative clutter.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: Three tall cover mockup cards stand on a small ledge, each using the same simple circle-and-leaf subject with a different amount of empty space. A single hand at the right points to the spacious middle composition with a pencil. No embedded headlines, fake logos, badges, stars or decorative clutter.\nIntended meaning: 比较主体、构图与文字留白的不同方案。\nComposition role: A restrained supporting scene for one concrete creative action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "eecd97b2067d56b79059634aa30255bea0a669100d02282adf2ee36b6431d86d",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "spoken-expression",
+      "file": "spoken-expression.png",
+      "title": "把书面内容讲给人听",
+      "group": "creator",
+      "creator_stage": "media",
+      "composition": "scene",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "调整口语、重音、停顿与讲述顺序。",
+      "personas": [
+        "播客作者",
+        "讲师",
+        "访谈创作者"
+      ],
+      "user_problem": "稿件读出来生硬，听众难以跟上。",
+      "work_support": "调整口语、重音、停顿与讲述顺序。",
+      "kdna_judgment_role": "判断哪些解释必须保留，怎样尊重听众的理解速度。",
+      "suggested_uses": [
+        "口语表达",
+        "播客提纲",
+        "课程试讲"
+      ],
+      "scene": "A relaxed speaker at left rehearses toward a small tabletop microphone. In the center an open manuscript has only sparse broad line marks and two short pause marks. At right one hand moves a small phrase card beside the manuscript, with a simple pair of headphones resting nearby. Express testing written material aloud and adjusting it, not automated voice generation. No numeric markings or actual words.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A relaxed speaker at left rehearses toward a small tabletop microphone. In the center an open manuscript has only sparse broad line marks and two short pause marks. At right one hand moves a small phrase card beside the manuscript, with a simple pair of headphones resting nearby. Express testing written material aloud and adjusting it, not automated voice generation. No numeric markings or actual words.\nIntended meaning: 调整口语、重音、停顿与讲述顺序。\nComposition role: A restrained supporting scene for one concrete creative action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "1d96989a90935d7c2104498d7b9f8266ac276bdd2510915b0a210a9a909bba70",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "subtitle-translation",
+      "file": "subtitle-translation.png",
+      "title": "让不同语言都听明白",
+      "group": "creator",
+      "creator_stage": "media",
+      "composition": "scene",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "对齐意思、分句、阅读长度与画面节奏。",
+      "personas": [
+        "视频作者",
+        "课程作者",
+        "译者"
+      ],
+      "user_problem": "字幕逐字正确，读起来仍然别扭。",
+      "work_support": "对齐意思、分句、阅读长度与画面节奏。",
+      "kdna_judgment_role": "用语义与受众判断检查译文，而非只做词语替换。",
+      "suggested_uses": [
+        "字幕整理",
+        "双语内容",
+        "本地化介绍"
+      ],
+      "scene": "Two broad horizontal subtitle cards are laid parallel on a small table, connected by three short alignment guide lines. Each card contains sparse horizontal strokes of different lengths, never actual letters. A pair of hands slides one short segment into alignment. A small video frame with a simple mountain at left gives context; no language flags.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: Two broad horizontal subtitle cards are laid parallel on a small table, connected by three short alignment guide lines. Each card contains sparse horizontal strokes of different lengths, never actual letters. A pair of hands slides one short segment into alignment. A small video frame with a simple mountain at left gives context; no language flags.\nIntended meaning: 对齐意思、分句、阅读长度与画面节奏。\nComposition role: A restrained supporting scene for one concrete creative action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "36f203dd03ece6f7729bab5f7df1f9e3b255864430ea2c8aaf799675d6d930b2",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "visual-directions",
+      "file": "visual-directions.png",
+      "title": "先比较几种视觉表达",
+      "group": "creator",
+      "creator_stage": "media",
+      "composition": "hero",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        560,
+        800
+      ],
+      "purpose": "围绕内容和感受探索不同构图、材质与意象。",
+      "personas": [
+        "设计师",
+        "视频作者",
+        "品牌内容团队"
+      ],
+      "user_problem": "想要更好的视觉，却说不清是哪一种。",
+      "work_support": "围绕内容和感受探索不同构图、材质与意象。",
+      "kdna_judgment_role": "用具体的审美与表达判断比较，而非套用固定模板。",
+      "suggested_uses": [
+        "视觉探索",
+        "图像创作",
+        "风格选择"
+      ],
+      "scene": "A standing designer reviews three large art boards leaning on one low rail. The boards use the same simple botanical subject in distinct arrangements: a close-up, a spacious single leaf, and a clustered stem. The designer holds a small blank reference card. Flat line drawings only: do not render material textures, shading or color swatches.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A standing designer reviews three large art boards leaning on one low rail. The boards use the same simple botanical subject in distinct arrangements: a close-up, a spacious single leaf, and a clustered stem. The designer holds a small blank reference card. Flat line drawings only: do not render material textures, shading or color swatches.\nIntended meaning: 围绕内容和感受探索不同构图、材质与意象。\nComposition role: A generous page-introduction scene.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "d89948e1e72635c347d5b0c4c143abd0dd057b1097af1072f63d9209093a9d3e",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "content-repurpose",
+      "file": "content-repurpose.png",
+      "title": "一份内容，多种表达",
+      "group": "creator",
+      "creator_stage": "media",
+      "composition": "hero",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        560,
+        800
+      ],
+      "purpose": "保留核心观点，按媒介重新安排信息。",
+      "personas": [
+        "博主",
+        "作者",
+        "品牌内容团队"
+      ],
+      "user_problem": "同一主题要做成长文、短视频和演示。",
+      "work_support": "保留核心观点，按媒介重新安排信息。",
+      "kdna_judgment_role": "帮助判断哪些内容需要压缩、补充或换一种表达。",
+      "suggested_uses": [
+        "跨媒介改编",
+        "一稿多用",
+        "内容组合"
+      ],
+      "scene": "One open original manuscript at left unfolds into three distinct standalone formats arranged at right: a tall portrait card, a wide slide card and a small audio-outline strip. A pair of hands arranges the three outputs. Use only one subtle connecting line and generous space; no duplicate text, automatic-send arrows or many branches.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: One open original manuscript at left unfolds into three distinct standalone formats arranged at right: a tall portrait card, a wide slide card and a small audio-outline strip. A pair of hands arranges the three outputs. Use only one subtle connecting line and generous space; no duplicate text, automatic-send arrows or many branches.\nIntended meaning: 保留核心观点，按媒介重新安排信息。\nComposition role: A generous page-introduction scene.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "fe72bccdc2dc8ed860def808c99aa3a392ac660af6c1e68d21c82831996f1b7e",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "presentation-story",
+      "file": "presentation-story.png",
+      "title": "让每一页推进一个意思",
+      "group": "creator",
+      "creator_stage": "professional",
+      "composition": "hero",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        560,
+        800
+      ],
+      "purpose": "围绕听众和目标组织演示主线与页面节奏。",
+      "personas": [
+        "顾问",
+        "讲师",
+        "作者",
+        "创业者"
+      ],
+      "user_problem": "资料放进了PPT，却没有清楚的讲述顺序。",
+      "work_support": "围绕听众和目标组织演示主线与页面节奏。",
+      "kdna_judgment_role": "以沟通目的判断每页信息主次和叙事作用。",
+      "suggested_uses": [
+        "演示策划",
+        "PPT创作",
+        "路演与提案"
+      ],
+      "scene": "A presenter at left arranges three wide slide cards on a low horizontal rail. One card shows a simple question-like open circle shape, another a clean bar chart, the last a single broad visual shape. At right is a closed source folder. No projector, no audience crowd, no words; show ordering a presentation story.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A presenter at left arranges three wide slide cards on a low horizontal rail. One card shows a simple question-like open circle shape, another a clean bar chart, the last a single broad visual shape. At right is a closed source folder. No projector, no audience crowd, no words; show ordering a presentation story.\nIntended meaning: 围绕听众和目标组织演示主线与页面节奏。\nComposition role: A generous page-introduction scene.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "c14c0e6dbd4b57c2691540abee0149c9037ff062c6130bcce8d6f5c66520b828",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "presentation-rehearsal",
+      "file": "presentation-rehearsal.png",
+      "title": "把演示变成一次讲述",
+      "group": "creator",
+      "creator_stage": "professional",
+      "composition": "scene",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "逐页准备讲述重点、转场和必要提示。",
+      "personas": [
+        "讲师",
+        "顾问",
+        "创作者"
+      ],
+      "user_problem": "幻灯片做完了，讲起来仍然卡顿。",
+      "work_support": "逐页准备讲述重点、转场和必要提示。",
+      "kdna_judgment_role": "依据听众理解与表达节奏检查讲稿和页面的配合。",
+      "suggested_uses": [
+        "演讲准备",
+        "讲稿卡",
+        "课程试讲"
+      ],
+      "scene": "One person stands beside a modest presentation easel showing a single simple diagram. They hold a small speaking note card and gesture toward the diagram. At the lower right sits an open notebook and a small unmarked analog clock. No audience, microphone stage, spotlight or celebratory pose.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: One person stands beside a modest presentation easel showing a single simple diagram. They hold a small speaking note card and gesture toward the diagram. At the lower right sits an open notebook and a small unmarked analog clock. No audience, microphone stage, spotlight or celebratory pose.\nIntended meaning: 逐页准备讲述重点、转场和必要提示。\nComposition role: A restrained supporting scene for one concrete creative action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "bafeb31cdad44796fbcc7bb5683a3aebcfdfef47c0c3dd9c2c65f8ab37e32738",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "data-explanation",
+      "file": "data-explanation.png",
+      "title": "让数据说明一个问题",
+      "group": "creator",
+      "creator_stage": "professional",
+      "composition": "scene",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "围绕一个问题选择图表与解释，标清假设和范围。",
+      "personas": [
+        "顾问",
+        "科普作者",
+        "品牌内容团队"
+      ],
+      "user_problem": "有图表，却没有清楚说明它意味着什么。",
+      "work_support": "围绕一个问题选择图表与解释，标清假设和范围。",
+      "kdna_judgment_role": "帮助判断比较是否成立、表达是否误导。",
+      "suggested_uses": [
+        "数据说明",
+        "信息图",
+        "研究报告"
+      ],
+      "scene": "A person at left uses a pointer to compare a small table of simple marks with one uncluttered chart board at center-right. The chart has three outlined bars of different heights and one clear baseline. A short blank explanation card sits below the board. No numbers, arrows promising growth, dashboards or multiple charts.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A person at left uses a pointer to compare a small table of simple marks with one uncluttered chart board at center-right. The chart has three outlined bars of different heights and one clear baseline. A short blank explanation card sits below the board. No numbers, arrows promising growth, dashboards or multiple charts.\nIntended meaning: 围绕一个问题选择图表与解释，标清假设和范围。\nComposition role: A restrained supporting scene for one concrete creative action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "db2ef5321dddf3426087ae0231af6a692649c10fda374a413488de288b1eca8c",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "course-design",
+      "file": "course-design.png",
+      "title": "把知识安排成学习过程",
+      "group": "creator",
+      "creator_stage": "professional",
+      "composition": "hero",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        560,
+        800
+      ],
+      "purpose": "安排解释、示例、练习和反馈的顺序。",
+      "personas": [
+        "讲师",
+        "课程作者",
+        "顾问"
+      ],
+      "user_problem": "知识点很多，学员不一定学得会。",
+      "work_support": "安排解释、示例、练习和反馈的顺序。",
+      "kdna_judgment_role": "以认知负担和迁移目标判断教学节奏与任务。",
+      "suggested_uses": [
+        "课程规划",
+        "练习设计",
+        "教学材料"
+      ],
+      "scene": "A teacher at left arranges three learning cards on a desk: an open-book symbol card, a simple worked-example drawing, and a blank practice card being completed by a learner at right. Two people only, no school classroom rows. The practice is active and concrete, with a shared pencil and clear open gestures.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A teacher at left arranges three learning cards on a desk: an open-book symbol card, a simple worked-example drawing, and a blank practice card being completed by a learner at right. Two people only, no school classroom rows. The practice is active and concrete, with a shared pencil and clear open gestures.\nIntended meaning: 安排解释、示例、练习和反馈的顺序。\nComposition role: A generous page-introduction scene.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "6429fa0b612be878ef67e11e463e1b596016ec731a37bfbc268ef0ca4d71df06",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "consulting-diagnosis",
+      "file": "consulting-diagnosis.png",
+      "title": "先把问题判断清楚",
+      "group": "creator",
+      "creator_stage": "professional",
+      "composition": "scene",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "比较事实、假设与原因，确定接下来验证什么。",
+      "personas": [
+        "咨询顾问",
+        "研究者",
+        "教练"
+      ],
+      "user_problem": "材料指向很多表象，真正的问题尚不清楚。",
+      "work_support": "比较事实、假设与原因，确定接下来验证什么。",
+      "kdna_judgment_role": "使专业诊断原则与适用条件进入分析。",
+      "suggested_uses": [
+        "咨询分析",
+        "问题诊断",
+        "策略研究"
+      ],
+      "scene": "A consultant studies a tabletop board with a very simple branching cause diagram: one large open circle connected to two smaller cards. One of the two cards is lifted for inspection, while a closed evidence folder sits at left. No arrows pointing upward, no checkmark, no medical imagery; emphasize investigation of alternatives.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A consultant studies a tabletop board with a very simple branching cause diagram: one large open circle connected to two smaller cards. One of the two cards is lifted for inspection, while a closed evidence folder sits at left. No arrows pointing upward, no checkmark, no medical imagery; emphasize investigation of alternatives.\nIntended meaning: 比较事实、假设与原因，确定接下来验证什么。\nComposition role: A restrained supporting scene for one concrete creative action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "ec31a7c9679a86ecfdf95926a3904abbd68d825244aeea857d532b9a4653d647",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "client-proposal",
+      "file": "client-proposal.png",
+      "title": "让方案成为可讨论的交付",
+      "group": "creator",
+      "creator_stage": "professional",
+      "composition": "hero",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        560,
+        800
+      ],
+      "purpose": "组织目标、方案、依据与待确认事项。",
+      "personas": [
+        "咨询顾问",
+        "品牌顾问",
+        "自由职业者"
+      ],
+      "user_problem": "想法很多，客户还看不清取舍与下一步。",
+      "work_support": "组织目标、方案、依据与待确认事项。",
+      "kdna_judgment_role": "帮助解释方案为何适合当前处境，以及还有哪些条件。",
+      "suggested_uses": [
+        "客户提案",
+        "策略方案",
+        "交付讨论"
+      ],
+      "scene": "Two people sit at opposite sides of a small table, comparing two distinct proposal cards laid side by side: one shows a short direct path, the other shows two broad alternative routes. A small open folio of supporting evidence remains between them. One person points to a tradeoff on a card while the other listens. Calm discussion, not a handshake, signature, stamp, tick or deal celebration.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: Two people sit at opposite sides of a small table, comparing two distinct proposal cards laid side by side: one shows a short direct path, the other shows two broad alternative routes. A small open folio of supporting evidence remains between them. One person points to a tradeoff on a card while the other listens. Calm discussion, not a handshake, signature, stamp, tick or deal celebration.\nIntended meaning: 组织目标、方案、依据与待确认事项。\nComposition role: A generous page-introduction scene.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "09f5356a5dc83fd09cd07e07f704fe5d0b48f750994f2159611f893a49157319",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "editorial-series",
+      "file": "editorial-series.png",
+      "title": "让系列内容继续展开",
+      "group": "creator",
+      "creator_stage": "professional",
+      "composition": "scene",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "让连续作品各自推进一个问题，并保留系列主线。",
+      "personas": [
+        "博主",
+        "编辑",
+        "品牌内容团队"
+      ],
+      "user_problem": "单篇能够完成，系列却容易重复或失去主线。",
+      "work_support": "让连续作品各自推进一个问题，并保留系列主线。",
+      "kdna_judgment_role": "帮助保持选题边界、立场和必要的新变化。",
+      "suggested_uses": [
+        "系列内容策划",
+        "编辑计划",
+        "持续创作"
+      ],
+      "scene": "Three separate manuscript folios form a gentle horizontal sequence on a low desk, each with a distinct simple content motif: a circle, a branching leaf, and an open geometric form. At right one creator places the next folio at the end while looking back over the earlier work. One subtle continuous tabletop line joins the scene. No calendar grid, clock, dates, numbers, social logos or automatic publishing arrows.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: Three separate manuscript folios form a gentle horizontal sequence on a low desk, each with a distinct simple content motif: a circle, a branching leaf, and an open geometric form. At right one creator places the next folio at the end while looking back over the earlier work. One subtle continuous tabletop line joins the scene. No calendar grid, clock, dates, numbers, social logos or automatic publishing arrows.\nIntended meaning: 让连续作品各自推进一个问题，并保留系列主线。\nComposition role: A restrained supporting scene for one concrete creative action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "bc433250dbfc5c918019eb6a0af74f2f56c7ff59b73aac397a41a17e5ff3d862",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      }
+    },
+    {
+      "id": "performance-review",
+      "file": "performance-review.png",
+      "title": "从作品反馈中找下一步",
+      "group": "creator",
+      "creator_stage": "professional",
+      "composition": "scene",
+      "origin": "new",
+      "batch": "creator-expansion",
+      "integration": "reserve_only",
+      "status": "ready",
+      "recommended_width_px": [
+        280,
+        440
+      ],
+      "purpose": "把作品、读者反馈与表现放在一起分析。",
+      "personas": [
+        "博主",
+        "作者",
+        "品牌内容团队"
+      ],
+      "user_problem": "看到了反馈数据，却不知道下一篇怎样改。",
+      "work_support": "把作品、读者反馈与表现放在一起分析。",
+      "kdna_judgment_role": "帮助区分定位、选题、结构和表达的问题，形成可验证调整。",
+      "suggested_uses": [
+        "内容复盘",
+        "反馈分析",
+        "下一轮创作计划"
+      ],
+      "scene": "A creator compares one finished article card on the left with a modest chart and two empty comment bubbles in the center. At right they write one small next-step note in an open notebook. The chart has a neutral mixed trend, not a guaranteed upward curve. No scores, trophies, ticks or success celebration.",
+      "source_basis": "既有创作者优先设计与白皮书；公开Agent创作案例的流程观察；具体画面为本轮设计推断。",
+      "style_reference": "project-collaboration.png",
+      "prompt": "Use case: illustration-story. Create a companion asset for an established editorial line-illustration family by replacing the subject of the reference while preserving its drawing language. The supplied image is ONLY the style anchor; the new scene must be distinct. Preserve confident delicate near-black monoline, slight natural hand-drawn irregularity, simple open human silhouettes, varying hair, clothing and posture across the family without gender stereotypes, calm proportions, and the occasional continuous tabletop/ground line. Entirely transparent alpha background, including all interiors between strokes; black strokes only, no opaque white fill, no shading, gray wash, texture, gradient, shadows, 3D, crosshatching, colored accents, captions, lettering, numbers, logos or watermark. No brain, DNA helix, mascot robot, sparkle, magic, trophy or busy network diagram. Horizontal 3:1 frame, clean complete composition with 6–10% transparent safe margin on every edge, nothing cropped. Three or fewer primary object groups. Artwork should remain legible at 360px wide and fit the same restrained family as the reference, without tiny mechanical details. Do not recreate an app screenshot or add UI chrome. Deliver exactly one finished standalone illustration, not a contact sheet.\n\nSpecific new scene: A creator compares one finished article card on the left with a modest chart and two empty comment bubbles in the center. At right they write one small next-step note in an open notebook. The chart has a neutral mixed trend, not a guaranteed upward curve. No scores, trophies, ticks or success celebration.\nIntended meaning: 把作品、读者反馈与表现放在一起分析。\nComposition role: A restrained supporting scene for one concrete creative action.",
+      "natural_width_px": 2172,
+      "natural_height_px": 724,
+      "sha256": "1f6196a9ad75b5e3e933a85f19b0b8229b84e12f051b8cb1805f4e933639fe09",
+      "file_validation": {
+        "transparent_rgba": true,
+        "transparent_outer_edges": true,
+        "opaque_white_pixels": 0,
+        "aspect_ratio": "2172:724",
+        "unmodified_original": true
+      },
+      "visual_review": {
+        "light": "Every new scene inspected in the browser on light background; performance-review additionally inspected after correction.",
+        "dark": "Every new scene inspected at 240px on dark background.",
+        "scope": "Asset-library review; hero scenes retain recommended larger display sizes. Not product integration or human acceptance."
+      },
+      "revision": {
+        "reason": "Removed a detached far-right writing hand and pencil identified during actual white-background review.",
+        "previous_sha256": "8c273a5e2b200ddaf21f851745bc252b6968d70246ea1567d84a3670181386c4",
+        "previous_original_preserved": true,
+        "prompt": "Use case: precise-object-edit. Edit the supplied transparent line illustration with ONE narrowly bounded correction only: remove the disembodied floating writing hand and the pencil it holds at the far right, directly above/on the open notebook. Remove that isolated hand, fingers, wrist contour and held pencil completely. Leave the open notebook intact, including its pages and simple page lines; restore only the tiny notebook contours that were hidden behind the removed hand if necessary. Do not connect that hand to the person or invent another arm. Preserve the central person's current pose exactly: left arm at the laptop/table and right hand supporting the chin. Preserve every other object and its location: the article card and plant on the left, central person and laptop, mixed-trend chart, two comment bubbles with their current simple marks, the open notebook, the mug, and the continuous baseline. Preserve the existing composition, scale, 2172 by 724 pixel canvas, horizontal 3:1 aspect ratio, complete contours, original delicate near-black monoline drawing language and stroke weight. Keep genuine transparent alpha everywhere between the strokes, including the erased hand area and object interiors. No white or colored fill, gray wash, shading, shadows, texture, text, new symbols, new objects, cropping or reframing. The result should look like precisely the same illustration with only the isolated rightmost hand and its pencil removed. Output one finished transparent PNG.",
+        "tool": "built-in image_gen",
+        "unmodified_generated_original": true
+      }
+    }
+  ],
+  "completed_at": "2026-10-03T14:12:36.337140+00:00",
+  "source_references": [
+    {
+      "repository": "kdna-whitepaper",
+      "path": "WHITEPAPER.zh-CN.md",
+      "sections": "核心主张；2；5；6",
+      "sha256": "4633fdac62a2218da1220323df659637eeee58ef681c1ac98a4d4e227c8ae564"
+    },
+    {
+      "repository": "kdna-whitepaper",
+      "path": "docs/products/kdnawork.md",
+      "sections": "1；3；8",
+      "sha256": "67ba500c2adbc5fc94cfd8298574e75c3ad884c789d486bb4068890bd2754640"
+    }
+  ],
+  "visual_review": {
+    "reviewer": "assistant",
+    "scope": "All 24 inspected in light overview; all 24 inspected at 160 px in dark preview; KDNA and shared groups also inspected separately. judgment-revision enlarged. Gallery filtering, theme/size switching and modal Escape exercised.",
+    "recommendation": "160 px is a thumbnail check, not the recommended size for hero or scene assets; preserve per-asset suggested sizes.",
+    "owner_feedback": "Owner praised the complete 24-illustration preview and requested expansion to a creator-focused visual system on 2026-10-03.",
+    "ui_integration": "No new product-page integration."
+  },
+  "expanded_at": "2026-10-03T14:41:56.492298+00:00",
+  "preserved_library_commit": "11a81691289b61e80d1bf9ded1c7cccd263b9a0e"
+}

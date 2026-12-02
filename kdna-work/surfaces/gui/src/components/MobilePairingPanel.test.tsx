@@ -1,0 +1,375 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import i18n, { initI18n } from "../i18n";
+import { announceDevicesChanged, WALL_CHANGED } from "../api";
+import {
+  connectMobileRelay,
+  requestLocalPairingCode,
+  requestRelayPairingCode,
+  type MobileDevicesSnapshot,
+} from "../api/mobileDevices";
+import { MobilePairingPanel, type MobilePairingApi } from "./MobilePairingPanel";
+
+initI18n();
+
+function makeSnapshot(overrides: Partial<MobileDevicesSnapshot> = {}): MobileDevicesSnapshot {
+  return {
+    ok: true,
+    devices: [
+      {
+        device_id: "dev-iphone-1",
+        display_name: "测试 iPhone",
+        platform: "ios",
+        state: "active",
+        created_at: "2026-11-30T10:00:00Z",
+      },
+    ],
+    pending_pairings: [
+      {
+        pairing_id: "pair-req-9",
+        state: "pending",
+        device_name: "新手机 iPhone 16",
+        platform: "ios",
+        origin: "relay",
+        submitted_at: "2026-11-30T10:05:00Z",
+      },
+    ],
+    relay: {
+      configured: true,
+      relay_state: "connected",
+      queued: 0,
+    },
+    edge: {
+      edge_mode: "sealed",
+      suite: "x25519-hkdf-sha256-chacha20poly1305",
+      ring: {
+        identity_fingerprint: "SHA256:9f86d081884c7d659a2feaa0",
+      },
+    },
+    ...overrides,
+  };
+}
+
+function makeMockApi(
+  snapshot: MobileDevicesSnapshot = makeSnapshot(),
+  overrides: Partial<MobilePairingApi> = {},
+): MobilePairingApi {
+  return {
+    getSnapshot: vi.fn(async () => snapshot),
+    requestRelayCode: vi.fn(async () => ({
+      ok: true,
+      pairing_id: "pair-relay-1",
+      code: "482910",
+      expires_in: 300,
+      account_id: "pairing-test-account",
+      relay_url: "https://relay.example.invalid",
+      origin: "relay" as const,
+    })),
+    requestLocalCode: vi.fn(async () => ({
+      ok: true,
+      pairing_id: "pair-local-1",
+      code: "739104",
+      expires_in: 300,
+      origin: "local" as const,
+    })),
+    connectRelay: vi.fn(async () => ({ ok: true, connected: true })),
+    decidePairing: vi.fn(async (pairingId) => ({ ok: true, pairing_id: pairingId })),
+    revokeDevice: vi.fn(async () => ({ ok: true })),
+    ...overrides,
+  };
+}
+
+describe("MobilePairingPanel", () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    await i18n.changeLanguage("zh");
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("enforces h2 (no h1), zero role=textbox inputs, never says 已连接, and shows stable fingerprint", async () => {
+    const api = makeMockApi();
+    const { container } = render(<MobilePairingPanel api={api} />);
+
+    expect(await screen.findByTestId("desktop-identity-fingerprint")).toBeTruthy();
+    expect(screen.getByTestId("desktop-identity-fingerprint").textContent).toBe(
+      "SHA256:9f86d081884c7d659a2feaa0",
+    );
+
+    // SettingsView.structure.test.tsx: NEVER render h1
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.getByRole("heading", { level: 2 })).toBeTruthy();
+
+    // PhoneConnections.test.tsx: NEVER render role="textbox" and NEVER claim "已连接"
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(container.textContent || "").not.toContain("已连接");
+    expect(screen.getByText("已配对")).toBeTruthy();
+  });
+
+  it("shows honest plain-mode notice when edge encryption is off", async () => {
+    const api = makeMockApi(
+      makeSnapshot({
+        edge: { edge_mode: "plain" },
+        relay: { configured: false, relay_state: "offline", queued: 0 },
+      }),
+    );
+
+    render(<MobilePairingPanel api={api} />);
+
+    expect(await screen.findByTestId("desktop-edge-plain-notice")).toBeTruthy();
+    expect(screen.queryByTestId("desktop-identity-fingerprint")).toBeNull();
+  });
+
+  it("generates pairing code preferring relay and falling back to local code without textbox inputs", async () => {
+    const api = makeMockApi(makeSnapshot(), {
+      requestRelayCode: vi.fn(async () => ({
+        ok: false,
+        origin: "relay" as const,
+        error_code: "unwired",
+        error: "云中继未配置",
+      })),
+    });
+
+    const { container } = render(<MobilePairingPanel api={api} />);
+    await screen.findByTestId("mobile-generate-code-btn");
+
+    fireEvent.click(screen.getByTestId("mobile-generate-code-btn"));
+
+    const codeEl = await screen.findByTestId("mobile-pairing-code");
+    expect(codeEl.tagName).toBe("CODE");
+    expect(codeEl.textContent).toBe("739104");
+    expect(api.requestRelayCode).toHaveBeenCalledTimes(1);
+    expect(api.requestLocalCode).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("mobile-pairing-fallback-note")).toBeTruthy();
+    expect(screen.queryByTestId("mobile-pairing-account-id")).toBeNull();
+    expect(screen.queryByTestId("mobile-pairing-relay-url")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(container.textContent || "").not.toContain("已连接");
+  });
+
+  it("shows the relay address and account from the issued invitation", async () => {
+    const api = makeMockApi();
+    render(<MobilePairingPanel api={api} />);
+    await screen.findByTestId("desktop-identity-fingerprint");
+    fireEvent.click(screen.getByTestId("mobile-generate-code-btn"));
+
+    expect((await screen.findByTestId("mobile-pairing-relay-url")).textContent)
+      .toBe("https://relay.example.invalid");
+    expect(screen.getByTestId("mobile-pairing-account-id").textContent)
+      .toBe("pairing-test-account");
+    expect(screen.getByTestId("mobile-pairing-id").textContent).toBe("pair-relay-1");
+    expect(api.requestLocalCode).not.toHaveBeenCalled();
+  });
+
+  it("retries the verification message using the approved pairing", async () => {
+    const api = makeMockApi(makeSnapshot(), {
+      decidePairing: vi.fn<MobilePairingApi["decidePairing"]>()
+        .mockResolvedValueOnce({ ok: true, identity_notice: "pending" })
+        .mockResolvedValueOnce({ ok: true, identity_notice: "sent" }),
+    });
+    render(<MobilePairingPanel api={api} />);
+    fireEvent.click(await screen.findByTestId("mobile-approve-pair-req-9"));
+    const retry = await screen.findByRole("button", { name: "重发核对消息" });
+    await waitFor(() => expect((retry as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(retry);
+
+    expect((await screen.findByTestId("mobile-pairing-action-notice")).textContent)
+      .toContain("请在手机上核对这台电脑的指纹");
+    expect(api.decidePairing).toHaveBeenNthCalledWith(2, "pair-req-9", { approve: true });
+    expect(screen.queryByRole("button", { name: "重发核对消息" })).toBeNull();
+  });
+
+  it("approves pending pairing, denies pending pairing, and revokes a paired device", async () => {
+    const api = makeMockApi();
+    const onChanged = vi.fn();
+    render(<MobilePairingPanel api={api} onChanged={onChanged} />);
+
+    // Approve pending pairing
+    fireEvent.click(await screen.findByTestId("mobile-approve-pair-req-9"));
+    await waitFor(() =>
+      expect(api.decidePairing).toHaveBeenCalledWith("pair-req-9", { approve: true }),
+    );
+    expect(onChanged).toHaveBeenCalledTimes(1);
+
+    // Revoke paired device with confirmation
+    fireEvent.click(screen.getByTestId("mobile-revoke-dev-iphone-1"));
+    fireEvent.click(screen.getByTestId("mobile-revoke-confirm-dev-iphone-1"));
+    await waitFor(() => expect(api.revokeDevice).toHaveBeenCalledWith("dev-iphone-1"));
+    expect(onChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it("invalidates in-flight response on WALL_CHANGED so an old account cannot repopulate", async () => {
+    let finishOld!: (val: MobileDevicesSnapshot) => void;
+    const api = makeMockApi(makeSnapshot(), {
+      getSnapshot: vi.fn(() => new Promise<MobileDevicesSnapshot>((r) => { finishOld = r; })),
+    });
+
+    render(<MobilePairingPanel api={api} />);
+    fireEvent(window, new Event(WALL_CHANGED));
+
+    await act(async () => {
+      finishOld(
+        makeSnapshot({
+          devices: [
+            {
+              device_id: "old-dev",
+              display_name: "旧账号手机",
+              platform: "ios",
+              state: "active",
+            },
+          ],
+        }),
+      );
+    });
+
+    expect(screen.queryByText("旧账号手机")).toBeNull();
+    expect(screen.getByTestId("mobile-pairing-read-error")).toBeTruthy();
+  });
+
+  it("treats RelayHub.state() === 'live' as relay ready with zero h1, zero textbox, and zero 已连接", async () => {
+    const api = makeMockApi(
+      makeSnapshot({
+        relay: {
+          configured: true,
+          relay_state: "live",
+          queued: 0,
+        },
+      }),
+    );
+
+    const { container } = render(<MobilePairingPanel api={api} />);
+    const relayRow = await screen.findByTestId("mobile-relay-status");
+    expect(relayRow.textContent || "").toContain("中继就绪");
+    expect(screen.queryByTestId("mobile-relay-connect-btn")).toBeNull();
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(container.textContent || "").not.toContain("已连接");
+  });
+
+  it("shows human-readable trust error instead of HTTP 200 when connectMobileRelay fails trust anchor check", async () => {
+    const fetchSpy = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          ok: false,
+          connected: true,
+          trust: { ok: false },
+        }),
+    }) as Response);
+    vi.stubGlobal("fetch", fetchSpy);
+    try {
+      const parsed = await connectMobileRelay();
+      expect(parsed.ok).toBe(false);
+      expect(parsed.code).toBe("relay_trust_failed");
+      expect(parsed.error).toBeUndefined();
+
+      const api = makeMockApi(
+        makeSnapshot({
+          relay: { configured: true, relay_state: "offline", queued: 0 },
+        }),
+        { connectRelay: vi.fn(async () => parsed) },
+      );
+
+      const { container } = render(<MobilePairingPanel api={api} />);
+      fireEvent.click(await screen.findByTestId("mobile-relay-connect-btn"));
+      const err = await screen.findByTestId("mobile-pairing-action-error");
+      expect(err.textContent || "").toContain("信任锚点");
+      expect(err.textContent || "").not.toContain("HTTP 200");
+      expect(container.textContent || "").not.toContain("已连接");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("refreshes snapshot live when DEVICES_CHANGED event is dispatched", async () => {
+    const getSnapshot = vi
+      .fn()
+      .mockResolvedValueOnce(makeSnapshot({ pending_pairings: [] }))
+      .mockResolvedValueOnce(makeSnapshot());
+    const api = makeMockApi(makeSnapshot(), { getSnapshot });
+
+    render(<MobilePairingPanel api={api} />);
+    expect(await screen.findByTestId("mobile-pending-empty")).toBeTruthy();
+
+    act(() => {
+      announceDevicesChanged();
+    });
+
+    expect(await screen.findByTestId("mobile-pending-pair-req-9")).toBeTruthy();
+    expect(getSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("never exposes failure error code as PairingCodeResponse.code on relay or local pairing errors", async () => {
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        text: async () =>
+          JSON.stringify({
+            ok: false,
+            code: "unwired",
+            error: "云中继未配置",
+          }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            ok: false,
+            code: "unreachable",
+            error: "中继服务不可达",
+          }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+        text: async () =>
+          JSON.stringify({
+            ok: false,
+            code: "local_unavailable",
+            error: "本机配对暂不可用",
+          }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            ok: true,
+            pairing_id: "pair-ok-1",
+            code: "482910",
+            expires_in: 300,
+          }),
+      } as Response);
+    vi.stubGlobal("fetch", fetchSpy);
+    try {
+      const unwiredRes = await requestRelayPairingCode();
+      expect(unwiredRes.ok).toBe(false);
+      expect(unwiredRes.code).toBeUndefined();
+      expect(unwiredRes.error_code).toBe("unwired");
+      expect(unwiredRes.error).toBe("云中继未配置");
+
+      const unreachableRes = await requestRelayPairingCode();
+      expect(unreachableRes.ok).toBe(false);
+      expect(unreachableRes.code).toBeUndefined();
+      expect(unreachableRes.error_code).toBe("unreachable");
+
+      const localErrRes = await requestLocalPairingCode();
+      expect(localErrRes.ok).toBe(false);
+      expect(localErrRes.code).toBeUndefined();
+      expect(localErrRes.error_code).toBe("local_unavailable");
+
+      const okRes = await requestRelayPairingCode();
+      expect(okRes.ok).toBe(true);
+      expect(okRes.code).toBe("482910");
+      expect(okRes.error_code).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

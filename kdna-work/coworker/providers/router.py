@@ -1,0 +1,254 @@
+"""ProviderRouter — one `ProviderClient` that dispatches by the `provider:` prefix of a model
+string to a per-provider client, built lazily from its SecretStore profile and cached.
+
+This is the single provider the `SessionManager` hands to every engine, so `complete()/stream()`
+(which already receive the full model string per-call) route themselves: `ollama:llama3.3` →
+the Ollama client (Ollama's OpenAI-compatible `/v1`), bare `gpt-5.5` → the default (OpenAI). The
+prefix is stripped before delegating, since the underlying SDKs want the bare model name.
+
+Config changes (a new key, a new Ollama URL) call `invalidate()` to drop cached clients, so
+existing engines pick up the change without a rebuild.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+import uuid
+from dataclasses import replace
+from typing import Any, Optional
+
+from .. import usage as _usage
+from .. import request_observation as _request_observation
+from .base import AssistantTurn, ProviderClient, ProviderModelSource
+from .capabilities import capabilities_for
+from .registry import build_provider_client, get_descriptor
+
+
+class ProviderRouter(ProviderClient):
+    def __init__(
+        self,
+        secrets: Any = None,
+        *,
+        default_provider: str = "openai",
+        on_use: Any = None,
+        usage_ledger: Any = None,
+    ) -> None:
+        self._secrets = secrets
+        self._default = default_provider
+        self._clients: dict[str, ProviderClient] = {}
+        self._lock = threading.Lock()
+        # Optional callable(provider_name) fired when a completion is dispatched — drives the
+        # Settings pane's "Last used" line. Best-effort: its failures never break a model call.
+        self._on_use = on_use
+        # Metering sink (upgrade plan §7 阶段 0②). None → the process default ledger,
+        # resolved per call so a test/CLI state-dir override is picked up.
+        self._usage_ledger = usage_ledger
+
+    # -- metering ---------------------------------------------------------------
+    @property
+    def usage_ledger(self) -> Any:
+        return self._usage_ledger or _usage.default_ledger()
+
+    def _usage_gate(self, scope_info: _usage.CallScope) -> None:
+        """Optional configured ceiling, checked BEFORE the call (default: off).
+
+        Raising here means the attempt spends nothing and the caller's turn state is
+        untouched — the "loud, resumable" failure the plan requires, never a silent stop.
+        """
+        _usage.check_limits(self._usage_ledger, scope_info=scope_info)
+
+    def _usage_record(
+        self,
+        *,
+        model: str,
+        scope_info: _usage.CallScope,
+        usage_counts: Optional[Any],
+        outcome: str = "ok",
+        latency_ms: Optional[int] = None,
+        streamed: bool = False,
+        call_id: Optional[str] = None,
+    ) -> None:
+        _usage.record_provider_call(
+            provider=self._provider_name(model),
+            model=model,
+            usage=usage_counts,
+            scope_info=scope_info,
+            outcome=outcome,
+            latency_ms=latency_ms,
+            streamed=streamed,
+            ledger=self._usage_ledger,
+            call_id=call_id,
+        )
+
+    def _bind_model_source(self, turn: Any, *, model: str, call_id: str) -> None:
+        if isinstance(turn, AssistantTurn) and isinstance(turn.model_source, ProviderModelSource):
+            turn.model_source = replace(
+                turn.model_source, call_id=call_id, provider=self._provider_name(model),
+                # Wire identity belongs to the innermost SDK boundary. Family
+                # wrappers (e.g. Vertex OpenWeight) may route again after _bare.
+                request_model=model,
+            )
+
+    def _note_use(self, model: str) -> None:
+        if self._on_use is None:
+            return
+        try:
+            self._on_use(self._provider_name(model))
+        except Exception:
+            pass
+
+    # -- routing ----------------------------------------------------------------
+    def _provider_name(self, model: str) -> str:
+        """The provider for a model: the `prefix` of `prefix:rest` if it's a known provider,
+        else the default. (A colon that isn't a known provider — unlikely — falls through.)
+        """
+        if ":" in model:
+            prefix = model.split(":", 1)[0]
+            if get_descriptor(prefix) is not None:
+                return prefix
+        return self._default
+
+    def _client_for(self, model: str) -> ProviderClient:
+        name = self._provider_name(model)
+        with self._lock:
+            client = self._clients.get(name)
+            if client is None:
+                profile = {}
+                if self._secrets is not None:
+                    profile = self._secrets.get(f"provider:{name}") or {}
+                client = build_provider_client(name, profile, self._secrets)
+                self._clients[name] = client
+            return client
+
+    @staticmethod
+    def _bare(model: str) -> str:
+        """Strip a KNOWN provider prefix; the underlying SDK wants the bare model name. A model
+        whose first segment isn't a provider (e.g. `qwen2.5-coder:32b` — a version tag, not a
+        prefix) is returned unchanged, so the colon isn't mistaken for a provider separator.
+        """
+        if ":" in model:
+            prefix, rest = model.split(":", 1)
+            if get_descriptor(prefix) is not None:
+                return rest
+        return model
+
+    def invalidate(self, name: Optional[str] = None) -> None:
+        """Drop cached client(s) so the next call rebuilds with fresh config."""
+        with self._lock:
+            if name is None:
+                self._clients.clear()
+            else:
+                self._clients.pop(name, None)
+
+    # -- ProviderClient ---------------------------------------------------------
+    def complete(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: Optional[list[dict[str, Any]]] = None,
+        **settings: Any,
+    ):
+        self._note_use(model)
+        scope_info = _usage.current_scope()
+        self._usage_gate(scope_info)
+        started = time.monotonic()
+        call_id = uuid.uuid4().hex
+        observation = _request_observation.start_call(call_id)
+        try:
+            with _request_observation.use_call(observation):
+                turn = self._client_for(model).complete(
+                    model=self._bare(model), messages=messages, tools=tools, **settings
+                )
+        except BaseException:
+            # A failed attempt is still an attempt: recorded (with usage UNKNOWN, never 0).
+            self._usage_record(
+                model=model,
+                scope_info=scope_info,
+                usage_counts=None,
+                outcome="error",
+                call_id=call_id,
+                latency_ms=int((time.monotonic() - started) * 1000),
+            )
+            raise
+        self._bind_model_source(turn, model=model, call_id=call_id)
+        self._usage_record(
+            model=model,
+            scope_info=scope_info,
+            call_id=call_id,
+            usage_counts=getattr(turn, "usage", None),
+            latency_ms=int((time.monotonic() - started) * 1000),
+        )
+        return turn
+
+    def stream(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: Optional[list[dict[str, Any]]] = None,
+        **settings: Any,
+    ):
+        self._note_use(model)
+        scope_info = _usage.current_scope()
+        self._usage_gate(scope_info)
+        call_id = uuid.uuid4().hex
+        observation = _request_observation.start_call(call_id)
+        with _request_observation.use_call(observation):
+            inner = self._client_for(model).stream(
+                model=self._bare(model), messages=messages, tools=tools, **settings
+            )
+        return self._metered_stream(inner, model=model, scope_info=scope_info,
+                                    call_id=call_id, observation=observation)
+
+    def _metered_stream(
+        self,
+        inner: Any,
+        *,
+        model: str,
+        scope_info: _usage.CallScope,
+        call_id: str,
+        observation: Any = None,
+    ):
+        """Count the call behind a stream. Usage is whatever the provider reported on the
+        final turn — a stream closed early (user pressed Stop) records UNKNOWN, honestly."""
+        started = time.monotonic()
+        usage_counts: Optional[Any] = None
+        outcome = "ok"
+        try:
+            iterator = iter(inner)
+            while True:
+                # Lazy provider execution needs its call context during each next,
+                # but outward yield MUST occur after reset (interleaved streams).
+                with _request_observation.use_call(observation):
+                    try:
+                        chunk = next(iterator)
+                    except StopIteration:
+                        break
+                turn = getattr(chunk, "turn", None)
+                if turn is not None:
+                    self._bind_model_source(turn, model=model, call_id=call_id)
+                if turn is not None and getattr(turn, "usage", None) is not None:
+                    usage_counts = turn.usage
+                yield chunk
+        except GeneratorExit:
+            # Stop / early close: the call happened, its full usage never arrived.
+            outcome = "closed_early"
+            raise
+        except BaseException:
+            outcome = "error"
+            raise
+        finally:
+            self._usage_record(
+                model=model,
+                scope_info=scope_info,
+                usage_counts=usage_counts,
+                outcome=outcome,
+                latency_ms=int((time.monotonic() - started) * 1000),
+                streamed=True,
+                call_id=call_id,
+            )
+
+    def capabilities(self, model: str):
+        return capabilities_for(model)

@@ -1,0 +1,290 @@
+{
+  "schema": "kdna-work.reader-core-sync/1",
+  "upstream": {
+    "source": "KDNA Reader 0.3.4 (Apache-2.0)",
+    "license": "Apache-2.0",
+    "release": "0.3.4",
+    "pinnedPackages": {
+      "@aikdna/kdna-core": "0.37.11",
+      "@aikdna/kdna-read": "0.13.5",
+      "@noble/hashes": "1.8.0",
+      "@noble/ciphers": "1.3.0"
+    }
+  },
+  "frozenEnvelopeModule": {
+    "path": "kdna-envelope-aead.mjs",
+    "sha256": "9eafdad60805f7dbd22c0c957c4091fac562860d9eb9485ccd6f747e1aa46e0f"
+  },
+  "patchRegistry": {
+    "work-flat-import": {
+      "summary": "Rewrite sibling '../view-model/*.mjs' imports to './*.mjs' inside the flat kdna-reader-core directory.",
+      "upstreamFeedback": false
+    },
+    "work-judgment-exception-when": {
+      "summary": "Bind judgment-level exceptions.items to matching condition (owner_ref kind exception/judgment), targetBoundary, and replacement boundary with explicit unlinked audit flag in current-view-model.mjs; prefer item.condition and item.targetBoundary in reading-language.js.",
+      "upstreamFeedback": true
+    },
+    "extracted-app-js-710-784-reading-sections": {
+      "summary": "Extract pure reading-section header and issue-depth helpers (kdna.reading-sections/1 extension, explicit sections, group labels, whitepaper fallback) from the KDNA Reader 0.3.4 reading-section resolver without shell DOM coupling.",
+      "upstreamFeedback": true
+    },
+    "work-vite-protected-sdk": {
+      "summary": "Statically import protectedBrowserSdk from './public-read-protected.mjs' so Vite bundles the browser protected SDK into a single worker chunk compatible with Vite's default IIFE worker format and tauri:// builds.",
+      "upstreamFeedback": false
+    },
+    "work-worker-source-import": {
+      "summary": "Import createPublicReadSource directly from './read-source.mjs' inside the Vite-bundled module Web Worker.",
+      "upstreamFeedback": false
+    },
+    "work-worker-factory-support": {
+      "summary": "Allow startPublicReadWorker to accept a () => Worker factory or Worker instance in addition to a URL so Vite statically bundles the worker entry.",
+      "upstreamFeedback": true
+    },
+    "work-naming-gate-comment": {
+      "summary": "Remove a legacy generation token from one comment line in specimen-view.js (zero behavioral change) to satisfy the workspace Naming Integrity Gate.",
+      "upstreamFeedback": true
+    },
+    "work-language-bridge": {
+      "summary": "Decouple i18n.mjs from Reader standalone settings.mjs/storage.mjs and expose getLanguage/setLanguage/onLanguageChange for Work host locale sync.",
+      "upstreamFeedback": false
+    },
+    "work-esm-exports": {
+      "summary": "Expose pure ESM named exports (project, SEARCH_MIN_COUNT) from problem-navigation.js alongside optional window global assignment.",
+      "upstreamFeedback": true
+    }
+  },
+  "files": [
+    {
+      "localPath": "current-view-model.mjs",
+      "upstreamPath": "src/public-read/current-view-model.mjs",
+      "mode": "patched",
+      "upstreamSha256": "22009ab88fba470547ab8fe9aa981b68dabae65319af370fa972547fdc334335",
+      "localSha256": "e9e3c63c6248e659e9cd3fa1a2536adb3ac95b1b4610eca2c20d3aa30e03e3ff",
+      "bytes": 54839,
+      "patches": [
+        "work-flat-import",
+        "work-judgment-exception-when"
+      ]
+    },
+    {
+      "localPath": "read-view-model.mjs",
+      "upstreamPath": "src/public-read/read-view-model.mjs",
+      "mode": "patched",
+      "upstreamSha256": "a30f09a499bf141d2818624055fbb0a24b289ad521742f3bc8a19e269583d6d1",
+      "localSha256": "d9ed9d56e52aad4036c0cc139720ba937cacd5f48b5bc29c1d1378ed40cea08c",
+      "bytes": 31955,
+      "patches": [
+        "work-flat-import"
+      ]
+    },
+    {
+      "localPath": "labels.mjs",
+      "upstreamPath": "src/view-model/labels.mjs",
+      "mode": "verbatim",
+      "upstreamSha256": "3aab0846a104d168547432e34df0b8ac7c8d72daf3a11b5a798b22c701eb337c",
+      "localSha256": "3aab0846a104d168547432e34df0b8ac7c8d72daf3a11b5a798b22c701eb337c",
+      "bytes": 7620,
+      "patches": []
+    },
+    {
+      "localPath": "state-model.mjs",
+      "upstreamPath": "src/view-model/state-model.mjs",
+      "mode": "verbatim",
+      "upstreamSha256": "2365055d3bdee638798923683bea7af270fadaec2735743d9daf7f34bb3d8375",
+      "localSha256": "2365055d3bdee638798923683bea7af270fadaec2735743d9daf7f34bb3d8375",
+      "bytes": 4631,
+      "patches": []
+    },
+    {
+      "localPath": "read-session.mjs",
+      "upstreamPath": "src/session/read-session.mjs",
+      "mode": "patched",
+      "upstreamSha256": "e4fd6b35b1779bc10ec753ef95e453dedc66717cbcc87f102e3e2235b5e54789",
+      "localSha256": "2c04c9423352e7bf53fd084364aedc5dc15b61e21fce76952fcd65d82b17368c",
+      "bytes": 11267,
+      "patches": [
+        "work-flat-import"
+      ]
+    },
+    {
+      "localPath": "section-headers.mjs",
+      "upstreamPath": "src/renderer/app.js",
+      "mode": "extracted",
+      "upstreamSha256": "5b189c45b0cc1e60897cb3bd66e1e62983612e48ca7343bbe3d960774fbf5662",
+      "localSha256": "5b484efe94ec378db57f7b0be8927d524fb6efc98e608c4350d94859c3958221",
+      "bytes": 6245,
+      "patches": [
+        "extracted-app-js-710-784-reading-sections"
+      ]
+    },
+    {
+      "localPath": "kdna-envelope-aead.mjs",
+      "upstreamPath": "src/protection/kdna-envelope-aead.mjs",
+      "mode": "verbatim",
+      "upstreamSha256": "9eafdad60805f7dbd22c0c957c4091fac562860d9eb9485ccd6f747e1aa46e0f",
+      "localSha256": "9eafdad60805f7dbd22c0c957c4091fac562860d9eb9485ccd6f747e1aa46e0f",
+      "bytes": 15228,
+      "patches": []
+    },
+    {
+      "localPath": "unlock-adapter.mjs",
+      "upstreamPath": "src/protection/unlock-adapter.mjs",
+      "mode": "verbatim",
+      "upstreamSha256": "250399857a5517349c9105cf2c9d54765157f6fac3bb42006ba4142b9a3dfff2",
+      "localSha256": "250399857a5517349c9105cf2c9d54765157f6fac3bb42006ba4142b9a3dfff2",
+      "bytes": 9268,
+      "patches": []
+    },
+    {
+      "localPath": "unlock-source.mjs",
+      "upstreamPath": "src/protection/unlock-source.mjs",
+      "mode": "verbatim",
+      "upstreamSha256": "5cbb2744b5f76ce6069fc34ce726cdaa3382545c291f52f0bf69140afc404788",
+      "localSha256": "5cbb2744b5f76ce6069fc34ce726cdaa3382545c291f52f0bf69140afc404788",
+      "bytes": 576,
+      "patches": []
+    },
+    {
+      "localPath": "read-host.mjs",
+      "upstreamPath": "src/public-read/read-host.mjs",
+      "mode": "verbatim",
+      "upstreamSha256": "70d05190389d8ae3bc0afae75297e2f28cc4ced49b425c5eb27397d8f3df67ed",
+      "localSha256": "70d05190389d8ae3bc0afae75297e2f28cc4ced49b425c5eb27397d8f3df67ed",
+      "bytes": 7038,
+      "patches": []
+    },
+    {
+      "localPath": "protected-read-host.mjs",
+      "upstreamPath": "src/public-read/protected-read-host.mjs",
+      "mode": "verbatim",
+      "upstreamSha256": "a5fed0f66fdc61d7f4f1d57d74b6ad5cab7fe581418b5727fb41d232eee0b948",
+      "localSha256": "a5fed0f66fdc61d7f4f1d57d74b6ad5cab7fe581418b5727fb41d232eee0b948",
+      "bytes": 11384,
+      "patches": []
+    },
+    {
+      "localPath": "read-source.mjs",
+      "upstreamPath": "src/public-read/read-source.mjs",
+      "mode": "patched",
+      "upstreamSha256": "c6dff72e99fb1430839fbd96285e29d83824fa5563df603902ee875c2afc520b",
+      "localSha256": "c4cf0906c1ae224793fed088f862da41dbd66b8928839fa18baba7cd169af707",
+      "bytes": 13933,
+      "patches": [
+        "work-vite-protected-sdk"
+      ]
+    },
+    {
+      "localPath": "public-read-worker.mjs",
+      "upstreamPath": "shells/tauri/src/public-read-worker.mjs",
+      "mode": "patched",
+      "upstreamSha256": "d955ea10d0469b6196dfb644179858eb856bd7de771840012d532fab4951de4b",
+      "localSha256": "699da3386e2a1094ad2f665ba36ef9b24709dd72afddfa7519fdd743234d4e10",
+      "bytes": 2831,
+      "patches": [
+        "work-worker-source-import"
+      ]
+    },
+    {
+      "localPath": "read-worker-client.mjs",
+      "upstreamPath": "shells/tauri/src/read-worker-client.mjs",
+      "mode": "patched",
+      "upstreamSha256": "2ef6b79441e4143557b0389288422eebe4a9b749f9eb8a92e5da0ac0a36d5647",
+      "localSha256": "b15d1c103c80d8aec5ed5398385018ac4b47d1522c1a7815108c254a62a1bcdd",
+      "bytes": 2660,
+      "patches": [
+        "work-worker-factory-support"
+      ]
+    },
+    {
+      "localPath": "reading-language.js",
+      "upstreamPath": "src/renderer/reading-language.js",
+      "mode": "patched",
+      "upstreamSha256": "4fb23a3b0c49ff7b3c63e081c9ea3965fb801028f42fa54dba9f02e17cc2e79b",
+      "localSha256": "7987e2e28a13f307ca988b002bc9a837df43943c48c60ea3cffcd31e9137eba3",
+      "bytes": 60694,
+      "patches": [
+        "work-flat-import",
+        "work-judgment-exception-when"
+      ]
+    },
+    {
+      "localPath": "reading-pages.js",
+      "upstreamPath": "src/renderer/reading-pages.js",
+      "mode": "verbatim",
+      "upstreamSha256": "3d6216fc897276ab66f822638b8c9832498c556d008c112624bd3c68418b82c6",
+      "localSha256": "3d6216fc897276ab66f822638b8c9832498c556d008c112624bd3c68418b82c6",
+      "bytes": 51023,
+      "patches": []
+    },
+    {
+      "localPath": "specimen-view.js",
+      "upstreamPath": "src/renderer/specimen-view.js",
+      "mode": "patched",
+      "upstreamSha256": "d5c16b0f6ca4cc7c05a90511254be696a887c532456712d70c0f4b7cb2e24695",
+      "localSha256": "0264b8b1b10363bc8e3353dcc2fd6887ff4351ee628482d11a3ad5f412214a4d",
+      "bytes": 100489,
+      "patches": [
+        "work-naming-gate-comment"
+      ]
+    },
+    {
+      "localPath": "labels-i18n.mjs",
+      "upstreamPath": "src/renderer/labels-i18n.mjs",
+      "mode": "patched",
+      "upstreamSha256": "11eecd38ef122eb50ef34f4805bdc92b8ce38f4b184baa9a6f0e3eb40bc9cc78",
+      "localSha256": "9381f0cf4fa6237795d32fe145e93e3bd8fd9bf2638352fec1ce447ed043c396",
+      "bytes": 6978,
+      "patches": [
+        "work-flat-import"
+      ]
+    },
+    {
+      "localPath": "i18n.mjs",
+      "upstreamPath": "src/renderer/i18n.mjs",
+      "mode": "patched",
+      "upstreamSha256": "14cd30d87f80f07c01231abaef49c9fbaf9876a0e181a481d40c80620168d9f2",
+      "localSha256": "c433625a1003af67bf0013a0012fc1cae1cf0add5fa29222412a7482a907069d",
+      "bytes": 121746,
+      "patches": [
+        "work-language-bridge"
+      ]
+    },
+    {
+      "localPath": "protection.mjs",
+      "upstreamPath": "src/renderer/protection.mjs",
+      "mode": "verbatim",
+      "upstreamSha256": "ab79327129df938b7c1544b15a5943278b7b5150a4b6aa9880f722eb57ee61a3",
+      "localSha256": "ab79327129df938b7c1544b15a5943278b7b5150a4b6aa9880f722eb57ee61a3",
+      "bytes": 5920,
+      "patches": []
+    },
+    {
+      "localPath": "problem-navigation.js",
+      "upstreamPath": "src/renderer/problem-navigation.js",
+      "mode": "patched",
+      "upstreamSha256": "ba992a423e7093c18e7ea4464cb9355a09768fbedec8f874885d47049bae3c5a",
+      "localSha256": "a85cc4494c22c19e17f337ec3b1578a76db46cb4ef34a9bce59876a9f2f8132f",
+      "bytes": 1304,
+      "patches": [
+        "work-esm-exports"
+      ]
+    },
+    {
+      "localPath": "responsive-containers.js",
+      "upstreamPath": "src/renderer/responsive-containers.js",
+      "mode": "verbatim",
+      "upstreamSha256": "3aa7444b26aacbe0313ebe9f7ff383225496c89baa9f823ef4f38cf4b1a4f633",
+      "localSha256": "3aa7444b26aacbe0313ebe9f7ff383225496c89baa9f823ef4f38cf4b1a4f633",
+      "bytes": 1478,
+      "patches": []
+    }
+  ],
+  "localModules": [
+    "public-read-protected.mjs",
+    "readerSources.ts",
+    "types.ts",
+    "index.ts",
+    "readerCore.test.ts",
+    "upstream-sync.json"
+  ]
+}

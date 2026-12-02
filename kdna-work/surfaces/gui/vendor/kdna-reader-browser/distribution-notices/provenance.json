@@ -1,0 +1,211 @@
+{
+  "scope": "License and attribution attachments for Reader fixed browser input packages",
+  "readerVersion": "0.3.4",
+  "inputManifestSHA256": "afd7a04d738a927a1db49926e419296d46dc4ce34949b011320fa0b69b24e4a0",
+  "packages": [
+    {
+      "name": "@aikdna/kdna-core",
+      "version": "0.37.11",
+      "inputArchiveSHA256": "48626d4e26cb0bc47ce89a6694647b696c6dd241a0f3e3e84d4b7bdada8d83f4",
+      "archiveChecksumScope": "Reader fixed build input",
+      "files": [
+        {
+          "path": "aikdna-kdna-core/LICENSE.txt",
+          "sourceMember": "package/LICENSE",
+          "bytes": 11355,
+          "sha256": "699a9bdd9d3fb95f2146586a5fb1d7a6a6197a43422914f86869fed84c34222c"
+        },
+        {
+          "path": "aikdna-kdna-core/NOTICE.txt",
+          "sourceMember": "package/NOTICE",
+          "bytes": 291,
+          "sha256": "b4f4bc942d33471092fde99dee1b78defb278c0afe77481322c96585dccc4a27"
+        }
+      ],
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "@aikdna/kdna-read",
+      "version": "0.13.5",
+      "inputArchiveSHA256": "8444d65417188a225903c2357bcd144a557d646f438db1d356d4073506c3fc58",
+      "archiveChecksumScope": "Reader fixed build input",
+      "files": [
+        {
+          "path": "aikdna-kdna-read/LICENSE.txt",
+          "sourceMember": "package/LICENSE",
+          "bytes": 11355,
+          "sha256": "699a9bdd9d3fb95f2146586a5fb1d7a6a6197a43422914f86869fed84c34222c"
+        },
+        {
+          "path": "aikdna-kdna-read/NOTICE.txt",
+          "sourceMember": "package/NOTICE",
+          "bytes": 291,
+          "sha256": "b4f4bc942d33471092fde99dee1b78defb278c0afe77481322c96585dccc4a27"
+        }
+      ],
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "ajv",
+      "version": "8.20.0",
+      "inputArchiveSHA256": "fae4b66af86b883f888c03dee309592a69c863c843c4a5c3e8ae849249a0df99",
+      "archiveChecksumScope": "Reader fixed build input",
+      "files": [
+        {
+          "path": "ajv/LICENSE.txt",
+          "sourceMember": "package/LICENSE",
+          "bytes": 1090,
+          "sha256": "a05350a88e318e4f5f2c2a1ff1e2e88daa4dd38e6e78b71cccae422bdc762cc3"
+        }
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "ajv-formats",
+      "version": "3.0.1",
+      "inputArchiveSHA256": "a249bc89a9ba8b948774b9d34d01585d4fa5b702afff4f9f6c52d51f8019893d",
+      "archiveChecksumScope": "Reader fixed build input",
+      "files": [
+        {
+          "path": "ajv-formats/LICENSE.txt",
+          "sourceMember": "package/LICENSE",
+          "bytes": 1074,
+          "sha256": "9df3bb69929a3b650ed73b3bfa1756725aaff0ac296461605753547004eafeaf"
+        }
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "cbor-x",
+      "version": "1.6.5",
+      "inputArchiveSHA256": "219be6b1732913143a86ccd79a44a9ea78dd2f34450845ce2109c979b918beeb",
+      "archiveChecksumScope": "Reader fixed build input",
+      "files": [
+        {
+          "path": "cbor-x/LICENSE.txt",
+          "sourceMember": "package/LICENSE",
+          "bytes": 1065,
+          "sha256": "d00470775464c789c7ac04cfba3bf1b79ef149790eb72556d1c51d8f50c8e7f3"
+        }
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "fast-deep-equal",
+      "version": "3.1.3",
+      "inputArchiveSHA256": "6d4c2b9c0b3dd6e58e0c5a4d73709e06b3aa2fbf313fedcc0a2f49ee6eb5bf79",
+      "archiveChecksumScope": "Reader fixed build input",
+      "files": [
+        {
+          "path": "fast-deep-equal/LICENSE.txt",
+          "sourceMember": "package/LICENSE",
+          "bytes": 1074,
+          "sha256": "7bf9b2de73a6b356761c948d0e9eeb4be6c1270bd04c79cd489c1e400ffdfc1a"
+        }
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "fast-uri",
+      "version": "3.1.8",
+      "inputArchiveSHA256": "86be033b406a7737c0521edc8fe3e15c7ac0cb6b5e509478cc9539a2efaa086c",
+      "archiveChecksumScope": "Reader fixed build input",
+      "files": [
+        {
+          "path": "fast-uri/LICENSE.txt",
+          "sourceMember": "package/LICENSE",
+          "bytes": 1813,
+          "sha256": "b010b0dfdfdb23d7396e03b82cd4621fc9bb8f95d6b0aea70b9c24e12074c786"
+        }
+      ],
+      "license": "BSD-3-Clause"
+    },
+    {
+      "name": "json-schema-traverse",
+      "version": "1.0.0",
+      "inputArchiveSHA256": "57be57126b2f47e0361a83cb54d812624ce6ed8bc939984c359cdeddaa5e029b",
+      "archiveChecksumScope": "Reader fixed build input",
+      "files": [
+        {
+          "path": "json-schema-traverse/LICENSE.txt",
+          "sourceMember": "package/LICENSE",
+          "bytes": 1074,
+          "sha256": "7bf9b2de73a6b356761c948d0e9eeb4be6c1270bd04c79cd489c1e400ffdfc1a"
+        }
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "@noble/ciphers",
+      "version": "1.3.0",
+      "inputArchiveSHA256": "e02e7c03c26b8dd88ab0bd5e46f2996689e33f252bacb551a1cf504bc912501f",
+      "archiveChecksumScope": "Reader fixed build input",
+      "files": [
+        {
+          "path": "noble-ciphers/LICENSE.txt",
+          "sourceMember": "package/LICENSE",
+          "bytes": 1161,
+          "sha256": "f36671a5487c9c5050efacb58011c37c24c55a889803cb036cf9d9a6347c1e2d"
+        }
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "@noble/hashes",
+      "version": "1.8.0",
+      "inputArchiveSHA256": "2f8ce985a97936715bab16a7b3025bd73cc317831ec4d7ccaa4d136a6b04bfb5",
+      "archiveChecksumScope": "Reader fixed build input",
+      "files": [
+        {
+          "path": "noble-hashes/LICENSE.txt",
+          "sourceMember": "package/LICENSE",
+          "bytes": 1109,
+          "sha256": "4f221aee6e072336700c408c68ab3b96a3fc09f6aebe6f48f1bd99e5ef13faec"
+        }
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "pako",
+      "version": "2.1.0",
+      "inputArchiveSHA256": "49fedc8866b4abfc8e71dc7fe75ad4ef1ff1ac9601b0642cff88ee5bf2338709",
+      "archiveChecksumScope": "Reader fixed build input",
+      "files": [
+        {
+          "path": "pako/LICENSE.txt",
+          "sourceMember": "package/LICENSE",
+          "bytes": 1104,
+          "sha256": "a04665b3b2de56c66730c1f720f528175739e4104f79073614aa611da1e85539"
+        },
+        {
+          "path": "pako/ZLIB-NOTICE.txt",
+          "sourceMember": "package/lib/zlib/README",
+          "bytes": 2180,
+          "sha256": "d8b499598e43d755ea8918448128259ff01820c50d94d5a48c8883d0a594ddb1"
+        }
+      ],
+      "license": "(MIT AND Zlib)"
+    },
+    {
+      "name": "require-from-string",
+      "version": "2.0.2",
+      "inputArchiveSHA256": "daf9e97bbcd592f3af8ae259359536d1b9d81a697253f22fe2aeb8fcbe1c33ba",
+      "archiveChecksumScope": "Reader fixed build input",
+      "files": [
+        {
+          "path": "require-from-string/LICENSE.txt",
+          "sourceMember": "package/license",
+          "bytes": 1128,
+          "sha256": "6ee0feb1f6ef996ff5a68600f8cf98909cf412d39ef3cdceaefd87d636fa1b7f"
+        }
+      ],
+      "license": "MIT"
+    }
+  ],
+  "unchangedLicenseMembers": 15,
+  "bundleSHA256": {
+    "public-read.mjs": "d89c1c07073f30e72497168ce1cdfa8fbf09323282c87c968eb52c7b17cc6f1a",
+    "public-read-protected.mjs": "7a16ab260046b660cf82a8eac405c9f087009c6b8a07019ce6dd5dea56d17cac",
+    "public-unlock.mjs": "993de05a1958f5c202e343b2b9e43064f0df9c503b7a863999c229290be00adc"
+  }
+}

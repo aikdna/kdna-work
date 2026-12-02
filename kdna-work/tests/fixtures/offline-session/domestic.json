@@ -1,0 +1,16 @@
+{
+  "jwks": {
+    "keys": [
+      {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "kid": "synthetic-rfc8032",
+        "alg": "EdDSA",
+        "use": "sig",
+        "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"
+      }
+    ]
+  },
+  "now": 1791331200,
+  "offline_session": "eyJhbGciOiJFZERTQSIsImtpZCI6InN5bnRoZXRpYy1yZmM4MDMyIiwidHlwIjoia2RuYS1vZmZsaW5lLXNlc3Npb24rand0In0.eyJhdWQiOiJrZG5hd29yayIsImV4cCI6MTc5MTkzNjAwMCwiaWF0IjoxNzkxMzMxMjAwLCJpc3MiOiJodHRwczovL2FjY291bnQuYWlrZG5hLmNuIiwianRpIjoia2VqMjhCQlpXb1NTdlZDcmtWSHBBaUNqVHFZcG13RUciLCJuYmYiOjE3OTEzMzEyMDAsInJlZ2lvbiI6ImRvbWVzdGljIiwic2NoZW1hIjoia2RuYS5vZmZsaW5lLXNlc3Npb25AMC4xLjAiLCJzaWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwOTkiLCJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEifQ._swoUrqUxSDd0W3N7AxMXXlI5g1LSh_IsFuj-qjw5ku9ICgB4tlKho5JYbflNH6JJzj2eX_n6YkqrNfTjHbiBg"
+}

@@ -1,0 +1,515 @@
+/* Unified zero-jargon memory & preferences center — strictly token-driven, min font 11px (--text-micro). */
+
+.mpv-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  color: var(--ink);
+  font-family: var(--sans);
+}
+
+.mpv-card {
+  border-radius: var(--radius-card);
+  border: var(--hairline) solid var(--line);
+  background: var(--panel);
+  padding: var(--space-4);
+  box-shadow: var(--shadow-1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.mpv-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.mpv-card-title {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.mpv-card-sub {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--muted);
+}
+
+.mpv-section-label {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+
+/* Master switch row */
+.mpv-master-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  cursor: pointer;
+}
+
+.mpv-master-checkbox {
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mpv-master-checkbox:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.mpv-master-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.mpv-master-heading {
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.mpv-master-help {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--muted);
+}
+
+/* Soft banners */
+.mpv-notice {
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.mpv-notice-warn {
+  border: var(--hairline) solid var(--warn-ink);
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+}
+
+.mpv-notice-muted {
+  border: var(--hairline) solid var(--line);
+  background: var(--paper);
+  color: var(--muted);
+}
+
+.mpv-notice-ok {
+  border: var(--hairline) solid var(--ok-line);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.mpv-notice-error {
+  border: var(--hairline) solid var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* Forms & buttons */
+.mpv-add-form {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.mpv-input {
+  flex: 1;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  border: var(--hairline) solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  padding: var(--space-2) var(--space-3);
+  outline: none;
+  transition: border-color var(--dur-fast) var(--ease);
+}
+
+.mpv-input::placeholder {
+  color: var(--faint);
+}
+
+.mpv-input:focus {
+  border-color: var(--accent);
+  background: var(--panel);
+}
+
+.mpv-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.mpv-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: var(--hairline) solid var(--line-strong);
+  background: var(--panel);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.mpv-btn:hover:not(:disabled) {
+  background: var(--paper);
+}
+
+.mpv-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mpv-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.mpv-btn-primary {
+  border-color: var(--accent);
+  background: var(--accent-fill, var(--accent));
+  color: var(--panel);
+}
+
+html[data-theme="dark"] .mpv-btn-primary {
+  color: var(--ink);
+}
+
+.mpv-btn-primary:hover:not(:disabled) {
+  background: var(--accent);
+  opacity: 0.94;
+}
+
+.mpv-btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  padding: var(--space-1) var(--space-2);
+}
+
+.mpv-btn-ghost:hover:not(:disabled) {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.mpv-btn-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+/* Entry lists */
+.mpv-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.mpv-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: var(--hairline) solid var(--line);
+  background: var(--paper);
+}
+
+.mpv-row-editing {
+  flex-direction: column;
+  align-items: stretch;
+  background: var(--panel);
+  border-color: var(--accent);
+}
+
+.mpv-row-main {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1;
+}
+
+.mpv-row-check {
+  margin-top: 3px;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mpv-row-body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.mpv-row-text {
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.mpv-row-sub {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--muted);
+  word-break: break-word;
+}
+
+.mpv-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+.mpv-empty {
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  border: var(--hairline) dashed var(--line-strong);
+  color: var(--faint);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  text-align: center;
+}
+
+/* Bounded cards grid */
+.mpv-bounded-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--space-4);
+}
+
+/* Soft percentage capacity bar */
+.mpv-capacity {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.mpv-capacity-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.mpv-capacity-label {
+  font-size: var(--text-micro);
+  line-height: var(--lh-micro);
+  color: var(--muted);
+}
+
+.mpv-capacity-pill {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-micro);
+  line-height: var(--lh-micro);
+  font-weight: 500;
+  background: var(--paper);
+  color: var(--muted);
+  border: var(--hairline) solid var(--line);
+}
+
+.mpv-capacity-pill.is-warm {
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  border-color: var(--warn-ink);
+}
+
+.mpv-capacity-pill.is-full {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.mpv-capacity-track {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--line);
+  overflow: hidden;
+}
+
+.mpv-capacity-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transition: width var(--dur-base) var(--ease);
+}
+
+.mpv-capacity-fill.is-warm {
+  background: var(--warn-ink);
+}
+
+.mpv-capacity-fill.is-full {
+  background: var(--danger);
+}
+
+/* Merge bar */
+.mpv-merge-panel {
+  border-radius: var(--radius-sm);
+  border: var(--hairline) solid var(--accent);
+  background: var(--accent-soft);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.mpv-merge-hint {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--ink);
+}
+
+.mpv-merge-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* Honest disclaimer & footer sections */
+.mpv-disclaimer {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--faint);
+}
+
+.mpv-disclosure {
+  border-radius: var(--radius-card);
+  border: var(--hairline) solid var(--line);
+  background: var(--panel);
+  padding: var(--space-3) var(--space-4);
+}
+
+.mpv-disclosure-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  cursor: pointer;
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  font-weight: 500;
+  color: var(--ink);
+  list-style: none;
+}
+
+.mpv-disclosure-summary::-webkit-details-marker {
+  display: none;
+}
+
+.mpv-disclosure-badge {
+  font-size: var(--text-micro);
+  line-height: var(--lh-micro);
+  color: var(--muted);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--paper);
+  border: var(--hairline) solid var(--line);
+}
+
+.mpv-disclosure-body {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: var(--hairline) solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.mpv-toggle-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.mpv-boundary {
+  border-radius: var(--radius-card);
+  border: var(--hairline) solid var(--line);
+  background: var(--paper);
+  padding: var(--space-4);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.mpv-boundary-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.mpv-boundary-title {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.mpv-boundary-desc {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mpv-capacity-fill,
+  .mpv-btn,
+  .mpv-input {
+    transition: none;
+  }
+}

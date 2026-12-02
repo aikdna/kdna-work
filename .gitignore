@@ -1,0 +1,71 @@
+# KDNA Work — .gitignore
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+.pytest_cache/
+
+# Node / GUI
+node_modules/
+kdna-work/surfaces/gui/dist/
+kdna-work/surfaces/gui/test-results/
+kdna-work/packaging/native-runtime/node_modules/
+
+# Rust / Tauri
+kdna-work/surfaces/gui/src-tauri/target/
+kdna-work/surfaces/gui/src-tauri/binaries/
+kdna-work/stt/target/
+
+# Build & local cache artifacts
+.build/
+*.dmg
+*.app
+.vite/
+
+# IDE & OS
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+
+# Environment / local secrets (never commit)
+.env
+.env.local
+*.local
+.ocw-notary.env
+.ocw-updater.env
+.ocw-*.env
+
+# Runtime state (per-workspace activation ledgers, conversation/memory DBs)
+.coworker/
+
+# KDNA consent files & local assets (never commit)
+*consent*
+*.kdna
+# ...except bundled sample & test fixture assets shipped in the repository:
+!kdna-work/coworker/data/samples/*.kdna
+!kdna-work/tests/fixtures/native-060-samples/*.kdna
+!e2e-workspace/judgment.kdna
+
+# Visual regression & browser check outputs
+.visual-check/
+.journey-check/
+.a11y-audit/
+.design-audit/
+
+# Conformance upstream clone cache & generated reports
+.conformance-upstream/
+kdna-conformance-last-run.json
+
+# CI build fingerprint (generated during visual CI)
+kdna-work/surfaces/gui/public/ci-build.json
+
+# Runtime logs of GUI gate negative controls
+.negctl-backend.log
+.negctl-vite.log

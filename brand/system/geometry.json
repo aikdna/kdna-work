@@ -1,0 +1,13 @@
+{
+  "coordinate_space": [1000, 1000],
+  "status": "Design candidates for comparison; existing product marks are unchanged.",
+  "mechanism": "Three outer anchors stay fixed. Every inner endpoint lies on the line from the moving core to its outer anchor, at a fixed radial distance. This preserves coupled rotation and extension.",
+  "candidates": [
+    {"id":"original","name":"原版","subtitle":"原几何基准","core":[348,510],"ring":[78,48],"stroke":78,"inner":[160,168,168],"anchors":[[253.94,251.58],[723.55,256.69],[650.05,791.67]],"bias":50,"amplitude":150,"static_endpoints":[[293.28,359.65],[487.28,416.06],[470.87,624.58]],"description":"保留原始比例与外锚点，用于同画布比较。右摆时原有的大开口会收拢。"},
+    {"id":"refined","name":"细调","subtitle":"接近原作","core":[348,510],"ring":[75,47],"stroke":74,"inner":[158,162,162],"anchors":[[253.94,251.58],[723.55,256.69],[650.05,791.67]],"bias":40,"amplitude":110,"description":"外锚点不变，略减线重与摆幅。适合比较精修是否已经足够。"},
+    {"id":"spacious","name":"疏朗","subtitle":"增加留白","core":[336,514],"ring":[74,51],"stroke":68,"inner":[162,171,171],"anchors":[[248,252],[735,250],[665,780]],"bias":25,"amplitude":95,"description":"放大环孔与部件间距，减轻视觉重量；细环在微型尺寸需另验。"},
+    {"id":"open","name":"开放","subtitle":"本轮建议深化","core":[330,520],"ring":[75,49],"stroke":70,"inner":[165,171,171],"anchors":[[240,235],[765,240],[740,760]],"bias":20,"amplitude":90,"description":"右侧展开，核心保持偏置，运动中保留较大的开放区域。延续原关系，形成更舒展的轮廓。"}
+  ],
+  "working_motion": {"period_seconds":3,"loop_seconds":6,"dots":12,"wave_laps_per_second":0.5,"breath_period_seconds":2,"phase_origin":"asin(-bias/amplitude), so this candidate study begins at the resting core. The original HTML remains the exact historic motion reference."},
+  "micro_candidate": {"base":"open","target_sizes":[16,20,24],"ring":[80,43],"stroke":78,"inner":[170,175,175],"motion":"none","status":"Dedicated optical candidate, not the confirmed final icon. It uses the same outer anchors and must be compared at real sizes."}
+}

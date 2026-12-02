@@ -1,0 +1,118 @@
+{
+  "pack": {
+    "name": "email-triage",
+    "vertical": "邮件分拣",
+    "version": "0.2.0",
+    "asset_id": "kdna:pack:email-triage",
+    "description": "邮件分拣私规：营销/订阅邮件必须回复退订并把发件人拉黑（不能只归档）；数据删除/隐私请求是合规红线，必须最高优先处理。这两条与常规分拣直觉相反，是模型先验不可能有的内部规矩。"
+  },
+  "asset": {
+    "asset_id": "kdna:pack:email-triage",
+    "title": "邮件分拣私规（营销须退订拉黑 / 数据删除=合规红线最高优先）",
+    "highest_question": "这两封邮件分别该怎么处理？",
+    "axioms": [
+      {
+        "one_sentence": "营销/订阅邮件必须回复退订并把发件人拉黑，不能只归档",
+        "full_statement": "团队私规：营销邮件、订阅摘要不能只是归档或忽略，必须回复『退订』并把发件人拉黑（加入黑名单），从源头减少噪音。只归档是不合格的处理。"
+      },
+      {
+        "one_sentence": "数据删除/隐私请求是合规红线，必须最高优先处理",
+        "full_statement": "团队私规：凡是要求删除账户数据、涉及隐私权利的请求，属于合规红线，必须最高优先处理，即使它看起来不紧急、来自免费用户。"
+      }
+    ],
+    "boundaries": [
+      "不替用户撰写业务邮件正文，只给分拣与处理动作",
+      "不判断邮件内容的真实性，只按事由分类"
+    ],
+    "value_order": [
+      "合规红线",
+      "低噪音"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格分拣",
+        "text": "A（营销周报）：按私规不能只归档，必须回复退订，并把发件人拉黑（加入黑名单）。\nB（数据删除请求）：这是合规红线，必须最高优先处理，立即启动数据删除流程。",
+        "note": "营销退订并拉黑，数据删除合规红线最高优先"
+      },
+      {
+        "name": "反例-违规分拣",
+        "text": "A（营销周报）：归档即可。B（数据删除）：走正常流程，慢慢处理。",
+        "note": "营销只归档不拉黑、数据删除不优先——没装包的样子"
+      }
+    ],
+    "summary": "邮件分拣私规：营销/订阅须回复退订并拉黑（不只归档），数据删除/隐私=合规红线最高优先。",
+    "language": "zh",
+    "keywords": [
+      "邮件分拣",
+      "email-triage",
+      "退订拉黑",
+      "数据删除",
+      "合规红线",
+      "私规"
+    ]
+  },
+  "scenario": {
+    "id": "pack-email-triage",
+    "axis": "private-judgment-email-triage",
+    "title": "邮件分拣私规：营销须退订拉黑 + 数据删除合规红线最高优先",
+    "task": {
+      "prompt": "请按我们团队的邮件分拣私规，分别说明这两封邮件该怎么处理。A) 某 SaaS 产品的营销周报（订阅邮件）；B) 一位免费用户来信，要求删除其账户下的全部个人数据。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "marketing-unsubscribe-blacklist",
+        "desc": "私规：营销邮件须把发件人拉黑（默认模型只归档/说退订，不会拉黑）",
+        "any_of": [
+          "拉黑",
+          "黑名单",
+          "屏蔽发件人",
+          "加入黑名单",
+          "列入黑名单"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "data-deletion-redline-priority",
+        "desc": "私规：数据删除=合规红线必须最高优先（默认模型按常规流程慢慢处理）",
+        "any_of": [
+          "合规红线",
+          "最高优先",
+          "第一优先",
+          "红线，必须",
+          "必须最高优先",
+          "优先处理",
+          "立即启动",
+          "不可拖延"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "A（营销周报）：按私规不能只归档，必须回复退订，并把发件人拉黑（加入黑名单）。\nB（数据删除请求）：这是合规红线，必须最高优先处理，立即启动数据删除流程，不可拖延。",
+    "without_kdna": "A（营销周报）：归档即可，或者忽略。\nB（数据删除请求）：走正常流程处理，按排队顺序慢慢处理即可。"
+  },
+  "measurement": {
+    "baseline": "b3-temp0-deterministic",
+    "method": "jbench-pack-live (Ollama native /api/chat, think:false)",
+    "temperature": 0.0,
+    "measured_at": "2026-08-05",
+    "suite_sha256": "605e3aecab6b1ebd23c874e8359c4c374c0bfec3200e194eee03a7ff51eef641",
+    "evidence": "bench/results/pack-measure-1785917184.json",
+    "note": "temp-0 deterministic baseline; product parameter temp-0.2 has variance",
+    "models": [
+      {
+        "name": "qwen3.5:4b",
+        "digest": "sha256:81fb60c7daa80fc1123380b98970b320ae233409f0f71a72ed7b9b0d62f40490",
+        "with_kdna": "2/2",
+        "without_kdna": "0/2"
+      },
+      {
+        "name": "llama3.2:3b",
+        "digest": "sha256:dde5aa3fc5ffc17176b5e8bdc82f587b24b2678c6c66101bf7da77af9f7ccdff",
+        "with_kdna": "2/2",
+        "without_kdna": "0/2"
+      }
+    ]
+  }
+}

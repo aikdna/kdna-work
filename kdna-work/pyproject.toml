@@ -1,0 +1,89 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "coworker"
+version = "0.1.2"
+description = "Agent coworker platform — provider-agnostic agentic coworker runtime"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+dependencies = [
+    "openai>=1.0",
+    "anthropic>=0.40",  # native Claude Messages API provider
+    "google-genai>=1.0",  # native Gemini provider
+    "google-auth>=2.23",  # Vertex credentials (service account / ADC / MaaS bearer)
+    "textual>=1.0",
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.27",
+    # aisuite (toolkits/tracing), pinned to the commit this repo was imported from;
+    # swap for a PyPI pin ("aisuite>=x.y") once the next aisuite release ships.
+    "aisuite @ git+https://github.com/andrewyng/aisuite.git@1b4bbf303ec21968230b1ec869a144d054e9b3c4",
+    "docstring_parser",
+    "pyyaml>=6",  # persona manifest frontmatter (YAML)
+    "pydantic>=2",
+    "mcp>=1.1,<2",  # MCP client (stdio + streamable-http); 2.0 removed streamablehttp_client
+    "httpx>=0.27",  # sync outbound senders for messaging connectors (send_message tool)
+    "websockets>=13",  # managed Slack relay client transport (relay_client.py)
+    "ddgs>=9",  # keyless default web-search provider (DuckDuckGo); Tavily/Brave use httpx
+    "croniter>=2",  # cron next-fire math for the automation scheduler
+    # Login-wall token vault (account_wall.py): OS secure storage via the
+    # `keyring` package — deferred import, so a missing dep only blew up at the
+    # loopback callback (raw 500) instead of at install time. Declared = present.
+    "keyring>=25",
+    "cryptography>=43",  # pinned-public-key verification for signed offline identity
+
+    # PDF attachments for models without native PDF support (pdf_support.py):
+    # pypdf = pure-python text extraction; pypdfium2 = page rasterization (BSD pdfium,
+    # ships its own libpdfium — NOT PyMuPDF, whose AGPL license can't ride in the DMG).
+    "pypdf>=5",
+    "pypdfium2>=4",
+    # Out-of-the-box Office deliverable generation stack (tools/office_docs.py):
+    # all MIT / BSD / MIT-CMU licensed (zero AGPL).
+    "openpyxl>=3.1",
+    "python-docx>=1.1",
+    "python-pptx>=1.0",
+    "pillow>=10",
+    "reportlab>=4.2",
+    # IANA tz database for zoneinfo. Windows ships no system tz db, so without this every
+    # named schedule timezone (UTC, Asia/Kolkata, …) silently falls back to local time.
+    "tzdata; sys_platform == 'win32'",
+    # Phase 8 (encrypted edge): HPKE (RFC 9180) for the sealed frame envelope
+    # (`coworker/edge/crypto.py`). MIT, pure Python, and it needs only the `cryptography`
+    # package the runtime already carries. Declared here rather than relied on transitively:
+    # the sealed edge is the one place a missing crypto implementation must fail loudly at
+    # install time, not at the first frame.
+    "pyhpke==0.6.5",
+    # tomllib landed in the 3.11 stdlib; on the 3.10 floor config.py falls back to tomli.
+    "tomli>=2; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio", "httpx"]
+# Inbound messaging listeners (outbound send_message needs only httpx, already a core dep).
+# aiohttp is slack-bolt's Socket Mode transport at runtime (and the FakeSlack test harness
+# drives the real handler) — declare it so CI installs it, not just transitively.
+messaging = ["python-telegram-bot>=21", "slack-bolt>=1.18", "aiohttp>=3.9"]
+# Interactive Cowork browser automation.
+browser = ["playwright>=1.44"]
+# AWS Bedrock provider (lazy-imported; desktop builds bundle it, pip users opt in).
+bedrock = ["boto3>=1.34"]
+
+[project.scripts]
+kdna-work = "coworker.cli:main"
+kdna-work-server = "coworker.server.run:main"
+kdna-work-service = "coworker.service.cli:main"
+kdna-work-home = "coworker.home.cli:main"
+kdna-work-connectors = "coworker.connectors.cli:main"
+kdna-work-employees = "coworker.employees.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["coworker*"]
+
+[tool.setuptools.package-data]
+coworker = ["personas/builtin/*.md", "offline-session-pins.json", "tools/kdna_protection_host.js"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

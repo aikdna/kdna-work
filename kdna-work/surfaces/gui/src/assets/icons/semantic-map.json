@@ -1,0 +1,401 @@
+{
+  "title": "现有 IconName 与 Lucide 候选语义映射",
+  "prepared_date": "2026-10-03",
+  "source": {
+    "path": "kdna-work/surfaces/gui/src/components/Icon.tsx",
+    "sha256": "b7412f7db855d8509ac759e0157591715658ac79d203966cf476c4ac76b47c75",
+    "bytes": 17803
+  },
+  "source_count": 54,
+  "candidate_count": 39,
+  "retain_count": 15,
+  "status": "review_mapping_only",
+  "current_component_modified": false,
+  "upstream_commit": "500620a2e8123f8d1db191538886dc0c223f69a9",
+  "rules": [
+    "candidate 是未来适配候选，不表示已替换。",
+    "retain 行的 candidate_lucide_id 仅供对照，不能作为自动替换输入。",
+    "缺少等价字形时保留现有图形，不用不同行为凑数。",
+    "身份图形不能独立证明执行、权限或内容验证结果。"
+  ],
+  "mappings": [
+    {
+      "icon_name": "sparkle",
+      "decision": "retain",
+      "candidate_lucide_id": "sparkles",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/sparkles.svg",
+      "note": "保留现有单枚实心四角星；sparkles 是多星描边构图，不是等价替换。"
+    },
+    {
+      "icon_name": "logo",
+      "decision": "retain",
+      "candidate_lucide_id": null,
+      "candidate_path": null,
+      "note": "保留 Work 既有环与三条径向胶囊几何；通用图标库不替代品牌标志。"
+    },
+    {
+      "icon_name": "sidebar",
+      "decision": "candidate",
+      "candidate_lucide_id": "panel-left",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/panel-left.svg",
+      "note": "左侧栏切换，面板轮廓加左分隔线。"
+    },
+    {
+      "icon_name": "sidebarRight",
+      "decision": "candidate",
+      "candidate_lucide_id": "panel-right",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/panel-right.svg",
+      "note": "右侧栏切换，保持与左侧栏的方向对应。"
+    },
+    {
+      "icon_name": "signOut",
+      "decision": "candidate",
+      "candidate_lucide_id": "log-out",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/log-out.svg",
+      "note": "退出当前账号；与关闭窗口区分。"
+    },
+    {
+      "icon_name": "chat",
+      "decision": "candidate",
+      "candidate_lucide_id": "message-square",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/message-square.svg",
+      "note": "会话入口或消息对象。"
+    },
+    {
+      "icon_name": "diamond",
+      "decision": "retain",
+      "candidate_lucide_id": null,
+      "candidate_path": null,
+      "note": "当前为实心菱形；已下载集合没有等价字形。"
+    },
+    {
+      "icon_name": "book",
+      "decision": "retain",
+      "candidate_lucide_id": "book-open",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/book-open.svg",
+      "note": "现有硬皮书是 Owner 选定的技能手册；展开书不替代已确认的识别。"
+    },
+    {
+      "icon_name": "search",
+      "decision": "candidate",
+      "candidate_lucide_id": "search",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/search.svg",
+      "note": "搜索入口或搜索动作，不表示已有匹配。"
+    },
+    {
+      "icon_name": "folder",
+      "decision": "candidate",
+      "candidate_lucide_id": "folder",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/folder.svg",
+      "note": "文件夹或项目容器。"
+    },
+    {
+      "icon_name": "folderPlus",
+      "decision": "candidate",
+      "candidate_lucide_id": "folder-plus",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/folder-plus.svg",
+      "note": "创建文件夹或项目；须复查加号位置和小尺寸辨识。"
+    },
+    {
+      "icon_name": "plus",
+      "decision": "candidate",
+      "candidate_lucide_id": "plus",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/plus.svg",
+      "note": "新增；按钮名称仍须说明新增什么。"
+    },
+    {
+      "icon_name": "clock",
+      "decision": "candidate",
+      "candidate_lucide_id": "clock",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/clock.svg",
+      "note": "时间或历史入口；不单独说明运行状态。"
+    },
+    {
+      "icon_name": "sliders",
+      "decision": "retain",
+      "candidate_lucide_id": "settings-2",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/settings-2.svg",
+      "note": "现有两轨圆钮为 Owner 选择；settings-2 可作对照，三轨 sliders-horizontal 不替代。"
+    },
+    {
+      "icon_name": "gear",
+      "decision": "retain",
+      "candidate_lucide_id": null,
+      "candidate_path": null,
+      "note": "集合中的 settings-2 是滑轨而非齿轮，保留现有齿轮。"
+    },
+    {
+      "icon_name": "inbox",
+      "decision": "candidate",
+      "candidate_lucide_id": "inbox",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/inbox.svg",
+      "note": "收件箱入口。"
+    },
+    {
+      "icon_name": "bell",
+      "decision": "candidate",
+      "candidate_lucide_id": "bell",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/bell.svg",
+      "note": "通知入口；未读状态另行表达。"
+    },
+    {
+      "icon_name": "code",
+      "decision": "candidate",
+      "candidate_lucide_id": "code",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/code.svg",
+      "note": "代码对象或代码视图入口。"
+    },
+    {
+      "icon_name": "wrench",
+      "decision": "candidate",
+      "candidate_lucide_id": "wrench",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/wrench.svg",
+      "note": "工具或维护入口。"
+    },
+    {
+      "icon_name": "pencil",
+      "decision": "candidate",
+      "candidate_lucide_id": "pencil",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/pencil.svg",
+      "note": "编辑；不替代员工身份。"
+    },
+    {
+      "icon_name": "branch",
+      "decision": "candidate",
+      "candidate_lucide_id": "git-branch",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/git-branch.svg",
+      "note": "分支或分叉；实际行为由文字和上下文确认。"
+    },
+    {
+      "icon_name": "arrowLeft",
+      "decision": "candidate",
+      "candidate_lucide_id": "arrow-left",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/arrow-left.svg",
+      "note": "返回上一级。"
+    },
+    {
+      "icon_name": "copy",
+      "decision": "candidate",
+      "candidate_lucide_id": "copy",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/copy.svg",
+      "note": "复制；成功反馈来自实际复制结果。"
+    },
+    {
+      "icon_name": "refresh",
+      "decision": "candidate",
+      "candidate_lucide_id": "refresh-cw",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/refresh-cw.svg",
+      "note": "刷新或重试，必须保留动作名称。"
+    },
+    {
+      "icon_name": "panelClose",
+      "decision": "retain",
+      "candidate_lucide_id": null,
+      "candidate_path": null,
+      "note": "现有方向箭头表示收起面板；静态 panel-right 不等价。"
+    },
+    {
+      "icon_name": "panelOpen",
+      "decision": "retain",
+      "candidate_lucide_id": null,
+      "candidate_path": null,
+      "note": "现有方向箭头表示展开面板；静态 panel-left 不等价。"
+    },
+    {
+      "icon_name": "plug",
+      "decision": "candidate",
+      "candidate_lucide_id": "plug",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/plug.svg",
+      "note": "连接器入口或通用连接对象；不表示已连接成功。"
+    },
+    {
+      "icon_name": "audit",
+      "decision": "candidate",
+      "candidate_lucide_id": "file-text",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/file-text.svg",
+      "note": "审计记录入口，表达记录文件；不改成暗示已核验的勾选清单。"
+    },
+    {
+      "icon_name": "chevronRight",
+      "decision": "candidate",
+      "candidate_lucide_id": "chevron-right",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/chevron-right.svg",
+      "note": "展开或进入下一层，依实际控件语义使用。"
+    },
+    {
+      "icon_name": "chevronDown",
+      "decision": "candidate",
+      "candidate_lucide_id": "chevron-down",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/chevron-down.svg",
+      "note": "下拉或展开状态，依实际控件语义使用。"
+    },
+    {
+      "icon_name": "moreHorizontal",
+      "decision": "candidate",
+      "candidate_lucide_id": "ellipsis",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/ellipsis.svg",
+      "note": "更多操作；视觉适配时复查圆点在 16 px 的重量。"
+    },
+    {
+      "icon_name": "pin",
+      "decision": "candidate",
+      "candidate_lucide_id": "pin",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/pin.svg",
+      "note": "固定；已固定状态另给名称或状态。"
+    },
+    {
+      "icon_name": "archive",
+      "decision": "candidate",
+      "candidate_lucide_id": "archive",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/archive.svg",
+      "note": "归档；与删除和暂停区分。"
+    },
+    {
+      "icon_name": "trash",
+      "decision": "candidate",
+      "candidate_lucide_id": "trash",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/trash.svg",
+      "note": "删除；控件文字说明删除对象。"
+    },
+    {
+      "icon_name": "shield",
+      "decision": "retain",
+      "candidate_lucide_id": "shield",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/shield.svg",
+      "note": "现有字形含勾，候选只有盾牌轮廓；先核使用位置语义，不能据图形宣称权限或内容已验证。"
+    },
+    {
+      "icon_name": "file",
+      "decision": "candidate",
+      "candidate_lucide_id": "file-text",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/file-text.svg",
+      "note": "带正文线条的普通文档；文件读取与验证状态另行显示。"
+    },
+    {
+      "icon_name": "fileCode",
+      "decision": "candidate",
+      "candidate_lucide_id": "file-code",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/file-code.svg",
+      "note": "代码文件；与单独代码操作入口区分。"
+    },
+    {
+      "icon_name": "image",
+      "decision": "candidate",
+      "candidate_lucide_id": "image",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/image.svg",
+      "note": "图像对象；文件 tile 使用独立文件身份系统。"
+    },
+    {
+      "icon_name": "table",
+      "decision": "candidate",
+      "candidate_lucide_id": "table",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/table.svg",
+      "note": "表格对象或视图。"
+    },
+    {
+      "icon_name": "mic",
+      "decision": "candidate",
+      "candidate_lucide_id": "mic",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/mic.svg",
+      "note": "语音输入；录制状态来自真实事件。"
+    },
+    {
+      "icon_name": "stop",
+      "decision": "retain",
+      "candidate_lucide_id": "square",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/square.svg",
+      "note": "保留实心方块，与暂停双竖和继续三角成组；outline square 只作语义对照。"
+    },
+    {
+      "icon_name": "pause",
+      "decision": "retain",
+      "candidate_lucide_id": "pause",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/pause.svg",
+      "note": "保留现有实心双竖，在小尺寸下与停止区分。"
+    },
+    {
+      "icon_name": "play",
+      "decision": "retain",
+      "candidate_lucide_id": "play",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/play.svg",
+      "note": "保留现有实心三角，表示继续或恢复；不默认为播放媒体。"
+    },
+    {
+      "icon_name": "x",
+      "decision": "candidate",
+      "candidate_lucide_id": "x",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/x.svg",
+      "note": "关闭或取消，由控件名称说明实际动作。"
+    },
+    {
+      "icon_name": "list",
+      "decision": "candidate",
+      "candidate_lucide_id": "list",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/list.svg",
+      "note": "列出已打开视图；不是任务验收列表。"
+    },
+    {
+      "icon_name": "widen",
+      "decision": "retain",
+      "candidate_lucide_id": null,
+      "candidate_path": null,
+      "note": "现有字形表示增加面板宽度；maximize 承诺占满空间，不能互换。"
+    },
+    {
+      "icon_name": "narrow",
+      "decision": "retain",
+      "candidate_lucide_id": null,
+      "candidate_path": null,
+      "note": "现有字形表示减少面板宽度；minimize 不等价。"
+    },
+    {
+      "icon_name": "quote",
+      "decision": "candidate",
+      "candidate_lucide_id": "quote",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/quote.svg",
+      "note": "引用消息；复查文字引用与标点的关系。"
+    },
+    {
+      "icon_name": "maximize",
+      "decision": "candidate",
+      "candidate_lucide_id": "maximize",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/maximize.svg",
+      "note": "最大化面板；与 widen 的有限增宽区分。"
+    },
+    {
+      "icon_name": "restore",
+      "decision": "candidate",
+      "candidate_lucide_id": "minimize",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/minimize.svg",
+      "note": "还原面板尺寸；接线时保留“还原”语义，不能变成最小化窗口。"
+    },
+    {
+      "icon_name": "download",
+      "decision": "candidate",
+      "candidate_lucide_id": "download",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/download.svg",
+      "note": "下载或取得更新；是否可用由真实版本状态决定。"
+    },
+    {
+      "icon_name": "phone",
+      "decision": "candidate",
+      "candidate_lucide_id": "smartphone",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/smartphone.svg",
+      "note": "已配对设备来源；不暗示特定手机品牌。"
+    },
+    {
+      "icon_name": "person",
+      "decision": "retain",
+      "candidate_lucide_id": "user-round",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/user-round.svg",
+      "note": "Owner 已确认员工以人形加名称识别；保留当前头肩比例。"
+    },
+    {
+      "icon_name": "globe",
+      "decision": "candidate",
+      "candidate_lucide_id": "globe",
+      "candidate_path": "kdna-work/surfaces/gui/src/assets/icons/lucide/globe.svg",
+      "note": "网页或浏览器入口；球形加子午线。"
+    }
+  ]
+}

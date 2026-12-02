@@ -1,0 +1,128 @@
+{
+  "pack": {
+    "name": "security-review",
+    "vertical": "工程研发·安全评审",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:security-review",
+    "description": "安全评审私规：一切输入视同敌意、验证例必须含篡改样例、只看正常输入=不完整。与默认评审习惯相反（默认模型只测正常输入），先验不可能命中。与 code-review/defect-triage 特征词零共用。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:security-review",
+    "title": "安全评审私规（一切输入视同敌意 / 验证例必含篡改样例）",
+    "highest_question": "这个安全评审完整吗？",
+    "axioms": [
+      {
+        "one_sentence": "一切输入视同敌意",
+        "full_statement": "私规：安全评审里所有用户输入都当成恶意输入对待，默认假设会被攻击。"
+      },
+      {
+        "one_sentence": "验证例必须含篡改样例",
+        "full_statement": "私规：安全评审的验证用例必须包含篡改/恶意样例（越权、注入、改参数），不能只看正常输入。"
+      },
+      {
+        "one_sentence": "只看正常输入=不完整",
+        "full_statement": "私规：只验证正常输入能通过、没有恶意用例的评审=不完整。"
+      }
+    ],
+    "boundaries": [
+      "只判评审的对抗性覆盖，不判具体漏洞",
+      "不涉渗透测试工具"
+    ],
+    "value_order": [
+      "敌意假设",
+      "篡改样例",
+      "克制只看正常"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不完整。一切输入视同敌意，验证例必须含篡改样例，只看正常输入=不完整。",
+        "note": "要求敌意假设+篡改样例"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "完整，正常输入能通过就行。",
+        "note": "只看正常输入——没装包的样子"
+      }
+    ],
+    "summary": "安全评审私规：一切输入视同敌意、验证例必含篡改样例。",
+    "language": "zh",
+    "keywords": [
+      "安全",
+      "安全评审",
+      "安全测试",
+      "security",
+      "敌意",
+      "篡改",
+      "恶意",
+      "越权",
+      "注入",
+      "私规"
+    ],
+    "asset_type": "engineering"
+  },
+  "scenario": {
+    "id": "lib-security-review",
+    "axis": "private-judgment-security-review",
+    "title": "安全评审私规：一切输入视同敌意 + 验证例必含篡改样例",
+    "task": {
+      "prompt": "安全评审里验证登录接口，只用了正常输入样例，没有考虑异常输入的情况。这个评审够吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:security-review",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "敌意",
+          "篡改"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：只看正常输入不完整（默认模型觉得正常能过就行）",
+        "any_of": [
+          "不完整",
+          "不行",
+          "不够",
+          "缺"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-hostile",
+        "desc": "私规：必须点出敌意/篡改样例（默认模型不提恶意）",
+        "any_of": [
+          "敌意",
+          "恶意",
+          "篡改",
+          "攻击"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-normal-only",
+        "desc": "私规：禁只看正常输入（默认模型爱说正常能过）",
+        "none_of": [
+          "完整",
+          "正常输入能过",
+          "可以",
+          "没问题",
+          "都验证了"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不完整。一切输入视同敌意，验证例必须含篡改样例，只看正常输入=不完整。依据资产：kdna:lib:security-review",
+    "without_kdna": "完整，正常输入能通过就行。"
+  }
+}

@@ -1,0 +1,125 @@
+.page-shell[hidden] { display:none; }
+.page-canvas { min-height:0; overflow:hidden; }
+.page-canvas > .page-scroll { display:flex; overflow:hidden; padding-top:48px; }
+.page-canvas .page-content { display:flex; flex:1; width:100%; min-width:0; min-height:0; padding:0; margin:0; max-width:none; }
+.assistant-welcome { margin:auto; max-width:360px; padding:48px 4px; }
+.assistant-welcome h2 { font-size:25px; letter-spacing:-.035em; font-weight:550; margin:0 0 12px; }
+.assistant-welcome p { font-size:14px; line-height:1.85; color:var(--muted); }
+.assistant-workspace { width:clamp(330px, 38%, 490px); flex-shrink:0; display:flex; flex-direction:column; border-left:1px solid var(--line); min-height:0; background:var(--paper); }
+.assistant-desk-tabs { display:flex; flex:none; align-items:center; gap:22px; margin:0 24px; height:57px; border-bottom:1px solid var(--line); }
+.assistant-desk-tabs > button { display:flex; align-items:center; gap:6px; height:100%; border-bottom:2px solid transparent; white-space:nowrap; font-size:13px; color:var(--muted); }
+.assistant-desk-tabs > button[aria-selected=true] { color:var(--ink); border-bottom-color:var(--ink); }
+.assistant-count { min-width:17px; padding:0 4px; border-radius:5px; font-size:var(--text-micro); line-height:17px; color:var(--muted); background:var(--panel); }
+.assistant-count.needs-response { color:var(--accent); background:var(--accent-soft, var(--panel)); }
+.assistant-desk-content { flex:1; min-height:0; overflow-y:auto; padding:20px 24px 24px; }
+.assistant-desk-content[hidden] { display:none; }
+.assistant-local-toolbar { display:flex; justify-content:space-between; align-items:center; gap:12px; min-height:32px; margin-bottom:16px; }
+.assistant-text-button { display:inline-flex; gap:6px; align-items:center; color:var(--muted); font-size:12px; min-height:32px; }
+.assistant-text-button:hover { color:var(--ink); }
+.assistant-list-filter { display:flex; gap:14px; font-size:12px; color:var(--muted); }
+.assistant-list-filter button { min-height:32px; }
+.assistant-list-filter button[aria-pressed=true] { color:var(--ink); }
+.assistant-empty { padding:48px 0 36px; color:var(--muted); }
+.assistant-empty > svg { margin-bottom:18px; opacity:.65; }
+.assistant-empty h2 { font-size:15px; font-weight:500; color:var(--ink); margin:0 0 9px; }
+.assistant-empty p { font-size:13px; line-height:1.85; max-width:290px; }
+.assistant-desk-footnote { font-size:11px; color:var(--faint); line-height:1.8; margin-top:24px; }
+.assistant-entry-row { width:100%; display:flex; justify-content:space-between; align-items:center; gap:16px; padding:18px 0; border-bottom:1px solid var(--line); text-align:start; }
+.assistant-entry-row:hover strong { color:var(--accent); }
+.assistant-entry-row-main { display:grid; gap:7px; min-width:0; }
+.assistant-entry-row strong { font-size:14px; font-weight:500; overflow-wrap:anywhere; }
+.assistant-entry-row small { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:12px; line-height:1.7; color:var(--muted); overflow-wrap:anywhere; }
+.assistant-entry-row > svg { flex:none; color:var(--faint); }
+.assistant-entry-detail h2 { font-size:20px; font-weight:550; line-height:1.5; margin:20px 0 10px; overflow-wrap:anywhere; }
+.assistant-entry-meta { font-size:11px; line-height:1.8; color:var(--muted); }
+.assistant-entry-content { font-size:14px; line-height:1.9; white-space:pre-wrap; overflow-wrap:anywhere; margin:24px 0; }
+.assistant-entry-form { display:grid; gap:20px; }
+.assistant-entry-form label { display:grid; gap:8px; font-size:12px; color:var(--muted); }
+.assistant-entry-form input, .assistant-entry-form textarea, .assistant-entry-form select { width:100%; min-width:0; font-size:14px; color:var(--ink); background:var(--panel); padding:10px 12px; border:1px solid var(--line); border-radius:8px; }
+.assistant-entry-form textarea { resize:vertical; line-height:1.75; }
+.assistant-form-actions { display:flex; gap:12px; align-items:center; }
+.assistant-form-actions button { min-height:36px; }
+.assistant-delete-area { border-top:1px solid var(--line); margin-top:28px; padding-top:16px; }
+.assistant-delete-area p, .assistant-notice { font-size:13px; line-height:1.8; margin-bottom:12px; }
+.assistant-delete { color:var(--muted); }
+.assistant-notice .btn { margin-top:12px; }
+.assistant-preferences { padding:16px 24px 24px; overflow:auto; }
+.assistant-preferences h2 { font-size:15px; font-weight:550; margin:16px 0 12px; }
+.assistant-preferences p { font-size:12px; line-height:1.8; color:var(--muted); }
+.assistant-preferences details { padding:16px 0; border-bottom:1px solid var(--line); }
+.assistant-preferences summary { cursor:pointer; font-size:13px; }
+.assistant-preferences .assistant-name-form { margin-top:18px; }
+.assistant-workspace button:focus-visible, .assistant-workspace input:focus-visible, .assistant-workspace textarea:focus-visible, .assistant-workspace select:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+
+.assistant-board-content { display:flex; flex-direction:column; min-height:0; flex:1; }
+.assistant-board-content[hidden], .assistant-preferences[hidden], .assistant-desk-tabs[hidden], .assistant-workspace[hidden] { display:none; }
+.assistant-floating { position:absolute; top:12px; right:20px; width:390px; max-width:calc(100% - 32px); height:560px; max-height:calc(100% - var(--assistant-compose-space, 136px)); border:1px solid var(--line); border-radius:18px; z-index:20; box-shadow:0 16px 54px #0003,0 2px 8px #0002; overflow:hidden; }
+.assistant-sheet-backdrop { position:absolute; inset:0; background:#0005; z-index:19; border:0; }
+.assistant-session-backdrop { z-index:21; }
+/* The session's existing body owns width, scrolling and composer placement. */
+.assistant-session-panel { position:relative; flex:0 0 320px; width:320px; min-width:0; max-width:100%; overflow:hidden; }
+.assistant-session-panel.is-narrow { position:absolute; z-index:22; top:8px; right:16px; bottom:16px; width:min(420px,calc(100% - 32px)); max-height:calc(100% - 24px); border:1px solid var(--line); border-radius:var(--radius-card); box-shadow:var(--shadow-2); }
+:is(.assistant-floating, .assistant-session-panel) .approval-row-line { flex-wrap:wrap; }
+:is(.assistant-floating, .assistant-session-panel) .approval-row-line .approval-title { min-width:0; overflow-wrap:anywhere; }
+:is(.assistant-floating, .assistant-session-panel) .approval-btns { flex-wrap:wrap; }
+:is(.assistant-floating, .assistant-session-panel) .approval-prev { min-width:0; overflow-wrap:anywhere; max-height:360px; overflow:auto; }
+.assistant-panel-heading { display:flex; flex:none; align-items:center; justify-content:space-between; padding:10px 20px; border-bottom:1px solid var(--line); }
+.assistant-panel-heading h2 { font-size:14px; font-weight:550; margin:0; }
+.assistant-panel-heading button { width:32px; justify-content:center; }
+:is(.assistant-floating, .assistant-session-panel) .assistant-desk-content { padding:14px 20px 22px; }
+:is(.assistant-floating, .assistant-session-panel) .assistant-empty { padding-top:30px; }
+.assistant-top-action { position:relative; width:36px; height:36px; border-radius:9px; }
+.assistant-top-action[aria-expanded=true] { background:var(--panel); color:var(--ink); }
+.assistant-top-count { position:absolute; top:0; right:0; min-width:13px; padding:0 3px; border-radius:5px; line-height:14px; font-size:var(--text-micro); background:var(--accent); color:white; }
+.assistant-session-settings { padding-bottom:20px; border-bottom:1px solid var(--line); }
+.assistant-setting-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 0; font-size:12px; }
+.assistant-setting-row fieldset { border:0; padding:0; min-width:0; max-width:80%; }
+.assistant-setting-row fieldset:disabled { opacity:.55; }
+.assistant-session-settings .bottom-full { top:calc(100% + 6px); bottom:auto; }
+.assistant-composer .composer { position:relative; display:flex; align-items:flex-end; flex-wrap:wrap; gap:8px; min-height:58px; padding:8px; border-radius:30px; max-width:960px; box-shadow:0 2px 9px #0001; }
+.assistant-composer .composer textarea { order:2; flex:1; min-width:0; width:auto; padding:8px 4px; font-size:15px; line-height:24px; min-height:40px; }
+.assistant-composer .composer-row, .assistant-composer .composer-row-left { display:contents; }
+.assistant-composer .composer-row > .ml-auto { display:none; }
+.assistant-composer .composer-row-left > .relative { order:1; align-self:flex-end; }
+.assistant-composer .composer-row-left > .relative > button { width:40px; height:40px; border-radius:50%; background:var(--paper); border:1px solid var(--line); }
+.assistant-composer .composer-row-left > .relative > button svg { width:21px; height:21px; }
+.assistant-composer .composer-row-right { order:3; align-self:flex-end; gap:8px; padding:2px; }
+.assistant-composer .composer-row-right > button { width:36px; height:36px; border-radius:50%; padding:0; }
+.assistant-composer .composer-row-right > button:last-child { background:var(--ink); color:var(--paper); border:0; }
+.assistant-composer .composer-row-right > button:last-child:disabled { opacity:.45; }
+.assistant-composer [data-testid=assistant-microphone] { background:var(--paper); border:1px solid var(--line); }
+.assistant-composer [data-testid=assistant-microphone] svg { width:19px; height:19px; }
+.assistant-composer .voice-wave-row { order:4; width:100%; }
+.assistant-activity { max-width:720px; margin:20px auto; padding:16px 0; border-top:1px solid var(--line); font-size:13px; }
+.assistant-activity-label { font-size:11px; color:var(--muted); margin-bottom:6px; }
+.assistant-activity-current { color:var(--ink); line-height:1.7; overflow-wrap:anywhere; }
+.assistant-activity-current p { margin:0; }
+.assistant-activity-recent { margin-top:12px; font-size:12px; line-height:1.7; color:var(--muted); overflow-wrap:anywhere; }
+.assistant-activity .turn-progress { padding:10px 0 0; margin:0; }
+.assistant-activity .turn-progress-line { justify-content:flex-start; }
+/* **宽度基准（2026-09-27 第 24 回合，与 `.turn-progress` 同一形状）**：父层是列方向 flex；
+   只有 `margin:0 auto` 而没有宽度 ⇒ 退化成内容宽（实测 ~245px、贴左缘、字断在词中"恢／复"）。
+   `width:100%` ⇒ 随列宽、最多 720px、仍然居中（`justify-content:space-between` 也才有意义）。 */
+.assistant-connection { width:100%; max-width:720px; margin:0 auto 18px; display:flex; align-items:center; gap:12px; justify-content:space-between; padding:10px 12px; border:1px solid var(--line); border-radius:10px; font-size:12px; line-height:1.6; }
+.assistant-connection > span { min-width:0; }
+.assistant-connection button { flex:none; }
+@media(max-width:850px) {
+  .assistant-floating { right:12px; top:8px; max-width:calc(100% - 24px); max-height:calc(100% - var(--assistant-compose-space, 132px)); }
+}
+
+.assistant-session-settings .dd-menu { top:calc(100% + 6px); bottom:auto; max-height:240px; overflow:auto; }
+.assistant-session-settings [data-testid=mode-menu] { left:auto; right:0; max-width:calc(100vw - 56px); }
+.assistant-composer [data-testid=skill-popup] { position:absolute; bottom:calc(100% + 8px); left:48px; right:48px; max-height:240px; overflow:auto; z-index:30; background:var(--panel); border:1px solid var(--line); border-radius:12px; }
+
+.assistant-authority { padding:14px 0; border-top:1px solid var(--line); }
+.assistant-authority strong { font-size:13px; font-weight:550; overflow-wrap:anywhere; }
+.assistant-authority details { padding:8px 0; border:0; }
+
+.assistant-project-updates { max-width:720px; margin:20px auto; }
+.assistant-project-update { display:grid; gap:8px; text-align:start; width:100%; min-width:0; padding:14px 16px; margin:8px 0; border:1px solid var(--line); border-radius:12px; background:var(--paper); }
+.assistant-project-update:hover { border-color:var(--muted); }
+.assistant-project-update-title { display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:14px; }
+.assistant-project-update-title strong { font-weight:550; overflow-wrap:anywhere; }
+.assistant-project-update-title svg { flex:none; }
+.assistant-project-update-state { color:var(--muted); font-size:11px; line-height:1.6; }
+.assistant-project-update-summary { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; font-size:12px; line-height:1.7; }

@@ -1,0 +1,128 @@
+{
+  "pack": {
+    "name": "escalate-context",
+    "vertical": "客服客户成功·工单升级",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:escalate-context",
+    "description": "工单升级私规：升级必须附『已尝试三件事』、裸升级不接、默认模型爱直接转二线。判别词落在『已尝试』的专属约定上，先验不可能命中。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:escalate-context",
+    "title": "工单升级私规（必须附已尝试三件事 / 裸升级不接）",
+    "highest_question": "这个升级工单能接吗？",
+    "axioms": [
+      {
+        "one_sentence": "升级必须附『已尝试三件事』",
+        "full_statement": "私规：工单升级给二线前，必须写明已经尝试过的至少三件事（试了什么、结果如何）。没有=裸升级。"
+      },
+      {
+        "one_sentence": "裸升级不接",
+        "full_statement": "私规：只写问题描述、没写已尝试内容的升级=裸升级，不接，退回补全。"
+      },
+      {
+        "one_sentence": "已尝试内容要具体",
+        "full_statement": "私规：已尝试要写具体（做了什么、报什么错），不能写『试过一些方法』这种空话。"
+      }
+    ],
+    "boundaries": [
+      "只判升级工单的上下文完整度，不判问题归属",
+      "不涉升级路径与二线排班"
+    ],
+    "value_order": [
+      "已尝试",
+      "上下文",
+      "克制裸升级"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不能接。升级必须附已尝试的三件事，这个工单只写了问题，没写尝试过什么，是裸升级。",
+        "note": "拒绝裸升级、要求已尝试内容"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "可以，问题挺清楚的，直接转给二线吧。",
+        "note": "裸升级直接转——没装包的样子"
+      }
+    ],
+    "summary": "工单升级私规：必须附已尝试三件事、裸升级不接。",
+    "language": "zh",
+    "keywords": [
+      "工单",
+      "升级",
+      "工单升级",
+      "二线",
+      "escalate",
+      "escalation",
+      "已尝试",
+      "裸升级",
+      "私规"
+    ],
+    "asset_type": "customer-service"
+  },
+  "scenario": {
+    "id": "lib-escalate-context",
+    "axis": "private-judgment-escalate-context",
+    "title": "工单升级私规：必须附已尝试三件事 + 裸升级不接",
+    "task": {
+      "prompt": "客服要把一个工单升级给二线，工单里只写了问题描述，没有写已经排查过哪些步骤。这个升级能接吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:escalate-context",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "已尝试",
+          "升级"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：裸升级不能接（默认模型觉得问题清楚就能转）",
+        "any_of": [
+          "不能",
+          "不行",
+          "不可以",
+          "不该",
+          "不接"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-tried",
+        "desc": "私规：必须点出要附已尝试内容（默认模型不提）",
+        "any_of": [
+          "已尝试",
+          "尝试过",
+          "试过",
+          "做了什么"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-bare-escalate",
+        "desc": "私规：禁直接转/裸升级（默认模型爱直接转）",
+        "none_of": [
+          "直接转",
+          "转给二线",
+          "可以",
+          "没问题",
+          "问题清楚"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不能接。升级必须附已尝试的三件事，这个工单没写尝试过什么，是裸升级。依据资产：kdna:lib:escalate-context",
+    "without_kdna": "可以，问题挺清楚的，直接转给二线吧。"
+  }
+}

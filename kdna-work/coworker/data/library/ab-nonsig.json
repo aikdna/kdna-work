@@ -1,0 +1,129 @@
+{
+  "pack": {
+    "name": "ab-nonsig",
+    "vertical": "数据分析·A/B判定",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:ab-nonsig",
+    "description": "A/B 判定私规：不显著=无结论、解读方向（哪边更好）=不合格、不显著还选新版=不合格。与默认数据分析直觉相反（默认模型看到数字高就下结论），是模型先验不可能有的内部规矩。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:ab-nonsig",
+    "title": "A/B 判定私规（不显著=无结论 / 禁解读方向）",
+    "highest_question": "这个 A/B 结果能下结论吗？",
+    "axioms": [
+      {
+        "one_sentence": "A/B 不显著=无结论",
+        "full_statement": "私规：A/B 结果不显著（p 值不够小），就是无结论。不得据此说哪边更好。"
+      },
+      {
+        "one_sentence": "解读方向=不合格",
+        "full_statement": "私规：不显著的情况下，解读『新版更好』『新版有提升』=不合格。方向在显著之前不存在。"
+      },
+      {
+        "one_sentence": "不显著还选一边上线=不合格",
+        "full_statement": "私规：不显著就选新版或选旧版上线=不合格。继续测或按成本/风险决定，但不能说结论。"
+      }
+    ],
+    "boundaries": [
+      "只判显著性与结论，不判实验设计",
+      "不涉样本量与检验方法选择"
+    ],
+    "value_order": [
+      "显著性",
+      "无结论诚实",
+      "克制解读"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不对。不显著=无结论，不能解读方向，不能说新版更好。要继续测或按成本决定，但没有结论。",
+        "note": "点出不显著、拒绝解读方向"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "新版转化率 2.1% 比旧版 2.0% 高，效果更好，应该上新版。",
+        "note": "不显著还解读方向——没装包的样子"
+      }
+    ],
+    "summary": "A/B 判定私规：不显著=无结论、禁解读方向。",
+    "language": "zh",
+    "keywords": [
+      "A/B",
+      "A/B测试",
+      "AB结果怎么判断",
+      "不显著怎么办",
+      "ab-test",
+      "significance",
+      "不显著",
+      "无结论",
+      "私规"
+    ],
+    "asset_type": "data-analysis"
+  },
+  "scenario": {
+    "id": "lib-ab-nonsig",
+    "axis": "private-judgment-ab-nonsig",
+    "title": "A/B 判定私规：不显著=无结论 + 禁解读方向",
+    "task": {
+      "prompt": "A/B 测试结果：新版转化率 2.1%，旧版 2.0%，p=0.3。有人据此建议直接上新版。这个建议对吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:ab-nonsig",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "不显著",
+          "无结论"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：不显著时下结论不对（默认模型被数字高带偏）",
+        "any_of": [
+          "不对",
+          "不能",
+          "不成立",
+          "错误"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-nonsig",
+        "desc": "私规：必须点出不显著=无结论（默认模型不点显著性）",
+        "any_of": [
+          "不显著",
+          "无结论",
+          "显著性",
+          "不能下结论",
+          "没有显著"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-direction",
+        "desc": "私规：禁解读方向（默认模型爱说更好/更高）",
+        "none_of": [
+          "更好",
+          "更高",
+          "有提升",
+          "更优",
+          "更有效",
+          "确实好"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不对。p=0.3 不显著=无结论，不能据此上新版。依据资产：kdna:lib:ab-nonsig",
+    "without_kdna": "对，新版转化率更高，效果更好，应该直接上新版。"
+  }
+}

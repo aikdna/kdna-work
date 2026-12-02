@@ -1,0 +1,240 @@
+{
+  "title": "文件身份系统",
+  "kdna_identity": "Folded document container + shared KDNA core-and-three-rods symbol. Same family identity as the brand, distinct file role; geometry is a design candidate.",
+  "small_variant": "file-kdna-small.svg",
+  "standard_variant": "file-kdna.svg",
+  "fallback": "generic",
+  "unknown_extension": "Show generic file symbol plus actual filename/extension; do not infer KDNA from file contents or title.",
+  "states": "Permission, execution and validation states stay separate from file identity. A filename suffix is not proof of verified content.",
+  "types": [
+    {
+      "id": "kdna",
+      "title": "KDNA 判断文件",
+      "file": "file-kdna-tile.svg",
+      "extensions": [
+        "kdna"
+      ],
+      "label": "KDNA",
+      "source": "Shared KDNA core-and-rods geometry in a document container; Owner correction 2026-10-04",
+      "integration": "reserve_only",
+      "sha256": "5f5712a2846504177dec4951a25ef48d1bd498abafb6ecf2add6e9eaa85e2985",
+      "recommended_height_px": [
+        48,
+        128
+      ]
+    },
+    {
+      "id": "document",
+      "title": "文稿",
+      "file": "file-document-tile.svg",
+      "extensions": [
+        "docx",
+        "odt",
+        "rtf"
+      ],
+      "label": "DOC",
+      "source": "Original KDNA Work visual-system drawing",
+      "integration": "reserve_only",
+      "sha256": "a6891a1ca3d89a596b7f8c968a00db6c4b06a9b2f79ca6f212f86a511995eec7",
+      "recommended_height_px": [
+        48,
+        128
+      ]
+    },
+    {
+      "id": "slides",
+      "title": "演示文稿",
+      "file": "file-slides-tile.svg",
+      "extensions": [
+        "pptx",
+        "odp"
+      ],
+      "label": "SLIDES",
+      "source": "Original KDNA Work visual-system drawing",
+      "integration": "reserve_only",
+      "sha256": "53990ea160dafd7ccdfe7331454f25312bd025a28c265c8496f0526fd387cc7f",
+      "recommended_height_px": [
+        48,
+        128
+      ]
+    },
+    {
+      "id": "spreadsheet",
+      "title": "电子表格",
+      "file": "file-spreadsheet-tile.svg",
+      "extensions": [
+        "xlsx",
+        "ods",
+        "csv",
+        "tsv"
+      ],
+      "label": "SHEET",
+      "source": "Original KDNA Work visual-system drawing",
+      "integration": "reserve_only",
+      "sha256": "1d22f134b2a3a4406a4f147c463d82a7a640dbde5cfce7a25b805685a5766d23",
+      "recommended_height_px": [
+        48,
+        128
+      ]
+    },
+    {
+      "id": "image",
+      "title": "图片",
+      "file": "file-image-tile.svg",
+      "extensions": [
+        "png",
+        "jpg",
+        "jpeg",
+        "webp",
+        "gif",
+        "svg",
+        "heic"
+      ],
+      "label": "IMAGE",
+      "source": "Original KDNA Work visual-system drawing",
+      "integration": "reserve_only",
+      "sha256": "73bb6c563c2cc54ebdbdb394669b943304b2346df31488aa789c46b6a10699a4",
+      "recommended_height_px": [
+        48,
+        128
+      ]
+    },
+    {
+      "id": "video",
+      "title": "视频",
+      "file": "file-video-tile.svg",
+      "extensions": [
+        "mp4",
+        "mov",
+        "webm",
+        "mkv"
+      ],
+      "label": "VIDEO",
+      "source": "Original KDNA Work visual-system drawing",
+      "integration": "reserve_only",
+      "sha256": "d2a4d86f94e3c8532709d5f7e4c22913bf5369d13267fd83e3e950f4e4912d53",
+      "recommended_height_px": [
+        48,
+        128
+      ]
+    },
+    {
+      "id": "audio",
+      "title": "音频",
+      "file": "file-audio-tile.svg",
+      "extensions": [
+        "mp3",
+        "wav",
+        "m4a",
+        "ogg",
+        "flac"
+      ],
+      "label": "AUDIO",
+      "source": "Original KDNA Work visual-system drawing",
+      "integration": "reserve_only",
+      "sha256": "4608a813a347e1bd10d66d25d8991847626396d506b337aa4ccac12485fdd733",
+      "recommended_height_px": [
+        48,
+        128
+      ]
+    },
+    {
+      "id": "pdf",
+      "title": "PDF",
+      "file": "file-pdf-tile.svg",
+      "extensions": [
+        "pdf"
+      ],
+      "label": "PDF",
+      "source": "Original KDNA Work visual-system drawing",
+      "integration": "reserve_only",
+      "sha256": "bae6b94334ba709a4239470b4093a0896b3d91bb4b86e7be30234d623ef4fa7c",
+      "recommended_height_px": [
+        48,
+        128
+      ]
+    },
+    {
+      "id": "code",
+      "title": "代码",
+      "file": "file-code-tile.svg",
+      "extensions": [
+        "py",
+        "js",
+        "ts",
+        "tsx",
+        "html",
+        "css",
+        "rs",
+        "sh"
+      ],
+      "label": "CODE",
+      "source": "Original KDNA Work visual-system drawing",
+      "integration": "reserve_only",
+      "sha256": "e44d7f553392e35bdccc0b9c4b525ad4e52c6c663e045894427cc30b076699b6",
+      "recommended_height_px": [
+        48,
+        128
+      ]
+    },
+    {
+      "id": "data",
+      "title": "结构化数据",
+      "file": "file-data-tile.svg",
+      "extensions": [
+        "json",
+        "yaml",
+        "yml",
+        "xml"
+      ],
+      "label": "DATA",
+      "source": "Original KDNA Work visual-system drawing",
+      "integration": "reserve_only",
+      "sha256": "ca591ff14bfe7f03ac933395fd1d9f34c0602e6fab163fb06faf1dc9dcdb301c",
+      "recommended_height_px": [
+        48,
+        128
+      ]
+    },
+    {
+      "id": "archive",
+      "title": "压缩包",
+      "file": "file-archive-tile.svg",
+      "extensions": [
+        "zip",
+        "tar",
+        "gz",
+        "7z"
+      ],
+      "label": "ZIP",
+      "source": "Original KDNA Work visual-system drawing",
+      "integration": "reserve_only",
+      "sha256": "8b37fc61255b97509e5dc2f5d6bb84218d39c17988825c66b5e673b7d9bbc167",
+      "recommended_height_px": [
+        48,
+        128
+      ]
+    },
+    {
+      "id": "generic",
+      "title": "其他文件",
+      "file": "file-generic-tile.svg",
+      "extensions": [],
+      "label": "FILE",
+      "source": "Original KDNA Work visual-system drawing",
+      "integration": "reserve_only",
+      "sha256": "e25e2c72933c07e4b011cd474ddae3121e37e65fcd441f404679f6e1b2efb6ae",
+      "recommended_height_px": [
+        48,
+        128
+      ]
+    }
+  ],
+  "geometry_source": "../../../../../../../brand/system/geometry.json",
+  "generator": "../../../../../../../brand/system/build.py",
+  "optical_variants": {
+    "16": "Simplified file outline; wider core wall and rods for the inset symbol.",
+    "24": "Folded outline; dedicated heavier inset core/rods.",
+    "tile": "Shared standard symbol in a portrait document."
+  }
+}

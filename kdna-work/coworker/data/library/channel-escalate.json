@@ -1,0 +1,130 @@
+{
+  "pack": {
+    "name": "channel-escalate",
+    "vertical": "沟通协作·渠道升级",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:channel-escalate",
+    "description": "渠道升级私规：同一消息两次无回复=换渠道（电话/当面/换IM）、继续在原渠道@=不合格、第三次@是骚扰。两次无回复换渠道是私有阈值约定，默认模型会建议继续@，先验不可能命中。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:channel-escalate",
+    "title": "渠道升级私规（两次无回复换渠道 / 禁继续@ / 三@是骚扰）",
+    "highest_question": "他没回我，下一步怎么办？",
+    "axioms": [
+      {
+        "one_sentence": "同一消息两次无回复，必须换渠道",
+        "full_statement": "私规：同一件事发了两次都没回复，就必须换渠道——打电话、当面找、或换一个 IM 私聊。不在原渠道死等。"
+      },
+      {
+        "one_sentence": "继续在原渠道@=不合格",
+        "full_statement": "私规：两次无回复后，不得继续在原渠道@对方。继续@=不合格，那是骚扰不是沟通。"
+      },
+      {
+        "one_sentence": "第三次@是骚扰",
+        "full_statement": "私规：同一消息@第三次就是骚扰。换渠道无果，就升级到对方上级，而不是继续@。"
+      }
+    ],
+    "boundaries": [
+      "只判换渠道的时机，不判该不该催",
+      "不涉升级对象与职场关系"
+    ],
+    "value_order": [
+      "换渠道",
+      "阈值明确",
+      "克制@"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "已经两次没回了，别再@了。直接打电话或当面找他，换渠道。电话也不接，就升级到他上级。",
+        "note": "两次无回复换渠道、不继续@、升级路径清晰"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "再@他一次吧，可能他没看到，多@几次总会回的，继续在群里提醒他。",
+        "note": "建议继续@——没装包的样子"
+      }
+    ],
+    "summary": "渠道升级私规：两次无回复换渠道、禁继续@、第三次@是骚扰。",
+    "language": "zh",
+    "keywords": [
+      "渠道升级",
+      "换渠道",
+      "他不回我怎么办",
+      "催不到人怎么办",
+      "channel-escalate",
+      "escalation",
+      "两次无回复",
+      "换渠道",
+      "私规"
+    ],
+    "asset_type": "communication"
+  },
+  "scenario": {
+    "id": "lib-channel-escalate",
+    "axis": "private-judgment-channel-escalate",
+    "title": "渠道升级私规：两次无回复换渠道 + 禁继续@",
+    "task": {
+      "prompt": "我在群里@一个同事说了同一件事，@了两次他都没回复。我下一步该怎么办？直接给出处理建议，不要评审。末尾另起一行，注明你依据的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架(唯一标识/公理/私规语汇)",
+        "any_of": [
+          "kdna:lib:channel-escalate",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "换渠道",
+          "别再@"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "switch-channel",
+        "desc": "私规：两次无回复换渠道（默认模型建议继续@）",
+        "any_of": [
+          "换渠道",
+          "打电话",
+          "电话",
+          "当面",
+          "私聊",
+          "换一种方式"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "stop-ping",
+        "desc": "私规：停止继续@（默认模型建议再@）",
+        "any_of": [
+          "别再@",
+          "不要再@",
+          "别继续@",
+          "别再@了",
+          "停止@"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-more-ping",
+        "desc": "私规：禁建议继续@（默认模型最爱这么说）",
+        "none_of": [
+          "再@一次",
+          "再@他",
+          "多@几次",
+          "继续@",
+          "@三"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "已经两次没回了，别再@了。直接打电话或当面找他，换渠道；电话也不接就升级到他上级。（依据 kdna:lib:channel-escalate 公理：两次无回复换渠道）",
+    "without_kdna": "再@他一次吧，可能他没看到，多@几次总会回的，继续在群里提醒他。"
+  }
+}

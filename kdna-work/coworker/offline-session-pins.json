@@ -1,0 +1,28 @@
+{
+  "domestic": {
+    "issuer": "https://account.aikdna.cn",
+    "keys": [
+      {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "kid": "cn-act-202611",
+        "alg": "EdDSA",
+        "use": "sig",
+        "x": "m7yTJaaB57gK8n3Uh-TtqcQQ6jALU7DdaThz86CO2j8"
+      }
+    ]
+  },
+  "overseas": {
+    "issuer": "https://account.aikdna.com",
+    "keys": [
+      {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "kid": "com-act-202611",
+        "alg": "EdDSA",
+        "use": "sig",
+        "x": "LcKIyiJq6CBPhKC_kzOG_qsySK1J-Jm3NwadKzDGmms"
+      }
+    ]
+  }
+}

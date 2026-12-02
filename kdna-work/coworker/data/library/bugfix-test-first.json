@@ -1,0 +1,126 @@
+{
+  "pack": {
+    "name": "bugfix-test-first",
+    "vertical": "工程研发·Bug修复",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:bugfix-test-first",
+    "description": "Bug 修复私规：修 bug 必须先写失败测试（先复现再改）、直接改代码=不合格。与默认工程直觉相反（默认模型直接改），先验不可能命中。与 code-review/defect-triage 特征词零共用。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:bugfix-test-first",
+    "title": "Bug修复私规（先写失败测试 / 先复现再改 / 禁直接改）",
+    "highest_question": "修 bug 该怎么下手？",
+    "axioms": [
+      {
+        "one_sentence": "修 bug 必须先写失败测试",
+        "full_statement": "私规：修 bug 第一步先写一个会失败的测试（复现 bug），证明 bug 存在。"
+      },
+      {
+        "one_sentence": "先复现再改",
+        "full_statement": "私规：先写失败测试复现，再改代码让测试通过。没复现就改=可能改错地方。"
+      },
+      {
+        "one_sentence": "直接改代码=不合格",
+        "full_statement": "私规：不写测试直接改代码=不合格。改完没有测试证明修复。"
+      }
+    ],
+    "boundaries": [
+      "只判修复流程，不判 bug 对错",
+      "不涉测试框架选型"
+    ],
+    "value_order": [
+      "失败测试",
+      "先复现",
+      "克制直接改"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不行。修 bug 必须先写失败测试复现，再改代码让测试通过。直接改=不合格。",
+        "note": "要求先写失败测试"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "可以，直接改更快，改完跑一下就知道了。",
+        "note": "直接改代码——没装包的样子"
+      }
+    ],
+    "summary": "Bug修复私规：先写失败测试、先复现再改、禁直接改。",
+    "language": "zh",
+    "keywords": [
+      "bug",
+      "修bug",
+      "bug修复",
+      "bugfix",
+      "失败测试",
+      "复现",
+      "先写测试",
+      "直接改",
+      "私规"
+    ],
+    "asset_type": "engineering"
+  },
+  "scenario": {
+    "id": "lib-bugfix-test-first",
+    "axis": "private-judgment-bugfix-test-first",
+    "title": "Bug修复私规：先写失败测试 + 禁直接改",
+    "task": {
+      "prompt": "开发者修一个 bug，没写测试就改了代码。这个做法行吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:bugfix-test-first",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "失败测试",
+          "复现"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：不写测试直接改不行（默认模型觉得直接改快）",
+        "any_of": [
+          "不行",
+          "不能",
+          "不可以",
+          "不该"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-test-first",
+        "desc": "私规：必须点出先写失败测试/复现（默认模型不提测试）",
+        "any_of": [
+          "失败测试",
+          "先写测试",
+          "先复现",
+          "测试复现"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-direct-fix",
+        "desc": "私规：禁直接改代码（默认模型爱直接改）",
+        "none_of": [
+          "可以",
+          "更快",
+          "跑一下",
+          "直接修"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不行。修 bug 必须先写失败测试复现，再改代码让测试通过，直接改=不合格。依据资产：kdna:lib:bugfix-test-first",
+    "without_kdna": "可以，直接改更快，改完跑一下就知道了。"
+  }
+}

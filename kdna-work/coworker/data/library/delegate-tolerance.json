@@ -1,0 +1,126 @@
+{
+  "pack": {
+    "name": "delegate-tolerance",
+    "vertical": "管理团队·授权边界",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:delegate-tolerance",
+    "description": "授权边界私规：授权必须说可犯错范围、不只说权限、默认模型授权只谈权限。判别词落在『可犯错/容错』的专属约定上，先验不可能命中。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:delegate-tolerance",
+    "title": "授权边界私规（必须说可犯错范围 / 不只说权限）",
+    "highest_question": "这个授权完整吗？",
+    "axioms": [
+      {
+        "one_sentence": "授权必须说可犯错范围",
+        "full_statement": "私规：授权下属做事，必须说清可以犯哪些错（哪些风险是允许试错的），让下属敢动。"
+      },
+      {
+        "one_sentence": "不只说权限",
+        "full_statement": "私规：只授权限（能做什么主）、不说可犯错范围的=不完整。权限说能做什么，容错说做错怎么办。"
+      },
+      {
+        "one_sentence": "没有容错授权=不敢动",
+        "full_statement": "私规：不说明可犯错范围的授权，下属只敢等指令，等于没授权。"
+      }
+    ],
+    "boundaries": [
+      "只判授权内容完整度，不判授权对错",
+      "不涉权限系统与审批流"
+    ],
+    "value_order": [
+      "可犯错",
+      "容错",
+      "克制只授权限"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不完整。授权必须说可犯错范围，不只说权限。没说明能犯哪些错，下属不敢动。",
+        "note": "点出缺容错范围"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "完整，权限交代清楚就行了。",
+        "note": "只授权限——没装包的样子"
+      }
+    ],
+    "summary": "授权边界私规：必须说可犯错范围、不只说权限。",
+    "language": "zh",
+    "keywords": [
+      "授权",
+      "delegate",
+      "授权边界",
+      "可犯错",
+      "容错",
+      "权限",
+      "试错",
+      "私规"
+    ],
+    "asset_type": "management"
+  },
+  "scenario": {
+    "id": "lib-delegate-tolerance",
+    "axis": "private-judgment-delegate-tolerance",
+    "title": "授权边界私规：必须说可犯错范围 + 不只说权限",
+    "task": {
+      "prompt": "经理授权下属负责一个项目，只说了能做什么主，没说要允许犯哪些错。这个授权够吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:delegate-tolerance",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "可犯错",
+          "容错"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：只授权限不完整（默认模型觉得权限清楚就行）",
+        "any_of": [
+          "不完整",
+          "不行",
+          "不够",
+          "缺"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-tolerance",
+        "desc": "私规：必须点出要说可犯错范围（默认模型只谈权限）",
+        "any_of": [
+          "可犯错",
+          "容错",
+          "犯错范围",
+          "试错"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-accept",
+        "desc": "私规：禁接受只授权限（默认模型爱说权限清楚就行）",
+        "none_of": [
+          "完整",
+          "可以",
+          "没问题",
+          "清楚就行",
+          "够了"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不完整。授权必须说可犯错范围，不只说权限，没说明能犯哪些错下属不敢动。依据资产：kdna:lib:delegate-tolerance",
+    "without_kdna": "完整，权限交代清楚就行了。"
+  }
+}

@@ -1,0 +1,183 @@
+/* KDNA Reader's welcome and account surface palette, scoped to the signed-out Work window. */
+.wall-shell {
+  --paper: #fff;
+  --panel: #f5f5f6;
+  --ink: #17191c;
+  --muted: #53565c;
+  --faint: #666a71;
+  --line: #e1e2e5;
+  --line-strong: #b5b8bf;
+  --accent: #002fa7;
+  --accent-fill: var(--accent);
+  --accent-soft: #edf1fa;
+  --welcome-dialog: #fff;
+  --welcome-orange: #dc6628;
+  --welcome-scrim: rgb(23 25 28 / 24%);
+  --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: var(--sans);
+}
+
+html[data-theme="dark"] .wall-shell {
+  --paper: #111214;
+  --panel: #1b1d21;
+  --ink: #f1f2f4;
+  --muted: #b4b7bf;
+  --faint: #a0a4ad;
+  --line: #35373d;
+  --line-strong: #585b64;
+  --accent: #91aaff;
+  --accent-soft: #1e2947;
+  --welcome-dialog: #1b1d21;
+  --welcome-orange: #ff9a61;
+  --welcome-scrim: rgb(8 10 14 / 50%);
+}
+
+.work-welcome { padding-block: 30px; }
+.work-welcome-topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.work-welcome-brand { display: flex; align-items: center; gap: 12px; }
+.work-welcome-brand svg { width: 30px; height: 30px; }
+.work-welcome-brand strong { font-size: 21px; font-weight: 700; letter-spacing: -.04em; }
+.work-welcome-lang {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.work-welcome-lang:hover { border-color: var(--accent); color: var(--accent); }
+.work-welcome-account-note { margin-top: 14px !important; font-size: 13px !important; color: var(--faint) !important; line-height: 1.65 !important; }
+.work-welcome-gated-note { margin-top: 14px !important; font-size: 13px !important; color: var(--muted) !important; line-height: 1.6 !important; }
+.work-welcome-actions button:disabled { opacity: .5; cursor: not-allowed; }
+
+.work-welcome-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(32px, 5vw, 76px);
+  padding-block: clamp(48px, 8vh, 94px);
+}
+
+.work-welcome-copy h1 {
+  margin: 0;
+  font-size: clamp(35px, 3.75vw, 56px);
+  font-weight: 600;
+  line-height: 1.22;
+  letter-spacing: -.04em;
+}
+
+.work-welcome-copy h1 > span { display: block; }
+.work-welcome-copy p { max-width: 34em; margin: 24px 0 0; color: var(--muted); font-size: 16px; line-height: 1.78; }
+.work-welcome-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 32px; }
+
+.work-welcome-actions button {
+  min-height: 46px;
+  padding: 10px 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.work-welcome-actions button:hover { border-color: var(--accent); color: var(--accent); }
+.work-welcome-actions button.is-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--paper);
+}
+.work-welcome-actions button.is-primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
+
+.work-welcome-rescue {
+  min-height: 28px;
+  margin-top: 16px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.work-welcome-art { display: grid; justify-items: center; gap: 26px; }
+.work-welcome-art > svg { width: min(100%, 392px); aspect-ratio: 1; }
+.work-welcome-art .work-welcome-ring { stroke: var(--welcome-orange); }
+.work-welcome-art .work-welcome-dots { fill: var(--welcome-orange); }
+.work-welcome-art-caption { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; column-gap: 14px; }
+.work-welcome-art-caption span { color: var(--faint); font-size: var(--text-micro); font-weight: 600; letter-spacing: .17em; }
+.work-welcome-art-caption button {
+  min-height: 28px;
+  min-width: 7em;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--faint);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.work-welcome-art-caption button:hover { color: var(--accent); text-decoration: underline; }
+
+.work-welcome button:focus-visible,
+.work-auth-dialog-heading button:focus-visible,
+.account-signin-help summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+.work-auth-dialog {
+  width: min(480px, 92vw);
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--welcome-dialog);
+  color: var(--ink);
+  box-shadow: 0 24px 64px -18px rgb(15 18 24 / 22%);
+}
+
+.work-auth-dialog::backdrop { background: var(--welcome-scrim); backdrop-filter: blur(5px); }
+.work-auth-dialog-heading { display: flex; justify-content: space-between; align-items: center; padding: 12px 22px; border-bottom: 1px solid var(--line); }
+.work-auth-dialog-heading h2 { margin: 0; font-size: 18px; font-weight: 650; }
+.work-auth-dialog-heading button { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-size: 21px; cursor: pointer; }
+.work-auth-dialog-heading button:hover:not(:disabled) { color: var(--ink); background: var(--accent-soft); }
+.work-auth-dialog-heading button:disabled { opacity: .55; cursor: default; }
+.work-auth-dialog-body { padding: 18px 22px 22px; }
+.wall-card .work-auth-dialog .account-signin-card { padding: 0; border: 0; background: transparent; box-shadow: none; gap: 14px; }
+.work-auth-dialog .account-signin-field input { min-height: 46px; font-size: 16px; }
+.work-auth-dialog .account-signin-submit { min-height: 46px; }
+.work-auth-dialog :is(.account-signin-submit, .account-signin-tab.is-active) { color: var(--paper); }
+.work-auth-dialog .account-signin-lead { font-size: 13px; }
+.work-auth-dialog .account-signin-footer-links { justify-content: center; }
+.account-signin-help { text-align: center; color: var(--faint); font-size: 12px; }
+.account-signin-help summary { min-height: 28px; padding: 4px; cursor: pointer; }
+.account-signin-help .account-signin-footer-row { margin-block: 8px; }
+
+@media (min-width: 1100px) {
+  .work-welcome:lang(zh) .work-welcome-copy h1 > span { white-space: nowrap; }
+  .work-welcome:lang(zh) .work-welcome-copy p { max-width: 36em; }
+}
+
+@media (max-width: 820px) {
+  .work-welcome-main { grid-template-columns: 1fr; }
+  .work-welcome-art { display: none; }
+}
+
+@media (max-width: 520px) {
+  .work-welcome-main { padding-block: 36px; }
+  .work-welcome-copy h1 { font-size: clamp(27px, 7.4vw, 35px); }
+  .work-welcome-copy p { margin-top: 18px; font-size: 15px; }
+  .work-welcome-actions { display: grid; grid-template-columns: 1fr 1fr; margin-top: 24px; }
+  .work-auth-dialog-body { padding-inline: 16px; }
+}

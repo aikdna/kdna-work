@@ -1,0 +1,3448 @@
+{
+  "_generated": {
+    "warning": "GENERATED — 不要手工编辑 / do not edit by hand",
+    "generator": "kdna-work/surfaces/gui/scripts/gui_states_contract.mjs",
+    "update": "cd kdna-work/surfaces/gui && npm run contract:update",
+    "check": "cd kdna-work/surfaces/gui && npm run contract:check",
+    "gate_entry": "make lint-gui (CI: .github/workflows/ci.yml → jobs.gui → step “UI state contract”)",
+    "derived": "every entry is enumerated from code (constants / unions / data-* attributes / data-testids / i18n keys); `derived_from` names the code fact and `handles` are the literals the coverage search looks for",
+    "coverage_rule": "a state counts as covered by a gate iff one of its handle sets appears verbatim in that gate's source (every literal of one set must appear; the first three matching FILES per gate are recorded, each with a census — `<file> ×N (handle: …)`, N being how many times the most specific literal of that set occurs in the file). The evidence carries no line number on purpose: this file is GENERATED, and a coordinate in it goes red on any refactor that only moves lines (CI run 35584783085, `task.state.failed`: `:640` → `:71`). A census is the replacement criterion for the hole that opens — a handle copied into a second place changes N and still turns the check red. The contract's own directory and this generator are excluded from the search — they name every state on purpose and would otherwise certify the contract with itself. States no gate touches are listed in summary.uncovered_ids and counted; they are never removed to make the numbers look better.",
+    "coverage_exclusions": [
+      "kdna-work/surfaces/gui/src/ui-states",
+      "kdna-work/surfaces/gui/scripts/gui_states_contract.mjs"
+    ],
+    "gates": [
+      "vitest",
+      "e2e",
+      "visual",
+      "journey",
+      "axe",
+      "none"
+    ]
+  },
+  "generated_from": {
+    "sources": [
+      {
+        "file": "kdna-work/surfaces/gui/src/App.tsx",
+        "exists": true
+      },
+      {
+        "file": "kdna-work/surfaces/gui/src/api.ts",
+        "exists": true
+      },
+      {
+        "file": "kdna-work/surfaces/gui/src/types.ts",
+        "exists": true
+      },
+      {
+        "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+        "exists": true
+      },
+      {
+        "file": "kdna-work/surfaces/gui/src/components/InboxItemCard.tsx",
+        "exists": true
+      },
+      {
+        "file": "kdna-work/surfaces/gui/src/components/DirectoryRequestCard.tsx",
+        "exists": true
+      },
+      {
+        "file": "kdna-work/surfaces/gui/src/components/PlanCard.tsx",
+        "exists": true
+      },
+      {
+        "file": "kdna-work/surfaces/gui/src/components/TasksView.tsx",
+        "exists": true
+      },
+      {
+        "file": "kdna-work/surfaces/gui/src/locales/en.ts",
+        "exists": true
+      },
+      {
+        "file": "kdna-work/surfaces/gui/src/locales/zh.ts",
+        "exists": true
+      },
+      {
+        "file": "kdna-work/coworker/tasks.py",
+        "exists": true
+      },
+      {
+        "file": "kdna-work/coworker/review.py",
+        "exists": true
+      },
+      {
+        "file": "kdna-work/coworker/provenance.py",
+        "exists": true
+      },
+      {
+        "file": "kdna-work/coworker/engine.py",
+        "exists": true
+      },
+      {
+        "file": "kdna-work/coworker/server/manager.py",
+        "exists": true
+      }
+    ]
+  },
+  "states": [
+    {
+      "id": "persona.chat",
+      "category": "persona",
+      "label": "人格：chat（data-agent=\"chat\"；出厂默认关闭 — opt-in）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/api.ts",
+          "symbol": "SurfaceVisibility",
+          "handle": "chat: boolean"
+        },
+        {
+          "file": "kdna-work/coworker/server/manager.py",
+          "symbol": "manager._surfaces()",
+          "handle": "\"chat\": bool(self._prefs.get(\"show_chat\", False))"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-agent={agent}",
+          "handle": "data-agent={agent}"
+        }
+      ],
+      "factory_default": "off",
+      "handles": [
+        [
+          "data-agent",
+          "\"chat\""
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×13 (handle: data-agent + \"chat\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "persona.code",
+      "category": "persona",
+      "label": "人格：code（data-agent=\"code\"；出厂默认关闭 — opt-in）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/api.ts",
+          "symbol": "SurfaceVisibility",
+          "handle": "code: boolean"
+        },
+        {
+          "file": "kdna-work/coworker/server/manager.py",
+          "symbol": "manager._surfaces()",
+          "handle": "\"code\": bool(self._prefs.get(\"show_code\", False))"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-agent={agent}",
+          "handle": "data-agent={agent}"
+        }
+      ],
+      "factory_default": "off",
+      "handles": [
+        [
+          "data-agent",
+          "\"code\""
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×15 (handle: data-agent + \"code\")"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/tasks-surface.spec.ts ×8 (handle: data-agent + \"code\")"
+        ],
+        "journey": [
+          "scripts/gui_journey_check.cjs ×1 (handle: data-agent + \"code\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "persona.cowork",
+      "category": "persona",
+      "label": "人格：cowork（data-agent=\"cowork\"；恒开）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/api.ts",
+          "symbol": "SurfaceVisibility",
+          "handle": "cowork: boolean"
+        },
+        {
+          "file": "kdna-work/coworker/server/manager.py",
+          "symbol": "manager._surfaces()",
+          "handle": "\"cowork\": True"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-agent={agent}",
+          "handle": "data-agent={agent}"
+        }
+      ],
+      "factory_default": "on",
+      "handles": [
+        [
+          "data-agent",
+          "\"cowork\""
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×54 (handle: data-agent + \"cowork\")"
+        ],
+        "journey": [
+          "scripts/gui_journey_check.cjs ×1 (handle: data-agent + \"cowork\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "prompt.approval.compact_row",
+      "category": "prompt_form",
+      "label": "审批卡：approval — 紧凑行（§35 routine write：一行 + 可展开预览）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "the §35 compact row branch",
+          "handle": "data-testid=\"approval-row\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "the row predicate",
+          "handle": "FILE_WRITES.has(item.name) && !offerStanding"
+        }
+      ],
+      "handles": [
+        [
+          "approval-row"
+        ],
+        [
+          "TitleText"
+        ],
+        [
+          "FileChangePreview"
+        ],
+        [
+          "ReviewHesitation"
+        ],
+        [
+          "ProvenanceList"
+        ],
+        [
+          "BoundedWorkControl"
+        ],
+        [
+          "approval-row-line"
+        ],
+        [
+          "approval-peek"
+        ],
+        [
+          "approval-reason"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×2 (handle: approval-row)",
+          "kdna-work/surfaces/gui/src/components/BoundedWorkControl.test.tsx ×1 (handle: approval-row)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/approval-card.spec.ts ×1 (handle: approval-row)",
+          "kdna-work/surfaces/gui/e2e/shared-conversation-shell.spec.ts ×1 (handle: approval-row)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "prompt.approval.full_card",
+      "category": "prompt_form",
+      "label": "审批卡：approval — 全卡（composer 头部；带评审理由行与来源行）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "the branch after the §35 row predicate — every approval that is not a routine write",
+          "handle": "return (\n    <div className={\"approval\" + (scope.external"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "FILE_WRITES — the row predicate (a routine file write is the ONLY thing that becomes a row)",
+          "handle": "const FILE_WRITES = new Set(["
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "composer head renders the live approval",
+          "handle": "!unattended && pendingApproval?.kind === \"approval\" ? ("
+        }
+      ],
+      "handles": [
+        [
+          "approval-grants"
+        ],
+        [
+          "TitleText"
+        ],
+        [
+          "PreviewBlock"
+        ],
+        [
+          "FileChangePreview"
+        ],
+        [
+          "ProjectActionPreview"
+        ],
+        [
+          "MessagePreview"
+        ],
+        [
+          "SaveSkillPreview"
+        ],
+        [
+          "ReviewHesitation"
+        ],
+        [
+          "ProvenanceList"
+        ],
+        [
+          "BoundedWorkControl"
+        ],
+        [
+          "approval-external"
+        ],
+        [
+          "approval-top"
+        ],
+        [
+          "approval-heading"
+        ],
+        [
+          "approval-ico"
+        ],
+        [
+          "approval-scope"
+        ],
+        [
+          "approval-filechip"
+        ],
+        [
+          "approval-grant"
+        ],
+        [
+          "grant-mark"
+        ],
+        [
+          "grant-line"
+        ],
+        [
+          "approval-tool"
+        ],
+        [
+          "grant-note"
+        ],
+        [
+          "approval-rest"
+        ],
+        [
+          "approval-reason"
+        ],
+        [
+          "approval-btns"
+        ],
+        [
+          "approval-primary"
+        ],
+        [
+          "quiet-deny"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×1 (handle: approval-grants)",
+          "kdna-work/surfaces/gui/src/components/BoundedWorkControl.test.tsx ×18 (handle: BoundedWorkControl)",
+          "kdna-work/surfaces/gui/src/designTokens.test.ts ×2 (handle: approval-scope)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/standing-approvals.spec.ts ×1 (handle: approval-grants)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "prompt.approval.parked_inbox",
+      "category": "prompt_form",
+      "label": "审批卡：approval — 落进收件箱的 parked 卡（同一套评审理由行 / 来源行）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/InboxItemCard.tsx",
+          "symbol": "the parked approval block (review reason + source, same components as the live card)",
+          "handle": "{item.kind === \"approval\" && item.data?.tool ? ("
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "an unattended prompt parks in the Inbox instead of drawing live",
+          "handle": "sessionInbox[0]"
+        }
+      ],
+      "handles": [
+        [
+          "TitleText"
+        ],
+        [
+          "SaveSkillPreview"
+        ],
+        [
+          "ProjectActionPreview"
+        ],
+        [
+          "FileChangePreview"
+        ],
+        [
+          "PreviewBlock"
+        ],
+        [
+          "ReviewHesitation"
+        ],
+        [
+          "ProvenanceList"
+        ],
+        [
+          "items-center"
+        ],
+        [
+          "justify-between"
+        ],
+        [
+          "inbox",
+          "kind: \"approval\""
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×2 (handle: inbox + kind: \"approval\")",
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×7 (handle: inbox + kind: \"approval\")",
+          "kdna-work/surfaces/gui/src/components/BoundedWorkControl.test.tsx ×8 (handle: inbox + kind: \"approval\")"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/unattended.spec.ts ×1 (handle: inbox + kind: \"approval\")"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×1 (handle: inbox + kind: \"approval\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "prompt.directory.compact_row",
+      "category": "prompt_form",
+      "label": "审批卡：directory — 紧凑行",
+      "present": false,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/DirectoryRequestCard.tsx",
+          "symbol": "DirectoryRequestCard",
+          "handle": "data-testid=\"approval-row\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "the §35 row is ApprovalCard-only",
+          "handle": "approval-row"
+        }
+      ],
+      "handles": [],
+      "absent_because": "kdna-work/surfaces/gui/src/components/DirectoryRequestCard.tsx has no single-line row branch: the §35 compact row exists only in ApprovalCard (routine file writes). The probe searched kdna-work/surfaces/gui/src/components/DirectoryRequestCard.tsx for the row markup and found none.",
+      "covered_by": {},
+      "uncovered": false
+    },
+    {
+      "id": "prompt.directory.full_card",
+      "category": "prompt_form",
+      "label": "审批卡：directory — 全卡（路径 + 可写开关）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "composer head renders the directory request",
+          "handle": "!unattended && pendingDirReq?.kind === \"dirreq\" ? ("
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/components/DirectoryRequestCard.tsx",
+          "symbol": "DirectoryRequestCard",
+          "handle": "className=\"dirreq-card\""
+        }
+      ],
+      "handles": [
+        [
+          "dirreq-card"
+        ],
+        [
+          "dirreq-head"
+        ],
+        [
+          "dirreq-reason"
+        ],
+        [
+          "dirreq-pathrow"
+        ],
+        [
+          "dirreq-path"
+        ],
+        [
+          "dirreq-actions"
+        ],
+        [
+          "dirreq-access"
+        ]
+      ],
+      "covered_by": {
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/prompt-identity.spec.ts ×2 (handle: dirreq-card)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "prompt.directory.parked_inbox",
+      "category": "prompt_form",
+      "label": "审批卡：directory — 落进收件箱的 parked 卡",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/InboxItemCard.tsx",
+          "symbol": "the parked directory branch",
+          "handle": "item.kind === \"directory\" ? ("
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/components/InboxItemCard.tsx",
+          "symbol": "the parked grant buttons",
+          "handle": "inbox.cardGrant"
+        }
+      ],
+      "handles": [
+        [
+          "inbox-directory-card"
+        ],
+        [
+          "inbox-directory-path"
+        ],
+        [
+          "inbox-directory-access"
+        ],
+        [
+          "response-actions"
+        ],
+        [
+          "items-center"
+        ],
+        [
+          "inbox",
+          "kind: \"directory\""
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/InboxItemCard.test.tsx ×1 (handle: inbox + kind: \"directory\")",
+          "kdna-work/surfaces/gui/src/components/InboxView.test.tsx ×1 (handle: inbox-directory-path)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "prompt.kind.approval",
+      "category": "prompt_kind",
+      "label": "审批/请求卡类型：approval（websocket permission_required）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/types.ts",
+          "symbol": "PromptKind",
+          "handle": "\"approval\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "the event → kind map",
+          "handle": "permission_required: \"approval\""
+        }
+      ],
+      "ws_event": "permission_required",
+      "handles": [
+        [
+          "permission_required"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×2 (handle: permission_required)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/approval-card.spec.ts ×1 (handle: permission_required)",
+          "kdna-work/surfaces/gui/e2e/chat.spec.ts ×1 (handle: permission_required)",
+          "kdna-work/surfaces/gui/e2e/project-detail.spec.ts ×1 (handle: permission_required)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "prompt.kind.directory",
+      "category": "prompt_kind",
+      "label": "审批/请求卡类型：directory（websocket directory_requested）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/types.ts",
+          "symbol": "PromptKind",
+          "handle": "\"directory\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "the event → kind map",
+          "handle": "directory_requested: \"directory\""
+        }
+      ],
+      "ws_event": "directory_requested",
+      "handles": [
+        [
+          "directory_requested"
+        ]
+      ],
+      "covered_by": {
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/prompt-identity.spec.ts ×1 (handle: directory_requested)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "prompt.kind.plan",
+      "category": "prompt_kind",
+      "label": "审批/请求卡类型：plan（websocket plan_proposed）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/types.ts",
+          "symbol": "PromptKind",
+          "handle": "\"plan\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "the event → kind map",
+          "handle": "plan_proposed: \"plan\""
+        }
+      ],
+      "ws_event": "plan_proposed",
+      "handles": [
+        [
+          "plan_proposed"
+        ]
+      ],
+      "covered_by": {
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/prompt-identity.spec.ts ×1 (handle: plan_proposed)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "prompt.kind.question",
+      "category": "prompt_kind",
+      "label": "审批/请求卡类型：question（websocket question_requested）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/types.ts",
+          "symbol": "PromptKind",
+          "handle": "\"question\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "the event → kind map",
+          "handle": "question_requested: \"question\""
+        }
+      ],
+      "ws_event": "question_requested",
+      "handles": [
+        [
+          "question_requested"
+        ]
+      ],
+      "covered_by": {
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/prompt-identity.spec.ts ×3 (handle: question_requested)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "prompt.plan.compact_row",
+      "category": "prompt_form",
+      "label": "审批卡：plan — 紧凑行",
+      "present": false,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/PlanCard.tsx",
+          "symbol": "PlanCard",
+          "handle": "data-testid=\"approval-row\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "the §35 row is ApprovalCard-only",
+          "handle": "approval-row"
+        }
+      ],
+      "handles": [],
+      "absent_because": "kdna-work/surfaces/gui/src/components/PlanCard.tsx has no single-line row branch: the §35 compact row exists only in ApprovalCard (routine file writes). The probe searched kdna-work/surfaces/gui/src/components/PlanCard.tsx for the row markup and found none.",
+      "covered_by": {},
+      "uncovered": false
+    },
+    {
+      "id": "prompt.plan.full_card",
+      "category": "prompt_form",
+      "label": "审批卡：plan — 全卡（批准 / 要求修改）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "composer head renders the plan",
+          "handle": "!unattended && pendingPlan?.kind === \"planreq\" ? ("
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/components/PlanCard.tsx",
+          "symbol": "PlanCard",
+          "handle": "className=\"dirreq-card plan-card\""
+        }
+      ],
+      "handles": [
+        [
+          "plan-card"
+        ],
+        [
+          "plan-body"
+        ],
+        [
+          "What should change about the plan?"
+        ],
+        [
+          "这个计划需要改什么？"
+        ]
+      ],
+      "covered_by": {
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/prompt-identity.spec.ts ×2 (handle: plan-card)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "prompt.plan.parked_inbox",
+      "category": "prompt_form",
+      "label": "审批卡：plan — 落进收件箱的 parked 卡",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/InboxItemCard.tsx",
+          "symbol": "the parked plan branch",
+          "handle": ") : item.kind === \"plan\" ? ("
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/components/InboxItemCard.tsx",
+          "symbol": "the parked plan buttons",
+          "handle": "inbox.cardApprove"
+        }
+      ],
+      "handles": [
+        [
+          "response-actions"
+        ],
+        [
+          "items-center"
+        ],
+        [
+          "inbox",
+          "kind: \"plan\""
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/InboxItemCard.test.tsx ×1 (handle: inbox + kind: \"plan\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "prompt.question.compact_row",
+      "category": "prompt_form",
+      "label": "审批卡：question — 紧凑行",
+      "present": false,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/InboxItemCard.tsx",
+          "symbol": "InboxItemCard (question)",
+          "handle": "data-testid=\"approval-row\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "the §35 row is ApprovalCard-only",
+          "handle": "approval-row"
+        }
+      ],
+      "handles": [],
+      "absent_because": "kdna-work/surfaces/gui/src/components/InboxItemCard.tsx has no single-line row branch: the §35 compact row exists only in ApprovalCard (routine file writes). The probe searched kdna-work/surfaces/gui/src/components/InboxItemCard.tsx for the row markup and found none.",
+      "covered_by": {},
+      "uncovered": false
+    },
+    {
+      "id": "prompt.question.full_card",
+      "category": "prompt_form",
+      "label": "审批卡：question — 全卡（选项 + 自由文本；复用 Inbox 卡）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "composer head renders the live question",
+          "handle": "!unattended && pendingQuestion?.kind === \"question\" ? ("
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/components/InboxItemCard.tsx",
+          "symbol": "the question block",
+          "handle": "const isQuestion = item.kind === \"question\";"
+        }
+      ],
+      "handles": [
+        [
+          "question-preview"
+        ],
+        [
+          "QuestionBlock"
+        ],
+        [
+          "Markdown"
+        ],
+        [
+          "ApprovalCard"
+        ],
+        [
+          "TitleText"
+        ],
+        [
+          "SaveSkillPreview"
+        ],
+        [
+          "ProjectActionPreview"
+        ],
+        [
+          "FileChangePreview"
+        ],
+        [
+          "PreviewBlock"
+        ],
+        [
+          "ReviewHesitation"
+        ],
+        [
+          "ProvenanceList"
+        ],
+        [
+          "shrink-0"
+        ],
+        [
+          "items-center"
+        ],
+        [
+          "response-question-controls"
+        ],
+        [
+          "response-actions"
+        ],
+        [
+          "plan-card"
+        ],
+        [
+          "plan-body"
+        ],
+        [
+          "inbox-item-card"
+        ],
+        [
+          "justify-between"
+        ],
+        [
+          "Or type your own answer…"
+        ],
+        [
+          "或直接输入你的回答…"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×4 (handle: Markdown)",
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×41 (handle: ApprovalCard)",
+          "kdna-work/surfaces/gui/src/components/AuditView.test.tsx ×1 (handle: ApprovalCard)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/approval-card.spec.ts ×1 (handle: ApprovalCard)",
+          "kdna-work/surfaces/gui/e2e/ask-upgrades.spec.ts ×1 (handle: question-preview)",
+          "kdna-work/surfaces/gui/e2e/employee-work-records.spec.ts ×7 (handle: inbox-item-card)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "prompt.question.parked_inbox",
+      "category": "prompt_form",
+      "label": "审批卡：question — 落进收件箱的 parked 卡",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/InboxItemCard.tsx",
+          "symbol": "the parked question branch",
+          "handle": ") : isQuestion ? ("
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/components/InboxItemCard.tsx",
+          "symbol": "QuestionCard owns the header + stepper",
+          "handle": "<QuestionCard"
+        }
+      ],
+      "handles": [
+        [
+          "QuestionCard"
+        ],
+        [
+          "inbox",
+          "kind: \"question\""
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×2 (handle: inbox + kind: \"question\")",
+          "kdna-work/surfaces/gui/src/components/InboxItemCard.test.tsx ×1 (handle: inbox + kind: \"question\")"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/ask-upgrades.spec.ts ×2 (handle: inbox + kind: \"question\")",
+          "kdna-work/surfaces/gui/e2e/prompt-identity.spec.ts ×2 (handle: inbox + kind: \"question\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "provenance.changed-since-write",
+      "category": "provenance",
+      "label": "写下之后又被改过（changed_since_write === true）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "ProvenanceRow",
+          "handle": "tr(\"approval.provenanceChanged\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/en.ts",
+          "symbol": "approval.provenanceChanged:",
+          "handle": "provenanceChanged:"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/zh.ts",
+          "symbol": "approval.provenanceChanged:",
+          "handle": "provenanceChanged:"
+        }
+      ],
+      "handles": [
+        [
+          "entry.changed_since_write === true"
+        ],
+        [
+          "provenanceChanged"
+        ],
+        [
+          "写入之后又被改过"
+        ],
+        [
+          "changed again after that write"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×1 (handle: 写入之后又被改过)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "provenance.origin.agent",
+      "category": "provenance",
+      "label": "来源：agent（data-origin=\"agent\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/coworker/provenance.py",
+          "symbol": "ORIGIN_AGENT",
+          "handle": "= \"agent\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "data-origin={origin}",
+          "handle": "data-origin={origin}"
+        }
+      ],
+      "handles": [
+        [
+          "approval-provenance",
+          "\"agent\""
+        ],
+        [
+          "data-origin={origin}"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×1 (handle: approval-provenance + \"agent\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "provenance.origin.not-observable",
+      "category": "provenance",
+      "label": "来源：user / import —— 本会话观测不到，代码里显式列为不可观测（不猜）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/coworker/provenance.py",
+          "symbol": "ORIGINS_NOT_OBSERVABLE",
+          "handle": "(\"user\", \"import\")"
+        }
+      ],
+      "handles": [
+        [
+          "ORIGINS_NOT_OBSERVABLE"
+        ]
+      ],
+      "covered_by": {},
+      "uncovered": true
+    },
+    {
+      "id": "provenance.origin.unknown",
+      "category": "provenance",
+      "label": "来源：unknown（data-origin=\"unknown\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/coworker/provenance.py",
+          "symbol": "ORIGIN_UNKNOWN",
+          "handle": "= \"unknown\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "data-origin={origin}",
+          "handle": "data-origin={origin}"
+        }
+      ],
+      "handles": [
+        [
+          "approval-provenance",
+          "\"unknown\""
+        ],
+        [
+          "data-origin={origin}"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×3 (handle: approval-provenance + \"unknown\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "provenance.overwrote-existing",
+      "category": "provenance",
+      "label": "覆盖了原有文件（existed_before === true）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "ProvenanceRow",
+          "handle": "tr(\"approval.provenanceOverwrote\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/en.ts",
+          "symbol": "approval.provenanceOverwrote:",
+          "handle": "provenanceOverwrote:"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/zh.ts",
+          "symbol": "approval.provenanceOverwrote:",
+          "handle": "provenanceOverwrote:"
+        }
+      ],
+      "handles": [
+        [
+          "entry.existed_before === true"
+        ],
+        [
+          "provenanceOverwrote"
+        ],
+        [
+          "覆盖了原有文件"
+        ],
+        [
+          "overwrote an existing file"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×1 (handle: 覆盖了原有文件)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "provenance.unknown.file-absent",
+      "category": "provenance",
+      "label": "未知之一：文件还不存在（这条写入会创建它）—— 不是「来源未知」",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "ProvenanceRow",
+          "handle": "tr(\"approval.provenanceAbsent\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/en.ts",
+          "symbol": "approval.provenanceAbsent:",
+          "handle": "provenanceAbsent:"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/zh.ts",
+          "symbol": "approval.provenanceAbsent:",
+          "handle": "provenanceAbsent:"
+        }
+      ],
+      "handles": [
+        [
+          "tr(\"approval.provenanceAbsent\""
+        ],
+        [
+          "provenanceAbsent"
+        ],
+        [
+          "此文件还不存在（本会话还没创建它）"
+        ],
+        [
+          "this file does not exist yet — nothing created it"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×1 (handle: 此文件还不存在（本会话还没创建它）)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "provenance.unknown.no-record",
+      "category": "provenance",
+      "label": "未知之二：文件在那儿，但本会话没有它的写入记录",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "ProvenanceRow",
+          "handle": "tr(\"approval.provenanceUnknown\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/en.ts",
+          "symbol": "approval.provenanceUnknown:",
+          "handle": "provenanceUnknown:"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/zh.ts",
+          "symbol": "approval.provenanceUnknown:",
+          "handle": "provenanceUnknown:"
+        }
+      ],
+      "handles": [
+        [
+          "tr(\"approval.provenanceUnknown\""
+        ],
+        [
+          "provenanceUnknown"
+        ],
+        [
+          "来源未知（本会话没有它的写入记录）"
+        ],
+        [
+          "source unknown — no write for it in this session's record"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×1 (handle: 来源未知（本会话没有它的写入记录）)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "review.breaker.paused",
+      "category": "review",
+      "label": "连续拒绝断路器暂停态（自动评审停手、回到人；卡片上的理由行来自 paused_outcome，审计里是 stage=review_breaker）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/coworker/review.py",
+          "symbol": "ActionReviewer.paused_outcome — the breaker's answer",
+          "handle": "independent review is paused"
+        },
+        {
+          "file": "kdna-work/coworker/review.py",
+          "symbol": "the breaker's threshold",
+          "handle": "REVIEW_BREAKER_DENIAL_LIMIT = 5"
+        },
+        {
+          "file": "kdna-work/coworker/engine.py",
+          "symbol": "the audit rows (paused / resumed / human_decision)",
+          "handle": "\"stage\": \"review_breaker\""
+        },
+        {
+          "file": "kdna-work/coworker/engine.py",
+          "symbol": "review_status[\"breaker\"]",
+          "handle": "review_status[\"breaker\"]"
+        }
+      ],
+      "handles": [
+        [
+          "independent review is paused"
+        ],
+        [
+          "review_breaker"
+        ]
+      ],
+      "backend_evidence": "kdna-work/tests/test_review_breaker.py (pytest — a backend gate, NOT one of the five UI gates, so it does not count in summary.covered)",
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×2 (handle: independent review is paused)",
+          "kdna-work/surfaces/gui/src/components/AuditView.test.tsx ×4 (handle: review_breaker)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "review.hesitation",
+      "category": "review",
+      "label": "评审者拿不准（犹豫理由行；verdict != allow 或 degraded）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "ApprovalCard's review surface",
+          "handle": "data-testid=\"approval-review\""
+        }
+      ],
+      "handles": [
+        [
+          "approval-review",
+          "\"ask\""
+        ],
+        [
+          "approval.reviewHesitation"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×7 (handle: approval-review + \"ask\")"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/approval-card.spec.ts ×1 (handle: approval-review + \"ask\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "review.no-objection",
+      "category": "review",
+      "label": "评审者无异议（verdict = allow，理由行仍在）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "ApprovalCard's review surface",
+          "handle": "approval.reviewClear"
+        }
+      ],
+      "handles": [
+        [
+          "approval-review",
+          "\"allow\""
+        ],
+        [
+          "approval.reviewClear"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×3 (handle: approval-review + \"allow\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "review.not-independent",
+      "category": "review",
+      "label": "评审者不是独立模型（配置成 inherit 时的显式降级标记）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "ApprovalCard's review surface",
+          "handle": "data-testid=\"approval-review-not-independent\""
+        }
+      ],
+      "handles": [
+        [
+          "approval-review-not-independent"
+        ],
+        [
+          "approval.reviewNotIndependent"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×1 (handle: approval-review-not-independent)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "review.not-reached",
+      "category": "review",
+      "label": "这个动作根本没到评审者手里（卡片上不该有任何评审行）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "ApprovalCard's review surface",
+          "handle": "if (!note) return null;"
+        }
+      ],
+      "handles": [
+        [
+          "renders nothing at all when the action never reached the reviewer"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×1 (handle: renders nothing at all when the action never reached the reviewer)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "review.verdict.allow",
+      "category": "review",
+      "label": "评审判决：allow（data-verdict=\"allow\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/coworker/review.py",
+          "symbol": "ReviewVerdict",
+          "handle": "= \"allow\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "data-verdict={note.verdict}",
+          "handle": "data-verdict={note.verdict}"
+        }
+      ],
+      "handles": [
+        [
+          "data-verdict",
+          "\"allow\""
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×3 (handle: data-verdict + \"allow\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "review.verdict.ask",
+      "category": "review",
+      "label": "评审判决：ask（data-verdict=\"ask\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/coworker/review.py",
+          "symbol": "ReviewVerdict",
+          "handle": "= \"ask\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "data-verdict={note.verdict}",
+          "handle": "data-verdict={note.verdict}"
+        }
+      ],
+      "handles": [
+        [
+          "data-verdict",
+          "\"ask\""
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×7 (handle: data-verdict + \"ask\")"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/approval-card.spec.ts ×1 (handle: data-verdict + \"ask\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "review.verdict.deny",
+      "category": "review",
+      "label": "评审判决：deny（data-verdict=\"deny\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/coworker/review.py",
+          "symbol": "ReviewVerdict",
+          "handle": "= \"deny\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/components/ApprovalCard.tsx",
+          "symbol": "data-verdict={note.verdict}",
+          "handle": "data-verdict={note.verdict}"
+        }
+      ],
+      "handles": [
+        [
+          "data-verdict",
+          "\"deny\""
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×4 (handle: data-verdict + \"deny\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "session.dispatched-task.factory-default-thread",
+      "category": "session",
+      "label": "点「继续」后停在 __task__<id> 线程、agent == code（出厂默认下代码面关闭）—— 阶段 13 D36 的 P0 回归样本",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "openTaskSession marks the thread it was asked to open",
+          "handle": "taskThreadRef.current = task.session_id"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "only non-task disabled personas fall back to Cowork; the selected task keeps its session",
+          "handle": "if (disabled && !taskThread && agent !== \"cowork\") {\n      switchAgent(\"cowork\");\n    }"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "a task thread opens on its own persona (code)",
+          "handle": "task.session_agent || \"code\""
+        },
+        {
+          "file": "kdna-work/coworker/tasks.py",
+          "symbol": "the thread's spelling",
+          "handle": "TASK_SESSION_PREFIX = \"__task__\""
+        },
+        {
+          "file": "kdna-work/coworker/server/manager.py",
+          "symbol": "the code surface is opt-in / off by factory default",
+          "handle": "\"code\": bool(self._prefs.get(\"show_code\", False))"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "the exemption belongs only to the explicitly selected session, not any previously opened task",
+          "handle": "const taskThread = taskThreadRef.current === sessionId;"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "ordinary hidden personas still follow the registry, with legacy visibility as fallback",
+          "handle": "const disabled = registered ? !registered.enabled\n      : (agent === \"chat\" && !surfaces.chat) || (agent === \"code\" && !surfaces.code);"
+        }
+      ],
+      "handles": [
+        [
+          "data-session",
+          "__task__"
+        ],
+        [
+          "data-agent",
+          "\"code\""
+        ],
+        [
+          "task-open-",
+          "data-agent"
+        ]
+      ],
+      "dom_trace": "data-session / data-agent on [data-testid=app-root] (阶段 13 §1.3)",
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×15 (handle: data-agent + \"code\")"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/tasks-surface.spec.ts ×12 (handle: data-session + __task__)"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×2 (handle: data-session + __task__)"
+        ],
+        "journey": [
+          "scripts/gui_journey_check.cjs ×1 (handle: data-session + __task__)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.audit",
+      "category": "surface",
+      "label": "面：audit（data-surface=\"audit\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"audit\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface === \"audit\" → <AuditView>",
+          "handle": "\"audit\""
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → kdna-work/surfaces/gui/src/components/AuditView.tsx",
+      "handles": [
+        [
+          "data-surface",
+          "\"audit\""
+        ],
+        [
+          "<AuditView"
+        ],
+        [
+          "AuditView"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×2 (handle: AuditView)",
+          "kdna-work/surfaces/gui/src/components/AuditView.test.tsx ×5 (handle: <AuditView)",
+          "kdna-work/surfaces/gui/src/designTokens.test.ts ×1 (handle: AuditView)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.employee",
+      "category": "surface",
+      "label": "面：employee（data-surface=\"employee\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"employee\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → conversation column (the fallback branch)",
+      "handles": [
+        [
+          "data-surface",
+          "\"employee\""
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×2 (handle: data-surface + \"employee\")"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×1 (handle: data-surface + \"employee\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.employees",
+      "category": "surface",
+      "label": "面：employees（data-surface=\"employees\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"employees\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface === \"employees\" → <EmployeeRosterView>",
+          "handle": "\"employees\""
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → kdna-work/surfaces/gui/src/components/EmployeeRosterView.tsx",
+      "handles": [
+        [
+          "data-surface",
+          "\"employees\""
+        ],
+        [
+          "<EmployeeRosterView"
+        ],
+        [
+          "EmployeeRosterView"
+        ],
+        [
+          "employee-detail"
+        ],
+        [
+          "employee-problems"
+        ],
+        [
+          "employee-no-attention"
+        ],
+        [
+          "employee-no-routines"
+        ],
+        [
+          "employee-no-channels"
+        ],
+        [
+          "employee-model-resolved"
+        ],
+        [
+          "employee-recommended"
+        ],
+        [
+          "project-history-open"
+        ],
+        [
+          "project-history-summary"
+        ],
+        [
+          "work-home-intro-employees"
+        ],
+        [
+          "employee-create-open"
+        ],
+        [
+          "employee-roster-empty"
+        ],
+        [
+          "employee-create"
+        ],
+        [
+          "employee-create-name"
+        ],
+        [
+          "employee-create-persona"
+        ],
+        [
+          "employee-create-submit"
+        ],
+        [
+          "employee-create-note"
+        ],
+        [
+          "employee-roster-list"
+        ],
+        [
+          "employee-routine-"
+        ],
+        [
+          "employee-routine-failure-"
+        ],
+        [
+          "employee-attention-"
+        ],
+        [
+          "employee-attention-open-"
+        ],
+        [
+          "employee-problem-"
+        ],
+        [
+          "employee-channel-"
+        ],
+        [
+          "employee-row-"
+        ],
+        [
+          "employee-role-"
+        ],
+        [
+          "employee-archived-"
+        ],
+        [
+          "employee-row-problem-"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×1 (handle: project-history-summary)",
+          "kdna-work/surfaces/gui/src/components/EmployeeRosterView.create.test.tsx ×4 (handle: <EmployeeRosterView)",
+          "kdna-work/surfaces/gui/src/components/EmployeeRosterView.test.tsx ×10 (handle: <EmployeeRosterView)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/employee-roster.spec.ts ×2 (handle: employee-detail)",
+          "kdna-work/surfaces/gui/e2e/layout-interactions.spec.ts ×1 (handle: employee-row-)",
+          "kdna-work/surfaces/gui/e2e/subpages-audit.spec.ts ×1 (handle: employee-detail)"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×1 (handle: data-surface + \"employees\")"
+        ],
+        "journey": [
+          "scripts/gui_journey_check.cjs ×1 (handle: work-home-intro-employees)"
+        ],
+        "axe": [
+          "scripts/gui_axe_audit.cjs ×1 (handle: employee-create-open)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.factory-default",
+      "category": "persona",
+      "label": "出厂默认形态：surfaces = { cowork: true, chat: false, code: false }",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "App.tsx surfaces default",
+          "handle": "useState<SurfaceVisibility>({ cowork: true, chat: false, code: false })"
+        },
+        {
+          "file": "kdna-work/coworker/server/manager.py",
+          "symbol": "manager._surfaces()",
+          "handle": "\"cowork\": True"
+        }
+      ],
+      "handles": [
+        [
+          "cowork: true, chat: false, code: false"
+        ],
+        [
+          "surfaces",
+          "code: false"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/SettingsView.memory.test.tsx ×1 (handle: cowork: true, chat: false, code: false)",
+          "kdna-work/surfaces/gui/src/components/Sidebar.test.tsx ×1 (handle: cowork: true, chat: false, code: false)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/tasks-surface.spec.ts ×1 (handle: cowork: true, chat: false, code: false)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.goals",
+      "category": "surface",
+      "label": "面：goals（data-surface=\"goals\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"goals\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface === \"goals\" → <GoalsView>",
+          "handle": "\"goals\""
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → kdna-work/surfaces/gui/src/components/GoalsView.tsx",
+      "handles": [
+        [
+          "data-surface",
+          "\"goals\""
+        ],
+        [
+          "<GoalsView"
+        ],
+        [
+          "GoalsView"
+        ],
+        [
+          "work-home-intro-goals"
+        ],
+        [
+          "goals-empty-all"
+        ],
+        [
+          "goals-open-work"
+        ],
+        [
+          "goals-empty-goals"
+        ],
+        [
+          "goals-empty-subagents"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×7 (handle: data-surface + \"goals\")",
+          "kdna-work/surfaces/gui/src/components/GoalsView.test.tsx ×24 (handle: <GoalsView)",
+          "kdna-work/surfaces/gui/src/components/KdnaCreateForm.test.tsx ×1 (handle: GoalsView)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/work-home-intro.spec.ts ×1 (handle: goals-open-work)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.inbox",
+      "category": "surface",
+      "label": "面：inbox（data-surface=\"inbox\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"inbox\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface === \"inbox\" → <InboxView>",
+          "handle": "\"inbox\""
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → kdna-work/surfaces/gui/src/components/InboxView.tsx",
+      "handles": [
+        [
+          "data-surface",
+          "\"inbox\""
+        ],
+        [
+          "<InboxView"
+        ],
+        [
+          "InboxView"
+        ],
+        [
+          "inbox-tab-pending"
+        ],
+        [
+          "inbox-tab-results"
+        ],
+        [
+          "inbox-tab-configure"
+        ],
+        [
+          "inbox-routing"
+        ],
+        [
+          "inbox-route-configure"
+        ],
+        [
+          "inbox-filters"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×5 (handle: InboxView)",
+          "kdna-work/surfaces/gui/src/components/AssistantTaskNavigation.test.tsx ×18 (handle: <InboxView)",
+          "kdna-work/surfaces/gui/src/components/InboxView.test.tsx ×9 (handle: <InboxView)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/employee-roster.spec.ts ×1 (handle: inbox-tab-pending)",
+          "kdna-work/surfaces/gui/e2e/hud.spec.ts ×1 (handle: inbox-filters)",
+          "kdna-work/surfaces/gui/e2e/inbox.spec.ts ×2 (handle: inbox-tab-pending)"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×1 (handle: data-surface + \"inbox\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.integrations",
+      "category": "surface",
+      "label": "面：integrations（data-surface=\"integrations\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"integrations\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface === \"integrations\" → <IntegrationsView>",
+          "handle": "\"integrations\""
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → kdna-work/surfaces/gui/src/components/IntegrationsView.tsx",
+      "handles": [
+        [
+          "data-surface",
+          "\"integrations\""
+        ],
+        [
+          "<IntegrationsView"
+        ],
+        [
+          "IntegrationsView"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×3 (handle: IntegrationsView)",
+          "kdna-work/surfaces/gui/src/designTokens.test.ts ×1 (handle: IntegrationsView)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.kdna",
+      "category": "surface",
+      "label": "面：kdna（data-surface=\"kdna\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"kdna\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface === \"kdna\" → <KdnaPanel>",
+          "handle": "\"kdna\""
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → kdna-work/surfaces/gui/src/components/KdnaPanel.tsx",
+      "handles": [
+        [
+          "data-surface",
+          "\"kdna\""
+        ],
+        [
+          "<KdnaPanel"
+        ],
+        [
+          "KdnaPanel"
+        ],
+        [
+          "kdna-manage"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×2 (handle: data-surface + \"kdna\")",
+          "kdna-work/surfaces/gui/src/components/KdnaPanel.test.tsx ×9 (handle: <KdnaPanel)",
+          "kdna-work/surfaces/gui/src/designTokens.test.ts ×1 (handle: KdnaPanel)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/kdna-studio.spec.ts ×4 (handle: kdna-manage)",
+          "kdna-work/surfaces/gui/e2e/kdna-workbench.spec.ts ×2 (handle: kdna-manage)"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×3 (handle: data-surface + \"kdna\")"
+        ],
+        "journey": [
+          "scripts/gui_journey_check.cjs ×3 (handle: data-surface + \"kdna\")"
+        ],
+        "axe": [
+          "scripts/gui_axe_audit.cjs ×1 (handle: KdnaPanel)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.persona",
+      "category": "surface",
+      "label": "面：persona（data-surface=\"persona\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"persona\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface === \"persona\" → <PersonaView>",
+          "handle": "\"persona\""
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → kdna-work/surfaces/gui/src/components/PersonaView.tsx",
+      "handles": [
+        [
+          "data-surface",
+          "\"persona\""
+        ],
+        [
+          "<PersonaView"
+        ],
+        [
+          "PersonaView"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×2 (handle: PersonaView)",
+          "kdna-work/surfaces/gui/src/components/KdnaCreateForm.test.tsx ×1 (handle: PersonaView)",
+          "kdna-work/surfaces/gui/src/components/PersonaView.test.tsx ×4 (handle: <PersonaView)"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×1 (handle: data-surface + \"persona\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.project",
+      "category": "surface",
+      "label": "面：project（data-surface=\"project\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"project\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface === \"project\" → <ProjectDetailView>",
+          "handle": "\"project\""
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → kdna-work/surfaces/gui/src/components/ProjectNavigation.tsx",
+      "handles": [
+        [
+          "data-surface",
+          "\"project\""
+        ],
+        [
+          "<ProjectDetailView"
+        ],
+        [
+          "ProjectDetailView"
+        ],
+        [
+          "project-navigation"
+        ],
+        [
+          "project-new"
+        ],
+        [
+          "project-owner-line"
+        ],
+        [
+          "project-owner-badge"
+        ],
+        [
+          "project-employee-line"
+        ],
+        [
+          "project-employee-badge"
+        ],
+        [
+          "project-employee-resident-dot"
+        ],
+        [
+          "project-employee-role"
+        ],
+        [
+          "project-teams-disclosure"
+        ],
+        [
+          "project-teams-summary"
+        ],
+        [
+          "project-history-disclosure"
+        ],
+        [
+          "project-history-summary"
+        ],
+        [
+          "project-history-list"
+        ],
+        [
+          "project-history-open"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×6 (handle: data-surface + \"project\")",
+          "kdna-work/surfaces/gui/src/components/ProjectDetailMedia.test.tsx ×1 (handle: <ProjectDetailView)",
+          "kdna-work/surfaces/gui/src/components/ProjectDetailView.test.tsx ×51 (handle: <ProjectDetailView)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×2 (handle: project-navigation)",
+          "kdna-work/surfaces/gui/e2e/employee-layout.spec.ts ×1 (handle: project-navigation)",
+          "kdna-work/surfaces/gui/e2e/employee-work-records.spec.ts ×2 (handle: project-owner-line)"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×11 (handle: data-surface + \"project\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.project-assistant",
+      "category": "surface",
+      "label": "面：project-assistant（data-surface=\"project-assistant\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"project-assistant\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface === \"project-assistant\" → <ProjectAssistantCreation>",
+          "handle": "\"project-assistant\""
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → kdna-work/surfaces/gui/src/components/ProjectAssistantCreation.tsx",
+      "handles": [
+        [
+          "data-surface",
+          "\"project-assistant\""
+        ],
+        [
+          "<ProjectAssistantCreation"
+        ],
+        [
+          "ProjectAssistantCreation"
+        ]
+      ],
+      "covered_by": {},
+      "uncovered": true
+    },
+    {
+      "id": "surface.project-create",
+      "category": "surface",
+      "label": "面：project-create（data-surface=\"project-create\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"project-create\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "open={surface === \"project-create\"} → <ProjectWizard>",
+          "handle": "open={surface === \"project-create\"}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/projectWizard.tsx",
+          "symbol": "closed open prop does not render the surface",
+          "handle": "if (!open) return null;"
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → kdna-work/surfaces/gui/src/projectWizard.tsx",
+      "handles": [
+        [
+          "data-surface",
+          "\"project-create\""
+        ],
+        [
+          "<ProjectWizard"
+        ],
+        [
+          "ProjectWizard"
+        ],
+        [
+          "wizard-name"
+        ],
+        [
+          "wizard-step-${next}"
+        ],
+        [
+          "wizard-goal"
+        ],
+        [
+          "wizard-workspace"
+        ],
+        [
+          "wizard-add-employee"
+        ],
+        [
+          "wizard-resident-home"
+        ],
+        [
+          "wizard-custom-role"
+        ],
+        [
+          "wizard-run-hint"
+        ],
+        [
+          "wizard-error"
+        ],
+        [
+          "wizard-previous"
+        ],
+        [
+          "wizard-step-"
+        ],
+        [
+          "wizard-employee-"
+        ],
+        [
+          "wizard-employee-tenure-"
+        ],
+        [
+          "wizard-employee-name-"
+        ],
+        [
+          "wizard-employee-duty-"
+        ],
+        [
+          "wizard-run-"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×12 (handle: wizard-name)",
+          "kdna-work/surfaces/gui/src/projectWizard.focus.test.tsx ×3 (handle: <ProjectWizard)",
+          "kdna-work/surfaces/gui/src/projectWizard.test.tsx ×11 (handle: <ProjectWizard)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/layout-interactions.spec.ts ×4 (handle: wizard-name)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.project-welcome",
+      "category": "surface",
+      "label": "面：project-welcome（data-surface=\"project-welcome\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"project-welcome\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface === \"project-welcome\" → <ProjectCreationWelcome>",
+          "handle": "\"project-welcome\""
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → kdna-work/surfaces/gui/src/components/ProjectCreationWelcome.tsx",
+      "handles": [
+        [
+          "data-surface",
+          "\"project-welcome\""
+        ],
+        [
+          "<ProjectCreationWelcome"
+        ],
+        [
+          "ProjectCreationWelcome"
+        ],
+        [
+          "project-creation-assistant"
+        ],
+        [
+          "project-creation-custom"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×17 (handle: project-creation-assistant)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/layout-interactions.spec.ts ×1 (handle: project-creation-assistant)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.scheduled",
+      "category": "surface",
+      "label": "面：scheduled（data-surface=\"scheduled\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"scheduled\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface === \"scheduled\" → <ScheduledView>",
+          "handle": "\"scheduled\""
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → kdna-work/surfaces/gui/src/components/ScheduledView.tsx",
+      "handles": [
+        [
+          "data-surface",
+          "\"scheduled\""
+        ],
+        [
+          "<ScheduledView"
+        ],
+        [
+          "ScheduledView"
+        ],
+        [
+          "automation-create-open"
+        ],
+        [
+          "work-home-intro-automations"
+        ],
+        [
+          "automation-templates"
+        ],
+        [
+          "task-grants"
+        ],
+        [
+          "run-new"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×2 (handle: ScheduledView)",
+          "kdna-work/surfaces/gui/src/components/ScheduledView.test.tsx ×9 (handle: <ScheduledView)",
+          "kdna-work/surfaces/gui/src/designTokens.test.ts ×1 (handle: ScheduledView)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/automations-quickstart.spec.ts ×1 (handle: task-grants)",
+          "kdna-work/surfaces/gui/e2e/sidebar-automations.spec.ts ×1 (handle: run-new)",
+          "kdna-work/surfaces/gui/e2e/standing-approvals.spec.ts ×2 (handle: task-grants)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.session",
+      "category": "surface",
+      "label": "面：session（data-surface=\"session\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"session\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → conversation column (the fallback branch)",
+      "handles": [
+        [
+          "data-surface",
+          "\"session\""
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×9 (handle: data-surface + \"session\")"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/subpages-audit.spec.ts ×1 (handle: data-surface + \"session\")",
+          "kdna-work/surfaces/gui/e2e/tasks-surface.spec.ts ×4 (handle: data-surface + \"session\")"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×5 (handle: data-surface + \"session\")"
+        ],
+        "axe": [
+          "scripts/gui_axe_audit.cjs ×1 (handle: data-surface + \"session\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.settings",
+      "category": "surface",
+      "label": "面：settings（data-surface=\"settings\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"settings\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface === \"settings\" → <SettingsView>",
+          "handle": "\"settings\""
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → kdna-work/surfaces/gui/src/components/SettingsView.tsx",
+      "handles": [
+        [
+          "data-surface",
+          "\"settings\""
+        ],
+        [
+          "<SettingsView"
+        ],
+        [
+          "SettingsView"
+        ],
+        [
+          "settings-advanced-disclosure"
+        ],
+        [
+          "settings-advanced-summary"
+        ],
+        [
+          "gallery-link"
+        ],
+        [
+          "settings-update-failed"
+        ],
+        [
+          "settings-update-unsupported"
+        ],
+        [
+          "settings-update-unavailable"
+        ],
+        [
+          "trusted-workspaces-card"
+        ],
+        [
+          "token-savings-card"
+        ],
+        [
+          "pdf-fallback"
+        ],
+        [
+          "pdf-max-pages"
+        ],
+        [
+          "pdf-max-mb"
+        ],
+        [
+          "compaction-card"
+        ],
+        [
+          "compaction-threshold"
+        ],
+        [
+          "compaction-cap"
+        ],
+        [
+          "compaction-model"
+        ],
+        [
+          "context-bar-card"
+        ],
+        [
+          "context-bar-toggle"
+        ],
+        [
+          "sessions-peek"
+        ],
+        [
+          "files-card"
+        ],
+        [
+          "browser-run-card"
+        ],
+        [
+          "settings-tab-"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×3 (handle: data-surface + \"settings\")",
+          "kdna-work/surfaces/gui/src/WaveE.integration.test.tsx ×2 (handle: <SettingsView)",
+          "kdna-work/surfaces/gui/src/components/AssistantModelReturn.test.tsx ×1 (handle: <SettingsView)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×1 (handle: settings-tab-)",
+          "kdna-work/surfaces/gui/e2e/compaction.spec.ts ×1 (handle: compaction-card)",
+          "kdna-work/surfaces/gui/e2e/gallery.spec.ts ×3 (handle: gallery-link)"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×1 (handle: data-surface + \"settings\")"
+        ],
+        "journey": [
+          "scripts/gui_journey_check.cjs ×1 (handle: data-surface + \"settings\")"
+        ],
+        "axe": [
+          "scripts/gui_axe_audit.cjs ×1 (handle: data-surface + \"settings\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.super-assistant",
+      "category": "surface",
+      "label": "面：super-assistant（data-surface=\"super-assistant\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"super-assistant\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface === \"super-assistant\" → <AssistantEntryState>",
+          "handle": "\"super-assistant\""
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → kdna-work/surfaces/gui/src/components/AssistantWorkspace.tsx",
+      "handles": [
+        [
+          "data-surface",
+          "\"super-assistant\""
+        ],
+        [
+          "<AssistantEntryState"
+        ],
+        [
+          "AssistantEntryState"
+        ],
+        [
+          "mode-menu"
+        ],
+        [
+          "space-popover"
+        ],
+        [
+          "usage-popover"
+        ],
+        [
+          "skill-popup"
+        ],
+        [
+          "assistant-more"
+        ],
+        [
+          "assistant-rail"
+        ],
+        [
+          "assistant-tab-"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×4 (handle: mode-menu)",
+          "kdna-work/surfaces/gui/src/components/AssistantWorkspace.test.tsx ×6 (handle: <AssistantEntryState)",
+          "kdna-work/surfaces/gui/src/components/Composer.configuration.test.tsx ×8 (handle: mode-menu)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×3 (handle: mode-menu)",
+          "kdna-work/surfaces/gui/e2e/composer.spec.ts ×2 (handle: mode-menu)",
+          "kdna-work/surfaces/gui/e2e/employee-work-records.spec.ts ×2 (handle: mode-menu)"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×1 (handle: mode-menu)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.tasks",
+      "category": "surface",
+      "label": "面：tasks（data-surface=\"tasks\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"tasks\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface === \"tasks\" → <TasksView>",
+          "handle": "\"tasks\""
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → kdna-work/surfaces/gui/src/components/TasksView.tsx",
+      "handles": [
+        [
+          "data-surface",
+          "\"tasks\""
+        ],
+        [
+          "<TasksView"
+        ],
+        [
+          "TasksView"
+        ],
+        [
+          "tasks-create-open"
+        ],
+        [
+          "remote-channels"
+        ],
+        [
+          "tasks-created-note"
+        ],
+        [
+          "tasks-empty"
+        ],
+        [
+          "tasks-counts"
+        ],
+        [
+          "tasks-list"
+        ],
+        [
+          "task-row-"
+        ],
+        [
+          "task-text-"
+        ],
+        [
+          "task-source-"
+        ],
+        [
+          "task-state-"
+        ],
+        [
+          "task-time-"
+        ],
+        [
+          "task-detail-"
+        ],
+        [
+          "task-open-"
+        ],
+        [
+          "task-takeover-"
+        ],
+        [
+          "task-cancel-"
+        ],
+        [
+          "task-result-"
+        ],
+        [
+          "task-error-"
+        ],
+        [
+          "task-error-summary-"
+        ],
+        [
+          "task-error-code-"
+        ],
+        [
+          "task-error-raw-"
+        ],
+        [
+          "task-busy-"
+        ],
+        [
+          "task-action-error-"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/WaveE.integration.test.tsx ×1 (handle: <TasksView)",
+          "kdna-work/surfaces/gui/src/components/AssistantTaskNavigation.test.tsx ×2 (handle: <TasksView)",
+          "kdna-work/surfaces/gui/src/components/ProtectedTaskAuthModal.test.tsx ×4 (handle: task-detail-)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/project-navigation.spec.ts ×1 (handle: remote-channels)",
+          "kdna-work/surfaces/gui/e2e/subpages-audit.spec.ts ×2 (handle: remote-channels)",
+          "kdna-work/surfaces/gui/e2e/tasks-surface.spec.ts ×4 (handle: tasks-create-open)"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×4 (handle: data-surface + \"tasks\")"
+        ],
+        "journey": [
+          "scripts/gui_journey_check.cjs ×3 (handle: data-surface + \"tasks\")"
+        ],
+        "axe": [
+          "scripts/gui_axe_audit.cjs ×2 (handle: tasks-create-open)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "surface.updates",
+      "category": "surface",
+      "label": "面：updates（data-surface=\"updates\"）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface state union (useState<…>)",
+          "handle": "\"updates\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "app root data-surface={surface}",
+          "handle": "data-surface={surface}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "surface === \"updates\" → <UpdateCenter>",
+          "handle": "\"updates\""
+        }
+      ],
+      "render_path": "kdna-work/surfaces/gui/src/App.tsx → kdna-work/surfaces/gui/src/components/UpdateCenter.tsx",
+      "handles": [
+        [
+          "data-surface",
+          "\"updates\""
+        ],
+        [
+          "<UpdateCenter"
+        ],
+        [
+          "UpdateCenter"
+        ],
+        [
+          "update-channel-card"
+        ],
+        [
+          "update-feed-url"
+        ],
+        [
+          "update-center-unsupported"
+        ],
+        [
+          "update-check"
+        ],
+        [
+          "update-checking"
+        ],
+        [
+          "update-latest"
+        ],
+        [
+          "update-available"
+        ],
+        [
+          "update-install"
+        ],
+        [
+          "update-error"
+        ],
+        [
+          "update-unsupported"
+        ],
+        [
+          "update-channel-unavailable"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/UpdateCenter.test.tsx ×5 (handle: <UpdateCenter)"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×1 (handle: data-surface + \"updates\")"
+        ],
+        "journey": [
+          "scripts/gui_journey_check.cjs ×1 (handle: data-surface + \"updates\")"
+        ],
+        "axe": [
+          "scripts/gui_axe_audit.cjs ×2 (handle: update-check)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "task.action.cancel",
+      "category": "task_action",
+      "label": "动作：取消（任务结束，没有产出）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/TasksView.tsx",
+          "symbol": "TasksView row action cancel",
+          "handle": "data-testid={`task-cancel-${task.task_id}`}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/api.ts",
+          "symbol": "the request the row makes",
+          "handle": "export async function cancelTask("
+        }
+      ],
+      "handles": [
+        [
+          "task-cancel-"
+        ],
+        [
+          "tasks.cancel"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/TasksView.test.tsx ×2 (handle: task-cancel-)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/tasks-surface.spec.ts ×3 (handle: task-cancel-)"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×2 (handle: task-cancel-)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "task.action.open",
+      "category": "task_action",
+      "label": "动作：继续（打开任务自己的线程；终态仍可用）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/TasksView.tsx",
+          "symbol": "TasksView row action open",
+          "handle": "data-testid={`task-open-${task.task_id}`}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/App.tsx",
+          "symbol": "the surface hands the task to the app, which opens its own thread",
+          "handle": "onOpenSession={openTaskSession}"
+        }
+      ],
+      "handles": [
+        [
+          "task-open-"
+        ],
+        [
+          "tasks.open"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/TasksView.test.tsx ×2 (handle: task-open-)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/tasks-surface.spec.ts ×3 (handle: task-open-)"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×1 (handle: task-open-)"
+        ],
+        "journey": [
+          "scripts/gui_journey_check.cjs ×1 (handle: task-open-)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "task.action.takeover",
+      "category": "task_action",
+      "label": "动作：接管（停掉无人值守的运行，人接手）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/components/TasksView.tsx",
+          "symbol": "TasksView row action takeover",
+          "handle": "data-testid={`task-takeover-${task.task_id}`}"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/api.ts",
+          "symbol": "the request the row makes",
+          "handle": "export async function takeoverTask("
+        }
+      ],
+      "handles": [
+        [
+          "task-takeover-"
+        ],
+        [
+          "tasks.takeover"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/TasksView.test.tsx ×2 (handle: task-takeover-)"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/tasks-surface.spec.ts ×3 (handle: task-takeover-)"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×2 (handle: task-takeover-)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "task.state.answered",
+      "category": "task_state",
+      "label": "派活任务状态：answered（tasks.state.answered）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/api.ts",
+          "symbol": "TaskState union",
+          "handle": "\"answered\""
+        },
+        {
+          "file": "kdna-work/coworker/tasks.py",
+          "symbol": "STATE_ANSWERED",
+          "handle": "\"answered\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/en.ts",
+          "symbol": "tasks.state.answered",
+          "handle": "answered:"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/zh.ts",
+          "symbol": "tasks.state.answered",
+          "handle": "answered:"
+        }
+      ],
+      "terminal": true,
+      "handles": [
+        [
+          "data-task-state",
+          "\"answered\""
+        ],
+        [
+          "task-state-",
+          "\"answered\""
+        ],
+        [
+          "state: \"answered\""
+        ],
+        [
+          "tasks.state.answered"
+        ],
+        [
+          "task-state-",
+          "Done"
+        ],
+        [
+          "task-state-",
+          "已完成"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/WaveE.integration.test.tsx ×1 (handle: state: \"answered\")",
+          "kdna-work/surfaces/gui/src/components/KdnaRealLibrary.test.tsx ×1 (handle: state: \"answered\")",
+          "kdna-work/surfaces/gui/src/components/ProtectedTaskAuthModal.test.tsx ×1 (handle: state: \"answered\")"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/tasks-surface.spec.ts ×2 (handle: data-task-state + \"answered\")"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×1 (handle: task-state- + 已完成)"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "task.state.cancelled",
+      "category": "task_state",
+      "label": "派活任务状态：cancelled（tasks.state.cancelled）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/api.ts",
+          "symbol": "TaskState union",
+          "handle": "\"cancelled\""
+        },
+        {
+          "file": "kdna-work/coworker/tasks.py",
+          "symbol": "STATE_CANCELLED",
+          "handle": "\"cancelled\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/en.ts",
+          "symbol": "tasks.state.cancelled",
+          "handle": "cancelled:"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/zh.ts",
+          "symbol": "tasks.state.cancelled",
+          "handle": "cancelled:"
+        }
+      ],
+      "terminal": true,
+      "handles": [
+        [
+          "data-task-state",
+          "\"cancelled\""
+        ],
+        [
+          "task-state-",
+          "\"cancelled\""
+        ],
+        [
+          "state: \"cancelled\""
+        ],
+        [
+          "tasks.state.cancelled"
+        ],
+        [
+          "task-state-",
+          "Cancelled"
+        ],
+        [
+          "task-state-",
+          "已取消"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/KdnaRealLibrary.test.tsx ×1 (handle: state: \"cancelled\")"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/tasks-surface.spec.ts ×1 (handle: data-task-state + \"cancelled\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "task.state.failed",
+      "category": "task_state",
+      "label": "派活任务状态：failed（tasks.state.failed）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/api.ts",
+          "symbol": "TaskState union",
+          "handle": "\"failed\""
+        },
+        {
+          "file": "kdna-work/coworker/tasks.py",
+          "symbol": "STATE_FAILED",
+          "handle": "\"failed\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/en.ts",
+          "symbol": "tasks.state.failed",
+          "handle": "failed:"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/zh.ts",
+          "symbol": "tasks.state.failed",
+          "handle": "failed:"
+        }
+      ],
+      "terminal": true,
+      "handles": [
+        [
+          "data-task-state",
+          "\"failed\""
+        ],
+        [
+          "task-state-",
+          "\"failed\""
+        ],
+        [
+          "state: \"failed\""
+        ],
+        [
+          "tasks.state.failed"
+        ],
+        [
+          "task-state-",
+          "Failed"
+        ],
+        [
+          "task-state-",
+          "失败"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ScheduledView.test.tsx ×1 (handle: tasks.state.failed)",
+          "kdna-work/surfaces/gui/src/components/TasksView.test.tsx ×3 (handle: task-state- + \"failed\")"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/tasks-surface.spec.ts ×2 (handle: data-task-state + \"failed\")"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×2 (handle: task-state- + \"failed\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "task.state.queued",
+      "category": "task_state",
+      "label": "派活任务状态：queued（tasks.state.queued）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/api.ts",
+          "symbol": "TaskState union",
+          "handle": "\"queued\""
+        },
+        {
+          "file": "kdna-work/coworker/tasks.py",
+          "symbol": "STATE_QUEUED",
+          "handle": "\"queued\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/en.ts",
+          "symbol": "tasks.state.queued",
+          "handle": "queued:"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/zh.ts",
+          "symbol": "tasks.state.queued",
+          "handle": "queued:"
+        }
+      ],
+      "terminal": false,
+      "handles": [
+        [
+          "data-task-state",
+          "\"queued\""
+        ],
+        [
+          "task-state-",
+          "\"queued\""
+        ],
+        [
+          "state: \"queued\""
+        ],
+        [
+          "tasks.state.queued"
+        ],
+        [
+          "task-state-",
+          "Queued"
+        ],
+        [
+          "task-state-",
+          "已排队"
+        ]
+      ],
+      "covered_by": {
+        "visual": [
+          "scripts/gui_visual_check.cjs ×2 (handle: task-state- + \"queued\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "task.state.running",
+      "category": "task_state",
+      "label": "派活任务状态：running（tasks.state.running）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/api.ts",
+          "symbol": "TaskState union",
+          "handle": "\"running\""
+        },
+        {
+          "file": "kdna-work/coworker/tasks.py",
+          "symbol": "STATE_RUNNING",
+          "handle": "\"running\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/en.ts",
+          "symbol": "tasks.state.running",
+          "handle": "running:"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/zh.ts",
+          "symbol": "tasks.state.running",
+          "handle": "running:"
+        }
+      ],
+      "terminal": false,
+      "handles": [
+        [
+          "data-task-state",
+          "\"running\""
+        ],
+        [
+          "task-state-",
+          "\"running\""
+        ],
+        [
+          "state: \"running\""
+        ],
+        [
+          "tasks.state.running"
+        ],
+        [
+          "task-state-",
+          "In progress"
+        ],
+        [
+          "task-state-",
+          "进行中"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/components/ScheduledView.test.tsx ×9 (handle: tasks.state.running)",
+          "kdna-work/surfaces/gui/src/components/TasksView.test.tsx ×2 (handle: task-state- + \"running\")"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/tasks-surface.spec.ts ×1 (handle: data-task-state + \"running\")"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×3 (handle: task-state- + \"running\")"
+        ]
+      },
+      "uncovered": false
+    },
+    {
+      "id": "task.state.taken_over",
+      "category": "task_state",
+      "label": "派活任务状态：taken_over（tasks.state.taken_over）",
+      "present": true,
+      "derived_from": [
+        {
+          "file": "kdna-work/surfaces/gui/src/api.ts",
+          "symbol": "TaskState union",
+          "handle": "\"taken_over\""
+        },
+        {
+          "file": "kdna-work/coworker/tasks.py",
+          "symbol": "STATE_TAKEN_OVER",
+          "handle": "\"taken_over\""
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/en.ts",
+          "symbol": "tasks.state.taken_over",
+          "handle": "taken_over:"
+        },
+        {
+          "file": "kdna-work/surfaces/gui/src/locales/zh.ts",
+          "symbol": "tasks.state.taken_over",
+          "handle": "taken_over:"
+        }
+      ],
+      "terminal": true,
+      "handles": [
+        [
+          "data-task-state",
+          "\"taken_over\""
+        ],
+        [
+          "task-state-",
+          "\"taken_over\""
+        ],
+        [
+          "state: \"taken_over\""
+        ],
+        [
+          "tasks.state.taken_over"
+        ],
+        [
+          "task-state-",
+          "Taken over"
+        ],
+        [
+          "task-state-",
+          "已被接管"
+        ]
+      ],
+      "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/api.tasks.test.ts ×1 (handle: state: \"taken_over\")",
+          "kdna-work/surfaces/gui/src/components/TasksView.test.tsx ×2 (handle: task-state- + \"taken_over\")"
+        ],
+        "e2e": [
+          "kdna-work/surfaces/gui/e2e/tasks-surface.spec.ts ×1 (handle: data-task-state + \"taken_over\")"
+        ],
+        "visual": [
+          "scripts/gui_visual_check.cjs ×1 (handle: task-state- + \"taken_over\")"
+        ]
+      },
+      "uncovered": false
+    }
+  ],
+  "summary": {
+    "enumerated": 63,
+    "present": 60,
+    "absent": 3,
+    "covered": 58,
+    "uncovered": 2,
+    "uncovered_ids": [
+      "provenance.origin.not-observable",
+      "surface.project-assistant"
+    ],
+    "absent_ids": [
+      "prompt.directory.compact_row",
+      "prompt.plan.compact_row",
+      "prompt.question.compact_row"
+    ],
+    "by_category": {
+      "persona": {
+        "enumerated": 4,
+        "present": 4,
+        "absent": 0,
+        "covered": 4,
+        "uncovered": 0
+      },
+      "prompt_form": {
+        "enumerated": 12,
+        "present": 9,
+        "absent": 3,
+        "covered": 9,
+        "uncovered": 0
+      },
+      "prompt_kind": {
+        "enumerated": 4,
+        "present": 4,
+        "absent": 0,
+        "covered": 4,
+        "uncovered": 0
+      },
+      "provenance": {
+        "enumerated": 7,
+        "present": 7,
+        "absent": 0,
+        "covered": 6,
+        "uncovered": 1
+      },
+      "review": {
+        "enumerated": 8,
+        "present": 8,
+        "absent": 0,
+        "covered": 8,
+        "uncovered": 0
+      },
+      "session": {
+        "enumerated": 1,
+        "present": 1,
+        "absent": 0,
+        "covered": 1,
+        "uncovered": 0
+      },
+      "surface": {
+        "enumerated": 18,
+        "present": 18,
+        "absent": 0,
+        "covered": 17,
+        "uncovered": 1
+      },
+      "task_action": {
+        "enumerated": 3,
+        "present": 3,
+        "absent": 0,
+        "covered": 3,
+        "uncovered": 0
+      },
+      "task_state": {
+        "enumerated": 6,
+        "present": 6,
+        "absent": 0,
+        "covered": 6,
+        "uncovered": 0
+      }
+    },
+    "gates": {
+      "vitest": {
+        "files": 207,
+        "states": 52
+      },
+      "e2e": {
+        "files": 94,
+        "states": 36
+      },
+      "visual": {
+        "files": 1,
+        "states": 21
+      },
+      "journey": {
+        "files": 1,
+        "states": 9
+      },
+      "axe": {
+        "files": 1,
+        "states": 6
+      }
+    }
+  }
+}

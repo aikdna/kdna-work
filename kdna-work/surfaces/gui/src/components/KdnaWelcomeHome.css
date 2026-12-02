@@ -1,0 +1,24 @@
+.kdna-welcome-shell .page-scroll { display: flex; flex-direction: column; }
+.kdna-welcome-shell .page-content.page-content-preserved { display: flex; flex: 1; flex-direction: column; width: 100%; max-width: none; min-height: 100%; padding: 64px 48px 24px; }
+.kdna-welcome-shell .page-content > div:not([hidden]), .kdna-welcome-shell .kdna-studio-space, .kdna-welcome-shell [data-testid="kdna-empty"]:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.kdna-welcome { container: kdnaWelcome / inline-size; display: flex; flex: 1; flex-direction: column; width: 100%; max-width: 1000px; min-height: 500px; margin: 0 auto; color: var(--ink); }
+.kdna-welcome :is(button,a):focus-visible { outline: 2px solid var(--accent); outline-offset: var(--space-1); }
+.kdna-welcome-top { display: grid; grid-template-columns: minmax(0,1fr) 210px; align-items: center; gap: 48px; width: 100%; padding: clamp(56px, 11vh, 112px) 0 56px; }
+.kdna-welcome-copy { min-width: 0; padding-top: clamp(0px, calc(30vh - 204px), 88px); }
+.kdna-welcome h1 { margin: 0; font-size: clamp(38px, 6cqi, 60px); line-height: 1.24; font-weight: 600; letter-spacing: -.06em; text-wrap: balance; }
+.kdna-welcome-lead { max-width: 540px; margin: 28px 0 0; font-size: 16px; line-height: 1.9; color: var(--muted); text-wrap: pretty; }
+.kdna-welcome-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 22px; margin-top: 34px; }
+.kdna-welcome-actions > button { display: inline-flex; align-items: center; justify-content: center; gap: 22px; min-height: 48px; padding: 13px 23px; border: var(--hairline) solid transparent; border-radius: var(--radius-md); font: inherit; font-size: 14px; font-weight: 500; line-height: 1.4; cursor: pointer; touch-action: manipulation; }
+.kdna-welcome-primary { color: var(--panel); background: var(--ink); }
+.kdna-welcome-secondary { color: var(--accent); background: transparent; }
+.kdna-welcome-actions > button:hover { opacity: .8; }
+.kdna-welcome-secondary:hover { text-decoration: underline; text-underline-offset: 5px; }
+.kdna-welcome-brand { align-self: start; width: 210px; margin-top: 12px; }
+.kdna-welcome-brand svg { display: block; width: 100%; }
+.kdna-welcome-brand circle { stroke: #dc6628; }
+.kdna-welcome-art { width: min(320px, 65%); margin: 0 0 32px; opacity: .75; }
+.kdna-welcome-illustration { width: 100%; }
+@container kdnaWelcome (max-width: 850px) { .kdna-welcome-top { grid-template-columns: minmax(0,1fr) 150px; gap: 32px; } .kdna-welcome-brand { width: 150px; } .kdna-welcome-lead { font-size: 15px; } }
+@container kdnaWelcome (max-width: 650px) { .kdna-welcome-top { display: block; padding: 28px 0 44px; } .kdna-welcome-brand { display: none; } .kdna-welcome h1 { font-size: clamp(34px, 7.2cqi, 46px); } .kdna-welcome-lead { margin-top: 24px; font-size: 14px; } .kdna-welcome-actions { gap: 12px; margin-top: 28px; } .kdna-welcome-actions > button { gap: 16px; padding: 12px 18px; } .kdna-welcome-art { width: min(280px, 75%); } }
+@container (max-width: 600px) { .kdna-welcome-shell .page-content.page-content-preserved { padding-left: 28px; padding-right: 28px; } }
+@media(max-height: 680px) { .kdna-welcome { min-height: 440px; } .kdna-welcome-top { padding-top: 24px; padding-bottom: 28px; } .kdna-welcome-art { width: min(260px, 65%); margin-bottom: 24px; } }

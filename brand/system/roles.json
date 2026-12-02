@@ -1,0 +1,91 @@
+{
+  "status": "Design proposal; neutral roles reuse the existing product projection; auxiliary colors have explicit family overrides.",
+  "source": "../../kdna-work/surfaces/gui/src/assets/visual-system/tokens.json",
+  "source_sha256": "b88cffc9390f005f4d60414a95fb453f0071a04c78d7463c2d0c50b09f40992d",
+  "shared_roles": {
+    "brand-ink": "ink",
+    "brand-paper": "panel",
+    "brand-ground": "paper",
+    "brand-secondary": "muted",
+    "brand-action": "accent",
+    "brand-action-fill": "accent-fill (fallback accent)",
+    "brand-rule": "line"
+  },
+  "typography": {
+    "wordmark": "Manrope 700",
+    "reading": "Existing system sans stack",
+    "product": {
+      "body": 14,
+      "title": 24,
+      "display": 40
+    },
+    "editorial": {
+      "body": 18,
+      "display": "40–80, responsive"
+    }
+  },
+  "spacing": {
+    "unit": 4,
+    "editorial_section": 112,
+    "mobile_section": 66
+  },
+  "motion": {
+    "interaction": "existing 120ms / 180ms tokens",
+    "signature": {
+      "period_seconds": 3,
+      "loop_seconds": 6,
+      "dots": 12,
+      "wave_laps_per_second": 0.5,
+      "breath_period_seconds": 2,
+      "phase_origin": "asin(-bias/amplitude), so this candidate study begins at the resting core. The original HTML remains the exact historic motion reference."
+    },
+    "reduced": "Static, no point wave; state text remains visible"
+  },
+  "family": "KDNA shared symbol; Work app container + name; .kdna file object; named assistant identity stays separate.",
+  "base_design_dna": "../../kdna-work/surfaces/gui/src/assets/visual-system/visual-dna.json",
+  "design_style": {
+    "mood": "quiet, precise, open, human",
+    "composition": "generous editorial whitespace; focused product density",
+    "imagery": "existing transparent line illustration originals",
+    "voice": "plain, specific, evidence-aligned"
+  },
+  "visual_effects": {
+    "canvas": false,
+    "webgl": false,
+    "particles": false,
+    "glass": false,
+    "signature": "SVG coupled core and rods; user-started only",
+    "ordinary_interface": "static identity plus explicit state text"
+  },
+  "family_palette": {
+    "neutral": "white / black / gray dominate; start with 90%+ neutral for brand compositions, not a content rule",
+    "blue": "#002FA7 digital Klein-direction sample for action and information emphasis",
+    "blue_dark_text": "#91AAFF for readable small text in dark mode",
+    "orange": "#DC6628 sparse brand emphasis; #FF9A61 dark counterpart",
+    "status": "Success, warning and failure keep their independent meanings",
+    "scope": "This standalone family proposal overrides the accent locally; production token source is unchanged."
+  },
+  "warm_accent": {
+    "purpose": "Sparse brand emphasis; not a status color",
+    "light": {
+      "signal": "#dc6628",
+      "text": "#a63e12",
+      "soft": "#fff1e8"
+    },
+    "dark": {
+      "signal": "#ff9a61",
+      "text": "#ffae7c",
+      "soft": "#35261e"
+    },
+    "allowed": [
+      "hero core",
+      "small palette specimen"
+    ],
+    "not_default": [
+      "body text",
+      "document symbol",
+      "large page background",
+      "success/error indicators"
+    ]
+  }
+}

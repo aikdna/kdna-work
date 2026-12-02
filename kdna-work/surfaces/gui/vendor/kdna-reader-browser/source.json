@@ -1,0 +1,106 @@
+{
+  "readerVersion": "0.3.4",
+  "license": "Apache-2.0",
+  "reproducibleBuilder": "scripts/build_reader_browser_bundles.mjs",
+  "publishedDirectory": "public/vendor",
+  "publishedManifestSha256": "74eed3c6527e9928fdfc5f74a1a2fff469530a6a1d0bbe0609fbbe0d8cae9124",
+  "publicSdk": [
+    {
+      "name": "@aikdna/kdna-core",
+      "version": "0.37.11",
+      "registry": "https://registry.npmjs.org/@aikdna/kdna-core/-/kdna-core-0.37.11.tgz"
+    },
+    {
+      "name": "@aikdna/kdna-read",
+      "version": "0.13.5",
+      "registry": "https://registry.npmjs.org/@aikdna/kdna-read/-/kdna-read-0.13.5.tgz"
+    }
+  ],
+  "notices": [
+    {
+      "path": "distribution-notices/aikdna-kdna-core/LICENSE.txt",
+      "bytes": 11355,
+      "sha256": "699a9bdd9d3fb95f2146586a5fb1d7a6a6197a43422914f86869fed84c34222c"
+    },
+    {
+      "path": "distribution-notices/aikdna-kdna-core/NOTICE.txt",
+      "bytes": 291,
+      "sha256": "b4f4bc942d33471092fde99dee1b78defb278c0afe77481322c96585dccc4a27"
+    },
+    {
+      "path": "distribution-notices/aikdna-kdna-read/LICENSE.txt",
+      "bytes": 11355,
+      "sha256": "699a9bdd9d3fb95f2146586a5fb1d7a6a6197a43422914f86869fed84c34222c"
+    },
+    {
+      "path": "distribution-notices/aikdna-kdna-read/NOTICE.txt",
+      "bytes": 291,
+      "sha256": "b4f4bc942d33471092fde99dee1b78defb278c0afe77481322c96585dccc4a27"
+    },
+    {
+      "path": "distribution-notices/ajv-formats/LICENSE.txt",
+      "bytes": 1074,
+      "sha256": "9df3bb69929a3b650ed73b3bfa1756725aaff0ac296461605753547004eafeaf"
+    },
+    {
+      "path": "distribution-notices/ajv/LICENSE.txt",
+      "bytes": 1090,
+      "sha256": "a05350a88e318e4f5f2c2a1ff1e2e88daa4dd38e6e78b71cccae422bdc762cc3"
+    },
+    {
+      "path": "distribution-notices/cbor-x/LICENSE.txt",
+      "bytes": 1065,
+      "sha256": "d00470775464c789c7ac04cfba3bf1b79ef149790eb72556d1c51d8f50c8e7f3"
+    },
+    {
+      "path": "distribution-notices/fast-deep-equal/LICENSE.txt",
+      "bytes": 1074,
+      "sha256": "7bf9b2de73a6b356761c948d0e9eeb4be6c1270bd04c79cd489c1e400ffdfc1a"
+    },
+    {
+      "path": "distribution-notices/fast-uri/LICENSE.txt",
+      "bytes": 1813,
+      "sha256": "b010b0dfdfdb23d7396e03b82cd4621fc9bb8f95d6b0aea70b9c24e12074c786"
+    },
+    {
+      "path": "distribution-notices/index.html",
+      "bytes": 2504,
+      "sha256": "5ba559e5295d208dba44fb85e82b5c5070f53f2f4e082c7b56e883aaef7bbbc2"
+    },
+    {
+      "path": "distribution-notices/json-schema-traverse/LICENSE.txt",
+      "bytes": 1074,
+      "sha256": "7bf9b2de73a6b356761c948d0e9eeb4be6c1270bd04c79cd489c1e400ffdfc1a"
+    },
+    {
+      "path": "distribution-notices/noble-ciphers/LICENSE.txt",
+      "bytes": 1161,
+      "sha256": "f36671a5487c9c5050efacb58011c37c24c55a889803cb036cf9d9a6347c1e2d"
+    },
+    {
+      "path": "distribution-notices/noble-hashes/LICENSE.txt",
+      "bytes": 1109,
+      "sha256": "4f221aee6e072336700c408c68ab3b96a3fc09f6aebe6f48f1bd99e5ef13faec"
+    },
+    {
+      "path": "distribution-notices/pako/LICENSE.txt",
+      "bytes": 1104,
+      "sha256": "a04665b3b2de56c66730c1f720f528175739e4104f79073614aa611da1e85539"
+    },
+    {
+      "path": "distribution-notices/pako/ZLIB-NOTICE.txt",
+      "bytes": 2180,
+      "sha256": "d8b499598e43d755ea8918448128259ff01820c50d94d5a48c8883d0a594ddb1"
+    },
+    {
+      "path": "distribution-notices/provenance.json",
+      "bytes": 7236,
+      "sha256": "4160dfba8198935710cef3f83c7bf2330f433bc25f410e95bad9810b9402df0f"
+    },
+    {
+      "path": "distribution-notices/require-from-string/LICENSE.txt",
+      "bytes": 1128,
+      "sha256": "6ee0feb1f6ef996ff5a68600f8cf98909cf412d39ef3cdceaefd87d636fa1b7f"
+    }
+  ]
+}

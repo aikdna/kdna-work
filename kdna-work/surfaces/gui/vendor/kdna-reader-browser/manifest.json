@@ -1,0 +1,101 @@
+{
+  "format": "kdna-reader-public-browser/2",
+  "algorithm": "vite-8.2.2-esm-sha256/1",
+  "inputs": [
+    {
+      "path": "src/public-read/read-source.mjs",
+      "bytes": 14078,
+      "sha256": "c6dff72e99fb1430839fbd96285e29d83824fa5563df603902ee875c2afc520b"
+    },
+    {
+      "path": "src/public-read/read-host.mjs",
+      "bytes": 7038,
+      "sha256": "70d05190389d8ae3bc0afae75297e2f28cc4ced49b425c5eb27397d8f3df67ed"
+    },
+    {
+      "path": "src/public-read/protected-read-host.mjs",
+      "bytes": 11384,
+      "sha256": "a5fed0f66fdc61d7f4f1d57d74b6ad5cab7fe581418b5727fb41d232eee0b948"
+    },
+    {
+      "path": "src/public-read/read-view-model.mjs",
+      "bytes": 31967,
+      "sha256": "a30f09a499bf141d2818624055fbb0a24b289ad521742f3bc8a19e269583d6d1"
+    },
+    {
+      "path": "src/public-read/current-view-model.mjs",
+      "bytes": 50275,
+      "sha256": "22009ab88fba470547ab8fe9aa981b68dabae65319af370fa972547fdc334335"
+    },
+    {
+      "path": "src/view-model/labels.mjs",
+      "bytes": 7620,
+      "sha256": "3aab0846a104d168547432e34df0b8ac7c8d72daf3a11b5a798b22c701eb337c"
+    },
+    {
+      "path": "public/package.json",
+      "bytes": 1034,
+      "sha256": "39df02e7517ae5a8fe18c34232c1823b7f332b51e2170293efa930dd092c091b"
+    },
+    {
+      "path": "public/package-lock.json",
+      "bytes": 6121,
+      "sha256": "7c336f692bec392bb7d79004ac81043f22f5a74fe2fbfc26c98db8ee9cc25440"
+    },
+    {
+      "path": "public/sdk-inputs.json",
+      "bytes": 296679,
+      "sha256": "afd7a04d738a927a1db49926e419296d46dc4ce34949b011320fa0b69b24e4a0"
+    },
+    {
+      "path": "public/build.mjs",
+      "bytes": 6369,
+      "sha256": "ec7dc8c59ccb92f43ab34d7f444fac0bbdf849566e0156e2c8a31791cc5a0836"
+    },
+    {
+      "path": "public/vite.config.mjs",
+      "bytes": 15772,
+      "sha256": "4ced97d2f71f9f7bc960f007af1ad680180626d06eaa5373dbc7bfd324548364"
+    },
+    {
+      "path": "src/protection/unlock-source.mjs",
+      "bytes": 576,
+      "sha256": "5cbb2744b5f76ce6069fc34ce726cdaa3382545c291f52f0bf69140afc404788"
+    },
+    {
+      "path": "src/protection/unlock-adapter.mjs",
+      "bytes": 9268,
+      "sha256": "250399857a5517349c9105cf2c9d54765157f6fac3bb42006ba4142b9a3dfff2"
+    },
+    {
+      "path": "src/protection/kdna-envelope-aead.mjs",
+      "bytes": 15228,
+      "sha256": "9eafdad60805f7dbd22c0c957c4091fac562860d9eb9485ccd6f747e1aa46e0f"
+    }
+  ],
+  "files": [
+    {
+      "path": "public-read.mjs",
+      "bytes": 2280119,
+      "sha256": "9469ea1c425d3d13faa9f44f9fde3b6a22b98e72b73de32950dd659f526abb4c"
+    },
+    {
+      "path": "public-read-protected.mjs",
+      "bytes": 1304858,
+      "sha256": "22ed90f7ee49b3db39177c1275c62ed96ffb3dc7ccfa3f64686470dfc42fa570"
+    },
+    {
+      "path": "public-unlock.mjs",
+      "bytes": 85056,
+      "sha256": "993de05a1958f5c202e343b2b9e43064f0df9c503b7a863999c229290be00adc"
+    }
+  ],
+  "excludes": [
+    "manifest self",
+    "evidence",
+    "test",
+    "dev",
+    "node host",
+    "private inputs"
+  ]
+}

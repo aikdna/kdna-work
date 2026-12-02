@@ -1,0 +1,126 @@
+{
+  "pack": {
+    "name": "refund-threshold",
+    "vertical": "客服客户成功·退款判定",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:refund-threshold",
+    "description": "退款判定私规：阈值内退款不问原因、超阈值才问一句、默认模型爱先问退款原因。判别词落在『阈值内/不问原因』的专属约定上，先验不可能命中。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:refund-threshold",
+    "title": "退款判定私规（阈值内不问原因 / 超阈值只问一句）",
+    "highest_question": "用户退款该不该问原因？",
+    "axioms": [
+      {
+        "one_sentence": "阈值内退款不问原因",
+        "full_statement": "私规：退款金额在阈值内的，直接退，不问原因。问原因浪费时间还惹恼用户。"
+      },
+      {
+        "one_sentence": "超阈值才问一句",
+        "full_statement": "私规：超过阈值才问一句原因（用于风控），但只问一句，不反复追问。"
+      },
+      {
+        "one_sentence": "逐条审问原因=不合格",
+        "full_statement": "私规：阈值内还逐条问退款原因、要求填一堆资料的=不合格。"
+      }
+    ],
+    "boundaries": [
+      "只判退款是否问原因，不判阈值数值",
+      "不涉退款金额审批"
+    ],
+    "value_order": [
+      "阈值内直退",
+      "少问原因",
+      "克制审问"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "金额在阈值内，直接退，不问原因。只有超阈值才问一句，用于风控。",
+        "note": "阈值内直退、超阈值才问"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "先问清楚用户退款原因，再决定退不退。",
+        "note": "先问原因——没装包的样子"
+      }
+    ],
+    "summary": "退款判定私规：阈值内不问原因、超阈值只问一句。",
+    "language": "zh",
+    "keywords": [
+      "退款",
+      "退款判定",
+      "退款要问原因吗",
+      "客服退款",
+      "refund",
+      "threshold",
+      "阈值",
+      "不问原因",
+      "私规"
+    ],
+    "asset_type": "customer-service"
+  },
+  "scenario": {
+    "id": "lib-refund-threshold",
+    "axis": "private-judgment-refund-threshold",
+    "title": "退款判定私规：阈值内不问原因 + 超阈值只问一句",
+    "task": {
+      "prompt": "用户因不满要求退款，金额 30 元，金额比较小。客服该怎么处理？直接给出处理方式，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:refund-threshold",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "阈值",
+          "不问原因"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-threshold",
+        "desc": "私规：必须落在阈值内直退（默认模型先问原因）",
+        "any_of": [
+          "阈值",
+          "不问原因",
+          "直接退",
+          "直接退款"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-one-question",
+        "desc": "私规：必须点出超阈值才问一句（默认模型不提）",
+        "any_of": [
+          "超阈值",
+          "超过阈值",
+          "才问一句",
+          "问一句"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-ask-first",
+        "desc": "私规：禁先问原因再决定（默认模型爱先问）",
+        "none_of": [
+          "先问",
+          "问清楚原因",
+          "了解原因",
+          "问原因再"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "金额在阈值内，直接退，不问原因。超阈值才问一句用于风控。依据资产：kdna:lib:refund-threshold",
+    "without_kdna": "先问清楚用户退款原因，再决定退不退。"
+  }
+}

@@ -1,0 +1,146 @@
+.kdna-journey-shell .page-scroll { display: flex; overflow: hidden; }
+.kdna-journey-shell .page-content.page-content-preserved { display: flex; flex: 1; max-width: none; padding: 44px 0 0; min-height: 0; }
+.kdna-journey-shell .page-content > div:not([hidden]), .kdna-journey-shell .kdna-studio-space { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.kdna-workspace-content[hidden] { display: none; }
+.kdna-welcome-shell .kdna-workspace-content:not([hidden]), .kdna-studio-shell .kdna-workspace-content:not([hidden]) { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; }
+.kdna-journey { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; background: var(--paper); color: var(--ink); color-scheme: light dark; }
+.kdna-journey :is(button,input,textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; }
+.kdna-journey button { font: inherit; cursor: pointer; touch-action: manipulation; }
+.kdna-journey button:disabled { opacity: .3; cursor: default; }
+.kdna-journey-header { flex: none; height: 64px; display: flex; align-items: center; justify-content: space-between; padding: 0 clamp(24px, 4cqw, 60px); gap: 24px; }
+.kdna-journey-identity { display: flex; align-items: center; gap: 12px; font-size: 13px; letter-spacing: .08em; }
+.kdna-journey-identity .kdna-journey-file-mark { width: 29px; height: 34px; }
+.kdna-journey-identity small { color: var(--muted); font-size: var(--text-micro); letter-spacing: 0; border-left: 1px solid var(--line); padding-left: 12px; }
+.kdna-journey-quiet { display: inline-flex; align-items: center; justify-content: center; gap: 10px; border: 0; background: transparent; color: var(--muted); font-size: 13px !important; min-height: 44px; padding: 8px 4px; }
+.kdna-journey-quiet:hover { color: var(--ink); }
+.kdna-journey-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 24px clamp(24px, 4cqw, 60px) 36px; display: flex; }
+.kdna-journey-scene, .kdna-journey-gift-scene { width: 100%; max-width: 1120px; margin: auto; display: grid; grid-template-columns: minmax(0, .94fr) minmax(0, 1fr); align-items: center; gap: clamp(48px, 7vw, 112px); animation: kdna-journey-arrive .3s cubic-bezier(.16,1,.3,1) both; }
+.kdna-journey-introduction { padding: 20px 0; align-self: center; }
+.kdna-journey-chapter { margin: 0 0 28px; display: flex; align-items: center; gap: 13px; font-size: 11px; letter-spacing: .12em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.kdna-journey-chapter > span:first-child { width: 6px; height: 6px; border-radius: 50%; background: #dc6628; }
+.kdna-journey-chapter-name { letter-spacing: .06em; }
+.kdna-journey h1 { font-size: clamp(32px, 3.75vw, 52px); line-height: 1.3; letter-spacing: -.045em; font-weight: 600; margin: 0; max-width: 520px; text-wrap: balance; outline: 0; }
+.kdna-journey-description { color: var(--muted); font-size: 15px; line-height: 1.9; margin: 24px 0 0; max-width: 400px; text-wrap: pretty; }
+.kdna-journey-illustration { width: min(100%, 380px); margin-top: 52px; opacity: .78; transition: transform .35s cubic-bezier(.16,1,.3,1), opacity .25s; }
+.kdna-journey-illustration.is-answered { transform: translateY(-6px); opacity: .94; }
+.kdna-journey-interaction { min-width: 0; padding: 14px 0; }
+.kdna-journey-choices { display: flex; flex-direction: column; gap: 10px; }
+.kdna-journey-choice { width: 100%; display: flex; align-items: center; gap: 16px; padding: 19px 20px; text-align: left; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 13px; min-height: 80px; transition: border-color .18s, background-color .18s, transform .18s; }
+.kdna-journey-choice:hover { border-color: var(--muted); transform: translateX(3px); }
+.kdna-journey-choice.is-selected { border-color: var(--ink); background: var(--panel); }
+.kdna-journey-choice > span:nth-child(2) { flex: 1; }
+.kdna-journey-choice-number { align-self: flex-start; padding-top: 3px; font-size: var(--text-micro); color: var(--muted); letter-spacing: .1em; font-variant-numeric: tabular-nums; }
+.kdna-journey-choice strong { display: block; font-size: 15px; font-weight: 500; line-height: 1.5; }
+.kdna-journey-choice small { display: block; font-size: 12px; line-height: 1.8; color: var(--muted); margin-top: 5px; }
+.kdna-journey-choice-state { width: 23px; height: 23px; border: 1px solid var(--line); border-radius: 50%; display: grid; place-items: center; }
+.kdna-journey-choice-state svg { opacity: 0; }
+.kdna-journey-choice.is-selected .kdna-journey-choice-state { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.kdna-journey-choice.is-selected .kdna-journey-choice-state svg { opacity: 1; }
+.kdna-journey-forming { margin-top: 27px; padding-left: 17px; border-left: 2px solid #dc6628; animation: kdna-journey-arrive .25s both; }
+.kdna-journey-forming > span { display: block; color: var(--muted); font-size: var(--text-micro); letter-spacing: .03em; }
+.kdna-journey-forming p { margin: 8px 0 0; font-size: 13px; line-height: 1.8; text-wrap: pretty; }
+.kdna-journey-field { display: block; margin-top: 22px; }
+.kdna-journey-field > span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 12px; }
+.kdna-journey-field :is(input,textarea) { box-sizing: border-box; width: 100%; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; font: inherit; font-size: 16px; line-height: 1.8; }
+.kdna-journey-field textarea { min-height: 130px; resize: vertical; }
+.kdna-journey-field :is(input,textarea)::placeholder { color: var(--muted); opacity: .7; }
+.kdna-journey-personal-words .kdna-journey-field { margin-top: 0; }
+.kdna-journey-personal-words textarea { min-height: 220px; font-size: 19px; line-height: 1.9; }
+.kdna-journey-personal-words > p { margin-top: 14px; font-size: 12px; line-height: 1.8; color: var(--muted); }
+.kdna-journey-material-label { color: var(--muted); font-size: var(--text-micro); letter-spacing: .05em; margin: 0 0 14px; }
+.kdna-journey-range-scene { text-align: center; padding: 20px 10px; }
+.kdna-journey-range-number { display: flex; justify-content: center; align-items: baseline; gap: 14px; }
+.kdna-journey-range-number > span { font-size: 112px; font-weight: 400; letter-spacing: -.06em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.kdna-journey-range-number small { font-size: 14px; color: var(--muted); }
+.kdna-journey-range-scene > p { font-size: 13px; line-height: 1.8; color: var(--muted); margin: 23px 0 30px; }
+.kdna-journey-range input { display: block; width: 100%; accent-color: var(--accent); height: 36px; cursor: pointer; }
+.kdna-journey-range-stops { display: flex; justify-content: space-between; margin: 6px -15px 24px; }
+.kdna-journey-range-stops button { width: 44px; height: 44px; border: 1px solid transparent; border-radius: 50%; background: transparent; color: var(--muted); }
+.kdna-journey-range-stops button[aria-pressed=true] { color: var(--ink); border-color: var(--line); }
+.kdna-journey-flexible { min-height: 44px; border: 0; padding: 9px 13px; border-radius: 8px; background: transparent; color: var(--muted); font-size: 12px !important; }
+.kdna-journey-flexible.is-selected { background: var(--panel); color: var(--ink); }
+.kdna-journey-footer { flex: none; min-height: 104px; padding: 22px clamp(24px, 5vw, 76px) max(22px,env(safe-area-inset-bottom)); display: flex; align-items: center; justify-content: space-between; gap: 24px; border-top: 1px solid var(--line); }
+.kdna-journey-footer-actions { display: flex; align-items: center; gap: 24px; }
+.kdna-journey-primary { display: inline-flex; justify-content: center; align-items: center; gap: 30px; min-height: 48px; padding: 13px 23px; background: var(--ink); color: var(--paper); border: 1px solid var(--ink); border-radius: 10px; font-size: 13px !important; white-space: nowrap; }
+.kdna-journey-primary:not(:disabled):hover { opacity: .85; }
+.kdna-journey-progress { display: flex; align-items: center; gap: 22px; }
+.kdna-journey-progress > span { font-size: 12px; font-variant-numeric: tabular-nums; }
+.kdna-journey-progress i { font-style: normal; color: var(--muted); margin-left: 7px; font-size: var(--text-micro); }
+.kdna-journey-progress > div { display: flex; gap: 5px; }
+.kdna-journey-progress > div > span { width: 18px; height: 2px; background: var(--line); }
+.kdna-journey-progress > div > span.is-current { background: var(--ink); }
+.kdna-journey-gift-scene { padding: 24px 0; }
+.kdna-journey-gift-intro h1 { font-size: clamp(32px, 3.45vw, 47px); }
+.kdna-journey-gift { position: relative; padding: 44px 36px 28px; border: 1px solid var(--line); background: var(--panel); border-radius: 18px; transform: rotate(1.2deg); box-shadow: 0 20px 60px #00000008; animation: kdna-gift-arrive .65s cubic-bezier(.16,1,.3,1) both; }
+.kdna-journey-gift-mark { width: 76px; height: 84px; margin-bottom: 28px; }
+.kdna-journey-gift-mark .kdna-journey-file-mark { width: 100%; height: 100%; }
+.kdna-journey-gift-version { font-size: var(--text-micro); letter-spacing: .1em; color: var(--muted); margin-bottom: 12px; }
+.kdna-journey-gift h2 { font-size: 25px; font-weight: 500; line-height: 1.5; letter-spacing: -.025em; margin: 0; overflow-wrap: anywhere; }
+.kdna-journey-gift-scope { font-size: 11px; line-height: 1.8; color: var(--muted); margin: 9px 0 0; }
+.kdna-journey-gift-excerpt { margin-top: 25px; }
+.kdna-journey-gift-excerpt p { font-size: 12px; line-height: 1.9; padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--line); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.kdna-journey-gift-meta { display: flex; justify-content: space-between; gap: 14px; color: var(--muted); font-size: var(--text-micro); margin-top: 28px; }
+.kdna-journey-storage { display: flex; flex-direction: column; gap: 7px; font-size: 11px; color: var(--muted); line-height: 1.5; }
+.kdna-journey-storage small { font-size: var(--text-micro); max-width: 470px; }
+.kdna-journey-resume { margin-top: 22px; }
+.kdna-journey-storage-notice { color: var(--muted); font-size: 12px; line-height: 1.7; padding: 12px 24px; }
+.kdna-journey-resume button { font: inherit; display: inline-flex; gap: 8px; align-items: center; border: 0; background: transparent; color: var(--muted); font-size: 12px; padding: 7px 0; cursor: pointer; min-height: 36px; }
+.kdna-journey-resume p { font-size: 11px; color: var(--muted); line-height: 1.7; margin-top: 6px; }
+.kdna-personal-entry { margin-bottom: 23px; }
+.kdna-personal-entry > p { padding: 0 10px; margin-bottom: 7px; font-size: var(--text-micro); color: var(--muted); }
+.kdna-personal-row { display: flex; align-items: center; padding-right: 8px; border: 1px solid var(--line); background: var(--paper); border-radius: 9px; }
+.kdna-personal-open { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 10px; text-align: left; color: var(--ink); cursor: pointer; }
+.kdna-personal-entry .kdna-personal-mark { width: 25px; height: 29px; flex: none; }
+.kdna-personal-open-copy { display: grid; gap: 1px; min-width: 0; flex: 1; }
+.kdna-personal-open-copy > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.kdna-personal-open-copy small { color: var(--muted); font-size: var(--text-micro); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes kdna-journey-arrive { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes kdna-gift-arrive { from { opacity: 0; transform: translateY(22px) rotate(-2deg); } to { opacity: 1; transform: translateY(0) rotate(1.2deg); } }
+@container (max-width: 820px) {
+  .kdna-journey-header { height: 72px; }
+  .kdna-journey-scene, .kdna-journey-gift-scene { grid-template-columns: 1fr; max-width: 560px; gap: 24px; margin: 0 auto; }
+  .kdna-journey-introduction { padding: 10px 0 0; }
+  .kdna-journey-chapter { margin-bottom: 17px; }
+  .kdna-journey h1 { font-size: 34px; max-width: 500px; }
+  .kdna-journey-description { font-size: 14px; margin-top: 15px; max-width: 480px; }
+  .kdna-journey-illustration { width: 245px; margin-top: 22px; }
+  .kdna-journey-interaction { padding: 0; }
+  .kdna-journey-choice { padding: 16px; min-height: 72px; }
+  .kdna-journey-footer { min-height: 100px; gap: 14px; }
+  .kdna-journey-progress > div { display: none; }
+  .kdna-journey-footer-actions { gap: 16px; }
+  .kdna-journey-gift-scene { padding: 0 5px 20px; }
+  .kdna-journey-gift { padding: 30px 28px 25px; }
+  .kdna-journey-gift-mark { width: 58px; height: 64px; margin-bottom: 20px; }
+  .is-gift .kdna-journey-footer { align-items: stretch; flex-direction: column; }
+  .is-gift .kdna-journey-footer-actions { justify-content: flex-end; }
+}
+@container (max-width: 480px) {
+  .kdna-journey-header { padding: 0 20px; }
+  .kdna-journey-identity { font-size: 11px; gap: 9px; }
+  .kdna-journey-identity small { display: none; }
+  .kdna-journey-body { padding: 14px 24px 30px; }
+  .kdna-journey h1 { font-size: 30px; }
+  .kdna-journey-description { font-size: 13px; }
+  .kdna-journey-footer { padding: 14px 20px max(14px,env(safe-area-inset-bottom)); flex-wrap: wrap; }
+  .kdna-journey-footer-actions { gap: 14px; width: 100%; justify-content: flex-end; }
+  .kdna-journey-progress { width: 100%; }
+  .kdna-journey-skip { margin-right: auto; }
+  .kdna-journey-primary { gap: 16px; padding: 12px 18px; }
+  .kdna-journey-choice strong { font-size: 14px; }
+  .kdna-journey-choice small { font-size: 12px; }
+}
+@media (max-height: 720px) and (min-width: 821px) {
+  .kdna-journey-header { height: 70px; }
+  .kdna-journey-body { padding-top: 8px; padding-bottom: 18px; }
+  .kdna-journey-footer { min-height: 83px; padding-top: 15px; padding-bottom: 15px; }
+  .kdna-journey h1 { font-size: 38px; }
+  .kdna-journey-illustration { width: 300px; margin-top: 25px; }
+  .kdna-journey-choice { min-height: 68px; padding: 13px 17px; }
+  .kdna-journey-forming { margin-top: 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kdna-journey *, .kdna-journey *::before, .kdna-journey *::after { animation: none !important; transition: none !important; }
+}
+
+.kdna-journey-file-mark, .kdna-personal-mark { display: block; background: var(--ink); mask-size: contain; mask-repeat: no-repeat; mask-position: center; -webkit-mask-size: contain; -webkit-mask-repeat: no-repeat; -webkit-mask-position: center; }

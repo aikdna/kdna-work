@@ -1,0 +1,605 @@
+"""F0 native KDNA adapter tests.
+
+Unit tests use a fake package tree and a fake CLI script; they verify the fixed
+entry, version gate, four-channel projection, output ceiling, session handle
+reuse, and create/source argument pass-through.
+
+Integration tests use an installed, pinned CLI and local assets. The release
+comparison uses ``KDNA_NATIVE_PUBLISHED_EXAMPLE_DIR`` for the public .kdna
+files and checksum sidecars, ``KDNA_NATIVE_LEGACY_CLI_JS`` for the previous
+CLI, and ``KDNA_NATIVE_LEGACY_ASSET`` for the October Work asset. Other native
+smokes use ``KDNA_NATIVE_EXAMPLE_DIR`` and ``KDNA_NATIVE_SMOKE=1``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import stat
+from pathlib import Path
+from typing import Any, Callable
+
+import pytest
+
+from coworker.tools import kdna_native
+
+FAKE_SCRIPT = r"""
+const fs = require('fs');
+const path = require('path');
+const readline = require('readline');
+const scenario = JSON.parse(fs.readFileSync(path.join(__dirname, 'scenario.json'), 'utf8'));
+const argv = process.argv.slice(2);
+const cmd = argv[0];
+function emit(obj, code) {
+  process.stdout.write(JSON.stringify(obj));
+  process.exit(code || 0);
+}
+function line(obj) { process.stdout.write(JSON.stringify(obj) + '\n'); }
+if (cmd === 'read' && argv.includes('--session')) {
+  const rl = readline.createInterface({ input: process.stdin });
+  rl.on('line', raw => {
+    const request = JSON.parse(raw);
+    if (request.mode === 'exact_selection') {
+      line(scenario.session.exact);
+    } else if (request.mode === 'expand') {
+      const expected = scenario.session.exact.envelope.content.expansion_handles[0];
+      if (JSON.stringify(request.handle) !== JSON.stringify(expected)) {
+        line({ channel: 'no_body_control', control: { code: 'BAD_HANDLE', semantic_cause: 'BAD_HANDLE', body_bytes: 0 } });
+        process.exit(1);
+      }
+      line(scenario.session.expand);
+      process.exit(0);
+    }
+  });
+} else if (cmd === 'read') {
+  fs.writeFileSync(path.join(__dirname, 'argv.json'), JSON.stringify(argv));
+  emit(scenario.read, scenario.read_exit || 0);
+} else {
+  fs.writeFileSync(path.join(__dirname, 'argv.json'), JSON.stringify(argv));
+  emit(scenario[cmd] || { status: cmd }, 0);
+}
+"""
+
+
+def _write_json(path: Path, value: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+
+
+def _fake_install(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    cli_version: str = kdna_native.CLI_VERSION,
+    core_version: str = kdna_native.CORE_VERSION,
+    read_version: str = kdna_native.READ_VERSION,
+) -> tuple[Path, Path, Callable[[dict[str, Any]], None]]:
+    node_modules = tmp_path / "install" / "node_modules"
+    packages = node_modules / "@aikdna"
+    cli_dir = packages / "kdna-cli"
+    src = cli_dir / "src"
+    src.mkdir(parents=True)
+    (src / "cli.js").write_text(FAKE_SCRIPT, encoding="utf-8")
+    _write_json(cli_dir / "package.json", {"name": kdna_native.CLI_PACKAGE, "version": cli_version})
+    _write_json(packages / "kdna-core" / "package.json", {"name": kdna_native.CORE_PACKAGE, "version": core_version})
+    _write_json(packages / "kdna-read" / "package.json", {"name": kdna_native.READ_PACKAGE, "version": read_version})
+    monkeypatch.setenv(kdna_native.ENV_CLI_JS, str(src / "cli.js"))
+
+    def scenario(value: dict[str, Any]) -> None:
+        _write_json(src / "scenario.json", value)
+
+    return src / "cli.js", src, scenario
+
+
+def _envelope(status: str = "ready", **overrides: Any) -> dict[str, Any]:
+    envelope = {
+        "status": status,
+        "contract": {"id": "test"},
+        "tuple": {"container": "0.6.0", "read": "test-read"},
+        "asset": {"asset_id": "asset:test", "asset_version": "1.0.0"},
+        "snapshot_id": "section-snapshot:test",
+        "budget": {"limit_bytes": 1000, "required_bytes": "0000000000000010", "actual_bytes": "0000000000000010"},
+        "diagnostics": [],
+        "states": {"core": "valid"},
+        "receipt": {"receipt_id": "receipt:test", "delivery": "delivered"},
+        "content": {
+            "catalog": [{"judgment_id": "j:test", "focus": "test"}],
+            "selected": {"asset_id": "asset:test", "asset_version": "1.0.0", "judgment_ids": ["j:test"]},
+            "expansion_handles": [{"handle_id": "retained-handle:test", "binding_kind": "retained_section_snapshot"}],
+        },
+    }
+    envelope.update(overrides)
+    return envelope
+
+
+def _channel(channel: str, payload: dict[str, Any]) -> dict[str, Any]:
+    result = {
+        "channel": channel,
+        "envelope": None,
+        "admission_rejection": None,
+        "control": None,
+        "transport_failure": None,
+    }
+    key = "envelope" if channel == "read_envelope" else "control" if channel == "no_body_control" else channel
+    result[key] = payload
+    return result
+
+
+def test_resolve_exact_trio(tmp_path, monkeypatch):
+    cli_js, _, _ = _fake_install(
+        tmp_path, monkeypatch, cli_version="0.46.0", core_version="0.37.11", read_version="0.13.5"
+    )
+    binding = kdna_native.resolve_cli()
+    assert binding["js"] == str(cli_js)
+    assert (binding["cli_version"], binding["core_version"], binding["read_version"]) == (
+        "0.46.0",
+        "0.37.11",
+        "0.13.5",
+    )
+    assert binding["max_judgment_ids"] is None
+
+
+def test_resolve_rejects_version_drift(tmp_path, monkeypatch):
+    _fake_install(tmp_path, monkeypatch, core_version="0.37.9")
+    result = kdna_native.status()
+    assert result["ok"] is False
+    assert result["error"] == "KDNA_CLI_VERSION_MISMATCH"
+    assert result["detail"]["package"] == "@aikdna/kdna-core"
+
+
+def test_resolve_checks_the_nested_companion_loaded_by_node(tmp_path, monkeypatch):
+    cli_js, _, _ = _fake_install(tmp_path, monkeypatch)
+    nested_manifest = cli_js.parent.parent / "node_modules" / kdna_native.CORE_PACKAGE / "package.json"
+    _write_json(nested_manifest, {"name": kdna_native.CORE_PACKAGE, "version": "0.37.9"})
+    result = kdna_native.status()
+    assert result["error"] == "KDNA_CLI_VERSION_MISMATCH"
+    assert result["detail"]["path"] == str(nested_manifest)
+
+
+def test_read_respects_legacy_single_selection(tmp_path, monkeypatch):
+    _, cli_src, scenario = _fake_install(
+        tmp_path, monkeypatch, cli_version="0.43.2", core_version="0.37.9", read_version="0.13.3"
+    )
+    scenario({"read": _channel("read_envelope", _envelope())})
+    selection = {"asset_id": "asset:test", "asset_version": "1.0.0", "judgment_ids": ["j:1", "j:2"]}
+    assert kdna_native.resolve_cli()["max_judgment_ids"] == 1
+    assert kdna_native.read("test.kdna", "exact_selection", selection=selection)["error"] == (
+        "KDNA_READ_SELECTION_LIMIT"
+    )
+    assert not (cli_src / "argv.json").exists()
+    selection["judgment_ids"] = ["j:test"]
+    assert kdna_native.read("test.kdna", "exact_selection", selection=selection)["ok"] is True
+
+
+def test_read_passes_multiple_judgment_flags(tmp_path, monkeypatch):
+    _, cli_src, scenario = _fake_install(tmp_path, monkeypatch)
+    selection = {"asset_id": "asset:test", "asset_version": "1.0.0", "judgment_ids": ["j:2", "j:1"]}
+    scenario({"read": _channel("read_envelope", _envelope(content={"selected": selection}))})
+    result = kdna_native.read("test.kdna", "exact_selection", selection=selection)
+    assert result["ok"] is True
+    assert result["selection"] == selection
+    argv = json.loads((cli_src / "argv.json").read_text(encoding="utf-8"))
+    assert argv[-4:] == ["--judgment-id", "j:2", "--judgment-id", "j:1"]
+
+
+@pytest.mark.parametrize("judgment_ids", [["j:1,j:2"], ["j:1", "j:1"], ["j:1\x00"]])
+def test_read_rejects_ambiguous_judgment_ids(tmp_path, monkeypatch, judgment_ids):
+    _, cli_src, scenario = _fake_install(tmp_path, monkeypatch)
+    scenario({"read": _channel("read_envelope", _envelope())})
+    selection = {"asset_id": "asset:test", "asset_version": "1.0.0", "judgment_ids": judgment_ids}
+    result = kdna_native.read("test.kdna", "exact_selection", selection=selection)
+    assert result["ok"] is False
+    assert result["error"] == "KDNA_READ_SELECTION_INVALID"
+    assert not (cli_src / "argv.json").exists()
+
+
+def test_read_keeps_multi_selection_rejection(tmp_path, monkeypatch):
+    _, _, scenario = _fake_install(tmp_path, monkeypatch)
+    selection = {"asset_id": "asset:test", "asset_version": "1.0.0", "judgment_ids": ["j:1", "j:missing"]}
+    scenario({"read": {"status": "rejected", "code": "KDNA_JUDGMENT_ID_UNKNOWN",
+                       "unknown_judgment_ids": ["j:missing"], "action_authorized": False}, "read_exit": 1})
+    result = kdna_native.read("test.kdna", "exact_selection", selection=selection)
+    assert result["ok"] is False
+    assert result["kind"] == "read_rejection"
+    assert result["error"] == "KDNA_JUDGMENT_ID_UNKNOWN"
+    assert result["payload"]["unknown_judgment_ids"] == ["j:missing"]
+    assert "envelope" not in result
+
+
+def test_resolve_never_uses_path_or_npx(tmp_path, monkeypatch):
+    marker = tmp_path / "path-cli-ran"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_kdna = fake_bin / "kdna"
+    fake_kdna.write_text(f"#!/bin/sh\ntouch {marker}\n", encoding="utf-8")
+    fake_kdna.chmod(fake_kdna.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}")
+
+    _fake_install(tmp_path, monkeypatch)
+    _, _, scenario = _fake_install(tmp_path / "unused", monkeypatch)
+    scenario({"read": _channel("read_envelope", _envelope()), "read_exit": 0})
+    result = kdna_native.read("asset.kdna", "catalog", 1000)
+    assert result["ok"] is True
+    assert not marker.exists(), "the adapter must not invoke a PATH kdna"
+
+
+def test_missing_explicit_entry_is_unavailable(tmp_path, monkeypatch):
+    monkeypatch.delenv(kdna_native.ENV_CLI_JS, raising=False)
+    monkeypatch.setattr(kdna_native, "DEFAULT_CLI_JS", tmp_path / "missing" / "cli.js")
+    result = kdna_native.status()
+    assert result["ok"] is False
+    assert result["error"] == "KDNA_CLI_UNAVAILABLE"
+
+
+def test_read_envelope_projection(tmp_path, monkeypatch):
+    _, _, scenario = _fake_install(tmp_path, monkeypatch)
+    scenario({"read": _channel("read_envelope", _envelope()), "read_exit": 0})
+    result = kdna_native.read("asset.kdna", "catalog", 1000)
+    assert result["ok"] is True
+    assert result["kind"] == "read_envelope"
+    assert result["channel"] == "read_envelope"
+    assert result["status"] == "ready"
+    assert result["tuple"]["container"] == "0.6.0"
+    assert result["budget"]["required_bytes"] == "0000000000000010"
+    assert result["expansion_handles"][0]["handle_id"] == "retained-handle:test"
+
+
+def test_no_body_control_is_not_a_rejection(tmp_path, monkeypatch):
+    _, _, scenario = _fake_install(tmp_path, monkeypatch)
+    scenario(
+        {
+            "read": _channel(
+                "no_body_control",
+                {
+                    "code": "READ_RESPONSE_BUDGET_TOO_SMALL",
+                    "semantic_cause": "READ_BUDGET_INSUFFICIENT",
+                    "correlation": {"state": "validated", "request_id": "r"},
+                    "body_bytes": 0,
+                },
+            ),
+            "read_exit": 1,
+        }
+    )
+    result = kdna_native.read("asset.kdna", "exact_selection", 1, selection={
+        "asset_id": "asset:test", "asset_version": "1.0.0", "judgment_ids": ["j:test"]
+    })
+    assert result["ok"] is False
+    assert result["kind"] == "no_body_control"
+    assert result["control_code"] == "READ_RESPONSE_BUDGET_TOO_SMALL"
+    assert result["semantic_cause"] == "READ_BUDGET_INSUFFICIENT"
+    assert result["body_bytes"] == 0
+    assert "diagnostic" not in result
+
+
+def test_read_rejection_keeps_its_own_shape(tmp_path, monkeypatch):
+    _, _, scenario = _fake_install(tmp_path, monkeypatch)
+    scenario(
+        {
+            "read": {
+                "contract": {"id": "test"},
+                "status": "rejected",
+                "diagnostic": {"code": "READ_ASSET_MISMATCH", "stage": "selection"},
+                "detail": "input_invalid",
+                "body_bytes": 0,
+            },
+            "read_exit": 1,
+        }
+    )
+    result = kdna_native.read("asset.kdna", "exact_selection", 1000, selection={
+        "asset_id": "asset:wrong", "asset_version": "1.0.0", "judgment_ids": ["j:test"]
+    })
+    assert result["ok"] is False
+    assert result["kind"] == "read_rejection"
+    assert result["error"] == "READ_ASSET_MISMATCH"
+    assert result["diagnostic"]["stage"] == "selection"
+    assert "control" not in result
+
+
+def test_admission_rejection_and_transport_failure(tmp_path, monkeypatch):
+    _, _, scenario = _fake_install(tmp_path, monkeypatch)
+    scenario(
+        {
+            "read": _channel(
+                "admission_rejection",
+                {"code": "READ_INPUT_INVALID", "diagnostic": {"reason": "unknown_field"}},
+            ),
+            "read_exit": 1,
+        }
+    )
+    admission = kdna_native.read("asset.kdna", "catalog", 1000)
+    assert admission["ok"] is False
+    assert admission["kind"] == "admission_rejection"
+    assert admission["admission_code"] == "READ_INPUT_INVALID"
+
+    scenario(
+        {
+            "read": _channel(
+                "transport_failure",
+                {"code": "READ_TRANSPORT_FAILURE", "semantic_cause": "READ_CORE_CAPABILITY_UNAVAILABLE", "delivery": "not_confirmed"},
+            ),
+            "read_exit": 1,
+        }
+    )
+    transport = kdna_native.read("asset.kdna", "catalog", 1000)
+    assert transport["ok"] is False
+    assert transport["kind"] == "transport_failure"
+    assert transport["status"] == "READ_CORE_CAPABILITY_UNAVAILABLE"
+    assert transport["transport_failure"]["delivery"] == "not_confirmed"
+
+
+def test_output_limit_fails_closed(tmp_path, monkeypatch):
+    _, _, scenario = _fake_install(tmp_path, monkeypatch)
+    payload = _channel("read_envelope", _envelope())
+    payload["pad"] = "x" * 400
+    scenario({"read": payload, "read_exit": 0})
+    monkeypatch.setattr(kdna_native, "MAX_JSON_BYTES", 200)
+    result = kdna_native.read("asset.kdna", "catalog", 1000)
+    assert result["ok"] is False
+    assert result["error"] == "KDNA_CLI_OUTPUT_LIMIT"
+    assert "envelope" not in result
+
+
+def test_session_expand_reuses_handle(tmp_path, monkeypatch):
+    _, _, scenario = _fake_install(tmp_path, monkeypatch)
+    exact = _channel("read_envelope", _envelope())
+    expanded = _channel(
+        "read_envelope",
+        _envelope(
+            content={
+                "catalog": [{"judgment_id": "j:test"}],
+                "selected": {"asset_id": "asset:test", "asset_version": "1.0.0", "judgment_ids": ["j:test"]},
+                "expansion_handles": [],
+                "closure": [{"id": "expanded"}],
+            }
+        ),
+    )
+    scenario(
+        {
+            "read": _channel("read_envelope", _envelope()),
+            "read_exit": 0,
+            "session": {"exact": exact, "expand": expanded},
+        }
+    )
+    result = kdna_native.session_expand(
+        "asset.kdna",
+        {"asset_id": "asset:test", "asset_version": "1.0.0", "judgment_ids": ["j:test"]},
+        1000,
+    )
+    assert result["ok"] is True
+    assert result["exact"]["ok"] is True
+    assert result["expand"]["ok"] is True
+    assert result["exact"]["snapshot_id"] == result["expand"]["snapshot_id"]
+    assert result["session"]["exit_code"] == 0
+
+
+def test_create_and_source_argv_pass_through(tmp_path, monkeypatch):
+    _, src, scenario = _fake_install(tmp_path, monkeypatch)
+    scenario(
+        {
+            "create": {"status": "saved", "output": {"sha256": "a"}},
+            "source-open": {"status": "source_opened"},
+            "source-pack": {"status": "saved", "output": {"sha256": "b"}},
+        }
+    )
+    created = kdna_native.create("author.json", "out.kdna")
+    assert created["ok"] is True
+    argv = json.loads((src / "argv.json").read_text(encoding="utf-8"))
+    assert argv[:2] == ["create", str(Path("author.json").resolve())]
+    assert "--allow-create" in argv and "--output" in argv
+
+    opened = kdna_native.source_open("a.kdna", "sha256:" + "0" * 64)
+    assert opened["ok"] is True
+    argv = json.loads((src / "argv.json").read_text(encoding="utf-8"))
+    assert argv[0] == "source-open"
+    assert argv[argv.index("--expected-a") + 1] == "sha256:" + "0" * 64
+    assert "--allow-source" in argv
+
+    packed = kdna_native.source_pack("a.kdna", "edits.json", "sha256:" + "1" * 64, "new.kdna")
+    assert packed["ok"] is True
+    argv = json.loads((src / "argv.json").read_text(encoding="utf-8"))
+    assert argv[0] == "source-pack"
+    assert argv[argv.index("--expected-a") + 1] == "sha256:" + "1" * 64
+    assert argv[argv.index("--output") + 1] == str(Path("new.kdna").resolve())
+
+
+# --------------------------------------------------------------------------- #
+# Integration with the exact cold install (opt-in by environment)
+# --------------------------------------------------------------------------- #
+
+REAL_CLI = os.environ.get(kdna_native.ENV_CLI_JS)
+EXAMPLE_DIR = os.environ.get("KDNA_NATIVE_EXAMPLE_DIR")
+SMOKE = os.environ.get("KDNA_NATIVE_SMOKE") == "1"
+PUBLISHED_EXAMPLE_DIR = os.environ.get("KDNA_NATIVE_PUBLISHED_EXAMPLE_DIR")
+LEGACY_CLI_JS = os.environ.get("KDNA_NATIVE_LEGACY_CLI_JS")
+LEGACY_ASSET = os.environ.get("KDNA_NATIVE_LEGACY_ASSET")
+
+
+def _asset(version: str) -> Path:
+    return Path(EXAMPLE_DIR or "") / f"team-update-{version}.kdna"
+
+
+@pytest.mark.skipif(
+    not (REAL_CLI and LEGACY_CLI_JS and PUBLISHED_EXAMPLE_DIR),
+    reason="release comparison requires both pinned CLIs and the released assets",
+)
+@pytest.mark.parametrize(("filename", "count"), [
+    ("kdna-human-writing-system-1.0.1.zh-CN.kdna", 22),
+    ("kdna-code-review-system-1.0.2.zh-CN.kdna", 22),
+    ("kdna-whitepaper-1.0.2.zh-CN.kdna", 45),
+])
+def test_real_release_asset_admission_and_multi_selection(tmp_path, monkeypatch, filename, count):
+    from coworker.tools.kdna_library import KdnaLibrary
+
+    asset = Path(PUBLISHED_EXAMPLE_DIR) / filename
+    sha = hashlib.sha256(asset.read_bytes()).hexdigest()
+    assert asset.with_suffix(".kdna.sha256").read_text(encoding="utf-8").split()[0] == sha
+    library = KdnaLibrary(tmp_path / "library")
+    with monkeypatch.context() as legacy:
+        legacy.setenv(kdna_native.ENV_CLI_JS, LEGACY_CLI_JS)
+        denied = library.install(str(asset))
+        assert denied["ok"] is False
+        assert denied["probe"]["native"]["inspection"]["raw"]["reason"] == "SECTION_TYPED_SHAPE"
+        assert library.assets() == []
+
+    installed = library.install(str(asset))
+    assert installed["ok"] is True, installed
+    entry = installed["entry"]
+    catalog = library.native_read(entry["asset_id"], entry["version"])
+    assert catalog["status"] == "catalog_only"
+    assert len(catalog["catalog"]) == count
+    judgment_ids = [row["judgment_id"] for row in catalog["catalog"][:2]]
+    selection = {"asset_id": entry["asset_id"], "asset_version": entry["version"],
+                 "judgment_ids": judgment_ids[::-1]}
+    exact = library.native_read(entry["asset_id"], entry["version"], "exact_selection", selection)
+    assert exact["ok"] is True, exact
+    assert exact["selection"]["judgment_ids"] == judgment_ids
+    assert set(judgment_ids) <= {
+        item["target"]["id"] for item in exact["envelope"]["content"]["closure"]
+        if item["role"] == "judgment"
+    }
+    assert hashlib.sha256(asset.read_bytes()).hexdigest() == sha
+
+
+@pytest.mark.skipif(
+    not (REAL_CLI and LEGACY_CLI_JS and LEGACY_ASSET),
+    reason="upgrade comparison requires both pinned CLIs and the October asset",
+)
+def test_real_legacy_work_asset_reads_with_both_toolchains(tmp_path, monkeypatch):
+    from coworker.task_judgment import normalize_content
+    from coworker.tools.kdna_library import KdnaLibrary
+
+    library = KdnaLibrary(tmp_path / "library")
+    with monkeypatch.context() as legacy:
+        legacy.setenv(kdna_native.ENV_CLI_JS, LEGACY_CLI_JS)
+        installed = library.install(LEGACY_ASSET)
+        assert installed["ok"] is True, installed
+        asset = installed["entry"]
+        aid, version = asset["asset_id"], asset["version"]
+        catalog = library.native_read(aid, version)
+        assert len(catalog["catalog"]) == 3
+        judgment_id = catalog["catalog"][0]["judgment_id"]
+        selection = {"asset_id": aid, "asset_version": version, "judgment_ids": [judgment_id]}
+        before = library.native_read(aid, version, "exact_selection", selection)
+    after = KdnaLibrary(library.root).native_read(aid, version, "exact_selection", selection)
+    assert before["ok"] and after["ok"], (before, after)
+    assert before["asset_sha256"] == after["asset_sha256"]
+    assert normalize_content(before["envelope"]["content"]) == normalize_content(after["envelope"]["content"])
+
+
+@pytest.mark.skipif(not (REAL_CLI and EXAMPLE_DIR), reason="real CLI evidence requires env")
+def test_real_catalog_and_exact_both_versions():
+    binding = kdna_native.resolve_cli()
+    assert binding["cli_version"] in (kdna_native.LEGACY_CLI_VERSION, kdna_native.CLI_VERSION)
+    for version in ("1.0.0", "1.1.0"):
+        catalog = kdna_native.read(str(_asset(version)), "catalog", 1_000_000)
+        assert catalog["ok"] is True, catalog
+        assert catalog["channel"] == "read_envelope"
+        assert catalog["status"] == "catalog_only"
+        assert catalog["diagnostics"] == []
+        assert catalog["tuple"]["read"] == "kdna.read/0.7.0-candidate"
+
+        exact = kdna_native.read(
+            str(_asset(version)),
+            "exact_selection",
+            1_000_000,
+            selection={
+                "asset_id": "asset:team-update-format",
+                "asset_version": version,
+                "judgment_ids": ["update:order"],
+            },
+        )
+        assert exact["ok"] is True, exact
+        assert exact["status"] == "ready"
+        assert exact["selection"]["judgment_ids"] == ["update:order"]
+        assert exact["expansion_handles"]
+        for result in (catalog, exact):
+            # Receipt fields can vary by process. Check the exact byte budget
+            # against this delivered UTF-8 envelope.
+            size = len(json.dumps(result["envelope"], ensure_ascii=False, sort_keys=True,
+                                  separators=(",", ":")).encode("utf-8"))
+            assert int(result["budget"]["required_bytes"]) == size
+            assert int(result["budget"]["actual_bytes"]) == size
+
+
+@pytest.mark.skipif(not (REAL_CLI and EXAMPLE_DIR), reason="real CLI evidence requires env")
+def test_real_wrong_asset_and_budget_are_distinct():
+    selection = {
+        "asset_id": "asset:wrong-id",
+        "asset_version": "1.0.0",
+        "judgment_ids": ["update:order"],
+    }
+    rejected = kdna_native.read(
+        str(_asset("1.0.0")), "exact_selection", 1_000_000, selection=selection
+    )
+    assert rejected["ok"] is False
+    assert rejected["kind"] == "read_rejection"
+    assert rejected["error"] == "READ_ASSET_MISMATCH"
+
+    too_small = kdna_native.read(
+        str(_asset("1.0.0")),
+        "exact_selection",
+        1,
+        selection={
+            "asset_id": "asset:team-update-format",
+            "asset_version": "1.0.0",
+            "judgment_ids": ["update:order"],
+        },
+    )
+    assert too_small["ok"] is False
+    assert too_small["kind"] == "no_body_control"
+    assert too_small["control_code"] == "READ_RESPONSE_BUDGET_TOO_SMALL"
+    assert too_small["body_bytes"] == 0
+
+
+@pytest.mark.skipif(not (REAL_CLI and EXAMPLE_DIR and SMOKE), reason="smoke requires real CLI + examples")
+def test_real_session_expand_both_versions():
+    for version in ("1.0.0", "1.1.0"):
+        result = kdna_native.session_expand(
+            str(_asset(version)),
+            {
+                "asset_id": "asset:team-update-format",
+                "asset_version": version,
+                "judgment_ids": ["update:order"],
+            },
+            1_000_000,
+        )
+        assert result["ok"] is True, result
+        assert result["exact"]["ok"] is True
+        assert result["expand"]["ok"] is True
+        assert result["exact"]["snapshot_id"] == result["expand"]["snapshot_id"]
+        assert result["session"]["exit_code"] == 0
+
+
+@pytest.mark.skipif(not (REAL_CLI and EXAMPLE_DIR and SMOKE), reason="smoke requires real CLI + examples")
+def test_real_source_pack_deterministic(tmp_path):
+    original = _asset("1.0.0")
+    original_sha = hashlib.sha256(original.read_bytes()).hexdigest()
+    output = tmp_path / "packed.kdna"
+    result = kdna_native.source_pack(
+        str(original),
+        str(Path(EXAMPLE_DIR) / "revision.edits.json"),
+        "sha256:" + original_sha,
+        str(output),
+    )
+    assert result["ok"] is True, result
+    assert result["status"] == "saved"
+    assert hashlib.sha256(output.read_bytes()).hexdigest() == (
+        "5f72c09990a2b0dfd2a61c57faf24e82d00f2ba11245c0ab76ad94fae5dc72bf"
+    )
+    assert hashlib.sha256(original.read_bytes()).hexdigest() == original_sha
+
+
+@pytest.mark.skipif(not (REAL_CLI and EXAMPLE_DIR and SMOKE), reason="smoke requires real CLI + examples")
+def test_real_create_and_read_back(tmp_path):
+    author = Path(kdna_native.resolve_cli()["cli_dir"]) / "examples" / "team-update" / "author.json"
+    output = tmp_path / "created.kdna"
+    created = kdna_native.create(str(author), str(output))
+    assert created["ok"] is True, created
+    assert created["status"] == "saved"
+    assert hashlib.sha256(output.read_bytes()).hexdigest() == (
+        "1482397a3b27ebd6164b3568f2dd2de445ca399c4695771e12177b49affde47b"
+    )
+    read_back = kdna_native.read(str(output), "catalog", 1_000_000)
+    assert read_back["ok"] is True, read_back
+    assert read_back["asset"]["asset_id"] == "asset:team-update-format"

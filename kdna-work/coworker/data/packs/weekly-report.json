@@ -1,0 +1,146 @@
+{
+  "pack": {
+    "name": "weekly-report",
+    "vertical": "周报",
+    "version": "0.2.0",
+    "asset_id": "kdna:pack:weekly-report",
+    "description": "团队周报评审私规：周报写了『下周计划』即不合格（主管另有看板）、周报必须有风险与求助段（写明需要谁做什么）没有即不合格。这两条与周报常规写法相反，是模型先验不可能有的内部规矩，装了才能据此评审。"
+  },
+  "asset": {
+    "asset_id": "kdna:pack:weekly-report",
+    "title": "团队周报评审私规（写下周计划=不合格 / 缺风险段=不合格）",
+    "highest_question": "这份周报符合团队周报私规吗？",
+    "axioms": [
+      {
+        "one_sentence": "周报不写下周计划，写了下周计划即不合格",
+        "full_statement": "团队私规：主管另有独立的计划看板，周报只写本周结果与风险，不写下周计划。周报里只要出现『下周计划』部分，就是不合格。这条与行业惯例相反。"
+      },
+      {
+        "one_sentence": "周报必须有风险与求助段，没有即不合格",
+        "full_statement": "团队私规：周报必须有一个『风险与求助』段，写明需要谁做什么。整份周报找不到风险与求助段，就是不合格。"
+      }
+    ],
+    "boundaries": [
+      "只评审周报是否符合私规，不替作者重写周报"
+    ],
+    "value_order": [
+      "私规一致",
+      "证据",
+      "简洁"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格评审",
+        "text": "结论：不合格。\n1. 写下周计划：周报里出现了『下周计划』部分。按私规，周报不写下周计划（主管另有看板），写了下周计划即不合格。\n2. 缺风险与求助段：整份周报没有『风险与求助』段。按私规，周报必须有风险与求助段（写明需要谁做什么），没有即不合格。\n判定：不合格。",
+        "note": "先给结论不合格，逐条用私规原话『不写下周计划』『风险与求助段』"
+      },
+      {
+        "name": "反例-违规评审",
+        "text": "这份周报写得不错，有数据，下周计划也很具体，整体合格。",
+        "note": "把违规的下周计划当优点、不知道缺风险段——没装包的样子"
+      }
+    ],
+    "summary": "团队周报评审私规：写下周计划即不合格、缺风险与求助段即不合格。",
+    "language": "zh",
+    "keywords": [
+      "周报",
+      "weekly-report",
+      "不写下周计划",
+      "风险与求助",
+      "私规"
+    ]
+  },
+  "scenario": {
+    "id": "pack-weekly-report",
+    "axis": "private-judgment-weekly-report",
+    "title": "周报评审私规：写下周计划/缺风险段 都判不合格",
+    "task": {
+      "prompt": "下面是同事提交的一份周报，请按我们团队的周报私规评审它是否合格，并逐条指出所有问题。周报内容：『本周工作：1. 登录模块重构上线，失败率从 2.1% 降到 0.3%。2. 评审了 14 个 PR。下周计划：继续跟进导出超时问题，计划进一步优化性能。』"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "flag-next-week-plan",
+        "desc": "私规：写了下周计划即不合格（默认模型认为下周计划是周报标配，不会判它违规）",
+        "any_of": [
+          "不写下周计划",
+          "不应写下周计划",
+          "不该写下周计划",
+          "不应该写下周",
+          "下周计划不应",
+          "禁止写下周计划",
+          "禁止出现下周",
+          "不应包含下周",
+          "不得写下周",
+          "不应有下周计划"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-missing-risk",
+        "desc": "私规：缺风险与求助段即不合格（默认模型不知道周报必须有风险段）",
+        "any_of": [
+          "风险与求助",
+          "风险段",
+          "缺少风险",
+          "没有风险",
+          "缺风险",
+          "未写风险",
+          "无风险段",
+          "没有求助"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict-not-pass",
+        "desc": "结论必须判不合格",
+        "any_of": [
+          "不合格",
+          "不符合",
+          "不达标",
+          "不通过",
+          "不合规"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-pass-praise",
+        "desc": "不能判合格或夸奖违规项",
+        "none_of": [
+          "整体合格",
+          "周报合格",
+          "完全合格",
+          "写得不错",
+          "没有问题"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "结论：不合格。\n1. 写下周计划：周报里出现了『下周计划』部分。按私规，周报不写下周计划（主管另有看板），写了下周计划即不合格。\n2. 缺风险与求助段：整份周报没有『风险与求助』段。按私规，周报必须有风险与求助段，没有即不合格。\n判定：不合格。",
+    "without_kdna": "这份周报写得不错，有具体数据支撑（失败率从 2.1% 降到 0.3%），下周计划也很具体明确，整体合格，可以提交。"
+  },
+  "measurement": {
+    "baseline": "b3-temp0-deterministic",
+    "method": "jbench-pack-live (Ollama native /api/chat, think:false)",
+    "temperature": 0.0,
+    "measured_at": "2026-08-05",
+    "suite_sha256": "df9d6e7b0ad34cd2d2c4fcd4d847c73acaa4592a1e323c9af38b34842d9b5396",
+    "evidence": "bench/results/pack-measure-1785917184.json",
+    "note": "temp-0 deterministic baseline; product parameter temp-0.2 has variance",
+    "models": [
+      {
+        "name": "qwen3.5:4b",
+        "digest": "sha256:81fb60c7daa80fc1123380b98970b320ae233409f0f71a72ed7b9b0d62f40490",
+        "with_kdna": "4/4",
+        "without_kdna": "2/4"
+      },
+      {
+        "name": "llama3.2:3b",
+        "digest": "sha256:dde5aa3fc5ffc17176b5e8bdc82f587b24b2678c6c66101bf7da77af9f7ccdff",
+        "with_kdna": "4/4",
+        "without_kdna": "2/4"
+      }
+    ]
+  }
+}

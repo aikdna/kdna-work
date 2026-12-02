@@ -1,0 +1,171 @@
+{
+  "source": "relay/keyring.py",
+  "note": "Frozen anchor-set vectors for GET /signing-key: the relay publishes one primary key plus every verifying key still inside its rotation window. Ed25519 is deterministic and every window is an absolute stamp, so both repositories reproduce these bytes and the two copies of this file must stay byte-identical. 'window_open' is read one hour after a rotation (both keys usable); 'window_closed' is read one minute after the old key's window ended (only the primary usable, and the previous key's signature is refused by name). Every token is unexpired at the moment it is judged, so a refusal is always about the issuer's key and never about the credential's own expiry.",
+  "endpoint": "/signing-key",
+  "algorithm": "ed25519",
+  "token_domain": "kdnawork-mobile-relay/device-token",
+  "top_level_fields": [
+    "algorithm",
+    "key_id",
+    "keys",
+    "ok",
+    "public_key"
+  ],
+  "key_fields": [
+    "activates_at",
+    "algorithm",
+    "created_at",
+    "key_id",
+    "public_key",
+    "retire_at",
+    "retired_at",
+    "seconds_left",
+    "state"
+  ],
+  "states": [
+    "primary",
+    "retired",
+    "verifying"
+  ],
+  "desktop_rules": {
+    "accepted_states": [
+      "primary",
+      "verifying"
+    ],
+    "refused_states": {
+      "retired": "untrusted_device_token"
+    },
+    "never_reported_as": "token_expired",
+    "when_keys_absent": "the top-level key_id/public_key is the whole anchor set (phase-4 shape)"
+  },
+  "ring": [
+    {
+      "seed_b64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "key_id": "Vkdap1RjR0wChd9d",
+      "public_key": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+      "state": "verifying",
+      "created_at": "2026-09-10T00:26:40+00:00",
+      "activates_at": "2026-09-10T00:26:40+00:00",
+      "retire_at": "2026-09-12T00:26:40+00:00",
+      "retired_at": ""
+    },
+    {
+      "seed_b64": "__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA",
+      "key_id": "JkIXf4BNGrbH_T12",
+      "public_key": "uvxxvq06xeS2PpyCFu5xo0quxlci7tvKcotOmzzM45Y",
+      "state": "primary",
+      "created_at": "2026-09-11T00:26:40+00:00",
+      "activates_at": "2026-09-11T00:26:40+00:00",
+      "retire_at": "",
+      "retired_at": ""
+    }
+  ],
+  "moments": {
+    "window_open": {
+      "epoch": 1789090000,
+      "iso": "2026-09-11T01:26:40+00:00"
+    },
+    "window_closed": {
+      "epoch": 1789172860,
+      "iso": "2026-09-12T00:27:40+00:00"
+    }
+  },
+  "published": {
+    "window_open": {
+      "ok": true,
+      "algorithm": "ed25519",
+      "key_id": "JkIXf4BNGrbH_T12",
+      "public_key": "uvxxvq06xeS2PpyCFu5xo0quxlci7tvKcotOmzzM45Y",
+      "keys": [
+        {
+          "algorithm": "ed25519",
+          "key_id": "JkIXf4BNGrbH_T12",
+          "public_key": "uvxxvq06xeS2PpyCFu5xo0quxlci7tvKcotOmzzM45Y",
+          "state": "primary",
+          "created_at": "2026-09-11T00:26:40+00:00",
+          "activates_at": "2026-09-11T00:26:40+00:00",
+          "retire_at": "",
+          "retired_at": "",
+          "seconds_left": null
+        },
+        {
+          "algorithm": "ed25519",
+          "key_id": "Vkdap1RjR0wChd9d",
+          "public_key": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+          "state": "verifying",
+          "created_at": "2026-09-10T00:26:40+00:00",
+          "activates_at": "2026-09-10T00:26:40+00:00",
+          "retire_at": "2026-09-12T00:26:40+00:00",
+          "retired_at": "",
+          "seconds_left": 82800
+        }
+      ]
+    },
+    "window_closed": {
+      "ok": true,
+      "algorithm": "ed25519",
+      "key_id": "JkIXf4BNGrbH_T12",
+      "public_key": "uvxxvq06xeS2PpyCFu5xo0quxlci7tvKcotOmzzM45Y",
+      "keys": [
+        {
+          "algorithm": "ed25519",
+          "key_id": "JkIXf4BNGrbH_T12",
+          "public_key": "uvxxvq06xeS2PpyCFu5xo0quxlci7tvKcotOmzzM45Y",
+          "state": "primary",
+          "created_at": "2026-09-11T00:26:40+00:00",
+          "activates_at": "2026-09-11T00:26:40+00:00",
+          "retire_at": "",
+          "retired_at": "",
+          "seconds_left": null
+        },
+        {
+          "algorithm": "ed25519",
+          "key_id": "Vkdap1RjR0wChd9d",
+          "public_key": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+          "state": "retired",
+          "created_at": "2026-09-10T00:26:40+00:00",
+          "activates_at": "2026-09-10T00:26:40+00:00",
+          "retire_at": "2026-09-12T00:26:40+00:00",
+          "retired_at": "",
+          "seconds_left": 0
+        }
+      ]
+    }
+  },
+  "tokens": [
+    {
+      "name": "signed-by-primary-in-window",
+      "signer_key_id": "JkIXf4BNGrbH_T12",
+      "device_id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+      "generation": 7,
+      "nonce": "b7000001",
+      "expires_at": 1789090900,
+      "token": "kdrelay.MGYxZTJkM2M0YjVhNjk3ODg3OTZhNWI0YzNkMmUxZjB8MTc4OTA5MDkwMHw3fGI3MDAwMDAx.FSTUdKxjsK5cp1uttnD5IIuYXZx7GDEFZt560SPLWGqPJG9WCLImUghJb7Y2AYn2BnpVMId_Db_x8D9nYX4mDA",
+      "expect_window_open": "accepted",
+      "expect_window_closed": "token_expired"
+    },
+    {
+      "name": "signed-by-primary-after-window-closed",
+      "signer_key_id": "JkIXf4BNGrbH_T12",
+      "device_id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+      "generation": 7,
+      "nonce": "b7000002",
+      "expires_at": 1789173760,
+      "token": "kdrelay.MGYxZTJkM2M0YjVhNjk3ODg3OTZhNWI0YzNkMmUxZjB8MTc4OTE3Mzc2MHw3fGI3MDAwMDAy.9V_1cL_f9teGpSIL_t8oQX895mrGuPb_Cwofnt-_1SL2S6T1vavcrdghqBVgUxdO2oYtTKTwT_Qe2U1V7jPlBA",
+      "expect_window_open": "accepted",
+      "expect_window_closed": "accepted"
+    },
+    {
+      "name": "signed-by-previous-key-in-window",
+      "signer_key_id": "Vkdap1RjR0wChd9d",
+      "device_id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+      "generation": 7,
+      "nonce": "a7000003",
+      "expires_at": 1789259260,
+      "token": "kdrelay.MGYxZTJkM2M0YjVhNjk3ODg3OTZhNWI0YzNkMmUxZjB8MTc4OTI1OTI2MHw3fGE3MDAwMDAz.S8BkrF9pk6nQ-SM13pI0SFc4eTaBMS5DzvcugkvUnc25CcrtCPC990UGjKtj0CEJ-ivI45XN5_CcZ4erkjFhBw",
+      "expect_window_open": "accepted",
+      "expect_window_closed": "untrusted_device_token",
+      "expect_reason_contains": "已退役"
+    }
+  ]
+}

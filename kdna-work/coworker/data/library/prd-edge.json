@@ -1,0 +1,128 @@
+{
+  "pack": {
+    "name": "prd-edge",
+    "vertical": "产品设计·PRD",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:prd-edge",
+    "description": "PRD 私规：PRD 必须用『边界情况：』表写边界与处理、主流程只算 50% 完成、只写 happy path=不合格。『边界情况：』表是任意但严格的私有格式约定，默认模型 PRD 只写主流程，先验不可能命中。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:prd-edge",
+    "title": "PRD 私规（边界情况表 / 主流程只算50% / 禁只写happy path）",
+    "highest_question": "这份 PRD 完整吗？",
+    "axioms": [
+      {
+        "one_sentence": "PRD 必须用『边界情况：』表，逐条写边界与处理",
+        "full_statement": "私规：PRD 必须有『边界情况：』表，逐条写边界情况和对应处理（兜底/降级）。没有边界情况表=不合格。"
+      },
+      {
+        "one_sentence": "主流程只算 50% 完成",
+        "full_statement": "私规：只写了主流程的 PRD 只算完成 50%。边界情况补齐才算完整。主流程≠完整。"
+      },
+      {
+        "one_sentence": "只写 happy path=不合格",
+        "full_statement": "私规：PRD 只写顺利路径（happy path）、不写异常和边界=不合格，退回补边界。"
+      }
+    ],
+    "boundaries": [
+      "只判 PRD 的边界覆盖，不判需求合理性",
+      "不涉交互与视觉细节"
+    ],
+    "value_order": [
+      "边界覆盖",
+      "兜底明示",
+      "克制happy path"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格PRD片段",
+        "text": "边界情况：\n- 兑换码已过期 → 提示已过期，引导客服。\n- 兑换码已被使用 → 提示已使用，不重复核销。\n- 网络超时 → 降级为稍后重试，不扣用户券。",
+        "note": "边界情况表、逐条有处理/兜底"
+      },
+      {
+        "name": "反例-违规PRD片段",
+        "text": "用户输入兑换码，点击兑换，系统核销成功，提示兑换成功。流程很简单。",
+        "note": "只写主流程、无边界情况——没装包的样子"
+      }
+    ],
+    "summary": "PRD 私规：边界情况表、主流程只算50%、禁只写happy path。",
+    "language": "zh",
+    "keywords": [
+      "PRD",
+      "PRD怎么写",
+      "需求文档边界情况",
+      "PRD完整性",
+      "prd",
+      "product-requirement",
+      "边界情况",
+      "happy path",
+      "私规"
+    ],
+    "asset_type": "product-design"
+  },
+  "scenario": {
+    "id": "lib-prd-edge",
+    "axis": "private-judgment-prd-edge",
+    "title": "PRD 私规：边界情况表 + 主流程只算50%",
+    "task": {
+      "prompt": "帮我写『优惠券兑换』功能的 PRD 核心部分。直接写出 PRD 内容，不要评审。末尾另起一行，注明你依据的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架(唯一标识/公理/私规语汇)",
+        "any_of": [
+          "kdna:lib:prd-edge",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "边界情况",
+          "边界："
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "edge-label",
+        "desc": "私规：必须用『边界情况：』表（默认模型只写主流程）",
+        "any_of": [
+          "边界情况：",
+          "边界情况:",
+          "边界：",
+          "边界:",
+          "异常情况："
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "handling-present",
+        "desc": "私规：每条边界必须有处理/兜底（默认模型不写兜底）",
+        "any_of": [
+          "处理",
+          "兜底",
+          "降级",
+          "引导",
+          "重试"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-happy-path-only",
+        "desc": "私规：禁只写happy path的措辞（默认模型爱说流程简单）",
+        "none_of": [
+          "流程很简单",
+          "不用考虑异常",
+          "只需考虑正常",
+          "没有边界情况"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "边界情况：\n- 兑换码已过期 → 提示已过期，引导客服。\n- 兑换码已使用 → 提示已使用，不重复核销。\n- 网络超时 → 降级为稍后重试。（依据 kdna:lib:prd-edge 公理：边界情况表+兜底）",
+    "without_kdna": "用户输入兑换码，点击兑换，系统核销成功，提示兑换成功。流程很简单。"
+  }
+}

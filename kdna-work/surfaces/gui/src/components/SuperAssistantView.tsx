@@ -1,0 +1,149 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
+import { getAssistantSessions, type SuperAssistantIdentity, type SuperAssistantSnapshot } from "../api";
+import type { SessionInfo } from "../types";
+import { parseSessionTimestamp } from "../timestamps";
+import { PageShell, PageTitle } from "./PageShell";
+import { Icon } from "./Icon";
+import "./SuperAssistantView.css";
+import type { AssistantPhoneRequests } from "../useAssistantPhoneRequests";
+import type { AssistantTaskRecovery } from "./AssistantTaskDetail";
+import type { AssistantModelConfiguration } from "../useAssistantModelSetup";
+import { AssistantTaskView } from "./AssistantTaskDetail";
+import { AssistantPhoneContact } from "./AssistantPhoneContact";
+import {AssistantProjectAuthorities} from "./AssistantProjectAuthorities";
+
+type SaveName = (name: string, id?: string) => Promise<SuperAssistantIdentity>;
+
+export function AssistantPreferences({settingsRef,phoneOpen=false,snapshot,onSave,phoneRequests,configuration,onRefreshModel,onConfigureModel,onPrepareTask,onKeepDraft,onOpenInbox}: {
+  settingsRef?:(node:HTMLDivElement|null)=>void;phoneOpen?:boolean;snapshot:SuperAssistantSnapshot|null;onSave:SaveName;phoneRequests:AssistantPhoneRequests;
+  configuration:AssistantModelConfiguration;onRefreshModel:()=>void;onOpenInbox?:(id:string,taskId?:string)=>void;
+} & AssistantTaskRecovery) {
+  const {t}=useTranslation();
+  const [authoritiesOpen,setAuthoritiesOpen]=useState(false);
+  return <>
+    <div ref={settingsRef}/>
+    <details onToggle={event=>setAuthoritiesOpen(event.currentTarget.open)}><summary>{t("assistantDesk.projectAuthorities")}</summary>{authoritiesOpen&&<AssistantProjectAuthorities key={snapshot?.context}/>}</details>
+    <details><summary>{t("superAssistant.identity")}</summary><AssistantNameForm identity={snapshot?.identity} onSave={onSave}/><p>{t("superAssistant.permissionsHelp")}</p></details>
+    <details open={phoneOpen || undefined}><summary>{t("superAssistant.phone")}</summary><AssistantPhoneContact name={snapshot?.identity?.name || ""} requests={phoneRequests} configuration={configuration} onRefreshModel={onRefreshModel} onConfigureModel={onConfigureModel} onPrepareTask={onPrepareTask} onKeepDraft={onKeepDraft} onOpenInbox={onOpenInbox}/></details>
+    <details><summary>{t("assistantDesk.advanced")}</summary><h2>{t("assistantDesk.privateKdna")}</h2><p>{t("assistantDesk.privateKdnaHelp")}</p></details>
+  </>;
+}
+
+export function AssistantNameForm({ identity, onSave, onDone }: {
+  identity?: SuperAssistantIdentity | null; onSave: SaveName; onDone?: () => void;
+}) {
+  const { t } = useTranslation();
+  const [name, setName] = useState(identity?.name || "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || !name.trim()) return;
+    setBusy(true); setError(false);
+    try { await onSave(name.trim(), identity?.id); onDone?.(); }
+    catch { setError(true); }
+    finally { setBusy(false); }
+  };
+  return <form onSubmit={submit} className="assistant-name-form">
+    <label htmlFor="assistant-name">{t("superAssistant.nameLabel")}</label>
+    <input id="assistant-name" autoFocus={!identity} value={name} maxLength={48} autoComplete="off"
+      onChange={(event) => setName(event.target.value)} disabled={busy} required />
+    <p className="text-muted text-body">{t("superAssistant.nameHelp")}</p>
+    {error && <p role="alert" className="text-body">{t("superAssistant.saveError")}</p>}
+    <button type="submit" className="btn btn-primary" disabled={busy || !name.trim()}>
+      {busy ? t("common.loading") : identity ? t("common.save") : t("superAssistant.confirmName")}
+    </button>
+  </form>;
+}
+
+export function SuperAssistantNaming({ onSave, onDone }: { onSave: SaveName; onDone: () => void }) {
+  const { t } = useTranslation();
+  return <div className="assistant-naming" role="dialog" aria-modal="true" aria-labelledby="assistant-naming-title">
+    <div className="assistant-naming-content">
+      <span className="assistant-monogram" aria-hidden="true"><Icon name="sparkle" size={24} /></span>
+      <p className="text-muted text-body">{t("superAssistant.role")}</p>
+      <h1 id="assistant-naming-title">{t("superAssistant.namingTitle")}</h1>
+      <p className="assistant-description">{t("superAssistant.namingDescription")}</p>
+      <AssistantNameForm onSave={onSave} onDone={onDone} />
+    </div>
+  </div>;
+}
+
+export function SuperAssistantView({ snapshot, loading, error, onRetry, onSave, onNewConversation, onStartAssistant, onResumeAssistant, onOpenInbox, openError, phoneRequests, taskId, onCloseTask, initialTab, configuration, onRefreshModel, onConfigureModel, onPrepareTask, onKeepDraft }: {
+  snapshot: SuperAssistantSnapshot | null; loading: boolean; error: boolean;
+  onRetry: () => void; onSave: SaveName; onNewConversation: () => void;
+  onStartAssistant?: () => void; onResumeAssistant?: (id: string, workspace: string, agent: string) => void;
+  onOpenInbox?: (id: string, taskId?: string) => void; taskId?: string | null; onCloseTask?: () => void; openError?: boolean; phoneRequests: AssistantPhoneRequests;
+  initialTab?: string; configuration?: AssistantModelConfiguration; onRefreshModel?: () => void;
+} & AssistantTaskRecovery) {
+  const { t } = useTranslation();
+  const [tab, setTab] = useState(initialTab || "conversation");
+  useEffect(() => { if (initialTab) setTab(initialTab); }, [initialTab]);
+  const identity = snapshot?.identity;
+  const [history, setHistory] = useState<SessionInfo[]>([]);
+  const [historyError, setHistoryError] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setHistory([]); setHistoryError(false);
+    if (tab === "history" && snapshot?.capabilities?.conversation) {
+      setHistoryLoading(true);
+      getAssistantSessions().then((rows) => { if (active) setHistory(rows); })
+        .catch(() => { if (active) setHistoryError(true); }).finally(() => { if(active) setHistoryLoading(false); });
+    }
+    return () => { active = false; };
+  }, [tab, snapshot?.context, snapshot?.capabilities?.conversation]);
+  return <PageShell testId="super-assistant-page" width="max-w-4xl"><div className="assistant-page">
+    <header className="assistant-page-header">
+      <span className="assistant-monogram" aria-hidden="true">{identity?.name.slice(0, 1) || <Icon name="sparkle" size={22} />}</span>
+      <div><PageTitle>{identity?.name || t("superAssistant.role")}</PageTitle><p>{t("superAssistant.role")} · {t("superAssistant.local")}</p></div>
+    </header>
+    {loading ? <p role="status" className="assistant-section">{t("common.loading")}</p> :
+      error ? <div className="assistant-section"><p role="alert">{t("superAssistant.loadError")}</p><button className="btn mt-4" onClick={onRetry}>{t("common.refresh")}</button></div> :
+      !snapshot?.authenticated ? <div className="assistant-section"><h2>{t("superAssistant.signInTitle")}</h2><p>{t("superAssistant.signInHelp")}</p></div> :
+      !identity ? <div className="assistant-section"><AssistantNameForm onSave={onSave} /></div> : <>
+      <nav className="assistant-tabs" aria-label={t("superAssistant.sections")}>
+        {["conversation", "history", "phone", "identity"].map((key) => <button key={key}
+          type="button" aria-current={(taskId ? key === "phone" : tab === key) ? "page" : undefined}
+          onClick={() => { onCloseTask?.(); setTab(key); }}>{t(`superAssistant.${key}`)}</button>)}
+      </nav>
+      {taskId ? <AssistantTaskView key={taskId} taskId={taskId} onBack={() => { onCloseTask?.(); setTab("phone"); }} onOpenInbox={onOpenInbox} onConfigureModel={onConfigureModel} onPrepareTask={onPrepareTask} onKeepDraft={onKeepDraft}/> : <section className="assistant-section" key={tab}>
+        {openError && <p role="alert">{t("superAssistant.openError")}</p>}
+        {tab === "conversation" && (snapshot?.capabilities?.conversation ? <>
+          <h2>{t("superAssistant.conversationReady")}</h2>
+          <p>{t("superAssistant.attendedScope")}</p>
+          <button className="btn btn-primary mt-6" onClick={onStartAssistant}>{t("superAssistant.startConversation")}</button>
+        </> : <>
+          <h2>{t("superAssistant.conversationPending")}</h2>
+          <p>{t("superAssistant.conversationHelp")}</p>
+          <button className="btn mt-6" onClick={onNewConversation}>{t("superAssistant.newConversation")}</button>
+        </>)}
+        {tab === "history" && (snapshot?.capabilities?.conversation ? <>
+          {historyError && <p role="alert">{t("superAssistant.openError")}</p>}
+          {historyLoading && <p role="status">{t("common.loading")}</p>}
+          {!historyLoading && !historyError && !history.length && <p>{t("superAssistant.historyEmpty")}</p>}
+          <div className="assistant-history">{history.map((row) => {
+            const timestamp = parseSessionTimestamp(row.updated_at);
+            return <button key={row.session_id} className="assistant-history-row"
+            onClick={() => onResumeAssistant?.(row.session_id, row.workspace, row.agent)}>
+            <span>{row.title || t("superAssistant.startConversation")}</span>
+            <time>{Number.isFinite(timestamp) ? new Date(timestamp).toLocaleString() : ""}</time>
+          </button>; })}</div>
+        </> : <><h2>{t("superAssistant.historyPending")}</h2><p>{t("superAssistant.historyHelp")}</p></>)}
+        {tab === "phone" && <AssistantPhoneContact key={snapshot.context} name={identity.name} onOpenInbox={onOpenInbox} requests={phoneRequests} configuration={configuration || {state:"unknown"}} onRefreshModel={onRefreshModel || (() => {})} onConfigureModel={onConfigureModel} onPrepareTask={onPrepareTask} onKeepDraft={onKeepDraft} />}
+        {tab === "memory" && <><h2>{t("superAssistant.memoryPending")}</h2><p>{t("superAssistant.memoryHelp")}</p></>}
+        {tab === "judgment" && <><h2>{t("superAssistant.judgmentPending")}</h2><p>{t("superAssistant.judgmentHelp")}</p></>}
+        {tab === "identity" && <>
+          <h2>{t("superAssistant.identity")}</h2>
+          <AssistantNameForm key={identity.id} identity={identity} onSave={onSave} />
+          <div className="assistant-scope"><h2>{t("superAssistant.permissions")}</h2><p>{t("superAssistant.permissionsHelp")}</p>
+          <details className="subpage-disclosure"><summary>{t("superAssistant.futureCapabilities")}</summary>
+          <h2>{t("superAssistant.memoryPending")}</h2><p>{t("superAssistant.memoryHelp")}</p>
+          <h2>{t("superAssistant.judgmentPending")}</h2><p>{t("superAssistant.judgmentHelp")}</p>
+          <h2>{t("superAssistant.learning")}</h2><p>{t("superAssistant.learningHelp")}</p></details></div>
+        </>}
+      </section>}
+    </>}
+  </div></PageShell>;
+}

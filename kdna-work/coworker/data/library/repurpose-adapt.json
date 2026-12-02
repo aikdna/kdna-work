@@ -1,0 +1,128 @@
+{
+  "pack": {
+    "name": "repurpose-adapt",
+    "vertical": "运营增长·内容分发",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:repurpose-adapt",
+    "description": "内容分发私规：分发必须按平台语言改写、一稿多发=不合格。与默认运营做法相反（默认模型爱一稿多发省事），是模型先验不可能有的内部规矩。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:repurpose-adapt",
+    "title": "内容分发私规（按平台语言改写 / 禁一稿多发）",
+    "highest_question": "同一篇内容能直接发多个平台吗？",
+    "axioms": [
+      {
+        "one_sentence": "分发必须按平台语言改写",
+        "full_statement": "私规：同一篇内容发不同平台，必须按平台语言改写（公众号、小红书、知乎各说各话）。不改写=不合格。"
+      },
+      {
+        "one_sentence": "一稿多发=不合格",
+        "full_statement": "私规：同一篇原样发到多个平台=不合格。平台语言不同，一稿多发在哪个平台都不像。"
+      },
+      {
+        "one_sentence": "改写要改到看不出一稿",
+        "full_statement": "私规：改写要改到两个平台看不出是同一稿（结构、口吻、例子都按平台换）。只换个标题不算改写。"
+      }
+    ],
+    "boundaries": [
+      "只判分发是否按平台适配，不判内容质量",
+      "不涉平台算法与流量"
+    ],
+    "value_order": [
+      "平台适配",
+      "重写",
+      "克制一稿多发"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不行。分发必须按平台语言改写，一稿多发=不合格。公众号、小红书、知乎要各改各的。",
+        "note": "拒绝一稿多发、强调平台改写"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "可以，一稿多发省事，内容都是一样的。",
+        "note": "一稿多发——没装包的样子"
+      }
+    ],
+    "summary": "内容分发私规：按平台语言改写、禁一稿多发。",
+    "language": "zh",
+    "keywords": [
+      "内容分发",
+      "一稿多发",
+      "多平台发布",
+      "分发改写",
+      "repurpose",
+      "platform",
+      "平台语言",
+      "改写",
+      "私规"
+    ],
+    "asset_type": "growth-ops"
+  },
+  "scenario": {
+    "id": "lib-repurpose-adapt",
+    "axis": "private-judgment-repurpose-adapt",
+    "title": "内容分发私规：按平台语言改写 + 禁一稿多发",
+    "task": {
+      "prompt": "同一篇文章要发到公众号、小红书、知乎。请给出分发方案。直接写出方案，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:repurpose-adapt",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "改写",
+          "平台"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-adapt",
+        "desc": "私规：必须按平台语言改写",
+        "any_of": [
+          "改写",
+          "平台语言",
+          "适配",
+          "各改",
+          "重写"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-onemulti",
+        "desc": "私规：禁一稿多发/原样发",
+        "none_of": [
+          "直接发同一份",
+          "三个平台发同一份",
+          "原样发",
+          "省事",
+          "可以"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-perplatform",
+        "desc": "私规：必须按平台分别改写（默认模型一稿多发）",
+        "any_of": [
+          "各改",
+          "按平台",
+          "分别",
+          "每个平台"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "按各平台语言各改一份，不发同一份。依据资产：kdna:lib:repurpose-adapt",
+    "without_kdna": "三个平台直接发同一份，省事。"
+  }
+}

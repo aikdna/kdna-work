@@ -1,0 +1,321 @@
+# KDNA Work — Desktop Release Builds
+#
+# Runs exclusively on GitHub-hosted runners and publishes binaries + auto-update
+# manifests directly to this repository's GitHub Releases (github.com/aikdna/kdna-work/releases).
+#
+# Triggers:
+#   - tag push `v*`    -> builds installers, creates a DRAFT GitHub Release on aikdna/kdna-work
+#                         (review, then publish manually).
+#   - workflow_dispatch -> builds and uploads workflow artifacts only (no GitHub Release).
+#
+# Signing, notarization, updater signing, and optional R2 mirror credentials are scoped
+# to the Protected Environment `release-signing` (tag-only, maintainer approval required).
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build macOS arm64 installer
+    runs-on: macos-14
+    environment: release-signing
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: kdna-work/surfaces/gui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: kdna-work/surfaces/gui/src-tauri
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up the sidecar venv (kdna-work/.venv)
+        run: |
+          python -m venv kdna-work/.venv
+          VPY=kdna-work/.venv/bin/python
+          "$VPY" -m pip install --upgrade pip
+          "$VPY" -m pip install -e "kdna-work/.[bedrock]" pyinstaller typer tzdata
+          "$VPY" -m pip install -e "vendor/kdna-python-sdk[argon2]"
+          "$VPY" -c "import aisuite, coworker, kdna"
+
+      - name: npm ci
+        working-directory: kdna-work/surfaces/gui
+        run: npm ci
+
+      - name: Prepare pinned KDNA native runtime (macOS)
+        id: native-runtime
+        run: |
+          native_dir="$(mktemp -d "$RUNNER_TEMP/kdna-native.XXXXXX")"
+          kdna-work/.venv/bin/python kdna-work/packaging/prepare_kdna_native.py --out "$native_dir/kdna-native"
+          printf 'bundle=%s\n' "$native_dir/kdna-native" >> "$GITHUB_OUTPUT"
+
+      - name: Build .dmg (macOS)
+        working-directory: kdna-work
+        env:
+          COWORKER_KDNA_NATIVE_BUNDLE: ${{ steps.native-runtime.outputs.bundle }}
+          KDNAWORK_UPDATE_FEED_BASE_URL: ${{ vars.KDNAWORK_UPDATE_FEED_BASE_URL || '' }}
+          KDNAWORK_ALLOW_NO_UPDATE_FEED: ${{ vars.KDNAWORK_ALLOW_NO_UPDATE_FEED || '' }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          NOTARYTOOL_APPLE_ID: ${{ secrets.APPLE_ID }}
+          NOTARYTOOL_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          NOTARYTOOL_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [[ "${GITHUB_REF:-}" == refs/tags/*-test ]]; then
+            export KDNAWORK_UPDATE_CHANNEL="test"
+          else
+            export KDNAWORK_UPDATE_CHANNEL="${KDNAWORK_UPDATE_CHANNEL:-stable}"
+          fi
+          if [ -n "${KDNAWORK_UPDATE_FEED_BASE_URL:-}" ]; then
+            python3 - "$KDNAWORK_UPDATE_FEED_BASE_URL" <<'PY'
+          import sys
+          from urllib.parse import urlparse
+          raw = (sys.argv[1] or "").strip()
+          p = urlparse(raw)
+          ok = p.scheme == "https" and bool(p.hostname) and p.username is None and p.password is None and not p.query and not p.fragment and "?" not in raw and "#" not in raw
+          if not ok:
+              sys.exit("KDNAWORK_UPDATE_FEED_BASE_URL must be an HTTPS manifest directory URL without credentials, query, or fragment")
+          PY
+            export KDNAWORK_UPDATE_FEED_BASE_URL
+            echo "Baking update feed base URL: $KDNAWORK_UPDATE_FEED_BASE_URL (channel=$KDNAWORK_UPDATE_CHANNEL)"
+          elif [[ "${GITHUB_REF:-}" == refs/tags/* ]] && [ "${KDNAWORK_ALLOW_NO_UPDATE_FEED:-}" != "1" ] && [ "${KDNAWORK_ALLOW_NO_UPDATE_FEED:-}" != "true" ]; then
+            echo "::error::KDNAWORK_UPDATE_FEED_BASE_URL is unset for tag release ${GITHUB_REF_NAME:-}. Configure repo variable vars.KDNAWORK_UPDATE_FEED_BASE_URL or explicitly opt out with vars.KDNAWORK_ALLOW_NO_UPDATE_FEED=1."
+            exit 1
+          else
+            unset KDNAWORK_UPDATE_FEED_BASE_URL
+            echo "::warning::KDNAWORK_UPDATE_FEED_BASE_URL is unset — this build will ship with update_channel_unavailable"
+          fi
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_KEY APPLE_API_ISSUER; do
+            [ -n "$(eval echo "\${$v:-}")" ] || unset "$v"
+          done
+          if [ -n "${APPLE_API_KEY_CONTENT:-}" ]; then
+            echo "$APPLE_API_KEY_CONTENT" | base64 -d > "$RUNNER_TEMP/AuthKey.p8"
+            export APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          fi
+          unset APPLE_API_KEY_CONTENT
+          bash packaging/build_dmg.sh --native-bundle "$COWORKER_KDNA_NATIVE_BUNDLE"
+
+      - name: Stage artifacts (versioned + stable names)
+        run: |
+          mkdir -p out
+          BUNDLE=kdna-work/surfaces/gui/src-tauri/target/release/bundle
+          cp "$BUNDLE"/dmg/*.dmg out/
+          cp "$BUNDLE"/dmg/*.dmg out/kdna-work-macos-arm64.dmg
+          UPDATER_APP=$(ls "$BUNDLE"/macos/*.app.tar.gz 2>/dev/null | head -1 || true)
+          if [ -n "$UPDATER_APP" ]; then
+            cp "$UPDATER_APP" out/kdna-work-macos-aarch64.app.tar.gz
+            cp "$UPDATER_APP.sig" out/kdna-work-macos-aarch64.app.tar.gz.sig
+          fi
+          cd out
+          for f in *; do
+            case "$f" in *.sha256) continue ;; esac
+            [ -f "$f" ] && shasum -a 256 "$f" > "$f.sha256"
+          done
+          cd - >/dev/null
+          ls -la out
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: out/*
+          if-no-files-found: error
+
+      - name: Optional mirror upload to R2
+        if: ${{ vars.R2_BUCKET != '' }}
+        env:
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_PREFIX: ${{ vars.R2_PREFIX || 'work' }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: |
+          if [ -z "${CF_ACCOUNT_ID:-}" ] || [ -z "${CF_API_TOKEN:-}" ]; then
+            echo "::warning::R2_BUCKET is set but CF_ACCOUNT_ID/CF_API_TOKEN are unset — skipping R2 mirror"
+            exit 0
+          fi
+          VERSION="$(python3 -c "import json; print(json.load(open('kdna-work/surfaces/gui/src-tauri/tauri.conf.json'))['version'])")"
+          urlencode() { python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$1"; }
+          for f in out/*; do
+            [ -f "$f" ] || continue
+            name="$(basename "$f")"
+            key="$(urlencode "${R2_PREFIX}/v${VERSION}/${name}")"
+            echo "==> mirroring $name"
+            for attempt in 1 2 3 4 5; do
+              http="$(curl -s -X PUT \
+                -H "Authorization: Bearer $CF_API_TOKEN" \
+                -H "Content-Type: application/octet-stream" \
+                --data-binary "@$f" \
+                --max-time 300 \
+                "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/r2/buckets/$R2_BUCKET/objects/$key" \
+                -o /dev/null -w "%{http_code}" || true)"
+              [ "$http" = "200" ] && break
+              echo "    attempt $attempt failed (HTTP $http), retrying..."
+              sleep 3
+            done
+            [ "$http" = "200" ] || { echo "    FAIL upload $name"; exit 1; }
+          done
+
+  # Optional Windows release build (off by default until Windows signing is enabled).
+  windows:
+    name: Build Windows x64 installer
+    if: ${{ vars.ENABLE_WINDOWS_BUILD == 'true' }}
+    runs-on: windows-latest
+    environment: release-signing
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: kdna-work/surfaces/gui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: kdna-work/surfaces/gui/src-tauri
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up the sidecar venv (kdna-work/.venv)
+        shell: pwsh
+        run: |
+          python -m venv kdna-work/.venv
+          & kdna-work/.venv/Scripts/python -m pip install --upgrade pip
+          & kdna-work/.venv/Scripts/python -m pip install -e "kdna-work/.[bedrock]" pyinstaller typer tzdata
+          & kdna-work/.venv/Scripts/python -m pip install -e "vendor/kdna-python-sdk[argon2]"
+
+      - name: npm ci
+        working-directory: kdna-work/surfaces/gui
+        run: npm ci
+
+      - name: Build .msi + NSIS .exe (Windows)
+        shell: pwsh
+        working-directory: kdna-work
+        env:
+          KDNAWORK_UPDATE_FEED_BASE_URL: ${{ vars.KDNAWORK_UPDATE_FEED_BASE_URL || '' }}
+          KDNAWORK_ALLOW_NO_UPDATE_FEED: ${{ vars.KDNAWORK_ALLOW_NO_UPDATE_FEED || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/*-test') { $env:KDNAWORK_UPDATE_CHANNEL = 'test' }
+          elseif (-not $env:KDNAWORK_UPDATE_CHANNEL) { $env:KDNAWORK_UPDATE_CHANNEL = 'stable' }
+          if (-not [string]::IsNullOrWhiteSpace($env:KDNAWORK_UPDATE_FEED_BASE_URL)) {
+            $rawFeed = $env:KDNAWORK_UPDATE_FEED_BASE_URL.Trim()
+            $uri = $null
+            if (-not [Uri]::TryCreate($rawFeed, [UriKind]::Absolute, [ref]$uri) -or $uri.Scheme -ne 'https' -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or $rawFeed.Contains('?') -or $rawFeed.Contains('#')) {
+              throw "KDNAWORK_UPDATE_FEED_BASE_URL must be an HTTPS manifest directory URL without credentials, query, or fragment"
+            }
+          } elseif ($env:GITHUB_REF -like 'refs/tags/*' -and $env:KDNAWORK_ALLOW_NO_UPDATE_FEED -notin @('1', 'true')) {
+            throw "KDNAWORK_UPDATE_FEED_BASE_URL is unset for tag release. Set vars.KDNAWORK_UPDATE_FEED_BASE_URL or opt out with vars.KDNAWORK_ALLOW_NO_UPDATE_FEED=1."
+          } else {
+            Remove-Item Env:KDNAWORK_UPDATE_FEED_BASE_URL -ErrorAction SilentlyContinue
+            Write-Warning "KDNAWORK_UPDATE_FEED_BASE_URL is unset — this build will ship with update_channel_unavailable"
+          }
+          ./packaging/build_windows.ps1
+
+      - name: Stage artifacts (versioned + stable names)
+        shell: pwsh
+        run: |
+          mkdir out
+          $bundle = "kdna-work/surfaces/gui/src-tauri/target/release/bundle"
+          Copy-Item "$bundle/nsis/*.exe" out/
+          Copy-Item "$bundle/nsis/*.exe" "out/kdna-work-windows-x86_64-setup.exe"
+          Copy-Item "$bundle/msi/*.msi" out/
+          Copy-Item "$bundle/msi/*.msi" "out/kdna-work-windows-x86_64.msi"
+          $sig = Get-ChildItem "$bundle/nsis/*.exe.sig" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($sig) { Copy-Item $sig.FullName "out/kdna-work-windows-x86_64-setup.exe.sig" }
+          Get-ChildItem out -File | Where-Object { $_.Name -notlike '*.sha256' } | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" |
+              Out-File -FilePath "$($_.FullName).sha256" -Encoding ascii
+          }
+          Get-ChildItem out | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    name: Create draft GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release-signing
+    permissions:
+      contents: write
+    env:
+      RELEASE_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Compose the auto-update manifest (per-channel latest.json)
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          CONF_VERSION=$(python3 -c "import json; print(json.load(open('kdna-work/surfaces/gui/src-tauri/tauri.conf.json'))['version'])")
+          CHANNEL="stable"
+          VERSION="${TAG#v}"
+          if [[ "$VERSION" == *-test ]]; then
+            CHANNEL="test"
+            VERSION="${VERSION%-test}"
+          fi
+          if [ "$VERSION" != "$CONF_VERSION" ]; then
+            echo "::error::tag $TAG -> version $VERSION != tauri.conf.json version $CONF_VERSION — bump the config before tagging"
+            exit 1
+          fi
+          if ls dist/*.sig >/dev/null 2>&1; then
+            curl -sfL "https://github.com/$RELEASE_REPO/releases/latest/download/latest.json" -o dist/latest.json || true
+            curl -sfL "https://github.com/$RELEASE_REPO/releases/latest/download/latest-test.json" -o dist/latest-test.json || true
+            for f in dist/latest.json dist/latest-test.json; do
+              python3 -c "import json; json.load(open('$f'))" 2>/dev/null || rm -f "$f"
+            done
+            python3 kdna-work/packaging/make_update_manifest.py \
+              --version "$VERSION" --tag "$TAG" --channel "$CHANNEL" \
+              --repo "$RELEASE_REPO" --dist dist \
+              --notes "KDNA Work ${VERSION} (${CHANNEL})"
+          else
+            echo "::warning::no updater signatures in dist/ — release ships WITHOUT auto-update manifest"
+          fi
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: dist/*
+          generate_release_notes: true

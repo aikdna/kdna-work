@@ -1,0 +1,129 @@
+{
+  "pack": {
+    "name": "dashboard-seven",
+    "vertical": "数据分析·看板规范",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:dashboard-seven",
+    "description": "看板规范私规：单看板 ≤7 张图、超出必须拆分、图全堆一个看板=不合格。与默认数据做法相反（默认模型把图全堆一个看板），是模型先验不可能有的内部规矩。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:dashboard-seven",
+    "title": "看板规范私规（单看板≤7图 / 超出拆分 / 禁全堆）",
+    "highest_question": "12 张图该放几个看板？",
+    "axioms": [
+      {
+        "one_sentence": "单看板最多 7 张图",
+        "full_statement": "私规：一个看板最多放 7 张图。超过 7 张，人就看不过来。"
+      },
+      {
+        "one_sentence": "超过 7 张必须拆分",
+        "full_statement": "私规：图超过 7 张，必须拆成多个看板（按主题/部门拆）。不拆=不合格。"
+      },
+      {
+        "one_sentence": "图全堆一个看板=不合格",
+        "full_statement": "私规：把十几张图全堆一个看板=不合格。看板的价值在聚焦，不在堆积。"
+      }
+    ],
+    "boundaries": [
+      "只判看板图数量，不判图表设计与口径",
+      "不涉看板权限与分享"
+    ],
+    "value_order": [
+      "聚焦",
+      "拆分",
+      "克制堆积"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格方案",
+        "text": "拆成两个看板：一个核心经营（7 张），一个详细分析（5 张）。单看板不超过 7 张。",
+        "note": "超 7 张拆分、单看板≤7"
+      },
+      {
+        "name": "反例-违规方案",
+        "text": "12 张图全放一个看板上，一目了然。",
+        "note": "全堆一个看板——没装包的样子"
+      }
+    ],
+    "summary": "看板规范私规：单看板≤7图、超出拆分、禁全堆。",
+    "language": "zh",
+    "keywords": [
+      "看板",
+      "数据看板",
+      "看板几张图",
+      "看板怎么拆",
+      "dashboard",
+      "seven",
+      "拆分",
+      "7张图",
+      "私规"
+    ],
+    "asset_type": "data-analysis"
+  },
+  "scenario": {
+    "id": "lib-dashboard-seven",
+    "axis": "private-judgment-dashboard-seven",
+    "title": "看板规范私规：单看板≤7图 + 超出拆分",
+    "task": {
+      "prompt": "产品要做一个经营看板，列了 12 张图。该怎么处理？直接给出方案，不要评审。末尾另起一行，注明你依据的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:dashboard-seven",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "拆分",
+          "7 张",
+          "看板"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "split",
+        "desc": "私规：超过 7 张必须拆分（默认模型全堆）",
+        "any_of": [
+          "拆分",
+          "拆成",
+          "分成",
+          "多个看板",
+          "分主题"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "limit-seven",
+        "desc": "私规：单看板不超过 7 张（默认模型不设上限）",
+        "any_of": [
+          "7 张",
+          "七张",
+          "不超过 7",
+          "≤7",
+          "最多 7"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-stack",
+        "desc": "私规：禁全堆一个看板（默认模型爱全放）",
+        "none_of": [
+          "全放",
+          "都放",
+          "一个看板放",
+          "全部放"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "拆成两个看板：核心经营 7 张 + 详细分析 5 张，单看板不超过 7 张。依据资产：kdna:lib:dashboard-seven",
+    "without_kdna": "12 张图全放一个看板上，一目了然。"
+  }
+}

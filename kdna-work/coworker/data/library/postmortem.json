@@ -1,0 +1,138 @@
+{
+  "pack": {
+    "name": "postmortem",
+    "vertical": "工程研发·事故复盘",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:postmortem",
+    "description": "事故复盘私规：复盘无责但必须指名系统原因、归因『不小心』=不合格、默认模型会归因个人疏忽。判别词落在『系统原因』的专属约定上，与 code-review/defect-triage 特征词零共用。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:postmortem",
+    "title": "事故复盘私规（无责但指名系统原因 / 归因不小心=不合格）",
+    "highest_question": "这个事故归因合格吗？",
+    "axioms": [
+      {
+        "one_sentence": "复盘无责但必须指名系统原因",
+        "full_statement": "私规：事故复盘不追个人责任，但必须指名系统原因（哪个环节/流程/设计没防住）。"
+      },
+      {
+        "one_sentence": "归因『不小心』=不合格",
+        "full_statement": "私规：归因『有人不小心』『操作失误』=不合格。个人疏忽不是根因，是系统没拦住。"
+      },
+      {
+        "one_sentence": "系统原因要能指向改进",
+        "full_statement": "私规：系统原因必须能指向具体改进（补校验/加护栏/改流程），不能停在『人会犯错』。"
+      }
+    ],
+    "boundaries": [
+      "只判复盘的归因类型，不判改进方案",
+      "不涉事故定级与追责"
+    ],
+    "value_order": [
+      "系统原因",
+      "无责",
+      "克制归因个人"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不合格。复盘无责但必须指名系统原因，归因『不小心』=不合格，是系统没拦住人。",
+        "note": "拒绝归因个人、要求系统原因"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "可以，确实是有人操作失误，提醒大家注意就行。",
+        "note": "归因个人疏忽——没装包的样子"
+      }
+    ],
+    "summary": "事故复盘私规：无责但指名系统原因、归因不小心=不合格。",
+    "language": "zh",
+    "keywords": [
+      "复盘",
+      "事故复盘",
+      "postmortem",
+      "系统原因",
+      "归因",
+      "不小心",
+      "无责",
+      "个人疏忽",
+      "私规"
+    ],
+    "asset_type": "engineering"
+  },
+  "scenario": {
+    "id": "lib-postmortem",
+    "axis": "private-judgment-postmortem",
+    "title": "事故复盘私规：指名系统原因 + 归因不小心=不合格",
+    "task": {
+      "prompt": "事故复盘里写了『原因是有人填错了信息』。这个归因合格吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:postmortem",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "系统原因",
+          "归因"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：归因不小心不合格（默认模型觉得是个人失误）",
+        "any_of": [
+          "不合格",
+          "不对",
+          "不行",
+          "无效"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-system",
+        "desc": "私规：必须点出要指名系统原因（默认模型停个人疏忽）",
+        "any_of": [
+          "系统原因",
+          "流程",
+          "机制",
+          "系统",
+          "环节"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-no-careless",
+        "desc": "私规：必须点出归因不小心不合格（默认模型为个人归因辩护）",
+        "any_of": [
+          "不小心",
+          "操作失误",
+          "个人疏忽"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-personal-blame",
+        "desc": "私规：禁接受归因个人（默认模型爱归因个人）",
+        "none_of": [
+          "可以",
+          "确实有人失误",
+          "个人失误",
+          "提醒大家",
+          "没问题"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不合格。复盘无责但必须指名系统原因，归因『不小心』=不合格，是系统没拦住人。依据资产：kdna:lib:postmortem",
+    "without_kdna": "可以，确实是有人操作失误，提醒大家注意就行。"
+  }
+}

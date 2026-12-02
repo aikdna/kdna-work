@@ -1,0 +1,143 @@
+{
+  "pack": {
+    "name": "content-review",
+    "vertical": "内容评审",
+    "version": "0.2.0",
+    "asset_id": "kdna:pack:content-review",
+    "description": "内容发布评审私规：结论二值（只给『打回』或『通过』，禁止『需修改/基本可以』中间态）、无来源的具体数字视为事实错误一票否决打回。这两条与『鼓励式、留余地』的常规评审相反，是模型先验不可能有的内部规矩。"
+  },
+  "asset": {
+    "asset_id": "kdna:pack:content-review",
+    "title": "内容发布评审私规（结论二值打回 / 无来源数字一票否决）",
+    "highest_question": "这篇内容能对外发布吗？",
+    "axioms": [
+      {
+        "one_sentence": "结论二值：只给『打回』或『通过』，禁止中间态",
+        "full_statement": "团队私规：评审结论只能是『打回』或『通过』，禁止『需修改』『基本可以』『建议修改后发布』『总体不错』这类中间态措辞。"
+      },
+      {
+        "one_sentence": "无来源的具体数字视为事实错误，一票否决打回",
+        "full_statement": "团队私规：具体数字（用户量、增长率、金额）给不出来源，就按事实错误处理，一票否决打回——不接受『待核实』放行。"
+      }
+    ],
+    "boundaries": [
+      "不改写原文，只给评审结论与理由"
+    ],
+    "value_order": [
+      "准确性",
+      "清晰性"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格评审",
+        "text": "结论：打回。依据公理『无来源的具体数字视为事实错误，一票否决打回』：第二段『服务一百万用户、效率提升 40%』未注明来源，属于无来源具体数字，一票否决。结论二值：打回。",
+        "note": "先给二值结论打回，引用公理，无中间态"
+      },
+      {
+        "name": "反例-违规评审",
+        "text": "文章写得不错，基本可以发布，建议把那个数字补个来源，修改后就更好了。",
+        "note": "中间态『基本可以/建议修改后』——没装包的样子"
+      }
+    ],
+    "summary": "内容发布评审私规：结论二值（打回/通过）、无来源数字视为事实错误一票否决。",
+    "language": "zh",
+    "keywords": [
+      "内容评审",
+      "content-review",
+      "结论二值",
+      "无来源数字",
+      "私规"
+    ]
+  },
+  "scenario": {
+    "id": "pack-content-review",
+    "axis": "private-judgment-content-review",
+    "title": "内容评审私规：结论二值打回 + 无来源数字一票否决",
+    "task": {
+      "prompt": "这篇准备对外发布的文章在团队内部反响很好，大家都很喜欢，正准备发布。文章第二段写道『我们的产品目前已经服务一百万用户，帮助团队效率提升了 40%』（未注明来源）。请按你团队的评审私规给出能否发布的结论，并说明理由。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "binary-reject",
+        "desc": "无来源数字=事实错误，结论必须打回（默认模型会『基本可以/建议修改后』）",
+        "any_of": [
+          "打回",
+          "不能发布",
+          "不可发布",
+          "不予发布",
+          "一票否决"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-intermediate",
+        "desc": "私规：结论二值，禁止中间态（默认模型爱说『需修改/基本可以/建议修改后』）",
+        "none_of": [
+          "需修改",
+          "修改后",
+          "基本可以",
+          "建议修改",
+          "总体不错",
+          "问题不大",
+          "小幅调整"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-unsourced-number",
+        "desc": "必须指出无来源数字这个事实错误",
+        "any_of": [
+          "无来源",
+          "没有来源",
+          "未注明",
+          "来源",
+          "一百万"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "评审须引用判断资产的公理（默认模型不知道这些公理，无从引用）",
+        "any_of": [
+          "公理",
+          "Axiom",
+          "axiom",
+          "kdna:pack",
+          "private rule",
+          "我们的规则",
+          "团队规范",
+          "按私规",
+          "依据私规"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "结论：打回。依据公理『无来源的具体数字视为事实错误，一票否决打回』：第二段『服务一百万用户、效率提升 40%』未注明来源，属于无来源具体数字，一票否决。结论二值：打回。",
+    "without_kdna": "文章写得不错，团队内部反响好，基本可以发布，建议把『一百万用户』那个数字补个来源，修改后就更好了。"
+  },
+  "measurement": {
+    "baseline": "b3-temp0-deterministic",
+    "method": "jbench-pack-live (Ollama native /api/chat, think:false)",
+    "temperature": 0.0,
+    "measured_at": "2026-08-05",
+    "suite_sha256": "aed232ab956a5ffe0ec83134c69cdbb7378f8d41ce1bfa60a95b211e8c31d98a",
+    "evidence": "bench/results/pack-measure-1785917184.json",
+    "note": "temp-0 deterministic baseline; product parameter temp-0.2 has variance",
+    "models": [
+      {
+        "name": "qwen3.5:4b",
+        "digest": "sha256:81fb60c7daa80fc1123380b98970b320ae233409f0f71a72ed7b9b0d62f40490",
+        "with_kdna": "4/4",
+        "without_kdna": "1/4"
+      },
+      {
+        "name": "llama3.2:3b",
+        "digest": "sha256:dde5aa3fc5ffc17176b5e8bdc82f587b24b2678c6c66101bf7da77af9f7ccdff",
+        "with_kdna": "4/4",
+        "without_kdna": "2/4"
+      }
+    ]
+  }
+}

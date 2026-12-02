@@ -1,0 +1,78 @@
+.kdna-file-collection { container: kdna-files / inline-size; max-width: 760px; margin: 0 auto; padding: 14px 0 30px; }
+.kdna-file-collection :is(button, input, select), .kdna-file-overview button { font: inherit; }
+.kdna-file-collection :is(button, summary) { touch-action: manipulation; }
+.kdna-file-collection :is(button, input, select, summary):focus-visible,
+.kdna-file-overview summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.kdna-file-intro { max-width: 640px; color: var(--muted); font-size: 13px; line-height: 1.9; margin: 0 0 28px; }
+.kdna-file-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 22px; }
+.kdna-file-search { display: flex; align-items: center; gap: 9px; flex: 1 1 230px; min-width: 0; min-height: 42px; padding: 8px 11px; border: 1px solid var(--line-strong); border-radius: 8px; color: var(--muted); }
+.kdna-file-search input { width: 100%; min-width: 0; border: 0; background: transparent; color: var(--ink); outline: none; font-size: 13px; }
+.kdna-file-search:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+.kdna-file-search > svg { flex-shrink: 0; }
+.kdna-file-filter-toggle, .kdna-file-text-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 7px 0; color: var(--muted); font-size: 12px; }
+.kdna-file-filter-toggle:hover, .kdna-file-text-button:hover { color: var(--ink); }
+.kdna-file-filter-toggle > span { color: var(--ink); font-variant-numeric: tabular-nums; }
+.kdna-file-filter-toggle > svg { transition: transform .15s; }
+.kdna-file-filter-toggle[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.kdna-file-filter-fields { padding: 0 0 22px; margin-bottom: 15px; border-bottom: 1px solid var(--line); }
+.kdna-file-filter-fields[hidden] { display: none; }
+.kdna-file-filter-selects { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.kdna-file-filter-selects label { display: flex; flex-direction: column; gap: 8px; color: var(--muted); font-size: 12px; }
+.kdna-file-filter-selects select { width: 100%; min-width: 0; min-height: 40px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 7px; color: var(--ink); background: var(--paper); }
+.kdna-file-location-filter { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 15px; }
+.kdna-file-location-filter button { min-height: 38px; color: var(--muted); font-size: 12px; border-bottom: 1px solid transparent; }
+.kdna-file-location-filter button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+.kdna-file-location-filter span { margin-left: 7px; font-size: var(--text-micro); color: var(--muted); }
+.kdna-file-access-help { color: var(--muted); font-size: 12px; margin-top: 18px; }
+.kdna-file-access-help summary { cursor: pointer; min-height: 36px; }
+.kdna-file-access-help > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 22px; padding: 12px 0; }
+.kdna-file-access-help strong { font-weight: 500; color: var(--ink); }
+.kdna-file-access-help p { line-height: 1.85; margin: 6px 0 0; }
+.kdna-file-list { list-style: none; padding: 0; margin: 0; }
+.kdna-file-list li { border-bottom: 1px solid var(--line); }
+.kdna-file-list li:first-child { border-top: 1px solid var(--line); }
+.kdna-file-list button { display: flex; align-items: center; gap: 16px; width: 100%; padding: 20px 4px; min-height: 82px; text-align: left; }
+.kdna-file-list button:hover { background: var(--panel); }
+.kdna-file-list button > svg { flex-shrink: 0; color: var(--muted); }
+.kdna-file-list button > span { flex: 1; min-width: 0; }
+.kdna-file-list strong { display: block; color: var(--ink); font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
+.kdna-file-list button > span > span { display: block; color: var(--muted); font-size: 12px; line-height: 1.8; margin-top: 5px; overflow-wrap: anywhere; }
+.kdna-file-empty { display: flex; flex-direction: column; align-items: flex-start; padding: 34px 0 20px; }
+.kdna-file-empty > svg { color: var(--muted); margin-bottom: 22px; }
+.kdna-file-empty h2 { margin: 0 0 13px; color: var(--ink); font-size: 23px; font-weight: 500; line-height: 1.6; }
+.kdna-file-empty p { max-width: 530px; margin: 0; color: var(--muted); font-size: 14px; line-height: 1.9; }
+.kdna-file-empty .kdna-file-text-button { margin-top: 14px; }
+.kdna-file-secondary { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 8px 28px; margin-top: 32px; }
+.kdna-file-folder { flex: 1 1 280px; min-width: 0; color: var(--muted); font-size: 12px; }
+.kdna-file-folder summary { min-height: 40px; padding: 9px 0; cursor: pointer; }
+.kdna-file-folder p { margin: 8px 0; line-height: 1.9; overflow-wrap: anywhere; }
+.kdna-file-detail { padding-top: 8px; }
+.kdna-file-overview { max-width: 700px; padding: 8px 0 22px; }
+.kdna-file-overview h2 { font-size: 15px; font-weight: 500; color: var(--ink); margin: 0 0 13px; }
+.kdna-file-overview .kdna-file-title { font-size: 23px; line-height: 1.6; overflow-wrap: anywhere; margin-bottom: 25px; }
+.kdna-file-purpose { color: var(--ink); font-size: 16px; line-height: 1.95; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.kdna-file-information { margin-top: 32px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.kdna-file-information summary { min-height: 44px; padding: 12px 0; cursor: pointer; }
+.kdna-file-information dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 28px; margin: 17px 0 24px; }
+.kdna-file-information dt { color: var(--muted); font-size: 11px; }
+.kdna-file-information dd { margin: 7px 0 0; color: var(--ink); font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
+.kdna-file-information .kdna-file-path { grid-column: 1 / -1; }
+.kdna-file-access-info { padding: 17px 0 0; margin-top: 17px; border-top: 1px solid var(--line); }
+.kdna-file-access-info strong { color: var(--ink); font-weight: 500; }
+.kdna-file-access-info p { color: var(--muted); line-height: 1.85; margin: 7px 0 0; }
+.kdna-file-read-note { color: var(--muted); font-size: 12px; line-height: 1.9; margin: 5px 0 0; }
+@container kdna-files (max-width: 520px) {
+  .kdna-file-toolbar { gap: 8px 16px; }
+  .kdna-file-search { flex-basis: 100%; }
+  .kdna-file-search input { font-size: 16px; }
+  .kdna-file-filter-selects { grid-template-columns: 1fr; gap: 14px; }
+  .kdna-file-filter-selects select { font-size: 16px; }
+  .kdna-file-access-help > div { grid-template-columns: 1fr; }
+  .kdna-file-list button { gap: 12px; }
+  .kdna-file-empty h2 { font-size: 21px; }
+  .kdna-file-secondary { margin-top: 25px; }
+  .kdna-file-collection :is(button, summary) { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kdna-file-filter-toggle > svg { transition: none; }
+}

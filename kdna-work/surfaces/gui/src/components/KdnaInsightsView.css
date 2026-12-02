@@ -1,0 +1,96 @@
+.kdna-insights { container-name:kdna-insights; container-type:inline-size; width:100%; min-width:0; max-width:940px; margin:0 auto; padding:clamp(12px,3vh,30px) 0 36px; color:var(--ink); }
+.kdna-insights[hidden] { display:none; }
+.kdna-insights :is(button,input,textarea,select):focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.kdna-insights button { touch-action:manipulation; }
+.kdna-insights button:disabled { cursor:default; opacity:.55; }
+.kdna-insights-setup { max-width:620px; margin:0 auto; }
+.kdna-insights-setup-introduction,.kdna-insights-results-introduction { margin:0 0 28px; color:var(--muted); font-size:14px; line-height:1.9; }
+.kdna-insights-setup .kdna-insights-field { margin:24px 0 10px; }
+.kdna-insights-setup-note { margin:0; color:var(--muted); font-size:12px; line-height:1.8; }
+.kdna-insights-setup-domain-empty { margin:24px 0; }
+.kdna-insights-setup-domain-empty>h2 { margin:0; font-size:12px; font-weight:500; }
+.kdna-insights-setup-domain-empty>p { margin:8px 0 12px; font-size:13px; line-height:1.8; color:var(--muted); }
+.kdna-insights-setup .kdna-insights-form-actions { margin-top:26px; }
+.kdna-insights-setup-examples { margin-top:30px; padding-top:14px; border-top:1px solid var(--line); }
+.kdna-insights-status { min-height:0; margin:0; color:var(--muted); font-size:12px; line-height:1.8; }
+.kdna-insights-status:not(:empty) { margin:18px 0; }
+.kdna-insights-primary,.kdna-insights-secondary,.kdna-insights-text { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:36px; font-size:12px; line-height:1.6; border-radius:8px; padding:8px 13px; }
+.kdna-insights-primary { border:1px solid var(--ink); background:var(--ink); color:var(--paper); font-weight:500; }
+.kdna-insights-primary:hover { opacity:.86; }
+.kdna-insights-secondary { border:1px solid var(--line-strong); background:transparent; }
+.kdna-insights-secondary:hover:not(:disabled) { background:var(--panel); }
+.kdna-insights-text { color:var(--muted); padding-inline:6px; }
+.kdna-insights-text:hover { color:var(--ink); }
+.kdna-insights-example-note { display:flex; align-items:center; justify-content:space-between; gap:20px; border-block:1px solid var(--line); padding:15px 0; color:var(--muted); font-size:12px; line-height:1.8; }
+.kdna-insights-example-note p { margin:0; }
+.kdna-insights-example-note p>span { display:inline-block; margin-right:9px; color:var(--ink); font-weight:500; }
+.kdna-insights-example-note button { flex-shrink:0; }
+.kdna-insights-filters { display:flex; gap:18px; align-items:end; margin:25px 0 14px; }
+.kdna-insights-filters h3 { margin:0 auto 5px 0; flex-shrink:0; font-size:16px; font-weight:500; font-variant-numeric:tabular-nums; }
+.kdna-insights-filters h3>span { color:var(--muted); font-size:12px; font-weight:400; }
+.kdna-insights-filters label { display:grid; gap:6px; min-width:0; width:170px; font-size:11px; color:var(--muted); }
+.kdna-insights :is(select,input,textarea) { min-width:0; width:100%; border:1px solid var(--line-strong); border-radius:7px; background:var(--paper); color:var(--ink); font:inherit; padding:9px 11px; }
+.kdna-insights select { min-height:38px; font-size:12px; }
+.kdna-insights select:disabled { color:var(--muted); background:var(--panel); cursor:not-allowed; }
+.kdna-insights textarea { resize:vertical; line-height:1.8; }
+.kdna-insights-no-matches { text-align:center; padding:32px 16px; color:var(--muted); font-size:13px; line-height:1.8; }
+.kdna-insights-record { min-width:0; border-bottom:1px solid var(--line); }
+.kdna-insights-record-toggle { display:flex; align-items:center; gap:24px; width:100%; min-width:0; padding:23px 0; text-align:left; }
+.kdna-insights-record-toggle>svg { flex-shrink:0; color:var(--muted); }
+.kdna-insights-record-heading { min-width:0; flex:1; }
+.kdna-insights-record-meta { display:flex; flex-wrap:wrap; gap:5px 12px; margin-bottom:8px; color:var(--muted); font-size:11px; }
+.kdna-insights-record-meta>span:first-child { color:var(--accent); }
+.kdna-insights-record-heading strong { display:block; font-size:17px; font-weight:500; line-height:1.7; }
+.kdna-insights-record-context { display:block; margin-top:7px; color:var(--muted); font-size:12px; line-height:1.8; }
+.kdna-insights-record-body { padding:0 0 26px; }
+.kdna-insights-record-body p,.kdna-insights-record-body blockquote { margin:8px 0 0; font-size:13px; line-height:1.9; white-space:pre-wrap; overflow-wrap:anywhere; }
+.kdna-insights-record-body h4 { margin:0; font-size:12px; font-weight:500; line-height:1.7; }
+.kdna-insights-evidence { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.16fr); gap:28px; padding:24px; background:var(--panel); border-radius:10px; }
+.kdna-insights-evidence.is-editing { grid-template-columns:1fr; }
+.kdna-insights-source blockquote { border-left:2px solid var(--line-strong); padding-left:14px; margin-top:10px; }
+.kdna-insights-details { margin-top:20px; padding-top:4px; border-top:1px solid var(--line); }
+.kdna-insights-disclosure { display:flex; align-items:center; gap:12px; width:100%; min-height:44px; padding:10px 0; text-align:left; color:var(--muted); font-size:12px; line-height:1.7; }
+.kdna-insights-disclosure>span { flex:1; min-width:0; }
+.kdna-insights-disclosure small { display:inline-block; margin-left:12px; font-size:11px; }
+.kdna-insights-disclosure>svg { flex-shrink:0; transform:rotate(-90deg); }
+.kdna-insights-disclosure[aria-expanded="true"]>svg { transform:none; }
+.kdna-insights-disclosure:hover { color:var(--ink); }
+.kdna-insights-disclosure-content[hidden] { display:none; }
+.kdna-insights-detail-section { margin:16px 0; }
+.kdna-insights-clarification { margin-top:23px; padding-left:15px; border-left:2px solid var(--line-strong); }
+.kdna-insights-clarification h4:not(:first-child) { margin-top:18px; }
+.kdna-insights-details .kdna-insights-disclosure-content { padding-bottom:14px; }
+.kdna-insights-record-body .kdna-insights-edited { font-size:11px; color:var(--muted); margin-top:16px; }
+.kdna-insights-editor { margin-top:18px; }
+.kdna-insights-editor>.kdna-insights-disclosure { border-block:1px solid var(--line); }
+.kdna-insights-review-question strong { display:block; font-size:12px; font-weight:500; margin-bottom:6px; }
+.kdna-insights-field { display:grid; gap:8px; margin:18px 0; font-size:13px; }
+.kdna-insights-field>span { font-size:12px; font-weight:500; }
+.kdna-insights-form-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:10px; margin-top:20px; }
+.kdna-insights-record-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px 14px; margin-top:18px; }
+.kdna-insights-decisions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.kdna-insights-organize>.kdna-insights-disclosure-content:not([hidden]) { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:4px 0 10px; }
+.kdna-insights-domain { display:flex; align-items:center; gap:10px; min-width:0; max-width:100%; color:var(--muted); font-size:11px; }
+.kdna-insights-domain>span { flex-shrink:0; }
+.kdna-insights-domain select { width:180px; max-width:100%; }
+.kdna-insights-record-body .kdna-insights-keep-note { font-size:11px; color:var(--muted); margin:12px 0 0; }
+.kdna-insights-destination { margin-top:24px; padding:24px; border:1px solid var(--line-strong); border-radius:10px; }
+.kdna-insights-destination>h4 { font-size:15px; }
+.kdna-insights-destination>p { color:var(--muted); }
+.kdna-insights-record-body .kdna-insights-target-note { font-size:12px; }
+.kdna-insights-record-body .kdna-insights-error { color:var(--ink); border-left:2px solid var(--accent); padding-left:10px; }
+@container kdna-insights (max-width:600px) {
+  .kdna-insights-example-note { align-items:start; gap:8px; flex-direction:column; }
+  .kdna-insights-filters { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:14px; }
+  .kdna-insights-filters h3 { grid-column:1/-1; }
+  .kdna-insights-filters label { width:auto; }
+  .kdna-insights-evidence { grid-template-columns:1fr; gap:25px; padding:19px 17px; }
+  .kdna-insights-record-toggle { gap:14px; padding:20px 0; }
+  .kdna-insights-record-heading strong { font-size:16px; }
+  .kdna-insights-disclosure small { display:block; margin-left:0; }
+  .kdna-insights-domain { width:100%; }
+  .kdna-insights-domain select { flex:1; width:auto; }
+  .kdna-insights :is(input,textarea) { font-size:16px; }
+  .kdna-insights select,.kdna-insights-primary,.kdna-insights-secondary,.kdna-insights-text { min-height:44px; }
+  .kdna-insights-destination { padding:19px 17px; }
+}

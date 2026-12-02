@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>从一个问题，到一组作品 · KDNA Work 动画样片</title>
+  <link rel="stylesheet" href="tokens.css">
+  <style>
+    :root { color-scheme: light; --canvas: var(--panel); --wash: var(--paper); --blue: var(--accent); --blue-soft: var(--accent-soft); }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+    button, input { font: inherit; }
+    button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    button:focus-visible, input:focus-visible, summary:focus-visible, .stage:focus-visible, .back-link:focus-visible { outline: 3px solid var(--blue); outline-offset: 4px; }
+    button, input[type="range"] { touch-action: manipulation; }
+    .page { width: min(1160px, calc(100% - 64px)); margin: 0 auto; padding: 48px 0 42px; }
+    .back-link { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: -16px 0 14px; font-size: 12px; color: var(--muted); text-decoration: none; }
+    .back-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
+    .page-header { display: flex; justify-content: space-between; align-items: flex-end; gap: 28px; margin-bottom: 24px; }
+    .eyebrow { margin: 0 0 8px; font-size: 11px; letter-spacing: .17em; color: var(--muted); text-transform: uppercase; }
+    h1 { margin: 0; font-size: clamp(23px, 3vw, 32px); font-weight: 560; letter-spacing: -.04em; line-height: 1.4; }
+    .edition { flex: none; margin-bottom: 4px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+    .edition span + span { margin-left: 15px; padding-left: 15px; border-left: 1px solid #d4d8dd; }
+    .player { background: var(--canvas); border: 1px solid #e0e3e7; border-radius: 18px; overflow: hidden; box-shadow: 0 12px 40px #26304105; }
+    .stage { container-type: inline-size; position: relative; width: 100%; aspect-ratio: 16 / 9; isolation: isolate; overflow: hidden; background: var(--canvas); }
+    .stage-brand { position: absolute; z-index: 10; left: 6.2%; top: 5.7%; display: flex; gap: .8cqw; align-items: center; font-size: 1.44cqw; font-weight: 560; letter-spacing: -.02em; }
+    .stage-brand img { width: 2cqw; height: 2cqw; }
+    .chapter-count { position: absolute; z-index: 10; right: 6.2%; top: 6.3%; font: 1.1cqw/1.4 var(--sans); color: #757b83; font-variant-numeric: tabular-nums; letter-spacing: .12em; }
+    .chapter-count strong { color: var(--ink); font-weight: 500; }
+    .stage-footer { position: absolute; z-index: 10; bottom: 5.3%; left: 6.2%; right: 6.2%; display: flex; justify-content: space-between; align-items: center; color: #777e86; font-size: 1.04cqw; letter-spacing: .03em; }
+    .stage-footer .theme { color: #555d67; }
+    .stage-footer .theme span { color: #9ba1a8; margin-right: 1cqw; }
+    .stage-progress { position: absolute; z-index: 12; left: 0; bottom: 0; height: 2px; width: 0; background: var(--blue); }
+    .scene { position: absolute; inset: 0; opacity: 0; pointer-events: none; will-change: opacity, transform; }
+    .scene.is-current { opacity: 1; }
+    .copy { position: absolute; left: 6.2%; top: 22%; width: 51%; }
+    .kicker { margin: 0 0 1.1cqw; font-size: 1.12cqw; color: #6c737c; letter-spacing: .12em; }
+    h2 { font-size: 4.9cqw; font-weight: 520; line-height: 1.29; letter-spacing: -.055em; margin: 0; }
+    h2 em { font-style: normal; color: var(--blue); }
+    .support { font-size: 1.35cqw; color: #757c84; line-height: 1.8; margin: 1.7cqw 0 0; }
+    .illustration { position: absolute; object-fit: contain; height: auto; left: 5.8%; bottom: 12%; width: 51%; }
+    .source-pack { position: absolute; right: 7%; top: 26%; width: 29%; }
+    .source-note { font-size: 1.12cqw; color: #7b828a; margin: 0 0 1.5cqw .2cqw; }
+    .source-sheet { display: flex; align-items: center; gap: 1.3cqw; background: #fafbfc; border: 1px solid var(--line); padding: 1.1cqw 1.4cqw; margin-top: .75cqw; border-radius: .7cqw; }
+    .source-sheet img { width: 3cqw; height: 3.75cqw; }
+    .source-sheet strong { display: block; font-size: 1.4cqw; font-weight: 500; }
+    .source-sheet span { display: block; margin-top: .15cqw; font-size: 1cqw; color: #80868f; }
+    .source-pack::after { content: "从已有材料开始"; display: block; margin-top: 1.6cqw; color: #8a9098; font-size: 1cqw; text-align: right; }
+    .co-notes { position: absolute; right: 7%; top: 27%; width: 33%; }
+    .utterance { margin: 0 0 1.5cqw; padding-left: 1.5cqw; border-left: 2px solid #dce1e7; }
+    .utterance .speaker { display: block; font-size: 1cqw; color: #858b94; margin-bottom: .5cqw; }
+    .utterance p { font-size: 1.6cqw; line-height: 1.65; margin: 0; letter-spacing: -.02em; }
+    .utterance.is-judgment { margin-top: 2cqw; border-color: var(--blue); }
+    .utterance.is-judgment p { color: var(--blue); }
+    .joint-label { display: inline-flex; align-items: center; gap: .55cqw; margin-top: .5cqw; color: #7b838e; font-size: 1cqw; }
+    .joint-label::before { content: ""; width: .38cqw; height: .38cqw; border-radius: 50%; background: #9ea6b1; }
+    .selection-copy { position: absolute; top: 19.5%; left: 6.2%; }
+    .selection-copy h2 { font-size: 4.4cqw; }
+    .selection-copy .support { margin-top: 1cqw; }
+    .judgment-file { position: absolute; top: 44%; left: 12%; text-align: center; }
+    .judgment-file img { display: block; width: 10cqw; height: 12.5cqw; margin: 0 auto 1cqw; }
+    .judgment-file strong { font-size: 1.2cqw; font-weight: 500; }
+    .judgment-file small { display: block; color: #8b929b; font-size: .98cqw; margin-top: .25cqw; }
+    .choices { position: absolute; left: 36%; right: 7%; top: 42%; }
+    .choice { display: flex; align-items: center; gap: 1.4cqw; min-height: 5cqw; padding: 1cqw 1.5cqw; margin-bottom: .7cqw; border: 1px solid #e5e8ec; border-radius: .65cqw; font-size: 1.45cqw; color: #8d939b; }
+    .choice .marker { width: 1.25cqw; height: 1.25cqw; border: 1px solid #cbd1d9; border-radius: 50%; flex: none; }
+    .choice.selected { background: var(--blue-soft); border-color: #bdcff8; color: #225ccf; }
+    .choice.selected .marker { background: var(--blue); border-color: var(--blue); box-shadow: inset 0 0 0 .32cqw #eef4ff; }
+    .choice .scope { margin-left: auto; flex: none; font-size: 1cqw; }
+    .works-copy { top: 20%; width: 72%; }
+    .works-copy h2 { font-size: 4.45cqw; }
+    .works { position: absolute; left: 6.2%; right: 6.2%; bottom: 14%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4cqw; }
+    .work { position: relative; min-width: 0; padding-top: 1.4cqw; border-top: 1px solid #dce1e7; }
+    .work-heading { display: flex; align-items: center; gap: 1.1cqw; margin-bottom: 1.45cqw; }
+    .work-heading img { width: 3.8cqw; height: 4.75cqw; }
+    .work-heading strong { font-size: 1.55cqw; font-weight: 500; }
+    .work-heading small { display: block; font-size: 1.05cqw; color: #7d848e; margin-top: .2cqw; }
+    .work-preview { min-height: 4.8cqw; padding-left: .25cqw; }
+    .work-preview .sample-title { margin: 0 0 .65cqw; font-size: 1.3cqw; letter-spacing: -.03em; }
+    .text-line { display: block; width: 89%; height: 1px; background: #ccd2da; margin-top: .55cqw; }
+    .text-line.short { width: 58%; }
+    .slide-example { display: flex; gap: .7cqw; align-items: center; color: #858c95; font-size: 1cqw; }
+    .slide-example i { display: inline-block; width: 1.9cqw; height: 1.9cqw; border: 1px solid #9aa3af; border-radius: 50%; }
+    .slide-example i:last-of-type { width: 1.2cqw; height: 1.2cqw; border-color: #b0b9c7; }
+    .film-example { display: flex; align-items: center; gap: .5cqw; }
+    .film-example span { border: 1px solid #d1d7df; width: 4cqw; height: 2.4cqw; background: #fafbfc; border-radius: .2cqw; }
+    .film-example span:nth-child(2) { border-color: #9ebbef; background: #eff4fc; }
+    .revision-copy { width: 46%; }
+    .revision-copy h2 { font-size: 4.7cqw; }
+    .revision-art { width: 43%; left: 5.5%; bottom: 14%; }
+    .revision-page { position: absolute; top: 24%; right: 6.6%; width: 39%; padding: 2.1cqw; border: 1px solid #e0e5eb; background: #fcfcfd; border-radius: .7cqw; }
+    .page-label { font-size: 1cqw; color: #8a919b; margin: 0 0 1.5cqw; display: flex; gap: .6cqw; align-items: center; }
+    .page-label img { width: 1.6cqw; height: 2cqw; }
+    .original-text { margin: 0 0 1.35cqw; font-size: 1.3cqw; line-height: 1.9; color: #949ba5; text-decoration: line-through; text-decoration-color: #b8bec7; }
+    .new-text { margin: 0; font-size: 1.8cqw; line-height: 1.75; letter-spacing: -.025em; }
+    .new-text span { background: linear-gradient(transparent 72%, #dfeaff 72%); }
+    .feedback { margin: 1.8cqw 0 0; padding-top: 1.2cqw; border-top: 1px solid #e6e9ee; color: var(--blue); font-size: 1.18cqw; }
+    .feedback small { display: block; color: #7d8796; font-size: .9cqw; margin-bottom: .3cqw; }
+    .continuity-copy { top: 21%; width: 58%; }
+    .continuity-copy h2 { font-size: 4.5cqw; }
+    .continuity-copy .support { max-width: 31cqw; }
+    .continuity-art { left: 5.5%; bottom: 12%; width: 53%; }
+    .continuity-note { position: absolute; right: 6.2%; top: 27%; width: 30%; }
+    .continuity-note .confirmed { font-size: 1cqw; color: #778393; display: block; margin-bottom: .7cqw; }
+    .continuity-note .note-main { display: flex; align-items: center; gap: 1.2cqw; }
+    .continuity-note img { width: 4.2cqw; height: 5.25cqw; flex: none; }
+    .continuity-note p { margin: 0; font-size: 1.75cqw; line-height: 1.6; color: var(--blue); letter-spacing: -.025em; }
+    .next-piece { padding-top: 2cqw; margin-top: 2cqw; border-top: 1px solid #dde3ec; }
+    .next-piece small { display: block; margin-bottom: .65cqw; font-size: 1cqw; color: #8d96a2; }
+    .next-piece strong { font-size: 1.4cqw; font-weight: 500; line-height: 1.6; }
+    .controls { padding: 20px 26px 0; border-top: 1px solid #edf0f3; }
+    .control-row { display: flex; align-items: center; gap: 13px; }
+    .play-button, .replay-button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; border-radius: 999px; min-height: 44px; border: 0; }
+    .play-button { background: var(--ink); color: #fff; min-width: 110px; padding: 0 20px; font-size: 13px; }
+    .play-button:hover { background: #3a414b; }
+    .play-symbol { width: 14px; font-size: 13px; line-height: 1; text-align: center; }
+    .replay-button { background: transparent; padding: 0 11px; color: #68717e; font-size: 13px; }
+    .replay-button:hover { background: var(--wash); color: var(--ink); }
+    .replay-button img { width: 16px; height: 16px; opacity: .6; }
+    .time { margin-left: auto; font-size: 12px; color: #727b87; font-variant-numeric: tabular-nums; }
+    .time strong { font-weight: 500; color: #2c3440; }
+    .timeline-wrap { display: flex; align-items: center; gap: 14px; margin: 12px 0 10px; }
+    .timeline-wrap label { font-size: 11px; color: #7c8591; flex: none; }
+    input[type="range"] { --position: 0%; display: block; width: 100%; height: 32px; margin: 0; padding: 0; cursor: pointer; accent-color: var(--blue); background: transparent; -webkit-appearance: none; appearance: none; }
+    input[type="range"]::-webkit-slider-runnable-track { height: 3px; background: linear-gradient(to right, var(--blue) var(--position), #e3e7ee var(--position)); border-radius: 2px; }
+    input[type="range"]::-webkit-slider-thumb { appearance: none; -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; background: var(--blue); margin-top: -5.5px; box-shadow: 0 0 0 1px #2563eb; }
+    input[type="range"]::-moz-range-track { height: 3px; background: #e3e7ee; border-radius: 2px; }
+    input[type="range"]::-moz-range-progress { height: 3px; background: var(--blue); }
+    input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border: 2px solid #fff; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 1px #2563eb; }
+    .chapters { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 13px; }
+    .chapter { position: relative; display: flex; gap: 8px; align-items: center; min-height: 49px; padding: 0 0 9px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #767f8c; text-align: left; font-size: 12px; white-space: nowrap; }
+    .chapter .number { color: #a0a7b1; font-size: 10px; font-variant-numeric: tabular-nums; }
+    .chapter:hover { color: #222a35; }
+    .chapter[aria-current="step"] { color: var(--blue); border-bottom-color: var(--blue); }
+    .chapter[aria-current="step"] .number { color: var(--blue); }
+    .script-bar { display: grid; grid-template-columns: 136px 1fr auto; gap: 20px; align-items: start; padding: 24px 4px 19px; }
+    .script-label { font-size: 11px; line-height: 1.8; color: #737d89; letter-spacing: .02em; }
+    .script-label span { display: block; color: #9ba3ae; font-size: 10px; }
+    .script-line { margin: 0; font-size: 16px; line-height: 1.7; letter-spacing: -.015em; }
+    .playback-status { font-size: 11px; color: #88929e; white-space: nowrap; padding-top: 3px; }
+    .notes { display: flex; align-items: start; justify-content: space-between; gap: 25px; border-top: 1px solid #dfe4e9; padding-top: 18px; }
+    .boundary { max-width: 720px; font-size: 11px; line-height: 1.9; color: #838d99; margin: 0; }
+    .boundary strong { font-weight: 500; color: #626e7d; }
+    details { flex: none; width: 178px; font-size: 11px; color: #737e8b; }
+    summary { cursor: pointer; min-height: 30px; list-style-position: inside; }
+    .transcript-list { list-style: none; margin: 8px 0 0; padding: 0; }
+    .transcript-list li { margin: 0 0 13px; line-height: 1.8; }
+    .transcript-list time { display: block; color: #8a94a0; font-variant-numeric: tabular-nums; font-size: 10px; }
+    .motion-note, .asset-warning { font-size: 11px; color: #727d8a; margin: 12px 4px 0; }
+    .asset-warning { color: #9b471f; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    [hidden] { display: none !important; }
+    @media (max-width: 720px) {
+      .page { width: calc(100% - 28px); padding-top: 26px; }
+      .page-header { align-items: start; gap: 12px; margin-bottom: 17px; }
+      .eyebrow { font-size: 9px; }
+      .edition { font-size: 10px; padding-top: 8px; }
+      .edition span + span { margin-left: 8px; padding-left: 8px; }
+      .edition .ratio { display: none; }
+      .player { border-radius: 12px; }
+      .controls { padding: 14px 16px 0; }
+      .chapters { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 13px; padding-bottom: 7px; }
+      .chapter { min-height: 44px; font-size: 11px; padding-bottom: 0; }
+      .script-bar { grid-template-columns: 1fr auto; gap: 7px 15px; padding-top: 18px; }
+      .script-label { grid-column: 1; font-size: 10px; }
+      .script-label span { display: inline; margin-left: 8px; }
+      .script-line { grid-column: 1 / -1; grid-row: 2; font-size: 14px; }
+      .playback-status { grid-column: 2; grid-row: 1; font-size: 10px; }
+      .notes { display: block; }
+      details { margin-top: 16px; width: auto; }
+      .transcript-list { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .scene { transform: none !important; will-change: opacity; }
+      *, *::before, *::after { scroll-behavior: auto !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <a class="back-link" href="gallery.html"><span aria-hidden="true">←</span>返回视觉系统</a>
+    <header class="page-header">
+      <div><p class="eyebrow">KDNA Work / Motion study</p><h1>从一个问题，到一组作品</h1></div>
+      <div class="edition"><span>24 秒 · 6 场景</span><span class="ratio">16:9</span></div>
+    </header>
+
+    <section class="player" aria-label="24秒创作叙事动画播放器">
+      <div class="stage" id="stage" tabindex="0" role="region" aria-label="动画画面，空格播放或暂停。也可使用下方原生播放器控件。">
+        <div class="stage-brand"><img src="work-mark.svg" alt="" width="24" height="24"><span>KDNA Work</span></div>
+        <div class="chapter-count" aria-hidden="true"><strong id="chapterNumber">01</strong> / 06</div>
+
+        <section class="scene is-current" aria-label="第一场：从材料开始" data-scene="0">
+          <div class="copy"><p class="kicker">01 / 一个值得讲清楚的问题</p><h2>把复杂知识，<br>讲得更<em>清楚。</em></h2><p class="support">这次，写给刚接触这个主题的人。</p></div>
+          <img class="illustration" src="../illustrations/line/materials-workbench.png" alt="围绕已有材料展开创作的线条插画" width="2172" height="724">
+          <div class="source-pack"><p class="source-note">桌面上，已经有了一些线索。</p><div class="source-sheet"><img src="../icons/files/file-document-tile.svg" alt=""><div><strong>讲课笔记</strong><span>熟悉的例子与现场问题</span></div></div><div class="source-sheet"><img src="../icons/files/file-document-tile.svg" alt=""><div><strong>访谈摘录</strong><span>读者真正卡住的地方</span></div></div><div class="source-sheet"><img src="../icons/files/file-pdf-tile.svg" alt=""><div><strong>参考资料</strong><span>概念、依据与适用范围</span></div></div></div>
+        </section>
+
+        <section class="scene" aria-hidden="true" aria-label="第二场：与AI共同形成判断" data-scene="1">
+          <div class="copy"><p class="kicker">02 / 把经验说出来</p><h2>和 AI 一起，<br>把判断<em>推敲清楚。</em></h2></div>
+          <img class="illustration" src="../illustrations/line/judgment-co-create.png" alt="围绕经验与材料一起推敲的线条插画" width="2172" height="724">
+          <div class="co-notes"><div class="utterance"><span class="speaker">你的观察</span><p>“术语一多，<br>听众就跟不上了。”</p></div><div class="utterance is-judgment"><span class="speaker">一起推敲的判断</span><p>先给熟悉的例子，<br>再为概念命名。</p></div><span class="joint-label">保留依据，也说清适用条件</span></div>
+        </section>
+
+        <section class="scene" aria-hidden="true" aria-label="第三场：为本次创作选择适用判断" data-scene="2">
+          <div class="selection-copy"><p class="kicker">03 / 回到这一次的读者</p><h2>这一次，<em>选对判断。</em></h2><p class="support">面对初学者，先建立理解的入口。</p></div>
+          <div class="judgment-file"><img src="../icons/files/file-kdna-tile.svg" alt="KDNA判断文件"><strong>知识表达判断</strong><small>结合这次的目标使用</small></div>
+          <div class="choices" aria-label="判断选择示例"><div class="choice"><span class="marker" aria-hidden="true"></span><span>先解释完整的术语体系</span></div><div class="choice selected"><span class="marker" aria-hidden="true"></span><span>先给一个熟悉的例子</span><span class="scope">本次选用</span></div><div class="choice"><span class="marker" aria-hidden="true"></span><span>一次展开所有细节</span></div></div>
+        </section>
+
+        <section class="scene" aria-hidden="true" aria-label="第四场：把同一主题表达为文稿演示和短片" data-scene="3">
+          <div class="copy works-copy"><p class="kicker">04 / 让表达适合它的场合</p><h2>同一个主题，<br>长成不同的<em>作品。</em></h2></div>
+          <div class="works"><div class="work"><div class="work-heading"><img src="../icons/files/file-document-tile.svg" alt=""><div><strong>一篇文稿</strong><small>让读者读懂</small></div></div><div class="work-preview"><p class="sample-title">从一次没讲明白的经历说起</p><i class="text-line"></i><i class="text-line"></i><i class="text-line short"></i></div></div><div class="work"><div class="work-heading"><img src="../icons/files/file-slides-tile.svg" alt=""><div><strong>一组演示</strong><small>让听众跟上</small></div></div><div class="work-preview"><p class="sample-title">一个例子，一张图解</p><div class="slide-example" aria-hidden="true"><i></i><span>—</span><i></i><span>—</span><i></i></div></div></div><div class="work"><div class="work-heading"><img src="../icons/files/file-video-tile.svg" alt=""><div><strong>一支短片</strong><small>让观众看见</small></div></div><div class="work-preview"><p class="sample-title">把理解的过程讲出来</p><div class="film-example" aria-hidden="true"><span></span><span></span><span></span></div></div></div></div>
+        </section>
+
+        <section class="scene" aria-hidden="true" aria-label="第五场：在作品上反馈与修改" data-scene="4">
+          <div class="copy revision-copy"><p class="kicker">05 / 看到作品，再往前一步</p><h2>在作品上，<br>把想法<em>改准确。</em></h2><p class="support">指出具体一句，改给真实读者看。</p></div>
+          <img class="illustration revision-art" src="../illustrations/line/careful-revision.png" alt="围绕已有作品进行仔细修改的线条插画" width="2172" height="724">
+          <div class="revision-page"><p class="page-label"><img src="../icons/files/file-document-tile.svg" alt="">《把复杂知识讲清楚》· 文稿片段</p><p class="original-text">认知负荷涉及信息加工能力的限制。</p><p class="new-text"><span>一次说太多，<br>听众就很难跟上。</span></p><p class="feedback"><small>你的反馈</small>“把这句换成日常说法。”</p></div>
+        </section>
+
+        <section class="scene" aria-hidden="true" aria-label="第六场：下一次延续经过确认的判断" data-scene="5">
+          <div class="copy continuity-copy"><p class="kicker">06 / 让创作有来路，也有下一步</p><h2>下一次，从更清楚<br>的<em>判断</em>出发。</h2><p class="support">由你确认后，留给后续创作参考。</p></div>
+          <img class="illustration continuity-art" src="../illustrations/line/continue-work.png" alt="接续已有材料与作品开展下一次创作的线条插画" width="2172" height="724">
+          <div class="continuity-note"><span class="confirmed">经你确认的表达判断</span><div class="note-main"><img src="../icons/files/file-kdna-tile.svg" alt="KDNA判断文件"><p>先举例，<br>再命名。</p></div><div class="next-piece"><small>下一篇，同样认真地开始</small><strong>如何安排讲述顺序，<br>让读者更容易跟上？</strong></div></div>
+        </section>
+
+        <div class="stage-footer" aria-hidden="true"><div class="theme"><span>创作主题</span>把复杂知识讲清楚</div><span id="stagePhase">从材料开始</span></div>
+        <div class="stage-progress" id="stageProgress" aria-hidden="true"></div>
+      </div>
+
+      <div class="controls">
+        <div class="control-row"><button class="play-button" id="playButton" type="button" aria-label="播放24秒动画"><span class="play-symbol" id="playSymbol" aria-hidden="true">▶</span><span id="playLabel">播放样片</span></button><button class="replay-button" id="replayButton" type="button" aria-label="从头重播动画"><img src="../icons/lucide/rotate-ccw-clock.svg" alt="">重播</button><output class="time" aria-label="播放时间"><strong id="currentTime">00:00.0</strong><span> / 00:24</span></output></div>
+        <div class="timeline-wrap"><label for="timeline">时间轴</label><input id="timeline" type="range" min="0" max="24" step="0.1" value="0" aria-valuetext="0秒，共24秒，第一场，从材料开始" aria-describedby="timelineHelp"><span class="sr-only" id="timelineHelp">拖动或使用方向键定位画面。Home跳到开始，End跳到结尾。调整后暂停，点击播放继续。</span></div>
+        <nav class="chapters" aria-label="跳到动画章节"><button class="chapter" type="button" data-chapter="0" aria-current="step" aria-label="跳到第一场，从材料开始，0秒"><span class="number">01</span>从材料开始</button><button class="chapter" type="button" data-chapter="1" aria-label="跳到第二场，共同推敲，4秒"><span class="number">02</span>共同推敲</button><button class="chapter" type="button" data-chapter="2" aria-label="跳到第三场，选择判断，8秒"><span class="number">03</span>选择判断</button><button class="chapter" type="button" data-chapter="3" aria-label="跳到第四场，形成作品，12秒"><span class="number">04</span>形成作品</button><button class="chapter" type="button" data-chapter="4" aria-label="跳到第五场，反馈修改，16秒"><span class="number">05</span>反馈修改</button><button class="chapter" type="button" data-chapter="5" aria-label="跳到第六场，延续判断，20秒"><span class="number">06</span>延续判断</button></nav>
+      </div>
+    </section>
+
+    <div class="script-bar"><div class="script-label">字幕 / 旁白草案<span>场外脚本 · 尚未配音</span></div><p class="script-line" id="scriptLine">从笔记和问题开始，把复杂知识讲得更清楚。</p><span class="playback-status" id="playbackStatus">等待播放</span></div>
+    <p class="motion-note" id="motionNote" hidden>已跟随系统减少动态效果：关闭位移，保留淡入淡出与逐章查看。</p>
+    <p class="asset-warning" id="assetWarning" role="status" hidden>部分素材未能加载。请保持此文件与上级 illustrations、icons 目录的相对位置。</p>
+    <div class="notes"><p class="boundary"><strong>叙事方向示例。</strong>这是可离线播放的 HTML 视觉样片，展示同一知识主题从材料、判断到作品与修订的表达路径；不是导出视频，也不作为功能上线证明。素材与文案为示意，不表示系统会自动学会，也不表示不同创作工具现已互通。</p><details><summary>查看六段旁白草案</summary><ol class="transcript-list"><li><time>00:00 — 00:04</time>从笔记和问题开始，把复杂知识讲得更清楚。</li><li><time>00:04 — 00:08</time>和 AI 一起推敲：先举例，再为概念命名。</li><li><time>00:08 — 00:12</time>面对这次的读者，选择适用的表达判断。</li><li><time>00:12 — 00:16</time>同一个主题，写成文章、演示和短片。</li><li><time>00:16 — 00:20</time>在作品上指出一句，让表达更接近日常。</li><li><time>00:20 — 00:24</time>经你确认的判断，留给下一次创作参考。</li></ol></details></div>
+    <p class="sr-only" id="announcement" aria-live="polite" aria-atomic="true"></p>
+    <noscript><p class="asset-warning">播放控件需要 JavaScript。当前保留第一场画面，可在“查看六段旁白草案”中阅读完整叙事。</p></noscript>
+  </main>
+
+  <script>
+    (() => {
+      'use strict';
+      // A local visual study, not connected to product state, models or external services.
+      // Six scenes × four seconds. Animation is time-derived: pause freezes every transition.
+      const DURATION = 24;
+      const CHAPTER_LENGTH = 4;
+      const FADE_SECONDS = 0.55;
+      const phases = ['从材料开始', '共同推敲', '选择判断', '形成作品', '反馈修改', '延续判断'];
+      const scripts = [
+        '从笔记和问题开始，把复杂知识讲得更清楚。',
+        '和 AI 一起推敲：先举例，再为概念命名。',
+        '面对这次的读者，选择适用的表达判断。',
+        '同一个主题，写成文章、演示和短片。',
+        '在作品上指出一句，让表达更接近日常。',
+        '经你确认的判断，留给下一次创作参考。'
+      ];
+      const $ = id => document.getElementById(id);
+      const scenes = Array.from(document.querySelectorAll('[data-scene]'));
+      const chapterButtons = Array.from(document.querySelectorAll('[data-chapter]'));
+      const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+      let reducedMotion = motionPreference.matches;
+      let time = 0;
+      let playing = false;
+      let frame = null;
+      let originTime = 0;
+      let originTimestamp = 0;
+      let displayedChapter = -1;
+      let skipTransitionFor = 0;
+      let hasInteracted = false;
+      const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
+      const formatTime = value => '00:' + Math.floor(value).toString().padStart(2, '0') + '.' + Math.floor((value % 1) * 10 + 0.0001);
+      const chapterAt = value => Math.min(scenes.length - 1, Math.floor(value / CHAPTER_LENGTH));
+      const announce = text => { $('announcement').textContent = text; };
+
+      function render() {
+        const active = chapterAt(time);
+        const local = time - active * CHAPTER_LENGTH;
+        const fraction = active === 0 || skipTransitionFor === active ? 1 : clamp(local / FADE_SECONDS, 0, 1);
+        const blend = fraction * fraction * (3 - 2 * fraction);
+        scenes.forEach((scene, index) => {
+          const entering = index === active;
+          const leaving = index === active - 1 && blend < 1;
+          const opacity = entering ? blend : leaving ? 1 - blend : 0;
+          const offset = reducedMotion ? 0 : entering ? 12 * (1 - blend) : leaving ? -12 * blend : 0;
+          scene.style.opacity = opacity.toFixed(4);
+          scene.style.transform = 'translateY(' + offset.toFixed(3) + 'px)';
+          scene.style.visibility = opacity > 0 ? 'visible' : 'hidden';
+          scene.setAttribute('aria-hidden', entering ? 'false' : 'true');
+        });
+        const progress = time / DURATION * 100;
+        $('timeline').value = String(time);
+        $('timeline').style.setProperty('--position', progress + '%');
+        $('timeline').setAttribute('aria-valuetext', time.toFixed(1) + '秒，共24秒，第' + (active + 1) + '场，' + phases[active]);
+        $('stageProgress').style.width = progress + '%';
+        $('currentTime').textContent = formatTime(time);
+        if (displayedChapter !== active) {
+          displayedChapter = active;
+          $('chapterNumber').textContent = String(active + 1).padStart(2, '0');
+          $('stagePhase').textContent = phases[active];
+          $('scriptLine').textContent = scripts[active];
+          chapterButtons.forEach((button, index) => {
+            if (index === active) button.setAttribute('aria-current', 'step');
+            else button.removeAttribute('aria-current');
+          });
+        }
+      }
+
+      function updateControls() {
+        const ended = time >= DURATION;
+        $('playLabel').textContent = playing ? '暂停' : ended ? '重新播放' : hasInteracted ? '继续播放' : '播放样片';
+        $('playSymbol').textContent = playing ? 'Ⅱ' : '▶';
+        $('playButton').setAttribute('aria-label', playing ? '暂停动画' : ended ? '从头播放动画' : '播放动画');
+        $('playbackStatus').textContent = playing ? '正在播放' : ended ? '播放结束' : hasInteracted ? '已暂停' : '等待播放';
+      }
+
+      function tick(timestamp) {
+        if (!playing) return;
+        time = clamp(originTime + (timestamp - originTimestamp) / 1000, 0, DURATION);
+        render();
+        if (time >= DURATION) {
+          playing = false;
+          frame = null;
+          updateControls();
+          announce('动画播放结束。可以重播，或跳到任意章节查看。');
+          return;
+        }
+        frame = requestAnimationFrame(tick);
+      }
+
+      function play() {
+        if (playing) return;
+        if (time >= DURATION) { time = 0; skipTransitionFor = 0; }
+        hasInteracted = true;
+        playing = true;
+        originTime = time;
+        originTimestamp = performance.now();
+        render();
+        updateControls();
+        frame = requestAnimationFrame(tick);
+        announce('开始播放，第' + (chapterAt(time) + 1) + '场，' + phases[chapterAt(time)] + '。');
+      }
+
+      function pause(shouldAnnounce = true) {
+        if (playing) {
+          time = clamp(originTime + (performance.now() - originTimestamp) / 1000, 0, DURATION);
+          playing = false;
+          if (frame !== null) cancelAnimationFrame(frame);
+          frame = null;
+        }
+        render();
+        updateControls();
+        if (shouldAnnounce) announce('已暂停，' + time.toFixed(1) + '秒。');
+      }
+
+      function seek(value, shouldAnnounce = true) {
+        pause(false);
+        hasInteracted = true;
+        time = clamp(Number(value), 0, DURATION);
+        // A manual seek shows its destination immediately; resuming never flashes the previous scene.
+        skipTransitionFor = chapterAt(time);
+        render();
+        updateControls();
+        if (shouldAnnounce) announce('第' + (chapterAt(time) + 1) + '场，' + phases[chapterAt(time)] + '。已暂停在' + time.toFixed(1) + '秒。');
+      }
+
+      $('playButton').addEventListener('click', () => playing ? pause() : play());
+      $('replayButton').addEventListener('click', () => { seek(0, false); play(); });
+      $('timeline').addEventListener('input', event => seek(event.target.value, false));
+      $('timeline').addEventListener('change', () => announce('已定位到' + time.toFixed(1) + '秒，第' + (chapterAt(time) + 1) + '场，' + phases[chapterAt(time)] + '。'));
+      chapterButtons.forEach(button => button.addEventListener('click', () => seek(Number(button.dataset.chapter) * CHAPTER_LENGTH)));
+      $('stage').addEventListener('keydown', event => {
+        if (event.code === 'Space' && event.target === $('stage')) { event.preventDefault(); playing ? pause() : play(); }
+      });
+      document.addEventListener('visibilitychange', () => { if (document.hidden && playing) pause(false); });
+      function updateMotionPreference() {
+        reducedMotion = motionPreference.matches;
+        $('motionNote').hidden = !reducedMotion;
+        render();
+      }
+      motionPreference.addEventListener('change', updateMotionPreference);
+      document.querySelectorAll('img').forEach(img => {
+        const warn = () => { $('assetWarning').hidden = false; };
+        img.addEventListener('error', warn);
+        if (img.complete && img.naturalWidth === 0) warn();
+      });
+      updateMotionPreference();
+      updateControls();
+      // Deliberately no autoplay, loop, audio synthesis or external fetch.
+    })();
+  </script>
+</body>
+</html>

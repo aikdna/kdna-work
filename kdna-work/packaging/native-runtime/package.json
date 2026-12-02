@@ -1,0 +1,7 @@
+{
+  "name": "kdna-work-native",
+  "private": true,
+  "dependencies": {
+    "@aikdna/kdna-cli": "0.46.0"
+  }
+}

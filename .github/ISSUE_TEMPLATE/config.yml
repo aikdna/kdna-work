@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Report
+    url: https://github.com/aikdna/kdna-work/security/advisories/new
+    about: Please report security vulnerabilities privately via GitHub Security Advisories (see SECURITY.md).
+  - name: KDNA Open Protocol & CLI
+    url: https://github.com/aikdna/kdna
+    about: Questions or issues about the .kdna open specification and protocol tools.

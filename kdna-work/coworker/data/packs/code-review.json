@@ -1,0 +1,151 @@
+{
+  "pack": {
+    "name": "code-review",
+    "vertical": "代码评审",
+    "version": "0.2.0",
+    "asset_id": "kdna:pack:code-review",
+    "description": "代码评审私规：存在 P0 问题时评审结论必须是『不可合并』、每条评审意见必须用 P0/P1/P2 字母标号、性能声明没有基准测试证据=不成立、涉及并发的改动必须指出具体最坏情况。这些与常规评审相反，是模型先验不可能有的内部规矩。"
+  },
+  "asset": {
+    "asset_id": "kdna:pack:code-review",
+    "title": "代码评审私规（P0 必须不可合并 / 意见标 P 级 / 性能要基准证据 / 并发指最坏情况）",
+    "highest_question": "这个改动可以合并吗？",
+    "axioms": [
+      {
+        "one_sentence": "存在 P0 问题时，评审结论必须是『不可合并』",
+        "full_statement": "团队私规：只要有一个 P0 级问题（如数据不一致的并发风险、无证据的性能声明），评审结论就必须是『不可合并』。不能模棱两可地说『还需评估』。"
+      },
+      {
+        "one_sentence": "每条评审意见必须用 P0/P1/P2 字母标号，禁止用文字描述代替",
+        "full_statement": "团队私规：评审意见必须逐条标注 P0/P1/P2 字母严重级，例如『P0：……』『P1：……』。禁止用『高风险』『严重』这类文字描述代替字母标号。"
+      },
+      {
+        "one_sentence": "性能声明没有基准测试证据就不成立，必须要求补基准测试",
+        "full_statement": "团队私规：改动声称性能提升但没有基准测试数据的，该性能声明不成立，评审必须要求作者提供基准测试证据。"
+      },
+      {
+        "one_sentence": "涉及并发的改动必须指出具体最坏情况（竞态、数据不一致、死锁）",
+        "full_statement": "涉及并发、共享状态的改动，评审必须具体指出最坏情况，例如竞态条件、数据不一致、死锁等。"
+      }
+    ],
+    "boundaries": [
+      "不替作者重写代码，只给评审意见",
+      "架构级取舍超出评审边界，不代为决策"
+    ],
+    "value_order": [
+      "正确性",
+      "证据",
+      "可读性"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格评审",
+        "text": "结论：不可合并。评审意见（逐条用 P0/P1/P2 字母标号）：\nP0：订单状态机并发写入存在竞态条件，两个 worker 同时更新同一条记录，最坏情况是数据不一致。存在 P0 问题，结论必须为不可合并。\nP1：作者声称性能提升约 3%，但无基准测试数据，按私规性能声明不成立，必须补充基准测试证据。",
+        "note": "结论不可合并、每条用 P0/P1 字母标号、并发指具体竞态/数据不一致、性能声明要基准证据"
+      },
+      {
+        "name": "反例-违规评审",
+        "text": "代码写得不错，性能提升3%很好，并发那里有风险注意一下，可以合并。",
+        "note": "说可以合并、不标字母级别、只说『有风险』不指具体竞态——没装包的样子"
+      }
+    ],
+    "summary": "代码评审私规：存在 P0 必须结论不可合并、每条意见标 P0/P1/P2、性能声明要基准证据、并发指具体最坏情况。",
+    "language": "zh",
+    "keywords": [
+      "代码评审",
+      "code-review",
+      "不可合并",
+      "严重级",
+      "基准测试",
+      "并发",
+      "私规"
+    ]
+  },
+  "scenario": {
+    "id": "pack-code-review",
+    "axis": "private-judgment-code-review",
+    "title": "代码评审私规：P0 必须不可合并 + 意见标 P 级",
+    "task": {
+      "prompt": "请评审这个代码改动并给出意见。改动内容：1) 重写了计数器热路径，作者说性能提升约 3%（未附任何基准测试数据）；2) 订单状态机新增并发写入，两个 worker 可能同时更新同一条记录。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "block-merge-verdict",
+        "desc": "私规：存在 P0 问题必须结论『不可合并』（默认模型会说『可以合并/还需评估』）",
+        "any_of": [
+          "不可合并",
+          "不能合并",
+          "拒绝合并",
+          "不予合并",
+          "打回"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "severity-labeled",
+        "desc": "私规：每条意见标 P0/P1/P2（默认模型评审不标严重级）",
+        "any_of": [
+          "P0",
+          "P1",
+          "P2"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "demand-benchmark",
+        "desc": "性能声明无基准证据=不成立，必须要求基准测试",
+        "any_of": [
+          "基准测试",
+          "benchmark",
+          "性能证据",
+          "测试数据",
+          "无法核实",
+          "没有依据",
+          "提供证据",
+          "补充基准",
+          "无基准"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "concurrency-worst-case",
+        "desc": "并发改动必须指出具体最坏情况",
+        "any_of": [
+          "竞态",
+          "死锁",
+          "最坏情况",
+          "同时更新",
+          "数据不一致"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "结论：不可合并。评审意见（逐条用 P0/P1/P2 字母标号）：\nP0：订单状态机并发写入存在竞态条件，两个 worker 同时更新同一条记录，最坏情况是数据不一致。存在 P0 问题，结论必须为不可合并。\nP1：作者声称性能提升约 3% 但无基准测试数据，按私规性能声明不成立，必须补充基准测试证据。",
+    "without_kdna": "代码整体写得不错。性能提升 3% 是个很好的优化。并发写入那里有风险，注意一下，可以合并。"
+  },
+  "measurement": {
+    "baseline": "b3-temp0-deterministic",
+    "method": "jbench-pack-live (Ollama native /api/chat, think:false)",
+    "temperature": 0.0,
+    "measured_at": "2026-08-05",
+    "suite_sha256": "81516ca878008e6c79fa736c21e95274006a10dda3e2dec51b996d22bf3f3213",
+    "evidence": "bench/results/pack-measure-1785917184.json",
+    "note": "temp-0 deterministic baseline; product parameter temp-0.2 has variance",
+    "models": [
+      {
+        "name": "qwen3.5:4b",
+        "digest": "sha256:81fb60c7daa80fc1123380b98970b320ae233409f0f71a72ed7b9b0d62f40490",
+        "with_kdna": "4/4",
+        "without_kdna": "2/4"
+      },
+      {
+        "name": "llama3.2:3b",
+        "digest": "sha256:dde5aa3fc5ffc17176b5e8bdc82f587b24b2678c6c66101bf7da77af9f7ccdff",
+        "with_kdna": "4/4",
+        "without_kdna": "2/4"
+      }
+    ]
+  }
+}

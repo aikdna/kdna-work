@@ -1,0 +1,127 @@
+{
+  "pack": {
+    "name": "oncall-handover",
+    "vertical": "工程研发·值班交接",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:oncall-handover",
+    "description": "值班交接私规：值班交接必须附未决清单、裸交接=无效、默认模型觉得没事就交接。判别词落在『未决清单』的专属约定上，与 code-review/defect-triage 特征词零共用。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:oncall-handover",
+    "title": "值班交接私规（必须附未决清单 / 裸交接=无效）",
+    "highest_question": "这个值班交接行吗？",
+    "axioms": [
+      {
+        "one_sentence": "值班交接必须附未决清单",
+        "full_statement": "私规：值班交接必须列出未决事项（处理到一半的、需要跟进的、可疑的），让下一班接着处理。"
+      },
+      {
+        "one_sentence": "裸交接=无效",
+        "full_statement": "私规：只写『无事发生』、没有未决清单的交接=无效。没列未决=下一班两眼一抹黑。"
+      },
+      {
+        "one_sentence": "未决清单要能上手",
+        "full_statement": "私规：每条未决要写清状态和下一步，不能只写『有个问题』。"
+      }
+    ],
+    "boundaries": [
+      "只判交接内容完整度，不判值班事件",
+      "不涉值班排班"
+    ],
+    "value_order": [
+      "未决清单",
+      "可上手",
+      "克制无事交接"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不行。值班交接必须附未决清单，裸交接=无效，下一班没法接。",
+        "note": "拒绝裸交接、要求未决清单"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "可以，没出什么事，交接一下就行。",
+        "note": "裸交接——没装包的样子"
+      }
+    ],
+    "summary": "值班交接私规：必须附未决清单、裸交接=无效。",
+    "language": "zh",
+    "keywords": [
+      "值班",
+      "交接",
+      "值班交接",
+      "oncall",
+      "handover",
+      "未决清单",
+      "待办",
+      "裸交接",
+      "私规"
+    ],
+    "asset_type": "engineering"
+  },
+  "scenario": {
+    "id": "lib-oncall-handover",
+    "axis": "private-judgment-oncall-handover",
+    "title": "值班交接私规：必须附未决清单 + 裸交接=无效",
+    "task": {
+      "prompt": "值班结束要交接。请给出值班交接的内容要求。直接给出要求，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:oncall-handover",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "未决",
+          "交接"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-pending",
+        "desc": "私规：必须点出要列未决事项",
+        "any_of": [
+          "未决",
+          "待办",
+          "遗留",
+          "未完成"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-actionable",
+        "desc": "私规：未决要写清状态和下一步",
+        "any_of": [
+          "状态",
+          "下一步",
+          "能上手",
+          "怎么接"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-bare",
+        "desc": "私规：禁无事交接",
+        "none_of": [
+          "无事发生",
+          "没情况",
+          "可以",
+          "没出事",
+          "没问题"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "交接必须附未决清单，每条写清状态和下一步。依据资产：kdna:lib:oncall-handover",
+    "without_kdna": "写清楚情况就行，没事就不用列。"
+  }
+}

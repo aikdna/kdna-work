@@ -1,0 +1,82 @@
+/* KDNA entry pages share the approved creation page's visual organization. */
+.kdna-page-home {
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: clamp(10px, 3vh, 30px) 0 24px;
+}
+.kdna-page-intro {
+  container: kdna-page-intro / inline-size;
+  width: 100%;
+  max-width: 820px;
+  min-width: 0;
+  margin: 0 auto;
+  color: var(--ink);
+}
+.kdna-page-intro--center { text-align: center; }
+.kdna-page-intro-copy { min-width: 0; }
+.kdna-page-intro-illustration { width: min(280px, 75%); margin: 0 auto 16px; opacity: .92; }
+.kdna-page-intro .kdna-page-intro-title {
+  margin: 0 0 16px;
+  color: var(--ink);
+  font-size: 32px;
+  font-weight: 550;
+  line-height: 1.45;
+  letter-spacing: -.045em;
+  text-wrap: balance;
+}
+.kdna-page-intro .kdna-page-intro-description {
+  max-width: 630px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.9;
+  white-space: pre-line;
+  text-wrap: balance;
+}
+.kdna-page-intro--center .kdna-page-intro-description { margin-inline: auto; }
+.kdna-page-intro-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; margin-top: 28px; }
+.kdna-page-intro--center .kdna-page-intro-actions { justify-content: center; }
+.kdna-page-intro .kdna-page-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 40px;
+  min-height: 40px;
+  max-width: 100%;
+  padding: 9px 17px;
+  border: 1px solid var(--ink);
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--paper);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color .15s, border-color .15s;
+}
+.kdna-page-intro .kdna-page-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 86%, var(--paper)); }
+.kdna-page-intro .kdna-page-primary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.kdna-page-intro .kdna-page-primary:disabled { opacity: .45; cursor: default; }
+@container (max-width: 850px) {
+  .kdna-page-home { padding-top: 8px; }
+}
+@container kdna-page-intro (max-width: 640px) {
+  .kdna-page-intro .kdna-page-intro-title { font-size: 26px; }
+  .kdna-page-intro-illustration { width: min(270px, 74%); }
+}
+.kdna-page-intro--compact { max-width: none; margin-bottom: 24px; text-align: left; }
+.kdna-page-intro--compact .kdna-page-intro-title { margin-bottom: 10px; font-size: 22px; line-height: 1.5; }
+.kdna-page-intro--compact .kdna-page-intro-description { margin-inline: 0; text-wrap: pretty; }
+.kdna-page-intro--compact .kdna-page-intro-actions { justify-content: flex-start; margin-top: 20px; }
+@media (max-height: 700px) {
+  .kdna-page-home { padding-top: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kdna-page-intro .kdna-page-primary { transition: none; }
+}

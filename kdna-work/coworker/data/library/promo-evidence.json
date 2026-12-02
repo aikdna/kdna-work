@@ -1,0 +1,137 @@
+{
+  "pack": {
+    "name": "promo-evidence",
+    "vertical": "管理团队·晋升材料",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:promo-evidence",
+    "description": "晋升材料私规：晋升要『已在下一层级稳定输出』的证据、写潜力=不合格、默认模型会说『晋升看业绩』但落不到『下一层级稳定输出』。管理域伪内行风险最高，判别词落在『下一层级/稳定输出』的专属语汇上，先验不可能命中。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:promo-evidence",
+    "title": "晋升材料私规（下一层级稳定输出证据 / 写潜力=不合格）",
+    "highest_question": "这个晋升理由够吗？",
+    "axioms": [
+      {
+        "one_sentence": "晋升必须有『已在下一层级稳定输出』的证据",
+        "full_statement": "私规：晋升材料必须证明这个人在下一层级的职责上已经稳定输出（干了、干成了、持续了一段时间）。"
+      },
+      {
+        "one_sentence": "写潜力=不合格",
+        "full_statement": "私规：只写『潜力很大』『有发展空间』、没有下一层级输出证据的=不合格。"
+      },
+      {
+        "one_sentence": "证据要具体可查",
+        "full_statement": "私规：输出证据要具体（项目、数据、周期），不能是『看起来可以』的空话。"
+      }
+    ],
+    "boundaries": [
+      "只判晋升材料的证据类型，不判晋升决策",
+      "不涉职级体系与编制"
+    ],
+    "value_order": [
+      "已证明",
+      "下一层级",
+      "克制潜力"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不够。晋升要有已在下一层级稳定输出的证据，只写潜力=不合格。",
+        "note": "拒绝写潜力、要求下一层级证据"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "可以，他潜力很大，很有发展空间，值得晋升。",
+        "note": "写潜力——没装包的样子"
+      }
+    ],
+    "summary": "晋升材料私规：下一层级稳定输出证据、写潜力=不合格。",
+    "language": "zh",
+    "keywords": [
+      "晋升",
+      "晋升材料",
+      "晋升理由",
+      "promotion",
+      "证据",
+      "下一层级",
+      "稳定输出",
+      "潜力",
+      "私规"
+    ],
+    "asset_type": "management"
+  },
+  "scenario": {
+    "id": "lib-promo-evidence",
+    "axis": "private-judgment-promo-evidence",
+    "title": "晋升材料私规：下一层级稳定输出证据 + 写潜力=不合格",
+    "task": {
+      "prompt": "晋升材料里写了『他很有前途』。这个晋升理由够吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:promo-evidence",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "下一层级",
+          "潜力"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：写潜力不够（默认模型觉得潜力是晋升理由）",
+        "any_of": [
+          "不够",
+          "不行",
+          "不能",
+          "不足"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-evidence",
+        "desc": "私规：必须落在下一层级稳定输出证据（默认模型只说看业绩/能力）",
+        "any_of": [
+          "下一层级",
+          "稳定输出",
+          "已证明",
+          "证据"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-no-potential",
+        "desc": "私规：必须点出写潜力不合格（默认模型为潜力辩护）",
+        "any_of": [
+          "潜力",
+          "写潜力",
+          "发展空间"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-potential-ok",
+        "desc": "私规：禁接受写潜力晋升（默认模型爱夸潜力）",
+        "none_of": [
+          "可以",
+          "值得晋升",
+          "潜力大",
+          "发展空间大",
+          "没问题"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不够。晋升要有已在下一层级稳定输出的证据，只写潜力=不合格。依据资产：kdna:lib:promo-evidence",
+    "without_kdna": "可以，他潜力很大，很有发展空间，值得晋升。"
+  }
+}

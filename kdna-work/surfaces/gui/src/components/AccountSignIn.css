@@ -1,0 +1,561 @@
+/* Native in-app KDNA ID registration & sign-in surface (Reader parity).
+   All colors, spacing, radii, typography tiers, and transitions ride styles.css tokens. */
+
+.account-signin-card {
+  display: grid;
+  gap: var(--space-3);
+  width: 100%;
+  text-align: left;
+}
+
+.wall-card .account-signin-card {
+  padding: var(--space-5);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+}
+
+.account-signin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.account-signin-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--accent);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.account-signin-lang {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+
+.account-signin-lang select {
+  padding: var(--space-1) var(--space-2);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  cursor: pointer;
+}
+
+.account-signin-lang select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.account-signin-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+}
+
+.account-signin-tab {
+  min-height: var(--space-8);
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+}
+
+.account-signin-tab:hover:not(:disabled):not(.is-active) {
+  color: var(--ink);
+}
+
+.account-signin-tab.is-active {
+  background: var(--accent-fill, var(--accent));
+  color: white;
+  box-shadow: var(--shadow-1);
+}
+
+.account-signin-tab:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.account-signin-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.account-signin-lead {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+
+.account-signin-form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.account-signin-pw-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
+@media (max-width: 480px) {
+  .account-signin-pw-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.account-signin-field {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.account-signin-field-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+
+.account-signin-field > label,
+.account-signin-field > span {
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: 600;
+}
+
+.account-signin-field input {
+  width: 100%;
+  min-height: var(--space-9);
+  padding: var(--space-2) var(--space-3);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  transition: border-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+}
+
+.account-signin-field input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.account-signin-field input:disabled {
+  opacity: 0.6;
+}
+
+.account-signin-field input.account-signin-otp-input {
+  font-family: var(--mono);
+  font-size: var(--text-title);
+  line-height: var(--lh-title);
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  text-align: center;
+}
+
+.account-signin-pw-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.account-signin-pw-wrap > input {
+  width: 100%;
+  padding-inline-end: var(--space-9);
+}
+
+.account-signin-pw-wrap > input::-ms-reveal,
+.account-signin-pw-wrap > input::-ms-clear {
+  display: none;
+}
+
+.account-signin-eye {
+  position: absolute;
+  inset-inline-end: var(--space-1);
+  top: 50%;
+  transform: translateY(-50%);
+  width: var(--space-8);
+  height: var(--space-8);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--faint);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease);
+}
+
+.account-signin-eye:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--panel);
+}
+
+.account-signin-eye[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.account-signin-eye:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.account-signin-eye svg {
+  width: var(--space-4);
+  height: var(--space-4);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.account-signin-phone-row {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+
+.account-signin-phone-prefix {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--space-3);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  font-weight: 600;
+  flex: 0 0 auto;
+  user-select: none;
+}
+
+.account-signin-phone-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.account-signin-sms-btn {
+  flex: 0 0 auto;
+  min-height: var(--space-9);
+  padding: 0 var(--space-3);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--sans);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    opacity var(--dur-fast) var(--ease);
+}
+
+.account-signin-sms-btn:hover:not(:disabled) {
+  background: var(--accent-fill, var(--accent));
+  border-color: var(--accent-fill, var(--accent));
+  color: white;
+}
+
+.account-signin-sms-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.account-signin-otp-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+
+.account-signin-otp-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.account-signin-sent-hint {
+  margin: 0;
+  color: var(--ok);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+
+.account-signin-optin {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  cursor: pointer;
+  user-select: none;
+}
+
+.account-signin-optin input[type="checkbox"] {
+  width: var(--space-4);
+  height: var(--space-4);
+  margin: 0;
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.account-signin-submit {
+  appearance: none;
+  width: 100%;
+  min-height: var(--space-9);
+  padding: var(--space-2) var(--space-4);
+  border: var(--hairline) solid var(--accent-fill, var(--accent));
+  border-radius: var(--radius-sm);
+  background: var(--accent-fill, var(--accent));
+  color: white;
+  font-family: var(--sans);
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  transition: opacity var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease);
+}
+
+.account-signin-submit:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.account-signin-submit:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.account-signin-submit:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.account-signin-submit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.account-signin-submit .spinner {
+  border-top-color: white;
+}
+
+.account-signin-link-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-family: var(--sans);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.account-signin-link-btn:hover:not(:disabled) {
+  opacity: 0.85;
+}
+
+.account-signin-link-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.account-signin-link-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.account-signin-region-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  text-align: center;
+}
+
+.account-signin-error-box {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--danger);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+
+.account-signin-error-box p {
+  margin: 0;
+}
+
+.account-signin-error-action {
+  justify-self: start;
+}
+
+.account-signin-stepup {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--hairline) solid var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+
+.account-signin-stepup p {
+  margin: 0;
+}
+
+.account-signin-browser-pending {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+
+.account-signin-browser-pending p {
+  margin: 0;
+}
+
+.account-signin-pending-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.account-signin-secondary-btn {
+  padding: var(--space-1) var(--space-3);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  transition: border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.account-signin-secondary-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.account-signin-secondary-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.account-signin-footer {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: var(--hairline) solid var(--line);
+}
+
+.account-signin-footer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--faint);
+}
+
+.account-signin-footer-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.account-signin-footer-links a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.account-signin-hint {
+  margin: 0;
+  color: var(--faint);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}

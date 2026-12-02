@@ -1,0 +1,56 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { PersonasTab } from "./PersonasTab";
+import i18n, { initI18n } from "../i18n";
+const api = vi.hoisted(() => ({ getPersonas: vi.fn(), getSessions: vi.fn(), updatePersona: vi.fn(), installPersona: vi.fn() }));
+vi.mock("../api", async original => ({ ...await original<typeof import("../api")>(), ...api }));
+initI18n();
+const persona = { id: "synthetic", name: "Synthetic coworker", enabled: true, surfaced: true, default: false, builtin: true };
+beforeEach(() => { vi.resetAllMocks(); api.getPersonas.mockResolvedValue([persona]); api.getSessions.mockResolvedValue([]); });
+afterEach(cleanup);
+it("names the source selector and preserves the selected source's installation contract", async () => {
+  api.installPersona.mockResolvedValue({ ok: false, error: "Synthetic refusal" });
+  render(<PersonasTab/>);
+  const source = screen.getByRole("combobox", { name: "来源" });
+  fireEvent.change(source, { target: { value: "dir" } });
+  const path = screen.getByPlaceholderText("/path/to/personas") as HTMLInputElement;
+  fireEvent.change(path, { target: { value: "/synthetic/personas" } });
+  fireEvent.click(screen.getByRole("button", { name: i18n.t("persona.install") }));
+  await screen.findByText("Synthetic refusal");
+  expect(api.installPersona).toHaveBeenCalledTimes(1);
+  expect(api.installPersona).toHaveBeenCalledWith({ dir: "/synthetic/personas" });
+  expect(path.value).toBe("/synthetic/personas");
+  expect((source as HTMLSelectElement).value).toBe("dir");
+});
+it("does not display an empty persona list on failure and retries in place", async () => {
+  api.getPersonas.mockRejectedValueOnce(new Error("offline"));
+  render(<PersonasTab />);
+  await screen.findByTestId("personas-read-error");
+  expect(screen.queryByTestId("personas-empty")).toBeNull();
+  fireEvent.click(screen.getByTestId("personas-read-error-retry"));
+  await screen.findByText("Synthetic coworker");
+});
+it("does not treat an unknown session count as zero or disable without the existing warning", async () => {
+  api.getSessions.mockRejectedValueOnce(new Error("offline")).mockResolvedValue([{ session_id: "saved", agent: "synthetic", archived: false }]);
+  render(<PersonasTab />);
+  await screen.findByTestId("personas-sessions-error");
+  const toggle = screen.getByRole("checkbox", { name: i18n.t("persona.enabled") }) as HTMLInputElement;
+  expect(toggle.disabled).toBe(true);
+  fireEvent.click(toggle);
+  expect(api.updatePersona).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId("personas-sessions-error-retry"));
+  await waitFor(() => expect(toggle.disabled).toBe(false));
+  fireEvent.click(toggle);
+  await screen.findByTestId("persona-disable-warning-synthetic");
+  expect(api.updatePersona).not.toHaveBeenCalled();
+});
+it("keeps installation input after a rejected transport and clears busy so the user can retry", async () => {
+  api.installPersona.mockRejectedValueOnce(new Error("offline"));
+  render(<PersonasTab />);
+  const input = screen.getByPlaceholderText("https://github.com/acme/ops-persona") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "https://example.invalid/synthetic" } });
+  fireEvent.click(screen.getByRole("button", { name: i18n.t("persona.install") }));
+  await screen.findByText(i18n.t("persona.installFailed"));
+  expect(input.value).toBe("https://example.invalid/synthetic");
+  expect((screen.getByRole("button", { name: i18n.t("persona.install") }) as HTMLButtonElement).disabled).toBe(false);
+});

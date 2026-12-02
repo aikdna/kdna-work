@@ -1,0 +1,69 @@
+KDNA Work
+=========
+
+Copyright 2026 AIKDNA and KDNA Contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product is an independent fork and open-source desktop workstation built
+on and integrating the following software and assets, which remain under their
+respective licenses:
+
+- OpenWorker — https://github.com/andrewyng/openworker
+  Copyright (c) 2024 Andrew Ng and OpenWorker contributors
+  Licensed under the MIT License. A copy of the license is at kdna-work/LICENSE.
+  KDNA Work is not affiliated with, endorsed by, or sponsored by the OpenWorker
+  project or Andrew Ng.
+
+- aisuite — https://github.com/andrewyng/aisuite
+  Copyright (c) 2024 Andrew Ng and aisuite contributors
+  Licensed under the MIT License.
+
+- KDNA Protocol, Toolchain, Built-In Library & Embedded Reader Core
+  Copyright 2026 AIKDNA and KDNA Contributors
+  - KDNA Python Core (vendor/kdna-python-sdk) — Apache License, Version 2.0
+    (see vendor/kdna-python-sdk/LICENSE and https://github.com/aikdna/kdna).
+  - Embedded pure-ESM KDNA Reader core (22 modules under
+    kdna-work/surfaces/gui/src/kdna-reader-core/ and browser bundles under
+    kdna-work/surfaces/gui/vendor/kdna-reader-browser/) — contributed and
+    licensed by AIKDNA under the Apache License, Version 2.0, with transitive
+    browser dependency notices preserved in
+    kdna-work/surfaces/gui/vendor/kdna-reader-browser/distribution-notices/.
+  - Built-in starter judgment library assets (95 JSON files under
+    kdna-work/coworker/data/library/) — licensed under the Apache License,
+    Version 2.0.
+
+- SheetJS Community Edition (xlsx 0.20.3)
+  Source archive: https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz
+  Vendored at kdna-work/surfaces/gui/vendor/xlsx-0.20.3.tgz
+  Licensed under the Apache License, Version 2.0.
+
+- Manrope Font (kdna-work/surfaces/gui/src/fonts/manrope-700.woff2)
+  Copyright 2018 The Manrope Project Authors (https://github.com/sharanda/manrope)
+  Licensed under the SIL Open Font License, Version 1.1.
+  Full license text is at kdna-work/surfaces/gui/src/fonts/OFL.txt.
+
+- Slack Bolt for Python — https://github.com/slackapi/bolt-python
+  Copyright (c) 2020- Slack Technologies, LLC
+  Licensed under the MIT License.
+
+- Slack SDK for Python — https://github.com/slackapi/python-slack-sdk
+  Copyright (c) 2015- Slack Technologies, LLC
+  Licensed under the MIT License.
+
+- CPython — https://www.python.org/
+  Licensed under the Python Software Foundation License Version 2.
+  Packaged macOS releases include the full LICENSE.txt under
+  sidecar/_internal/third-party-licenses/CPython in the app resources.
+
+- h11, idna, and Starlette
+  Original copyright and license texts are preserved in their respective
+  .dist-info directories under sidecar/_internal in packaged app resources.
+
+- Mozilla Public License 2.0 (MPL-2.0) Components
+  The following unmodified third-party dependencies are licensed under MPL-2.0
+  (source code available from their respective upstream registries):
+  - certifi (Python CA bundle, https://pypi.org/project/certifi/)
+  - cssparser, cssparser-macros, dtoa-short, option-ext, selectors
+    (Rust crates, https://crates.io/)
+  - axe-core (development/testing dependency only)

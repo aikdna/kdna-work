@@ -1,0 +1,1686 @@
+"""B2 — the judgment library: pure ``.kdna`` files + one JSON index.
+
+Layout (the WHOLE library is exactly this — nothing else may appear, which is
+what lets a Drive-class sync tool carry it as-is; verified by
+``scripts/check_library_layout.py``)::
+
+    <root>/
+      library.json                 # the index — a rebuildable cache
+      assets/<asset>@<version>.kdna
+
+Design rules
+------------
+* **File-first** — every judgment is a plain ``.kdna`` file under ``assets/``;
+  the index is only a cache over them. Deleting/corrupting ``library.json``
+  loses nothing: ``reindex()`` rebuilds it from the files.
+* **Atomic index writes** — same-directory temp file + ``os.replace``: a sync
+  tool never observes a torn index (it may observe a stale one — that is what
+  rebuild is for).
+* **Install validates first** — an asset enters the library only through the
+  five-gate ``kdna_core.validate``; a version collision (same asset_id@version,
+  different bytes) is refused: judgment content never changes silently under a
+  stable coordinate (Wave 10 §5.5 "更新永不静默").
+* **Discovery without decryption** — index entries come from the manifest
+  (the container's ``index`` profile is manifest metadata by design), so
+  protected assets are still findable; their payload is never read here.
+
+The ``recommend()`` surface is the Wave 10 contract 7th-element hook
+(steering-judgment drafting recommends from the WHOLE library). It is
+keyword-based today; local-embedding semantics are the documented optional
+later step (Wave 10 §5.4), not a requirement of B2.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import re
+import shutil
+import threading
+import zipfile
+import zlib
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from . import kdna_core as _core
+from . import kdna_native as _native
+
+INDEX_NAME = "library.json"
+ASSETS_DIR = "assets"
+TRASH_DIR = ".trash"
+SCHEMA_VERSION = 2
+
+#: Neutral plaintext metadata fixed by Work's protected create/rekey paths.
+PROTECTED_NEUTRAL_TITLE = "Personal judgment"
+PROTECTED_NEUTRAL_SUMMARY = "Private judgments stored by the author."
+PROTECTED_IMPORT_NEUTRAL_TITLE = "Protected judgment (imported)"
+
+#: Highest achieved read state. A catalog-only read must not downgrade `ready`.
+_READ_STATUS_RANK = {"not_read": 0, "catalog_only": 1, "ready": 2}
+
+# W11 lifecycle values (Owner-defined). `one-shot` / `soul` are EXPLICIT-DECLARATION
+# ONLY — the machine never guesses them (判错类型的代价比不设类型大). `memory-auto`
+# is provenance-determined. Everything else defaults to `user`.
+LIFECYCLE_VALUES = ("one-shot", "high-frequency", "soul", "memory-auto", "user")
+LIFECYCLE_EXPLICIT_ONLY = ("one-shot", "soul")
+
+# one-shot idle threshold — how long without use before an asset ages into the
+# to-be-cleaned facet. Default 7 days; configurable via $COWORKER_LIBRARY_ONESHOT_IDLE_DAYS
+# or POST /v1/library/settings.
+DEFAULT_ONESHOT_IDLE_DAYS = 7
+IDLE_DAYS_ENV = "COWORKER_LIBRARY_ONESHOT_IDLE_DAYS"
+
+# usage-driven promotion: an official/user asset with use_count >= this becomes
+# `high-frequency` (lifecycle upgrade only — source and content are untouched).
+HIGH_FREQ_USE_THRESHOLD = 3
+
+# Default library root. Deliberately OUTSIDE any single workspace: the library
+# is the user's cross-project judgment collection, and pointing this directory
+# at a Drive-synced folder is the supported sync story (BYO sync, Wave 10 §D2).
+DEFAULT_LIBRARY_DIR = "~/kdna-library"
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+#: ``kdna.json`` is a small discovery document. Refuse to inflate an unbounded
+#: zip entry before JSON parsing (zip-bomb guard, mirrored in the inspect host).
+MAX_MANIFEST_BYTES = 4 * 1024 * 1024
+
+#: A version becomes part of a file name. Keep it to a conservative ASCII
+#: coordinate so it can never introduce a path separator or control byte.
+MAX_VERSION_CHARS = 64
+_VERSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
+
+
+def _sanitize_asset_id(asset_id: str) -> str:
+    """Filesystem-safe asset id (colons are hostile to macOS/Windows)."""
+    return re.sub(r"[^A-Za-z0-9._-]", ".", asset_id)
+
+
+def _safe_version(value: Any) -> tuple[Optional[str], Optional[str]]:
+    """Return ``(version, error_code)`` for a value used in an asset file name."""
+    if value is None:
+        return "0.0.0", None
+    if not isinstance(value, str) or not value:
+        return None, "KDNA_LIBRARY_VERSION_INVALID"
+    if len(value) > MAX_VERSION_CHARS or not _VERSION_RE.fullmatch(value):
+        return None, "KDNA_LIBRARY_VERSION_INVALID"
+    if value in (".", "..") or "/" in value or "\\" in value:
+        return None, "KDNA_LIBRARY_VERSION_INVALID"
+    return value, None
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return f"sha256:{h.hexdigest()}"
+
+
+def _native_manifest(path: Path) -> dict[str, Any]:
+    """Read the public ``kdna.json`` from a native container for discovery metadata.
+
+    This is the container's public discovery profile, not judgment content; the
+    official read contract remains the only source for bodies. Containers
+    without ``kdna.json`` (legacy layouts) return ``{}`` and keep the old path.
+    An entry larger than :data:`MAX_MANIFEST_BYTES` is treated as unreadable;
+    the size check uses both the declared size and the actual read so a lying
+    zip header cannot force an unbounded inflation.
+    """
+    try:
+        with zipfile.ZipFile(path) as container:
+            info = container.getinfo("kdna.json")
+            if info.file_size > MAX_MANIFEST_BYTES:
+                return {}
+            with container.open(info) as handle:
+                raw = handle.read(MAX_MANIFEST_BYTES + 1)
+            if len(raw) > MAX_MANIFEST_BYTES:
+                return {}
+            value = json.loads(raw)
+    except (
+        OSError, KeyError, ValueError, EOFError, RuntimeError,
+        NotImplementedError, zipfile.BadZipFile, zlib.error,
+    ):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _sanitize_protection_evidence(value: Optional[dict[str, Any]]) -> dict[str, Any]:
+    """Only slot descriptors and digests may enter the index; never passwords."""
+    evidence = copy.deepcopy(value or {})
+    inspect_evidence = evidence.get("inspect")
+    if isinstance(inspect_evidence, dict) and isinstance(inspect_evidence.get("slots"), list):
+        inspect_evidence["slots"] = [
+            {
+                "index": row.get("index", index),
+                "slot": row.get("slot"),
+                "kdf_profile": row.get("kdf_profile"),
+            }
+            for index, row in enumerate(inspect_evidence["slots"])
+            if isinstance(row, dict)
+        ]
+    return evidence
+
+
+def _observed_asset_sha(read_result: Optional[dict[str, Any]]) -> Optional[str]:
+    """``digests.A.observed`` from a native read (already ``sha256:``-prefixed)."""
+    digests = ((read_result or {}).get("envelope") or {}).get("digests") or {}
+    observed = (digests.get("A") or {}).get("observed")
+    return observed if isinstance(observed, str) and observed.startswith("sha256:") else None
+
+
+def library_root(explicit: Optional[str] = None) -> Path:
+    """The effective library root: explicit > $COWORKER_LIBRARY_DIR > default."""
+    raw = explicit or os.environ.get("COWORKER_LIBRARY_DIR") or DEFAULT_LIBRARY_DIR
+    return Path(raw).expanduser()
+
+
+def idle_seconds_from_days(days: Optional[int]) -> float:
+    """The idle threshold in seconds — env override (days) > explicit days > default."""
+    if days is None:
+        raw = os.environ.get(IDLE_DAYS_ENV)
+        if raw:
+            try:
+                days = max(1, int(raw))
+            except (TypeError, ValueError):
+                days = None
+    return float((days if days else DEFAULT_ONESHOT_IDLE_DAYS) * 86400)
+
+
+class KdnaLibrary:
+    """One judgment library rooted at ``root`` (thread-safe index mutations)."""
+
+    def __init__(self, root: Optional[str | Path] = None) -> None:
+        self.root = Path(root).expanduser() if root else library_root()
+        self._lock = threading.Lock()
+
+    # -- layout ---------------------------------------------------------------
+    @property
+    def assets_dir(self) -> Path:
+        return self.root / ASSETS_DIR
+
+    @property
+    def index_path(self) -> Path:
+        return self.root / INDEX_NAME
+
+    def _ensure_layout(self) -> None:
+        self.assets_dir.mkdir(parents=True, exist_ok=True)
+        # NOTE: .trash is created LAZILY in clean() — the pure layout
+        # (index + assets only) holds until a one-shot asset is actually cleaned,
+        # so a fresh library stays Drive-carriable as-is.
+
+    # -- index ----------------------------------------------------------------
+    def _read_index(self) -> tuple[Optional[dict[str, Any]], str]:
+        """``(data, health)`` where health ∈ ok | missing | corrupt. v1 indexes (pre-W11)
+        stay readable — the W11 fields are additive-with-defaults and are normalized on
+        read (``assets()``), so an existing library survives the schema bump."""
+        if not self.index_path.is_file():
+            return None, "missing"
+        try:
+            data = json.loads(self.index_path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or not isinstance(data.get("assets"), list):
+                return None, "corrupt"
+            if data.get("schema_version") not in (1, SCHEMA_VERSION):
+                return None, "corrupt"
+            return data, "ok"
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+            return None, "corrupt"
+
+    def _write_index(self, data: dict[str, Any]) -> None:
+        """Atomic write: same-directory temp + os.replace (no torn index for sync)."""
+        self._ensure_layout()
+        tmp = self.index_path.with_name(f".{INDEX_NAME}.tmp.{os.getpid()}")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, self.index_path)
+
+    def _blank_index(self) -> dict[str, Any]:
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "updated_at": _now_iso(),
+            "assets": [],
+        }
+
+    # -- status ---------------------------------------------------------------
+    def status(self) -> dict[str, Any]:
+        data, health = self._read_index()
+        return {
+            "ok": True,
+            "root": str(self.root),
+            "index_health": health,
+            "schema_version": SCHEMA_VERSION,
+            "asset_count": len(data["assets"]) if data else None,
+            "assets_dir": str(self.assets_dir),
+        }
+
+    # -- install / remove -----------------------------------------------------
+    def entry(
+        self, asset_id: str, version: Optional[str] = None, *, include_hidden: bool = True
+    ) -> dict[str, Any]:
+        """Resolve one indexed entry by exact coordinate (never guesses a version)."""
+        with self._lock:
+            data, health = self._read_index()
+            if data is None:
+                return {
+                    "ok": False,
+                    "code": "KDNA_LIBRARY_NOT_FOUND",
+                    "error": "the library index is missing",
+                    "index_health": health,
+                }
+            entry, error = self._resolve_entry(data, asset_id, version, include_hidden=include_hidden)
+            if error:
+                return error
+            return {"ok": True, "entry": dict(entry)}
+
+    def _probe_asset(self, src: Path, validator: str) -> dict[str, Any]:
+        """Validate and read discovery metadata.
+
+        ``auto`` (default) is native-first: the current 0.6 asset must not be
+        blocked by the legacy Python Core. If the native CLI is unavailable or
+        rejects the asset, the legacy five-gate path is still tried. ``native``
+        and ``legacy`` force one path for tests/diagnostics; neither deletes the
+        other.
+        """
+        if validator not in ("auto", "native", "legacy"):
+            return {
+                "ok": False,
+                "error": f"validator must be auto|native|legacy (got {validator!r})",
+            }
+
+        native_error: Optional[dict[str, Any]] = None
+        if validator in ("auto", "native"):
+            inspection = _native.inspect(str(src))
+            catalog: Optional[dict[str, Any]] = None
+            if inspection.get("ok"):
+                catalog = _native.read(str(src), "catalog", 1_000_000)
+                if catalog.get("ok"):
+                    manifest = _native_manifest(src)
+                    if manifest.get("asset_id"):
+                        return {
+                            "ok": True,
+                            "engine": "native",
+                            "manifest": manifest,
+                            "inspection": inspection,
+                            "catalog": catalog,
+                        }
+                    native_error = {
+                        "inspection": inspection,
+                        "catalog": catalog,
+                        "error": "native manifest has no asset_id",
+                    }
+                else:
+                    native_error = {"inspection": inspection, "catalog": catalog}
+            else:
+                native_error = {"inspection": inspection}
+            if validator == "native":
+                return {
+                    "ok": False,
+                    "error": "native inspect/read rejected the asset",
+                    "native": native_error,
+                }
+
+        legacy_error: Optional[dict[str, Any]] = None
+        if validator in ("auto", "legacy"):
+            validation = _core.validate(str(src))
+            inspected = _core.inspect(str(src))
+            manifest = (inspected.get("layout") or {}).get("manifest") or {}
+            if validation.get("ok") and manifest.get("asset_id"):
+                return {
+                    "ok": True,
+                    "engine": "legacy",
+                    "manifest": manifest,
+                    "validation": validation,
+                    "inspection": inspected,
+                }
+            legacy_error = {"validation": validation, "inspection": inspected}
+            if validator == "legacy":
+                return {
+                    "ok": False,
+                    "error": "legacy validation rejected the asset",
+                    "legacy": legacy_error,
+                }
+
+        return {
+            "ok": False,
+            "error": "asset failed validation",
+            "native": native_error,
+            "legacy": legacy_error,
+        }
+
+    def install(
+        self,
+        asset_path: str,
+        source: str = "local",
+        *,
+        lifecycle: Optional[str] = None,
+        provenance: Optional[dict[str, Any]] = None,
+        priority: Optional[int] = None,
+        validator: str = "auto",
+    ) -> dict[str, Any]:
+        """Validate → copy into ``assets/`` → index. Idempotent for identical bytes.
+
+        ``priority`` (C3 §7 same-domain explicit priority): when None, the entry is
+        assigned install order (显式记录); pass an int to declare 小者先 explicitly.
+
+        W11 lifecycle assignment (approval decision §1.1):
+        - lifecycle absent → ``user`` (regardless of source — official assets default user);
+        - ``one-shot`` / ``soul`` only via explicit declaration (never machine-guessed);
+        - ``memory-auto`` requires ``provenance.context_ref`` or the install is refused.
+        """
+        src = Path(asset_path).expanduser()
+        if not src.is_file():
+            return {"ok": False, "error": f"asset not found: {asset_path}"}
+
+        # A protected container cannot go through the public CLI probe. It enters
+        # the library only through ``install_protected`` after a password read.
+        if (_native_manifest(src).get("payload") or {}).get("encrypted"):
+            return {
+                "ok": False,
+                "code": "KDNA_PROTECTION_IMPORT_UNSUPPORTED",
+                "error": "protected assets require the protected import path",
+            }
+
+        probe = self._probe_asset(src, validator)
+        if not probe.get("ok"):
+            return {
+                "ok": False,
+                "error": "asset failed validation — not installed",
+                "probe": probe,
+            }
+
+        manifest = probe["manifest"]
+        asset_id = manifest.get("asset_id")
+        if not asset_id:
+            return {"ok": False, "error": "asset has no asset_id in its manifest"}
+        version, version_error = _safe_version(manifest.get("version"))
+        if version_error:
+            return {
+                "ok": False,
+                "code": version_error,
+                "error": "asset version is not safe for a file name",
+            }
+        if manifest.get("version") != version:
+            manifest = dict(manifest)
+            manifest["version"] = version
+
+        # ---- lifecycle assignment rules ----
+        if lifecycle is not None and lifecycle not in LIFECYCLE_VALUES:
+            return {"ok": False, "error": f"lifecycle must be one of {LIFECYCLE_VALUES}"}
+        if lifecycle in LIFECYCLE_EXPLICIT_ONLY:
+            # explicit is the ONLY path — nothing to check, it was declared.
+            pass
+        elif lifecycle == "memory-auto":
+            if not (provenance or {}).get("context_ref"):
+                return {
+                    "ok": False,
+                    "error": "memory-auto requires provenance.context_ref (W11 §1.1)",
+                }
+        else:
+            lifecycle = "user"  # default, including official assets (§1.2)
+
+        digest = _sha256(src)
+        dest_name = f"{_sanitize_asset_id(asset_id)}@{version}.kdna"
+        dest = self.assets_dir / dest_name
+
+        with self._lock:
+            self._ensure_layout()
+            if dest.exists():
+                if _sha256(dest) == digest:
+                    entry = self._upsert_entry(
+                        self._entry(
+                            src, dest_name, manifest, digest, source,
+                            lifecycle=lifecycle, provenance=provenance,
+                            native_read=probe.get("catalog"),
+                            native_inspect=probe.get("inspection"),
+                        ),
+                        keep_existing=True,
+                    )
+                    return {"ok": True, "already_present": True, "entry": entry}
+                # Same coordinate, different bytes: judgment content never changes
+                # silently under a stable version (Wave 10 §5.5).
+                return {
+                    "ok": False,
+                    "error": (
+                        f"version collision: {asset_id}@{version} already in the "
+                        "library with different bytes — publish a new version"
+                    ),
+                }
+            shutil.copy2(src, dest)
+            entry = self._entry(
+                src, dest_name, manifest, digest, source,
+                lifecycle=lifecycle, provenance=provenance,
+                native_read=probe.get("catalog"),
+                native_inspect=probe.get("inspection"),
+            )
+            if priority is None:
+                # C3 §7: unspecified priority = install order, explicitly recorded.
+                data, _ = self._read_index()
+                entry["priority"] = len(data["assets"]) if data else 0
+            else:
+                entry["priority"] = int(priority)
+            entry = self._upsert_entry(entry)
+        return {"ok": True, "already_present": False, "entry": entry}
+
+    def install_protected(
+        self,
+        asset_path: str,
+        *,
+        manifest: dict[str, Any],
+        read_result: Optional[dict[str, Any]],
+        source: str = "work-protected",
+        key_ref: Optional[dict[str, Any]] = None,
+        slots: Optional[list[dict[str, Any]]] = None,
+        visibility: str = "visible",
+        lifecycle: Optional[str] = None,
+        provenance: Optional[dict[str, Any]] = None,
+        priority: Optional[int] = None,
+        index_title: Optional[str] = None,
+        index_summary: Optional[str] = None,
+        index_keywords: Optional[list[str]] = None,
+        index_domain: Optional[str] = None,
+        label: Optional[str] = None,
+        protection_evidence: Optional[dict[str, Any]] = None,
+        recovery_slot_index: Optional[int] = None,
+    ) -> dict[str, Any]:
+        """Install an already-admitted protected container.
+
+        The caller has completed the protected read; this method never invokes
+        the public CLI probe and never receives plaintext. The index stores only
+        neutral manifest metadata, slot descriptors and a Keychain reference.
+        """
+        if visibility not in ("visible", "hidden"):
+            return {"ok": False, "error": "visibility must be visible|hidden"}
+        src = Path(asset_path).expanduser()
+        if not src.is_file():
+            return {"ok": False, "error": f"asset not found: {asset_path}"}
+        asset_id = manifest.get("asset_id")
+        if not asset_id:
+            return {"ok": False, "error": "asset has no asset_id in its manifest"}
+        version, version_error = _safe_version(manifest.get("version"))
+        if version_error:
+            return {
+                "ok": False,
+                "code": version_error,
+                "error": "asset version is not safe for a file name",
+            }
+        if manifest.get("version") != version:
+            manifest = dict(manifest)
+            manifest["version"] = version
+        if not (manifest.get("payload") or {}).get("encrypted"):
+            return {
+                "ok": False,
+                "code": "KDNA_PROTECTION_VERIFY_FAILED",
+                "error": "install_protected requires an encrypted payload",
+            }
+        if lifecycle is not None and lifecycle not in LIFECYCLE_VALUES:
+            return {"ok": False, "error": f"lifecycle must be one of {LIFECYCLE_VALUES}"}
+        lc = lifecycle if lifecycle in LIFECYCLE_VALUES else "user"
+
+        digest = _sha256(src)
+        dest_name = f"{_sanitize_asset_id(asset_id)}@{version}.kdna"
+        dest = self.assets_dir / dest_name
+        with self._lock:
+            self._ensure_layout()
+            if dest.exists():
+                if _sha256(dest) == digest:
+                    entry = self._upsert_entry(
+                        self._entry(
+                            src, dest_name, manifest, digest, source,
+                            lifecycle=lc, provenance=provenance,
+                            native_read=read_result,
+                        ),
+                        keep_existing=True,
+                    )
+                    return {
+                        "ok": True, "already_present": True,
+                        "asset_id": asset_id, "version": version, "entry": entry,
+                    }
+                return {
+                    "ok": False,
+                    "error": (
+                        f"version collision: {asset_id}@{version} already in the "
+                        "library with different bytes — publish a new version"
+                    ),
+                }
+            shutil.copy2(src, dest)
+            os.chmod(dest, 0o600)
+            entry = self._entry(
+                src, dest_name, manifest, digest, source,
+                lifecycle=lc, provenance=provenance,
+                native_read=read_result,
+            )
+            entry["visibility"] = visibility
+            entry["protected"] = True
+            entry["requires_decryption"] = True
+            entry["read_channel"] = "protected"
+            if index_title is not None:
+                entry["title"] = index_title
+            if index_summary is not None:
+                entry["summary"] = index_summary
+            if index_keywords is not None:
+                entry["keywords"] = list(index_keywords)
+            if index_domain is not None:
+                entry["domain"] = index_domain
+            if source == "work-protected-import":
+                # Never copy external descriptive metadata into the index. The
+                # file itself may still carry it in plaintext; the UI warns.
+                entry["keywords"] = []
+                entry["domain"] = ""
+                entry["title"] = index_title or PROTECTED_IMPORT_NEUTRAL_TITLE
+                entry["summary"] = ""
+            if label:
+                entry["label"] = label
+            entry["protection"] = {
+                "kind": "password",
+                "slots": [
+                    {
+                        "index": int(row.get("index", index)),
+                        "slot": row.get("slot"),
+                        "kdf_profile": row.get("kdf_profile"),
+                    }
+                    for index, row in enumerate(slots or [])
+                ],
+                "has_recovery": bool(
+                    any(row.get("slot") == "recovery" for row in (slots or []))
+                    or recovery_slot_index is not None
+                ),
+                "key_ref": dict(key_ref) if key_ref else None,
+            }
+            if recovery_slot_index is not None:
+                entry["protection"]["recovery_slot_index"] = int(recovery_slot_index)
+            if protection_evidence:
+                entry["protection"].update(_sanitize_protection_evidence(protection_evidence))
+                entry.pop("protection_recovery_required", None)
+            if priority is None:
+                data, _ = self._read_index()
+                entry["priority"] = len(data["assets"]) if data else 0
+            else:
+                entry["priority"] = int(priority)
+            entry = self._upsert_entry(entry)
+        return {
+            "ok": True, "already_present": False,
+            "asset_id": asset_id, "version": version, "entry": entry,
+        }
+
+    def remove_installed(self, asset_id: str, version: Optional[str] = None) -> dict[str, Any]:
+        """Internal rollback for a protected operation (not a user-facing delete).
+
+        Refuses to remove a protected asset unless it is the exact newly-installed
+        version being rolled back by the owner of the operation; the caller checks
+        that contract. Normal user uninstall still goes through ``uninstall``.
+        """
+        with self._lock:
+            data, health = self._read_index()
+            if data is None:
+                return {"ok": False, "error": "index missing or corrupt"}
+            removed, error = self._resolve_entry(data, asset_id, version)
+            if error:
+                return error
+            data["assets"] = [cur for cur in data["assets"] if cur is not removed]
+            data["updated_at"] = _now_iso()
+            self._write_index(data)
+        for sub in (ASSETS_DIR, TRASH_DIR):
+            f = self.root / sub / Path(removed["file"]).name
+            if f.is_file():
+                f.unlink()
+        return {"ok": True, "removed": removed}
+
+    def record_protected_read(
+        self,
+        asset_id: str,
+        version: Optional[str],
+        result: dict[str, Any],
+        *,
+        evidence: Optional[dict[str, Any]] = None,
+    ) -> Optional[dict[str, Any]]:
+        """Record a successful protected read and its compact evidence."""
+        return self._record_read(
+            asset_id, version, result, protected_evidence=evidence
+        )
+
+    def repair_protection(
+        self,
+        asset_id: str,
+        version: Optional[str],
+        *,
+        slots: list[dict[str, Any]],
+        has_recovery: bool,
+        evidence: Optional[dict[str, Any]] = None,
+        visibility: Optional[str] = None,
+        label: Optional[str] = None,
+        recovery_slot_index: Optional[int] = None,
+    ) -> dict[str, Any]:
+        """Repair protection metadata for an existing protected file (import/reindex)."""
+        if visibility is not None and visibility not in ("visible", "hidden"):
+            return {"ok": False, "error": "visibility must be visible|hidden"}
+        with self._lock:
+            data, _ = self._read_index()
+            if data is None:
+                return {"ok": False, "error": "index missing or corrupt — reindex first"}
+            entry, error = self._resolve_entry(data, asset_id, version)
+            if error:
+                return error
+            if not entry.get("protected"):
+                return {
+                    "ok": False,
+                    "code": "KDNA_PROTECTION_NOT_PROTECTED",
+                    "error": "this judgment is not a protected judgment",
+                }
+            protection = entry.get("protection")
+            if not isinstance(protection, dict):
+                protection = {}
+            protection["kind"] = "password"
+            protection["slots"] = [
+                {
+                    "index": int(row.get("index", index)),
+                    "slot": row.get("slot"),
+                    "kdf_profile": row.get("kdf_profile"),
+                }
+                for index, row in enumerate(slots)
+            ]
+            protection["has_recovery"] = bool(
+                has_recovery or recovery_slot_index is not None
+            )
+            protection.setdefault("key_ref", None)
+            if recovery_slot_index is not None:
+                protection["recovery_slot_index"] = int(recovery_slot_index)
+            if evidence:
+                protection.update(_sanitize_protection_evidence(evidence))
+            entry["protection"] = protection
+            entry.pop("protection_recovery_required", None)
+            if visibility is not None:
+                entry["visibility"] = visibility
+            if label:
+                entry["label"] = label
+            data["updated_at"] = _now_iso()
+            self._write_index(data)
+            return {"ok": True, "entry": entry}
+
+    def set_visibility(
+        self,
+        asset_id: str,
+        visibility: str,
+        version: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Hide/restore an entry without moving or deleting its file."""
+        if visibility not in ("visible", "hidden"):
+            return {"ok": False, "error": "visibility must be visible|hidden"}
+        with self._lock:
+            data, health = self._read_index()
+            if data is None:
+                return {"ok": False, "error": "index missing or corrupt — reindex first"}
+            entry, error = self._resolve_entry(data, asset_id, version)
+            if error:
+                return error
+            entry["visibility"] = visibility
+            data["updated_at"] = _now_iso()
+            self._write_index(data)
+            return {"ok": True, "entry": entry}
+
+    def _entry(
+        self,
+        src: Path,
+        dest_name: str,
+        manifest: dict[str, Any],
+        digest: str,
+        source: str,
+        *,
+        lifecycle: Optional[str] = None,
+        provenance: Optional[dict[str, Any]] = None,
+        native_read: Optional[dict[str, Any]] = None,
+        native_inspect: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """One index entry — manifest metadata only (the discovery profile).
+
+        W11 lifecycle defaults (approval decision): lifecycle absent → ``user``;
+        ``one-shot``/``soul`` only via explicit declaration; ``memory-auto`` requires
+        ``provenance.context_ref`` (enforced in ``install``). ``soul`` boolean mirrors
+        lifecycle == "soul" for the soul facet.
+        """
+        lc = lifecycle if lifecycle in LIFECYCLE_VALUES else "user"
+        # **第 155 件 · 数据位 4**：把容器自己的保护状态**只读投影**进索引条目
+        # （不新增状态：容器 manifest 里本来就有 `payload.encrypted` 与
+        #  `load_contract.profiles.*.requires_decryption`）。
+        payload = manifest.get("payload") or {}
+        profiles = ((manifest.get("load_contract") or {}).get("profiles") or {})
+        requires_decryption = any(
+            bool(p.get("requires_decryption"))
+            for p in profiles.values()
+            if isinstance(p, dict)
+        )
+        languages = manifest.get("languages")
+        language = manifest.get("language") or (
+            languages[0] if isinstance(languages, list) and languages else ""
+        )
+        native_tuple = (native_read or {}).get("tuple") or (native_inspect or {}).get("tuple")
+        observed_sha = _observed_asset_sha(native_read) or digest
+        return {
+            "asset_id": manifest.get("asset_id"),
+            "version": manifest.get("version"),
+            "title": manifest.get("title") or manifest.get("asset_id") or "",
+            "summary": manifest.get("summary") or "",
+            "domain": manifest.get("asset_type") or "",
+            "language": language,
+            "license": manifest.get("license") or "",
+            "keywords": list(manifest.get("keywords") or []),
+            "file": f"{ASSETS_DIR}/{dest_name}",
+            "size_bytes": src.stat().st_size,
+            "sha256": digest,
+            "asset_sha256": observed_sha,
+            "tuple": native_tuple,
+            "snapshot_id": (native_read or {}).get("snapshot_id"),
+            "read_status": (native_read or {}).get("status") or "not_read",
+            "read_channel": (native_read or {}).get("channel"),
+            "read_budget": (native_read or {}).get("budget"),
+            "read_diagnostics": (native_read or {}).get("diagnostics") or [],
+            "source": source,
+            "added_at": _now_iso(),
+            "state": "enabled",
+            # C3 §7 same-domain explicit priority: assigned by install() (install
+            # order by default, or an explicit priority param); reindex preserves it.
+            "priority": 0,
+            # B7 — quarantine marker for unverified web-derived content (manifest passthrough).
+            "quarantine": manifest.get("quarantine"),
+            # ---- W11 lifecycle metadata ----
+            "lifecycle": lc,
+            "provenance": dict(provenance or {}),
+            "usage": {"last_used": None, "use_count": 0},
+            "soul": lc == "soul",
+            # ---- 第 155 件：保护状态（只读投影；供"面板/产物/收件箱"显示来源与保护状态）----
+            "protected": bool(payload.get("encrypted")),
+            "requires_decryption": bool(requires_decryption),
+            # F4 — visibility is orthogonal to state/lifecycle: hiding removes
+            # the entry from default lists without touching the file or key.
+            "visibility": "visible",
+        }
+
+    def _upsert_entry(
+        self, entry: dict[str, Any], keep_existing: bool = False
+    ) -> dict[str, Any]:
+        data, health = self._read_index()
+        if data is None:
+            data = self._blank_index()
+        assets = data["assets"]
+        for i, cur in enumerate(assets):
+            # Coordinates are asset_id@version. Matching by asset_id alone used
+            # to replace 1.0.0 with 1.1.0 on a normal install; reindex was the
+            # only way both versions appeared. Lifecycle/state operations remain
+            # asset-id-scoped until F2 (recorded as unfinished).
+            if (
+                cur.get("asset_id") == entry["asset_id"]
+                and cur.get("version") == entry.get("version")
+            ):
+                if keep_existing:
+                    return cur
+                # carry over user-facing + lifecycle state across re-install
+                entry["state"] = cur.get("state", "enabled")
+                entry["added_at"] = cur.get("added_at", entry["added_at"])
+                entry["lifecycle"] = cur.get("lifecycle", entry["lifecycle"])
+                entry["soul"] = cur.get("soul", entry["soul"])
+                entry["provenance"] = cur.get("provenance", entry["provenance"])
+                entry["usage"] = cur.get("usage", entry["usage"])
+                entry["cleaned_at"] = cur.get("cleaned_at")
+                entry["visibility"] = cur.get("visibility", "visible")
+                if "label" in cur:
+                    entry["label"] = cur.get("label")
+                if cur.get("protection_recovery_required"):
+                    entry["protection_recovery_required"] = True
+                assets[i] = entry
+                break
+        else:
+            assets.append(entry)
+        data["updated_at"] = _now_iso()
+        self._write_index(data)
+        return entry
+
+    def uninstall(self, asset_id: str, version: Optional[str] = None) -> dict[str, Any]:
+        with self._lock:
+            data, health = self._read_index()
+            if data is None:
+                data = self._blank_index()
+            removed, error = self._resolve_entry(data, asset_id, version)
+            if error:
+                return error
+            if removed.get("protected"):
+                return {
+                    "ok": False,
+                    "code": "KDNA_PROTECTION_UNINSTALL_REFUSED",
+                    "error": "protected judgments cannot be uninstalled in F4-2",
+                    "asset_id": removed.get("asset_id"),
+                    "version": removed.get("version"),
+                }
+            data["assets"] = [cur for cur in data["assets"] if cur is not removed]
+            data["updated_at"] = _now_iso()
+            self._write_index(data)
+        for sub in (ASSETS_DIR, TRASH_DIR):
+            f = self.root / sub / Path(removed["file"]).name
+            if f.is_file():
+                f.unlink()
+        return {"ok": True, "removed": removed}
+
+    def set_state(
+        self, asset_id: str, state: str, version: Optional[str] = None
+    ) -> dict[str, Any]:
+        if state not in ("enabled", "disabled"):
+            return {"ok": False, "error": "state must be enabled|disabled"}
+        with self._lock:
+            data, health = self._read_index()
+            if data is None:
+                return {"ok": False, "error": "index missing or corrupt — reindex first"}
+            entry, error = self._resolve_entry(data, asset_id, version)
+            if error:
+                return error
+            entry["state"] = state
+            data["updated_at"] = _now_iso()
+            self._write_index(data)
+            return {"ok": True, "entry": entry}
+
+    # -- W11 lifecycle & archiving --------------------------------------------
+
+    def _find_entry(self, data: dict[str, Any], asset_id: str) -> Optional[dict[str, Any]]:
+        for cur in data["assets"]:
+            if cur.get("asset_id") == asset_id:
+                return cur
+        return None
+
+    def _find_version(
+        self,
+        data: dict[str, Any],
+        asset_id: str,
+        version: Optional[str] = None,
+    ) -> Optional[dict[str, Any]]:
+        """Find an entry by asset id and (when given) exact version."""
+        for cur in data["assets"]:
+            if cur.get("asset_id") != asset_id:
+                continue
+            if version is None or cur.get("version") == version:
+                return cur
+        return None
+
+    def _resolve_entry(
+        self,
+        data: dict[str, Any],
+        asset_id: str,
+        version: Optional[str] = None,
+        *,
+        include_hidden: bool = True,
+    ) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:
+        """Resolve one exact entry for version-aware operations.
+
+        A single-version library keeps the old call shape (version omitted).
+        Multiple versions require an explicit version: the library never guesses
+        the first/latest and never applies a destructive action to all versions.
+        """
+        matches = [
+            cur for cur in data["assets"]
+            if cur.get("asset_id") == asset_id and (include_hidden or cur.get("visibility") != "hidden")
+        ]
+        if not matches:
+            return None, {"ok": False, "error": f"not in library: {asset_id}"}
+        if version is not None:
+            for cur in matches:
+                if cur.get("version") == version:
+                    return cur, None
+            return None, {
+                "ok": False,
+                "code": "KDNA_LIBRARY_VERSION_NOT_FOUND",
+                "error": f"version not in library: {asset_id}@{version}",
+                "asset_id": asset_id,
+                "version": version,
+            }
+        if len(matches) > 1:
+            return None, {
+                "ok": False,
+                "code": "KDNA_LIBRARY_VERSION_REQUIRED",
+                "error": f"{asset_id} has multiple versions; specify version",
+                "asset_id": asset_id,
+                "versions": [cur.get("version") for cur in matches],
+            }
+        return matches[0], None
+
+    def _soul_guard(self, entry: dict[str, Any], actor: str) -> Optional[str]:
+        """W11 §3 soul protection: automation (non-user) must never modify a soul
+        asset's lifecycle/usage/cleaned state. Returns an error string or None."""
+        if entry.get("soul") and actor != "user":
+            return (
+                f"soul asset {entry.get('asset_id')} is protected from automatic "
+                "modification — only explicit user action may change it"
+            )
+        return None
+
+    def set_lifecycle(
+        self,
+        asset_id: str,
+        lifecycle: str,
+        *,
+        actor: str = "user",
+        confirm_soul: bool = False,
+        version: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Explicit lifecycle change (W11 §1.1 — the machine never guesses types; this
+        is user-or-declared). ``one-shot``/``soul`` only via explicit request; soul needs
+        extra confirmation; automation (actor != "user") is refused for soul assets."""
+        if lifecycle not in LIFECYCLE_VALUES:
+            return {"ok": False, "error": f"lifecycle must be one of {LIFECYCLE_VALUES}"}
+        with self._lock:
+            data, health = self._read_index()
+            if data is None:
+                return {"ok": False, "error": "index missing or corrupt — reindex first"}
+            entry, error = self._resolve_entry(data, asset_id, version)
+            if error:
+                return error
+            if lifecycle == "soul" and not confirm_soul:
+                return {
+                    "ok": False,
+                    "error": "soul requires explicit confirmation (confirm_soul=true)",
+                }
+            guard = self._soul_guard(entry, actor)
+            if guard:
+                self._note_audit(asset_id, "soul_guard_rejected", f"actor={actor}: {guard}")
+                return {"ok": False, "error": guard}
+            if entry.get("soul") and lifecycle != "soul" and not confirm_soul:
+                # demoting a soul asset is itself a soul change — extra confirmation
+                return {
+                    "ok": False,
+                    "error": "changing a soul asset's lifecycle requires confirmation (confirm_soul=true)",
+                }
+            entry["lifecycle"] = lifecycle
+            entry["soul"] = lifecycle == "soul"
+            data["updated_at"] = _now_iso()
+            self._write_index(data)
+            return {"ok": True, "entry": entry}
+
+    def touch_usage(
+        self, asset_id: str, version: Optional[str] = None
+    ) -> dict[str, Any]:
+        """Consumption signal (W11 §1.3): last_used + use_count++. Usage-driven promotion
+        to ``high-frequency`` (lifecycle upgrade only — source/content untouched). This is
+        a user-side consumption action; soul assets are usage-tracked but their lifecycle
+        is never auto-changed beyond the explicit rules."""
+        with self._lock:
+            data, health = self._read_index()
+            if data is None:
+                return {"ok": False, "error": "index missing or corrupt — reindex first"}
+            entry, error = self._resolve_entry(data, asset_id, version)
+            if error:
+                return error
+            usage = dict(entry.get("usage") or {})
+            usage["last_used"] = _now_iso()
+            usage["use_count"] = int(usage.get("use_count") or 0) + 1
+            entry["usage"] = usage
+            # usage-driven rise to high-frequency (official/user assets, §1.2). Never
+            # auto-REGRESS; never touches soul/one-shot declared types.
+            lc = entry.get("lifecycle") or "user"
+            if (
+                lc == "user"
+                and usage["use_count"] >= HIGH_FREQ_USE_THRESHOLD
+                and not entry.get("soul")
+            ):
+                entry["lifecycle"] = "high-frequency"
+                self._note_audit(asset_id, "promote", f"user→high-frequency (use_count={usage['use_count']})")
+            data["updated_at"] = _now_iso()
+            self._write_index(data)
+            return {"ok": True, "entry": entry}
+
+    def _note_audit(self, asset_id: str, action: str, detail: str) -> None:
+        """W11 §3.3 — every automation/lifecycle action writes an audit record. Best-effort
+        append to ``.audit.log`` under the library root (visible, recoverable, never blocks)."""
+        try:
+            line = json.dumps({
+                "ts": _now_iso(),
+                "asset_id": asset_id,
+                "action": action,
+                "detail": detail,
+            }, ensure_ascii=False, default=str)
+            with (self.root / ".audit.log").open("a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except Exception:
+            pass  # auditing must never break a library operation
+
+    def facets(self, facet: Optional[str] = None) -> dict[str, Any]:
+        """W11 §2 — iPhone-photos-style facet archive. Each facet is an in-memory filter +
+        sort over the index (no file scan, no copy). Time buckets by added_at
+        (today/this-week/this-month/older); frequency sorts by use_count; soul facet is
+        read-only by construction (the rows carry soul=true)."""
+        entries = self.assets(include_disabled=True)
+        now = datetime.now(timezone.utc)
+
+        def _bucket(added_at: Optional[str]) -> str:
+            try:
+                added = datetime.fromisoformat(added_at)
+            except (TypeError, ValueError):
+                return "older"
+            age = now - added
+            if age.days < 1:
+                return "today"
+            if age.days < 7:
+                return "this-week"
+            if age.days < 30:
+                return "this-month"
+            return "older"
+
+        facets: dict[str, Any] = {
+            "domain": {},
+            "time": {},
+            "frequency": {},
+            "source": {},
+            "soul": [],
+        }
+        for e in entries:
+            facets["domain"].setdefault(e.get("domain") or "unknown", []).append(e)
+            facets["time"].setdefault(_bucket(e.get("added_at")), []).append(e)
+            facets["source"].setdefault(e.get("source") or "unknown", []).append(e)
+            if e.get("soul"):
+                facets["soul"].append(e)
+        # frequency: ranked buckets by use_count (ties by last_used desc)
+        facets["frequency"] = sorted(
+            entries,
+            key=lambda e: (
+                -(int((e.get("usage") or {}).get("use_count") or 0)),
+                (e.get("usage") or {}).get("last_used") or "",
+            ),
+        )
+        if facet is not None:
+            if facet not in facets:
+                return {"ok": False, "error": f"unknown facet: {facet}"}
+            return {"ok": True, "facet": facet, "facet_data": facets[facet]}
+        return {"ok": True, "facets": facets}
+
+    def idle_days(self) -> int:
+        raw = os.environ.get(IDLE_DAYS_ENV)
+        if raw:
+            try:
+                return max(1, int(raw))
+            except (TypeError, ValueError):
+                pass
+        return DEFAULT_ONESHOT_IDLE_DAYS
+
+    def to_clean(self) -> dict[str, Any]:
+        """W11 §3.1 — one-shot assets idle past the threshold (default 7 days, configurable).
+        Visible, recoverable, never silently deleted. idle = time since last_used (fallback
+        added_at) exceeds the threshold."""
+        days = self.idle_days()
+        cutoff = datetime.now(timezone.utc).timestamp() - days * 86400
+
+        def _last_active(e: dict[str, Any]) -> float:
+            raw = (e.get("usage") or {}).get("last_used") or e.get("added_at")
+            try:
+                return datetime.fromisoformat(raw).timestamp()
+            except (TypeError, ValueError):
+                return 0.0
+
+        aged = [
+            e for e in self.assets(include_disabled=True)
+            if e.get("lifecycle") == "one-shot" and _last_active(e) < cutoff
+        ]
+        return {"ok": True, "idle_days": days, "to_clean": aged}
+
+    def clean(
+        self, asset_id: str, *, actor: str = "user", version: Optional[str] = None
+    ) -> dict[str, Any]:
+        """W11 §3.1 — move a one-shot asset to the trash (recoverable, not a delete).
+        The file moves to ``.trash/``; the entry is kept with state=cleaned so it stays
+        visible and restorable. Non-one-shot assets are refused (type discipline)."""
+        with self._lock:
+            data, health = self._read_index()
+            if data is None:
+                return {"ok": False, "error": "index missing or corrupt — reindex first"}
+            entry, error = self._resolve_entry(data, asset_id, version)
+            if error:
+                return error
+            if entry.get("protected"):
+                return {
+                    "ok": False,
+                    "code": "KDNA_PROTECTION_CLEAN_REFUSED",
+                    "error": "protected judgments cannot be cleaned or trashed in F4-2",
+                    "asset_id": entry.get("asset_id"),
+                    "version": entry.get("version"),
+                }
+            if entry.get("lifecycle") != "one-shot":
+                return {
+                    "ok": False,
+                    "error": f"only one-shot assets can be cleaned (got {entry.get('lifecycle')})",
+                }
+            guard = self._soul_guard(entry, actor)
+            if guard:
+                self._note_audit(asset_id, "soul_guard_rejected", f"actor={actor}: {guard}")
+                return {"ok": False, "error": guard}
+            self._ensure_layout()
+            (self.root / TRASH_DIR).mkdir(parents=True, exist_ok=True)
+            fname = Path(entry["file"]).name
+            src = self.root / ASSETS_DIR / fname
+            dst = self.root / TRASH_DIR / fname
+            if src.is_file():
+                shutil.move(str(src), str(dst))
+            entry["state"] = "cleaned"
+            entry["cleaned_at"] = _now_iso()
+            entry["file"] = f"{TRASH_DIR}/{fname}"
+            data["updated_at"] = _now_iso()
+            self._write_index(data)
+        self._note_audit(asset_id, "clean", f"one-shot cleaned → trash (actor={actor})")
+        return {"ok": True, "entry": entry}
+
+    def restore(
+        self, asset_id: str, *, actor: str = "user", version: Optional[str] = None
+    ) -> dict[str, Any]:
+        """W11 §3.1 — bring a cleaned asset back from the trash to the main library.
+        Recoverability is the point of the to-be-cleaned facet."""
+        with self._lock:
+            data, health = self._read_index()
+            if data is None:
+                return {"ok": False, "error": "index missing or corrupt — reindex first"}
+            entry, error = self._resolve_entry(data, asset_id, version)
+            if error:
+                return error
+            if entry.get("state") != "cleaned":
+                return {
+                    "ok": False,
+                    "error": f"{asset_id}@{entry.get('version')} is not cleaned",
+                }
+            fname = Path(entry["file"]).name
+            src = self.root / TRASH_DIR / fname
+            dst = self.root / ASSETS_DIR / fname
+            if src.is_file():
+                shutil.move(str(src), str(dst))
+            entry["state"] = "enabled"
+            entry["cleaned_at"] = None
+            entry["file"] = f"{ASSETS_DIR}/{fname}"
+            data["updated_at"] = _now_iso()
+            self._write_index(data)
+        self._note_audit(asset_id, "restore", f"restored from trash (actor={actor})")
+        return {"ok": True, "entry": entry}
+
+    # -- query ----------------------------------------------------------------
+    def assets(
+        self, include_disabled: bool = True, include_hidden: bool = False
+    ) -> list[dict[str, Any]]:
+        data, _ = self._read_index()
+        if data is None:
+            return []
+        entries = []
+        for e in data["assets"]:
+            # normalize v1 (pre-W11) entries on read — lifecycle defaults to "user"
+            # (the approved default for existing user-installed assets).
+            e = dict(e)
+            e.setdefault("lifecycle", "user")
+            e.setdefault("soul", False)
+            e.setdefault("provenance", {})
+            e.setdefault("usage", {"last_used": None, "use_count": 0})
+            e.setdefault("visibility", "visible")
+            if not include_hidden and e.get("visibility") == "hidden":
+                continue
+            if include_disabled or e.get("state") != "disabled":
+                entries.append(e)
+        return entries
+
+    def native_read(
+        self,
+        asset_id: str,
+        version: Optional[str] = None,
+        mode: str = "catalog",
+        selection: Optional[dict[str, Any]] = None,
+        budget: int = 1_000_000,
+        *,
+        catalog_asset_sha256: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Read one installed asset through the native contract (read-only).
+
+        The library never fabricates a body: the result is the adapter's public
+        channel projection plus the entry identity. Pass ``version`` when the
+        library holds more than one version of the same asset. A task's pinned
+        catalog lookup supplies its original SHA and leaves read history alone.
+        """
+        if catalog_asset_sha256 is not None and (
+            mode != "catalog" or not isinstance(version, str) or not version
+            or not isinstance(catalog_asset_sha256, str)
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}", catalog_asset_sha256)
+        ):
+            return {"ok": False, "error": "task catalog requires an exact version and asset SHA-256"}
+        data, health = self._read_index()
+        if data is None:
+            return {
+                "ok": False,
+                "error": "library index unavailable",
+                "index_health": health,
+            }
+        entry = self._find_version(data, asset_id, version)
+        if entry is None:
+            return {
+                "ok": False,
+                "error": "asset not found in library",
+                "asset_id": asset_id,
+                "version": version,
+            }
+        if entry.get("protected"):
+            return {
+                "ok": False,
+                "code": "KDNA_PROTECTION_REQUIRES_KEY",
+                "error": "this judgment is protected; use the protected read path",
+                "asset_id": entry.get("asset_id"),
+                "version": entry.get("version"),
+            }
+        path = (self.root / str(entry.get("file") or "")).resolve()
+        try:
+            path.relative_to(self.assets_dir.resolve())
+        except ValueError:
+            return {"ok": False, "error": "library entry escapes assets/"}
+        # Same version, different bytes is a refusal, not a read: the entry's
+        # recorded digest is what the identity means. Legacy entries without a
+        # digest keep working, but never silently serve changed bytes for an
+        # entry that has one. This runs before the CLI so a tampered file cannot
+        # even reach the reader (or write a read receipt).
+        expected = str(entry.get("sha256") or entry.get("asset_sha256") or "")
+        if catalog_asset_sha256 is not None:
+            if expected and expected != catalog_asset_sha256:
+                return {"ok": False, "code": "KDNA_LIBRARY_FILE_CHANGED"}
+            expected = catalog_asset_sha256
+        if expected.startswith("sha256:") and len(expected) == 71:
+            try:
+                observed = _sha256(path)
+            except OSError:
+                return {
+                    "ok": False,
+                    "code": "KDNA_LIBRARY_FILE_UNREADABLE",
+                    "error": "the installed file cannot be read",
+                    "asset_id": entry.get("asset_id"),
+                    "version": entry.get("version"),
+                }
+            if observed != expected:
+                return {
+                    "ok": False,
+                    "code": "KDNA_LIBRARY_FILE_CHANGED",
+                    "error": "the installed file no longer matches its recorded digest",
+                    "asset_id": entry.get("asset_id"),
+                    "version": entry.get("version"),
+                    "expected_sha256": expected,
+                    "observed_sha256": observed,
+                }
+        result = _native.read(str(path), mode, budget, selection=selection)
+        if catalog_asset_sha256 is not None:
+            if not result.get("ok"):
+                return {"ok": False, "error": result.get("error")}
+            if _observed_asset_sha(result) != expected:
+                return {"ok": False, "code": "KDNA_LIBRARY_FILE_CHANGED"}
+            return {"ok": True, "asset": result.get("asset"), "asset_sha256": expected, "catalog": result.get("catalog")}
+        updated = self._record_read(asset_id, version, result) if result.get("ok") else None
+        result["read_recorded"] = updated is not None
+        recorded = updated or entry
+        result["entry"] = {
+            "asset_id": recorded.get("asset_id"),
+            "version": recorded.get("version"),
+            "title": recorded.get("title"),
+            "file": recorded.get("file"),
+            "state": recorded.get("state"),
+            "sha256": recorded.get("sha256"),
+            "asset_sha256": recorded.get("asset_sha256"),
+            "read_status": recorded.get("read_status"),
+            "snapshot_id": recorded.get("snapshot_id"),
+        }
+        result["asset_sha256"] = (
+            result.get("asset_sha256")
+            or _observed_asset_sha(result)
+            or recorded.get("asset_sha256")
+            or recorded.get("sha256")
+        )
+        return result
+
+    def _record_read(
+        self,
+        asset_id: str,
+        version: Optional[str],
+        result: dict[str, Any],
+        *,
+        protected_evidence: Optional[dict[str, Any]] = None,
+    ) -> Optional[dict[str, Any]]:
+        """Write back the successful read coordinates to the exact version entry.
+
+        Catalog and exact reads update the entry so a later list never shows
+        ``not_read`` for an asset that was read. A failed read never updates it.
+        """
+        with self._lock:
+            data, _ = self._read_index()
+            if data is None:
+                return None
+            entry = self._find_version(data, asset_id, version)
+            if entry is None:
+                return None
+            now = _now_iso()
+            incoming = result.get("status")
+            current = entry.get("read_status")
+            if current not in _READ_STATUS_RANK:
+                current = "not_read"
+            current_rank = _READ_STATUS_RANK[current]
+            incoming_rank = _READ_STATUS_RANK.get(incoming, -1)
+            if incoming_rank > current_rank:
+                # Highest achieved state owns read_status and its coordinates.
+                entry["read_status"] = incoming
+                entry["read_channel"] = result.get("channel")
+                entry["snapshot_id"] = result.get("snapshot_id")
+                entry["tuple"] = result.get("tuple")
+                entry["read_budget"] = result.get("budget")
+                entry["read_diagnostics"] = result.get("diagnostics") or []
+                entry["read_at"] = now
+            # The latest action is recorded separately; a catalog read never
+            # downgrades an already-read (ready) entry.
+            entry["last_read_status"] = incoming
+            entry["last_read_at"] = now
+            entry["last_snapshot_id"] = result.get("snapshot_id")
+            observed = _observed_asset_sha(result)
+            if observed:
+                entry["asset_sha256"] = observed
+            if protected_evidence:
+                protection = entry.get("protection")
+                if not isinstance(protection, dict):
+                    protection = {}
+                protection["last_read"] = dict(protected_evidence)
+                entry["protection"] = protection
+                if protection.get("slots"):
+                    entry.pop("protection_recovery_required", None)
+            data["updated_at"] = now
+            self._write_index(data)
+            return entry
+
+    _CJK_RUN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+")
+
+    @classmethod
+    def _tokenize(cls, q: str) -> list[str]:
+        """Whitespace tokens plus CJK character-bigrams.
+
+        Chinese queries carry no spaces, so whitespace splitting alone yields one
+        giant token that never substring-matches. Bigrams over each CJK run are
+        the standard dependency-free answer for a keyword surface (deterministic;
+        semantic ranking is the documented later step, Wave 10 §5.4).
+        """
+        out: list[str] = []
+        for tok in (q or "").lower().split():
+            runs = cls._CJK_RUN.findall(tok)
+            if not runs:
+                out.append(tok)
+                continue
+            for residue in cls._CJK_RUN.sub(" ", tok).split():
+                out.append(residue)
+            for run in runs:
+                if len(run) <= 2:
+                    out.append(run)
+                else:
+                    out.extend(run[i : i + 2] for i in range(len(run) - 1))
+        return list(dict.fromkeys(t for t in out if t))
+
+    @staticmethod
+    def _score(entry: dict[str, Any], tokens: list[str]) -> int:
+        """Deterministic relevance: keyword hit 3, title 2, summary/domain/id 1
+        (per token). Case-insensitive substring matching."""
+        score = 0
+        hay_kw = " ".join(entry.get("keywords") or []).lower()
+        hay_title = (entry.get("title") or "").lower()
+        hay_body = " ".join(
+            [
+                entry.get("summary") or "",
+                entry.get("domain") or "",
+                entry.get("asset_id") or "",
+            ]
+        ).lower()
+        for tok in tokens:
+            if tok in hay_kw:
+                score += 3
+            if tok in hay_title:
+                score += 2
+            if tok in hay_body:
+                score += 1
+        return score
+
+    def search(
+        self,
+        q: str = "",
+        domain: Optional[str] = None,
+        limit: int = 20,
+        include_disabled: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Domain filter + keyword search over the in-memory index. Bounded by
+        design: the index is small (B2 acceptance: 20 assets < 100 ms)."""
+        tokens = self._tokenize(q)
+        out: list[tuple[int, dict[str, Any]]] = []
+        for entry in self.assets(include_disabled=include_disabled):
+            if domain and entry.get("domain") != domain:
+                continue
+            if tokens:
+                s = self._score(entry, tokens)
+                if s == 0:
+                    continue
+            else:
+                s = 0
+            # W11 §3.2 high-frequency float-up: usage/lifecycle boosts the keyword score,
+            # never overrides it (a non-matching asset is still excluded).
+            s += self._usage_boost(entry)
+            out.append((s, entry))
+        # score desc, then same-domain priority (C3 §7, 小者先), then title for stability
+        out.sort(key=lambda pair: (
+            -pair[0],
+            pair[1].get("priority") or 0,
+            pair[1].get("title") or "",
+        ))
+        return [{**e, "score": s} for s, e in out[: max(1, int(limit))]]
+
+    @staticmethod
+    def _usage_boost(entry: dict[str, Any]) -> int:
+        """Deterministic usage/lifecycle weight layered on the keyword score (W11 §3.2)."""
+        lc = entry.get("lifecycle")
+        boost = 0
+        if lc == "high-frequency":
+            boost += 2
+        elif lc == "soul":
+            boost += 1  # a bottom-line judgment is worth surfacing on a close call
+        boost += min(int((entry.get("usage") or {}).get("use_count") or 0), 3)
+        return boost
+
+    def recommend(self, query: str, limit: int = 5) -> dict[str, Any]:
+        """The contract-7th-element hook: recommend steering judgments from the
+        WHOLE library for a goal/task description. Keyword-ranked today (the
+        measured, dependency-free surface); embedding-based semantics are the
+        documented optional later step (Wave 10 §5.4). W11 §3.2: the usage/lifecycle
+        boost re-ranks matched results so high-frequency assets float up. C3 §7:
+        same-domain hits carry an explicit same_domain_count so multi-asset domains
+        surface their priority (小者先, never runtime-reconciled)."""
+        all_entries = self.assets(include_disabled=False)
+        domain_counts: dict[str, int] = {}
+        for e in all_entries:
+            d = e.get("domain") or "unknown"
+            domain_counts[d] = domain_counts.get(d, 0) + 1
+        results = self.search(q=query, limit=max(10, int(limit)))
+        for r in results:
+            r["same_domain_count"] = domain_counts.get(r.get("domain") or "unknown", 0)
+        return {
+            "ok": True,
+            "query": query,
+            "method": "keyword+usage",
+            "recommendations": results[: int(limit)],
+        }
+
+    # -- rebuild ----------------------------------------------------------------
+    def reindex(
+        self,
+        protection_inspector: Optional[Callable[[Path], dict[str, Any]]] = None,
+    ) -> dict[str, Any]:
+        """Rebuild the index from the files under ``assets/`` AND ``.trash/`` — the
+        recovery path for a corrupt or sync-conflicted index. Previous enabled/disabled
+        state, source, lifecycle metadata and the cleaned flag survive when the old index
+        is still readable. Trash files rebuild as ``state=cleaned`` so a W11 cleaned asset
+        stays RECOVERABLE through a rebuild (one-shot clean-recoverable acceptance).
+
+        ``protection_inspector`` is an optional passwordless inspect callback. When
+        supplied it recovers protected slot metadata after index loss; without it
+        the entry stays protected/hidden and is marked ``protection_recovery_required``.
+        """
+        prior_by_id: dict[str, dict[str, Any]] = {}
+        prior_by_version: dict[tuple[str, str], dict[str, Any]] = {}
+        data, health = self._read_index()
+        if data is not None:
+            for e in data["assets"]:
+                asset_id = e.get("asset_id")
+                if not asset_id:
+                    continue
+                prior_by_id.setdefault(asset_id, e)
+                prior_by_version[(asset_id, e.get("version"))] = e
+
+        rebuilt: list[dict[str, Any]] = []
+        errors: list[dict[str, Any]] = []
+        protection_recovered = 0
+        self._ensure_layout()
+
+        def _from_file(f: Path, sub: str) -> None:
+            if not f.is_file() or f.suffix != ".kdna":
+                return
+            inspected = _core.inspect(str(f))
+            manifest = (inspected.get("layout") or {}).get("manifest") or {}
+            if not manifest.get("asset_id"):
+                # Native 0.6 containers are not readable by the legacy Core;
+                # their public kdna.json is still the discovery profile.
+                manifest = _native_manifest(f)
+            if not manifest.get("asset_id"):
+                errors.append({"file": f.name, "error": "unreadable manifest"})
+                return
+            old = prior_by_version.get(
+                (manifest["asset_id"], manifest.get("version"))
+            ) or prior_by_id.get(manifest["asset_id"])
+            # Read coordinates are version-specific: never copy 1.1.0's
+            # snapshot/tuple/read status onto a 1.0.0 file.
+            same_version = (
+                old
+                if old is not None and old.get("version") == manifest.get("version")
+                else None
+            )
+            entry = self._entry(
+                f,
+                f.name,
+                manifest,
+                _sha256(f),
+                (old or {}).get("source", "unknown") if old else "unknown",
+                lifecycle=(old or {}).get("lifecycle"),
+                provenance=(old or {}).get("provenance"),
+            )
+            if old:
+                entry["state"] = old.get("state", "enabled")
+                entry["added_at"] = old.get("added_at", entry["added_at"])
+                entry["usage"] = old.get("usage", entry["usage"])
+                entry["lifecycle"] = old.get("lifecycle", entry["lifecycle"])
+                entry["soul"] = old.get("soul", entry["soul"])
+                entry["provenance"] = old.get("provenance", entry["provenance"])
+                entry["priority"] = old.get("priority", entry["priority"])
+                entry["cleaned_at"] = old.get("cleaned_at")
+                entry["visibility"] = old.get("visibility", "visible")
+                if same_version is not None:
+                    for key in (
+                        "asset_sha256",
+                        "tuple",
+                        "snapshot_id",
+                        "read_status",
+                        "read_channel",
+                        "read_budget",
+                        "read_diagnostics",
+                        "protection",
+                    ):
+                        if same_version.get(key) is not None:
+                            entry[key] = same_version[key]
+            if entry.get("protected"):
+                nonlocal protection_recovered
+                if old is None:
+                    # A protected asset rebuilt from files alone has no visibility
+                    # metadata. Keep personal protected entries out of default
+                    # lists until the user explicitly restores them.
+                    entry["visibility"] = "hidden"
+                    # External files may carry descriptive metadata in plaintext;
+                    # never copy it into a rebuilt index. Work-created files keep
+                    # their two fixed neutral strings.
+                    title = manifest.get("title") if isinstance(manifest.get("title"), str) else ""
+                    summary = manifest.get("summary") if isinstance(manifest.get("summary"), str) else ""
+                    keywords = manifest.get("keywords") if isinstance(manifest.get("keywords"), list) else []
+                    if (
+                        title != PROTECTED_NEUTRAL_TITLE
+                        or summary != PROTECTED_NEUTRAL_SUMMARY
+                        or keywords
+                    ):
+                        entry["title"] = PROTECTED_IMPORT_NEUTRAL_TITLE
+                        entry["summary"] = ""
+                        entry["keywords"] = []
+                        entry["domain"] = ""
+                protection = entry.get("protection")
+                old_key_ref = (
+                    protection.get("key_ref")
+                    if isinstance(protection, dict) else None
+                )
+                if not isinstance(protection, dict) or not protection.get("slots"):
+                    inspected = None
+                    if protection_inspector is not None:
+                        try:
+                            inspected = protection_inspector(f)
+                        except Exception:
+                            inspected = {
+                                "ok": False,
+                                "code": "KDNA_PROTECTION_INSPECT_UNSUPPORTED",
+                            }
+                    if inspected and inspected.get("ok"):
+                        digests = inspected.get("digests") or {}
+                        slots = list(inspected.get("slots") or [])
+                        entry["protection"] = {
+                            "kind": "password",
+                            "slots": slots,
+                            "has_recovery": bool(inspected.get("has_recovery")),
+                            "key_ref": old_key_ref,
+                            "inspect": {
+                                "A": digests.get("A"),
+                                "C": digests.get("C"),
+                                "E": digests.get("E"),
+                                "slots": slots,
+                                "at": _now_iso(),
+                                "source": "reindex_inspect",
+                            },
+                        }
+                        protection_recovered += 1
+                        if old_key_ref:
+                            entry.pop("protection_recovery_required", None)
+                        else:
+                            entry["protection_recovery_required"] = True
+                    else:
+                        # A protected container whose prior protection metadata is
+                        # gone stays protected but carries no key reference; it
+                        # cannot be silently downgraded to a public asset.
+                        entry["protection"] = None
+                        entry["protection_recovery_required"] = True
+                        if inspected:
+                            errors.append({
+                                "file": f.name,
+                                "code": inspected.get("code")
+                                or "KDNA_PROTECTION_INSPECT_UNSUPPORTED",
+                            })
+                elif not old_key_ref:
+                    entry["protection_recovery_required"] = True
+            if sub == TRASH_DIR:
+                entry["state"] = "cleaned"
+                entry["file"] = f"{TRASH_DIR}/{f.name}"
+                if "cleaned_at" not in entry or not entry["cleaned_at"]:
+                    entry["cleaned_at"] = _now_iso()
+            rebuilt.append(entry)
+
+        for f in sorted(self.assets_dir.iterdir()):
+            _from_file(f, ASSETS_DIR)
+        trash = self.root / TRASH_DIR
+        if trash.is_dir():
+            for f in sorted(trash.iterdir()):
+                _from_file(f, TRASH_DIR)
+
+        new_data = self._blank_index()
+        new_data["assets"] = rebuilt
+        with self._lock:
+            self._write_index(new_data)
+        return {
+            "ok": True,
+            "previous_index_health": health,
+            "rebuilt": len(rebuilt),
+            "protection_recovered": protection_recovered,
+            "errors": errors,
+        }

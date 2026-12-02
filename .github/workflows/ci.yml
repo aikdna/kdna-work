@@ -1,0 +1,279 @@
+# KDNA Work — Public GitHub Actions CI
+#
+# Runs exclusively on GitHub-hosted ephemeral runners.
+# Validates public surface hygiene, Python backend + contracts + e2e conformance,
+# React/TypeScript GUI + embedded reader sync, and Rust Tauri/STT crates.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      live_web:
+        description: "Run the opt-in live web-search smoke (network-dependent, non-blocking)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  public-hygiene:
+    name: Public surface & secret hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Public surface gate
+        run: python3 scripts/check_public_surface.py
+
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  backend-gates:
+    name: Backend lint, contracts & conformance
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: kdna-work/packaging/native-runtime/package-lock.json
+
+      - name: Install backend + KDNA Python Core
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install -e "./kdna-work[dev,messaging,bedrock]"
+          pip install -e "./vendor/kdna-python-sdk[argon2]"
+
+      - name: Install locked native runtime for asset tests
+        working-directory: kdna-work/packaging/native-runtime
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint & contract gates
+        run: make lint
+
+      - name: KDNA standalone unit scripts
+        run: |
+          cd kdna-work
+          python3 tests/test_kdna_tools.py
+          python3 tests/test_kdna_mcp.py
+          python3 tests/test_kdna_notes.py
+          python3 tests/test_kdna_extract.py
+          python3 tests/test_kdna_interview.py
+          python3 tests/test_kdna_signals.py
+
+      - name: Neutrality & declaration surface gates
+        run: |
+          python3 scripts/check_neutrality.py
+          python3 scripts/check_declaration_surface_migration.py
+
+      - name: Script tests
+        run: |
+          pytest scripts/tests/test_release_feed_config.py -v
+          python3 -m unittest discover -s scripts/tests -p 'test_visual_ci_environment.py' -v
+
+      - name: Upstream-fixture conformance matrix (read-only check)
+        run: python3 scripts/conformance_matrix.py --check
+
+      - name: E2E conformance suite
+        run: |
+          test -f .conformance-upstream/conformance/authorization/fixtures/password-valid/payload.kdnab
+          umask 077
+          e2e_dir="$(mktemp -d "$RUNNER_TEMP/work-e2e.XXXXXXXX")"
+          mkdir "$e2e_dir/home" "$e2e_dir/tmp" "$e2e_dir/state" "$e2e_dir/library"
+          env -i PATH="$PATH" HOME="$e2e_dir/home" TMPDIR="$e2e_dir/tmp" LANG="${LANG:-en_US.UTF-8}" CI=true \
+            COWORKER_STATE_DIR="$e2e_dir/state" COWORKER_LIBRARY_DIR="$e2e_dir/library" \
+            KDNWORK_WALL_VAULT=file KDNWORK_WALL_VAULT_FILE="$e2e_dir/state/wall-session.json" \
+            make e2e
+
+  backend-pytest:
+    name: Backend pytest (shard ${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: kdna-work/packaging/native-runtime/package-lock.json
+
+      - name: Install backend + KDNA Python Core
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install -e "./kdna-work[dev,messaging,bedrock]"
+          pip install -e "./vendor/kdna-python-sdk[argon2]"
+
+      - name: Install locked native runtime for asset tests
+        working-directory: kdna-work/packaging/native-runtime
+        run: npm ci --no-audit --no-fund
+
+      - name: Run backend pytest shard ${{ matrix.shard }}/4
+        env:
+          PYTHONMALLOC: malloc
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: "4"
+        run: |
+          mkdir -p .build/ci-pytest
+          python3 - <<'PY'
+          import os, subprocess, sys
+          from pathlib import Path
+
+          shard_idx = int(os.environ["SHARD_INDEX"]) - 1
+          shard_total = int(os.environ["SHARD_TOTAL"])
+          tests_dir = Path("kdna-work/tests")
+          files = sorted(str(p.relative_to("kdna-work")) for p in tests_dir.glob("test_*.py"))
+          selected = [f for i, f in enumerate(files) if i % shard_total == shard_idx]
+          print(f"Shard {shard_idx + 1}/{shard_total}: running {len(selected)}/{len(files)} test files")
+          cmd = [
+              sys.executable, "-m", "pytest", *selected, "-q",
+              f"--junitxml=../.build/ci-pytest/junit-shard-{shard_idx + 1}.xml",
+          ]
+          raise SystemExit(subprocess.run(cmd, cwd="kdna-work").returncode)
+          PY
+
+      - name: Upload pytest evidence on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-pytest-shard-${{ matrix.shard }}
+          path: .build/ci-pytest/
+          if-no-files-found: ignore
+
+  gui:
+    name: GUI typecheck, contracts, unit tests & build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: kdna-work/surfaces/gui/package-lock.json
+
+      - name: npm ci
+        working-directory: kdna-work/surfaces/gui
+        run: npm ci
+
+      - name: Reader core synchronization
+        run: node scripts/check_reader_core_sync.mjs
+
+      - name: Type-check
+        working-directory: kdna-work/surfaces/gui
+        run: npx tsc --noEmit
+
+      - name: UI state contract
+        working-directory: kdna-work/surfaces/gui
+        run: npm run contract:check
+
+      - name: Shared UI structure and negative controls
+        working-directory: kdna-work/surfaces/gui
+        run: npm run ui:check:structure
+
+      - name: Unit tests (vitest)
+        working-directory: kdna-work/surfaces/gui
+        run: npm test
+
+      - name: Production build
+        working-directory: kdna-work/surfaces/gui
+        run: npm run build
+
+  rust:
+    name: Rust tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux Tauri & audio system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libasound2-dev \
+            pkg-config \
+            clang \
+            libclang-dev \
+            cmake
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            kdna-work/surfaces/gui/src-tauri
+            kdna-work/stt
+
+      - name: Test kdnawork-stt crate
+        run: cargo test --manifest-path kdna-work/stt/Cargo.toml
+
+      - name: Test src-tauri crate
+        run: cargo test --manifest-path kdna-work/surfaces/gui/src-tauri/Cargo.toml
+
+  # Opt-in live web-search smoke: network-dependent by design; never blocks CI.
+  live-web-smoke:
+    name: Live web-search smoke (opt-in)
+    if: github.event_name == 'workflow_dispatch' && inputs.live_web
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend + KDNA Python Core
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install -e "./kdna-work[dev,messaging,bedrock]"
+          pip install -e "./vendor/kdna-python-sdk[argon2]"
+
+      - name: B7 live web-search smoke (LIVE_WEB=1)
+        env:
+          LIVE_WEB: "1"
+        run: python3 e2e-workspace/verify_b7_research_live.py

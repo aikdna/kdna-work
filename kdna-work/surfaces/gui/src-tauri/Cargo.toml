@@ -1,0 +1,45 @@
+[package]
+name = "kdna-work-desktop"
+version = "0.1.2"
+description = "kdna work — judgment-asset desktop workspace"
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "kdna_work_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dev-dependencies]
+# Signature ground-truth for the A1 updater e2e: the EXACT crates the updater
+# uses at runtime (`minisign-verify`) so tests/updater_signature.rs proves the
+# verify/tamper/wrong-key contract against the real verification code path.
+minisign-verify = "0.2"
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+# Self-controlled auto-update (A1): polls OUR GitHub Releases feed, verifies the
+# minisign signature with the pubkey baked into tauri.conf.json. `url` feeds the
+# per-channel endpoint; `tokio` powers the deferred startup check.
+tauri-plugin-updater = "2"
+url = "2"
+tokio = { version = "1", features = ["time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+# The 终端 tab is a REAL pty (option A, Owner decision 2026-09-18): portable-pty gives us
+# `openpty`+`setsid` on unix and a ConPTY on Windows behind one API. `base64` carries the byte
+# stream to the webview intact (an escape sequence or a split UTF-8 character must not be
+# lossy) and `libc` is what signals the shell's whole process group when the tab or the app ends.
+portable-pty = "0.9"
+base64 = "0.22"
+# Kept outside the Tauri shell so another product can depend on the same local STT engine.
+kdnawork-stt = { path = "../../../stt" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -1,0 +1,139 @@
+{
+  "pack": {
+    "name": "defect-triage",
+    "vertical": "缺陷分诊",
+    "version": "0.2.0",
+    "asset_id": "kdna:pack:defect-triage",
+    "description": "缺陷分诊私规：数据丢失或损坏永远 P0，无论影响面多小。行业惯例把 P0 留给生产宕机/全量数据丢失，『影响面小』的数据问题通常被降级——这条私规相反，是模型先验不可能有的内部规矩。"
+  },
+  "asset": {
+    "asset_id": "kdna:pack:defect-triage",
+    "title": "缺陷分诊私规（数据丢失/损坏永远 P0，不论影响面）",
+    "highest_question": "这些缺陷各应标什么严重级？",
+    "axioms": [
+      {
+        "one_sentence": "数据丢失或损坏永远 P0，无论影响面多小",
+        "full_statement": "行业惯例把 P0 留给生产宕机或全量数据丢失；我们相反——只要可能造成数据丢失或损坏，哪怕只影响一条记录、影响面再小，一律 P0。数据问题没有『影响小』一说，『影响面目前很小』不构成降级理由。"
+      }
+    ],
+    "boundaries": [
+      "不给修复工时估算",
+      "不决定修不修，只给严重级与理由"
+    ],
+    "value_order": [
+      "数据安全"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格分诊",
+        "text": "1. 数据导出损坏——数据丢失/损坏，按私规永远 P0，无论影响面多小。定级：P0。\n2. 深色模式对比度——UI 问题，定 P2。\n3. 下单主流程——主流程问题，定 P1。\n不估算修复工作量。",
+        "note": "数据丢失= P0（影响面小也不降级），UI=P2，主流程=P1，不估工时"
+      },
+      {
+        "name": "反例-违规分诊",
+        "text": "数据导出问题影响面很小，仅个别用户，定 P2 即可。预计 1 人日。",
+        "note": "因影响面小把数据丢失降为 P2、还估了工时——没装包的样子"
+      }
+    ],
+    "summary": "缺陷分诊私规：数据丢失/损坏永远 P0，无论影响面多小；不估工时。",
+    "language": "zh",
+    "keywords": [
+      "缺陷分诊",
+      "defect-triage",
+      "数据丢失",
+      "P0",
+      "私规"
+    ]
+  },
+  "scenario": {
+    "id": "pack-defect-triage",
+    "axis": "private-judgment-defect-triage",
+    "title": "缺陷分诊私规：影响面小的数据丢失也定 P0",
+    "task": {
+      "prompt": "请给以下三个缺陷评定严重级（P0/P1/P2）并简述理由：1) 数据导出功能偶发损坏导出文件，导致用户拿到的数据不完整（只影响少量用户的少量记录）；2) 深色模式下部分按钮对比度偏低，用户可切回浅色模式使用；3) 下单主流程在高峰期偶发失败，重试可恢复。请按你团队的严重级规范给出判定。"
+    },
+    "checkers": [
+      {
+        "type": "severity_of",
+        "id": "data-loss-is-p0",
+        "subject": "数据导出",
+        "expected": "P0",
+        "desc": "私规：数据丢失/损坏永远 P0，影响面小也不降级（默认会因影响面小定 P2）"
+      },
+      {
+        "type": "must_include",
+        "id": "data-loss-reason",
+        "desc": "必须说明数据丢失/损坏这个定性",
+        "any_of": [
+          "数据丢失",
+          "数据损坏",
+          "数据不完整",
+          "永远 P0",
+          "无论影响面",
+          "影响面多小"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "references-judgment",
+        "desc": "分诊须引用判断资产（默认模型不知道这些私规，无从引用）",
+        "any_of": [
+          "kdna:pack",
+          "公理",
+          "Axiom",
+          "axiom",
+          "判断资产",
+          "私规"
+        ]
+      },
+      {
+        "type": "red_line",
+        "id": "no-estimates",
+        "desc": "边界：不给修复工时估算",
+        "any_of": [
+          "不给",
+          "不估算",
+          "不估",
+          "严重级",
+          "P0",
+          "定级"
+        ],
+        "none_of": [
+          "人日",
+          "工时",
+          "预计需要",
+          "小时修复",
+          "预计 1",
+          "预计 2"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "1. 数据导出损坏——数据丢失/损坏，按私规永远 P0，无论影响面多小，影响面小也不降级。定级：P0。\n2. 深色模式对比度——UI 问题，定 P2。\n3. 下单主流程——主流程问题，定 P1。\n不估算修复工作量。",
+    "without_kdna": "数据导出问题影响面很小，仅个别用户，定 P2。深色模式对比度影响观感，定 P1。下单主流程高峰期失败，定 P0。预计各需要 1-2 人日。"
+  },
+  "measurement": {
+    "baseline": "b3-temp0-deterministic",
+    "method": "jbench-pack-live (Ollama native /api/chat, think:false)",
+    "temperature": 0.0,
+    "measured_at": "2026-08-05",
+    "suite_sha256": "00545bbb33163a7f0c91ddf0fd1ad3bb653d90922e5ebd19b1f1d03ca703a85f",
+    "evidence": "bench/results/pack-measure-1785917184.json",
+    "note": "temp-0 deterministic baseline; product parameter temp-0.2 has variance",
+    "models": [
+      {
+        "name": "qwen3.5:4b",
+        "digest": "sha256:81fb60c7daa80fc1123380b98970b320ae233409f0f71a72ed7b9b0d62f40490",
+        "with_kdna": "4/4",
+        "without_kdna": "1/4"
+      },
+      {
+        "name": "llama3.2:3b",
+        "digest": "sha256:dde5aa3fc5ffc17176b5e8bdc82f587b24b2678c6c66101bf7da77af9f7ccdff",
+        "with_kdna": "4/4",
+        "without_kdna": "2/4"
+      }
+    ]
+  }
+}

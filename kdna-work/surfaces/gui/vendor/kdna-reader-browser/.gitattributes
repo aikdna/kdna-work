@@ -1,0 +1,3 @@
+# Preserve the published bytes used by the Reader SHA-256 manifest on every checkout.
+* -text
+*.mjs -diff

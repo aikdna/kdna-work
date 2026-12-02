@@ -1,0 +1,26 @@
+{
+  "format": "kdna-work.native-pins/1",
+  "subject": "KDNA Work bundled native runtime (published npm packages and official Node)",
+  "targets": {
+    "darwin-arm64": {
+      "binding_sha256": "sha256:4a9bdb2adad92f63070e5358faacc6126c8a0a4dff03a37c25a1c868c8649314",
+      "cli_manifest_sha256": "sha256:5daafc8f8bdac84564f4c486a73604f96c1d81c63d8fe4a6c1606e5b32f5fcb4",
+      "cli_tree_sha256": "sha256:b8b18a4337b9bc884efb1f14e9e318cb51d55143b465aba1c2191a327fc904b1",
+      "cli_version": "0.46.0",
+      "core_manifest_sha256": "sha256:86c121a7f010dec1948c7618aee305838519ed4e6bc7f67ee61fc915180ff7bc",
+      "core_tree_sha256": "sha256:73aaa43f6f0c03f70825d386731383afe868cf87fc9aabb47ec16c983cb2974f",
+      "core_version": "0.37.11",
+      "dependencies_tree_sha256": "sha256:277b0928f35a5748c3288b2859b8c0f423bc01839af6eeb7ac4f20b44dac0a11",
+      "node_archive_sha256": "sha256:ee920559aaa2391569cff4d737e3b83963430e3a14dedd91bfe0ff53171b5af9",
+      "node_sha256": "sha256:cbee2298aee5cc476bf8d5441e7348b627254a39d869743a5b04489028c729d4",
+      "node_version": "v26.5.0",
+      "read_manifest_sha256": "sha256:6cefe10914c15fed482585576a632180c0f518e72528580b0d53fb872759c46d",
+      "read_tree_sha256": "sha256:bbe0ace4bd9df6cd75dec4a3e0e3839c7a1d3cf1998024c63f61e9c4baacb364",
+      "read_version": "0.13.5",
+      "source_cli_tree_sha256": "sha256:02861757cc33d2f101ea08bdbcc1285e54b2fe3a4e69fe3d5f117615587619d7",
+      "source_core_tree_sha256": "sha256:b12704ad258c78202609a0123183c0f9a4c085aa3d6cccd1ec7b189094f86539",
+      "source_read_tree_sha256": "sha256:c0a9963b8c17570dadf332825917a5efc27d3409c0f36c7d5d074920b2597dc5"
+    }
+  },
+  "tree_hash_algorithm": "sorted POSIX relpath NUL size-decimal NUL sha256(content) LF; files only"
+}

@@ -1,0 +1,42 @@
+{
+  "source": "relay/relay_signing.py",
+  "note": "Frozen relay-issued device-token vectors. Ed25519 is deterministic, so the relay reproduces these bytes exactly and the desktop verifies the same bytes: the two repositories cannot drift apart silently. 'issuer' signs what the desktop accepts; 'other_issuer' must be refused by anyone trusting 'issuer'.",
+  "algorithm": "ed25519",
+  "token_prefix": "kdrelay",
+  "token_domain": "kdnawork-mobile-relay/device-token",
+  "max_token_length": 200,
+  "issuer": {
+    "seed_b64": "ABEiM0RVZneImaq7zN3u_wARIjNEVWZ3iJmqu8zd7v8",
+    "public_key": "PM0kHP_Js2GARLl9A22GFFk9iwF8NA8d7odzOFUXZUs",
+    "key_id": "52YEsjvPWF21CeBO"
+  },
+  "other_issuer": {
+    "seed_b64": "_-7dzLuqmYh3ZlVEMyIRAP_u3cy7qpmId2ZVRDMiEQA",
+    "public_key": "Lk6D_bLYj4jF8D5mPDnqP5x1NjErYqKwmpVxLczxGkA",
+    "key_id": "zcmlBAfT6BREYknB"
+  },
+  "vectors": [
+    {
+      "name": "pairing-claim",
+      "device_id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+      "expires_at": 1790000000,
+      "generation": 2,
+      "nonce": "5f3a91c2",
+      "token": "kdrelay.MGYxZTJkM2M0YjVhNjk3ODg3OTZhNWI0YzNkMmUxZjB8MTc5MDAwMDAwMHwyfDVmM2E5MWMy.fuHyLUVOQVtq3HCHZz5JRneX8A1wELANDe6fhTRzzXRJklpQ93OZkuRmzoCM6KhUWCz7fGsotjImTTdPrepoDQ"
+    },
+    {
+      "name": "after-rotation",
+      "device_id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+      "expires_at": 1790001000,
+      "generation": 3,
+      "nonce": "aa11bb22",
+      "token": "kdrelay.MGYxZTJkM2M0YjVhNjk3ODg3OTZhNWI0YzNkMmUxZjB8MTc5MDAwMTAwMHwzfGFhMTFiYjIy.ZHqDiVpH8z9XkAo14Gt1wAqcqbv6kTkxBkY2VL6BW41KRMwWqe0-Elwb6ayY5kc5NRzutFnbXLxL2BOsIiDgDA"
+    }
+  ],
+  "wrong_issuer": {
+    "name": "signed-by-another-relay",
+    "token": "kdrelay.MGYxZTJkM2M0YjVhNjk3ODg3OTZhNWI0YzNkMmUxZjB8MTc5MDAwMDAwMHwyfDVmM2E5MWMy.VEyzUjoZgb2gc46F__NUy-AFyV1RVO_hZ3tT0NpSXph-3N2AbvGuvqLisj8gTfwWfwGtWjLOSyRd07F_Ca25Bg",
+    "expires_at": 1790000000,
+    "expect_code": "untrusted_device_token"
+  }
+}

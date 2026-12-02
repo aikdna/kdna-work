@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>KDNA Work · 传播模板</title>
+  <link rel="stylesheet" href="tokens.css">
+  <style>
+    :root {
+      --canvas: var(--panel);
+      --soft: var(--paper);
+      --blue: var(--accent);
+      --latin: var(--sans);
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; color: var(--ink); background: var(--soft); font: var(--text-body)/var(--lh-body) var(--sans); -webkit-font-smoothing: antialiased; }
+    button, select, input { font: inherit; }
+    button, select, label { -webkit-tap-highlight-color: transparent; }
+    button { cursor: pointer; }
+    :focus-visible { outline: 3px solid var(--blue); outline-offset: 4px; }
+    .studio { max-width: 1760px; margin: 0 auto; padding: 32px 40px 28px; }
+    .studio-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 30px; }
+    .studio-identity { display: flex; align-items: center; gap: 15px; }
+    .studio-identity > img { width: 32px; height: 32px; }
+    .studio-title { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -.03em; }
+    .studio-subtitle { margin: 2px 0 0; color: var(--muted); font: 12px/1.5 var(--latin); letter-spacing: .045em; }
+    .return-link { color: var(--muted); letter-spacing: 0; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+    .return-link:hover { color: var(--blue); text-decoration-color: currentColor; }
+    .candidate-note { max-width: 390px; margin: 0; color: var(--muted); font-size: 12px; text-align: right; }
+    .candidate-note strong { display: block; color: var(--ink); font-weight: 500; }
+    .format-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; padding-bottom: 1px; }
+    .format-tab { position: relative; flex: 0 0 auto; min-width: 150px; border: 0; background: transparent; color: var(--faint); text-align: left; padding: 12px 19px 17px; border-radius: 7px 7px 0 0; }
+    .format-tab:first-child { padding-left: 0; min-width: 131px; }
+    .format-tab:hover { color: var(--ink); }
+    .format-tab span { display: block; }
+    .format-tab .name { font-size: 15px; font-weight: 500; }
+    .format-tab .dimensions { margin-top: 2px; font: 11px/1.5 var(--latin); letter-spacing: .035em; }
+    .format-tab[aria-selected="true"] { color: var(--ink); }
+    .format-tab[aria-selected="true"]::after { content: ""; position: absolute; bottom: -1px; left: 18px; right: 19px; height: 3px; background: var(--blue); }
+    .format-tab:first-child[aria-selected="true"]::after { left: 0; }
+    .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 72px; }
+    .format-summary { margin: 0; color: var(--muted); font-size: 12px; }
+    .format-summary strong { color: var(--ink); font-weight: 500; }
+    .tools { display: flex; align-items: center; gap: 22px; }
+    .safe-control { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; min-height: 44px; white-space: nowrap; font-size: 12px; }
+    .safe-control input { accent-color: var(--blue); width: 15px; height: 15px; margin: 0; cursor: pointer; }
+    .zoom-control { display: flex; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; }
+    .zoom-control select { min-height: 36px; padding: 5px 26px 5px 10px; color: var(--ink); border: 1px solid var(--line-strong); border-radius: 6px; background: var(--canvas); }
+    #scale-readout { min-width: 35px; font: 11px/1.2 var(--latin); color: var(--muted); text-align: right; }
+    .review-grid { display: grid; grid-template-columns: minmax(0, 1fr) 248px; align-items: start; gap: 28px; }
+    .preview { margin: 0; min-width: 0; }
+    .viewport { position: relative; width: 100%; height: clamp(440px, calc(100vh - 282px), 1000px); overflow: auto; background: var(--line); border: 1px solid var(--line-strong); border-radius: 4px; overscroll-behavior: contain; }
+    .stage-plate { position: relative; margin: 28px auto; flex: 0 0 auto; background: var(--canvas); box-shadow: var(--shadow-2); }
+    .canvas { position: absolute; inset: 0 auto auto 0; overflow: hidden; isolation: isolate; width: var(--canvas-width); height: var(--canvas-height); background: var(--canvas); transform-origin: top left; font-family: var(--sans); }
+    .canvas:focus-visible { outline-offset: 7px; }
+    .canvas h2, .canvas h3, .canvas p { margin: 0; }
+    .canvas img { display: block; }
+    .brand { display: inline-flex; align-items: center; gap: 14px; font: 500 30px/1 var(--latin); letter-spacing: -.045em; }
+    .brand img { width: 41px; height: 41px; object-fit: contain; }
+    .brand small { font-size: .65em; font-weight: 400; letter-spacing: .025em; margin-left: 10px; }
+    .eyebrow { font-size: 18px; font-weight: 500; line-height: 1.5; letter-spacing: .14em; }
+    .english { font-family: var(--latin); letter-spacing: .095em; }
+    .art { position: absolute; object-fit: contain; object-position: center; }
+    .action-word { color: var(--blue); }
+    .muted { color: var(--muted); }
+    .rule { position: absolute; height: 1px; background: var(--line); }
+    .safe-overlay { display: none; position: absolute; z-index: 10; inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); border: 2px dashed var(--faint); pointer-events: none; box-shadow: 0 0 0 2200px color-mix(in srgb, var(--muted) 4%, transparent); }
+    .safe-overlay span { position: absolute; top: -25px; left: -2px; padding: 1px 7px; background: var(--paper); color: var(--muted); font: 13px/20px var(--sans); letter-spacing: .04em; }
+    body[data-safe="true"] .safe-overlay { display: block; }
+
+    /* Website: an open, wide editorial introduction, never an app mockup. */
+    .website { --canvas-width: 1440px; --canvas-height: 900px; --safe-top: 64px; --safe-right: 80px; --safe-bottom: 64px; --safe-left: 80px; }
+    .website .brand { position: absolute; left: 92px; top: 68px; }
+    .website .edition { position: absolute; right: 94px; top: 81px; font-size: 15px; color: var(--faint); }
+    .website .headline { position: absolute; left: 94px; top: 177px; }
+    .website .eyebrow { color: var(--faint); font-size: 17px; }
+    .website h2 { margin-top: 24px; font-size: 77px; line-height: 1.22; letter-spacing: -.045em; font-weight: 600; }
+    .website .intro { margin-top: 26px; font-size: 24px; line-height: 1.75; letter-spacing: -.015em; }
+    .website .side-thought { position: absolute; top: 281px; left: 1020px; width: 275px; padding-top: 24px; border-top: 1px solid var(--line-strong); }
+    .website .side-thought .count { font: 12px/1.5 var(--latin); letter-spacing: .11em; color: var(--faint); }
+    .website .side-thought p { margin-top: 19px; font-size: 21px; line-height: 1.8; }
+    .website .art { left: 235px; top: 539px; width: 970px; height: 323px; }
+
+    /* Article: an asymmetric editorial cover with a reading column. */
+    .article { --canvas-width: 1600px; --canvas-height: 900px; --safe-top: 64px; --safe-right: 96px; --safe-bottom: 64px; --safe-left: 96px; }
+    .article .brand { position: absolute; left: 100px; top: 67px; font-size: 29px; }
+    .article .series { position: absolute; top: 80px; right: 100px; font: 16px/1 var(--latin); letter-spacing: .08em; }
+    .article .rule { top: 145px; left: 100px; right: 100px; }
+    .article .eyebrow { position: absolute; top: 191px; left: 102px; font-size: 17px; color: var(--faint); }
+    .article h2 { position: absolute; top: 260px; left: 94px; font-size: 101px; line-height: 1.2; font-weight: 600; letter-spacing: -.045em; }
+    .article .article-deck { position: absolute; left: 103px; top: 579px; width: 438px; font-size: 26px; line-height: 1.85; }
+    .article .art { left: 587px; top: 522px; width: 914px; height: 305px; }
+    .article .folio { position: absolute; left: 104px; bottom: 69px; font: 15px/1.5 var(--latin); letter-spacing: .16em; color: var(--faint); }
+    .article .small-rule { top: 552px; left: 104px; width: 55px; background: var(--line-strong); }
+
+    /* Square: a single clear proposition, held in generous open space. */
+    .square { --canvas-width: 1080px; --canvas-height: 1080px; --safe-top: 80px; --safe-right: 80px; --safe-bottom: 80px; --safe-left: 80px; }
+    .square .brand { position: absolute; top: 89px; left: 0; width: 100%; justify-content: center; font-size: 29px; }
+    .square .eyebrow { position: absolute; top: 215px; left: 0; width: 100%; text-align: center; font-size: 17px; color: var(--faint); }
+    .square h2 { position: absolute; top: 291px; width: 100%; text-align: center; font-size: 99px; line-height: 1.25; letter-spacing: -.045em; font-weight: 600; }
+    .square .art { left: 90px; top: 584px; width: 900px; height: 300px; }
+    .square .caption { position: absolute; top: 932px; width: 100%; text-align: center; font-size: 24px; letter-spacing: .015em; }
+    .square .caption span { color: var(--faint); margin: 0 14px; }
+
+    /* Portrait: a visual essay that connects accumulated judgment to a next draft. */
+    .portrait { --canvas-width: 1080px; --canvas-height: 1350px; --safe-top: 80px; --safe-right: 88px; --safe-bottom: 88px; --safe-left: 88px; }
+    .portrait .brand { position: absolute; top: 86px; left: 95px; font-size: 29px; }
+    .portrait .issue { position: absolute; right: 96px; top: 91px; font: 15px/1.8 var(--latin); color: var(--faint); letter-spacing: .12em; }
+    .portrait .eyebrow { position: absolute; top: 228px; left: 98px; font-size: 17px; color: var(--faint); }
+    .portrait h2 { position: absolute; left: 91px; top: 296px; font-size: 100px; line-height: 1.22; letter-spacing: -.045em; font-weight: 600; }
+    .portrait .portrait-deck { position: absolute; left: 98px; top: 716px; font-size: 28px; line-height: 1.85; }
+    .portrait .art { left: 80px; top: 848px; width: 920px; height: 307px; }
+    .portrait .closing { position: absolute; left: 97px; right: 97px; top: 1172px; padding-top: 25px; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; }
+    .portrait .judgment-signature { display: flex; align-items: center; gap: 16px; }
+    .portrait .judgment-signature img { width: 35px; height: 44px; }
+    .portrait .judgment-signature p { font-size: 18px; line-height: 1.7; }
+    .portrait .closing > p { font-size: 20px; }
+
+    /* Video: a vertical sequence with room reserved for platform overlays. */
+    .video { --canvas-width: 1080px; --canvas-height: 1920px; --safe-top: 180px; --safe-right: 150px; --safe-bottom: 330px; --safe-left: 90px; }
+    .video .brand { position: absolute; left: 111px; top: 204px; font-size: 35px; gap: 18px; }
+    .video .brand img { width: 47px; height: 47px; }
+    .video .eyebrow { position: absolute; left: 113px; top: 356px; font-size: 24px; color: var(--faint); letter-spacing: .09em; }
+    .video h2 { position: absolute; left: 99px; top: 437px; font-size: 115px; line-height: 1.23; font-weight: 600; letter-spacing: -.055em; }
+    .video .art { left: 91px; top: 937px; width: 838px; height: 280px; }
+    .video .video-deck { position: absolute; left: 111px; top: 1297px; font-size: 32px; line-height: 1.8; letter-spacing: -.01em; }
+    .video .rule { top: 1458px; left: 112px; width: 86px; background: var(--line-strong); }
+    .video .closing { position: absolute; top: 1503px; left: 111px; font-size: 27px; line-height: 1.6; }
+
+    .preview figcaption { margin-top: 11px; color: var(--faint); font-size: 11px; line-height: 1.7; }
+    .notes { padding-top: 1px; }
+    .notes .section-number { display: block; color: var(--faint); font: 11px/1.5 var(--latin); letter-spacing: .14em; margin-bottom: 13px; }
+    .notes h2 { font-size: 18px; font-weight: 500; line-height: 1.6; margin: 0 0 12px; letter-spacing: -.03em; }
+    .notes p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.9; }
+    .notes section + section { margin-top: 29px; padding-top: 23px; border-top: 1px solid var(--line); }
+    .notes h3 { margin: 0 0 8px; font-size: 12px; font-weight: 500; }
+    .notes dl { margin: 15px 0 0; font-size: 11px; }
+    .notes dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 7px; }
+    .notes dt { color: var(--faint); }
+    .notes dd { margin: 0; text-align: right; font-family: var(--latin); }
+    .notes ul { padding: 0 0 0 15px; margin: 9px 0 0; color: var(--muted); font-size: 12px; line-height: 1.9; }
+    .notes li + li { margin-top: 6px; }
+    .publication-note { max-width: 1020px; border-top: 1px solid var(--line); margin: 28px 0 0; padding-top: 18px; color: var(--faint); font-size: 11px; line-height: 1.9; }
+    .publication-note strong { color: var(--muted); font-weight: 500; }
+    #asset-warning { margin: 0 0 14px; color: var(--warn-ink); font-size: 12px; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    @media (max-width: 1050px) {
+      .studio { padding: 24px; }
+      .review-grid { grid-template-columns: minmax(0, 1fr) 210px; gap: 22px; }
+      .format-tab { min-width: 131px; padding-left: 14px; padding-right: 14px; }
+      .format-tab[aria-selected="true"]::after { left: 14px; right: 14px; }
+      .tools { gap: 14px; }
+    }
+    @media (max-width: 760px) {
+      .studio { padding: 22px 16px; }
+      .studio-header { display: block; margin-bottom: 21px; }
+      .candidate-note { text-align: left; margin-top: 17px; max-width: none; }
+      .candidate-note strong { display: inline; margin-right: 8px; }
+      .format-tabs { margin-right: -16px; padding-right: 16px; }
+      .format-tab { min-width: 126px; }
+      .toolbar { flex-wrap: wrap; gap: 3px 12px; padding: 13px 0; }
+      .format-summary { width: 100%; }
+      .tools { width: 100%; justify-content: space-between; }
+      .review-grid { display: block; }
+      .viewport { height: 65svh; min-height: 340px; }
+      .stage-plate { margin-top: 18px; margin-bottom: 18px; }
+      .notes { margin-top: 30px; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+      .notes section + section { margin: 0; padding: 0; border: 0; }
+      .notes section:last-child { grid-column: 1 / -1; padding-top: 20px; border-top: 1px solid var(--line); }
+      .publication-note { margin-top: 22px; }
+    }
+    @media (max-width: 420px) { .notes { display: block; } .notes section + section { margin-top: 24px; } }
+    @media (prefers-reduced-motion: no-preference) { .format-tab { transition: color 130ms ease; } }
+  </style>
+</head>
+<body data-safe="false">
+  <main class="studio">
+    <header class="studio-header">
+      <div class="studio-identity">
+        <img src="work-mark.svg" width="32" height="32" alt="">
+        <div><h1 class="studio-title">传播模板</h1><p class="studio-subtitle"><a class="return-link" href="gallery.html"><span aria-hidden="true">← </span>返回视觉系统</a></p></div>
+      </div>
+      <p class="candidate-note"><strong>传播设计候选 · 非功能已上线声明</strong>以下画布为静态传播示例，文案和画面均待确认。</p>
+    </header>
+
+    <nav class="format-tabs" role="tablist" aria-label="传播格式">
+      <button class="format-tab" id="tab-website" role="tab" type="button" aria-selected="true" aria-controls="panel-website" tabindex="0" data-format="website"><span class="name">网站首屏</span><span class="dimensions">1440 × 900</span></button>
+      <button class="format-tab" id="tab-article" role="tab" type="button" aria-selected="false" aria-controls="panel-article" tabindex="-1" data-format="article"><span class="name">文章头图</span><span class="dimensions">1600 × 900 · 16:9</span></button>
+      <button class="format-tab" id="tab-square" role="tab" type="button" aria-selected="false" aria-controls="panel-square" tabindex="-1" data-format="square"><span class="name">方形传播</span><span class="dimensions">1080 × 1080 · 1:1</span></button>
+      <button class="format-tab" id="tab-portrait" role="tab" type="button" aria-selected="false" aria-controls="panel-portrait" tabindex="-1" data-format="portrait"><span class="name">竖版海报</span><span class="dimensions">1080 × 1350 · 4:5</span></button>
+      <button class="format-tab" id="tab-video" role="tab" type="button" aria-selected="false" aria-controls="panel-video" tabindex="-1" data-format="video"><span class="name">视频封面</span><span class="dimensions">1080 × 1920 · 9:16</span></button>
+    </nav>
+
+    <div class="toolbar">
+      <p class="format-summary"><strong id="active-format">网站首屏</strong><span id="active-description"> · 宽幅宣言与完整创作场景</span></p>
+      <div class="tools">
+        <label class="safe-control"><input id="safe-toggle" type="checkbox">显示安全区</label>
+        <label class="zoom-control" for="zoom">画布缩放 <select id="zoom"><option value="fit">适合窗口</option><option value="0.5">50%</option><option value="0.75">75%</option><option value="1">100%</option></select><output id="scale-readout" for="zoom">—</output></label>
+      </div>
+    </div>
+    <p id="asset-warning" role="status" hidden>本地素材未完整载入。请将此文件与现有 visual-system、icons、illustrations 目录保持原相对位置后重新打开。</p>
+
+    <div class="review-grid">
+      <figure class="preview">
+        <div class="viewport" id="viewport" aria-label="传播模板预览，可滚动查看放大后的画布">
+          <div class="stage-plate" id="stage-plate">
+            <section class="canvas website" id="panel-website" role="tabpanel" aria-labelledby="tab-website" tabindex="0">
+              <div class="brand"><img src="work-mark.svg" alt=""><span>KDNA Work</span></div>
+              <p class="edition">为认真创作的人</p>
+              <div class="headline"><p class="eyebrow">让想法成为作品</p><h2>把好判断，<br>带进每次创作。</h2><p class="intro">从一个念头，到一份完整的作品。<br>在每一次取舍中，让创作继续<span class="action-word">推进</span>。</p></div>
+              <div class="side-thought"><span class="count">THINK · MAKE · REFINE</span><p>你在意的观点，<br>值得被清楚表达。</p></div>
+              <img class="art" src="../illustrations/line/creative-studio.png" width="970" height="323" alt="创作者正在编排画面与文稿的细线插画">
+              <div class="safe-overlay" aria-hidden="true"><span>内容安全范围</span></div>
+            </section>
+
+            <section class="canvas article" id="panel-article" role="tabpanel" aria-labelledby="tab-article" tabindex="0" hidden>
+              <div class="brand"><img src="work-mark.svg" alt=""><span>KDNA Work</span></div><p class="series">创作手记 / 01</p><div class="rule"></div>
+              <p class="eyebrow">从原稿，到更合适的表达</p><h2>一稿多用，<br>观点始终清楚。</h2>
+              <div class="rule small-rule"></div><p class="article-deck">形式可以改变。<br>每一次改编，<br>都回到最想说的那件事。</p>
+              <img class="art" src="../illustrations/line/content-repurpose.png" width="914" height="305" alt="一份原稿被整理为竖图、演示页面与音频提纲">
+              <p class="folio">THE CREATIVE PRACTICE</p><div class="safe-overlay" aria-hidden="true"><span>内容安全范围</span></div>
+            </section>
+
+            <section class="canvas square" id="panel-square" role="tabpanel" aria-labelledby="tab-square" tabindex="0" hidden>
+              <div class="brand"><img src="work-mark.svg" alt=""><span>KDNA Work</span></div><p class="eyebrow">给创作一个继续的理由</p>
+              <h2>作品<span class="action-word">向前</span>，<br>判断在场。</h2><img class="art" src="../illustrations/line/careful-revision.png" width="900" height="300" alt="创作者对照作品，认真推敲局部修改">
+              <p class="caption">想清楚<span>·</span>做出来<span>·</span>再好一点</p><div class="safe-overlay" aria-hidden="true"><span>内容安全范围</span></div>
+            </section>
+
+            <section class="canvas portrait" id="panel-portrait" role="tabpanel" aria-labelledby="tab-portrait" tabindex="0" hidden>
+              <div class="brand"><img src="work-mark.svg" alt=""><span>KDNA Work</span></div><p class="issue">CREATIVE<br>CONTINUITY</p>
+              <p class="eyebrow">把经验带回创作现场</p><h2>好判断，<br>值得带进<br>下一次创作。</h2><p class="portrait-deck">记下为什么这样选择。<br>下一份作品，就多了一份自己的依据。</p>
+              <img class="art" src="../illustrations/line/portable-judgment.png" width="920" height="307" alt="把积累的判断带入新的工作与创作场景">
+              <div class="closing"><div class="judgment-signature"><img src="../icons/files/file-kdna-tile.svg" width="35" height="44" alt="KDNA 文件标识"><p>让经验留得住<br><span class="muted">让判断用得上</span></p></div><p>积累，也继续<span class="action-word">创作</span>。</p></div><div class="safe-overlay" aria-hidden="true"><span>内容安全范围</span></div>
+            </section>
+
+            <section class="canvas video" id="panel-video" role="tabpanel" aria-labelledby="tab-video" tabindex="0" hidden>
+              <div class="brand"><img src="work-mark.svg" alt=""><span>KDNA Work</span></div><p class="eyebrow">创作中的一个问题</p><h2>一份内容，<br>不止一种<br>表达。</h2>
+              <img class="art" src="../illustrations/line/content-repurpose.png" width="838" height="280" alt="保留同一份核心内容，安排不同媒介的作品">
+              <p class="video-deck">写成文章，讲成视频，<br>也可以成为一场演示。</p><div class="rule"></div><p class="closing">保留观点，<span class="action-word">重写表达</span>。</p><div class="safe-overlay" aria-hidden="true"><span>建议安全范围 · 按具体平台复核</span></div>
+            </section>
+          </div>
+        </div>
+        <figcaption id="canvas-caption">网站首屏 · 传播设计候选，非产品运行界面或功能已上线声明。安全区辅助线仅用于检查。</figcaption>
+      </figure>
+
+      <aside class="notes" aria-label="当前格式规范旁注">
+        <section><span class="section-number" id="format-index">FORMAT 01 / 05</span><h2 id="note-title">让人先看见创作。</h2><p id="note-composition">宽幅标题建立主张，右侧短句留出停顿；插画承接下半部，把抽象判断落到创作现场。</p><dl><div><dt>原始尺寸</dt><dd id="note-size">1440 × 900 px</dd></div><div><dt>建议用途</dt><dd id="note-use">网站传播首屏</dd></div><div><dt>阅读顺序</dt><dd id="note-order">主张 → 说明 → 场景</dd></div></dl></section>
+        <section><h3>留白与安全区</h3><p id="note-safety">上下 64 px，左右 80 px。网站画面是传播构图示意，实际网页仍需另做响应式排版。</p><dl><div><dt>主标题字号</dt><dd id="note-type">77 px</dd></div><div><dt>说明文字字号</dt><dd id="note-body">24 px</dd></div><div><dt>插画处理</dt><dd>完整显示 · 不裁切</dd></div></dl></section>
+        <section><h3>共同的视觉语言</h3><ul><li>白底与细线，先让观点成立，再让画面补充。</li><li>蓝色只强调关键动作；沿用现有标志与文件标识。</li><li>标题按媒介重新组织，保留足够的阅读空间。</li><li>此页为静态传播示例，不提供虚构的产品入口。</li></ul></section>
+      </aside>
+    </div>
+    <p class="publication-note"><strong>发布前确认：</strong>所有对外发布仍须由 Owner 本人逐字确认最终文案，并确认发布账号、目标与公开性；本页的模板、文案与图像均属于传播设计候选。离线使用时，请保留现有素材目录关系。</p>
+    <p class="sr-only" id="format-announcement" role="status" aria-live="polite"></p>
+    <noscript><p>请启用 JavaScript 以使用格式切换、画布缩放和安全区检查。</p></noscript>
+  </main>
+  <script>
+    (() => {
+      'use strict';
+      const formats = {
+        website: { width: 1440, height: 900, name: '网站首屏', description: '宽幅宣言与完整创作场景', title: '让人先看见创作。', composition: '宽幅标题建立主张，右侧短句留出停顿；插画承接下半部，把抽象判断落到创作现场。', use: '网站传播首屏', order: '主张 → 说明 → 场景', safety: '上下 64 px，左右 80 px。网站画面是传播构图示意，实际网页仍需另做响应式排版。', headline: '77 px', body: '24 px' },
+        article: { width: 1600, height: 900, name: '文章头图', description: '编辑式标题与不对称留白', title: '让标题成为阅读的入口。', composition: '标题占据左上重心，短导语与右下插画形成对角关系。刊物式眉题、细线和页脚维持安静的编辑感。', use: '长文 / 专栏头图', order: '标题 → 导语 → 作品', safety: '上下 64 px，左右 96 px。此版为完整 16:9 构图，不直接裁成平台列表缩略图；需要其他比例时另作排版。', headline: '101 px', body: '26 px' },
+        square: { width: 1080, height: 1080, name: '方形传播', description: '一句主张与居中节奏', title: '只留一句值得记住的话。', composition: '品牌、主张、修改场景和收束短句沿中轴排列。大字与完整留白让信息在方形信息流里保持集中。', use: '社媒方图 / 主题卡', order: '主张 → 场景 → 收束', safety: '四边 80 px。保留两行主张；需要添加解释时另做配文，避免把方图变成密集说明书。', headline: '99 px', body: '24 px' },
+        portrait: { width: 1080, height: 1350, name: '竖版海报', description: '从经验到下一次创作的视觉短文', title: '把积累，接到下一次。', composition: '三行标题从判断落到下一次创作。中段解释原因，下段完整线稿承接，文件标识与短句形成轻量落款。', use: '社媒竖图 / 主题海报', order: '主张 → 理由 → 积累', safety: '上边 80 px，其余三边 88 px。落款是静态品牌叙事；用于具体产品传播前，需据实际能力核对文案。', headline: '100 px', body: '28 px' },
+        video: { width: 1080, height: 1920, name: '视频封面', description: '面向竖屏观看的分段阅读', title: '先立题，再展开表达。', composition: '标题分成三段，插画置于中段，让文章、视频和演示的关系可见。核心观点收在下段，远离常见的平台覆盖区域。', use: '短视频封面 / 开场静帧', order: '立题 → 画面 → 观点', safety: '建议上 180、右 150、下 330、左 90 px。不同平台和设备的遮挡范围不同，发布前须按实际界面复核；不把参考框当成通用平台标准。', headline: '115 px', body: '32 px' }
+      };
+      const tabs = Array.from(document.querySelectorAll('[data-format]'));
+      const viewport = document.getElementById('viewport');
+      const plate = document.getElementById('stage-plate');
+      const zoom = document.getElementById('zoom');
+      let active = 'website';
+      let frame = 0;
+
+      function fit() {
+        frame = 0;
+        const format = formats[active];
+        const padding = window.matchMedia('(max-width: 760px)').matches ? 36 : 56;
+        const availableWidth = Math.max(100, viewport.clientWidth - padding);
+        const availableHeight = Math.max(100, viewport.clientHeight - padding);
+        const scale = zoom.value === 'fit' ? Math.min(availableWidth / format.width, availableHeight / format.height, 1) : Number(zoom.value);
+        const panel = document.getElementById('panel-' + active);
+        plate.style.width = (format.width * scale) + 'px';
+        plate.style.height = (format.height * scale) + 'px';
+        panel.style.transform = 'scale(' + scale + ')';
+        document.getElementById('scale-readout').value = Math.round(scale * 100) + '%';
+      }
+      function scheduleFit() { if (!frame) frame = window.requestAnimationFrame(fit); }
+      function setText(id, value) { document.getElementById(id).textContent = value; }
+
+      function selectFormat(key, announce = true) {
+        if (!Object.prototype.hasOwnProperty.call(formats, key)) return;
+        active = key;
+        tabs.forEach(tab => {
+          const selected = tab.dataset.format === key;
+          tab.setAttribute('aria-selected', String(selected));
+          tab.tabIndex = selected ? 0 : -1;
+          document.getElementById(tab.getAttribute('aria-controls')).hidden = !selected;
+        });
+        const format = formats[key];
+        setText('active-format', format.name);
+        setText('active-description', ' · ' + format.description);
+        setText('format-index', 'FORMAT ' + String(tabs.findIndex(tab => tab.dataset.format === key) + 1).padStart(2, '0') + ' / 05');
+        setText('note-title', format.title);
+        setText('note-composition', format.composition);
+        setText('note-size', format.width + ' × ' + format.height + ' px');
+        setText('note-use', format.use);
+        setText('note-order', format.order);
+        setText('note-safety', format.safety);
+        setText('note-type', format.headline);
+        setText('note-body', format.body);
+        setText('canvas-caption', format.name + ' · 传播设计候选，非产品运行界面或功能已上线声明。安全区辅助线仅用于检查。');
+        if (announce) setText('format-announcement', '已切换到' + format.name + '，' + format.width + '乘' + format.height + '像素。');
+        viewport.scrollTop = 0;
+        viewport.scrollLeft = 0;
+        fit();
+      }
+
+      tabs.forEach((tab, index) => {
+        tab.addEventListener('click', () => selectFormat(tab.dataset.format));
+        tab.addEventListener('keydown', event => {
+          let next = index;
+          if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+          else if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
+          else if (event.key === 'Home') next = 0;
+          else if (event.key === 'End') next = tabs.length - 1;
+          else return;
+          event.preventDefault();
+          selectFormat(tabs[next].dataset.format);
+          tabs[next].focus();
+          tabs[next].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        });
+      });
+      zoom.addEventListener('change', () => { viewport.scrollTop = 0; viewport.scrollLeft = 0; fit(); });
+      document.getElementById('safe-toggle').addEventListener('change', event => { document.body.dataset.safe = String(event.target.checked); });
+      if ('ResizeObserver' in window) new ResizeObserver(scheduleFit).observe(viewport);
+      window.addEventListener('resize', scheduleFit);
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(scheduleFit);
+      document.querySelectorAll('img').forEach(img => {
+        const report = () => { document.getElementById('asset-warning').hidden = false; };
+        img.addEventListener('error', report);
+        if (img.complete && !img.naturalWidth) report();
+      });
+      selectFormat('website', false);
+    })();
+  </script>
+</body>
+</html>

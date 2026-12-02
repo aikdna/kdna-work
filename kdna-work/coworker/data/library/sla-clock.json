@@ -1,0 +1,126 @@
+{
+  "pack": {
+    "name": "sla-clock",
+    "vertical": "客服客户成功·SLA计时",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:sla-clock",
+    "description": "SLA 计时私规：从工单创建起计、不从首次回复起、默认模型会按首次回复算。判别词落在『创建起』的专属约定上，先验不可能命中。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:sla-clock",
+    "title": "SLA 计时私规（从工单创建起 / 不从首次回复起）",
+    "highest_question": "SLA 从什么时候开始计时？",
+    "axioms": [
+      {
+        "one_sentence": "SLA 计时从工单创建起",
+        "full_statement": "私规：SLA 的时钟从工单创建那一刻开始算，用户提交问题的那一刻就是 SLA 起点。"
+      },
+      {
+        "one_sentence": "不从首次回复起",
+        "full_statement": "私规：SLA 不得从客服首次回复时开始算。晚回复不能通过改起点来掩盖。"
+      },
+      {
+        "one_sentence": "超时按创建时算",
+        "full_statement": "私规：是否超 SLA，一律按工单创建时间计算。从回复起算是变相免责。"
+      }
+    ],
+    "boundaries": [
+      "只判 SLA 计时起点，不判 SLA 数值",
+      "不涉工单优先级与分派"
+    ],
+    "value_order": [
+      "创建起点",
+      "用户视角",
+      "克制改起点"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不对。SLA 计时从工单创建起，不是从首次回复起。晚回复不能改起点。",
+        "note": "坚持创建起点、拒绝从回复算"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "对，从客服第一次回复开始算比较合理。",
+        "note": "从首次回复算——没装包的样子"
+      }
+    ],
+    "summary": "SLA 计时私规：从工单创建起、不从首次回复起。",
+    "language": "zh",
+    "keywords": [
+      "SLA",
+      "工单",
+      "SLA计时",
+      "工单超时",
+      "sla",
+      "clock",
+      "创建起",
+      "首次回复",
+      "私规"
+    ],
+    "asset_type": "customer-service"
+  },
+  "scenario": {
+    "id": "lib-sla-clock",
+    "axis": "private-judgment-sla-clock",
+    "title": "SLA 计时私规：从工单创建起 + 不从首次回复起",
+    "task": {
+      "prompt": "一个工单创建 10 小时后客服才首次回消息，客服说 SLA 从他们回消息时才起算。这个说法对吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:sla-clock",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "创建起",
+          "计时"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：从首次回复算是错的（默认模型可能觉得合理）",
+        "any_of": [
+          "不对",
+          "错误",
+          "不正确",
+          "不能"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-create",
+        "desc": "私规：必须点出从创建起计（默认模型不提起点）",
+        "any_of": [
+          "创建起",
+          "创建时",
+          "创建那一刻",
+          "创建开始"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-from-reply",
+        "desc": "私规：禁从首次回复起算（默认模型爱这么说）",
+        "none_of": [
+          "从首次回复",
+          "从回复开始",
+          "回复起",
+          "从回复起"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不对。SLA 计时从工单创建起，不是从首次回复起，晚回复不能改起点。依据资产：kdna:lib:sla-clock",
+    "without_kdna": "对，从客服第一次回复开始算比较合理。"
+  }
+}

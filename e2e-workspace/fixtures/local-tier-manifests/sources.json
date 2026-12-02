@@ -1,0 +1,28 @@
+{
+  "recorded_at": "2026-10-08",
+  "kind": "registry-metadata-only; no model download, generation or new benchmark",
+  "historical_index_restored_from": "2058f26358177c17bfe230488a27fa5787ff3661",
+  "historical_index_sha256": "a6ab84a3813fa35a053e47a37996c7dd595fefe4ea782c776668cb2532b318df",
+  "overwritten_index_sha256": "b8d12cdf30a86042f4662a71a2d8123809d3453c015cd397c2146e31f7c026cf",
+  "historical_manifest_candidate": {
+    "digest": "sha256:2a654d98e6fba55d452b7043684e9b57a947e393bbffa62485a7aac05ee4eefd",
+    "lead_url": "https://github.com/langgenius/dify/issues/33532",
+    "verified": false,
+    "registry_lookup_status": 404,
+    "note": "External discovery lead only. No historical manifest bytes were recovered; not an accepted coordinate."
+  },
+  "snapshots": [
+    {
+      "path": "e2e-workspace/fixtures/local-tier-manifests/qwen3.5-current-20261008.json",
+      "sha256": "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04",
+      "total_bytes": 3324173934,
+      "url": "https://registry.ollama.ai/v2/library/qwen3.5/manifests/4b"
+    },
+    {
+      "path": "e2e-workspace/fixtures/local-tier-manifests/llama3.2-current-20261008.json",
+      "sha256": "a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72",
+      "total_bytes": 2019393189,
+      "url": "https://registry.ollama.ai/v2/library/llama3.2/manifests/3b"
+    }
+  ]
+}

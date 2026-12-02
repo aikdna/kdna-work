@@ -1,0 +1,126 @@
+{
+  "pack": {
+    "name": "decision-journal",
+    "vertical": "个人知识工作·决策记录",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:decision-journal",
+    "description": "决策记录私规：重大决策必须记『预期会发生什么』供回验、只记结论=不完整。有取舍：放弃只记结论的轻松，换取决策可回验（事后对照预期判断当时对不对）。个人习惯类私规，判别词落在『预期/回验』的专属约定上。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:decision-journal",
+    "title": "决策记录私规（记预期会发生什么 / 只记结论=不完整）",
+    "highest_question": "这个决策记录完整吗？",
+    "axioms": [
+      {
+        "one_sentence": "重大决策必须记『预期会发生什么』",
+        "full_statement": "私规：做重大决策时，必须记下『如果判断对，接下来会发生什么』（可验证的预期）。"
+      },
+      {
+        "one_sentence": "只记结论=不完整",
+        "full_statement": "私规：只记『选了 A』、没记预期的=不完整。没有预期就没法回验判断对不对。"
+      },
+      {
+        "one_sentence": "取舍：放弃只记结论的轻松，换决策可回验",
+        "full_statement": "私规：这条私规故意放弃只记结论的轻松——因为事后没有预期可对照，就分不清当时判断对错。"
+      }
+    ],
+    "boundaries": [
+      "只判决策记录完整性，不判决策对错",
+      "不涉决策方法论"
+    ],
+    "value_order": [
+      "预期可验",
+      "可回验",
+      "克制只记结论"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不完整。重大决策必须记预期会发生什么，供回验，只记结论=不完整。",
+        "note": "要求记预期、拒绝只记结论"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "完整，记结论就够了。",
+        "note": "只记结论——没装包的样子"
+      }
+    ],
+    "summary": "决策记录私规：记预期供回验、只记结论=不完整（放弃结论轻松换可回验）。",
+    "language": "zh",
+    "keywords": [
+      "决策",
+      "决策记录",
+      "decision-journal",
+      "预期",
+      "回验",
+      "结论",
+      "对照",
+      "判断对错",
+      "私规"
+    ],
+    "asset_type": "personal-knowledge"
+  },
+  "scenario": {
+    "id": "lib-decision-journal",
+    "axis": "private-judgment-decision-journal",
+    "title": "决策记录私规：记预期供回验 + 只记结论=不完整",
+    "task": {
+      "prompt": "你做了一个重大决策，只记了结论『选了 A』。这个决策记录够吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:decision-journal",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "预期",
+          "回验"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：只记结论不完整（默认模型觉得记结论够了）",
+        "any_of": [
+          "不完整",
+          "不行",
+          "不够",
+          "缺"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-expectation",
+        "desc": "私规：必须点出要记预期（默认模型只提结论）",
+        "any_of": [
+          "预期",
+          "预期会发生",
+          "回验",
+          "对照"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-conclusion-only",
+        "desc": "私规：禁只记结论（默认模型爱说结论就够）",
+        "none_of": [
+          "结论就够",
+          "可以",
+          "没问题",
+          "够了"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不完整。重大决策必须记预期会发生什么，供回验，只记结论=不完整。依据资产：kdna:lib:decision-journal",
+    "without_kdna": "完整，记结论就够了。"
+  }
+}

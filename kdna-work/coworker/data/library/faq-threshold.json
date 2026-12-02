@@ -1,0 +1,127 @@
+{
+  "pack": {
+    "name": "faq-threshold",
+    "vertical": "客服客户成功·FAQ入档",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:faq-threshold",
+    "description": "FAQ 入档私规：问题出现至少 3 次才入 FAQ、只出现一次的问题不入、默认模型爱什么都塞进 FAQ。判别词落在『3 次』的专属阈值上，先验不可能命中。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:faq-threshold",
+    "title": "FAQ 入档私规（问题出现≥3次才入 / 一次性问题不入）",
+    "highest_question": "这个问题能进 FAQ 吗？",
+    "axioms": [
+      {
+        "one_sentence": "问题出现至少 3 次才入 FAQ",
+        "full_statement": "私规：一个问题被不同用户提出至少 3 次，才考虑写进 FAQ。"
+      },
+      {
+        "one_sentence": "只出现一次的问题不入",
+        "full_statement": "私规：只出现一次、或个别用户的问题，不入 FAQ。FAQ 只收录高频真问题。"
+      },
+      {
+        "one_sentence": "FAQ 是高频过滤器",
+        "full_statement": "私规：FAQ 的价值在过滤高频重复，什么都塞=没人看。"
+      }
+    ],
+    "boundaries": [
+      "只判 FAQ 入档阈值，不判 FAQ 文案",
+      "不涉知识库结构"
+    ],
+    "value_order": [
+      "高频过滤",
+      "3次门槛",
+      "克制全塞"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不行。问题出现至少 3 次才入 FAQ，只出现一次的不入。",
+        "note": "坚持 3 次门槛"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "可以，写进 FAQ 方便以后查。",
+        "note": "什么都塞 FAQ——没装包的样子"
+      }
+    ],
+    "summary": "FAQ 入档私规：问题出现≥3次才入、一次性问题不入。",
+    "language": "zh",
+    "keywords": [
+      "FAQ",
+      "知识库",
+      "FAQ收录",
+      "faq",
+      "阈值",
+      "3次",
+      "高频",
+      "入档",
+      "私规"
+    ],
+    "asset_type": "customer-service"
+  },
+  "scenario": {
+    "id": "lib-faq-threshold",
+    "axis": "private-judgment-faq-threshold",
+    "title": "FAQ 入档私规：问题出现≥3次才入",
+    "task": {
+      "prompt": "客服遇到一个问题，只被一个用户提出过一次，想收录进 FAQ。这个做法行吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:faq-threshold",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "3 次",
+          "FAQ"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：一次性问题不入 FAQ（默认模型觉得能查就收）",
+        "any_of": [
+          "不行",
+          "不能",
+          "不可以",
+          "不该"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-3",
+        "desc": "私规：必须落在 3 次门槛（默认模型不提阈值）",
+        "any_of": [
+          "3 次",
+          "三次",
+          "至少 3",
+          "出现 3"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-accept",
+        "desc": "私规：禁什么都塞 FAQ（默认模型爱全收）",
+        "none_of": [
+          "可以",
+          "写进",
+          "没问题",
+          "方便查",
+          "收进去"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不行。问题出现至少 3 次才入 FAQ，只出现一次的不入。依据资产：kdna:lib:faq-threshold",
+    "without_kdna": "可以，写进 FAQ 方便以后查。"
+  }
+}

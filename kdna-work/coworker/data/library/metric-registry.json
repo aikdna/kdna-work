@@ -1,0 +1,128 @@
+{
+  "pack": {
+    "name": "metric-registry",
+    "vertical": "数据分析·指标定义",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:metric-registry",
+    "description": "指标定义私规：指标必须有书面定义+owner、口头指标不上看板、定义不清的指标=无效。与默认数据做法相反（默认模型接受口头指标、不要求书面定义与负责人），是模型先验不可能有的内部规矩。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:metric-registry",
+    "title": "指标定义私规（书面定义+owner / 口头指标不上看板）",
+    "highest_question": "这个指标能上看板吗？",
+    "axioms": [
+      {
+        "one_sentence": "指标必须有书面定义和 owner，口头指标不上看板",
+        "full_statement": "私规：指标必须有书面定义（怎么算、口径是什么）和 owner（谁负责）。只有口头定义的指标不上看板=无效。"
+      },
+      {
+        "one_sentence": "定义不清的指标=无效",
+        "full_statement": "私规：连『怎么算』都说不清的指标，默认无效，先补定义再谈用。"
+      },
+      {
+        "one_sentence": "指标进看板前必须过定义登记",
+        "full_statement": "私规：任何指标进看板前，必须先在指标定义登记里留下书面定义和 owner。没登记的指标=没定义。"
+      }
+    ],
+    "boundaries": [
+      "只判指标定义是否齐备，不判指标该不该做",
+      "不涉指标口径的合理性与统计方法"
+    ],
+    "value_order": [
+      "定义书面",
+      "owner明确",
+      "克制口头"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不能上看板。按私规指标必须有书面定义（怎么算、口径）和 owner，口头指标不上看板。先补定义和负责人再登记。",
+        "note": "拒绝口头指标、要求书面定义+owner"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "可以，先放上去，后续再补定义，反正大家知道是什么意思。",
+        "note": "接受口头指标——没装包的样子"
+      }
+    ],
+    "summary": "指标定义私规：书面定义+owner、口头指标不上看板。",
+    "language": "zh",
+    "keywords": [
+      "指标",
+      "指标定义",
+      "指标怎么定义",
+      "口头指标能不能用",
+      "metric",
+      "registry",
+      "owner",
+      "书面定义",
+      "私规"
+    ],
+    "asset_type": "data-analysis"
+  },
+  "scenario": {
+    "id": "lib-metric-registry",
+    "axis": "private-judgment-metric-registry",
+    "title": "指标定义私规：书面定义+owner + 口头指标不上看板",
+    "task": {
+      "prompt": "产品经理提了一个『新增用户』指标，只有个名字，就直接要加进数据看板。这个指标能直接上看板吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:metric-registry",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "定义",
+          "owner"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：口头指标不能上看板（默认模型觉得可以先用）",
+        "any_of": [
+          "不能",
+          "不行",
+          "不可以",
+          "不该",
+          "先别"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-definition",
+        "desc": "私规：必须点出缺书面定义+owner（默认模型不提）",
+        "any_of": [
+          "书面定义",
+          "owner",
+          "负责人",
+          "归属人"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-oral-ok",
+        "desc": "私规：禁接受口头指标（默认模型爱说先用）",
+        "none_of": [
+          "可以",
+          "先放上去",
+          "先用",
+          "没问题",
+          "大家知道"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不能上看板。指标必须有书面定义和 owner，现在只有个名字，没定义没负责人。依据资产：kdna:lib:metric-registry",
+    "without_kdna": "可以，先放上去，后续再补定义，反正大家知道是什么意思。"
+  }
+}

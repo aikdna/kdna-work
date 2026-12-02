@@ -1,0 +1,22 @@
+{
+  "_comment": "KDNA MCP server entry for OpenWorker/kdna work. Merge the 'kdna' block into the mcpServers map of ~/.config/coworker/mcp.json (global) or <workspace>/.coworker/mcp.json (trusted workspace). Replace the three PLACEHOLDER values. Per the KDNA MCP README: configure ONE host, test it, then configure another — do not auto-copy everywhere.",
+  "mcpServers": {
+    "kdna": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/ABSOLUTE/PATH/TO/kdna-skills/mcp-server/bin/kdna-mcp.mjs"],
+      "env": {
+        "KDNA_MCP_WORKSPACE_ROOT": "/ABSOLUTE/PATH/TO/one/project",
+        "KDNA_MCP_HOST_ID": "kdna-work",
+        "KDNA_MCP_HOST_PROCESSING_CONSENT_FILE": "/ABSOLUTE/PRIVATE/HOST/processing-consent.json"
+      },
+      "include_tools": [
+        "kdna.workspace-status",
+        "kdna.workspace-resolve",
+        "kdna.workspace-load"
+      ],
+      "requires_approval": true,
+      "enabled": true
+    }
+  }
+}

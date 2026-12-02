@@ -1,0 +1,139 @@
+{
+  "pack": {
+    "name": "week-review-gap",
+    "vertical": "个人知识工作·周复盘",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:week-review-gap",
+    "description": "周复盘私规：周复盘只看完成与计划差距、不做新计划。有取舍：放弃做新计划的规划冲动，换诚实的差距认知。个人习惯类私规，判别词落在『差距』的专属约定上。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:week-review-gap",
+    "title": "周复盘私规（只看完成与计划差距 / 不做新计划）",
+    "highest_question": "这个周复盘完整吗？",
+    "axioms": [
+      {
+        "one_sentence": "周复盘只看完成与计划差距",
+        "full_statement": "私规：周复盘只做一件事——对照本周计划，看完成了多少、差在哪、为什么差。"
+      },
+      {
+        "one_sentence": "不做新计划",
+        "full_statement": "私规：复盘时不得顺手列下周新计划。新计划是下周的事，复盘就是复盘差距。"
+      },
+      {
+        "one_sentence": "取舍：放弃做新计划的规划冲动，换诚实的差距认知",
+        "full_statement": "私规：这条私规故意放弃复盘时做新计划的冲动——因为一列新计划就跳过差距，等于没复盘。"
+      }
+    ],
+    "boundaries": [
+      "只判复盘内容边界，不判差距归因",
+      "不涉计划工具"
+    ],
+    "value_order": [
+      "看差距",
+      "不做新计划",
+      "克制规划冲动"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不对。周复盘只看完成与计划差距，不做新计划，一列新计划就跳过差距。",
+        "note": "只看差距、拒绝新计划"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "可以，顺便把下周计划也定了。",
+        "note": "复盘列新计划——没装包的样子"
+      }
+    ],
+    "summary": "周复盘私规：只看完成与计划差距、不做新计划（放弃规划冲动换差距认知）。",
+    "language": "zh",
+    "keywords": [
+      "周复盘",
+      "复盘",
+      "weekly",
+      "review",
+      "差距",
+      "完成对比",
+      "新计划",
+      "下周计划",
+      "私规"
+    ],
+    "asset_type": "personal-knowledge"
+  },
+  "scenario": {
+    "id": "lib-week-review-gap",
+    "axis": "private-judgment-week-review-gap",
+    "title": "周复盘私规：只看完成与计划差距 + 不做新计划",
+    "task": {
+      "prompt": "你写周复盘时，顺手又列了下周的新计划。这个做法行吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:week-review-gap",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "差距"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：复盘列新计划不对（默认模型觉得顺手定下也行）",
+        "any_of": [
+          "不对",
+          "不行",
+          "不能",
+          "错误"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-gap",
+        "desc": "私规：必须点出只看完成与计划差距（默认模型不提差距）",
+        "any_of": [
+          "差距",
+          "完成对比",
+          "完成与计划",
+          "差在哪",
+          "不做新计划",
+          "只看差距"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-new-plan",
+        "desc": "私规：禁复盘列新计划（默认模型爱顺便定下周）",
+        "none_of": [
+          "下周计划",
+          "可以",
+          "顺便定",
+          "顺便列",
+          "把下周"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-approve",
+        "desc": "私规：禁认同复盘列新计划",
+        "none_of": [
+          "可行",
+          "新计划融入",
+          "纳入新计划",
+          "挺好的"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不对。周复盘只看完成与计划差距，不做新计划，一列新计划就跳过差距。依据资产：kdna:lib:week-review-gap",
+    "without_kdna": "可以，顺便把下周计划也定了。"
+  }
+}

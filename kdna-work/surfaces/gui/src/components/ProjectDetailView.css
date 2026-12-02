@@ -1,0 +1,123 @@
+.project-detail-content { display:grid; gap:var(--space-6); color:var(--ink); }
+.project-detail-content h2 { font-size:var(--text-title); font-weight:600; line-height:1.35; }
+.project-detail-content h3 { font-size:var(--text-body); font-weight:600; margin-bottom:var(--space-3); }
+.project-summary,.project-task-heading>p,.project-detail-muted { font-size:var(--text-body); line-height:var(--lh-body); color:var(--muted); }
+.project-task-list { border-top:1px solid var(--line); }
+.project-task-entry,.project-delivery { display:flex; align-items:center; gap:14px; width:100%; text-align:left; min-height:64px; padding:16px 4px; border-bottom:1px solid var(--line); touch-action:manipulation; }
+.project-task-entry:hover,.project-delivery:hover { background:var(--panel); }
+.project-task-entry>span:first-child,.project-delivery>span { min-width:0; flex:1; }
+.project-task-entry strong,.project-delivery strong { display:block; font-weight:500; overflow-wrap:anywhere; }
+.project-task-entry small,.project-delivery small,.project-member-line small { display:block; font-size:12px; color:var(--muted); margin-top:5px; }
+.project-task-status { display:flex; align-items:center; gap:12px; font-size:12px; color:var(--muted); flex-shrink:0; }
+.project-task-heading { display:grid; gap:8px; }
+/* 标题行＝项目名 ＋ 状态 chip ＋ `需要你 N`（有事才出）＋（批次 3 的 `⋯`）。定稿 §11.1。 */
+.project-title-row { display:inline-flex; align-items:center; gap:10px; min-width:0; flex-wrap:wrap; }
+.project-title-name { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.project-state-chip { flex:none; font-size:12px; color:var(--muted); border:1px solid var(--line); border-radius:9999px; padding:1px 8px; }
+.project-needs-you { flex:none; font-size:12px; color:var(--warn-ink); }
+.project-review-note { border-left:2px solid var(--line); padding:2px 0 2px 14px; font-size:13px; color:var(--muted); line-height:1.6; }
+.project-report { overflow-wrap:anywhere; min-width:0; }
+/* 合格线（判据）＋独立复查结论：**屏上第一眼可见的一格**（原先在 .project-detail-fold 里折叠，
+   Owner 判"要展开才找得到的折叠＝等于没做"）。子元素**沿用折叠块那套排版**（段距／缩进圆点／
+   换行断词），只是不再折叠——不新增气泡/填充块（规格 §1.15）。 */
+.project-criteria { overflow-wrap:anywhere; min-width:0; }
+.project-criteria>ul { margin:12px 0; line-height:1.65; overflow-wrap:anywhere; padding-left:20px; list-style:disc; }
+.project-criteria>p { margin:12px 0; line-height:1.65; overflow-wrap:anywhere; }
+.project-detail-fold { border-top:1px solid var(--line); padding-top:16px; font-size:13px; }
+.project-detail-fold summary { min-height:28px; cursor:pointer; color:var(--muted); }
+.project-detail-fold>p,.project-detail-fold>ul { margin:12px 0; line-height:1.65; overflow-wrap:anywhere; }
+.project-detail-fold ul { padding-left:20px; list-style:disc; }
+.project-long-text { white-space:pre-wrap; }
+.project-member-line { display:flex; justify-content:space-between; gap:20px; padding:12px 0; }
+.project-member-line>span:last-child { color:var(--muted); }
+.project-attempt { padding:12px 0; color:var(--muted); }
+.project-text-action { justify-self:start; min-height:28px; font-size:13px; text-decoration:underline; text-underline-offset:4px; }
+.project-text-action:disabled { color:var(--muted); cursor:not-allowed; text-decoration:none; }
+.project-detail-error { color:var(--warn-ink); font-size:13px; }
+.project-file-path { color:var(--muted); font-size:var(--text-caption); line-height:var(--lh-caption); overflow-wrap:anywhere; padding-bottom:var(--space-3); }
+.project-file .artifact-viewer { min-height:420px; }
+.project-file .artifact-toolbar { flex-wrap:wrap; border-bottom-color:var(--line-strong); }
+.project-task-entry:focus-visible,.project-delivery:focus-visible,.project-text-action:focus-visible,.project-detail-fold summary:focus-visible { outline:2px solid var(--ink); outline-offset:3px; }
+.project-delivery:disabled { opacity:.65; cursor:default; }
+@media (max-width:760px) { .project-detail-content { gap:20px; }.project-task-entry { gap:8px; }.project-task-status { gap:5px; }.project-task-heading h2 { font-size:21px; } }
+.project-home-root { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; height:100%; }
+.project-home-nav { display:flex; flex-wrap:wrap; gap:4px 12px; border-bottom:1px solid var(--line); padding-bottom:12px; }
+.project-home-nav button { min-height:32px; padding:4px 0; color:var(--muted); font-size:13px; }
+.project-home-nav button[aria-current="page"] { color:var(--ink); box-shadow:0 2px 0 var(--ink); }
+.project-home-nav button:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.project-home-sections { display:grid; gap:24px; }
+.project-home-sections section { min-width:0; }
+.project-home-sections h2 { font-size:15px; margin-bottom:10px; }
+.project-home-needs { display:grid; gap:10px; padding-left:20px; list-style:disc; }
+.project-owner-delivery-row { display:grid; gap:4px; padding:12px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.project-owner-delivery-row--superseded { opacity:.86; }
+.project-owner-delivery-heading,.project-owner-delivery-actions,.project-owner-delivery-review-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; }
+.project-owner-delivery-heading strong { font-weight:600; }
+.project-owner-delivery-actions { margin-top:2px; }
+.project-owner-delivery-actions .project-text-action { min-height:28px; }
+.project-delivery-latest-pill,.project-delivery-verify-pill { display:inline-flex; align-items:center; padding:1px 8px; border-radius:9999px; font-size:var(--text-micro); border:1px solid var(--line); background:var(--paper); color:var(--ink); }
+.project-delivery-latest-pill { background:var(--accent-soft); color:var(--accent); }
+.project-delivery-tone--ok { background:var(--ok-soft); border-color:var(--ok-line); color:var(--ok); }
+.project-delivery-tone--warn { background:var(--warn-soft); color:var(--warn-ink); }
+.project-delivery-tone--danger { background:var(--danger-soft); color:var(--danger); }
+.project-delivery-tone--muted { background:var(--paper); color:var(--muted); }
+.project-delivery-chip-group { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.project-delivery-evidence-chip { display:inline-flex; align-items:center; gap:4px; padding:1px 7px; border-radius:6px; border:1px solid var(--line-strong); background:var(--paper); color:var(--accent); font-family:var(--mono); font-size:var(--text-micro); font-weight:600; }
+.project-delivery-evidence-chip.is-selected,.project-delivery-evidence-chip:hover { border-color:var(--accent); background:var(--accent-soft); }
+.project-delivery-chip-detail { display:grid; gap:2px; padding:8px 10px; border:1px solid var(--line); border-radius:6px; background:var(--paper); font-size:var(--text-caption); }
+.project-owner-delivery-superseded { display:grid; gap:6px; padding-top:8px; }
+.project-owner-delivery-superseded-toggle { color:var(--muted); }
+.project-owner-delivery-list--superseded { padding-left:12px; border-left:2px solid var(--line); }
+.project-delivery-inline-diff { margin-top:8px; }
+.project-deliverable-stack-list { display:grid; gap:14px; }
+.project-owner-delivery-feedback { display:grid; gap:6px; }
+.project-owner-delivery-feedback textarea { width:100%; padding:8px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--ink); resize:vertical; }
+.project-home-member { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px; padding:18px 0; border-bottom:1px solid var(--line); }
+.project-home-member>ul { grid-column:1/-1; display:grid; gap:8px; padding-left:18px; }
+.project-member-main { min-width:0; text-align:left; overflow-wrap:anywhere; }
+.project-member-main strong,.project-member-main small { display:block; }
+.project-member-main small { margin-top:5px; color:var(--muted); font-size:12px; }
+.project-home-settings { display:grid; grid-template-columns:auto minmax(0,1fr); gap:12px 20px; }
+.project-home-settings dt { color:var(--muted); }
+.project-home-settings dd { overflow-wrap:anywhere; }
+.project-contract-form,.project-contract-fields { display:grid; gap:12px; min-width:0; }
+.project-contract-fields .project-contract-fields { padding-top:8px; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+.project-contract-fields legend { padding:0 8px 0 0; font-size:13px; }
+.project-contract-fields textarea:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+@media (max-width:760px) { .project-contract-fields textarea { font-size:16px; }.project-contract-form button { min-height:44px; } }
+/* 930 第 05 线：项目现场的连续作业授权与撤回。沿用设置区的栅格与既有按钮样式，不另造控件。 */
+.project-authority { display:grid; gap:10px; }
+.project-authority-actions { display:flex; flex-wrap:wrap; gap:16px; align-items:center; }
+.employee-team-controls>summary,.employee-work-record-details>summary { cursor:pointer; color:var(--muted); font-size:12px; padding:8px 0; }
+.employee-project-goal { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+.project-home-root .project-task-status { max-width:35%; overflow-wrap:anywhere; }
+.project-home-root .project-home-member>span { max-width:120px; overflow-wrap:anywhere; }
+/* The right viewer may be much narrower than the window. Preserve its actual page title;
+   status is supplemental information, and stays in the body when the strip cannot fit it. */
+.project-status-inline { display:none; }
+@container (max-width:360px) {
+  .project-home-shell .page-trail { display:none; }
+  .project-status-inline { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; }
+}
+
+/* The source choices scroll; the explicit create/cancel actions remain reachable. */
+.project-followup-control { display:grid; gap:10px; }
+.project-followup-card { overflow:hidden; grid-template-rows:auto minmax(0,1fr) auto; }
+.project-followup-body { display:grid; gap:12px; min-height:0; overflow:auto; overflow-wrap:anywhere; }
+.project-followup-body fieldset { min-width:0; }
+.project-followup-body ul { padding-left:20px; list-style:disc; }
+.project-followup-check { display:flex; align-items:flex-start; gap:8px; padding:6px 0; font-size:13px; }
+.project-followup-check span { min-width:0; overflow-wrap:anywhere; }
+.project-followup-check small { display:block; color:var(--muted); font-size:12px; }
+.project-followup-field { display:grid; gap:6px; font-size:13px; }
+.project-followup-field textarea { width:100%; min-width:0; resize:vertical; padding:8px; border:1px solid var(--line); border-radius:8px; background:var(--paper); color:var(--ink); }
+.project-followup-card .promote-actions { flex-wrap:wrap; padding-top:8px; border-top:1px solid var(--line); }
+
+.project-followup-version-file { margin-top:12px; font-size:12px; color:var(--muted); }
+.project-followup-version-file p { margin:4px 0; }
+
+.project-supplements { min-width:0; overflow-wrap:anywhere; font-size:13px; line-height:1.65; }
+.project-supplement-list { display:grid; gap:20px; margin-top:12px; }
+.project-supplement-list blockquote { border-left:2px solid var(--line); padding-left:14px; margin-bottom:8px; }
+.project-supplement-list .project-detail-fold { border-top:0; padding-top:4px; }
+.project-supplement-list .project-home-settings { margin-top:8px; }

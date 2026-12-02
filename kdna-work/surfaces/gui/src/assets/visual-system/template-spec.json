@@ -1,0 +1,509 @@
+{
+  "title": "KDNA Work 传播模板实际排版参数",
+  "status": "design_candidate_pending_visual_review",
+  "source": "templates.html",
+  "source_sha256": "1580d129110f46a5ba3fcab58e2a4533ad570bd3c80917b6f66c7a24abb0a342",
+  "value_basis": "Authored native canvas CSS pixels before preview scale. Values are parsed from templates.html, not browser-measured glyph bounds.",
+  "scope": "五个静态传播画布；不代表功能已上线。安全边距是本模板实际绘制的检查框，不是任何平台的通用保证。",
+  "shared_tokens": {
+    "stylesheet": "tokens.css",
+    "product_authority": "../../styles.css",
+    "inherited": [
+      "--ink",
+      "--muted",
+      "--faint",
+      "--line",
+      "--line-strong",
+      "--sans",
+      "--text-body",
+      "--lh-body"
+    ],
+    "aliases": {
+      "--canvas": "var(--panel)",
+      "--soft": "var(--paper)",
+      "--blue": "var(--accent)",
+      "--latin": "var(--sans)"
+    },
+    "product_tokens_overridden": false,
+    "new_font_dependencies": false
+  },
+  "starting_point_policy": "README.md 的传播字号与安全区是起点；固定画布的逐幅调整明确记录如下。预览缩放不改这些原始字号和画幅。",
+  "formats": [
+    {
+      "id": "website",
+      "name": "网站首屏",
+      "canvas_px": {
+        "width": 1440,
+        "height": 900
+      },
+      "safety_overlay_insets_px": {
+        "top": 64,
+        "right": 80,
+        "bottom": 64,
+        "left": 80
+      },
+      "safety_overlay_bounds_px": {
+        "x": 80,
+        "y": 64,
+        "width": 1280,
+        "height": 772
+      },
+      "typography": {
+        "brand": {
+          "selector": ".website .brand",
+          "font_size_px": 30,
+          "line_height_ratio": 1.0,
+          "line_height_px": 30.0,
+          "font_weight": 500,
+          "letter_spacing_em": -0.045,
+          "font_family": "var(--sans)"
+        },
+        "eyebrow": {
+          "selector": ".website .eyebrow",
+          "font_size_px": 17,
+          "line_height_ratio": 1.5,
+          "line_height_px": 25.5,
+          "font_weight": 500,
+          "letter_spacing_em": 0.14,
+          "font_family": "var(--sans)"
+        },
+        "headline": {
+          "selector": ".website h2",
+          "font_size_px": 77,
+          "line_height_ratio": 1.22,
+          "line_height_px": 93.94,
+          "font_weight": 600,
+          "letter_spacing_em": -0.045,
+          "font_family": "var(--sans)"
+        },
+        "body": {
+          "selector": ".website .intro",
+          "font_size_px": 24,
+          "line_height_ratio": 1.75,
+          "line_height_px": 42.0,
+          "font_weight": 400,
+          "letter_spacing_em": -0.015,
+          "font_family": "var(--sans)"
+        },
+        "edition": {
+          "selector": ".website .edition",
+          "font_size_px": 15,
+          "line_height_ratio": 1.6,
+          "line_height_px": 24.0,
+          "font_weight": 400,
+          "letter_spacing_em": 0.0,
+          "font_family": "var(--sans)"
+        },
+        "side_label": {
+          "selector": ".website .side-thought .count",
+          "font_size_px": 12,
+          "line_height_ratio": 1.5,
+          "line_height_px": 18.0,
+          "font_weight": 400,
+          "letter_spacing_em": 0.11,
+          "font_family": "var(--sans)"
+        },
+        "side_body": {
+          "selector": ".website .side-thought p",
+          "font_size_px": 21,
+          "line_height_ratio": 1.8,
+          "line_height_px": 37.8,
+          "font_weight": 400,
+          "letter_spacing_em": 0.0,
+          "font_family": "var(--sans)"
+        }
+      },
+      "illustration_box_px": {
+        "left": 235,
+        "top": 539,
+        "width": 970,
+        "height": 323
+      },
+      "illustration_fit": "contain",
+      "starting_point_adjustments": {
+        "reference": "README.md §4 / website starting points",
+        "headline_starting_point": "clamp(36px, 5vw, 64px)",
+        "body_starting_point_px": 18,
+        "headline_actual_px": 77,
+        "body_actual_px": 24,
+        "reason": "1440×900 固定传播画布使用更大的宣言标题与两行说明；不是响应式网页字号实现。标题和正文均高于网站起点，版面与原候选保持一致。"
+      }
+    },
+    {
+      "id": "article",
+      "name": "文章头图",
+      "canvas_px": {
+        "width": 1600,
+        "height": 900
+      },
+      "safety_overlay_insets_px": {
+        "top": 64,
+        "right": 96,
+        "bottom": 64,
+        "left": 96
+      },
+      "safety_overlay_bounds_px": {
+        "x": 96,
+        "y": 64,
+        "width": 1408,
+        "height": 772
+      },
+      "typography": {
+        "brand": {
+          "selector": ".article .brand",
+          "font_size_px": 29,
+          "line_height_ratio": 1.0,
+          "line_height_px": 29.0,
+          "font_weight": 500,
+          "letter_spacing_em": -0.045,
+          "font_family": "var(--sans)"
+        },
+        "eyebrow": {
+          "selector": ".article .eyebrow",
+          "font_size_px": 17,
+          "line_height_ratio": 1.5,
+          "line_height_px": 25.5,
+          "font_weight": 500,
+          "letter_spacing_em": 0.14,
+          "font_family": "var(--sans)"
+        },
+        "headline": {
+          "selector": ".article h2",
+          "font_size_px": 101,
+          "line_height_ratio": 1.2,
+          "line_height_px": 121.2,
+          "font_weight": 600,
+          "letter_spacing_em": -0.045,
+          "font_family": "var(--sans)"
+        },
+        "body": {
+          "selector": ".article .article-deck",
+          "font_size_px": 26,
+          "line_height_ratio": 1.85,
+          "line_height_px": 48.1,
+          "font_weight": 400,
+          "letter_spacing_em": 0.0,
+          "font_family": "var(--sans)"
+        },
+        "series": {
+          "selector": ".article .series",
+          "font_size_px": 16,
+          "line_height_ratio": 1.0,
+          "line_height_px": 16.0,
+          "font_weight": 400,
+          "letter_spacing_em": 0.08,
+          "font_family": "var(--sans)"
+        },
+        "folio": {
+          "selector": ".article .folio",
+          "font_size_px": 15,
+          "line_height_ratio": 1.5,
+          "line_height_px": 22.5,
+          "font_weight": 400,
+          "letter_spacing_em": 0.16,
+          "font_family": "var(--sans)"
+        }
+      },
+      "illustration_box_px": {
+        "left": 587,
+        "top": 522,
+        "width": 914,
+        "height": 305
+      },
+      "illustration_fit": "contain",
+      "starting_point_adjustments": {
+        "reference": "README.md §4 / social starting points at 1080px width",
+        "headline_starting_range_px": [
+          56,
+          80
+        ],
+        "body_starting_range_px": [
+          28,
+          36
+        ],
+        "headline_actual_px": 101,
+        "body_actual_px": 26,
+        "reason": "1600×900 横版头图采用更大的两行标题、较小的三行短导语。与1080宽的社交起点不是同比缩放关系；标题高于区间、导语低于区间，需按最终头图显示尺寸实看。"
+      }
+    },
+    {
+      "id": "square",
+      "name": "方形传播",
+      "canvas_px": {
+        "width": 1080,
+        "height": 1080
+      },
+      "safety_overlay_insets_px": {
+        "top": 80,
+        "right": 80,
+        "bottom": 80,
+        "left": 80
+      },
+      "safety_overlay_bounds_px": {
+        "x": 80,
+        "y": 80,
+        "width": 920,
+        "height": 920
+      },
+      "typography": {
+        "brand": {
+          "selector": ".square .brand",
+          "font_size_px": 29,
+          "line_height_ratio": 1.0,
+          "line_height_px": 29.0,
+          "font_weight": 500,
+          "letter_spacing_em": -0.045,
+          "font_family": "var(--sans)"
+        },
+        "eyebrow": {
+          "selector": ".square .eyebrow",
+          "font_size_px": 17,
+          "line_height_ratio": 1.5,
+          "line_height_px": 25.5,
+          "font_weight": 500,
+          "letter_spacing_em": 0.14,
+          "font_family": "var(--sans)"
+        },
+        "headline": {
+          "selector": ".square h2",
+          "font_size_px": 99,
+          "line_height_ratio": 1.25,
+          "line_height_px": 123.75,
+          "font_weight": 600,
+          "letter_spacing_em": -0.045,
+          "font_family": "var(--sans)"
+        },
+        "caption": {
+          "selector": ".square .caption",
+          "font_size_px": 24,
+          "line_height_ratio": 1.6,
+          "line_height_px": 38.4,
+          "font_weight": 400,
+          "letter_spacing_em": 0.015,
+          "font_family": "var(--sans)"
+        }
+      },
+      "illustration_box_px": {
+        "left": 90,
+        "top": 584,
+        "width": 900,
+        "height": 300
+      },
+      "illustration_fit": "contain",
+      "starting_point_adjustments": {
+        "reference": "README.md §4 / social starting points at 1080px width",
+        "headline_starting_range_px": [
+          56,
+          80
+        ],
+        "body_starting_range_px": [
+          28,
+          36
+        ],
+        "headline_actual_px": 99,
+        "caption_actual_px": 24,
+        "reason": "单一主张采用更大标题；24px收束短句作为辅助层，低于正文起点。手机缩略后的短句阅读尚待实际检查。"
+      }
+    },
+    {
+      "id": "portrait",
+      "name": "竖版海报",
+      "canvas_px": {
+        "width": 1080,
+        "height": 1350
+      },
+      "safety_overlay_insets_px": {
+        "top": 80,
+        "right": 88,
+        "bottom": 88,
+        "left": 88
+      },
+      "safety_overlay_bounds_px": {
+        "x": 88,
+        "y": 80,
+        "width": 904,
+        "height": 1182
+      },
+      "typography": {
+        "brand": {
+          "selector": ".portrait .brand",
+          "font_size_px": 29,
+          "line_height_ratio": 1.0,
+          "line_height_px": 29.0,
+          "font_weight": 500,
+          "letter_spacing_em": -0.045,
+          "font_family": "var(--sans)"
+        },
+        "eyebrow": {
+          "selector": ".portrait .eyebrow",
+          "font_size_px": 17,
+          "line_height_ratio": 1.5,
+          "line_height_px": 25.5,
+          "font_weight": 500,
+          "letter_spacing_em": 0.14,
+          "font_family": "var(--sans)"
+        },
+        "headline": {
+          "selector": ".portrait h2",
+          "font_size_px": 100,
+          "line_height_ratio": 1.22,
+          "line_height_px": 122.0,
+          "font_weight": 600,
+          "letter_spacing_em": -0.045,
+          "font_family": "var(--sans)"
+        },
+        "body": {
+          "selector": ".portrait .portrait-deck",
+          "font_size_px": 28,
+          "line_height_ratio": 1.85,
+          "line_height_px": 51.8,
+          "font_weight": 400,
+          "letter_spacing_em": 0.0,
+          "font_family": "var(--sans)"
+        },
+        "issue": {
+          "selector": ".portrait .issue",
+          "font_size_px": 15,
+          "line_height_ratio": 1.8,
+          "line_height_px": 27.0,
+          "font_weight": 400,
+          "letter_spacing_em": 0.12,
+          "font_family": "var(--sans)"
+        },
+        "file_signature": {
+          "selector": ".portrait .judgment-signature p",
+          "font_size_px": 18,
+          "line_height_ratio": 1.7,
+          "line_height_px": 30.6,
+          "font_weight": 400,
+          "letter_spacing_em": 0.0,
+          "font_family": "var(--sans)"
+        },
+        "closing": {
+          "selector": ".portrait .closing > p",
+          "font_size_px": 20,
+          "line_height_ratio": 1.6,
+          "line_height_px": 32.0,
+          "font_weight": 400,
+          "letter_spacing_em": 0.0,
+          "font_family": "var(--sans)"
+        }
+      },
+      "illustration_box_px": {
+        "left": 80,
+        "top": 848,
+        "width": 920,
+        "height": 307
+      },
+      "illustration_fit": "contain",
+      "starting_point_adjustments": {
+        "reference": "README.md §4 / social starting points at 1080px width",
+        "headline_starting_range_px": [
+          56,
+          80
+        ],
+        "body_starting_range_px": [
+          28,
+          36
+        ],
+        "headline_actual_px": 100,
+        "body_actual_px": 28,
+        "auxiliary_actual_px": [
+          15,
+          17,
+          18,
+          20,
+          29
+        ],
+        "reason": "三行标题高于起点区间，正文位于起点下沿；其余字号分别承载刊号、眉题、文件落款与品牌。辅助文字保留原候选值，需实看目标尺寸。"
+      }
+    },
+    {
+      "id": "video",
+      "name": "视频封面",
+      "canvas_px": {
+        "width": 1080,
+        "height": 1920
+      },
+      "safety_overlay_insets_px": {
+        "top": 180,
+        "right": 150,
+        "bottom": 330,
+        "left": 90
+      },
+      "safety_overlay_bounds_px": {
+        "x": 90,
+        "y": 180,
+        "width": 840,
+        "height": 1410
+      },
+      "typography": {
+        "brand": {
+          "selector": ".video .brand",
+          "font_size_px": 35,
+          "line_height_ratio": 1.0,
+          "line_height_px": 35.0,
+          "font_weight": 500,
+          "letter_spacing_em": -0.045,
+          "font_family": "var(--sans)"
+        },
+        "eyebrow": {
+          "selector": ".video .eyebrow",
+          "font_size_px": 24,
+          "line_height_ratio": 1.5,
+          "line_height_px": 36.0,
+          "font_weight": 500,
+          "letter_spacing_em": 0.09,
+          "font_family": "var(--sans)"
+        },
+        "headline": {
+          "selector": ".video h2",
+          "font_size_px": 115,
+          "line_height_ratio": 1.23,
+          "line_height_px": 141.45,
+          "font_weight": 600,
+          "letter_spacing_em": -0.055,
+          "font_family": "var(--sans)"
+        },
+        "body": {
+          "selector": ".video .video-deck",
+          "font_size_px": 32,
+          "line_height_ratio": 1.8,
+          "line_height_px": 57.6,
+          "font_weight": 400,
+          "letter_spacing_em": -0.01,
+          "font_family": "var(--sans)"
+        },
+        "closing": {
+          "selector": ".video .closing",
+          "font_size_px": 27,
+          "line_height_ratio": 1.6,
+          "line_height_px": 43.2,
+          "font_weight": 400,
+          "letter_spacing_em": 0.0,
+          "font_family": "var(--sans)"
+        }
+      },
+      "illustration_box_px": {
+        "left": 91,
+        "top": 937,
+        "width": 838,
+        "height": 280
+      },
+      "illustration_fit": "contain",
+      "starting_point_adjustments": {
+        "reference": "README.md §4 / video depends on frame and viewing distance; tokens.css social title is an initial reference",
+        "social_title_token_starting_point_px": 80,
+        "headline_actual_px": 115,
+        "body_actual_px": 32,
+        "reason": "1080×1920 竖屏采用三行115px标题和32px说明；实际安全边距采用四边独立值，未机械套用10%。需要按最终平台遮挡与手机观看距离复核。"
+      }
+    }
+  ],
+  "verification": {
+    "local_asset_references": "checked",
+    "css_native_dimensions_and_typography": "parsed_from_source",
+    "browser_visual_review": "pending_root",
+    "publication": "requires_exact_Owner_text_and_target_confirmation"
+  }
+}

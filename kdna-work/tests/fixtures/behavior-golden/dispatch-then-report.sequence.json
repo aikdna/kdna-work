@@ -1,0 +1,6 @@
+dispatch {"assignee": "小王", "role": "script", "status": "reported", "task": "#1", "title": "写第一章"}
+dispatch {"assignee": "小王", "role": "script", "status": "queued", "task": "#2", "title": "写第二章"}
+artifact {"path": "out.md", "produced_by": "小王", "sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", "task": "#1"}
+event {"frm": "项目负责人", "kind": "dispatch", "seq": 1, "to": "小王"}
+event {"frm": "项目负责人", "kind": "dispatch", "seq": 2, "to": "小王"}
+event {"frm": "小王", "kind": "report", "seq": 3, "to": "项目负责人"}

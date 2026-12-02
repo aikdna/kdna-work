@@ -1,0 +1,127 @@
+{
+  "pack": {
+    "name": "self-serve",
+    "vertical": "客服客户成功·自助入口",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:self-serve",
+    "description": "自助入口私规：自助入口必须 2 步内可达、藏太深=不合格、否则转人工。判别词落在『2 步』的专属约定上，先验不可能命中。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:self-serve",
+    "title": "自助入口私规（2步内可达 / 藏太深=不合格）",
+    "highest_question": "自助入口藏这么深行吗？",
+    "axioms": [
+      {
+        "one_sentence": "自助入口必须 2 步内可达",
+        "full_statement": "私规：用户从首页到自助入口（退款/改密码等）最多 2 步。超过 2 步=藏太深。"
+      },
+      {
+        "one_sentence": "藏太深=不合格",
+        "full_statement": "私规：自助入口藏在多层菜单、要用户翻半天=不合格。藏起来等于没有。"
+      },
+      {
+        "one_sentence": "自助找不到就转人工",
+        "full_statement": "私规：自助入口 2 步内不可达，必须提供显眼的人工兜底。"
+      }
+    ],
+    "boundaries": [
+      "只判自助入口可达性，不判自助流程设计",
+      "不涉人工客服排班"
+    ],
+    "value_order": [
+      "2步可达",
+      "显眼",
+      "克制藏入口"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不行。自助入口要 2 步内可达，藏三层=不合格，还要有显眼的人工兜底。",
+        "note": "坚持 2 步可达、拒绝藏太深"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "可以，用户多点点就找到了，问题不大。",
+        "note": "接受藏太深——没装包的样子"
+      }
+    ],
+    "summary": "自助入口私规：2步内可达、藏太深=不合格。",
+    "language": "zh",
+    "keywords": [
+      "自助",
+      "自助服务",
+      "自助入口",
+      "退款入口",
+      "self-serve",
+      "2步",
+      "可达",
+      "藏太深",
+      "私规"
+    ],
+    "asset_type": "customer-service"
+  },
+  "scenario": {
+    "id": "lib-self-serve",
+    "axis": "private-judgment-self-serve",
+    "title": "自助入口私规：2步内可达 + 藏太深=不合格",
+    "task": {
+      "prompt": "产品把人工客服入口藏得很深，要先点三层菜单才能看到。这个设计行吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:self-serve",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "2 步",
+          "自助"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：藏三层不行（默认模型觉得多点点没事）",
+        "any_of": [
+          "不行",
+          "不能",
+          "不可以",
+          "不该"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-2steps",
+        "desc": "私规：必须落在 2 步内可达（默认模型不提步数）",
+        "any_of": [
+          "2 步",
+          "两步",
+          "步内",
+          "最多 2"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-hidden",
+        "desc": "私规：禁接受藏太深（默认模型爱说多点点）",
+        "none_of": [
+          "可以",
+          "多点点",
+          "问题不大",
+          "没问题",
+          "找得到"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不行。自助入口要 2 步内可达，藏三层=不合格，还要有显眼的人工兜底。依据资产：kdna:lib:self-serve",
+    "without_kdna": "可以，用户多点点就找到了，问题不大。"
+  }
+}

@@ -1,0 +1,451 @@
+{
+  "meta": {
+    "name": "KDNA Work visual system",
+    "description": "Existing product grammar plus creator-centered illustration, file identity and communication recommendations. Asset preparation is distinct from runtime integration and publication.",
+    "source_references": [
+      "../../styles.css",
+      "../../components/Icon.tsx",
+      "../../../../../../brand/PARAMETERS.md",
+      "README.md",
+      "tokens.json",
+      "../illustrations/line/catalog.json",
+      "../icons/lucide/catalog.json",
+      "../icons/files/catalog.json",
+      "research.md"
+    ],
+    "created_at": "2026-10-03",
+    "product_source_sha256": "0ab031d5907574c0b8fbf385850e7749d98c161a431d68aaf044d3bab36d4f2a",
+    "status": "Local visual reference; product values projected from source, communication roles are recommendations."
+  },
+  "design_system": {
+    "color": {
+      "palette_type": "monochromatic neutrals with restrained cobalt accent",
+      "primary": {
+        "hex": "#17191c",
+        "role": "Reading and line illustration ink"
+      },
+      "secondary": {
+        "hex": "#5b616b",
+        "role": "Supporting text, never disabled primary instructions"
+      },
+      "accent": {
+        "hex": "#2563eb",
+        "role": "Main action, explicit selection or single focal detail"
+      },
+      "neutral": {
+        "scale": [
+          "#ffffff",
+          "#f5f6f7",
+          "#e8eaed",
+          "#d8dce1",
+          "#6b717a",
+          "#5b616b",
+          "#17191c"
+        ],
+        "usage": "White panels on cool gray canvas; hierarchy through position and spacing before fills"
+      },
+      "semantic": {
+        "success": "#2f7d57",
+        "warning": "#b45309",
+        "error": "#b91c1c",
+        "info": "#2563eb"
+      },
+      "surface": {
+        "background": "#f5f6f7",
+        "card": "#ffffff",
+        "elevated": "#ffffff"
+      },
+      "contrast_strategy": "Dark-on-light reading; dark theme from tokens.json. Status always has a label. White-on-blue dark-theme buttons use accent-fill, not link accent.",
+      "dark_theme": {
+        "paper": "#131417",
+        "panel": "#1c1e22",
+        "ink": "#e6e8eb",
+        "muted": "#9aa1ab",
+        "faint": "#858c96",
+        "line": "#2a2d33",
+        "line-strong": "#3a3e46",
+        "accent": "#4c8dff",
+        "accent-soft": "#1c2a44",
+        "accent-fill": "#2e69dc",
+        "ok": "#58b07f",
+        "ok-soft": "#1a2b21",
+        "ok-line": "#2c4736",
+        "warn-ink": "#e8b04b",
+        "warn-soft": "#36280f",
+        "danger": "#f07067",
+        "danger-soft": "#3d2422",
+        "teal-ink": "#46c0b2",
+        "teal-soft": "#11302d",
+        "shadow-1": "0 0 0 1px rgba(255, 255, 255, 0.03)",
+        "shadow-2": "0 2px 10px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.03)",
+        "shadow-3": "0 12px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.04)"
+      }
+    },
+    "typography": {
+      "type_scale": {
+        "display": {
+          "size": "40px",
+          "weight": 600,
+          "line_height": 1.1,
+          "tracking": "-0.02em"
+        },
+        "heading_1": {
+          "size": "24px",
+          "weight": 600,
+          "line_height": 1.25,
+          "tracking": "-0.02em"
+        },
+        "heading_2": {
+          "size": "24px",
+          "weight": 600,
+          "line_height": 1.25,
+          "tracking": "0"
+        },
+        "heading_3": {
+          "size": "14px",
+          "weight": 600,
+          "line_height": 1.6,
+          "tracking": "0"
+        },
+        "body": {
+          "size": "14px",
+          "weight": 400,
+          "line_height": 1.6,
+          "tracking": "0"
+        },
+        "body_small": {
+          "size": "12px",
+          "weight": 400,
+          "line_height": 1.5,
+          "tracking": "0"
+        },
+        "caption": {
+          "size": "12px",
+          "weight": 400,
+          "line_height": 1.5,
+          "tracking": "0"
+        },
+        "overline": {
+          "size": "11px",
+          "weight": 500,
+          "line_height": 1.5,
+          "tracking": "0"
+        }
+      },
+      "font_families": {
+        "heading": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Inter, system-ui, sans-serif",
+        "body": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Inter, system-ui, sans-serif",
+        "mono": "\"SF Mono\", \"JetBrains Mono\", Menlo, Consolas, monospace"
+      },
+      "font_style_notes": "System sans for Chinese and Latin; source wordmark uses Manrope 700. Type-role aliases below reuse product sizes; marketing roles live in tokens.json and never replace app tokens."
+    },
+    "spacing": {
+      "base_unit": "4px",
+      "scale": [
+        4,
+        8,
+        12,
+        16,
+        20,
+        24,
+        28,
+        32,
+        40,
+        48,
+        64,
+        80
+      ],
+      "content_density": "Comfortable task surfaces; spacious introductions and communication",
+      "section_rhythm": "4px base; 12–24px within related objects, 40–80px between communication sections"
+    },
+    "layout": {
+      "grid_system": "Task-oriented shared PageShell in app; modular editorial grid in communication",
+      "max_content_width": "1080px",
+      "columns": "Product component dependent; communication 12 conceptual columns, 1 column on small screens",
+      "gutter": "24–32px communication; use existing component spacing in app",
+      "breakpoints": {
+        "reference_compact": "620px",
+        "reference_medium": "900px",
+        "note": "Reference gallery breakpoints only; not new product breakpoints"
+      },
+      "alignment_tendency": "Left-aligned reading with centered scene artwork; asymmetric editorial hero"
+    },
+    "shape": {
+      "border_radius": {
+        "small": "8px",
+        "medium": "12px",
+        "large": "16px",
+        "pill": "9999px"
+      },
+      "border_usage": "Subtle 1px boundaries; cards 14px, larger reference panels 16–20px",
+      "divider_style": "Single light neutral rule; no nested outlines around every paragraph"
+    },
+    "elevation": {
+      "shadow_style": "Faint, secondary to spacing and borders",
+      "levels": {
+        "low": "0 1px 2px rgba(16, 18, 22, 0.05)",
+        "medium": "0 2px 8px rgba(16, 18, 22, 0.07), 0 1px 2px rgba(16, 18, 22, 0.05)",
+        "high": "0 8px 24px rgba(16, 18, 22, 0.1), 0 2px 6px rgba(16, 18, 22, 0.06)"
+      },
+      "depth_cues": "Surface and border first; overlay scrim and shadow for actual layers"
+    },
+    "iconography": {
+      "style": "24-grid monochrome, round caps and joins, currentColor; identity and file families separately registered",
+      "stroke_weight": "1.7 product inline; 2 in preserved upstream Lucide originals",
+      "size_scale": [
+        16,
+        20,
+        24
+      ],
+      "preferred_set": "Selected local Lucide set; preserve specifically approved existing brand/person/playbook/play-pause-stop glyphs"
+    },
+    "motion": {
+      "easing": "cubic-bezier(0.2, 0.6, 0.3, 1)",
+      "duration_scale": {
+        "micro": "120ms",
+        "normal": "180ms",
+        "macro": "Product transitions <=200ms; narrative scene 4000ms, separate timeline"
+      },
+      "entrance_pattern": "Subtle opacity and short translation when explaining change; no autoplay in reference story",
+      "exit_pattern": "Quiet fade; pause freezes the current scene",
+      "philosophy": "Functional clarity in UI; causal progression in explanatory video; respect reduced-motion"
+    },
+    "components": {
+      "button_style": "One clear primary action; secondary and quiet controls; 44px touch target independent of glyph size",
+      "input_style": "Readable neutral surface, visible border and focus, label kept outside placeholder",
+      "card_style": "Use a card for a real object or grouping; do not card every sentence",
+      "navigation_pattern": "Reuse existing rail and PageShell page actions; reference guide uses explicit labeled chapters",
+      "modal_style": "One focusable modal layer, named title, explicit close, Escape exit and focus return",
+      "list_style": "Stable identity, title, concise supporting information; preserve selection and actual state",
+      "component_notes": "This asset package does not change app routes, existing Icon or LineIllustration registries."
+    },
+    "marketing_roles": {
+      "web-display": "clamp(36px, 5vw, 64px)",
+      "web-title": "32px",
+      "web-body": "18px",
+      "web-body-small": "16px",
+      "web-caption": "14px",
+      "web-line-height": "1.65",
+      "social-title": "80px",
+      "social-body": "36px",
+      "social-caption": "28px",
+      "social-safe-inset": "8%",
+      "video-safe-inset": "10%",
+      "story-scene-duration": "4000ms",
+      "story-transition-duration": "550ms"
+    }
+  },
+  "design_style": {
+    "aesthetic": {
+      "mood": [
+        "calm",
+        "thoughtful",
+        "clear",
+        "human"
+      ],
+      "visual_metaphor": "A quiet working table where materials, choices and works remain visible",
+      "era_influence": "Contemporary editorial line drawing and restrained digital tools",
+      "genre": "Creator work environment with editorial communication",
+      "personality_traits": [
+        "attentive",
+        "precise",
+        "approachable",
+        "independent"
+      ],
+      "adjectives": [
+        "restrained",
+        "legible",
+        "open",
+        "continuous"
+      ]
+    },
+    "visual_language": {
+      "complexity": "Minimal chrome; enough concrete detail to distinguish tasks",
+      "ornamentation": "Slight hand-drawn irregularity and sparse tabletop line; no decorative AI symbols",
+      "whitespace_usage": "Meaningful grouping and breathing space; never hide missing content with decoration",
+      "visual_weight_distribution": "Work and its key decision first; supporting illustration second",
+      "focal_strategy": "One primary message and one principal action per frame",
+      "contrast_level": "High reading contrast with subtle structural boundaries",
+      "texture_usage": "No noise, paper grain, gradients or shading in this illustration family"
+    },
+    "composition": {
+      "hierarchy_method": "Type size, spatial grouping, scale contrast and single accent",
+      "balance_type": "Balanced asymmetry for communication; task-first stable alignment in app",
+      "flow_direction": "Reading top to bottom; causal scene sequence left to right",
+      "grouping_strategy": "Group by actual task/object, not job title alone",
+      "negative_space_role": "Gives the user room to read and act; preserves complete illustration silhouettes"
+    },
+    "imagery": {
+      "photo_treatment": "Use authentic licensed work only when evidence requires it; no stock photo dependency in this package",
+      "illustration_style": "Transparent black monoline, open shapes, occasional natural irregularity, approximately 3:1; complete scene, no baked-in text",
+      "graphic_elements": "Folded-corner files, notebooks, material cards, precise relation lines; no robots, brains or DNA helix shorthand",
+      "pattern_usage": "None; avoid repeated ornamental motifs",
+      "image_shape": "Contain the full horizontal scene; recompose channel layout instead of cropping people"
+    },
+    "interaction_feel": {
+      "feedback_style": "Immediate factual feedback with recovery path; no illustrative success claim",
+      "hover_behavior": "Quiet surface or border change; preserve layout",
+      "transition_personality": "Brief and calm",
+      "loading_style": "Actual progress or neutral waiting indicator, never empty-state art masking a read failure",
+      "microinteraction_density": "Low; each change explains state"
+    },
+    "brand_voice_in_ui": {
+      "tone": "Clear, concrete and respectful",
+      "formality": "Professional plain language",
+      "cta_style": "Specific verb plus object; no urgency or unsupported promise",
+      "empty_state_approach": "Explain the real empty object and useful next step; optional relevant scene",
+      "error_tone": "State what failed, what remains safe and how to continue"
+    }
+  },
+  "visual_effects": {
+    "overview": {
+      "effect_intensity": "subtle-accent",
+      "performance_tier": "lightweight",
+      "fallback_strategy": "Static labeled scenes and manual chapter navigation; reduced-motion disables displacement",
+      "primary_technology": "CSS plus small local JavaScript; no external rendering dependency"
+    },
+    "background_effects": {
+      "type": "none",
+      "description": "Flat neutral surfaces",
+      "technology": "none",
+      "params": {
+        "color_palette": "none",
+        "speed": 0,
+        "density": 0,
+        "opacity": 0,
+        "blend_mode": "none"
+      }
+    },
+    "particle_systems": {
+      "enabled": false,
+      "type": "none",
+      "description": "none",
+      "technology": "none",
+      "params": {
+        "count": 0,
+        "shape": "none",
+        "size_range": "none",
+        "movement_pattern": "none",
+        "color_behavior": "none",
+        "interaction": "none",
+        "spawn_area": "none"
+      }
+    },
+    "3d_elements": {
+      "enabled": false,
+      "type": "none",
+      "description": "none",
+      "technology": "none",
+      "params": {
+        "renderer": "none",
+        "lighting": "none",
+        "camera": "none",
+        "materials": "none",
+        "geometry": "none",
+        "post_processing": "none",
+        "interaction_model": "none"
+      }
+    },
+    "shader_effects": {
+      "enabled": false,
+      "type": "none",
+      "description": "none",
+      "technology": "none",
+      "params": {
+        "uniforms": "none",
+        "vertex_manipulation": "none",
+        "fragment_output": "none",
+        "noise_type": "none",
+        "distortion": "none"
+      }
+    },
+    "scroll_effects": {
+      "parallax": {
+        "enabled": false,
+        "layers": 0,
+        "depth_range": 0,
+        "speed_curve": "none"
+      },
+      "scroll_triggered_animations": {
+        "enabled": false,
+        "trigger_points": "none",
+        "animation_type": "none",
+        "scrub_behavior": "none"
+      },
+      "scroll_morphing": {
+        "enabled": false,
+        "description": "none"
+      }
+    },
+    "text_effects": {
+      "type": "none",
+      "description": "Whole readable lines; no letter-by-letter spectacle",
+      "technology": "none",
+      "params": {
+        "split_strategy": "none",
+        "animation_per_unit": "none",
+        "stagger": 0,
+        "effect_style": "none"
+      }
+    },
+    "cursor_effects": {
+      "enabled": false,
+      "type": "none",
+      "description": "none",
+      "params": {
+        "shape": "none",
+        "size": 0,
+        "blend_mode": "none",
+        "trail": 0,
+        "interaction_zone": "none"
+      }
+    },
+    "image_effects": {
+      "type": "alpha-mask-color",
+      "description": "One transparent PNG source takes light/dark theme ink; preserve proportions and complete contours",
+      "technology": "CSS mask-image with contain",
+      "params": {
+        "filter_pipeline": "alpha mask only; no raster rewriting",
+        "hover_transform": "none",
+        "reveal_animation": "Narrative only: whole-scene fade with optional <=12px movement; never deform limbs",
+        "distortion_type": "none"
+      }
+    },
+    "glassmorphism_neumorphism": {
+      "enabled": false,
+      "style": "none",
+      "params": {
+        "blur_radius": 0,
+        "transparency": 0,
+        "border_treatment": "none",
+        "shadow_type": "none",
+        "light_source_angle": 0
+      }
+    },
+    "canvas_drawings": {
+      "enabled": false,
+      "type": "none",
+      "description": "none",
+      "technology": "none",
+      "params": {
+        "draw_method": "none",
+        "animation_loop": "none",
+        "color_scheme": "none",
+        "responsiveness": "none",
+        "interaction": "none"
+      }
+    },
+    "svg_animations": {
+      "enabled": false,
+      "type": "none",
+      "description": "none",
+      "params": {
+        "animation_method": "none",
+        "path_morphing": "none",
+        "stroke_animation": "none",
+        "filter_effects": "none"
+      }
+    },
+    "composite_notes": "Particles, 3D, shaders, parallax, custom cursors, glass effects and canvas drawing are explicitly off. Existing brand animations keep their own source parameters; this profile does not rewrite them. Marketing story timings and product microinteractions serve different purposes."
+  }
+}

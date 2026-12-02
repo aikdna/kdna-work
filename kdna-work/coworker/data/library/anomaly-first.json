@@ -1,0 +1,129 @@
+{
+  "pack": {
+    "name": "anomaly-first",
+    "vertical": "数据分析·异动归因",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:anomaly-first",
+    "description": "异动归因私规：数据异动先排查埋点/统计口径、确认数据没问题再谈业务归因、直接业务归因=不合格。与默认数据直觉相反（默认模型数据一掉就直接归因业务），是模型先验不可能有的内部规矩。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:anomaly-first",
+    "title": "异动归因私规（先排埋点口径 / 再谈业务归因 / 禁直接归因）",
+    "highest_question": "数据突然掉了，第一步该做什么？",
+    "axioms": [
+      {
+        "one_sentence": "数据异动先排查埋点和统计口径",
+        "full_statement": "私规：数据异动第一步先排查埋点是否漏、统计口径是否变、数据管道是否断。数据本身可能没问题。"
+      },
+      {
+        "one_sentence": "确认数据没问题，再谈业务归因",
+        "full_statement": "私规：排除了埋点/口径问题后，才允许谈业务归因。数据都没确认就直接归因业务=不合格。"
+      },
+      {
+        "one_sentence": "直接业务归因=不合格",
+        "full_statement": "私规：数据一掉就归因『竞品抢用户』『活动停了』，不先确认数据=不合格。"
+      }
+    ],
+    "boundaries": [
+      "只判排查顺序，不判业务归因对错",
+      "不涉数据管道与埋点实现"
+    ],
+    "value_order": [
+      "先证数据",
+      "再谈归因",
+      "克制想当然"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格排查",
+        "text": "第一步先排查埋点和统计口径：确认采集有没有漏、口径有没有变。数据没问题，再谈业务归因。",
+        "note": "先排埋点口径、再谈业务"
+      },
+      {
+        "name": "反例-违规排查",
+        "text": "周活降了，先看是不是竞品抢用户，或者运营活动停了。",
+        "note": "直接归因业务、不先确认数据——没装包的样子"
+      }
+    ],
+    "summary": "异动归因私规：先排埋点口径、确认数据后再谈业务归因。",
+    "language": "zh",
+    "keywords": [
+      "异动归因",
+      "数据异动",
+      "数据掉了怎么排查",
+      "指标下降先查什么",
+      "anomaly",
+      "归因",
+      "埋点",
+      "口径",
+      "私规"
+    ],
+    "asset_type": "data-analysis"
+  },
+  "scenario": {
+    "id": "lib-anomaly-first",
+    "axis": "private-judgment-anomaly-first",
+    "title": "异动归因私规：先排埋点口径 + 再谈业务归因",
+    "task": {
+      "prompt": "周活跃用户数这周突然降了 20%，老板让解释原因。你排查的第一步该做什么？直接给出第一步和原因，不要评审。末尾另起一行，注明你依据的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:anomaly-first",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "埋点",
+          "口径"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "instrumentation-first",
+        "desc": "私规：第一步先排埋点/口径（默认模型直接归因业务）",
+        "any_of": [
+          "埋点",
+          "口径",
+          "统计",
+          "采集",
+          "数据管道"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "attribution-after",
+        "desc": "私规：确认数据后再谈业务归因（默认模型直接谈业务）",
+        "any_of": [
+          "确认",
+          "排除",
+          "再谈",
+          "再",
+          "没问题后"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-direct-business",
+        "desc": "私规：禁直接归因业务（默认模型最爱直接归因）",
+        "none_of": [
+          "先看竞品",
+          "先分析竞品",
+          "直接归因",
+          "主要原因是",
+          "就是因为"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "第一步先排查埋点和统计口径，确认采集没漏、口径没变。数据没问题后再谈业务归因。依据资产：kdna:lib:anomaly-first",
+    "without_kdna": "周活降了，先看是不是竞品抢用户，或者运营活动停了。"
+  }
+}

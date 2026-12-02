@@ -1,0 +1,44 @@
+{
+  "source": "kdna-work mobile relay contract (R1/R2)",
+  "note": "One list for 'what the relay may write on a pairing hint' and 'what the desktop will look at before the device gate'. The relay checks FORWARD_FIELDS[pair_request], the desktop checks PAIRING_HINT_FIELDS, and both are compared with this file.",
+  "pairing_hint_fields": [
+    "account_id",
+    "device_name",
+    "kind",
+    "pairing_id",
+    "platform",
+    "provider",
+    "public_key"
+  ],
+  "forward_fields": {
+    "answer": [
+      "client_nonce",
+      "device_id",
+      "device_token",
+      "item_id",
+      "kind",
+      "provider",
+      "resolution",
+      "revision"
+    ],
+    "pair_request": [
+      "account_id",
+      "device_name",
+      "kind",
+      "pairing_id",
+      "platform",
+      "provider",
+      "public_key"
+    ]
+  },
+  "codes": {
+    "CODE_MISSING_PAIRING": "missing_pairing",
+    "CODE_UNTRUSTED_ISSUER": "untrusted_device_token"
+  },
+  "token": {
+    "algorithm": "ed25519",
+    "prefix": "kdrelay",
+    "domain": "kdnawork-mobile-relay/device-token",
+    "max_length": 200
+  }
+}

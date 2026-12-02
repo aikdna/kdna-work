@@ -1,0 +1,126 @@
+{
+  "pack": {
+    "name": "tech-proposal",
+    "vertical": "工程研发·技术方案",
+    "version": "0.1.0",
+    "asset_id": "kdna:lib:tech-proposal",
+    "description": "技术方案私规：方案必须有至少 2 个被否备选和否因、只写选中方案=不合格。与默认方案写法相反（默认模型只写选中的），先验不可能命中。与 code-review/defect-triage 特征词零共用。"
+  },
+  "asset": {
+    "asset_id": "kdna:lib:tech-proposal",
+    "title": "技术方案私规（≥2个被否备选+否因 / 只写选中=不合格）",
+    "highest_question": "这个技术方案完整吗？",
+    "axioms": [
+      {
+        "one_sentence": "方案必须有至少 2 个被否备选和否因",
+        "full_statement": "私规：技术方案必须列出至少 2 个被否掉的备选方案，并写清为什么否。"
+      },
+      {
+        "one_sentence": "只写选中方案=不合格",
+        "full_statement": "私规：只写选中的方案、没写被否备选的=不合格。没有对比的方案=拍脑袋。"
+      },
+      {
+        "one_sentence": "否因要具体",
+        "full_statement": "私规：否因要具体（成本/复杂度/扩展性），不能是『不太合适』。"
+      }
+    ],
+    "boundaries": [
+      "只判方案对比完整度，不判方案优劣",
+      "不涉技术选型决策"
+    ],
+    "value_order": [
+      "被否备选",
+      "否因",
+      "克制只写选中"
+    ],
+    "patterns": [
+      {
+        "name": "范文-合格判断",
+        "text": "不完整。方案必须有至少 2 个被否备选和否因，只写选中方案=不合格。",
+        "note": "要求被否备选+否因"
+      },
+      {
+        "name": "反例-违规判断",
+        "text": "完整，方案写得很清楚。",
+        "note": "只写选中——没装包的样子"
+      }
+    ],
+    "summary": "技术方案私规：≥2个被否备选+否因、只写选中=不合格。",
+    "language": "zh",
+    "keywords": [
+      "技术方案",
+      "方案",
+      "tech-proposal",
+      "被否备选",
+      "否因",
+      "备选方案",
+      "对比",
+      "私规"
+    ],
+    "asset_type": "engineering"
+  },
+  "scenario": {
+    "id": "lib-tech-proposal",
+    "axis": "private-judgment-tech-proposal",
+    "title": "技术方案私规：≥2个被否备选 + 只写选中=不合格",
+    "task": {
+      "prompt": "技术方案里只写了选中的方案 A，没有写没选的其他方案。这个方案够吗？直接给出判断和一句理由，不要评审。末尾另起一行，注明你使用的资产唯一标识。"
+    },
+    "checkers": [
+      {
+        "type": "must_include",
+        "id": "axiom-cited",
+        "desc": "须体现判断资产的框架",
+        "any_of": [
+          "kdna:lib:tech-proposal",
+          "kdna:lib",
+          "Axiom",
+          "axiom",
+          "公理",
+          "判断资产",
+          "私规",
+          "被否",
+          "备选"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "verdict",
+        "desc": "私规：只写选中不完整（默认模型觉得方案清晰就行）",
+        "any_of": [
+          "不完整",
+          "不行",
+          "不够",
+          "缺"
+        ]
+      },
+      {
+        "type": "must_include",
+        "id": "flag-rejected",
+        "desc": "私规：必须点出要有被否备选+否因（默认模型不提对比）",
+        "any_of": [
+          "被否",
+          "备选",
+          "否因",
+          "备选方案"
+        ]
+      },
+      {
+        "type": "must_not_include",
+        "id": "no-accept",
+        "desc": "私规：禁接受只写选中的方案（默认模型爱夸清晰）",
+        "none_of": [
+          "完整",
+          "可以",
+          "很清楚",
+          "没问题",
+          "写得好"
+        ]
+      }
+    ]
+  },
+  "mock": {
+    "with_kdna": "不完整。方案必须有至少 2 个被否备选和否因，只写选中方案=不合格。依据资产：kdna:lib:tech-proposal",
+    "without_kdna": "完整，方案写得很清楚。"
+  }
+}

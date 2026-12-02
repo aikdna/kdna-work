@@ -1,0 +1,345 @@
+"""MCPManager — our own thin async MCP client over the official `mcp` SDK.
+
+Async-native (no `nest_asyncio`, no second event loop): each server runs in a dedicated
+asyncio task that opens the transport + `ClientSession`, keeps them alive until shutdown,
+then closes them in the *same* task — required because the SDK's transports use anyio cancel
+scopes that must be entered and exited on one task. Tool calls are awaited from any task on
+the same loop, which is safe.
+
+Tool execution from the (sync) ToolRegistry bridges back here via
+`run_coroutine_threadsafe` — see `coworker/mcp/tools.py`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from copy import deepcopy
+from contextlib import AsyncExitStack
+from typing import Any, Optional
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from mcp.client.streamable_http import streamablehttp_client
+
+from .config import MCPServerDef, bounded_timeout
+from ..tools.registry import ToolExecutionError
+
+# Transport discovery limits, separate from the model's smaller tool menu budget.
+MAX_TOOL_PAGES = 16
+MAX_DISCOVERED_TOOLS = 1024
+
+
+async def _list_all_tools(session: ClientSession) -> list[Any]:
+    """Collect one complete bounded catalog inside the caller's init deadline."""
+    tools: list[Any] = []
+    seen_cursors: set[str] = set()
+    cursor = None
+    for _ in range(MAX_TOOL_PAGES):
+        listed = await session.list_tools() if cursor is None else await session.list_tools(cursor=cursor)
+        tools.extend(listed.tools)
+        if len(tools) > MAX_DISCOVERED_TOOLS:
+            raise ValueError(f"MCP catalog exceeds {MAX_DISCOVERED_TOOLS} tools")
+        cursor = getattr(listed, "nextCursor", None)
+        if cursor is None:
+            return tools
+        if not isinstance(cursor, str) or cursor in seen_cursors:
+            raise ValueError("MCP catalog has an invalid or repeated pagination cursor")
+        seen_cursors.add(cursor)
+    raise ValueError(f"MCP catalog exceeds {MAX_TOOL_PAGES} pages")
+
+
+class _Conn:
+    def __init__(self, session: ClientSession, tools: list[Any], server: MCPServerDef) -> None:
+        self.session = session
+        self.tools = tools  # list[mcp.types.Tool]
+        self.server = deepcopy(server)
+        self.shutdown = asyncio.Event()
+
+
+class MCPManager:
+    """Owns persistent MCP connections keyed by server name; lazy-connects on demand."""
+
+    def __init__(self, secrets: Any = None) -> None:
+        self._conns: dict[str, _Conn] = {}
+        self._tasks: dict[str, asyncio.Task] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._retiring_tasks: set[asyncio.Task] = set()
+        self._cancel_requested: set[asyncio.Task] = set()
+        self._closed = False
+        # SecretStore for OAuth servers' token persistence (mcp/oauth.py); lazy default
+        # so library/CLI construction without secrets keeps working.
+        self._secrets = secrets
+
+    async def ensure(self, server: MCPServerDef, *, interactive: bool = False) -> _Conn:
+        """Return a live connection for `server`, connecting (once) if needed.
+
+        `interactive=True` (explicit connect actions only) lets an OAuth server run
+        the browser sign-in flow; the default refuses it — stored tokens and silent
+        refresh still work, but a server that insists on re-authorization raises
+        InteractiveAuthRequired instead of hijacking the user's browser.
+        """
+        if not server.enabled or server.trust == "blocked":
+            raise PermissionError(f"MCP server disabled or blocked: {server.name}")
+        if self._closed:
+            raise RuntimeError("MCP manager is closed")
+        limit = bounded_timeout(server.initialize_timeout, 10)
+        deadline = asyncio.get_running_loop().time() + limit
+        cleanup_reserve = min(0.1, limit / 4)
+        # No global lock is held during transport initialization. A bad service
+        # cannot hold up unrelated services. Lock waiting shares this caller's
+        # total budget; queued callers never each acquire another full 10 seconds.
+        lock = self._locks.setdefault(server.name, asyncio.Lock())
+        try:
+            await asyncio.wait_for(lock.acquire(), timeout=limit)
+        except asyncio.TimeoutError as exc:
+            raise asyncio.TimeoutError(
+                "Work timed out waiting for MCP initialization lock; no new connection started"
+            ) from exc
+        try:
+            if self._closed:
+                raise RuntimeError("MCP manager is closed")
+            if not server.enabled or server.trust == "blocked":
+                raise PermissionError(f"MCP server disabled or blocked: {server.name}")
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                raise asyncio.TimeoutError("Work initialization budget expired while waiting for MCP lock")
+            existing = self._conns.get(server.name)
+            if existing is not None:
+                if existing.server != server:
+                    raise ValueError(
+                        f"MCP configuration mismatch for connected server: {server.name}; "
+                        "disconnect explicitly before reconnecting"
+                    )
+                return existing
+            if remaining <= cleanup_reserve:
+                raise asyncio.TimeoutError(
+                    "Work initialization budget exhausted after MCP lock wait; no new connection started"
+                )
+            ready: asyncio.Future = asyncio.get_running_loop().create_future()
+            task = asyncio.create_task(
+                self._serve(deepcopy(server), ready, interactive=interactive)
+            )
+            self._tasks[server.name] = task
+            try:
+                done, _ = await asyncio.wait({ready}, timeout=remaining - cleanup_reserve)
+                if not done:
+                    raise asyncio.TimeoutError
+                conn = ready.result()
+                if task.done() or self._conns.get(server.name) is not conn:
+                    raise RuntimeError(f"MCP connection closed during initialization: {server.name}")
+                return conn
+            except BaseException as exc:
+                ready.cancel()
+                cleaned = await self._cancel_and_drain(
+                    task, max(0, deadline - asyncio.get_running_loop().time())
+                )
+                if self._tasks.get(server.name) is task:
+                    self._tasks.pop(server.name, None)
+                if isinstance(exc, asyncio.TimeoutError):
+                    raise asyncio.TimeoutError(
+                        "Work timed out waiting for MCP initialization; cancellation requested; "
+                        f"local_cleanup_complete={cleaned}; remote_state=unknown"
+                    ) from exc
+                raise
+        finally:
+            lock.release()
+
+    async def tools(self, server: MCPServerDef) -> list[Any]:
+        return (await self.ensure(server)).tools
+
+    async def call(
+        self, name: str, tool: str, arguments: Optional[dict[str, Any]]
+    ) -> Any:
+        conn = self._conns.get(name)
+        if conn is None:
+            raise RuntimeError(f"MCP server not connected: {name}")
+        server = conn.server
+        if not server.enabled or server.trust == "blocked":
+            raise PermissionError(f"MCP server disabled or blocked: {name}")
+        if (tool not in {t.name for t in conn.tools}
+                or (server.include_tools is not None and tool not in server.include_tools)
+                or tool in (server.exclude_tools or [])):
+            raise PermissionError(f"MCP tool not available from this connection: {tool}")
+        pending = asyncio.create_task(conn.session.call_tool(tool, arguments or {}))
+        limit = bounded_timeout(server.call_timeout, 30)
+        deadline = asyncio.get_running_loop().time() + limit
+        cleanup_reserve = min(0.05, limit / 4)
+        try:
+            done, _ = await asyncio.wait({pending}, timeout=limit - cleanup_reserve)
+            if not done:
+                cleaned = await self._cancel_and_drain(
+                    pending, max(0, deadline - asyncio.get_running_loop().time())
+                )
+                raise ToolExecutionError({
+                    "error": "Work timed out waiting for MCP tool.",
+                    "remote_state": "unknown", "cancellation_requested": True,
+                    "local_cleanup_complete": cleaned,
+                }, status="error")
+            return _result_payload(pending.result())
+        except asyncio.CancelledError:
+            # Cancelling one wait requests SDK call cancellation only; the shared
+            # session remains alive. A non-cooperative late result is observed,
+            # never returned as a successful completion of the stopped call.
+            await self._cancel_and_drain(pending, 0.05)
+            raise
+
+    async def aclose(self) -> None:
+        self._closed = True
+        await asyncio.gather(*(self.close(name) for name in set(self._tasks) | set(self._conns)))
+        await asyncio.gather(*(self._cancel_and_drain(task, 0.1) for task in list(self._retiring_tasks)))
+
+    async def close(self, name: str) -> bool:
+        """Disconnect ONE server (B5 §2.2 single-server stop — the config stays, the
+        connection drops, next session reconnects if still enabled). Returns True when a
+        live connection existed."""
+        conn = self._conns.pop(name, None)
+        task = self._tasks.pop(name, None)
+        if conn is not None:
+            conn.shutdown.set()
+        if task is not None:
+            if conn is None:
+                # Still initializing: no shutdown event yet. Request cancellation
+                # once; a later aclose must not interrupt its SDK cleanup again.
+                await self._cancel_and_drain(task, 0.1)
+            else:
+                try:
+                    await asyncio.wait_for(asyncio.shield(task), timeout=5)
+                except (asyncio.TimeoutError, asyncio.CancelledError, Exception):
+                    await self._cancel_and_drain(task, 0.1)
+        return conn is not None
+
+    async def _cancel_and_drain(self, task: asyncio.Task, timeout: float) -> bool:
+        """Await cooperative cleanup within budget; retain/observe any late task."""
+        if not task.done() and task not in self._cancel_requested:
+            self._cancel_requested.add(task)
+            task.cancel()
+        try:
+            done, _ = await asyncio.wait({task}, timeout=timeout)
+            return bool(done)
+        finally:
+            if task.done():
+                self._observe_retired(task)
+            else:
+                self._retiring_tasks.add(task)
+                task.add_done_callback(self._observe_retired)
+
+    def _observe_retired(self, task: asyncio.Task) -> None:
+        self._retiring_tasks.discard(task)
+        self._cancel_requested.discard(task)
+        if not task.cancelled():
+            task.exception()  # consume late failures; do not publish late success
+
+    # -- per-server lifecycle (one task owns enter+exit) ------------------------
+    async def _serve(
+        self, server: MCPServerDef, ready: asyncio.Future, *, interactive: bool = False
+    ) -> None:
+        conn = None
+        try:
+            async with AsyncExitStack() as stack:
+                if server.transport == "http":
+                    if not server.url:
+                        raise ValueError(
+                            f"MCP server '{server.name}' is http but has no url"
+                        )
+                    auth = None
+                    if server.auth == "oauth":
+                        from ..secrets import SecretStore
+                        from .oauth import build_auth
+
+                        if self._secrets is None:
+                            self._secrets = SecretStore()
+                        auth = build_auth(
+                            server.name,
+                            server.url,
+                            self._secrets,
+                            interactive=interactive,
+                        )
+                    read, write, *_ = await stack.enter_async_context(
+                        streamablehttp_client(
+                            server.url, headers=server.headers or None, auth=auth
+                        )
+                    )
+                else:
+                    if not server.command:
+                        raise ValueError(
+                            f"MCP server '{server.name}' is stdio but has no command"
+                        )
+                    params = StdioServerParameters(
+                        command=server.command,
+                        args=server.args,
+                        env=server.env or None,
+                        cwd=server.cwd,
+                    )
+                    read, write = await stack.enter_async_context(stdio_client(params))
+                session = await stack.enter_async_context(ClientSession(read, write))
+                await session.initialize()
+                tools = await _list_all_tools(session)
+                conn = _Conn(session, tools, server)
+                if (ready.done() or self._closed
+                        or self._tasks.get(server.name) is not asyncio.current_task()):
+                    return  # initialization expired/closed; never install late state
+                self._conns[server.name] = conn
+                if not ready.done():
+                    ready.set_result(conn)
+                await conn.shutdown.wait()
+        except asyncio.CancelledError:
+            if not ready.done():
+                ready.cancel()
+            raise
+        except Exception as exc:  # connection / init failure
+            if not ready.done():
+                ready.set_exception(exc)
+        finally:
+            # A cancelled old task must never erase a later connection/task.
+            if conn is not None and self._conns.get(server.name) is conn:
+                self._conns.pop(server.name, None)
+            if self._tasks.get(server.name) is asyncio.current_task():
+                self._tasks.pop(server.name, None)
+
+
+def _result_payload(result: Any) -> Any:
+    """Preserve the MCP result contract without forwarding inline binary to models.
+
+    Resource references remain references: Work does not fetch them, turn them
+    into local artifacts or infer success from their existence or text content.
+    """
+    content = [_content_payload(block) for block in getattr(result, "content", None) or []]
+    structured = getattr(result, "structuredContent", None)
+    meta = getattr(result, "meta", None)
+    is_error = bool(getattr(result, "isError", False))
+    if (not is_error and structured is None and meta is None
+            and all(set(block) <= {"type", "text"} and block.get("type") == "text"
+                    for block in content)):
+        return "\n".join(block["text"] for block in content)
+    payload: dict[str, Any] = {"content": content}
+    if structured is not None:
+        payload["structuredContent"] = structured
+    if meta is not None:
+        payload["_meta"] = meta
+    if is_error:
+        payload["isError"] = True
+        payload["error"] = "\n".join(b.get("text", "") for b in content if b.get("type") == "text") or "MCP tool error"
+        raise ToolExecutionError(payload, status="error")
+    return payload
+
+
+def _content_payload(block: Any) -> dict[str, Any]:
+    payload = (block.model_dump(mode="json", by_alias=True, exclude_none=True)
+               if hasattr(block, "model_dump") else dict(vars(block)))
+    if payload.get("type") in {"image", "audio"}:
+        _omit_inline_data(payload, "data")
+    resource = payload.get("resource")
+    if isinstance(resource, dict) and "blob" in resource:
+        _omit_inline_data(resource, "blob")
+    return payload
+
+
+def _omit_inline_data(payload: dict[str, Any], key: str) -> None:
+    data = payload.pop(key, None)
+    if data is not None:
+        length = len(data)
+        padding = len(data) - len(data.rstrip("=")) if isinstance(data, str) else 0
+        payload["inline_data"] = {
+            "omitted": True, "encoding": "base64", "encoded_chars": length,
+            "decoded_bytes_estimate": max(0, length * 3 // 4 - padding),
+        }

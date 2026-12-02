@@ -1,0 +1,246 @@
+// Transcript — per-turn judgment attribution on the message context line (step 6 / D7 ①).
+//
+// The honesty contract under test:
+//   · the attribution rides the ANSWER of the turn that carried it, not the session;
+//   · a turn that carried nothing renders NOTHING on its answer — no "无判断" placeholder,
+//     no fallback to the activation ledger (a ledger-active asset that was never injected
+//     into this engine must not be able to borrow the claim);
+//   · the name is a real door into the session's 判断 view, and it hands over the asset id.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { Transcript } from "./Transcript";
+import { initI18n } from "../i18n";
+import { __resetDeclaredScopeCache } from "../useKdnaDeclaredScope";
+import * as api from "../api";
+import type { Item } from "../types";
+
+// Step 7 reads the asset's OWN declaration through two existing endpoints. Mocking the api
+// module is what lets one test say "the capsule declares a role", the next "it declares
+// nothing", and the third "the load failed" — the three cases the honesty contract turns on.
+vi.mock("../api", async () => ({
+  ...(await vi.importActual<Record<string, unknown>>("../api")),
+  getKdnaActivation: vi.fn(),
+  kdnaLoad: vi.fn(),
+}));
+
+initI18n();
+afterEach(cleanup);
+beforeEach(() => {
+  __resetDeclaredScopeCache();
+  vi.clearAllMocks();
+  // Default: an empty ledger. A test that wants a readable asset overrides both calls.
+  vi.mocked(api.getKdnaActivation).mockResolvedValue({ assets: [], active_record: null } as never);
+});
+
+function renderTranscript(items: Item[], onOpenJudgment?: (id: string | null) => void) {
+  return render(
+    <Transcript items={items} onApprove={() => {}} onOpenJudgment={onOpenJudgment} />,
+  );
+}
+
+const JUDGMENT = { asset_id: "kdna:contract-review", title: "契约评审私规", version: "1.2.0" };
+
+describe("Transcript per-turn judgment attribution (D7 ①)", () => {
+  it("an injected turn's answer wears the judgment, name, version and asset id", async () => {
+    const seen: Array<string | null> = [];
+    renderTranscript(
+      [
+        { kind: "user", text: "帮我审这份合同" },
+        { kind: "assistant", text: "审完了。", kdna: JUDGMENT },
+      ],
+      (id) => seen.push(id),
+    );
+
+    const chip = screen.getByTestId("message-kdna");
+    expect(chip.textContent).toContain("契约评审私规");
+    expect(chip.textContent).toContain("v1.2.0");
+    // The row is a button with a name, not a bare string: keyboard and screen-reader users
+    // get the same statement the pixels make.
+    expect(chip.getAttribute("aria-label")).toContain("契约评审私规");
+    expect(chip.getAttribute("title")).toContain("1.2.0");
+
+    chip.click();
+    expect(seen).toEqual(["kdna:contract-review"]);
+  });
+
+  it("a turn that carried nothing leaves its answer bare — and no placeholder is invented", () => {
+    renderTranscript([
+      { kind: "user", text: "随口一问" },
+      { kind: "assistant", text: "答。" },
+    ]);
+
+    expect(screen.queryByTestId("message-context")).toBeNull();
+    expect(screen.queryByTestId("message-identity")).toBeNull();
+    expect(screen.getByText("答。")).toBeTruthy();
+    expect(screen.queryByTestId("message-kdna")).toBeNull();
+  });
+
+  it("attribution is PER ANSWER: a later quiet turn does not inherit the earlier turn's judgment", () => {
+    renderTranscript([
+      { kind: "user", text: "按判断来做" },
+      { kind: "assistant", text: "带了判断的这一轮。", kdna: JUDGMENT },
+      { kind: "user", text: "再随口一问" },
+      { kind: "assistant", text: "没带判断的这一轮。" },
+    ]);
+
+    const chips = screen.getAllByTestId("message-kdna");
+    expect(chips).toHaveLength(1);
+    // …and it is the FIRST answer that wears it, not the last.
+    const answers = screen.getAllByTestId("assistant-answer");
+    expect(answers[0].querySelector('[data-testid="message-kdna"]')).toBeTruthy();
+    expect(answers[1].querySelector('[data-testid="message-kdna"]')).toBeNull();
+  });
+
+  it("falls back to the asset id when the payload carries no title, and stays silent when it carries neither", () => {
+    renderTranscript([
+      { kind: "assistant", text: "a", kdna: { asset_id: "kdna:x", title: "", version: null } },
+      { kind: "assistant", text: "b", kdna: { asset_id: null, title: "", version: null } },
+    ]);
+
+    const chips = screen.getAllByTestId("message-kdna");
+    expect(chips).toHaveLength(1);
+    expect(chips[0].textContent).toContain("kdna:x");
+  });
+
+  it("hands the door a null asset id when the payload has none — and never throws without a callback", () => {
+    const seen: Array<string | null> = [];
+    const { unmount } = renderTranscript(
+      [{ kind: "assistant", text: "c", kdna: { ...JUDGMENT, asset_id: null } }],
+      (id) => seen.push(id),
+    );
+    screen.getByTestId("message-kdna").click();
+    expect(seen).toEqual([null]);
+
+    // No callback wired (e.g. a read-only host): the chip still renders and clicking is inert.
+    unmount();
+    renderTranscript([{ kind: "assistant", text: "d", kdna: JUDGMENT }]);
+    expect(() => screen.getByTestId("message-kdna").click()).not.toThrow();
+  });
+});
+
+// ── Step 7 / D7 ① (second half): the scope the ASSET declares about itself ───────────────────
+// The row must never speak for the asset. Three cases, and the middle and last ones are the
+// ones that matter: silence, not a placeholder.
+describe("Transcript — the asset's own declared scope (D7 ① step 7)", () => {
+  const LEDGER = {
+    path: "/ws/contract-review.kdna",
+    name: "契约评审私规",
+    asset_id: "kdna:contract-review",
+    version: "1.2.0",
+    state: "active" as const,
+  };
+
+  function capsuleWith(role: unknown) {
+    return {
+      ok: true,
+      engine: "python-core",
+      capsule: {
+        asset: { asset_id: "kdna:contract-review", version: "1.2.0" },
+        context: { judgment_role: role },
+      },
+    };
+  }
+
+  it("shows the acts_as / does_not_act_as / responsibility the capsule declares", async () => {
+    vi.mocked(api.getKdnaActivation).mockResolvedValue({ assets: [LEDGER], active_record: LEDGER } as never);
+    vi.mocked(api.kdnaLoad).mockResolvedValue(
+      capsuleWith({
+        acts_as: "资深合同审阅人，先看风险再看措辞",
+        does_not_act_as: "不提供法律意见，也不代签",
+        responsibility: "对风险条款负责",
+      }) as never,
+    );
+
+    renderTranscript([{ kind: "assistant", text: "审完了。", kdna: JUDGMENT }]);
+    const scope = await screen.findByTestId("message-kdna-scope");
+    expect(scope.textContent).toContain("资深合同审阅人，先看风险再看措辞");
+    expect(scope.textContent).toContain("不提供法律意见，也不代签");
+    expect(scope.textContent).toContain("对风险条款负责");
+    // The panel says WHOSE declaration it is — it must not read as our verdict on the asset.
+    expect(scope.textContent).toContain("自己声明的作用范围");
+    expect(scope.textContent).toContain("契约评审私规");
+    // The chip's own length is untouched: the declaration is its description, not its name.
+    expect(screen.getByTestId("message-kdna").textContent).not.toContain("资深合同审阅人");
+    expect(screen.getByTestId("message-kdna").getAttribute("aria-describedby")).toBe(scope.id);
+    // It loaded the LEDGER's path, and only once — the declaration is not a per-turn fact.
+    expect(vi.mocked(api.kdnaLoad)).toHaveBeenCalledWith("/ws/contract-review.kdna");
+    expect(vi.mocked(api.kdnaLoad)).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders no scope entry at all when the capsule declares no judgment_role", async () => {
+    vi.mocked(api.getKdnaActivation).mockResolvedValue({ assets: [LEDGER], active_record: LEDGER } as never);
+    vi.mocked(api.kdnaLoad).mockResolvedValue(capsuleWith(null) as never);
+
+    renderTranscript([{ kind: "assistant", text: "审完了。", kdna: JUDGMENT }]);
+    // The chip is still there — only the declaration is absent.
+    expect(screen.getByTestId("message-kdna")).toBeTruthy();
+    await waitFor(() => expect(vi.mocked(api.kdnaLoad)).toHaveBeenCalled());
+    expect(screen.queryByTestId("message-kdna-scope")).toBeNull();
+    expect(screen.getByTestId("message-kdna").hasAttribute("aria-describedby")).toBe(false);
+    // …and no "no declaration" placeholder was invented in its place.
+    expect(document.body.textContent).not.toContain("作用范围");
+  });
+
+  it("shows nothing — and does not break the page — when the load fails or the asset is gone", async () => {
+    // (a) the ledger does not know this asset id at all → no load is even attempted.
+    renderTranscript([{ kind: "assistant", text: "a", kdna: JUDGMENT }]);
+    await waitFor(() => expect(vi.mocked(api.getKdnaActivation)).toHaveBeenCalled());
+    expect(vi.mocked(api.kdnaLoad)).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("message-kdna-scope")).toBeNull();
+    cleanup();
+
+    // (b) the asset resolves but loading it fails (missing file, bad container, protected).
+    __resetDeclaredScopeCache();
+    vi.mocked(api.getKdnaActivation).mockResolvedValue({ assets: [LEDGER], active_record: LEDGER } as never);
+    vi.mocked(api.kdnaLoad).mockResolvedValue({ ok: false, error: "File not found" } as never);
+    renderTranscript([{ kind: "assistant", text: "b", kdna: JUDGMENT }]);
+    await waitFor(() => expect(vi.mocked(api.kdnaLoad)).toHaveBeenCalled());
+    expect(screen.queryByTestId("message-kdna-scope")).toBeNull();
+    expect(screen.getByTestId("message-kdna")).toBeTruthy();
+    cleanup();
+
+    // (c) the path resolves to a DIFFERENT asset (a swapped or renamed file): a path is not proof.
+    __resetDeclaredScopeCache();
+    vi.mocked(api.getKdnaActivation).mockResolvedValue({ assets: [LEDGER], active_record: LEDGER } as never);
+    vi.mocked(api.kdnaLoad).mockResolvedValue({
+      ok: true,
+      capsule: {
+        asset: { asset_id: "kdna:something-else", version: "1.2.0" },
+        context: { judgment_role: { acts_as: "别人的声明" } },
+      },
+    } as never);
+    renderTranscript([{ kind: "assistant", text: "c", kdna: JUDGMENT }]);
+    await waitFor(() => expect(vi.mocked(api.kdnaLoad)).toHaveBeenCalled());
+    expect(screen.queryByTestId("message-kdna-scope")).toBeNull();
+    expect(document.body.textContent).not.toContain("别人的声明");
+    cleanup();
+
+    // (d) the ledger read itself throws (offline sidecar): the turn's chip survives, silently.
+    __resetDeclaredScopeCache();
+    vi.mocked(api.getKdnaActivation).mockRejectedValue(new Error("offline"));
+    renderTranscript([{ kind: "assistant", text: "d", kdna: JUDGMENT }]);
+    await waitFor(() => expect(vi.mocked(api.getKdnaActivation)).toHaveBeenCalled());
+    expect(screen.getByTestId("message-kdna")).toBeTruthy();
+    expect(screen.queryByTestId("message-kdna-scope")).toBeNull();
+  });
+
+  it("does not read the asset at all on a turn that carried no judgment identity", async () => {
+    renderTranscript([{ kind: "assistant", text: "随口一问的答案。" }]);
+    expect(screen.queryByTestId("message-kdna")).toBeNull();
+    expect(vi.mocked(api.getKdnaActivation)).not.toHaveBeenCalled();
+    expect(vi.mocked(api.kdnaLoad)).not.toHaveBeenCalled();
+  });
+
+  it("reads each asset once, even across several answers in the same conversation", async () => {
+    vi.mocked(api.getKdnaActivation).mockResolvedValue({ assets: [LEDGER], active_record: LEDGER } as never);
+    vi.mocked(api.kdnaLoad).mockResolvedValue(capsuleWith({ acts_as: "只读一次" }) as never);
+
+    renderTranscript([
+      { kind: "assistant", text: "一", kdna: JUDGMENT },
+      { kind: "assistant", text: "二", kdna: JUDGMENT },
+      { kind: "assistant", text: "三", kdna: JUDGMENT },
+    ]);
+    await waitFor(() => expect(screen.getAllByTestId("message-kdna-scope")).toHaveLength(3));
+    expect(vi.mocked(api.kdnaLoad)).toHaveBeenCalledTimes(1);
+  });
+});

@@ -1,0 +1,124 @@
+{
+  "format": "kdna-role-pack/1",
+  "id": "field-research",
+  "version": "1.0.0",
+  "source": {
+    "kind": "builtin-example",
+    "ref": "kdna-work/coworker/data/role-packs/field-research",
+    "note": "D1 的示例岗位包：形状与红线按 docs/role-pack-1.md 来，内容是样例，不是产品承诺"
+  },
+  "identity": {
+    "title": "田野调研",
+    "duty": "把现场材料变成有出处的一手结论",
+    "scenarios": [
+      "要到现场/对真人取证才能回答的活",
+      "访谈、观察、问卷这类一手材料的整理与结论"
+    ]
+  },
+  "domain": "调研",
+  "kind": "specialist",
+  "tools": [
+    "问题清单",
+    "资料来源登记表"
+  ],
+  "checkpoints": [
+    {
+      "name": "问题界定过审",
+      "stop": "human",
+      "why": "问题定错了，后面的取证全是白干——这一步等人点头"
+    },
+    {
+      "name": "现场记录复查",
+      "stop": "review",
+      "why": "一手材料要由另一个人复算（修的人不是唯一检查者）"
+    },
+    {
+      "name": "结论判据复算",
+      "stop": "criteria",
+      "why": "没有机检读数的结论不算交付"
+    }
+  ],
+  "judgment_asset_slots": [
+    {
+      "slot": "judgment_asset",
+      "filled": null,
+      "holds": "将来放这一类判断的 KDNA 判断资产（例如「什么样的现场材料算一手证据」的判据集）；槽位只留位置，R9"
+    }
+  ],
+  "deliverable": {
+    "kind": "现场调研笔记",
+    "path_hint": "调研/现场笔记.md",
+    "contract": "每条结论都指得出出处（访谈编号 / 现场记录编号）；文件都在且非空；不留占位符",
+    "criteria": [
+      "c-no-placeholder",
+      "c-files-nonempty",
+      "c-artifact-hash"
+    ]
+  },
+  "templates": [
+    {
+      "id": "field-research-report",
+      "title": "现场调研报告",
+      "goal_shape": "把一个要到现场取证的问题，做成一份有出处、可复算的调研笔记",
+      "keywords": [
+        "访谈",
+        "现场",
+        "取证",
+        "田野",
+        "问卷",
+        "走访",
+        "调研"
+      ],
+      "stages": [
+        {
+          "id": "scoping",
+          "title": "盘点与界定",
+          "role": "analyst",
+          "deliverable": "要回答的问题与边界",
+          "criteria": [
+            "c-no-placeholder"
+          ]
+        },
+        {
+          "id": "fieldwork",
+          "title": "现场取证",
+          "role": "field-research",
+          "deliverable": "有出处的现场调研笔记",
+          "criteria": [
+            "c-no-placeholder",
+            "c-files-nonempty",
+            "c-artifact-hash"
+          ]
+        },
+        {
+          "id": "draft",
+          "title": "撰稿",
+          "role": "script-writer",
+          "deliverable": "报告初稿",
+          "criteria": [
+            "c-no-placeholder"
+          ]
+        },
+        {
+          "id": "review",
+          "title": "审校",
+          "role": "reviewer",
+          "deliverable": "审校结论（逐条判据 + 读数）",
+          "criteria": [
+            "c-no-placeholder",
+            "c-artifact-hash"
+          ]
+        }
+      ],
+      "checkpoints": [
+        "问题界定过审",
+        "现场记录复查",
+        "全部产物由另一个员工复查过"
+      ],
+      "acceptance": [
+        "报告有产物文件，且每件活都由**另一个员工**复查过",
+        "每条结论有出处（访谈/现场记录编号）；没有占位符"
+      ]
+    }
+  ]
+}

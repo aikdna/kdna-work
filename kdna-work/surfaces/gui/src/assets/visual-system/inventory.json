@@ -1,0 +1,2405 @@
+{
+  "title": "KDNA Work 视觉资产可复核清单",
+  "prepared_at": "2026-10-03T15:04:05.861234+00:00",
+  "path_base": "repository_root",
+  "hash_algorithm": "SHA-256",
+  "scope": "当前文件快照；目录和接线状态不代表新功能、素材终审或公开发布已经完成。",
+  "counts": {
+    "illustration_png": 48,
+    "illustration_in_use_per_catalog": 5,
+    "illustration_reserve_only_per_catalog": 43,
+    "lucide_original_svg": 94,
+    "lucide_derived_sprite": 1,
+    "file_tiles": 12,
+    "kdna_small_and_standard_variants": 2,
+    "work_mark_svg": 1,
+    "existing_font_files": 1,
+    "new_font_files": 0,
+    "existing_icon_names": 54,
+    "existing_connector_package_brands": 25,
+    "existing_connector_legacy_vendored_brands": 4,
+    "existing_connector_custom_brand_glyphs": 9,
+    "existing_connector_utilities": 3,
+    "existing_connector_fallbacks": 1,
+    "existing_provider_svg": 17
+  },
+  "consistency": {
+    "catalog_file_hash_mismatches": [],
+    "checked_against_current_files": true,
+    "note": "每条 sha256 均来自实际文件；catalog_sha256 保留目录记录，出现不等时须由该目录负责人同步。"
+  },
+  "illustrations": {
+    "catalog": {
+      "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json",
+      "sha256": "aecca50e9d99410a2cb313096640f419105245a707157198a99c7178919d5314",
+      "bytes": 169134
+    },
+    "source": "既有 24 幅与本轮创作者 24 幅；built-in image_gen 的提示词和场景来源见逐项 catalog 记录。",
+    "reference_policy": "只登记仓内相对路径；原始生成回执另存，不复制本机绝对路径。",
+    "rights_status": "本项目已有与本轮生成素材；本清单不授予独立再许可。引用素材的来源沿用原记录。",
+    "integration_basis": "in_use / reserve_only 取自当前 catalog；本轮未修改产品组件。",
+    "items": [
+      {
+        "id": "project-collaboration",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/project-collaboration.png",
+        "sha256": "1d9b0e894854368fcaf992ec56065895f7841c10ccdbc4858d4bda099062ded7",
+        "bytes": 297974,
+        "catalog_sha256": "1d9b0e894854368fcaf992ec56065895f7841c10ccdbc4858d4bda099062ded7",
+        "catalog_hash_matches": true,
+        "integration": "in_use",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "existing",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#project-collaboration"
+      },
+      {
+        "id": "task-start",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/task-start.png",
+        "sha256": "d5dff944d2bfe6f876284fcf9e47c632ab287041bff03955fccf4c365d1c8442",
+        "bytes": 291657,
+        "catalog_sha256": "d5dff944d2bfe6f876284fcf9e47c632ab287041bff03955fccf4c365d1c8442",
+        "catalog_hash_matches": true,
+        "integration": "in_use",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "existing",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#task-start"
+      },
+      {
+        "id": "goal-path",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/goal-path.png",
+        "sha256": "8ab7ef8ba0bb8152f069ca099babd45310ec0abc7af0d624d926e984fff4f91a",
+        "bytes": 183903,
+        "catalog_sha256": "8ab7ef8ba0bb8152f069ca099babd45310ec0abc7af0d624d926e984fff4f91a",
+        "catalog_hash_matches": true,
+        "integration": "in_use",
+        "width_px": 2167,
+        "height_px": 725,
+        "png_color_type": 6,
+        "origin": "existing",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#goal-path"
+      },
+      {
+        "id": "automation-rhythm",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/automation-rhythm.png",
+        "sha256": "cc5ea0af5aca12bf3a56ed7a3c342b6b607520624789e77f15f7ea682c060ff7",
+        "bytes": 339401,
+        "catalog_sha256": "cc5ea0af5aca12bf3a56ed7a3c342b6b607520624789e77f15f7ea682c060ff7",
+        "catalog_hash_matches": true,
+        "integration": "in_use",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "existing",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#automation-rhythm"
+      },
+      {
+        "id": "employee-team",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/employee-team.png",
+        "sha256": "6b2aa05779ca95548e26d1239bea0aae3df790b385dd0dd55019770a2d80c3ac",
+        "bytes": 455235,
+        "catalog_sha256": "6b2aa05779ca95548e26d1239bea0aae3df790b385dd0dd55019770a2d80c3ac",
+        "catalog_hash_matches": true,
+        "integration": "in_use",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "existing",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#employee-team"
+      },
+      {
+        "id": "judgment-library",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/judgment-library.png",
+        "sha256": "eb0781da476529247dffb9efb358c98881b19d6f1f8eb1c3fc79896ef3a8abd0",
+        "bytes": 307666,
+        "catalog_sha256": "eb0781da476529247dffb9efb358c98881b19d6f1f8eb1c3fc79896ef3a8abd0",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#judgment-library"
+      },
+      {
+        "id": "judgment-co-create",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/judgment-co-create.png",
+        "sha256": "ae64f8398d8733f95f8df22fd7d8ae26ca91152b1426e6cfada1fdef57bdad28",
+        "bytes": 228046,
+        "catalog_sha256": "ae64f8398d8733f95f8df22fd7d8ae26ca91152b1426e6cfada1fdef57bdad28",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#judgment-co-create"
+      },
+      {
+        "id": "material-distillation",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/material-distillation.png",
+        "sha256": "211641a9cf15758473a2677e3a95a88190162f6264353d5e4dbfd02ed7a398bb",
+        "bytes": 297797,
+        "catalog_sha256": "211641a9cf15758473a2677e3a95a88190162f6264353d5e4dbfd02ed7a398bb",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#material-distillation"
+      },
+      {
+        "id": "judgment-reading",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/judgment-reading.png",
+        "sha256": "d197812994ed5d4ba131ac690b58ba1edf13b83c83eb2f2f19ae2a0a9aafb85b",
+        "bytes": 298530,
+        "catalog_sha256": "d197812994ed5d4ba131ac690b58ba1edf13b83c83eb2f2f19ae2a0a9aafb85b",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#judgment-reading"
+      },
+      {
+        "id": "judgment-selection",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/judgment-selection.png",
+        "sha256": "c862e6deaa581269a5c398586d145fb308d446f4b2a8419db65e3a39826991a2",
+        "bytes": 267133,
+        "catalog_sha256": "c862e6deaa581269a5c398586d145fb308d446f4b2a8419db65e3a39826991a2",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#judgment-selection"
+      },
+      {
+        "id": "judgment-revision",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/judgment-revision.png",
+        "sha256": "dd20a568801a0ea33c85a896b6c3a41e47e67a61b979928a241b4daa2f33cdf6",
+        "bytes": 320697,
+        "catalog_sha256": "dd20a568801a0ea33c85a896b6c3a41e47e67a61b979928a241b4daa2f33cdf6",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#judgment-revision"
+      },
+      {
+        "id": "portable-judgment",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/portable-judgment.png",
+        "sha256": "abe1d1713fba549ab02b17773409ce5dd7aded1c1940370d7c046abd2fa6d37c",
+        "bytes": 174669,
+        "catalog_sha256": "abe1d1713fba549ab02b17773409ce5dd7aded1c1940370d7c046abd2fa6d37c",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#portable-judgment"
+      },
+      {
+        "id": "judgment-exchange",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/judgment-exchange.png",
+        "sha256": "4ef0987f8cedf689fc1d65e4e08b6cc74c9d2d81aeef86a059937e1cf014d720",
+        "bytes": 335164,
+        "catalog_sha256": "4ef0987f8cedf689fc1d65e4e08b6cc74c9d2d81aeef86a059937e1cf014d720",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#judgment-exchange"
+      },
+      {
+        "id": "materials-workbench",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/materials-workbench.png",
+        "sha256": "aa9489ca7bfcc91b4f850ca2202040f0396c70de588ae3149953c75616cc266f",
+        "bytes": 371862,
+        "catalog_sha256": "aa9489ca7bfcc91b4f850ca2202040f0396c70de588ae3149953c75616cc266f",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#materials-workbench"
+      },
+      {
+        "id": "creative-studio",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/creative-studio.png",
+        "sha256": "51b9833f9a6039916605d4d035b020f286bc7cc3e4c4d69dad7717e0cdad46e0",
+        "bytes": 342984,
+        "catalog_sha256": "51b9833f9a6039916605d4d035b020f286bc7cc3e4c4d69dad7717e0cdad46e0",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#creative-studio"
+      },
+      {
+        "id": "careful-revision",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/careful-revision.png",
+        "sha256": "9e43138e5af6a582702608fdd4077461b1886a0bda5dcd713c887fe1bbd4c641",
+        "bytes": 250080,
+        "catalog_sha256": "9e43138e5af6a582702608fdd4077461b1886a0bda5dcd713c887fe1bbd4c641",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#careful-revision"
+      },
+      {
+        "id": "continue-work",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/continue-work.png",
+        "sha256": "b9c89292e171215b628aef02f87d037207a5a4cc15fc0f955bcbc5d122ee4033",
+        "bytes": 249469,
+        "catalog_sha256": "b9c89292e171215b628aef02f87d037207a5a4cc15fc0f955bcbc5d122ee4033",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#continue-work"
+      },
+      {
+        "id": "connected-tools",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/connected-tools.png",
+        "sha256": "cddbf671e1de05cb32ce989ffa1b63559f6e961234a3c379ea59e65dc0af62e8",
+        "bytes": 175545,
+        "catalog_sha256": "cddbf671e1de05cb32ce989ffa1b63559f6e961234a3c379ea59e65dc0af62e8",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#connected-tools"
+      },
+      {
+        "id": "mobile-continuity",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/mobile-continuity.png",
+        "sha256": "8bbe5267ade3859c67c1841b1647b34b39d30a362edf1390cfd06a8d141a8a11",
+        "bytes": 192692,
+        "catalog_sha256": "8bbe5267ade3859c67c1841b1647b34b39d30a362edf1390cfd06a8d141a8a11",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#mobile-continuity"
+      },
+      {
+        "id": "deliverables-shelf",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/deliverables-shelf.png",
+        "sha256": "f055768e401bff79965f7f0e0bcba1fdf377b4e67713f8b83b0411d9885290e0",
+        "bytes": 218495,
+        "catalog_sha256": "f055768e401bff79965f7f0e0bcba1fdf377b4e67713f8b83b0411d9885290e0",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#deliverables-shelf"
+      },
+      {
+        "id": "quiet-inbox",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/quiet-inbox.png",
+        "sha256": "5b0cda2157e2a3d96d53958054c7c98ac17f9052781db1d5f3bf65c85149fe75",
+        "bytes": 141143,
+        "catalog_sha256": "5b0cda2157e2a3d96d53958054c7c98ac17f9052781db1d5f3bf65c85149fe75",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#quiet-inbox"
+      },
+      {
+        "id": "search-discovery",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/search-discovery.png",
+        "sha256": "1f520d88f99d4e3edd4f5a3aaf05fc5212e820880adc877fea6f8230fd8d8167",
+        "bytes": 236233,
+        "catalog_sha256": "1f520d88f99d4e3edd4f5a3aaf05fc5212e820880adc877fea6f8230fd8d8167",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#search-discovery"
+      },
+      {
+        "id": "private-workspace",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/private-workspace.png",
+        "sha256": "4cab65aabf91b30f6ae15841ade966e9bb57198249d9de5bd07472648f677af3",
+        "bytes": 207813,
+        "catalog_sha256": "4cab65aabf91b30f6ae15841ade966e9bb57198249d9de5bd07472648f677af3",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#private-workspace"
+      },
+      {
+        "id": "help-dialogue",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/help-dialogue.png",
+        "sha256": "c85d43cddbd40ce710b08ee611fe6ff1eb03e2325f8f34cf3eb49079e1640797",
+        "bytes": 172239,
+        "catalog_sha256": "c85d43cddbd40ce710b08ee611fe6ff1eb03e2325f8f34cf3eb49079e1640797",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "preserved-library",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#help-dialogue"
+      },
+      {
+        "id": "audience-positioning",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/audience-positioning.png",
+        "sha256": "a16f7b2f78fb7a500d7cdbee168229ecfb4ebea93ea8c2a36777e38c914b46fc",
+        "bytes": 312572,
+        "catalog_sha256": "a16f7b2f78fb7a500d7cdbee168229ecfb4ebea93ea8c2a36777e38c914b46fc",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#audience-positioning"
+      },
+      {
+        "id": "topic-selection",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/topic-selection.png",
+        "sha256": "0c9e152742323c04461b996159f54cf2e43df1279a19963b14925b8782391e18",
+        "bytes": 245538,
+        "catalog_sha256": "0c9e152742323c04461b996159f54cf2e43df1279a19963b14925b8782391e18",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#topic-selection"
+      },
+      {
+        "id": "research-sources",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/research-sources.png",
+        "sha256": "43e6470056c47ab8f8ba605ad658e1f1f6228276a55830641522d0e29a7e8cdc",
+        "bytes": 317856,
+        "catalog_sha256": "43e6470056c47ab8f8ba605ad658e1f1f6228276a55830641522d0e29a7e8cdc",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#research-sources"
+      },
+      {
+        "id": "interview-notes",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/interview-notes.png",
+        "sha256": "69dff43e1cdcfed861e8929ac4ff4c24a8817931c5f8ecf606df35deb578de3c",
+        "bytes": 263294,
+        "catalog_sha256": "69dff43e1cdcfed861e8929ac4ff4c24a8817931c5f8ecf606df35deb578de3c",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#interview-notes"
+      },
+      {
+        "id": "narrative-outline",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/narrative-outline.png",
+        "sha256": "c24fe48b15565174a0ff26747bd4c4beb690286a0208baf1bcc489cde7368086",
+        "bytes": 311868,
+        "catalog_sha256": "c24fe48b15565174a0ff26747bd4c4beb690286a0208baf1bcc489cde7368086",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#narrative-outline"
+      },
+      {
+        "id": "writing-draft",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/writing-draft.png",
+        "sha256": "ed3c32d2ad2111e44ec44c7444bbeb7b97f1d5d3f334bd4c52a605ece2a22035",
+        "bytes": 286702,
+        "catalog_sha256": "ed3c32d2ad2111e44ec44c7444bbeb7b97f1d5d3f334bd4c52a605ece2a22035",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#writing-draft"
+      },
+      {
+        "id": "voice-and-tone",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/voice-and-tone.png",
+        "sha256": "12e6ad53769d379e10b4060b96a53efe6be6337ec459d5a271d3e731a98a15b7",
+        "bytes": 400726,
+        "catalog_sha256": "12e6ad53769d379e10b4060b96a53efe6be6337ec459d5a271d3e731a98a15b7",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#voice-and-tone"
+      },
+      {
+        "id": "fact-check",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/fact-check.png",
+        "sha256": "ee8dfbc9dc07ba2877e107c0e4160327c3f5a71ae97cabe2e0146b6ef958f00e",
+        "bytes": 353506,
+        "catalog_sha256": "ee8dfbc9dc07ba2877e107c0e4160327c3f5a71ae97cabe2e0146b6ef958f00e",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#fact-check"
+      },
+      {
+        "id": "script-writing",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/script-writing.png",
+        "sha256": "749681e2cbebc06f089d336c6d3afe4c4091d2472588d1c3d3737c6d760858d2",
+        "bytes": 287740,
+        "catalog_sha256": "749681e2cbebc06f089d336c6d3afe4c4091d2472588d1c3d3737c6d760858d2",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#script-writing"
+      },
+      {
+        "id": "storyboard-plan",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/storyboard-plan.png",
+        "sha256": "88776f24e7ae68c36a48365fae4c78fd6b643fc273216c5e984370126c8a26c0",
+        "bytes": 357408,
+        "catalog_sha256": "88776f24e7ae68c36a48365fae4c78fd6b643fc273216c5e984370126c8a26c0",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#storyboard-plan"
+      },
+      {
+        "id": "video-editing",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/video-editing.png",
+        "sha256": "c44928266d4510216cc8f765f672ca4bf581d22e97a5c772a03adb4d558a6a60",
+        "bytes": 338248,
+        "catalog_sha256": "c44928266d4510216cc8f765f672ca4bf581d22e97a5c772a03adb4d558a6a60",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#video-editing"
+      },
+      {
+        "id": "cover-design",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/cover-design.png",
+        "sha256": "eecd97b2067d56b79059634aa30255bea0a669100d02282adf2ee36b6431d86d",
+        "bytes": 329664,
+        "catalog_sha256": "eecd97b2067d56b79059634aa30255bea0a669100d02282adf2ee36b6431d86d",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#cover-design"
+      },
+      {
+        "id": "spoken-expression",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/spoken-expression.png",
+        "sha256": "1d96989a90935d7c2104498d7b9f8266ac276bdd2510915b0a210a9a909bba70",
+        "bytes": 283699,
+        "catalog_sha256": "1d96989a90935d7c2104498d7b9f8266ac276bdd2510915b0a210a9a909bba70",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#spoken-expression"
+      },
+      {
+        "id": "subtitle-translation",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/subtitle-translation.png",
+        "sha256": "36f203dd03ece6f7729bab5f7df1f9e3b255864430ea2c8aaf799675d6d930b2",
+        "bytes": 319917,
+        "catalog_sha256": "36f203dd03ece6f7729bab5f7df1f9e3b255864430ea2c8aaf799675d6d930b2",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#subtitle-translation"
+      },
+      {
+        "id": "visual-directions",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/visual-directions.png",
+        "sha256": "d89948e1e72635c347d5b0c4c143abd0dd057b1097af1072f63d9209093a9d3e",
+        "bytes": 427391,
+        "catalog_sha256": "d89948e1e72635c347d5b0c4c143abd0dd057b1097af1072f63d9209093a9d3e",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#visual-directions"
+      },
+      {
+        "id": "content-repurpose",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/content-repurpose.png",
+        "sha256": "fe72bccdc2dc8ed860def808c99aa3a392ac660af6c1e68d21c82831996f1b7e",
+        "bytes": 395663,
+        "catalog_sha256": "fe72bccdc2dc8ed860def808c99aa3a392ac660af6c1e68d21c82831996f1b7e",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#content-repurpose"
+      },
+      {
+        "id": "presentation-story",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/presentation-story.png",
+        "sha256": "c14c0e6dbd4b57c2691540abee0149c9037ff062c6130bcce8d6f5c66520b828",
+        "bytes": 264986,
+        "catalog_sha256": "c14c0e6dbd4b57c2691540abee0149c9037ff062c6130bcce8d6f5c66520b828",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#presentation-story"
+      },
+      {
+        "id": "presentation-rehearsal",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/presentation-rehearsal.png",
+        "sha256": "bafeb31cdad44796fbcc7bb5683a3aebcfdfef47c0c3dd9c2c65f8ab37e32738",
+        "bytes": 308722,
+        "catalog_sha256": "bafeb31cdad44796fbcc7bb5683a3aebcfdfef47c0c3dd9c2c65f8ab37e32738",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#presentation-rehearsal"
+      },
+      {
+        "id": "data-explanation",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/data-explanation.png",
+        "sha256": "db2ef5321dddf3426087ae0231af6a692649c10fda374a413488de288b1eca8c",
+        "bytes": 302835,
+        "catalog_sha256": "db2ef5321dddf3426087ae0231af6a692649c10fda374a413488de288b1eca8c",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#data-explanation"
+      },
+      {
+        "id": "course-design",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/course-design.png",
+        "sha256": "6429fa0b612be878ef67e11e463e1b596016ec731a37bfbc268ef0ca4d71df06",
+        "bytes": 390733,
+        "catalog_sha256": "6429fa0b612be878ef67e11e463e1b596016ec731a37bfbc268ef0ca4d71df06",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#course-design"
+      },
+      {
+        "id": "consulting-diagnosis",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/consulting-diagnosis.png",
+        "sha256": "ec31a7c9679a86ecfdf95926a3904abbd68d825244aeea857d532b9a4653d647",
+        "bytes": 241176,
+        "catalog_sha256": "ec31a7c9679a86ecfdf95926a3904abbd68d825244aeea857d532b9a4653d647",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#consulting-diagnosis"
+      },
+      {
+        "id": "client-proposal",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/client-proposal.png",
+        "sha256": "09f5356a5dc83fd09cd07e07f704fe5d0b48f750994f2159611f893a49157319",
+        "bytes": 349676,
+        "catalog_sha256": "09f5356a5dc83fd09cd07e07f704fe5d0b48f750994f2159611f893a49157319",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#client-proposal"
+      },
+      {
+        "id": "editorial-series",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/editorial-series.png",
+        "sha256": "bc433250dbfc5c918019eb6a0af74f2f56c7ff59b73aac397a41a17e5ff3d862",
+        "bytes": 294103,
+        "catalog_sha256": "bc433250dbfc5c918019eb6a0af74f2f56c7ff59b73aac397a41a17e5ff3d862",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#editorial-series"
+      },
+      {
+        "id": "performance-review",
+        "path": "kdna-work/surfaces/gui/src/assets/illustrations/line/performance-review.png",
+        "sha256": "1f6196a9ad75b5e3e933a85f19b0b8229b84e12f051b8cb1805f4e933639fe09",
+        "bytes": 322827,
+        "catalog_sha256": "1f6196a9ad75b5e3e933a85f19b0b8229b84e12f051b8cb1805f4e933639fe09",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "width_px": 2172,
+        "height_px": 724,
+        "png_color_type": 6,
+        "origin": "new",
+        "batch": "creator-expansion",
+        "source_record": "kdna-work/surfaces/gui/src/assets/illustrations/line/catalog.json#performance-review"
+      }
+    ]
+  },
+  "lucide": {
+    "catalog": {
+      "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/catalog.json",
+      "sha256": "6498c12ca8bf97fd0dbe3442098e42ef66b49683efb444092e2b97df2eb82d7c",
+      "bytes": 55888
+    },
+    "repository": "https://github.com/lucide-icons/lucide",
+    "commit": "500620a2e8123f8d1db191538886dc0c223f69a9",
+    "license": {
+      "status": "full_upstream_license_present",
+      "terms": "ISC；LICENSE 列出的 Feather 派生子集另含 MIT 文本。",
+      "file": {
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/LICENSE",
+        "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
+        "bytes": 3208
+      },
+      "catalog_license_sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
+      "hash_matches_catalog": true,
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/LICENSE",
+      "documentation_url": "https://lucide.dev/license"
+    },
+    "originals": "保留上游 SVG 字节，24 网格、stroke-width 2；适配层未来可采用 1.7，不改原件。",
+    "integration": "reserve_only",
+    "items": [
+      {
+        "id": "house",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/house.svg",
+        "sha256": "28216c479005731ef5e382e7d8627eda2b129b019eb1f3d9de9f5915576d448e",
+        "bytes": 383,
+        "catalog_sha256": "28216c479005731ef5e382e7d8627eda2b129b019eb1f3d9de9f5915576d448e",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/house.svg"
+      },
+      {
+        "id": "message-square",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/message-square.svg",
+        "sha256": "5812a3be783fdcd73efd2b6026e03131e4b8c6649e7d52aa2dc7bf2e2023a59d",
+        "bytes": 339,
+        "catalog_sha256": "5812a3be783fdcd73efd2b6026e03131e4b8c6649e7d52aa2dc7bf2e2023a59d",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/message-square.svg"
+      },
+      {
+        "id": "inbox",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/inbox.svg",
+        "sha256": "1838482c53d0846badef9be96fdcf7a167064241bd4891efa995c77ebec5f187",
+        "bytes": 388,
+        "catalog_sha256": "1838482c53d0846badef9be96fdcf7a167064241bd4891efa995c77ebec5f187",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/inbox.svg"
+      },
+      {
+        "id": "folder",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/folder.svg",
+        "sha256": "f0d92b94b797a8ab7d4c4ae33c3236c47f64068351b4e14bdb5014ee42898a39",
+        "bytes": 342,
+        "catalog_sha256": "f0d92b94b797a8ab7d4c4ae33c3236c47f64068351b4e14bdb5014ee42898a39",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/folder.svg"
+      },
+      {
+        "id": "folder-open",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/folder-open.svg",
+        "sha256": "ee57452b40e71df310214091dd9da1941a397c83197b8ff8d7ae66dd4242578b",
+        "bytes": 401,
+        "catalog_sha256": "ee57452b40e71df310214091dd9da1941a397c83197b8ff8d7ae66dd4242578b",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/folder-open.svg"
+      },
+      {
+        "id": "folder-plus",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/folder-plus.svg",
+        "sha256": "76d62eb7796ce6c7e303c437464923de2d1ae19a5c8d010f8b36dfc1d6180890",
+        "bytes": 389,
+        "catalog_sha256": "76d62eb7796ce6c7e303c437464923de2d1ae19a5c8d010f8b36dfc1d6180890",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/folder-plus.svg"
+      },
+      {
+        "id": "users-round",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/users-round.svg",
+        "sha256": "8b41ee3ada1609e25a410d64056aa333952cf27d770f0c379a100065270de7f7",
+        "bytes": 336,
+        "catalog_sha256": "8b41ee3ada1609e25a410d64056aa333952cf27d770f0c379a100065270de7f7",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/users-round.svg"
+      },
+      {
+        "id": "user-round",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/user-round.svg",
+        "sha256": "84870f26f3faf8da45da84174517519e81b9e8f00319c78954fcbb74f50038a1",
+        "bytes": 279,
+        "catalog_sha256": "84870f26f3faf8da45da84174517519e81b9e8f00319c78954fcbb74f50038a1",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/user-round.svg"
+      },
+      {
+        "id": "library",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/library.svg",
+        "sha256": "892ba1bd1ee2e5bba320eea1c30c83ed83055ded5a0a0c0e7e4ee5fb06c307a5",
+        "bytes": 304,
+        "catalog_sha256": "892ba1bd1ee2e5bba320eea1c30c83ed83055ded5a0a0c0e7e4ee5fb06c307a5",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/library.svg"
+      },
+      {
+        "id": "bell",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/bell.svg",
+        "sha256": "394889e9631fe3a9a63be9a479a95b451b708e432d895978d21d9130b5ee5dbe",
+        "bytes": 393,
+        "catalog_sha256": "394889e9631fe3a9a63be9a479a95b451b708e432d895978d21d9130b5ee5dbe",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/bell.svg"
+      },
+      {
+        "id": "calendar-days",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/calendar-days.svg",
+        "sha256": "9330eb8d7c4989e97b6361314abbf02953243c602874725c9e58ceca00da3bd7",
+        "bytes": 483,
+        "catalog_sha256": "9330eb8d7c4989e97b6361314abbf02953243c602874725c9e58ceca00da3bd7",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/calendar-days.svg"
+      },
+      {
+        "id": "target",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/target.svg",
+        "sha256": "96a6b16628825a1a207a77e9a5818f74c3e74ea3664783ff5c2a44e6347b90df",
+        "bytes": 314,
+        "catalog_sha256": "96a6b16628825a1a207a77e9a5818f74c3e74ea3664783ff5c2a44e6347b90df",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/target.svg"
+      },
+      {
+        "id": "settings-2",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/settings-2.svg",
+        "sha256": "06d06c191bd7eb28afaf9d40acb5c49ef69448fdeda91801d9823d7c440a4e10",
+        "bytes": 324,
+        "catalog_sha256": "06d06c191bd7eb28afaf9d40acb5c49ef69448fdeda91801d9823d7c440a4e10",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/settings-2.svg"
+      },
+      {
+        "id": "panel-left",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/panel-left.svg",
+        "sha256": "029f67b9e3eeb7ddf7c7c499b174c50388725e8ea50d4ea59ed7dbaf8d61cb82",
+        "bytes": 284,
+        "catalog_sha256": "029f67b9e3eeb7ddf7c7c499b174c50388725e8ea50d4ea59ed7dbaf8d61cb82",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/panel-left.svg"
+      },
+      {
+        "id": "panel-right",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/panel-right.svg",
+        "sha256": "327d197328f9feb1f88c36c9db04e9b00fe717d877459f92fcd892f5e4c349fa",
+        "bytes": 285,
+        "catalog_sha256": "327d197328f9feb1f88c36c9db04e9b00fe717d877459f92fcd892f5e4c349fa",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/panel-right.svg"
+      },
+      {
+        "id": "globe",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/globe.svg",
+        "sha256": "82c6b8fa0b8e8d775ec9becd86f74a4e50bff7bee4c81f7362de45348504f14d",
+        "bytes": 331,
+        "catalog_sha256": "82c6b8fa0b8e8d775ec9becd86f74a4e50bff7bee4c81f7362de45348504f14d",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/globe.svg"
+      },
+      {
+        "id": "plus",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/plus.svg",
+        "sha256": "7f6af73bf1ff6c4bca3f18351c8d1bdec6749c0c2530c4de5da85d520c21df17",
+        "bytes": 256,
+        "catalog_sha256": "7f6af73bf1ff6c4bca3f18351c8d1bdec6749c0c2530c4de5da85d520c21df17",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/plus.svg"
+      },
+      {
+        "id": "minus",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/minus.svg",
+        "sha256": "a0c743ab6dbf545d8a6e19ef3874f48ede686ce68d25e231bd81f540d97b1f19",
+        "bytes": 232,
+        "catalog_sha256": "a0c743ab6dbf545d8a6e19ef3874f48ede686ce68d25e231bd81f540d97b1f19",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/minus.svg"
+      },
+      {
+        "id": "x",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/x.svg",
+        "sha256": "4a9cdab38fbb96162e7dace28e33f4ca0e49d8963a6162abc3d4691b7d675117",
+        "bytes": 260,
+        "catalog_sha256": "4a9cdab38fbb96162e7dace28e33f4ca0e49d8963a6162abc3d4691b7d675117",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/x.svg"
+      },
+      {
+        "id": "check",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/check.svg",
+        "sha256": "7f33acc9a77a61659531044525fc008edebe215bf4dcf1c789c8674ad3277db0",
+        "bytes": 239,
+        "catalog_sha256": "7f33acc9a77a61659531044525fc008edebe215bf4dcf1c789c8674ad3277db0",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/check.svg"
+      },
+      {
+        "id": "search",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/search.svg",
+        "sha256": "283d371c2e433817bb9c0c8310caa6c77fa4177c0f4f1168d9c83b97af7389dc",
+        "bytes": 275,
+        "catalog_sha256": "283d371c2e433817bb9c0c8310caa6c77fa4177c0f4f1168d9c83b97af7389dc",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/search.svg"
+      },
+      {
+        "id": "arrow-left",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/arrow-left.svg",
+        "sha256": "c5f4b88076108eb1a0d95336e1aa7e7bb1419a3a92af96f6247d88cd3456f933",
+        "bytes": 262,
+        "catalog_sha256": "c5f4b88076108eb1a0d95336e1aa7e7bb1419a3a92af96f6247d88cd3456f933",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/arrow-left.svg"
+      },
+      {
+        "id": "arrow-right",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/arrow-right.svg",
+        "sha256": "288397fdb73bb4f783cf9eabb726ff47357df1d4e3f1201dd748090579f108b9",
+        "bytes": 261,
+        "catalog_sha256": "288397fdb73bb4f783cf9eabb726ff47357df1d4e3f1201dd748090579f108b9",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/arrow-right.svg"
+      },
+      {
+        "id": "chevron-left",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/chevron-left.svg",
+        "sha256": "83b0681aa38bf55e9d52a1e4b4cced624abe1fe7678ecafda133a574f1161d93",
+        "bytes": 238,
+        "catalog_sha256": "83b0681aa38bf55e9d52a1e4b4cced624abe1fe7678ecafda133a574f1161d93",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/chevron-left.svg"
+      },
+      {
+        "id": "chevron-right",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/chevron-right.svg",
+        "sha256": "2758143d7b2434e4aa7307dfd34405c87909ff4052f21b5f3f40d45224b4f19b",
+        "bytes": 237,
+        "catalog_sha256": "2758143d7b2434e4aa7307dfd34405c87909ff4052f21b5f3f40d45224b4f19b",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/chevron-right.svg"
+      },
+      {
+        "id": "chevron-down",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/chevron-down.svg",
+        "sha256": "66ea878e72ed3488bb3b464c39dfdccee8d1f78e560dccea40e5e12da0e87e87",
+        "bytes": 236,
+        "catalog_sha256": "66ea878e72ed3488bb3b464c39dfdccee8d1f78e560dccea40e5e12da0e87e87",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/chevron-down.svg"
+      },
+      {
+        "id": "chevron-up",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/chevron-up.svg",
+        "sha256": "d09f13fcbef3c493ead7e4663b5ee91804fec38d5edb5e7cc3acfbd547641cf4",
+        "bytes": 238,
+        "catalog_sha256": "d09f13fcbef3c493ead7e4663b5ee91804fec38d5edb5e7cc3acfbd547641cf4",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/chevron-up.svg"
+      },
+      {
+        "id": "ellipsis",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/ellipsis.svg",
+        "sha256": "4f495cc72013ffdfec677f03b33a150f7b4dd741979283fd6853a09024bca112",
+        "bytes": 312,
+        "catalog_sha256": "4f495cc72013ffdfec677f03b33a150f7b4dd741979283fd6853a09024bca112",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/ellipsis.svg"
+      },
+      {
+        "id": "pencil",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/pencil.svg",
+        "sha256": "7e1ca7a6f5c1eb949671df762f2baadd32f5bd841d43153c3a15279af7d78d0c",
+        "bytes": 377,
+        "catalog_sha256": "7e1ca7a6f5c1eb949671df762f2baadd32f5bd841d43153c3a15279af7d78d0c",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/pencil.svg"
+      },
+      {
+        "id": "copy",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/copy.svg",
+        "sha256": "ea80e566c7a12628a447cb53179b19aea4f60b9143e2becd0d0f20bf260e5718",
+        "bytes": 339,
+        "catalog_sha256": "ea80e566c7a12628a447cb53179b19aea4f60b9143e2becd0d0f20bf260e5718",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/copy.svg"
+      },
+      {
+        "id": "clipboard",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/clipboard.svg",
+        "sha256": "d9b433e6a571d96a035ddb83d2ff52c4f85925ffcba9e584cf371d0dfa90875d",
+        "bytes": 354,
+        "catalog_sha256": "d9b433e6a571d96a035ddb83d2ff52c4f85925ffcba9e584cf371d0dfa90875d",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/clipboard.svg"
+      },
+      {
+        "id": "download",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/download.svg",
+        "sha256": "3daeee13ded5a3afa2198b1bb4e2262d163922f97d96ac6ff9953e8ed4fe039d",
+        "bytes": 318,
+        "catalog_sha256": "3daeee13ded5a3afa2198b1bb4e2262d163922f97d96ac6ff9953e8ed4fe039d",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/download.svg"
+      },
+      {
+        "id": "upload",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/upload.svg",
+        "sha256": "42816ee1fa0e9d3b82272a97615c1e562b0e9de64780ebf21963bc1db0ceffd1",
+        "bytes": 318,
+        "catalog_sha256": "42816ee1fa0e9d3b82272a97615c1e562b0e9de64780ebf21963bc1db0ceffd1",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/upload.svg"
+      },
+      {
+        "id": "external-link",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/external-link.svg",
+        "sha256": "3891241b8c3bfc3a8a930078f26ffc5a7e9763da6d0162ace2050b28d4c1d1fe",
+        "bytes": 332,
+        "catalog_sha256": "3891241b8c3bfc3a8a930078f26ffc5a7e9763da6d0162ace2050b28d4c1d1fe",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/external-link.svg"
+      },
+      {
+        "id": "refresh-cw",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/refresh-cw.svg",
+        "sha256": "2e10dd403c85a24f163d59fc6151aa21147fe9402e1305dfc8979208caee8944",
+        "bytes": 392,
+        "catalog_sha256": "2e10dd403c85a24f163d59fc6151aa21147fe9402e1305dfc8979208caee8944",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/refresh-cw.svg"
+      },
+      {
+        "id": "trash",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/trash.svg",
+        "sha256": "27299f69ad7c6272be64b1b8e2d48cbd6dcf0ef0d4f92827a1affa945c91700e",
+        "bytes": 389,
+        "catalog_sha256": "27299f69ad7c6272be64b1b8e2d48cbd6dcf0ef0d4f92827a1affa945c91700e",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/trash.svg"
+      },
+      {
+        "id": "archive",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/archive.svg",
+        "sha256": "78c732e34e232db63af06a2330b4448045cfdf49b48b59f2d31922df54c7bb17",
+        "bytes": 340,
+        "catalog_sha256": "78c732e34e232db63af06a2330b4448045cfdf49b48b59f2d31922df54c7bb17",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/archive.svg"
+      },
+      {
+        "id": "pin",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/pin.svg",
+        "sha256": "55e8e5e04bcb671179fc1dd589abf09cf6a1e71301ff14eb739419cfab6011e7",
+        "bytes": 450,
+        "catalog_sha256": "55e8e5e04bcb671179fc1dd589abf09cf6a1e71301ff14eb739419cfab6011e7",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/pin.svg"
+      },
+      {
+        "id": "info",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/info.svg",
+        "sha256": "bc977a64eb96f3e9c1041ffd09a3fceb70e3e65c02b571f76064062ed31f3cb9",
+        "bytes": 294,
+        "catalog_sha256": "bc977a64eb96f3e9c1041ffd09a3fceb70e3e65c02b571f76064062ed31f3cb9",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/info.svg"
+      },
+      {
+        "id": "circle-question-mark",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/circle-question-mark.svg",
+        "sha256": "975db087da041530dbf59ba1e61a7b99c3519fad43dae6375e42ccc74ba63924",
+        "bytes": 322,
+        "catalog_sha256": "975db087da041530dbf59ba1e61a7b99c3519fad43dae6375e42ccc74ba63924",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/circle-question-mark.svg"
+      },
+      {
+        "id": "circle-alert",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/circle-alert.svg",
+        "sha256": "ce3e98b7a03b78c0071131df42466e4e1ff5187fccad30e739ec9ce951cf685a",
+        "bytes": 332,
+        "catalog_sha256": "ce3e98b7a03b78c0071131df42466e4e1ff5187fccad30e739ec9ce951cf685a",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/circle-alert.svg"
+      },
+      {
+        "id": "triangle-alert",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/triangle-alert.svg",
+        "sha256": "4866f38b8560d410f21e3226413e0b77997b6dfbb6931fadfe0a0d5aef9ffeb4",
+        "bytes": 345,
+        "catalog_sha256": "4866f38b8560d410f21e3226413e0b77997b6dfbb6931fadfe0a0d5aef9ffeb4",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/triangle-alert.svg"
+      },
+      {
+        "id": "circle-check",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/circle-check.svg",
+        "sha256": "9711e045a5999f8a3b0782eb88e09b04e0559bc7b379dcc0a4ae645223e10345",
+        "bytes": 278,
+        "catalog_sha256": "9711e045a5999f8a3b0782eb88e09b04e0559bc7b379dcc0a4ae645223e10345",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/circle-check.svg"
+      },
+      {
+        "id": "circle-x",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/circle-x.svg",
+        "sha256": "bcd8788901e6f29e1b231a81ba5e707d083d06cb4848a28f29407fab4f8e0b64",
+        "bytes": 293,
+        "catalog_sha256": "bcd8788901e6f29e1b231a81ba5e707d083d06cb4848a28f29407fab4f8e0b64",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/circle-x.svg"
+      },
+      {
+        "id": "loader-circle",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/loader-circle.svg",
+        "sha256": "043021bb903919668804bdb6fee0342072e4ffea5f03fbd857774c440179ad3b",
+        "bytes": 251,
+        "catalog_sha256": "043021bb903919668804bdb6fee0342072e4ffea5f03fbd857774c440179ad3b",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/loader-circle.svg"
+      },
+      {
+        "id": "play",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/play.svg",
+        "sha256": "d7c34786135922a92b6896f6c2384ceeb0346afbf6041dc79982011411409833",
+        "bytes": 306,
+        "catalog_sha256": "d7c34786135922a92b6896f6c2384ceeb0346afbf6041dc79982011411409833",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/play.svg"
+      },
+      {
+        "id": "pause",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/pause.svg",
+        "sha256": "f122ec4ea7f5693a0b1baafa9c708b53980dc87b4aacb297c6e6f71c1a4c115c",
+        "bytes": 313,
+        "catalog_sha256": "f122ec4ea7f5693a0b1baafa9c708b53980dc87b4aacb297c6e6f71c1a4c115c",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/pause.svg"
+      },
+      {
+        "id": "square",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/square.svg",
+        "sha256": "bd979354f0ab184b95cecf03eedefe40c2dc65830ac6d7e60017b2b25a354acb",
+        "bytes": 261,
+        "catalog_sha256": "bd979354f0ab184b95cecf03eedefe40c2dc65830ac6d7e60017b2b25a354acb",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/square.svg"
+      },
+      {
+        "id": "lock-keyhole",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/lock-keyhole.svg",
+        "sha256": "fc0b8b7590d1d9e9bb0112c5c2e15a78ade0bfeca6d6f8c79fbbe149236d74be",
+        "bytes": 337,
+        "catalog_sha256": "fc0b8b7590d1d9e9bb0112c5c2e15a78ade0bfeca6d6f8c79fbbe149236d74be",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/lock-keyhole.svg"
+      },
+      {
+        "id": "lock-keyhole-open",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/lock-keyhole-open.svg",
+        "sha256": "9dbc41c9cd23e3bad8f3edb885e91d0ed514619ef632a2c5cd8a2e21ec37be35",
+        "bytes": 339,
+        "catalog_sha256": "9dbc41c9cd23e3bad8f3edb885e91d0ed514619ef632a2c5cd8a2e21ec37be35",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/lock-keyhole-open.svg"
+      },
+      {
+        "id": "book-open",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/book-open.svg",
+        "sha256": "9b9bed0ff057283d5c5c5a1c71f8d3e927db26a56639603a92fdf7b25961510e",
+        "bytes": 387,
+        "catalog_sha256": "9b9bed0ff057283d5c5c5a1c71f8d3e927db26a56639603a92fdf7b25961510e",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/book-open.svg"
+      },
+      {
+        "id": "notebook-pen",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/notebook-pen.svg",
+        "sha256": "56705c35e839977bd6f133d7ca4e9c93a6eea563c89e4be125efd0a32e1fa041",
+        "bytes": 519,
+        "catalog_sha256": "56705c35e839977bd6f133d7ca4e9c93a6eea563c89e4be125efd0a32e1fa041",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/notebook-pen.svg"
+      },
+      {
+        "id": "pen-tool",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/pen-tool.svg",
+        "sha256": "a31b434a7b7e379bd37b05fe7ae4b632c0cf38baf7463a726961ce65dd0cb089",
+        "bytes": 544,
+        "catalog_sha256": "a31b434a7b7e379bd37b05fe7ae4b632c0cf38baf7463a726961ce65dd0cb089",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/pen-tool.svg"
+      },
+      {
+        "id": "sliders-horizontal",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/sliders-horizontal.svg",
+        "sha256": "e43a00e5eb684e6cbb61083bed2528d7a3fa5f265693eb2b5f314cd432aa65f4",
+        "bytes": 422,
+        "catalog_sha256": "e43a00e5eb684e6cbb61083bed2528d7a3fa5f265693eb2b5f314cd432aa65f4",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/sliders-horizontal.svg"
+      },
+      {
+        "id": "list-checks",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/list-checks.svg",
+        "sha256": "08d26ab05aaf724222c4c0cd5a19d5eae753b2a5fff0eb2d81759dde11bac6b6",
+        "bytes": 336,
+        "catalog_sha256": "08d26ab05aaf724222c4c0cd5a19d5eae753b2a5fff0eb2d81759dde11bac6b6",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/list-checks.svg"
+      },
+      {
+        "id": "git-branch",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/git-branch.svg",
+        "sha256": "041f04acc8f92657b849540f0440e2e85d0df0b8da2365611e81b9bebfafc4eb",
+        "bytes": 313,
+        "catalog_sha256": "041f04acc8f92657b849540f0440e2e85d0df0b8da2365611e81b9bebfafc4eb",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/git-branch.svg"
+      },
+      {
+        "id": "git-compare-arrows",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/git-compare-arrows.svg",
+        "sha256": "312a5913462dd0bd33bb3dae8e136ee2a4396e0906b917be4a2c1dd3c2d2a2a2",
+        "bytes": 413,
+        "catalog_sha256": "312a5913462dd0bd33bb3dae8e136ee2a4396e0906b917be4a2c1dd3c2d2a2a2",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/git-compare-arrows.svg"
+      },
+      {
+        "id": "rotate-ccw-clock",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/rotate-ccw-clock.svg",
+        "sha256": "a98ff758157910b9fc9d42d5d5dc80c2f4e037afa5f8ea4dee5f5649f03d438d",
+        "bytes": 324,
+        "catalog_sha256": "a98ff758157910b9fc9d42d5d5dc80c2f4e037afa5f8ea4dee5f5649f03d438d",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/rotate-ccw-clock.svg"
+      },
+      {
+        "id": "link",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/link.svg",
+        "sha256": "4f3237183dcaabfac92f4e94c776a9a9e45c3c5e77a921061a6b34b61eb5413f",
+        "bytes": 359,
+        "catalog_sha256": "4f3237183dcaabfac92f4e94c776a9a9e45c3c5e77a921061a6b34b61eb5413f",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/link.svg"
+      },
+      {
+        "id": "quote",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/quote.svg",
+        "sha256": "3c7a2f8443ae5c88cb3f35fdcc27a037a1af13fe35be28eb8cabded8672a9ac1",
+        "bytes": 491,
+        "catalog_sha256": "3c7a2f8443ae5c88cb3f35fdcc27a037a1af13fe35be28eb8cabded8672a9ac1",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/quote.svg"
+      },
+      {
+        "id": "file",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/file.svg",
+        "sha256": "499039795d7412d67664ff79d2eb6b7412e746b24c18c8fd8aba383c24ddada0",
+        "bytes": 373,
+        "catalog_sha256": "499039795d7412d67664ff79d2eb6b7412e746b24c18c8fd8aba383c24ddada0",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/file.svg"
+      },
+      {
+        "id": "file-text",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/file-text.svg",
+        "sha256": "52ca55846c202335fb870c8aa23e9345630ec10489303756d62e750f7109605c",
+        "bytes": 444,
+        "catalog_sha256": "52ca55846c202335fb870c8aa23e9345630ec10489303756d62e750f7109605c",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/file-text.svg"
+      },
+      {
+        "id": "file-code",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/file-code.svg",
+        "sha256": "8ac619671f53653a483c2d5e2e6afe6d009c3198918cf76632e2cb4abf0d6721",
+        "bytes": 444,
+        "catalog_sha256": "8ac619671f53653a483c2d5e2e6afe6d009c3198918cf76632e2cb4abf0d6721",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/file-code.svg"
+      },
+      {
+        "id": "file-image",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/file-image.svg",
+        "sha256": "82a9140926814aa4287fb6f4b479da6f99e752ebde557e19ffb066a239eab2f9",
+        "bytes": 471,
+        "catalog_sha256": "82a9140926814aa4287fb6f4b479da6f99e752ebde557e19ffb066a239eab2f9",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/file-image.svg"
+      },
+      {
+        "id": "file-spreadsheet",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/file-spreadsheet.svg",
+        "sha256": "69960bb43dec3b66f0d1c2dd26c2f637a10540b8bea4ffb90f8764a8404016a0",
+        "bytes": 467,
+        "catalog_sha256": "69960bb43dec3b66f0d1c2dd26c2f637a10540b8bea4ffb90f8764a8404016a0",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/file-spreadsheet.svg"
+      },
+      {
+        "id": "file-chart-column",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/file-chart-column.svg",
+        "sha256": "7d3798a02beb8d13bb629d073b753b0a1909086fc6ebefcf5467d6264339d1fa",
+        "bytes": 447,
+        "catalog_sha256": "7d3798a02beb8d13bb629d073b753b0a1909086fc6ebefcf5467d6264339d1fa",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/file-chart-column.svg"
+      },
+      {
+        "id": "file-headphone",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/file-headphone.svg",
+        "sha256": "6d5e579e3e3dd8b491a28faa4f6bb245680791bbc6f24a40751a493baac13892",
+        "bytes": 469,
+        "catalog_sha256": "6d5e579e3e3dd8b491a28faa4f6bb245680791bbc6f24a40751a493baac13892",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/file-headphone.svg"
+      },
+      {
+        "id": "file-video-camera",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/file-video-camera.svg",
+        "sha256": "a1496d106b1d0d62da11f85fc36707924ff8c340b26083161959724c4c8acc3c",
+        "bytes": 506,
+        "catalog_sha256": "a1496d106b1d0d62da11f85fc36707924ff8c340b26083161959724c4c8acc3c",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/file-video-camera.svg"
+      },
+      {
+        "id": "file-archive",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/file-archive.svg",
+        "sha256": "203682f219d2f51c1a9e43c9b74c045ceae1b4f72c016a11e3670edee6725999",
+        "bytes": 474,
+        "catalog_sha256": "203682f219d2f51c1a9e43c9b74c045ceae1b4f72c016a11e3670edee6725999",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/file-archive.svg"
+      },
+      {
+        "id": "file-braces",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/file-braces.svg",
+        "sha256": "f1ea60ee7f303887033d9b05c9b8c903b31c01dc2d8d15082f5c4d1a8899aa6a",
+        "bytes": 539,
+        "catalog_sha256": "f1ea60ee7f303887033d9b05c9b8c903b31c01dc2d8d15082f5c4d1a8899aa6a",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/file-braces.svg"
+      },
+      {
+        "id": "file-type",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/file-type.svg",
+        "sha256": "207578c8e5a323cd84020b0c071ded28253494ce0da43a6592dabd89743e932d",
+        "bytes": 484,
+        "catalog_sha256": "207578c8e5a323cd84020b0c071ded28253494ce0da43a6592dabd89743e932d",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/file-type.svg"
+      },
+      {
+        "id": "folder-tree",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/folder-tree.svg",
+        "sha256": "5ae312d0220f67ddfba08d34920574199ad6193e9aaabe277d7c4ba373d7a2ab",
+        "bytes": 549,
+        "catalog_sha256": "5ae312d0220f67ddfba08d34920574199ad6193e9aaabe277d7c4ba373d7a2ab",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/folder-tree.svg"
+      },
+      {
+        "id": "presentation",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/presentation.svg",
+        "sha256": "5d15abfdfca21e40abe3b8daead5e8f6a7d38e623fb1a4dd8890448c79e75342",
+        "bytes": 316,
+        "catalog_sha256": "5d15abfdfca21e40abe3b8daead5e8f6a7d38e623fb1a4dd8890448c79e75342",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/presentation.svg"
+      },
+      {
+        "id": "film",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/film.svg",
+        "sha256": "85cfa80821b34f512bd401a1249957c9f2f612497602ecc31dff39517823ee52",
+        "bytes": 432,
+        "catalog_sha256": "85cfa80821b34f512bd401a1249957c9f2f612497602ecc31dff39517823ee52",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/film.svg"
+      },
+      {
+        "id": "clock",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/clock.svg",
+        "sha256": "e9d3e3acf4d1c280fcf8092293439dc0a4756a908ceb859de144b12451cd1cb9",
+        "bytes": 271,
+        "catalog_sha256": "e9d3e3acf4d1c280fcf8092293439dc0a4756a908ceb859de144b12451cd1cb9",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/clock.svg"
+      },
+      {
+        "id": "mic",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/mic.svg",
+        "sha256": "9b940cd735d1ffa270ba670c4e677d9a09400f3fa81d6b3f405b12a3b67a59a8",
+        "bytes": 326,
+        "catalog_sha256": "9b940cd735d1ffa270ba670c4e677d9a09400f3fa81d6b3f405b12a3b67a59a8",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/mic.svg"
+      },
+      {
+        "id": "smartphone",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/smartphone.svg",
+        "sha256": "f9fdb700b50feb5fc6436f53eb9813e9eb56a9071ac4cdcba69c7f7c1c13877d",
+        "bytes": 294,
+        "catalog_sha256": "f9fdb700b50feb5fc6436f53eb9813e9eb56a9071ac4cdcba69c7f7c1c13877d",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/smartphone.svg"
+      },
+      {
+        "id": "plug",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/plug.svg",
+        "sha256": "11ba780e4b6f15d37906a8a73537144b59720333d7a9fc8048a437d0389422f8",
+        "bytes": 363,
+        "catalog_sha256": "11ba780e4b6f15d37906a8a73537144b59720333d7a9fc8048a437d0389422f8",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/plug.svg"
+      },
+      {
+        "id": "wrench",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/wrench.svg",
+        "sha256": "b5f3bf792743edb9e81b543dd1b13ccc26d3afe1d33500a1cd8dee2e052d6197",
+        "bytes": 417,
+        "catalog_sha256": "b5f3bf792743edb9e81b543dd1b13ccc26d3afe1d33500a1cd8dee2e052d6197",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/wrench.svg"
+      },
+      {
+        "id": "code",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/code.svg",
+        "sha256": "83235d4a0352d74234f949c9fc23f89c65ff165f1b6d54a90e5f0ea5bfc2c3d7",
+        "bytes": 266,
+        "catalog_sha256": "83235d4a0352d74234f949c9fc23f89c65ff165f1b6d54a90e5f0ea5bfc2c3d7",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/code.svg"
+      },
+      {
+        "id": "list",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/list.svg",
+        "sha256": "ff97a7379eb962ddc3863bb59f0f45875ac8da91aac8a38a67361e7118d2d627",
+        "bytes": 353,
+        "catalog_sha256": "ff97a7379eb962ddc3863bb59f0f45875ac8da91aac8a38a67361e7118d2d627",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/list.svg"
+      },
+      {
+        "id": "maximize",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/maximize.svg",
+        "sha256": "1f790856b0de805ab62e871609f1990b89d227d472022e57a11fde015aad4826",
+        "bytes": 366,
+        "catalog_sha256": "1f790856b0de805ab62e871609f1990b89d227d472022e57a11fde015aad4826",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/maximize.svg"
+      },
+      {
+        "id": "minimize",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/minimize.svg",
+        "sha256": "7daa304bc3dccac1f100304e66a41139662cc6c0ba3eba67480d97466a9ce02b",
+        "bytes": 366,
+        "catalog_sha256": "7daa304bc3dccac1f100304e66a41139662cc6c0ba3eba67480d97466a9ce02b",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/minimize.svg"
+      },
+      {
+        "id": "log-out",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/log-out.svg",
+        "sha256": "f24b5b45c05a3acc346af8095408f6ba197ff58ea1641a4f2cb25a9702d2c0ac",
+        "bytes": 317,
+        "catalog_sha256": "f24b5b45c05a3acc346af8095408f6ba197ff58ea1641a4f2cb25a9702d2c0ac",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/log-out.svg"
+      },
+      {
+        "id": "shield",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/shield.svg",
+        "sha256": "be32f6a86df7cbe43a83c439dd8849e5bcf5145e484d23420c20d8b98a78e82b",
+        "bytes": 386,
+        "catalog_sha256": "be32f6a86df7cbe43a83c439dd8849e5bcf5145e484d23420c20d8b98a78e82b",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/shield.svg"
+      },
+      {
+        "id": "table",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/table.svg",
+        "sha256": "806e2810a1dc693e5dcc22298c6bab50ca5ba16f090d5c61e8ca4b22fdeaa4e3",
+        "bytes": 332,
+        "catalog_sha256": "806e2810a1dc693e5dcc22298c6bab50ca5ba16f090d5c61e8ca4b22fdeaa4e3",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/table.svg"
+      },
+      {
+        "id": "image",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/image.svg",
+        "sha256": "619c9db58c879dce6250376ba67d9c9102ca6dbb3b1efb9294c9f180e22273a5",
+        "bytes": 358,
+        "catalog_sha256": "619c9db58c879dce6250376ba67d9c9102ca6dbb3b1efb9294c9f180e22273a5",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/image.svg"
+      },
+      {
+        "id": "sparkles",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/sparkles.svg",
+        "sha256": "f5499f33f09d7158151e9bd2ec0faf79ff8fb57292f84fdd7286d96d0f0424d8",
+        "bytes": 567,
+        "catalog_sha256": "f5499f33f09d7158151e9bd2ec0faf79ff8fb57292f84fdd7286d96d0f0424d8",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/sparkles.svg"
+      },
+      {
+        "id": "volume-2",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/volume-2.svg",
+        "sha256": "fb404f9c128a0579de67b399177631e5edb3502fdc247ceb30e8b15754b46071",
+        "bytes": 476,
+        "catalog_sha256": "fb404f9c128a0579de67b399177631e5edb3502fdc247ceb30e8b15754b46071",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/volume-2.svg"
+      },
+      {
+        "id": "camera",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/camera.svg",
+        "sha256": "ebbb3178dd80dfd942770a2237fe7bfc3515c55c7daa9d3666933a656d2790e3",
+        "bytes": 437,
+        "catalog_sha256": "ebbb3178dd80dfd942770a2237fe7bfc3515c55c7daa9d3666933a656d2790e3",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/camera.svg"
+      },
+      {
+        "id": "video",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/video.svg",
+        "sha256": "d4fb6587f282c1152b953fe9494cd8ccafdf1e9f44957fbb7fe8dc7af0457597",
+        "bytes": 350,
+        "catalog_sha256": "d4fb6587f282c1152b953fe9494cd8ccafdf1e9f44957fbb7fe8dc7af0457597",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/video.svg"
+      },
+      {
+        "id": "send",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/send.svg",
+        "sha256": "a489257f447b808ab6b258ae888fa49686885bbc30a7a2774d97a01f11f9cd5e",
+        "bytes": 393,
+        "catalog_sha256": "a489257f447b808ab6b258ae888fa49686885bbc30a7a2774d97a01f11f9cd5e",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/send.svg"
+      },
+      {
+        "id": "paperclip",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/paperclip.svg",
+        "sha256": "28308381efeab2e711feffe560a8eea33b092d440711aec108058041e5879f9f",
+        "bytes": 344,
+        "catalog_sha256": "28308381efeab2e711feffe560a8eea33b092d440711aec108058041e5879f9f",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/paperclip.svg"
+      },
+      {
+        "id": "save",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/save.svg",
+        "sha256": "ee9d56a7fec4b20dd6689546d41f68219ea8cbd67f99bd17a1bdaff5be6edb53",
+        "bytes": 417,
+        "catalog_sha256": "ee9d56a7fec4b20dd6689546d41f68219ea8cbd67f99bd17a1bdaff5be6edb53",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/500620a2e8123f8d1db191538886dc0c223f69a9/icons/save.svg"
+      }
+    ],
+    "derived_sprite": {
+      "path": "kdna-work/surfaces/gui/src/assets/icons/lucide/sprite.svg",
+      "sha256": "c50f681716170a2c3e64fd8de84c237605595cbcc2252dee7cf2d4eb97a5dcbe",
+      "bytes": 19426,
+      "derivation": "原 SVG 外层包装改为 symbol，原图形节点保留；不是上游原文件。",
+      "symbol_count": 94,
+      "integration": "preview_only"
+    }
+  },
+  "file_identity": {
+    "catalog": {
+      "path": "kdna-work/surfaces/gui/src/assets/icons/files/catalog.json",
+      "sha256": "8bcb39753bc4a077158f53d502fc1911d6e91dab5e86932aeea7060166d57e41",
+      "bytes": 6473
+    },
+    "source": "Owner 2026-10-04 反馈修订：纵向折角文件内嵌共享环核与三杆，文件与品牌同源；候选仍未接入产品。",
+    "state_boundary": "扩展名与图形不证明读取、执行、权限或内容验证结果。",
+    "tiles": [
+      {
+        "id": "kdna",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/files/file-kdna-tile.svg",
+        "sha256": "5f5712a2846504177dec4951a25ef48d1bd498abafb6ecf2add6e9eaa85e2985",
+        "bytes": 897,
+        "catalog_sha256": "5f5712a2846504177dec4951a25ef48d1bd498abafb6ecf2add6e9eaa85e2985",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "extensions": [
+          "kdna"
+        ],
+        "source": "本轮自绘文件身份素材"
+      },
+      {
+        "id": "document",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/files/file-document-tile.svg",
+        "sha256": "a6891a1ca3d89a596b7f8c968a00db6c4b06a9b2f79ca6f212f86a511995eec7",
+        "bytes": 527,
+        "catalog_sha256": "a6891a1ca3d89a596b7f8c968a00db6c4b06a9b2f79ca6f212f86a511995eec7",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "extensions": [
+          "docx",
+          "odt",
+          "rtf"
+        ],
+        "source": "本轮自绘文件身份素材"
+      },
+      {
+        "id": "slides",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/files/file-slides-tile.svg",
+        "sha256": "53990ea160dafd7ccdfe7331454f25312bd025a28c265c8496f0526fd387cc7f",
+        "bytes": 553,
+        "catalog_sha256": "53990ea160dafd7ccdfe7331454f25312bd025a28c265c8496f0526fd387cc7f",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "extensions": [
+          "pptx",
+          "odp"
+        ],
+        "source": "本轮自绘文件身份素材"
+      },
+      {
+        "id": "spreadsheet",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/files/file-spreadsheet-tile.svg",
+        "sha256": "1d22f134b2a3a4406a4f147c463d82a7a640dbde5cfce7a25b805685a5766d23",
+        "bytes": 543,
+        "catalog_sha256": "1d22f134b2a3a4406a4f147c463d82a7a640dbde5cfce7a25b805685a5766d23",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "extensions": [
+          "xlsx",
+          "ods",
+          "csv",
+          "tsv"
+        ],
+        "source": "本轮自绘文件身份素材"
+      },
+      {
+        "id": "image",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/files/file-image-tile.svg",
+        "sha256": "73bb6c563c2cc54ebdbdb394669b943304b2346df31488aa789c46b6a10699a4",
+        "bytes": 541,
+        "catalog_sha256": "73bb6c563c2cc54ebdbdb394669b943304b2346df31488aa789c46b6a10699a4",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "extensions": [
+          "png",
+          "jpg",
+          "jpeg",
+          "webp",
+          "gif",
+          "svg",
+          "heic"
+        ],
+        "source": "本轮自绘文件身份素材"
+      },
+      {
+        "id": "video",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/files/file-video-tile.svg",
+        "sha256": "d2a4d86f94e3c8532709d5f7e4c22913bf5369d13267fd83e3e950f4e4912d53",
+        "bytes": 524,
+        "catalog_sha256": "d2a4d86f94e3c8532709d5f7e4c22913bf5369d13267fd83e3e950f4e4912d53",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "extensions": [
+          "mp4",
+          "mov",
+          "webm",
+          "mkv"
+        ],
+        "source": "本轮自绘文件身份素材"
+      },
+      {
+        "id": "audio",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/files/file-audio-tile.svg",
+        "sha256": "4608a813a347e1bd10d66d25d8991847626396d506b337aa4ccac12485fdd733",
+        "bytes": 535,
+        "catalog_sha256": "4608a813a347e1bd10d66d25d8991847626396d506b337aa4ccac12485fdd733",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "extensions": [
+          "mp3",
+          "wav",
+          "m4a",
+          "ogg",
+          "flac"
+        ],
+        "source": "本轮自绘文件身份素材"
+      },
+      {
+        "id": "pdf",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/files/file-pdf-tile.svg",
+        "sha256": "bae6b94334ba709a4239470b4093a0896b3d91bb4b86e7be30234d623ef4fa7c",
+        "bytes": 537,
+        "catalog_sha256": "bae6b94334ba709a4239470b4093a0896b3d91bb4b86e7be30234d623ef4fa7c",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "extensions": [
+          "pdf"
+        ],
+        "source": "本轮自绘文件身份素材"
+      },
+      {
+        "id": "code",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/files/file-code-tile.svg",
+        "sha256": "e44d7f553392e35bdccc0b9c4b525ad4e52c6c663e045894427cc30b076699b6",
+        "bytes": 536,
+        "catalog_sha256": "e44d7f553392e35bdccc0b9c4b525ad4e52c6c663e045894427cc30b076699b6",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "extensions": [
+          "py",
+          "js",
+          "ts",
+          "tsx",
+          "html",
+          "css",
+          "rs",
+          "sh"
+        ],
+        "source": "本轮自绘文件身份素材"
+      },
+      {
+        "id": "data",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/files/file-data-tile.svg",
+        "sha256": "ca591ff14bfe7f03ac933395fd1d9f34c0602e6fab163fb06faf1dc9dcdb301c",
+        "bytes": 570,
+        "catalog_sha256": "ca591ff14bfe7f03ac933395fd1d9f34c0602e6fab163fb06faf1dc9dcdb301c",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "extensions": [
+          "json",
+          "yaml",
+          "yml",
+          "xml"
+        ],
+        "source": "本轮自绘文件身份素材"
+      },
+      {
+        "id": "archive",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/files/file-archive-tile.svg",
+        "sha256": "8b37fc61255b97509e5dc2f5d6bb84218d39c17988825c66b5e673b7d9bbc167",
+        "bytes": 534,
+        "catalog_sha256": "8b37fc61255b97509e5dc2f5d6bb84218d39c17988825c66b5e673b7d9bbc167",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "extensions": [
+          "zip",
+          "tar",
+          "gz",
+          "7z"
+        ],
+        "source": "本轮自绘文件身份素材"
+      },
+      {
+        "id": "generic",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/files/file-generic-tile.svg",
+        "sha256": "e25e2c72933c07e4b011cd474ddae3121e37e65fcd441f404679f6e1b2efb6ae",
+        "bytes": 518,
+        "catalog_sha256": "e25e2c72933c07e4b011cd474ddae3121e37e65fcd441f404679f6e1b2efb6ae",
+        "catalog_hash_matches": true,
+        "integration": "reserve_only",
+        "extensions": [],
+        "source": "本轮自绘文件身份素材"
+      }
+    ],
+    "compact_variants": [
+      {
+        "id": "kdna-small",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/files/file-kdna-small.svg",
+        "sha256": "ab8933b0184a364a21bc906b8885a5e2a7cb4c991ecdec0b912c9422ae9d185e",
+        "bytes": 763,
+        "display_px": [
+          16
+        ],
+        "grid_px": 16,
+        "stroke_width": 1.2,
+        "integration": "reserve_only"
+      },
+      {
+        "id": "kdna-standard",
+        "path": "kdna-work/surfaces/gui/src/assets/icons/files/file-kdna.svg",
+        "sha256": "4fa56591d254b1f4e4ba88e3779d7eb016fdd13f3774e5eb9c50235b04cd970d",
+        "bytes": 782,
+        "display_px": [
+          24,
+          32
+        ],
+        "grid_px": 24,
+        "stroke_width": 1.7,
+        "integration": "reserve_only"
+      }
+    ],
+    "revised_at": "2026-10-04T02:00:29.973302+00:00"
+  },
+  "work_brand": {
+    "mark": {
+      "path": "kdna-work/surfaces/gui/src/assets/visual-system/work-mark.svg",
+      "sha256": "563e2d61d239213daeb02e24f268a5c6a53c8a86997fa9a9630e765d937b1e9d",
+      "bytes": 433
+    },
+    "source": {
+      "path": "kdna-work/surfaces/gui/src/components/Icon.tsx",
+      "sha256": "b7412f7db855d8509ac759e0157591715658ac79d203966cf476c4ac76b47c75",
+      "bytes": 17803
+    },
+    "source_symbol": "Icon(name=\"logo\")",
+    "geometry": "复制既有 viewBox 159 192 660 660、环与三条径向胶囊，未重新设计。",
+    "reference": "brand/PARAMETERS.md",
+    "integration": "visual_system_preview_only",
+    "rights_status": "既有项目品牌身份沿用；不是 Lucide 资产。"
+  },
+  "existing_icon_component": {
+    "file": {
+      "path": "kdna-work/surfaces/gui/src/components/Icon.tsx",
+      "sha256": "b7412f7db855d8509ac759e0157591715658ac79d203966cf476c4ac76b47c75",
+      "bytes": 17803
+    },
+    "name_count": 54,
+    "changed_in_this_scope": false,
+    "mapping": {
+      "path": "kdna-work/surfaces/gui/src/assets/icons/semantic-map.json",
+      "sha256": "a4b5142f950f18bc7ae144496bb62056c90405970af0ba63d4f1863c05d06d4f",
+      "bytes": 15174
+    },
+    "mapping_status": "候选与保留决策；不是替换完成记录。"
+  },
+  "fonts": {
+    "new_fonts_added": 0,
+    "items": [
+      {
+        "id": "manrope-700",
+        "path": "kdna-work/surfaces/gui/src/fonts/manrope-700.woff2",
+        "sha256": "d2a12c85a831e4b5db341767d0347fa3d1361d22a1fcb3e361a16b6c90080f71",
+        "bytes": 14212,
+        "integration": "existing_wordmark",
+        "use": "现有 Manrope 700 wordmark；正文沿用系统字体。",
+        "source_claim": "本地文件与 styles.css 的 @font-face 可证已有使用。",
+        "license_verification": "pending_exact_font_source_revision_and_license_file",
+        "pending": [
+          "补齐该 WOFF2 文件的精确来源/版本及原始许可文件；不能由字体家族名称推定本地字节来源。"
+        ]
+      }
+    ],
+    "system_fonts": "系统字体栈不作为随项目分发的字体文件计数。"
+  },
+  "existing_third_party_brands": {
+    "boundary": "来源注释、软件包许可、单个标志的适用许可与品牌使用规则分别记录；official、CC0 或 MIT 的笼统注释不等于逐项验证。此次未下载或改动第三方品牌图形。",
+    "connectors": {
+      "registry": {
+        "path": "kdna-work/surfaces/gui/src/connectors/registry.tsx",
+        "sha256": "f212dc7118a0030aaae77803f5f6ba96a7d110b8785046e4b8b7cd4daa309275",
+        "bytes": 12328
+      },
+      "integration": "existing_product_code",
+      "package": {
+        "name": "simple-icons",
+        "locked_version": "16.26.0",
+        "resolved": "https://registry.npmjs.org/simple-icons/-/simple-icons-16.26.0.tgz",
+        "integrity": "sha512-T9rNJtyOshULM8heLlvrZY346g9zOgZILQ3vxP+FWcX13RhaOLez7YM/hNCEx3b5gJckSCNDoNsjZuDncSMYSQ==",
+        "license_declared_in_lock": "CC0-1.0",
+        "lockfile": {
+          "path": "kdna-work/surfaces/gui/package-lock.json",
+          "sha256": "1b49cde9bf755d58b02d8ff91ddc02687a07c24b827e48264357fb9e35d7ff39",
+          "bytes": 214465
+        },
+        "license_evidence": [
+          {
+            "path": "kdna-work/surfaces/gui/node_modules/simple-icons/LICENSE.md",
+            "sha256": "9046848b63a5c92bff14e4accca80bd987e0623b74adf9226ce5198d312b79d5",
+            "bytes": 6569,
+            "availability": "installed_dependency_not_vendored_in_asset_directory"
+          },
+          {
+            "path": "kdna-work/surfaces/gui/node_modules/simple-icons/DISCLAIMER.md",
+            "sha256": "f921095158b73e61e675ff99b327930fa95ad6f4cf667d414ffe8ae585205724",
+            "bytes": 4607,
+            "availability": "installed_dependency_not_vendored_in_asset_directory"
+          }
+        ],
+        "disclaimer_reference": "https://github.com/simple-icons/simple-icons/blob/develop/DISCLAIMER.md",
+        "license_scope": "已存包许可为 CC0-1.0；其 DISCLAIMER 明确要求查看单个图标的许可和品牌使用规则。",
+        "individual_brand_review": "pending_per_mark_source_license_and_guidelines"
+      },
+      "package_brands": [
+        {
+          "id": "asana",
+          "import": "siAsana"
+        },
+        {
+          "id": "box",
+          "import": "siBox"
+        },
+        {
+          "id": "clickup",
+          "import": "siClickup"
+        },
+        {
+          "id": "confluence",
+          "import": "siConfluence"
+        },
+        {
+          "id": "datadog",
+          "import": "siDatadog"
+        },
+        {
+          "id": "discord",
+          "import": "siDiscord"
+        },
+        {
+          "id": "dropbox",
+          "import": "siDropbox"
+        },
+        {
+          "id": "figma",
+          "import": "siFigma"
+        },
+        {
+          "id": "github",
+          "import": "siGithub"
+        },
+        {
+          "id": "gitlab",
+          "import": "siGitlab"
+        },
+        {
+          "id": "gmail",
+          "import": "siGmail"
+        },
+        {
+          "id": "google_calendar",
+          "import": "siGooglecalendar"
+        },
+        {
+          "id": "google_drive",
+          "import": "siGoogledrive"
+        },
+        {
+          "id": "hubspot",
+          "import": "siHubspot"
+        },
+        {
+          "id": "jira",
+          "import": "siJira"
+        },
+        {
+          "id": "linear",
+          "import": "siLinear"
+        },
+        {
+          "id": "mixpanel",
+          "import": "siMixpanel"
+        },
+        {
+          "id": "notion",
+          "import": "siNotion"
+        },
+        {
+          "id": "pagerduty",
+          "import": "siPagerduty"
+        },
+        {
+          "id": "posthog",
+          "import": "siPosthog"
+        },
+        {
+          "id": "quickbooks",
+          "import": "siQuickbooks"
+        },
+        {
+          "id": "stripe",
+          "import": "siStripe"
+        },
+        {
+          "id": "telegram",
+          "import": "siTelegram"
+        },
+        {
+          "id": "whatsapp",
+          "import": "siWhatsapp"
+        },
+        {
+          "id": "zendesk",
+          "import": "siZendesk"
+        }
+      ],
+      "legacy_vendored_brands": [
+        {
+          "id": "slack",
+          "label": "Slack",
+          "constant": "SLACK_PATH",
+          "path_data_sha256": "69c3650cc9632f4edcf00bb5fd02792d5cb46d8af58f8db5001ba64cdd40da4b",
+          "source_claim": "代码注释称来自 Simple Icons 9.x，未提供精确版本或提交。"
+        },
+        {
+          "id": "salesforce",
+          "label": "Salesforce",
+          "constant": "SALESFORCE_PATH",
+          "path_data_sha256": "1d3af188552e86b2e368f97efcbe990d32ae8a2d870d169f9284cd680b18c5c5",
+          "source_claim": "代码注释称来自 Simple Icons 9.x，未提供精确版本或提交。"
+        },
+        {
+          "id": "outlook",
+          "label": "Outlook",
+          "constant": "OUTLOOK_PATH",
+          "path_data_sha256": "8f76cad4592d67f6baf99d2230fd3e26a8b5ecbab9479e9165febd16fa0cc938",
+          "source_claim": "代码注释称来自 Simple Icons 9.x，未提供精确版本或提交。"
+        },
+        {
+          "id": "canva",
+          "label": "Canva",
+          "constant": "CANVA_PATH",
+          "path_data_sha256": "f7aaa39983186293a334e96567abe880f3dc67bba4686a4e5e38b3a323d64c65",
+          "source_claim": "代码注释称来自 Simple Icons 9.x，未提供精确版本或提交。"
+        }
+      ],
+      "legacy_pending": [
+        "为 Slack、Salesforce、Outlook、Canva 补齐精确历史版本、原来源及当前品牌使用依据。",
+        "registry 中“因商标持有人请求移除”的说法是已有注释，本轮未逐项核实；不能用旧包许可代替当前逐项核查。"
+      ],
+      "custom_brand_glyphs": [
+        {
+          "id": "attio",
+          "label": "Attio",
+          "component": "AttioLogo"
+        },
+        {
+          "id": "monday",
+          "label": "monday.com",
+          "component": "MondayLogo"
+        },
+        {
+          "id": "descript",
+          "label": "Descript",
+          "component": "DescriptLogo"
+        },
+        {
+          "id": "clay",
+          "label": "Clay",
+          "component": "ClayLogo"
+        },
+        {
+          "id": "close",
+          "label": "Close",
+          "component": "CloseLogo"
+        },
+        {
+          "id": "docusign",
+          "label": "Docusign",
+          "component": "DocusignLogo"
+        },
+        {
+          "id": "amplitude",
+          "label": "Amplitude",
+          "component": "AmplitudeLogo"
+        },
+        {
+          "id": "apollo",
+          "label": "Apollo.io",
+          "component": "ApolloLogo"
+        },
+        {
+          "id": "hunter",
+          "label": "Hunter",
+          "component": "HunterLogo"
+        }
+      ],
+      "custom_pending": "逐项记录参考来源和品牌使用规则；现有自绘简化形不应称为已核官方标志。",
+      "utilities": [
+        {
+          "id": "email",
+          "label": "Email",
+          "component": "EmailLogo"
+        },
+        {
+          "id": "browser",
+          "label": "Browser",
+          "component": "BrowserLogo"
+        },
+        {
+          "id": "mcp",
+          "label": "MCP",
+          "component": "McpLogo"
+        }
+      ],
+      "fallback": {
+        "id": "fallback",
+        "component": "PlugLogo",
+        "type": "neutral_utility"
+      }
+    },
+    "providers": {
+      "registry": {
+        "path": "kdna-work/surfaces/gui/src/providers/logos.ts",
+        "sha256": "8d9436d3231621a3af15255ad7c8be1ce645e35c50383360e2999507f739b851",
+        "bytes": 1774
+      },
+      "integration": "existing_product_code",
+      "source_claim": "现有代码称标志来自 MIT-licensed lobe-icons；没有在该标志目录找到配套 LICENSE。",
+      "verification": "source_comment_only_for_license_and_origin",
+      "pending": [
+        "补齐 17 个本地 SVG 对应的 lobe-icons 精确版本或提交、原始文件映射与 MIT 许可文本。",
+        "逐品牌核对当前标志来源及适用品牌使用规则；MIT 软件许可不代替该核对。"
+      ],
+      "items": [
+        {
+          "id": "anthropic",
+          "path": "kdna-work/surfaces/gui/src/providers/logos/anthropic.svg",
+          "sha256": "a3101f3047a119aa11825ad9369510f0c472428c8c52d420e31bc62db44a8364",
+          "bytes": 1696,
+          "license_verification": "pending_source_revision_and_license_evidence"
+        },
+        {
+          "id": "openai",
+          "path": "kdna-work/surfaces/gui/src/providers/logos/openai.svg",
+          "sha256": "a595df6b423920c67a7f8f73c063e4bfb72d415948097b6cac063a2366bb5186",
+          "bytes": 1687,
+          "license_verification": "pending_source_revision_and_license_evidence"
+        },
+        {
+          "id": "gemini",
+          "path": "kdna-work/surfaces/gui/src/providers/logos/gemini.svg",
+          "sha256": "8ab0a9bafec11f7e69bcb9fc4ffd8f1bc927d1ddcbbb6ff36dee5ae8b5a9d602",
+          "bytes": 2836,
+          "license_verification": "pending_source_revision_and_license_evidence"
+        },
+        {
+          "id": "ollama",
+          "path": "kdna-work/surfaces/gui/src/providers/logos/ollama.svg",
+          "sha256": "3a268218fb2e6e81fa31df70f70b51331625047794db81db21d35359428fae7a",
+          "bytes": 3290,
+          "license_verification": "pending_source_revision_and_license_evidence"
+        },
+        {
+          "id": "bedrock",
+          "path": "kdna-work/surfaces/gui/src/providers/logos/bedrock.svg",
+          "sha256": "a149a5678ce2b5d821759aabca7b815867027a8231a76723b3673580e8177a60",
+          "bytes": 2270,
+          "license_verification": "pending_source_revision_and_license_evidence"
+        },
+        {
+          "id": "vertex",
+          "path": "kdna-work/surfaces/gui/src/providers/logos/vertex.svg",
+          "sha256": "40f8bb6f7aca8d80ce2b0bd0d976e8e3ddeada3719758d262ea20075c11ad764",
+          "bytes": 2171,
+          "license_verification": "pending_source_revision_and_license_evidence"
+        },
+        {
+          "id": "openrouter",
+          "path": "kdna-work/surfaces/gui/src/providers/logos/openrouter.svg",
+          "sha256": "ae671cc83de9bd45db97a47ed5e38a4e1bd9f93a12be495ba4b4f8b284026bca",
+          "bytes": 382,
+          "license_verification": "pending_source_revision_and_license_evidence"
+        },
+        {
+          "id": "fireworks",
+          "path": "kdna-work/surfaces/gui/src/providers/logos/fireworks.svg",
+          "sha256": "f1c4782b86bc03a36323fd68ad6cc376c6b2ebe57b701cc958ebd6b8d37effd6",
+          "bytes": 592,
+          "license_verification": "pending_source_revision_and_license_evidence"
+        },
+        {
+          "id": "together",
+          "path": "kdna-work/surfaces/gui/src/providers/logos/together.svg",
+          "sha256": "27ccaf118a431c386b88418a34a4346afd9638dde10e3f2295db2eec1fa5898a",
+          "bytes": 582,
+          "license_verification": "pending_source_revision_and_license_evidence"
+        },
+        {
+          "id": "zai",
+          "path": "kdna-work/surfaces/gui/src/providers/logos/zai.svg",
+          "sha256": "8174e65ff71647d5c705c920c953a82bd723d9e3e42887bdd4ffc9dfe51207a0",
+          "bytes": 3597,
+          "license_verification": "pending_source_revision_and_license_evidence"
+        },
+        {
+          "id": "kimi",
+          "path": "kdna-work/surfaces/gui/src/providers/logos/kimi.svg",
+          "sha256": "435f41b74e6a87639b6bf860e9628f20cbe7d6229bece412d548f4cea3081852",
+          "bytes": 4028,
+          "license_verification": "pending_source_revision_and_license_evidence"
+        },
+        {
+          "id": "deepseek",
+          "path": "kdna-work/surfaces/gui/src/providers/logos/deepseek.svg",
+          "sha256": "deba5f98a5c1796e20fcac3149bcd7eb8a32f0bdd04d048819400b1f28bd1439",
+          "bytes": 2164,
+          "license_verification": "pending_source_revision_and_license_evidence"
+        },
+        {
+          "id": "mistral",
+          "path": "kdna-work/surfaces/gui/src/providers/logos/mistral.svg",
+          "sha256": "722f74b289d95486b43662fe24fa883b333701296f618406cd0ed502299170b6",
+          "bytes": 655,
+          "license_verification": "pending_source_revision_and_license_evidence"
+        },
+        {
+          "id": "qwen",
+          "path": "kdna-work/surfaces/gui/src/providers/logos/qwen.svg",
+          "sha256": "77f5768c66d08ce1d3d14e73373975c1bc0454be88c81523ddd0ffd7e2974029",
+          "bytes": 2044,
+          "license_verification": "pending_source_revision_and_license_evidence"
+        },
+        {
+          "id": "minimax",
+          "path": "kdna-work/surfaces/gui/src/providers/logos/minimax.svg",
+          "sha256": "7f7187fa6d9b341ac5f22f6c5a970523afb439dc45566d64eb4f4b9b604d6b01",
+          "bytes": 1570,
+          "license_verification": "pending_source_revision_and_license_evidence"
+        },
+        {
+          "id": "xai",
+          "path": "kdna-work/surfaces/gui/src/providers/logos/xai.svg",
+          "sha256": "9175fc90c22655160231976c849f25a03b888d7cc0e04c5f1b987b659bb07c95",
+          "bytes": 756,
+          "license_verification": "pending_source_revision_and_license_evidence"
+        },
+        {
+          "id": "meta",
+          "path": "kdna-work/surfaces/gui/src/providers/logos/meta.svg",
+          "sha256": "adf9f2c1a646ccd3a37ca8c2e7e5985d64630cd633f4b95fba393d1d44e0578c",
+          "bytes": 6022,
+          "license_verification": "pending_source_revision_and_license_evidence"
+        }
+      ]
+    }
+  },
+  "maintenance": {
+    "update_on": [
+      "文件字节变化",
+      "路径或名称变化",
+      "用途或接线状态变化",
+      "新增来源或许可证据"
+    ],
+    "verify": "从 repository_root 对各 path 执行 SHA-256，再与条目的 sha256 比较；本文件本身不自引用。",
+    "source_of_truth": "文件内容证明字节；各 catalog 管理用途与接线；本清单汇总可复核快照。"
+  }
+}

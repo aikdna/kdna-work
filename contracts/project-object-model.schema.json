@@ -1,0 +1,1614 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aikdna.com/kdna-work/contracts/project-object-model.schema.json",
+  "title": "kdna-work project object model (project file)",
+  "description": "一个项目文件（<state-dir>/projects/<project_id>.json）的结构。会话不是对象——它是某个员工在某个项目里的上下文载体，不出现在这里。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "status",
+    "roles",
+    "agents",
+    "assignments",
+    "tasks",
+    "artifacts",
+    "messages",
+    "proposals",
+    "promotions",
+    "memories"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 14,
+      "description": "落盘格式版本。改结构必须同时改 coworker/projects/models.py 的 SCHEMA_VERSION 与 scripts/check_project_contract.py。"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^p[0-9a-f]{12}$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "goal": {
+      "type": "string"
+    },
+    "workspace": {
+      "type": "string"
+    },
+    "owner": {
+      "type": "string"
+    },
+    "assistant_origin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "owner_subject",
+        "assistant_id",
+        "source_session",
+        "request_id",
+        "request_digest",
+        "task_id"
+      ],
+      "properties": {
+        "owner_subject": {
+          "type": "string",
+          "minLength": 1
+        },
+        "assistant_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_session": {
+          "type": "string",
+          "minLength": 1
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{8,128}$"
+        },
+        "request_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "task_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "assistant_admission": {
+      "type": "string",
+      "enum": [
+        "preparing",
+        "queued",
+        "failed"
+      ]
+    },
+    "assistant_source_workspace": {
+      "type": "string",
+      "description": "Original supervisor workspace; selected inputs are copied into the separate project workspace."
+    },
+    "assistant_review_member": {
+      "type": "string",
+      "description": "Optional independent project reviewer. Empty for legacy single-member projects."
+    },
+    "assistant_execution_policy": {
+      "type": "string",
+      "enum": [
+        "",
+        "ask",
+        "project-local-trusted"
+      ],
+      "description": "Explicit project-scoped execution grant; revocation persists ask without changing account-wide permissions."
+    },
+    "created_by": {
+      "type": "string",
+      "enum": [
+        "user",
+        "agent"
+      ]
+    },
+    "scope": {
+      "type": "string",
+      "enum": [
+        "project",
+        "light-task"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "active",
+        "archived",
+        "paused"
+      ]
+    },
+    "coordinator_agent_id": {
+      "type": "string"
+    },
+    "coordinator_may_add_members": {
+      "type": "boolean",
+      "description": "R25②：默认允许，但只能加/退本项目的项目员工；永远不能创建常驻员工。"
+    },
+    "template_ref": {
+      "type": "string",
+      "description": "B5 新增（可选）：这个项目是从哪个模板生成的（coworker.projects.playbook.TEMPLATES 的 id）。手起的项目是空串——旧文件读回来也是空串，语义不变。"
+    },
+    "criteria": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "budget": {
+      "type": "object",
+      "properties": {
+        "on_exceed": {
+          "type": "string",
+          "enum": [
+            "warn"
+          ]
+        }
+      },
+      "description": "on_exceed 只接受 warn——额度是计量与可见，不是打断半成品任务的闸门。"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "created_at": {
+      "type": "number"
+    },
+    "updated_at": {
+      "type": "number"
+    },
+    "archived_at": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "checkpoints": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "skill_versions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "skill",
+          "version"
+        ],
+        "properties": {
+          "skill": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source_project": {
+            "type": "string"
+          },
+          "agent_id": {
+            "type": "string"
+          },
+          "resident_ref": {
+            "type": "string"
+          },
+          "promotion_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "number"
+          },
+          "rolled_back": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "roles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "coordinator",
+              "specialist",
+              "reviewer"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "criteria": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "agents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "tenure",
+          "role",
+          "kind",
+          "charter",
+          "created_by",
+          "archived"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(r|j)-[a-z0-9][a-z0-9_-]{0,47}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tenure": {
+            "type": "string",
+            "enum": [
+              "resident",
+              "project"
+            ]
+          },
+          "role": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "coordinator",
+              "specialist",
+              "reviewer"
+            ]
+          },
+          "icon": {
+            "type": "string"
+          },
+          "charter": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "domain": {
+                "type": "string"
+              },
+              "can": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "cannot": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "solves": {
+                "type": "string"
+              },
+              "learns": {
+                "type": "string"
+              },
+              "skills": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "criteria": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "budget": {
+            "type": "object"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string",
+            "enum": [
+              "user",
+              "agent"
+            ]
+          },
+          "parent_agent_id": {
+            "type": "string"
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "resident_ref": {
+            "type": "string",
+            "description": "非空 = 这是某个常驻员工在本项目里的分身；个人记忆归它指向的那个人。"
+          },
+          "created_at": {
+            "type": "number"
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "archived_at": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "assignments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "project_id",
+          "agent_id",
+          "role_id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "agent_id": {
+            "type": "string"
+          },
+          "role_id": {
+            "type": "string"
+          },
+          "reports_to": {
+            "type": "string"
+          },
+          "budget": {
+            "type": "object"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "queued",
+              "ended",
+              "paused"
+            ]
+          },
+          "joined_at": {
+            "type": "number"
+          },
+          "ended_at": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "added_by": {
+            "type": "string",
+            "enum": [
+              "user",
+              "agent"
+            ]
+          }
+        }
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "project_id",
+          "title",
+          "assignee",
+          "criteria",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "assignee": {
+            "type": "string"
+          },
+          "role_id": {
+            "type": "string"
+          },
+          "criteria": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "为空的任务不许被 accept——判据是能不能自动收活的分水岭。"
+          },
+          "criteria_refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "B5 新增（可选）：可机检判据的库引用（coworker.projects.criteria.CRITERIA 的 id）。criteria 是人话标题，criteria_refs 是能算出 pass/fail 的那一条。旧文件读回来是空列表——B1 的判据语义逐字保留。"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "interrupted",
+              "reported",
+              "accepted",
+              "rejected"
+            ]
+          },
+          "runs": {
+            "type": "array",
+            "description": "Append-only attempts. Assistant continuations bind base_attempt; prior attempts remain terminal and immutable.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "judgment_binding": {
+                  "type": "object",
+                  "description": "Optional metadata-only binding for a single ordinary project attempt. The execution receipt carries that attempt's session id. Legacy attempts omit this field.",
+                  "additionalProperties": false,
+                  "required": ["schema", "mode", "explicit", "created_at", "attempts"],
+                  "properties": {
+                    "schema": { "type": "integer", "const": 1 },
+                    "mode": { "enum": ["selected", "none"] },
+                    "explicit": { "const": true },
+                    "created_at": { "type": "string", "minLength": 1 },
+                    "selection": { "type": "object" },
+                    "asset": { "type": "object" },
+                    "read": { "type": "object" },
+                    "hashes": { "type": "object" },
+                    "attempts": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 1,
+                      "items": { "type": "object" }
+                    }
+                  },
+                  "if": { "properties": { "mode": { "const": "selected" } } },
+                  "then": { "required": ["selection", "asset", "read", "hashes"] }
+                },
+                "purpose": {
+                  "type": "string",
+                  "enum": [
+                    "implementation",
+                    "review"
+                  ]
+                },
+                "review_of": {
+                  "type": "string"
+                },
+                "source_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "source_manifest": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                },
+                "continuation": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "request_id",
+                    "request_digest",
+                    "base_attempt",
+                    "feedback",
+                    "reviewed_prior_actions",
+                    "prior_report"
+                  ],
+                  "properties": {
+                    "request_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "request_digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "base_attempt": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "feedback": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 12000
+                    },
+                    "reviewed_prior_actions": {
+                      "type": "boolean"
+                    },
+                    "prior_report": {
+                      "type": "object"
+                    },
+                    "execution_policy": {
+                      "type": "string",
+                      "enum": [
+                        "ask",
+                        "project-local-trusted"
+                      ]
+                    },
+                    "input_files": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "path",
+                          "bytes",
+                          "sha256"
+                        ],
+                        "properties": {
+                          "path": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "bytes": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "sha256": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "input_supplement_ids": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^s-[0-9a-f]{32}$"
+                  }
+                },
+                "input_supplements_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "source_input_requirements": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "id",
+                      "target_task_id",
+                      "quote",
+                      "source_session_id",
+                      "source_turn_id",
+                      "source_member_id",
+                      "source_text_sha256",
+                      "quote_start",
+                      "quote_end",
+                      "created_at"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^s-[0-9a-f]{32}$"
+                      },
+                      "target_task_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "quote": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4000
+                      },
+                      "source_session_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "source_turn_id": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{32}$"
+                      },
+                      "source_member_id": {
+                        "type": "string",
+                        "pattern": "^(r|j)-[a-z0-9][a-z0-9_-]{0,47}$"
+                      },
+                      "source_text_sha256": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      },
+                      "quote_start": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "quote_end": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "created_at": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "source_client_message_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      }
+                    }
+                  }
+                },
+                "source_input_requirements_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "input_task_spec": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "project_id",
+                    "task_id",
+                    "attempt",
+                    "title",
+                    "instructions"
+                  ],
+                  "properties": {
+                    "project_id": {
+                      "type": "string",
+                      "pattern": "^p[0-9a-f]{12}$"
+                    },
+                    "task_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "attempt": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "instructions": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "input_task_spec_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "source_input_task_specs": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "project_id",
+                      "task_id",
+                      "attempt",
+                      "title",
+                      "instructions"
+                    ],
+                    "properties": {
+                      "project_id": {
+                        "type": "string",
+                        "pattern": "^p[0-9a-f]{12}$"
+                      },
+                      "task_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "attempt": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "instructions": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "source_input_task_specs_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "source_input_task_specs_complete": {
+                  "type": "boolean"
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "required": [
+                      "source_input_requirements"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "source_input_requirements_sha256"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "required": [
+                      "source_input_requirements_sha256"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "source_input_requirements"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "required": [
+                      "input_task_spec"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "input_task_spec",
+                      "input_task_spec_sha256"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "required": [
+                      "input_task_spec_sha256"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "input_task_spec",
+                      "input_task_spec_sha256"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "required": [
+                      "source_input_task_specs"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "source_input_task_specs",
+                      "source_input_task_specs_sha256",
+                      "source_input_task_specs_complete"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "required": [
+                      "source_input_task_specs_sha256"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "source_input_task_specs",
+                      "source_input_task_specs_sha256",
+                      "source_input_task_specs_complete"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "required": [
+                      "source_input_task_specs_complete"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "source_input_task_specs",
+                      "source_input_task_specs_sha256",
+                      "source_input_task_specs_complete"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "assistant_request_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{8,128}$"
+          },
+          "report": {
+            "type": "object",
+            "description": "干活的人最后一次汇报：{summary, detail, artifacts[artifact_id], at}。空对象 = 还没汇报。"
+          },
+          "review": {
+            "type": "object",
+            "description": "独立复查的结论（B4 第 3 条：'修的人不是唯一检查者'要留痕）。非空时必须带齐 reviewer / reviewer_name / reviewer_tenure / reviewer_session / assignee / assignee_session / independent / verdict / reason / criteria / at，且 independent 恒为 true、reviewer != assignee、reviewer_session != assignee_session。这个形状由 scripts/check_project_contract.py 在真实载荷上逐条核（schema 子集表达不了'空对象或齐字段'这两种形态）。**第 163 件追加**：`verdict=reject`（打回）时另带 `failure`——一格机器可读的失败分类 `{class, label, why, failed_criteria, artifacts_total, artifacts_landed, evaluation_ran}`，其中 `class` 是闭集 `environment_side|no_artifact|judged_wrong|unclassified`（甲 环境/判据侧｜乙 没落产物｜丙 产物齐但判错｜未归类；一条只进一格），由 `coworker/projects/failure_classes.py` 与 `scripts/check_project_contract.py::check_failure_classes` 同源定义并核。"
+          },
+          "isolation": {
+            "type": "object",
+            "description": "B8-B 新增（可选）：这个任务在它自己的 git 工作树里干活的坐标。空对象 = 没走任务级隔离（旧文件读回来就是空对象，B1 语义不变）。非空时必须带齐 task_id / main_workspace / path / branch / base_commit / state，且 state 只能在 worktree.WORKTREE_STATES 里——由 scripts/check_project_contract.py 在真实载荷上核。它与既有的事后快照（coworker.recovery）是两件事：快照管一份字节，这里管一个任务不污染主分支。"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "number"
+          },
+          "updated_at": {
+            "type": "number"
+          },
+          "parallel_group": {
+            "type": "string",
+            "description": "可并行组：同组互不挡住（一波并行）；空串＝同岗位成链（F-16 ③）"
+          },
+          "followup": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Empty for earlier tasks; nonempty host-bound ordinary review/revision, structurally validated by models and the contract gate.",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "review",
+                  "revision"
+                ]
+              },
+              "request_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{8,128}$"
+              },
+              "source_task_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source_attempt": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source_author": {
+                "type": "string",
+                "pattern": "^(r|j)-[a-z0-9][a-z0-9_-]{0,47}$"
+              },
+              "source_author_resident_ref": {
+                "type": "string"
+              },
+              "request_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "source_report_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "source_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "supplemental_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "source_manifest": {
+                "type": "array",
+                "maxItems": 2000,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "path",
+                    "bytes",
+                    "sha256",
+                    "artifact_id"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "artifact_id": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              },
+              "supplemental_manifest": {
+                "type": "array",
+                "maxItems": 2000,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "path",
+                    "bytes",
+                    "sha256"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    }
+                  }
+                }
+              },
+              "source_requirements": {
+                "type": "array",
+                "maxItems": 20,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "target_task_id",
+                    "quote",
+                    "source_session_id",
+                    "source_turn_id",
+                    "source_member_id",
+                    "source_text_sha256",
+                    "quote_start",
+                    "quote_end",
+                    "created_at"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^s-[0-9a-f]{32}$"
+                    },
+                    "target_task_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "quote": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4000
+                    },
+                    "source_session_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "source_turn_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{32}$"
+                    },
+                    "source_member_id": {
+                      "type": "string",
+                      "pattern": "^(r|j)-[a-z0-9][a-z0-9_-]{0,47}$"
+                    },
+                    "source_text_sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "quote_start": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "quote_end": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "created_at": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "source_client_message_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  }
+                }
+              },
+              "source_requirements_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "source_task_specs": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "project_id",
+                    "task_id",
+                    "attempt",
+                    "title",
+                    "instructions"
+                  ],
+                  "properties": {
+                    "project_id": {
+                      "type": "string",
+                      "pattern": "^p[0-9a-f]{12}$"
+                    },
+                    "task_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "attempt": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "instructions": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "source_task_specs_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "source_task_specs_complete": {
+                "type": "boolean"
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "minProperties": 1
+                },
+                "then": {
+                  "required": [
+                    "kind",
+                    "request_id",
+                    "source_task_id",
+                    "source_attempt",
+                    "source_author",
+                    "source_author_resident_ref",
+                    "request_sha256",
+                    "source_report_sha256",
+                    "source_sha256",
+                    "supplemental_sha256",
+                    "source_manifest",
+                    "supplemental_manifest"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "source_requirements"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "source_requirements_sha256"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "source_requirements_sha256"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "source_requirements"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "source_task_specs"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "source_task_specs",
+                    "source_task_specs_sha256",
+                    "source_task_specs_complete"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "source_task_specs_sha256"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "source_task_specs",
+                    "source_task_specs_sha256",
+                    "source_task_specs_complete"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "source_task_specs_complete"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "source_task_specs",
+                    "source_task_specs_sha256",
+                    "source_task_specs_complete"
+                  ]
+                }
+              }
+            ]
+          },
+          "supplements": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "target_task_id",
+                "quote",
+                "source_session_id",
+                "source_turn_id",
+                "source_member_id",
+                "source_text_sha256",
+                "quote_start",
+                "quote_end",
+                "created_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^s-[0-9a-f]{32}$"
+                },
+                "target_task_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "quote": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4000
+                },
+                "source_session_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "source_turn_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                },
+                "source_member_id": {
+                  "type": "string",
+                  "pattern": "^(r|j)-[a-z0-9][a-z0-9_-]{0,47}$"
+                },
+                "source_text_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "quote_start": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "quote_end": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "created_at": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "source_client_message_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "project_id",
+          "path"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "produced_by": {
+            "type": "string"
+          },
+          "source_session_id": {
+            "type": "string"
+          },
+          "source_turn_id": {
+            "type": "string"
+          },
+          "source_kind": {
+            "type": "string"
+          },
+          "source_path": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "messages": {
+      "type": "array",
+      "description": "会话之间的五类一等事件（问 ask / 答 answer / 派 dispatch / 报 report / 复查 review），B4 第 1 条。按 seq 1..n 连续递增排列，可回放（ProjectService.replay 只吃这个数组就能重放出任务生命周期 / 复查记录 / 产物清单）。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "project_id",
+          "seq",
+          "kind",
+          "frm",
+          "to",
+          "visibility",
+          "at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "answer",
+              "dispatch",
+              "report",
+              "review"
+            ]
+          },
+          "frm": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "conclusion",
+              "process"
+            ],
+            "description": "R25③ 选项①：结论/产物项目内可见；process 只有当事人 + 负责人（用户可看全部）。"
+          },
+          "refs": {
+            "type": "object",
+            "description": "事件的附加坐标。已知键：task_id / criteria / artifacts / verdict / independent / reviewer_session / assignee_session（review）；in_reply_to（answer 指向它回答的那条 ask）；action_request + approval（越权动作请求与其权限漏斗判决，B4 第 4 条——动作永远不在项目层执行）。"
+          },
+          "at": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "proposals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "project_id",
+          "agent_id",
+          "domain",
+          "role_id",
+          "occurrences",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "agent_id": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "role_id": {
+            "type": "string"
+          },
+          "occurrences": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "recorded",
+              "accepted",
+              "declined"
+            ]
+          },
+          "created_at": {
+            "type": "number"
+          },
+          "decided_by": {
+            "type": "string",
+            "enum": [
+              "",
+              "user"
+            ],
+            "description": "转正/休眠只能由用户决定；Agent 只能让它变成 recorded。"
+          },
+          "decided_at": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "promotions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "project_id",
+          "agent_id",
+          "task_id",
+          "content",
+          "target",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "agent_id": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "personal_memory",
+              "skill_library"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "recorded",
+              "accepted",
+              "declined"
+            ]
+          },
+          "decided_by": {
+            "type": "string",
+            "enum": [
+              "",
+              "user",
+              "review"
+            ]
+          },
+          "decided_at": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "number"
+          },
+          "closed_at": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "非空 = 任务/项目已经结束；干着活不能改共享记忆。"
+          }
+        }
+      }
+    },
+    "memories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "layer",
+          "content"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "string",
+            "enum": [
+              "organization",
+              "personal",
+              "project"
+            ]
+          },
+          "content": {
+            "type": "string"
+          },
+          "agent_id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "number"
+          },
+          "promoted_from": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "paused_by": {
+      "type": "string",
+      "description": "最近一次暂停是谁按的（只读审计，W25）"
+    },
+    "paused_at": {
+      "type": "number",
+      "description": "最近一次暂停的时刻（epoch 秒；未暂停为 0）"
+    },
+    "paused_reason": {
+      "type": "string",
+      "description": "最近一次暂停的原因（人话，可为空）"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "修订号：每次落盘 +1，由 ProjectStore.save() 维护（W24 乐观并发）"
+    }
+  }
+}
