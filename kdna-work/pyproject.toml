@@ -37,7 +37,7 @@ dependencies = [
     # pypdf = pure-python text extraction; pypdfium2 = page rasterization (BSD pdfium,
     # ships its own libpdfium — NOT PyMuPDF, whose AGPL license can't ride in the DMG).
     "pypdf>=5",
-    "pypdfium2>=4",
+    "pypdfium2>=5.15.2",
     # Out-of-the-box Office deliverable generation stack (tools/office_docs.py):
     # all MIT / BSD / MIT-CMU licensed (zero AGPL).
     "openpyxl>=3.1",
