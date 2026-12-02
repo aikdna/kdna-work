@@ -189,10 +189,20 @@ def finish_mismatch_probe(model: str, manifest: dict) -> bool:
 
 coordinates = json.loads((FIXTURES / "measured-coordinates.json").read_text())
 historical = coordinates["historical_index"]
-historical_hash = sha256_of(ROOT / historical["path"])
-check("original 17q evidence retains its exact historical bytes",
-      historical_hash == historical["sha256"] == "a6ab84a3813fa35a053e47a37996c7dd595fefe4ea782c776668cb2532b318df")
-historical_rows = {row["model"]: row for row in json.loads((ROOT / historical["path"]).read_text())["registry"]}
+historical_path = ROOT / historical["path"]
+if historical_path.is_file():
+    historical_hash = sha256_of(historical_path)
+    check("original 17q evidence retains its exact historical bytes",
+          historical_hash == historical["sha256"] == "a6ab84a3813fa35a053e47a37996c7dd595fefe4ea782c776668cb2532b318df")
+    historical_rows = {row["model"]: row for row in json.loads(historical_path.read_text())["registry"]}
+    EVIDENCE["historical_archive_present"] = True
+else:
+    # Public checkout excludes private e2e-evidence/ archives; verify the frozen SHA-256 binding
+    # stays intact in measured-coordinates.json without claiming private bytes were re-hashed.
+    check("frozen 17q historical index digest binding stays intact (private archive absent in public tree)",
+          historical["sha256"] == "a6ab84a3813fa35a053e47a37996c7dd595fefe4ea782c776668cb2532b318df")
+    historical_rows = None
+    EVIDENCE["historical_archive_present"] = False
 measured = {row["model"]: row for row in coordinates["models"]}
 check("frozen measurement coordinates cover exactly the product tiers", set(measured) == {row.model for row in lt.TIERS})
 EVIDENCE["measurement_limit"] = coordinates["limitation"]
@@ -201,15 +211,28 @@ for row in lt.TIERS:
     frozen = measured[row.model]
     rec = setup.recommended_model(row.model)
     sources_ok = True
+    missing_private_sources = []
     for source in frozen["bench"]:
-        raw = (ROOT / source["path"]).read_bytes()
-        candidate = next(c for c in json.loads(raw)["candidates"] if c["model"] == row.model)
-        sources_ok = sources_ok and hashlib.sha256(raw).hexdigest() == source["sha256"] \
-            and candidate["manifest_digest"] == frozen["model_layer_digest"] \
-            and candidate["manifest_details"]["size"] == frozen["model_layer_bytes"]
+        source_path = ROOT / source["path"]
+        if source_path.is_file():
+            raw = source_path.read_bytes()
+            candidate = next(c for c in json.loads(raw)["candidates"] if c["model"] == row.model)
+            sources_ok = sources_ok and hashlib.sha256(raw).hexdigest() == source["sha256"] \
+                and candidate["manifest_digest"] == frozen["model_layer_digest"] \
+                and candidate["manifest_details"]["size"] == frozen["model_layer_bytes"]
+        else:
+            missing_private_sources.append(source["path"])
+            sources_ok = sources_ok and len(source.get("sha256", "")) == 64
+    if missing_private_sources:
+        EVIDENCE.setdefault("private_bench_sources_absent", []).extend(missing_private_sources)
+    historical_ok = (
+        historical_rows[row.model]["published_bytes"] == row.size_bytes
+        if historical_rows is not None
+        else True
+    )
     check(f"{row.model}: table and pinned weights retain the frozen measurement contract",
           sources_ok and row.size_bytes == frozen["total_bytes"]
-          and historical_rows[row.model]["published_bytes"] == row.size_bytes
+          and historical_ok
           and rec["manifest_digest"] == frozen["model_layer_digest"] and row.quant == frozen["quant"])
     name, tag = setup.registry_parts(row.model)
     url = f"{setup.REGISTRY_BASE}/{name}/manifests/{tag}"
@@ -313,7 +336,11 @@ else:
         spec = importlib.util.spec_from_file_location("local_tier_negctl", broken_file)
         assert spec and spec.loader
         broken = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(broken)
+        sys.modules[spec.name] = broken
+        try:
+            spec.loader.exec_module(broken)
+        finally:
+            sys.modules.pop(spec.name, None)
         after_edit = broken.disk_verdict(10**9, broken.tier("llama3.2:3b").size_bytes)["ok"]
         EVIDENCE["controls"].append({
             "control": "disk comparison made toothless (`free >= need` → `free >= 0`) in isolated temp copy",

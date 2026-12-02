@@ -106,7 +106,12 @@ jobs:
           umask 077
           e2e_dir="$(mktemp -d "$RUNNER_TEMP/work-e2e.XXXXXXXX")"
           mkdir "$e2e_dir/home" "$e2e_dir/tmp" "$e2e_dir/state" "$e2e_dir/library"
+          # Isolate container probe in the E2E sandbox: avoids unauthenticated Docker Hub pulls
+          # and Linux UID-0 (--cap-drop ALL) vs runner-owned umask-077 mount-check permission
+          # conflicts; verify_subagents.py still grades both live fail-closed refusal and cancel
+          # + goal-cascade interruption via its stubbed runtime contract.
           env -i PATH="$PATH" HOME="$e2e_dir/home" TMPDIR="$e2e_dir/tmp" LANG="${LANG:-en_US.UTF-8}" CI=true \
+            DOCKER_HOST=unix:///nonexistent \
             COWORKER_STATE_DIR="$e2e_dir/state" COWORKER_LIBRARY_DIR="$e2e_dir/library" \
             KDNWORK_WALL_VAULT=file KDNWORK_WALL_VAULT_FILE="$e2e_dir/state/wall-session.json" \
             make e2e

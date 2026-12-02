@@ -33,7 +33,7 @@ class _FakeManager:
 
 
 def main() -> int:
-    ws = tempfile.mkdtemp(prefix="kdna-sample-e2e-")
+    ws = str(Path(tempfile.mkdtemp(prefix="kdna-sample-e2e-")).resolve())
     app = FastAPI()
     register_kdna_routes(app, _FakeManager(ws))
     client = TestClient(app)

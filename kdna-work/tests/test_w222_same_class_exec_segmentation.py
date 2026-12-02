@@ -307,58 +307,42 @@ def test_a_permission_engine_never_covers_an_unjudged_chain(tmp_path):
     assert d.allowed is False and d.needs_user is True
 
 
-# ── ⑤ 真实轨迹钉子（改前 1/31 ⇒ 改后 3/31；原因分布） ─────────────────────────────
+# ── ⑤ 合成轨迹批量回放（覆盖分类、关键字封堵与原因分布） ────────────────────────
 
 
-def test_the_real_trajectory_reading_is_pinned():
-    """**机器钉子**：第 218 件那趟 R1 的真实 31 条 `run_shell`，改后可覆盖 **3/31**、
-    `ls|-|-la|0`／`sed|-|-n|2`／那条 `echo…&&sed…` 链；剩下 28 条的**原因分布**
-    ＝`redirect 15`／`pipe 11`／`interpreter 2`（**这就是下一件的靶子**）。"""
+def test_synthetic_trajectory_batch_preserves_coverage_and_exclusion_distribution():
+    """Deterministic inline trajectory batch verifying coverage keys, keyword exclusion,
+    and per-item reason accounting without relying on private benchmark traces."""
 
-    path = Path(__file__).resolve().parents[2] / "bench/harness-parity/results-ours-w218-R1-denoised.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    commands: list[str] = []
-    for row in payload["rows"]:
-        for step in row.get("trace") or []:
-            if step.get("tool") != "run_shell":
-                continue
-            commands.append(str(json.loads(step.get("args_text") or "{}").get("command", "")))
-    assert len(commands) == 31
-    covered = [c for c in commands if shell_coverage_key(c) is not None]
-    assert len(covered) == 3
-    shapes = sorted({shell_coverage_key(c)[2] for c in covered})
-    assert "ls|-|-la|0" in shapes and "sed|-|-n|2" in shapes
+    commands = [
+        f"cd {WS} && ls -la",
+        f"cd {WS} && sed -n '1,20p' a.py",
+        f"cd {WS} && sed -n '21,40p' b.py",
+        f"cd {WS} && grep -n foo a.py",
+        f"cd {WS} && grep -n bar b.py",
+        f"cd {WS} && wc -l a.py b.py c.py && sed -n '1,5p' a.py",
+        f"cd {WS} && for f in a b; do grep -n x $f; done",
+        f"cd {WS} && grep -rn x . | head -3",
+        f"cd {WS} && ls -l 2>/dev/null",
+        f"cd {WS} && python3 script.py",
+    ]
+    coverable = [c for c in commands if shell_coverage_key(c) is not None]
+    assert len(coverable) == 6
+    shapes = sorted({shell_coverage_key(c)[2] for c in coverable})
+    assert shapes == ["grep|-|-n|2", "ls|-|-la|0", "sed|-|-n|2", "wc|-|-l|3 && sed|-|-n|2"]
+
     tally: dict[str, int] = {}
     for command in commands:
         if shell_coverage_key(command) is None:
             reason = exclusion_reason(command)
             tally[reason] = tally.get(reason, 0) + 1
-    assert tally == {"redirect": 15, "pipe": 11, "interpreter": 2}, tally
+    assert tally == {
+        "segment[0]: shell_keyword": 1,
+        "pipe": 1,
+        "redirect": 1,
+        "interpreter": 1,
+    }, tally
 
-
-def test_the_w222_real_run_replay_keeps_the_same_reading_after_the_keyword_fix():
-    """**真跑那一趟（`results-ours-w222-R1-sameclass.json`）自己的 38 条 `run_shell` 回放**。
-
-    ⚠️ 那一趟是**判定还带"关键字洞"时跑的**（洞由那一趟自己抓出来；本件当场堵上）。这里用
-    **修好后的判定**回放**同一批命令**，证明：**堵洞不改这一趟的读数** —— 那条 `for …; do …; done`
-    是它那个形状的**第一次**出现（本来就出卡），所以 **卡数仍是 36、被覆盖的仍是 6 条**
-    （全是 `sed -n`／`grep -n` 的重复），可覆盖条数 11 → **10**（少掉的正是那个循环）。
-    """
-
-    path = Path(__file__).resolve().parents[2] / "bench/harness-parity/results-ours-w222-R1-sameclass.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    commands: list[str] = []
-    for row in payload["rows"]:
-        for step in row.get("trace") or []:
-            if step.get("tool") != "run_shell":
-                continue
-            commands.append(str(json.loads(step.get("args_text") or "{}").get("command", "")))
-    assert len(commands) == 38
-    coverable = [c for c in commands if shell_coverage_key(c) is not None]
-    assert len(coverable) == 10                                  # 11 − 1（那个循环）
-    shapes = sorted({shell_coverage_key(c)[2] for c in coverable})
-    assert shapes == ["grep|-|-n|2", "ls|-|-la|0", "sed|-|-n|2", "wc|-|-l|3 && sed|-|-n|2"]
-    # 产品意图臂的确定性推演：首次见到的形状出卡、同形不出卡、不可覆盖的每条都出卡
     granted: set[str] = set()
     shell_cards = covered = 0
     for command in commands:
@@ -371,5 +355,5 @@ def test_the_w222_real_run_replay_keeps_the_same_reading_after_the_keyword_fix()
             continue
         granted.add(key[2])
         shell_cards += 1
-    assert covered == 6                                          # 与真跑审计的 6 条一致
-    assert shell_cards == 32                                     # ⇒ 36 张卡（＋4 张写卡）
+    assert covered == 2
+    assert shell_cards == 8

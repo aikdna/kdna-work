@@ -7,6 +7,7 @@ beside the existing state instead of rewriting it.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -314,35 +315,71 @@ def _provider_env_keys() -> list[str]:
     return [d.env_key for d in provider_descriptors() if getattr(d, "env_key", None)]
 
 
+@contextlib.contextmanager
+def _stub_ollama_server(state: Path):
+    """Run an ephemeral loopback Ollama `/api/version` stub and point the isolated
+    state dir at it so CLI tests never depend on a host Ollama daemon."""
+    import http.server
+    import threading
+    from coworker.secrets import SecretStore
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'{"version":"0.0.0-test"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            return
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        state.mkdir(parents=True, exist_ok=True)
+        SecretStore(state / "secrets.json").put(
+            "provider:ollama", {"base_url": f"http://127.0.0.1:{port}"}
+        )
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_cli_list_show_create_update_archive(tmp_path):
     state = tmp_path / "state"
 
-    empty = _cli(state, "list")
-    assert empty.returncode == 0 and "no employees" in empty.stdout
+    with _stub_ollama_server(state):
+        empty = _cli(state, "list")
+        assert empty.returncode == 0 and "no employees" in empty.stdout
 
-    created = _cli(state, "create", "--name", "Ops Desk", "--persona", "ops",
-                   "--model", "ollama:qwen3.5:4b", "--channel", "slack:C1@ops",
-                   "--work-hours", "mon-fri 09:00-18:00", "--budget-tokens", "500")
-    assert created.returncode == 0, created.stderr
-    assert "created employee 'ops-desk'" in created.stdout
+        created = _cli(state, "create", "--name", "Ops Desk", "--persona", "ops",
+                       "--model", "ollama:qwen3.5:4b", "--channel", "slack:C1@ops",
+                       "--work-hours", "mon-fri 09:00-18:00", "--budget-tokens", "500")
+        assert created.returncode == 0, created.stderr
+        assert "created employee 'ops-desk'" in created.stdout
 
-    listing = _cli(state, "list")
-    assert "ops-desk" in listing.stdout and "ollama:qwen3.5:4b" in listing.stdout
+        listing = _cli(state, "list")
+        assert "ops-desk" in listing.stdout and "ollama:qwen3.5:4b" in listing.stdout
 
-    shown = _cli(state, "show", "ops-desk")
-    assert shown.returncode == 0
-    assert "Ops Desk" in shown.stdout and "on duty" in shown.stdout
-    assert "slack:C1" in shown.stdout
+        shown = _cli(state, "show", "ops-desk")
+        assert shown.returncode == 0, shown.stdout + shown.stderr
+        assert "Ops Desk" in shown.stdout and "on duty" in shown.stdout
+        assert "slack:C1" in shown.stdout
 
-    updated = _cli(state, "update", "ops-desk", "--name", "Ops Night", "--clear", "model")
-    assert updated.returncode == 0, updated.stderr
-    assert "Ops Night" in _cli(state, "show", "ops-desk").stdout
-    assert "unpinned" not in _cli(state, "show", "ops-desk").stdout
+        updated = _cli(state, "update", "ops-desk", "--name", "Ops Night", "--clear", "model")
+        assert updated.returncode == 0, updated.stderr
+        assert "Ops Night" in _cli(state, "show", "ops-desk").stdout
+        assert "unpinned" not in _cli(state, "show", "ops-desk").stdout
 
-    archived = _cli(state, "archive", "ops-desk")
-    assert archived.returncode == 0 and "archived" in archived.stdout
-    assert "ops-desk" not in _cli(state, "list").stdout
-    assert "ops-desk" in _cli(state, "list", "--all").stdout
+        archived = _cli(state, "archive", "ops-desk")
+        assert archived.returncode == 0 and "archived" in archived.stdout
+        assert "ops-desk" not in _cli(state, "list").stdout
+        assert "ops-desk" in _cli(state, "list", "--all").stdout
 
 
 def test_cli_errors_are_human_readable_with_stable_exit_codes(tmp_path):
@@ -362,25 +399,26 @@ def test_cli_errors_are_human_readable_with_stable_exit_codes(tmp_path):
 
 def test_cli_resolve_reports_pin_failure_with_exit_4(tmp_path):
     state = tmp_path / "state"
-    # anthropic has no credentials in the isolated state dir → a strict pin cannot resolve.
-    _cli(state, "create", "--name", "Pinned", "--persona", "ops",
-         "--model", "anthropic:claude-fable-5")
-    resolved = _cli(state, "resolve", "pinned")
-    assert resolved.returncode == 4
-    assert "pinned model" in resolved.stdout
+    with _stub_ollama_server(state):
+        # anthropic has no credentials in the isolated state dir → a strict pin cannot resolve.
+        _cli(state, "create", "--name", "Pinned", "--persona", "ops",
+             "--model", "anthropic:claude-fable-5")
+        resolved = _cli(state, "resolve", "pinned")
+        assert resolved.returncode == 4
+        assert "pinned model" in resolved.stdout
 
-    # The explicit fallback is opt-in: with a global default configured it resolves there and
-    # the output says so (the pin is still shown, so the substitution is never silent).
-    (state / "prefs.json").write_text(
-        json.dumps({"default_model": "ollama:qwen3.5:4b"}), encoding="utf-8"
-    )
-    _cli(state, "update", "pinned", "--model-fallback", "global_default")
-    fallback = _cli(state, "resolve", "pinned", "--json")
-    assert fallback.returncode == 0, fallback.stderr
-    payload = json.loads(fallback.stdout)
-    assert payload["model"]["source"] == "pinned_fallback_global_default"
-    assert payload["model"]["model"] == "ollama:qwen3.5:4b"
-    assert payload["model"]["pinned"] == "anthropic:claude-fable-5"
+        # The explicit fallback is opt-in: with a global default configured it resolves there and
+        # the output says so (the pin is still shown, so the substitution is never silent).
+        (state / "prefs.json").write_text(
+            json.dumps({"default_model": "ollama:qwen3.5:4b"}), encoding="utf-8"
+        )
+        _cli(state, "update", "pinned", "--model-fallback", "global_default")
+        fallback = _cli(state, "resolve", "pinned", "--json")
+        assert fallback.returncode == 0, fallback.stderr
+        payload = json.loads(fallback.stdout)
+        assert payload["model"]["source"] == "pinned_fallback_global_default"
+        assert payload["model"]["model"] == "ollama:qwen3.5:4b"
+        assert payload["model"]["pinned"] == "anthropic:claude-fable-5"
 
 
 def test_cli_fields_command_renders_the_design_table(tmp_path):
