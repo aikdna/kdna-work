@@ -429,6 +429,9 @@ describe("Rail top structure", () => {
     fireEvent.click(screen.getByTestId("rail-top-notify"));
     const menu = await screen.findByTestId("notify-menu");
     expect(menu.getAttribute("role")).toBe("menu");
+    // Notification popover clamps left >= 8px so narrow sidebars never clip past left window edge
+    const leftPx = Number.parseFloat(menu.style.left || "0");
+    expect(leftPx).toBeGreaterThanOrEqual(8);
     const rows = within(menu).getAllByRole("menuitem");
     expect(rows).toHaveLength(2);
     expect(menu.textContent).toContain("收件箱");

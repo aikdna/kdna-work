@@ -1995,12 +1995,15 @@
         ],
         [
           "kdna-manage"
+        ],
+        [
+          "kdna-panel-local-file-input"
         ]
       ],
       "covered_by": {
         "vitest": [
           "kdna-work/surfaces/gui/src/App.entry.test.tsx ×1 (handle: data-surface + \"kdna\")",
-          "kdna-work/surfaces/gui/src/components/KdnaPanel.test.tsx ×6 (handle: <KdnaPanel)",
+          "kdna-work/surfaces/gui/src/components/KdnaPanel.test.tsx ×7 (handle: <KdnaPanel)",
           "kdna-work/surfaces/gui/src/designTokens.test.ts ×1 (handle: KdnaPanel)"
         ],
         "e2e": [

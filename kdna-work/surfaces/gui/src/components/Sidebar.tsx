@@ -261,7 +261,38 @@ export function Sidebar(props: Props) {
   );
   // The notification entry (§D30): one menu with the two things a bell in this product can
   // mean — parked items waiting for you (收件箱), and the build itself (更新中心).
+  // Positioned via viewport-clamped fixed coords so narrow sidebars never clip its left edge.
   const [notifyMenuOpen, setNotifyMenuOpen] = useState(false);
+  const [notifyMenuPos, setNotifyMenuPos] = useState<{ top: number; left: number }>({ top: 44, left: 10 });
+  const notifyBtnRef = useRef<HTMLButtonElement | null>(null);
+  const computeNotifyMenuPos = () => {
+    const MENU_W = 224;
+    const MARGIN = 10;
+    const rect = notifyBtnRef.current?.getBoundingClientRect();
+    if (!rect || (rect.width === 0 && rect.height === 0)) {
+      return { top: 44, left: MARGIN };
+    }
+    const maxLeft = Math.max(MARGIN, window.innerWidth - MENU_W - MARGIN);
+    const preferredLeft = Math.round(rect.right - MENU_W);
+    return {
+      top: Math.round(rect.bottom + 6),
+      left: Math.max(MARGIN, Math.min(preferredLeft, maxLeft)),
+    };
+  };
+  useEffect(() => {
+    if (!notifyMenuOpen) return;
+    const update = () => setNotifyMenuPos(computeNotifyMenuPos());
+    update();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setNotifyMenuOpen(false);
+    };
+    window.addEventListener("resize", update);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [notifyMenuOpen]);
   // The account row: optional KDNA ID identity. Refreshed on focus and menu open.
   const [wall, setWall] = useState<WallStatus | null>(null);
   const refreshWall = () => {
@@ -1178,13 +1209,20 @@ export function Sidebar(props: Props) {
               the rows are real menu items). */}
           <div className="relative">
             <button
+              ref={notifyBtnRef}
               className="rail-tool-btn relative w-7 h-7 grid place-items-center rounded-md text-faint hover:text-ink hover:bg-paper"
               title={t("shell.notifications")}
               aria-label={t("shell.notifications")}
               aria-haspopup="menu"
               aria-expanded={notifyMenuOpen}
               data-testid="rail-top-notify"
-              onClick={() => setNotifyMenuOpen((v) => !v)}
+              onClick={() => {
+                setNotifyMenuOpen((v) => {
+                  const next = !v;
+                  if (next) setNotifyMenuPos(computeNotifyMenuPos());
+                  return next;
+                });
+              }}
             >
               <Icon name="bell" size={18} />
               {totalAttention > 0 && (
@@ -1193,9 +1231,14 @@ export function Sidebar(props: Props) {
             </button>
             {notifyMenuOpen && (
               <>
-                <div className="fixed inset-0 z-30" onClick={() => setNotifyMenuOpen(false)} />
+                <div className="fixed inset-0 z-40" onClick={() => setNotifyMenuOpen(false)} />
                 <div
-                  className="absolute right-0 top-full mt-1 z-40 w-60 rounded-xl border border-line bg-panel shadow-2xl py-1"
+                  className="fixed z-50 rounded-xl border border-line bg-panel shadow-2xl py-1"
+                  style={{
+                    top: `${notifyMenuPos.top}px`,
+                    left: `${notifyMenuPos.left}px`,
+                    width: "min(224px, calc(100vw - 20px))",
+                  }}
                   role="menu"
                   aria-label={t("shell.notificationsMenuAria")}
                   data-testid="notify-menu"

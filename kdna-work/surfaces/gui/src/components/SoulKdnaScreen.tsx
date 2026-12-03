@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "./Icon";
-import { decodeBase64ToBytes, isTauri, saveKdnaOriginal } from "../tauri";
-import type { ExternalReaderOpenInput } from "./KdnaEmbeddedReader/kdnaReaderTypes";
+import { claimKdnaDialog, decodeBase64ToBytes, isTauri, saveKdnaOriginal, startWindowDrag } from "../tauri";
+import { sanitizeReaderFileName, type ExternalReaderOpenInput } from "./KdnaEmbeddedReader/kdnaReaderTypes";
 import {
   authenticateOsUser,
   bootstrapSoul,
@@ -19,12 +19,14 @@ import {
   type SoulStatus,
   type SoulTopic,
 } from "../api/soulMemoryNotes";
+import "./KdnaEmbeddedReader/kdnaReaderSurface.css";
 import "./SoulKdnaScreen.css";
 
 export interface SoulKdnaScreenProps {
   active?: boolean;
   onBack?: () => void;
   onOpenInReader?: (file: ExternalReaderOpenInput) => void;
+  onOpenLocalKdna?: () => void;
   onStatusChanged?: (status: SoulStatus) => void;
 }
 
@@ -67,6 +69,7 @@ export function SoulKdnaScreen({
   active = true,
   onBack,
   onOpenInReader,
+  onOpenLocalKdna,
   onStatusChanged,
 }: SoulKdnaScreenProps) {
   const { t, i18n } = useTranslation();
@@ -252,12 +255,33 @@ export function SoulKdnaScreen({
         kind: "bytes",
         fileName: res.filename || "soul.kdna",
         bytes: res.bytes,
+        title: t("kdnaLibrary.real.soulBookTitle"),
+        version: res.version || status?.version,
         sha256: res.sha256,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : t("soulScreen.openReaderFailed"));
     } finally {
       setOpeningReader(false);
+    }
+  };
+
+  const handleOpenLocalKdna = async () => {
+    if (onOpenLocalKdna) {
+      onOpenLocalKdna();
+      return;
+    }
+    if (isTauri() && onOpenInReader) {
+      const claimed = await claimKdnaDialog();
+      if (claimed.length > 0) {
+        onOpenInReader({
+          kind: "selection",
+          selectionId: claimed[0].selectionId,
+          fileName: sanitizeReaderFileName(claimed[0].fileName),
+          sizeBytes: claimed[0].sizeBytes,
+          sha256: claimed[0].sha256,
+        });
+      }
     }
   };
 
@@ -374,7 +398,81 @@ export function SoulKdnaScreen({
   const exportReceipts = status?.export_receipts ?? [];
 
   return (
-    <section className="soul-screen" data-testid="soul-kdna-screen">
+    <div className="soul-surface" data-testid="soul-kdna-screen">
+      {/* Unified 48px Top Bar — identical chrome grammar to Embedded Reader */}
+      <div className="kdna-reader-surface soul-topbar-surface">
+        <div
+          className="kdna-reader-tabbar"
+          data-testid="soul-topbar"
+          data-tauri-drag-region
+          onPointerDown={(event) => {
+            if (event.button === 0 && event.target === event.currentTarget) {
+              startWindowDrag();
+            }
+          }}
+        >
+          {onBack && (
+            <>
+              <button
+                type="button"
+                className="kdna-reader-back-btn"
+                data-testid="soul-back-btn"
+                aria-label={t("soulScreen.backToLibrary")}
+                title={t("soulScreen.backToLibrary")}
+                onClick={onBack}
+              >
+                <Icon name="arrowLeft" size={15} />
+                <span>{t("kdnaReader.backShort")}</span>
+              </button>
+              <span className="kdna-reader-bar-sep" aria-hidden="true" />
+            </>
+          )}
+
+          <div
+            className="kdna-reader-tablist is-single"
+            data-tauri-drag-region
+            onPointerDown={(event) => {
+              if (event.button === 0 && event.target === event.currentTarget) {
+                startWindowDrag();
+              }
+            }}
+          >
+            <div className="kdna-reader-tab is-active is-single">
+              <span className="kdna-reader-tab-select is-static">
+                {status?.encrypted !== false && <Icon name="shield" size={12} />}
+                <span className="kdna-reader-tab-title" data-testid="soul-topbar-title">
+                  {t("kdnaLibrary.real.soulBookTitle")}
+                </span>
+                {status?.initialized && status.version && (
+                  <span className="kdna-reader-tab-ver" data-testid="soul-topbar-version">
+                    v{status.version}
+                  </span>
+                )}
+                {status?.encrypted !== false && (
+                  <span className="kdna-reader-tab-badge" data-testid="soul-topbar-badge">
+                    {t("soulScreen.encryptedBadge")}
+                  </span>
+                )}
+              </span>
+            </div>
+          </div>
+
+          <div className="kdna-reader-tabbar-actions">
+            <button
+              type="button"
+              className="kdna-reader-btn kdna-reader-ghost-btn"
+              data-testid="soul-open-local-kdna"
+              onClick={() => void handleOpenLocalKdna()}
+            >
+              <Icon name="folder" size={13} />
+              {t("kdnaReader.openLocal")}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="soul-screen-scroll hairline-scroll">
+        <section className="soul-screen">
       {/* Hero Card */}
       <header className="soul-hero" data-testid="soul-hero-card">
         <div className="soul-hero-head">
@@ -472,17 +570,6 @@ export function SoulKdnaScreen({
             </span>
           </div>
           <div className="soul-hero-actions">
-            {onBack && (
-              <button
-                type="button"
-                className="soul-btn"
-                data-testid="soul-back-btn"
-                onClick={onBack}
-              >
-                <Icon name="arrowLeft" size={14} />
-                {t("soulScreen.backToLibrary")}
-              </button>
-            )}
             {status?.initialized && onOpenInReader && (
               <button
                 type="button"
@@ -1156,6 +1243,8 @@ export function SoulKdnaScreen({
           </div>
         </div>
       )}
-    </section>
+        </section>
+      </div>
+    </div>
   );
 }

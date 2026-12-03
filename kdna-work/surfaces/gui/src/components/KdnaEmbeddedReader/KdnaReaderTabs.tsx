@@ -6,6 +6,7 @@ import { Icon } from "../Icon";
 import { KdnaReaderHost } from "./KdnaReaderHost";
 import {
   isBuiltInDescriptor,
+  isSoulFileName,
   sanitizeReaderFileName,
   type ExternalReaderOpenInput,
   type ReaderTabItem,
@@ -181,7 +182,9 @@ export function KdnaReaderTabs({
 
   const sourceBadge = (tab: ReaderTabItem): string => {
     if (isBuiltInDescriptor(tab.descriptor, tab)) return t("kdnaReader.sourceBuiltIn");
-    if (tab.descriptor.kind === "library-protected") return t("kdnaReader.sourceProtected");
+    if (tab.descriptor.kind === "library-protected" || tab.protected || isSoulFileName(tab.fileName)) {
+      return t("kdnaReader.sourceProtected");
+    }
     if (tab.descriptor.kind === "library-public") return "";
     return t("kdnaReader.sourceLocal");
   };

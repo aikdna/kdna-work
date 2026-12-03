@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "./Icon";
 import { PageShell } from "./PageShell";
@@ -10,21 +10,28 @@ import {
 } from "./KdnaWorkspace";
 import { SoulKdnaScreen } from "./SoulKdnaScreen";
 import { KdnaNotesView, type NotesStudioSeedPayload } from "./KdnaNotesView";
+import { claimKdnaDialog, isTauri } from "../tauri";
+import { readDroppedKdnaFiles } from "../openFile";
 import type { SoulStatus } from "../api/soulMemoryNotes";
 import type { AssetTaskRerunPayload } from "../api/kdnaFeedback";
 import type { JourneyPreviewController } from "./KdnaJourneyPreview";
-import type { ExternalReaderOpenInput, StartTaskJudgmentOptions } from "./KdnaEmbeddedReader/kdnaReaderTypes";
+import {
+  sanitizeReaderFileName,
+  type ExternalReaderOpenInput,
+  type StartTaskJudgmentOptions,
+} from "./KdnaEmbeddedReader/kdnaReaderTypes";
 
 export type { CreationStudioSeed };
 
 /**
  * Unified KDNA Mode shell.
- * Hosts the Judgment Asset Library, Soul KDNA Cognitive Mirror (Book #1),
+ * Hosts the Judgment Asset Library, Soul KDNA Cognitive Mirror,
  * Fragmented Notes (with AI Organize + 8s Undo), Creation Studio, and Embedded Reader Tabs.
  */
 export function KdnaPanel({
   active = true,
   assetRequest,
+  onAssetRequestHandled,
   externalOpenRequest,
   onExternalOpenHandled,
   readerJumpRequest,
@@ -57,6 +64,7 @@ export function KdnaPanel({
   onSoulHandled?: () => void;
   onSoulStatusChanged?: (status: SoulStatus) => void;
   assetRequest?: KdnaWorkspaceRequest;
+  onAssetRequestHandled?: (key: number) => void;
   externalOpenRequest?: { key: number; files: ExternalReaderOpenInput[] };
   onExternalOpenHandled?: (key: number) => void;
   readerJumpRequest?: KdnaReaderJumpRequest;
@@ -73,14 +81,17 @@ export function KdnaPanel({
 }) {
   const { t } = useTranslation();
   const [workspaceView, setWorkspaceView] = useState("manage");
-  const [manageKey, setManageKey] = useState(0);
   const [panelOverlay, setPanelOverlay] = useState<"none" | "soul" | "notes">("none");
   const [studioSeed, setStudioSeed] = useState<CreationStudioSeed | null>(null);
-  const [seedCreateKey, setSeedCreateKey] = useState(0);
-  const [soulReaderOpen, setSoulReaderOpen] = useState<{
-    key: number;
-    files: ExternalReaderOpenInput[];
-  } | null>(null);
+  const [forwardedRequest, setForwardedRequest] = useState<KdnaWorkspaceRequest | undefined>(undefined);
+  const [workspaceExternalOpen, setWorkspaceExternalOpen] = useState<
+    { key: number; files: ExternalReaderOpenInput[] } | undefined
+  >(undefined);
+
+  const workspaceReqSeqRef = useRef(0);
+  const extOpenSeqRef = useRef(0);
+  const readerReturnTargetRef = useRef<"library" | "soul">("library");
+  const localFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const effectiveReportedView =
     panelOverlay === "notes"
@@ -93,17 +104,20 @@ export function KdnaPanel({
     onViewChange?.(effectiveReportedView);
   }, [effectiveReportedView, onViewChange]);
 
-  // Route sidebar/App assetRequest into Notes overlay vs KdnaWorkspace pillars.
+  // Route sidebar/App assetRequest into Notes overlay vs KdnaWorkspace pillars (consumed once per key).
   const handledAssetReqKey = useRef(0);
   useEffect(() => {
     if (!assetRequest?.key || assetRequest.key === handledAssetReqKey.current) return;
     handledAssetReqKey.current = assetRequest.key;
+    onAssetRequestHandled?.(assetRequest.key);
+    readerReturnTargetRef.current = "library";
     if (assetRequest.view === "notes" && !assetRequest.path) {
       setPanelOverlay("notes");
     } else {
       setPanelOverlay("none");
+      setForwardedRequest({ ...assetRequest, key: ++workspaceReqSeqRef.current });
     }
-  }, [assetRequest]);
+  }, [assetRequest, onAssetRequestHandled]);
 
   // Direct jump to Soul KDNA Cognitive Mirror from App (e.g. candidate pill or active-context chip).
   const handledSoulKey = useRef(0);
@@ -115,34 +129,56 @@ export function KdnaPanel({
     }
   }, [openSoulKey, onSoulHandled]);
 
-  // Clear overlays when caller explicitly navigates to library, create, reader jump, or external file.
-  const prevCreateKey = useRef(openCreateKey);
+  // Clear overlays and route explicitly when caller increments create / library / reader-jump / external-open keys.
+  const prevCreateKey = useRef(0);
   useEffect(() => {
-    if (openCreateKey !== prevCreateKey.current) {
+    if (openCreateKey > 0 && openCreateKey !== prevCreateKey.current) {
       prevCreateKey.current = openCreateKey;
-      if (openCreateKey > 0) setPanelOverlay("none");
+      readerReturnTargetRef.current = "library";
+      setPanelOverlay("none");
+      setForwardedRequest({ key: ++workspaceReqSeqRef.current, view: "create" });
     }
   }, [openCreateKey]);
 
-  const prevLibraryKey = useRef(openLibraryKey);
+  const prevLibraryKey = useRef(0);
   useEffect(() => {
-    if (openLibraryKey !== prevLibraryKey.current) {
+    if (openLibraryKey > 0 && openLibraryKey !== prevLibraryKey.current) {
       prevLibraryKey.current = openLibraryKey;
-      if (openLibraryKey > 0) setPanelOverlay("none");
+      readerReturnTargetRef.current = "library";
+      setPanelOverlay("none");
+      setForwardedRequest({ key: ++workspaceReqSeqRef.current, view: "manage" });
     }
   }, [openLibraryKey]);
 
+  const prevReaderJumpKey = useRef(0);
   useEffect(() => {
-    if (readerJumpRequest?.key) setPanelOverlay("none");
-  }, [readerJumpRequest?.key]);
-
-  useEffect(() => {
-    if (externalOpenRequest?.key && externalOpenRequest.files.length > 0) {
+    if (readerJumpRequest?.key && readerJumpRequest.key !== prevReaderJumpKey.current) {
+      prevReaderJumpKey.current = readerJumpRequest.key;
+      readerReturnTargetRef.current = "library";
       setPanelOverlay("none");
     }
-  }, [externalOpenRequest]);
+  }, [readerJumpRequest?.key]);
 
-  // Listen for Book #1 Soul KDNA clicks from KdnaRealLibrarySection even before/after prop handoff.
+  const handledAppExternalKey = useRef(0);
+  useEffect(() => {
+    if (
+      !externalOpenRequest?.key ||
+      !externalOpenRequest.files.length ||
+      externalOpenRequest.key === handledAppExternalKey.current
+    ) {
+      return;
+    }
+    handledAppExternalKey.current = externalOpenRequest.key;
+    readerReturnTargetRef.current = "library";
+    setPanelOverlay("none");
+    setWorkspaceExternalOpen({
+      key: ++extOpenSeqRef.current,
+      files: externalOpenRequest.files,
+    });
+    onExternalOpenHandled?.(externalOpenRequest.key);
+  }, [externalOpenRequest, onExternalOpenHandled]);
+
+  // Listen for Soul KDNA card clicks from KdnaRealLibrarySection even before/after prop handoff.
   useEffect(() => {
     const onOpenSoulEvent = (event: Event) => {
       if (!active) return;
@@ -157,6 +193,7 @@ export function KdnaPanel({
   // or external seed handoff (even while KdnaPanel is hidden behind Work/Chat).
   useEffect(() => {
     const onOpenStudioEvent = () => {
+      readerReturnTargetRef.current = "library";
       setPanelOverlay("none");
     };
     window.addEventListener("coworker:open-creation-studio", onOpenStudioEvent);
@@ -164,7 +201,10 @@ export function KdnaPanel({
   }, []);
 
   useEffect(() => {
-    if (initialSeed) setPanelOverlay("none");
+    if (initialSeed) {
+      readerReturnTargetRef.current = "library";
+      setPanelOverlay("none");
+    }
   }, [initialSeed]);
 
   const handledSample = useRef(0);
@@ -176,8 +216,9 @@ export function KdnaPanel({
   }, [active, openSampleKey, onSampleHandled]);
 
   const returnToLibrary = useCallback(() => {
+    readerReturnTargetRef.current = "library";
     setPanelOverlay("none");
-    setManageKey((key) => key + 1);
+    setForwardedRequest({ key: ++workspaceReqSeqRef.current, view: "manage" });
   }, []);
 
   const handleOpenSoul = useCallback(() => {
@@ -185,11 +226,67 @@ export function KdnaPanel({
   }, []);
 
   const handleOpenSoulInReader = useCallback((file: ExternalReaderOpenInput) => {
+    readerReturnTargetRef.current = "soul";
     setPanelOverlay("none");
-    setSoulReaderOpen((prev) => ({
-      key: (prev?.key ?? 0) + 1,
+    setWorkspaceExternalOpen({
+      key: ++extOpenSeqRef.current,
       files: [file],
-    }));
+    });
+  }, []);
+
+  const handlePickLocalKdna = useCallback(async () => {
+    if (isTauri()) {
+      const claimed = await claimKdnaDialog();
+      if (claimed.length > 0) {
+        readerReturnTargetRef.current = "library";
+        setPanelOverlay("none");
+        setWorkspaceExternalOpen({
+          key: ++extOpenSeqRef.current,
+          files: claimed.map((file) => ({
+            kind: "selection" as const,
+            selectionId: file.selectionId,
+            fileName: sanitizeReaderFileName(file.fileName),
+            sizeBytes: file.sizeBytes,
+            sha256: file.sha256,
+          })),
+        });
+      }
+      return;
+    }
+    localFileInputRef.current?.click();
+  }, []);
+
+  const handleLocalFileInputChange = useCallback(async (event: ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files;
+    if (!files?.length) return;
+    const loaded = await readDroppedKdnaFiles(files);
+    event.target.value = "";
+    if (loaded.length > 0) {
+      readerReturnTargetRef.current = "library";
+      setPanelOverlay("none");
+      setWorkspaceExternalOpen({
+        key: ++extOpenSeqRef.current,
+        files: loaded.map((item) => ({
+          kind: "bytes" as const,
+          fileName: sanitizeReaderFileName(item.name),
+          bytes: item.bytes,
+        })),
+      });
+    }
+  }, []);
+
+  const handleBackFromReader = useCallback(() => {
+    if (readerReturnTargetRef.current === "soul") {
+      readerReturnTargetRef.current = "library";
+      setPanelOverlay("soul");
+    } else {
+      setPanelOverlay("none");
+    }
+  }, []);
+
+  const handleAllReaderTabsClosed = useCallback(() => {
+    readerReturnTargetRef.current = "library";
+    setPanelOverlay("none");
   }, []);
 
   const handleStartCreationFromNotes = useCallback((seed: NotesStudioSeedPayload) => {
@@ -199,45 +296,33 @@ export function KdnaPanel({
       noteItems: seed.noteItems,
       sourceAssetId: seed.sourceAssetId,
     });
+    readerReturnTargetRef.current = "library";
     setPanelOverlay("none");
-    setSeedCreateKey((key) => key + 1);
+    setForwardedRequest({ key: ++workspaceReqSeqRef.current, view: "create" });
   }, []);
 
-  const workspaceRequest: KdnaWorkspaceRequest | undefined =
-    seedCreateKey > 0 &&
-    seedCreateKey + 200000 > (assetRequest?.key ?? 0) &&
-    seedCreateKey + 200000 > openCreateKey + 100000
-      ? { key: seedCreateKey + 200000, view: "create" }
-      : openCreateKey > 0 && (!assetRequest?.key || openCreateKey > assetRequest.key)
-        ? { key: openCreateKey + 100000, view: "create" }
-        : assetRequest?.view === "notes"
-          ? undefined
-          : assetRequest;
-
-  const mergedExternalOpen =
-    soulReaderOpen && soulReaderOpen.files.length > 0 ? soulReaderOpen : externalOpenRequest;
-
-  const handleExternalOpenHandled = useCallback(
-    (handledKey: number) => {
-      if (soulReaderOpen && soulReaderOpen.key === handledKey) {
-        setSoulReaderOpen(null);
-      } else {
-        onExternalOpenHandled?.(handledKey);
-      }
-    },
-    [soulReaderOpen, onExternalOpenHandled],
-  );
+  const handleWorkspaceExternalHandled = useCallback((handledKey: number) => {
+    setWorkspaceExternalOpen((prev) => (prev?.key === handledKey ? undefined : prev));
+  }, []);
 
   const isReaderView = panelOverlay === "none" && workspaceView === "reader";
+  const isSoulView = panelOverlay === "soul";
   const isStudioView = panelOverlay === "none" && workspaceView === "studio";
-  const showLibraryTrail = panelOverlay !== "none" || (workspaceView !== "manage" && !isReaderView);
+  const showLibraryTrail =
+    panelOverlay === "notes" || (panelOverlay === "none" && workspaceView !== "manage" && !isReaderView);
 
   return (
     <PageShell
       preserveBodyTop
       testId="kdna-panel"
       width="max-w-6xl"
-      className={`kdna-mode-shell${isStudioView ? " kdna-studio-shell" : isReaderView ? " kdna-reader-shell" : ""}`}
+      className={`kdna-mode-shell${
+        isStudioView
+          ? " kdna-studio-shell"
+          : isReaderView || isSoulView
+            ? " kdna-reader-shell"
+            : ""
+      }`}
       trail={
         showLibraryTrail && (
           <button
@@ -252,11 +337,22 @@ export function KdnaPanel({
         )
       }
     >
+      <input
+        ref={localFileInputRef}
+        type="file"
+        accept=".kdna"
+        multiple
+        hidden
+        data-testid="kdna-panel-local-file-input"
+        onChange={(event) => void handleLocalFileInputChange(event)}
+      />
+
       {panelOverlay === "soul" && (
         <SoulKdnaScreen
           active={active && panelOverlay === "soul"}
           onBack={returnToLibrary}
           onOpenInReader={handleOpenSoulInReader}
+          onOpenLocalKdna={() => void handlePickLocalKdna()}
           onStatusChanged={onSoulStatusChanged}
         />
       )}
@@ -273,12 +369,11 @@ export function KdnaPanel({
           onViewChange={setWorkspaceView}
           onReaderTabCountChange={onReaderTabCountChange}
           active={active && panelOverlay === "none"}
-          assetRequest={workspaceRequest}
-          externalOpenRequest={mergedExternalOpen}
-          onExternalOpenHandled={handleExternalOpenHandled}
+          assetRequest={forwardedRequest}
+          externalOpenRequest={workspaceExternalOpen}
+          onExternalOpenHandled={handleWorkspaceExternalHandled}
           readerJumpRequest={readerJumpRequest}
           onReaderJumpHandled={onReaderJumpHandled}
-          openLibraryKey={openLibraryKey + manageKey}
           onAssetOpened={onAssetOpened}
           ownerId={ownerId}
           onStartTask={onStartTask}
@@ -289,6 +384,8 @@ export function KdnaPanel({
             else onSeedConsumed?.();
           }}
           onOpenSoul={handleOpenSoul}
+          onBackFromReader={handleBackFromReader}
+          onAllReaderTabsClosed={handleAllReaderTabsClosed}
         />
       </div>
     </PageShell>

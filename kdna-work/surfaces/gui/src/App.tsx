@@ -188,7 +188,11 @@ import { LoginWall } from "./components/LoginWall";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { UpdateCenter } from "./components/UpdateCenter";
 import { isKdnaFileName, listenPendingOpenKdna, readDroppedKdnaFiles } from "./openFile";
-import type { ExternalReaderOpenInput, StartTaskJudgmentOptions } from "./components/KdnaEmbeddedReader/kdnaReaderTypes";
+import {
+  KDNA_CLOSE_RECENT_EVENT,
+  type ExternalReaderOpenInput,
+  type StartTaskJudgmentOptions,
+} from "./components/KdnaEmbeddedReader/kdnaReaderTypes";
 import { ApprovalCard, type PlannedJudgmentTarget } from "./components/ApprovalCard";
 import { DirectoryRequestCard } from "./components/DirectoryRequestCard";
 import { PlanCard } from "./components/PlanCard";
@@ -4091,6 +4095,40 @@ export function App() {
       (rawSurface !== "employee" || employeeHistoryReady),
   });
   const kdnaScope = JSON.stringify([draftOwner, wallCheckEpoch, workspace || ""]);
+  const handleKdnaAssetOpened = useCallback(
+    (asset: { path: string; name: string }) => {
+      setKdnaRecent((value) => ({
+        scope: kdnaScope,
+        assets: [
+          asset,
+          ...(value.scope === kdnaScope ? value.assets : []).filter((a) => a.path !== asset.path),
+        ].slice(0, 8),
+      }));
+    },
+    [kdnaScope],
+  );
+  const handleKdnaAssetRequestHandled = useCallback((handledKey: number) => {
+    setKdnaAssetRequest((prev) => (prev.key === handledKey ? { key: prev.key } : prev));
+  }, []);
+  const handleKdnaExternalOpenHandled = useCallback((handledKey: number) => {
+    setKdnaExternalOpen((prev) => (prev.key === handledKey ? { key: prev.key, files: [] } : prev));
+  }, []);
+  const handleKdnaReaderJumpHandled = useCallback((handledKey: number) => {
+    setKdnaReaderJump((prev) => (prev?.key === handledKey ? null : prev));
+  }, []);
+  useEffect(() => {
+    const onCloseRecent = (event: Event) => {
+      const targetPath = (event as CustomEvent<{ path?: string }>).detail?.path;
+      if (!targetPath) return;
+      setKdnaRecent((value) => {
+        if (value.scope !== kdnaScope) return value;
+        const filtered = value.assets.filter((a) => a.path !== targetPath);
+        return filtered.length === value.assets.length ? value : { ...value, assets: filtered };
+      });
+    };
+    window.addEventListener(KDNA_CLOSE_RECENT_EVENT, onCloseRecent);
+    return () => window.removeEventListener(KDNA_CLOSE_RECENT_EVENT, onCloseRecent);
+  }, [kdnaScope]);
   const openNotesScreen = useCallback(() => {
     setKdnaAssetRequest((value) => ({ key: value.key + 1, view: "notes", scope: kdnaScope }));
     setSurface("kdna");
@@ -4882,16 +4920,13 @@ export function App() {
         <KdnaPanel key={kdnaScope} active={kdnaMode} onViewChange={setKdnaCurrentView}
           ownerId={assistant.snapshot?.authenticated ? assistant.snapshot.identity?.id || "" : ""}
           assetRequest={kdnaAssetRequest.scope === kdnaScope ? kdnaAssetRequest : undefined}
+          onAssetRequestHandled={handleKdnaAssetRequestHandled}
           externalOpenRequest={kdnaExternalOpen.files.length ? kdnaExternalOpen : undefined}
-          onExternalOpenHandled={(handledKey) => {
-            setKdnaExternalOpen((prev) => (prev.key === handledKey ? { key: prev.key, files: [] } : prev));
-          }}
+          onExternalOpenHandled={handleKdnaExternalOpenHandled}
           readerJumpRequest={kdnaReaderJump ?? undefined}
-          onReaderJumpHandled={(handledKey) => {
-            setKdnaReaderJump((prev) => (prev?.key === handledKey ? null : prev));
-          }}
+          onReaderJumpHandled={handleKdnaReaderJumpHandled}
           onReaderTabCountChange={setKdnaReaderTabCount}
-          onAssetOpened={(asset) => setKdnaRecent(value => ({scope:kdnaScope, assets:[asset, ...(value.scope === kdnaScope ? value.assets : []).filter(a => a.path !== asset.path)].slice(0,8)}))}
+          onAssetOpened={handleKdnaAssetOpened}
           onSampleHandled={() => setKdnaSampleKey(0)}
           openCreateKey={kdnaCreateKey} openLibraryKey={kdnaLibraryKey} openSampleKey={kdnaSampleKey}
           openSoulKey={kdnaSoulKey}

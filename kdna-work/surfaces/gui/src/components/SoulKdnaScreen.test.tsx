@@ -171,16 +171,34 @@ describe("SoulKdnaScreen Cognitive Mirror", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const onOpenInReader = vi.fn();
-    render(<SoulKdnaScreen active onOpenInReader={onOpenInReader} />);
+    const onBack = vi.fn();
+    const onOpenLocalKdna = vi.fn();
+    render(
+      <SoulKdnaScreen
+        active
+        onBack={onBack}
+        onOpenInReader={onOpenInReader}
+        onOpenLocalKdna={onOpenLocalKdna}
+      />,
+    );
 
-    // Hero renders version badge & encrypted badge INSIDE screen
+    // Unified 48px topbar & Hero render version badge, encrypted badge, and ZERO Book #1 jargon
     expect(await screen.findByTestId("soul-version-badge")).toBeTruthy();
     expect(screen.getByTestId("soul-version-badge").textContent).toBe("v1.0.2");
     expect(screen.getByTestId("soul-encrypted-badge").textContent).toContain("已加密");
+    expect(screen.getByTestId("soul-topbar")).toBeTruthy();
+    expect(screen.getByTestId("soul-topbar-title").textContent).toContain("灵魂 KDNA");
+    expect(screen.getByTestId("soul-topbar-version").textContent).toBe("v1.0.2");
+    expect(screen.getByTestId("soul-topbar-badge").textContent).toContain("已加密");
+    fireEvent.click(screen.getByTestId("soul-open-local-kdna"));
+    expect(onOpenLocalKdna).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId("soul-back-btn"));
+    expect(onBack).toHaveBeenCalledTimes(1);
 
-    // STRICT COGNITIVE MIRROR INVARIANT: ZERO manual creation forms/inputs/textareas on screen!
+    // STRICT COGNITIVE MIRROR INVARIANT: ZERO manual creation forms/inputs/textareas AND ZERO Book #1 jargon!
     const root = screen.getByTestId("soul-kdna-screen");
     expect(root.querySelectorAll("input, textarea, form").length).toBe(0);
+    expect(root.textContent).not.toContain("Book #1");
 
     // 1-tap Confirm candidate (no editing popup)
     const confirmBtns = screen.getAllByTestId("soul-candidate-confirm");

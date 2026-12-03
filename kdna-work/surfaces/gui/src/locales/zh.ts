@@ -4212,7 +4212,7 @@ export const zh = {
     menuAutoExtract: "自动提炼洞察",
     menuForkExport: "安全导出分叉副本",
     menuTechInfo: "密钥与技术信息",
-    mirrorBadge: "认知镜面 · Book #1",
+    mirrorBadge: "认知镜像",
     moreActions: "更多 Soul 选项",
     openInReader: "在精读阅读器中打开",
     openReaderFailed: "暂时无法在阅读器中读取 Soul KDNA。",

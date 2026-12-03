@@ -4231,7 +4231,7 @@ export const en = {
     menuAutoExtract: "Auto-discover insights",
     menuForkExport: "Secure fork export",
     menuTechInfo: "Key & technical details",
-    mirrorBadge: "Cognitive Mirror · Book #1",
+    mirrorBadge: "Cognitive Mirror",
     moreActions: "More Soul options",
     openInReader: "Open in Embedded Reader",
     openReaderFailed: "Could not open Soul KDNA in the reader.",
