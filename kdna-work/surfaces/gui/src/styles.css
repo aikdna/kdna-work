@@ -129,6 +129,11 @@
   --shadow-1: 0 1px 2px rgba(16, 18, 22, 0.05);
   --shadow-2: 0 2px 8px rgba(16, 18, 22, 0.07), 0 1px 2px rgba(16, 18, 22, 0.05);
   --shadow-3: 0 8px 24px rgba(16, 18, 22, 0.1), 0 2px 6px rgba(16, 18, 22, 0.06);
+  /* Floating composer card — borderless elevation, deeper shadow on focus. */
+  --composer-surface: #ffffff;
+  --composer-surface-focus: #ffffff;
+  --composer-shadow: 0 2px 10px rgba(16, 18, 22, 0.05), 0 1px 3px rgba(16, 18, 22, 0.04);
+  --composer-shadow-focus: 0 12px 32px rgba(16, 18, 22, 0.12), 0 4px 12px rgba(16, 18, 22, 0.06);
 
   /* Motion — brief caps every transition at 200ms. fast = micro feedback
      (hover/press), base = state swaps. Easing is one shared curve. */
@@ -221,6 +226,10 @@ html[data-theme="dark"] {
   --shadow-1: 0 0 0 1px rgba(255, 255, 255, 0.03);
   --shadow-2: 0 2px 10px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.03);
   --shadow-3: 0 12px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --composer-surface: #1b1f27;
+  --composer-surface-focus: #202530;
+  --composer-shadow: 0 4px 16px rgba(0, 0, 0, 0.28), 0 1px 4px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --composer-shadow-focus: 0 14px 36px rgba(0, 0, 0, 0.56), 0 4px 14px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.09);
 }
 
 * { box-sizing: border-box; }
@@ -959,11 +968,19 @@ button.btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(-
   background: transparent; color: var(--ink); min-height: 90px; max-height: 180px; overflow: hidden;
 }
 .composer textarea::placeholder { color: var(--faint); }
-.composer-wrap:not(.assistant-composer) .composer:not(.dragging) {
-  border-color: color-mix(in srgb, var(--faint) 75%, var(--line-strong));
+.composer {
+  border: none;
+  outline: none;
+  background: var(--composer-surface);
+  box-shadow: var(--composer-shadow);
+  transition:
+    box-shadow var(--dur-base) var(--ease),
+    background-color var(--dur-base) var(--ease);
 }
-.composer-wrap:not(.assistant-composer) .composer:has(textarea:focus-visible) {
-  outline: 2px solid var(--accent); outline-offset: 1px;
+.composer:focus-within {
+  outline: none;
+  background: var(--composer-surface-focus);
+  box-shadow: var(--composer-shadow-focus);
 }
 /* ── Composer, regrouped (step 5 / D16, 2026-09-16) ────────────────────────────────────────
    The row inside the box is two groups — what goes in (＋ / 空间 / 权限) and what happens next
@@ -1020,7 +1037,7 @@ button.btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(-
 /* First-screen context is the input card's bottom layer. The shared textarea sizing remains
    unchanged; settings and their menus stay in normal flow without clipping the popovers. */
 .main-chat.first-screen .composer-wrap { padding-top: var(--space-5); }
-.main-chat.first-screen .composer { max-width: 720px; border-radius: 18px; border-color: var(--line-strong); box-shadow: var(--shadow-1); }
+.main-chat.first-screen .composer { max-width: 720px; border-radius: 18px; }
 .composer-ephemeral-banner {
   width: 100%; max-width: 48rem; margin-inline: auto; box-sizing: border-box;
 }
@@ -1028,8 +1045,8 @@ button.btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(-
 .composer-strip {
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
   margin: 0; padding: 7px 10px 8px;
-  border-top: 1px solid var(--line); border-radius: 0 0 17px 17px;
-  background: color-mix(in srgb, var(--paper) 45%, var(--panel));
+  border-top: 1px solid color-mix(in srgb, var(--ink) 6%, transparent); border-radius: 0 0 18px 18px;
+  background: color-mix(in srgb, var(--paper) 28%, transparent);
 }
 .composer-strip > * { min-width: 0; max-width: 100%; }
 .composer-strip .composer-setting-trigger { max-width: min(240px, 100%); }
@@ -2397,7 +2414,7 @@ button.btn.ghost:hover { color: var(--ink); }
 .ob-skipwarn-actions { display: flex; gap: 8px; }
 
 /* ---- Attachments ----------------------------------------------------------- */
-.composer.dragging { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.composer.dragging { box-shadow: var(--composer-shadow-focus), 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
 .attach-chip {
   position: relative; display: inline-flex; align-items: center; gap: 6px;
   border: 1px solid var(--line-strong); border-radius: 9px; background: var(--paper);

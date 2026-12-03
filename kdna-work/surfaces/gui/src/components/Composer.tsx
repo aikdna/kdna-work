@@ -1025,7 +1025,7 @@ export function Composer(props: Props) {
           // Step 15 (D28): `rounded-2xl` (16px) → 18px, the radius measured off the reference
           // card's top-left corner arc. See `.composer textarea` in styles.css for the rest of
           // the body-parity work.
-          "composer max-w-3xl mx-auto rounded-[18px] border border-line bg-panel shadow-sm" +
+          "composer max-w-3xl mx-auto rounded-[18px]" +
           (dragging ? " dragging" : "")
         }
         onDragOver={(e) => {

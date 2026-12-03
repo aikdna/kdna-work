@@ -161,7 +161,7 @@
 .assistant-setting-row fieldset { border:0; padding:0; min-width:0; max-width:80%; }
 .assistant-setting-row fieldset:disabled { opacity:.55; }
 .assistant-session-settings .bottom-full { top:calc(100% + 6px); bottom:auto; }
-.assistant-composer .composer { position:relative; display:flex; align-items:flex-end; flex-wrap:wrap; gap:8px; min-height:58px; padding:8px; border-radius:30px; max-width:960px; box-shadow:0 2px 9px #0001; }
+.assistant-composer .composer { position:relative; display:flex; align-items:flex-end; flex-wrap:wrap; gap:8px; min-height:58px; padding:8px; border-radius:30px; max-width:960px; }
 .assistant-composer .composer textarea { order:2; flex:1; min-width:0; width:auto; padding:8px 4px; font-size:15px; line-height:24px; min-height:40px; }
 .assistant-composer .composer-row, .assistant-composer .composer-row-left { display:contents; }
 .assistant-composer .composer-row > .ml-auto { display:none; }
