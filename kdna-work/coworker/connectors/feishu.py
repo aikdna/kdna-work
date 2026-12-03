@@ -27,7 +27,13 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlsplit
 
-from .base import BasePlatformAdapter, MessageEvent, SendResult, SessionSource
+from .base import (
+    BasePlatformAdapter,
+    InteractionEvent,
+    MessageEvent,
+    SendResult,
+    SessionSource,
+)
 
 logger = logging.getLogger("coworker.connectors.feishu")
 
@@ -644,7 +650,11 @@ class FeishuAdapter(BasePlatformAdapter):
         self._listen_task: Optional[asyncio.Task] = None
         self._ping_task: Optional[asyncio.Task] = None
         self._closing = False
+        self._reconnects: int = 0
+        self._wake_event = asyncio.Event()
+        self._force_immediate_reconnect = False
         self._seen_events: "OrderedDict[str, float]" = OrderedDict()
+        self._recent_dm_chats: "OrderedDict[str, float]" = OrderedDict()
         # msg_key -> (updated_monotonic, expected_total, parts_by_seq, cumulative_bytes)
         self._fragments: "OrderedDict[str, tuple[float, int, dict[int, bytes], int]]" = OrderedDict()
 
@@ -751,7 +761,8 @@ class FeishuAdapter(BasePlatformAdapter):
                 await asyncio.sleep(self._ping_interval)
             except asyncio.CancelledError:
                 break
-            if self._closing or self._ws is None:
+            ws = self._ws
+            if self._closing or ws is None:
                 continue
             ping = FeishuWsFrame(
                 service=self._service_id,
@@ -759,11 +770,24 @@ class FeishuAdapter(BasePlatformAdapter):
                 headers=[("type", "ping")],
             )
             try:
-                await self._ws.send(encode_ws_frame(ping))
+                await ws.send(encode_ws_frame(ping))
             except asyncio.CancelledError:
                 break
             except Exception as exc:
-                logger.debug("feishu ping failed: %s", self._safe_error(exc))
+                # Never swallow a dead-socket ping failure: close the stale socket immediately
+                # so `_listen_loop` breaks out and establishes a fresh Long Connection.
+                logger.warning(
+                    "feishu ping failed — closing dead socket to trigger immediate reconnect: %s",
+                    self._safe_error(exc),
+                )
+                if self._ws is ws:
+                    self._ws = None
+                try:
+                    await ws.close()
+                except Exception:
+                    pass
+                self._force_immediate_reconnect = True
+                self._wake_event.set()
 
     async def _listen_loop(self, initial_url: str) -> None:
         import websockets
@@ -799,10 +823,17 @@ class FeishuAdapter(BasePlatformAdapter):
                         pass
                     self._ws = None
             if not self._closing:
-                try:
-                    await asyncio.sleep(self._reconnect_interval)
-                except asyncio.CancelledError:
-                    break
+                if not self._force_immediate_reconnect:
+                    self._wake_event.clear()
+                    try:
+                        await asyncio.wait_for(
+                            self._wake_event.wait(), timeout=self._reconnect_interval
+                        )
+                    except asyncio.TimeoutError:
+                        pass
+                    except asyncio.CancelledError:
+                        break
+                self._force_immediate_reconnect = False
 
     async def _handle_raw_frame(self, raw: Any) -> None:
         if isinstance(raw, str):
@@ -929,7 +960,43 @@ class FeishuAdapter(BasePlatformAdapter):
 
     async def _dispatch_event_payload(self, payload: dict[str, Any]) -> None:
         header = payload.get("header") if isinstance(payload.get("header"), dict) else {}
+        event_type = str((header or {}).get("event_type") or "")
         event_obj = payload.get("event") if isinstance(payload.get("event"), dict) else payload
+
+        # Card button click callbacks (`card.action.trigger`) over Long Connection.
+        if event_type == "card.action.trigger" and isinstance(event_obj, dict):
+            dedup_key = str((header or {}).get("event_id") or "").strip()
+            if not self._mark_seen(dedup_key):
+                return
+            action = event_obj.get("action") or {}
+            action_val = action.get("value") if isinstance(action, dict) else {}
+            raw_val = (
+                action_val.get("ocw_value")
+                if isinstance(action_val, dict)
+                else str(action_val or "")
+            )
+            operator = event_obj.get("operator") or {}
+            context = event_obj.get("context") or {}
+            chat_id = str(context.get("open_chat_id") or "").strip()
+            msg_id = str(context.get("open_message_id") or "").strip() or None
+            user_id = str(
+                operator.get("open_id")
+                or operator.get("user_id")
+                or operator.get("union_id")
+                or ""
+            ).strip() or None
+            if raw_val and chat_id:
+                await self.handle_interaction(
+                    InteractionEvent(
+                        platform="feishu",
+                        chat_id=chat_id,
+                        message_id=msg_id,
+                        value=str(raw_val),
+                        user_id=user_id,
+                    )
+                )
+            return
+
         msg_obj = event_obj.get("message") if isinstance(event_obj, dict) else {}
         dedup_key = str(
             (header or {}).get("event_id")
@@ -940,10 +1007,117 @@ class FeishuAdapter(BasePlatformAdapter):
             return
         mapped = feishu_event_to_event(payload, bot_open_id=self._bot_open_id)
         if mapped is not None:
+            if mapped.source.chat_type == "dm" and mapped.source.chat_id:
+                self._recent_dm_chats[mapped.source.chat_id] = time.time()
+                self._recent_dm_chats.move_to_end(mapped.source.chat_id)
+                while len(self._recent_dm_chats) > 32:
+                    self._recent_dm_chats.popitem(last=False)
             await self.handle_message(mapped)
+
+    async def force_reconnect(self) -> bool:
+        """Close any stale WebSocket (e.g. after OS sleep/wake) and reconnect immediately."""
+        self._closing = False
+        self._force_immediate_reconnect = True
+        self._wake_event.set()
+        ws = self._ws
+        if ws is not None:
+            self._ws = None
+            try:
+                await ws.close()
+            except Exception:
+                pass
+        if self._listen_task is None or self._listen_task.done():
+            ok = await self.connect()
+            if ok:
+                self._reconnects += 1
+            return ok
+        self._reconnects += 1
+        logger.info("feishu long connection force_reconnect triggered (#%d)", self._reconnects)
+        return True
+
+    async def backfill_recent(self, *, window_seconds: int = 1800) -> int:
+        """Best-effort bounded backfill of missed DM messages from active chats after wake."""
+        if not self._recent_dm_chats:
+            return 0
+        import httpx
+
+        try:
+            token, _exp = await asyncio.to_thread(
+                fetch_tenant_access_token,
+                self.app_id,
+                self._app_secret,
+                domain=self.domain,
+            )
+        except Exception:
+            return 0
+
+        base = feishu_api_base(self.domain)
+        start_time = str(int(time.time() - max(60, int(window_seconds))))
+        end_time = str(int(time.time()))
+        headers = {"Authorization": f"Bearer {token}"}
+        backfilled = 0
+
+        def _fetch_chat(cid: str) -> list[dict[str, Any]]:
+            resp = httpx.get(
+                f"{base}/open-apis/im/v1/messages",
+                headers=headers,
+                params={
+                    "container_id_type": "chat",
+                    "container_id": cid,
+                    "start_time": start_time,
+                    "end_time": end_time,
+                    "page_size": 20,
+                },
+                timeout=10.0,
+            )
+            data = resp.json()
+            if isinstance(data, dict) and data.get("code") == 0:
+                items = (data.get("data") or {}).get("items") or []
+                return [it for it in items if isinstance(it, dict)]
+            return []
+
+        for cid in list(self._recent_dm_chats.keys()):
+            try:
+                items = await asyncio.to_thread(_fetch_chat, cid)
+            except Exception:
+                continue
+            for item in items:
+                mid = str(item.get("message_id") or "").strip()
+                if not mid or not self._mark_seen(mid):
+                    continue
+                sender = item.get("sender") or {}
+                sender_type = str(sender.get("sender_type") or "").lower()
+                if sender_type in ("app", "bot"):
+                    continue
+                sid_str = str(sender.get("id") or "").strip()
+                if self._bot_open_id and sid_str == self._bot_open_id:
+                    continue
+                body = item.get("body") or {}
+                msg_type = str(item.get("msg_type") or "text").lower()
+                text = _parse_message_text(msg_type, body.get("content"))
+                if not text.strip():
+                    continue
+                ev = MessageEvent(
+                    text=text.strip(),
+                    source=SessionSource(
+                        platform="feishu",
+                        chat_id=cid,
+                        user_id=sid_str or None,
+                        chat_type="dm",
+                        thread_id=str(item.get("thread_id") or item.get("root_id") or "").strip() or None,
+                    ),
+                    message_id=mid,
+                )
+                backfilled += 1
+                try:
+                    await self.handle_message(ev)
+                except Exception:
+                    logger.exception("feishu backfill message handler failed")
+        return backfilled
 
     async def disconnect(self) -> None:
         self._closing = True
+        self._wake_event.set()
         for task_attr in ("_ping_task", "_listen_task"):
             task = getattr(self, task_attr, None)
             if task is not None:
@@ -965,6 +1139,27 @@ class FeishuAdapter(BasePlatformAdapter):
     ) -> SendResult:
         from .senders import _send_feishu
 
+        return await asyncio.to_thread(
+            _send_feishu, self._cred_bundle(), chat_id, text, thread_id
+        )
+
+    async def send_interactive(
+        self, chat_id: str, text: str, buttons, *, thread_id: Optional[str] = None
+    ) -> SendResult:
+        from .senders import _send_feishu, _send_feishu_interactive
+
+        res = await asyncio.to_thread(
+            _send_feishu_interactive,
+            self._cred_bundle(),
+            chat_id,
+            text,
+            buttons,
+            thread_id,
+        )
+        if res.ok:
+            return res
+        # Graceful degradation: if interactive card schema is rejected by a peer/double,
+        # deliver plain text carrying the explicit `[ow:<id>]` reply-approve instruction.
         return await asyncio.to_thread(
             _send_feishu, self._cred_bundle(), chat_id, text, thread_id
         )

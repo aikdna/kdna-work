@@ -35,6 +35,9 @@ class ConnectorSettings:
     enabled: bool = False
     allowed_users: set[str] = field(default_factory=set)
     allow_all: bool = False
+    # DM admission policy: "pairing" (default, 8-char code approval), "allowlist"
+    # (silent park for unknown senders), or "first_dm" (explicit legacy opt-in).
+    dm_policy: str = "pairing"
     # Per-workspace auth, keyed by team_id (populated from `slack:team:*` profiles).
     # Only relay-mode Slack fills this; manual Socket Mode uses the flat fields above.
     teams: dict[str, TeamAuth] = field(default_factory=dict)
@@ -111,11 +114,14 @@ def load_settings(
                     allowed_users=set(install_profile.get("allowed_users") or []),
                     allow_all=bool(install_profile.get("allow_all")),
                 )
+        raw_dm_policy = str(profile.get("dm_policy") or "pairing").strip().lower()
+        dm_policy = raw_dm_policy if raw_dm_policy in ("pairing", "allowlist", "first_dm") else "pairing"
         out[platform] = ConnectorSettings(
             platform=platform,
             enabled=enabled,
             allowed_users=allowed,
             allow_all=allow_all,
+            dm_policy=dm_policy,
             teams=teams,
         )
     return out

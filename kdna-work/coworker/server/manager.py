@@ -39,10 +39,12 @@ from ..connections import (
 )
 from ..inbox import KIND_NOTIFICATION, STATE_RESOLVED, InboxItem, InboxStore, args_preview
 from ..inbox_routing import InboxRouting
-from ..inbox_transport import SOURCE_MOBILE, InboxTransport, TransportRoute
+from ..inbox_transport import SOURCE_MOBILE, SOURCE_ORIGIN, InboxTransport, TransportRoute
 from ..interactions import choice_question
 from ..transports import STATUS_DELIVERED, STATUS_SUPPRESSED
+from ..transports.feishu import FeishuTransport
 from ..transports.slack import SlackTransport
+from ..transports.telegram import TelegramTransport
 from ..devices import ORIGIN_RELAY, STATE_ACTIVE, DeviceAuthError, DeviceRegistry
 from ..mobile_relay import (
     CODE_MISSING_PAIRING,
@@ -576,6 +578,8 @@ class SessionManager:
             self.inbox,
             adapters={
                 "slack": SlackTransport(gateway_provider=lambda: self.gateway),
+                "feishu": FeishuTransport(gateway_provider=lambda: self.gateway),
+                "telegram": TelegramTransport(gateway_provider=lambda: self.gateway),
                 # 阶段 2: the phone is a transport of the same items, fanned out per paired
                 # device (R7) and additive to Slack (A8 wants both to see the same item).
                 "mobile": MobileTransport(
@@ -590,6 +594,7 @@ class SessionManager:
             is_wired=self._inbox_channel_wired,
             route_gate=self._inbox_route_gate,
             device_routes=self._inbox_device_routes,
+            origin_routes=self._inbox_origin_routes,
         )
         self.unattended = UnattendedRegistry(base / "unattended.json")
         # 阶段 9: tasks the owner dispatches from a phone. Same state directory as the Inbox they
@@ -625,6 +630,21 @@ class SessionManager:
         self.mention_sessions = MentionSessionStore(base / "mention_threads.json")
         # Unauthorized inbound messages, parked instead of dropped (one-step allow-and-deliver).
         self.parked = ParkedStore(base / "parked.json")
+        # OpenClaw-style 8-char pairing codes for unknown IM DM senders (XXXX-XXXX, 15-min TTL).
+        from ..connectors.pairing import PairingStore
+
+        self.channel_pairings = PairingStore(base / "channel_pairings.json")
+        # Per-channel-peer DM session isolation map for non-primary allowlisted contacts.
+        self._peer_dm_sessions_path = base / "peer_dm_sessions.json"
+        try:
+            self._peer_dm_sessions: dict[str, str] = json.loads(
+                self._peer_dm_sessions_path.read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            self._peer_dm_sessions = {}
+        # Active IM DM origin for in-flight channel turns (session_id -> MessageSource dict),
+        # used to mirror approval cards directly back to the verified owner's IM chat.
+        self._session_im_origins: dict[str, dict[str, Any]] = {}
         # People directory: "platform:user_id" → display name, noted from every inbound
         # (authorized or parked) so allow-list chips read "Rohit Prsad", not "U07JK…".
         self._people_path = base / "people.json"
@@ -3428,10 +3448,270 @@ class SessionManager:
     # Thin wrappers over `coworker/connectors/channels.py`, which is the ONE place the channel
     # list, the probe and the test message are defined — the GUI routes and `kdna-work-home
     # channels …` call the same functions, so the two surfaces cannot drift.
+    def channel_policy(self, name: str) -> dict[str, Any]:
+        """Effective per-channel DM & Soul policies (fail-closed defaults)."""
+        chan = str(name or "").strip().lower()
+        stored_map = self._prefs.get("channel_policies")
+        pref = stored_map.get(chan) if isinstance(stored_map, dict) else None
+        pref = pref if isinstance(pref, dict) else {}
+        profile = self.secrets.get(f"{chan}:default") or {}
+        raw_dm = str(pref.get("dm_policy") or profile.get("dm_policy") or "pairing").strip().lower()
+        dm_policy = raw_dm if raw_dm in ("pairing", "allowlist", "first_dm") else "pairing"
+        raw_soul = str(pref.get("soul_policy") or profile.get("soul_policy") or "local_soul").strip().lower()
+        soul_policy = raw_soul if raw_soul in ("local_soul", "mute_soul") else "local_soul"
+        if "allow_soul_extraction" in pref:
+            allow_extract = bool(pref["allow_soul_extraction"])
+        elif "allow_soul_extraction" in profile:
+            allow_extract = bool(profile["allow_soul_extraction"])
+        else:
+            allow_extract = False
+        return {
+            "dm_policy": dm_policy,
+            "soul_policy": soul_policy,
+            "allow_soul_extraction": allow_extract,
+        }
+
+    def set_channel_policy(
+        self,
+        name: str,
+        *,
+        dm_policy: Optional[str] = None,
+        soul_policy: Optional[str] = None,
+        allow_soul_extraction: Optional[bool] = None,
+    ) -> dict[str, Any]:
+        """Update and persist per-channel security and Soul KDNA policies."""
+        from ..connectors import channels
+
+        chan = str(name or "").strip().lower()
+        if chan not in set(channels.channel_names()):
+            return {"ok": False, "error": channels.REASONS["not_a_channel"]}
+
+        current = self.channel_policy(chan)
+        if dm_policy is not None:
+            val = str(dm_policy).strip().lower()
+            if val not in ("pairing", "allowlist", "first_dm"):
+                return {"ok": False, "error": "invalid_dm_policy"}
+            current["dm_policy"] = val
+        if soul_policy is not None:
+            val = str(soul_policy).strip().lower()
+            if val not in ("local_soul", "mute_soul"):
+                return {"ok": False, "error": "invalid_soul_policy"}
+            current["soul_policy"] = val
+        if allow_soul_extraction is not None:
+            if not isinstance(allow_soul_extraction, bool):
+                return {"ok": False, "error": "invalid_allow_soul_extraction"}
+            current["allow_soul_extraction"] = allow_soul_extraction
+
+        policies = dict(self._prefs.get("channel_policies") or {})
+        policies[chan] = dict(current)
+        self._prefs["channel_policies"] = policies
+        self._save_prefs()
+
+        profile = self.secrets.get(f"{chan}:default")
+        if isinstance(profile, dict) and profile:
+            updated = dict(profile)
+            updated.update(current)
+            self.secrets.put(f"{chan}:default", updated)
+        if self.gateway is not None and chan in self.gateway.settings:
+            self.gateway.settings[chan].dm_policy = current["dm_policy"]
+
+        self.notify_data_changed("connectors")
+        return {"ok": True, "channel": chan, **current}
+
+    def default_dm_target_info(self) -> dict[str, Any]:
+        """Describe where verified-owner IM DMs currently route (for `GET /v1/channels`)."""
+        explicit_sid = self.dm_session()
+        if explicit_sid and not self.assistant_access.binding(explicit_sid):
+            rec = self.session_store.load(explicit_sid)
+            label = (
+                str(getattr(rec, "title", "") or "").strip()
+                if rec is not None
+                else ""
+            ) or explicit_sid
+            return {
+                "kind": "session",
+                "session_id": explicit_sid,
+                "label": label,
+            }
+        assistant_name = ""
+        assistant_sid: Optional[str] = explicit_sid if explicit_sid else None
+        try:
+            subject = self.assistant_access.refresh()
+            if subject:
+                identity = self.assistant_access.store.get(subject)
+                if identity:
+                    assistant_name = str(identity.get("name") or "").strip()
+                    if not assistant_sid:
+                        from ..assistant_workspace import AssistantWorkspace
+
+                        ws = AssistantWorkspace(self.data_dir)
+                        pinned = ws.conversation(identity["id"])
+                        if pinned and self.session_store.load(pinned) is not None:
+                            assistant_sid = pinned
+        except Exception:
+            pass
+        label = f"超级助理（{assistant_name}）" if assistant_name else "超级助理（小王）"
+        return {
+            "kind": "super_assistant",
+            "session_id": assistant_sid,
+            "label": label,
+        }
+
     def channel_catalog(self) -> dict[str, Any]:
         from ..connectors import channels
 
-        return channels.channel_catalog(self.secrets, gateway=self.gateway)
+        names = channels.channel_names()
+        pairings_by_channel = {
+            n: self.channel_pairings.list_pending(n) for n in names
+        }
+        policies_by_channel = {n: self.channel_policy(n) for n in names}
+        return channels.channel_catalog(
+            self.secrets,
+            gateway=self.gateway,
+            pairings_by_channel=pairings_by_channel,
+            policies_by_channel=policies_by_channel,
+            default_dm_target=self.default_dm_target_info(),
+        )
+
+    async def approve_channel_pairing(
+        self,
+        name: str,
+        *,
+        code: Optional[str] = None,
+        request_id: Optional[str] = None,
+        deliver: bool = True,
+    ) -> dict[str, Any]:
+        """Approve a pending 8-char pairing code, add sender to allowlist, and optionally deliver."""
+        from ..connectors import MessageEvent, SessionSource, channels
+        from ..connectors.gateway import sanitize_inbound_message
+
+        chan = str(name or "").strip().lower()
+        if chan not in set(channels.channel_names()):
+            return {
+                "ok": False,
+                "error": channels.REASONS["not_a_channel"],
+                "sender_id": "",
+                "delivered": False,
+            }
+        req = self.channel_pairings.pop(chan, code=code, request_id=request_id)
+        if req is None:
+            return {
+                "ok": False,
+                "error": "invalid_or_expired_pairing_code",
+                "sender_id": "",
+                "delivered": False,
+            }
+
+        allowed = self._set_allowed(chan, req.sender_id, team_id=req.team_id, add=True)
+        if not allowed.get("ok"):
+            return {
+                "ok": False,
+                "error": str(allowed.get("error") or "allow_failed"),
+                "sender_id": req.sender_id,
+                "delivered": False,
+            }
+
+        profile_key = f"{chan}:team:{req.team_id}" if req.team_id else f"{chan}:default"
+        profile = self.secrets.get(profile_key) or {}
+        if isinstance(profile, dict):
+            learned = dict(profile.get("learned_users") or {})
+            learned[str(req.sender_id)] = {
+                "name": req.sender_name or "",
+                "target": req.target or f"{chan}:{req.chat_id}",
+                "chat_type": req.chat_type or "dm",
+                "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "via": "pairing",
+            }
+            profile["learned_users"] = learned
+            if not profile.get("primary_owner_id"):
+                profile["primary_owner_id"] = str(req.sender_id)
+            if chan == "slack" and not req.team_id and not profile.get("approval_owner_ids"):
+                profile["approval_owner_ids"] = [str(req.sender_id)]
+            self.secrets.put(profile_key, profile)
+
+        self._note_person(chan, req.sender_id, req.sender_name)
+
+        parked_item = None
+        if req.parked_id:
+            parked_item = self.parked.pop(req.parked_id)
+        if parked_item is None:
+            parked_item = self.parked.pop_latest_for_sender(
+                chan, req.sender_id, team_id=req.team_id
+            )
+
+        delivered = False
+        if deliver and parked_item is not None:
+            event = MessageEvent(
+                text=parked_item.text,
+                source=SessionSource(
+                    platform=parked_item.platform,
+                    chat_id=parked_item.chat_id,
+                    user_id=parked_item.user_id,
+                    user_name=parked_item.user_name,
+                    chat_name=parked_item.chat_name,
+                    chat_type=parked_item.chat_type,
+                    thread_id=parked_item.thread_id,
+                    team_id=parked_item.team_id,
+                ),
+            )
+            sanitize_inbound_message(event)
+            await self._dispatch_inbound(event)
+            delivered = True
+
+        self.notify_data_changed("connectors")
+        return {
+            "ok": True,
+            "sender_id": req.sender_id,
+            "delivered": delivered,
+        }
+
+    def reject_channel_pairing(
+        self,
+        name: str,
+        *,
+        code: Optional[str] = None,
+        request_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Reject and remove a pending 8-char pairing request (and its parked message)."""
+        from ..connectors import channels
+
+        chan = str(name or "").strip().lower()
+        if chan not in set(channels.channel_names()):
+            return {"ok": False, "error": channels.REASONS["not_a_channel"]}
+        req = self.channel_pairings.pop(chan, code=code, request_id=request_id)
+        if req is None:
+            return {"ok": False, "error": "pairing_request_not_found"}
+        if req.parked_id:
+            self.parked.pop(req.parked_id)
+        self.notify_data_changed("connectors")
+        return {"ok": True}
+
+    async def wake_channels(self, *, window_seconds: int = 1800) -> dict[str, Any]:
+        """Force-reconnect all active channel listeners + bounded deduplicated backfill after OS wake."""
+        reconnected: list[str] = []
+        backfilled = 0
+        if self.gateway is not None:
+            reconnected = await self.gateway.force_reconnect_all()
+            backfilled = await self.gateway.backfill_all(window_seconds=window_seconds)
+        for hub_name, hub in (
+            ("relay", self._relay_hub),
+            ("mobile_relay", self._mobile_relay_hub),
+        ):
+            if hub is None:
+                continue
+            fn = getattr(hub, "force_reconnect", None)
+            if callable(fn):
+                try:
+                    if await fn() and hub_name not in reconnected:
+                        reconnected.append(hub_name)
+                except Exception:
+                    logger.debug("wake force_reconnect failed for %s", hub_name, exc_info=True)
+        self.notify_data_changed("connectors")
+        return {
+            "ok": True,
+            "reconnected": reconnected,
+            "backfilled": backfilled,
+        }
 
     def channel_probe(self, name: str) -> dict[str, Any]:
         """Probe = a real API call (blocking httpx) → callers run it off the event loop."""
@@ -3455,10 +3735,11 @@ class SessionManager:
         return channels.add(self.secrets, name, fields)
 
     async def channel_remove(self, name: str) -> dict[str, Any]:
-        """Disconnect + drop the channel's probe state, then hot-reload the listeners."""
+        """Disconnect + drop the channel's probe state and pending pairings, then hot-reload."""
         from ..connectors import channels
 
         result = channels.remove(self.secrets, name)
+        self.channel_pairings.clear_channel(name)
         if result.get("ok"):
             try:
                 await self.refresh_gateway()
@@ -4573,16 +4854,29 @@ class SessionManager:
 
     # -- direct-message routing -------------------------------------------------
     def dm_session(self) -> Optional[str]:
-        """The session a DM to the bot is routed to (user-designated). None → DMs are parked."""
+        """The session a DM to the bot is explicitly routed to. None → verified owner IM DMs default to Super Assistant."""
         sid = self._prefs.get("dm_session")
         return sid or None
+
+    def _has_verified_im_owner_channel(self) -> bool:
+        """True when at least one two-way IM channel is configured with a verified allowlisted owner."""
+        settings = load_settings(self.secrets)
+        for plat in ("feishu", "telegram", "slack"):
+            st = settings.get(plat)
+            if st is None or not st.enabled:
+                continue
+            if st.allowed_users:
+                return True
+            if any(t.allowed_users for t in st.teams.values()):
+                return True
+        return False
 
     def set_dm_session(self, session_id: Optional[str]) -> dict[str, Any]:
         """Designate (or clear, with a falsy id) the session that handles incoming DMs."""
         sid = (session_id or "").strip()
         if sid:
             self.assistant_access.check(sid)
-            if self.assistant_access.binding(sid):
+            if self.assistant_access.binding(sid) and not self._has_verified_im_owner_channel():
                 return {"ok": False, "error": "assistant_remote_delivery_not_enabled"}
             self._prefs["dm_session"] = sid
         else:
@@ -5296,6 +5590,80 @@ class SessionManager:
             out.add(slack_split(str(raw.get("target", ""))))
         return out
 
+    def channel_approval_owner_ids(
+        self, platform: str, team_id: Optional[str] = None
+    ) -> set[str]:
+        """Stable actor IDs allowed to resolve consequential Inbox prompts on ``platform``."""
+        plat = str(platform or "").strip().lower()
+        if plat == "slack":
+            return self.slack_approval_owner_ids(team_id)
+        if plat in ("feishu", "telegram"):
+            profile = self.secrets.get(f"{plat}:default") or {}
+            explicit = {
+                str(u).strip()
+                for u in (profile.get("approval_owner_ids") or [])
+                if str(u).strip()
+            }
+            if explicit:
+                return explicit
+            allowed = {
+                str(u).strip()
+                for u in (profile.get("allowed_users") or [])
+                if str(u).strip()
+            }
+            if self.gateway is not None and plat in self.gateway.settings:
+                allowed |= {
+                    str(u).strip()
+                    for u in (self.gateway.settings[plat].allowed_users or set())
+                    if str(u).strip()
+                }
+            return allowed
+        return set()
+
+    def _delivered_channel_targets(self, platform: str, item) -> set[str]:
+        plat = str(platform or "").strip().lower()
+        out: set[str] = set()
+        for raw in getattr(item, "deliveries", None) or []:
+            if not isinstance(raw, dict):
+                continue
+            if str(raw.get("channel", "")).strip().lower() != plat:
+                continue
+            if str(raw.get("status", "")) != STATUS_DELIVERED:
+                continue
+            target = str(raw.get("target", "")).strip()
+            if target:
+                out.add(target)
+        return out
+
+    def _channel_actor_owns_item(
+        self,
+        platform: str,
+        item,
+        *,
+        actor_id: str,
+        chat_id: str,
+        team_id: Optional[str] = None,
+    ) -> bool:
+        """Authorize a channel approval/choice resolution on Slack, Feishu, or Telegram."""
+        plat = str(platform or "").strip().lower()
+        if plat == "slack":
+            return self._slack_actor_owns_item(
+                item, actor_id=actor_id, chat_id=chat_id, team_id=team_id
+            )
+        if plat not in ("feishu", "telegram"):
+            return False
+        owners = self.channel_approval_owner_ids(plat)
+        if not actor_id or str(actor_id).strip() not in owners:
+            return False
+        delivered = self._delivered_channel_targets(plat, item)
+        if delivered and str(chat_id or "").strip() not in delivered:
+            return False
+        binding = self.inbox_routing.binding_for(item.inbox)
+        if not delivered and binding.channel == plat and binding.target:
+            if str(binding.target).strip() != str(chat_id or "").strip():
+                return False
+        return True
+
     def _owner_only_over_slack(self, item) -> bool:
         """Which mirrored items only a designated approval owner may resolve over Slack.
 
@@ -5511,6 +5879,9 @@ class SessionManager:
 
     async def _build_and_start_gateway(self) -> list[str]:
         settings = load_settings(self.secrets)
+        for plat, st in settings.items():
+            pol = self.channel_policy(plat)
+            st.dm_policy = pol["dm_policy"]
         self.gateway = Gateway(
             secrets=self.secrets,
             settings=settings,
@@ -5595,12 +5966,28 @@ class SessionManager:
             except OSError:
                 pass
 
+    @staticmethod
+    def _platform_display_name(platform: str) -> str:
+        key = str(platform or "").strip().lower()
+        return {
+            "feishu": "Feishu",
+            "telegram": "Telegram",
+            "slack": "Slack",
+        }.get(key, key.title() or "Chat")
+
     async def _park_unauthorized(self, event) -> None:
         """Gateway callback: keep what an unallowed sender said (names already resolved by the
-        adapter, best-effort) so the owner can allow-and-deliver without a re-send."""
+        adapter, best-effort) so the owner can allow-and-deliver without a re-send.
+
+        Under default ``dm_policy="pairing"``, unknown DM senders receive a one-time 8-char
+        pairing code (``XXXX-XXXX``, 15-min TTL) instead of being silently auto-trusted.
+        """
+        from ..connectors.descriptors import get_descriptor
+        from ..connectors.pairing import format_pairing_notice
+
         s = event.source
         self._note_person(s.platform, s.user_id, s.user_name)
-        self.parked.park(
+        parked_item = self.parked.park(
             platform=s.platform,
             chat_id=s.chat_id,
             chat_name=s.chat_name,
@@ -5611,30 +5998,52 @@ class SessionManager:
             team_id=s.team_id,
             text=event.text or "",
         )
+        d = get_descriptor(s.platform)
+        pol = self.channel_policy(s.platform)
+        if (
+            d is not None
+            and d.channels
+            and d.two_way
+            and str(getattr(s, "chat_type", "")) == "dm"
+            and s.user_id
+            and pol.get("dm_policy") == "pairing"
+        ):
+            req, is_new = self.channel_pairings.create_or_reuse(
+                channel=s.platform,
+                sender_id=str(s.user_id),
+                sender_name=s.user_name,
+                chat_id=str(s.chat_id),
+                chat_type=str(s.chat_type or "dm"),
+                thread_id=s.thread_id,
+                team_id=s.team_id,
+                target=s.target,
+                preview=event.text or "",
+                parked_id=parked_item.id,
+            )
+            if is_new and self.gateway is not None:
+                notice = format_pairing_notice(
+                    req.code, channel_title=self._platform_display_name(s.platform)
+                )
+                try:
+                    sent = await self.gateway.deliver(s.target, notice)
+                    if getattr(sent, "ok", False):
+                        self.channel_pairings.mark_notified(req.id)
+                except Exception:
+                    logger.debug("pairing notice send failed for %s", s.target, exc_info=True)
+            self.notify_data_changed("connectors")
 
     async def _learn_first_contact(self, event) -> bool:
-        """Gateway callback: may this sender become the first allowed user of this channel?
+        """Legacy first-contact learning hook — ONLY active when ``dm_policy == "first_dm"``.
 
-        渠道面 2026-09-20 (design §3.2-1 / §6-3). A freshly connected channel has an EMPTY
-        allow-list, and asking the user to copy their own numeric id out of the chat and paste it
-        into a form is exactly the "复杂" the owner's instruction removes. So the id is learned
-        from the first REAL message instead — with the exposure kept minimal on purpose:
-
-        * only while nobody is allowed yet (an existing manual list is never extended);
-        * only from a PRIVATE chat (a group message is not a way to claim the bot); the sender is
-          still parked and can be allowed from Inbox ▸ Configure;
-        * only for two-way CHANNEL descriptors (this is the channel surface's rule, not a general
-          gateway one);
-        * never for a managed relay install (those authorize via the installer's OAuth identity);
-        * written through the SAME mutation path as every other allow (`_set_allowed`), so the
-          roster, the directory and the GUI's allow-list stay one story — and `disallow_user`
-          revokes it exactly like a hand-added id.
-
-        Returns True when the sender was learned (the gateway then delivers the message).
+        Default policy is ``dm_policy == "pairing"`` (OpenClaw-style 8-char code approval),
+        which never auto-trusts unknown senders. Callers or legacy tests that explicitly opt
+        into ``dm_policy="first_dm"`` retain single-shot first-private-message learning.
         """
         from ..connectors.descriptors import get_descriptor
 
         s = event.source
+        if self.channel_policy(s.platform).get("dm_policy") != "first_dm":
+            return False
         d = get_descriptor(s.platform)
         if d is None or not (d.channels and d.two_way):
             return False
@@ -5663,6 +6072,8 @@ class SessionManager:
             "via": "first private message",
         }
         profile["learned_users"] = learned
+        if not profile.get("primary_owner_id"):
+            profile["primary_owner_id"] = str(s.user_id)
         self.secrets.put(f"{s.platform}:default", profile)
         self._note_person(s.platform, s.user_id, s.user_name)
         self.notify_data_changed("connectors")
@@ -6192,7 +6603,11 @@ class SessionManager:
         """
         if self.assistant_project_runtime.protected_session(item.session_id):
             return []
-        if self.assistant_access.binding(item.session_id) and not self.assistant_tasks.for_session(item.session_id):
+        if (
+            self.assistant_access.binding(item.session_id)
+            and not self.assistant_tasks.for_session(item.session_id)
+            and not self._inbox_origin_routes(item)
+        ):
             return []  # Remote delivery for this actor is a separate authorized package.
         records = await self.inbox_transport.deliver(item)
         # 阶段 2: every mobile attempt is reported to the cloud as a delivery result (ids + status
@@ -6229,7 +6644,11 @@ class SessionManager:
         if item is None:
             return {"ok": False, "error": "unknown item"}
         self.assistant_access.check(item.session_id)
-        if self.assistant_access.binding(item.session_id) and not self.assistant_tasks.for_session(item.session_id):
+        if (
+            self.assistant_access.binding(item.session_id)
+            and not self.assistant_tasks.for_session(item.session_id)
+            and not self._inbox_origin_routes(item)
+        ):
             return {"ok": False, "error": "assistant_remote_delivery_not_enabled"}
         records = await self.inbox_transport.deliver(item, force=True)
         if any(r.status == STATUS_DELIVERED for r in records):
@@ -6264,13 +6683,40 @@ class SessionManager:
             return False, f"没有活的 {channel} 连接（未连接或连接失败）"
         return True, ""
 
+    def _inbox_origin_routes(self, item) -> list[TransportRoute]:
+        """Mirror approval/question prompts from an active IM DM turn back to that owner's chat."""
+        origin = self._session_im_origins.get(item.session_id)
+        if not origin:
+            eng = self._engines.get(item.session_id)
+            raw = getattr(eng, "turn_origin", None) if eng is not None else None
+            if isinstance(raw, dict):
+                origin = raw
+        if not isinstance(origin, dict):
+            return []
+        plat = str(origin.get("connector") or "").strip().lower()
+        chat_id = str(origin.get("channel_id") or "").strip()
+        kind = str(origin.get("kind") or "").strip().lower()
+        sender_id = str(origin.get("sender_id") or "").strip()
+        if plat not in ("feishu", "telegram", "slack") or kind != "dm" or not chat_id:
+            return []
+        if not sender_id or sender_id not in self.channel_approval_owner_ids(plat):
+            return []
+        return [
+            TransportRoute(
+                channel=plat,
+                target=chat_id,
+                source=SOURCE_ORIGIN,
+                inbox=item.inbox,
+            )
+        ]
+
     def _inbox_route_gate(self, route, item) -> tuple[bool, str]:
         """Transport-eligibility policy for one route (manager-owned, 设计稿 §5.4).
 
-        Today only Slack has a channel-specific rule: never deliver an answerable item into a
-        workspace with no designated approval owner, because nobody there could legally resolve
+        Never deliver an answerable item to a Slack workspace, Feishu bot, or Telegram bot
+        with no designated/verified approval owner, because nobody there could legally resolve
         it. This is a *routing* rule — it authorizes nothing; who may resolve an item is decided
-        at reply time by ``_slack_actor_owns_item``, and the outcome by ``InboxStore.resolve``.
+        at reply time by ``_channel_actor_owns_item``, and the outcome by ``InboxStore.resolve``.
         """
         if self.assistant_project_runtime.protected_session(item.session_id):
             return False, "assistant_project_local_only"
@@ -6282,14 +6728,26 @@ class SessionManager:
                 return True, ""
             except Exception:
                 return False, "assistant_task_delivery_refused"
-        if route.channel != "slack":
+        if (
+            self.assistant_access.binding(item.session_id)
+            and route.channel == "mobile"
+        ):
+            return False, "assistant_remote_delivery_not_enabled"
+        if route.channel == "slack":
+            team_id, _destination = slack_split(route.target)
+            if not self.slack_approval_owner_ids(team_id):
+                return False, (
+                    "该 Slack 工作区没有指定审批人（没人能合法回答这条）——"
+                    "只保留应用内收件箱，不投递"
+                )
             return True, ""
-        team_id, _destination = slack_split(route.target)
-        if not self.slack_approval_owner_ids(team_id):
-            return False, (
-                "该 Slack 工作区没有指定审批人（没人能合法回答这条）——"
-                "只保留应用内收件箱，不投递"
-            )
+        if route.channel in ("feishu", "telegram"):
+            if not self.channel_approval_owner_ids(route.channel):
+                return False, (
+                    f"该 {route.channel} 渠道没有已验证的审批人（allowed_users 为空）——"
+                    "只保留应用内收件箱，不投递"
+                )
+            return True, ""
         return True, ""
 
     def employee_for_session(self, session_id: str):
@@ -10302,9 +10760,11 @@ class SessionManager:
         item = self.inbox.get(item_id)
         if item is None:
             return
-        if getattr(event, "platform", "") == "slack" and self._owner_only_over_slack(item):
+        plat = str(getattr(event, "platform", "") or "").strip().lower()
+        if plat in ("slack", "feishu", "telegram") and self._owner_only_over_slack(item):
             actor_id = str(getattr(event, "user_id", "") or "")
-            if not self._slack_actor_owns_item(
+            if not self._channel_actor_owns_item(
+                plat,
                 item,
                 actor_id=actor_id,
                 chat_id=getattr(event, "chat_id", "") or "",
@@ -10350,9 +10810,10 @@ class SessionManager:
             item = self.inbox.get(item_id)
             if item is None:
                 return False
-            if platform == "slack" and self._owner_only_over_slack(item):
+            if platform in ("slack", "feishu", "telegram") and self._owner_only_over_slack(item):
                 actor_id = str(getattr(event.source, "user_id", "") or "")
-                if not self._slack_actor_owns_item(
+                if not self._channel_actor_owns_item(
+                    platform,
                     item,
                     actor_id=actor_id,
                     chat_id=getattr(event.source, "chat_id", "") or "",
@@ -10826,7 +11287,32 @@ class SessionManager:
                     )
 
             soul_res: dict[str, Any] = {"ok": True, "added": []}
-            if len(user_text) >= 6:
+            msg_source = user_msg.get("source")
+            allow_soul = True
+            if isinstance(msg_source, dict) and msg_source.get("connector"):
+                src_conn = str(msg_source.get("connector") or "").strip().lower()
+                if src_conn and src_conn != "gui":
+                    src_kind = str(msg_source.get("kind") or "").strip().lower()
+                    src_sender = str(msg_source.get("sender_id") or "").strip()
+                    pol = self.channel_policy(src_conn)
+                    # Channel/group turns NEVER trigger passive Soul KDNA extraction unless
+                    # explicitly enabled (`allow_soul_extraction=True`) for a verified owner DM
+                    # with no muted Soul and no suspected prompt-injection flags.
+                    allow_soul = bool(
+                        src_kind == "dm"
+                        and pol.get("allow_soul_extraction") is True
+                        and not user_msg.get("_soul_muted")
+                        and not msg_source.get("injection_suspected")
+                        and self._is_verified_im_sender(src_conn, src_sender)
+                        and self._is_primary_channel_owner(src_conn, src_sender)
+                    )
+                    if not allow_soul:
+                        soul_res = {
+                            "ok": True,
+                            "added": [],
+                            "skipped": "channel_soul_extraction_disabled",
+                        }
+            if allow_soul and len(user_text) >= 6:
                 svc = self.soul_service()
                 if svc.is_initialized() or self.has_configured_llm():
                     soul_res = svc.extract_candidates(
@@ -10889,8 +11375,209 @@ class SessionManager:
     async def _resume_wake(self, wake) -> None:
         await self.deliver_to_session(wake.session_id, self._wake_message(wake))
 
+    # -- verified IM owner continuity & peer isolation --------------------------
+    DEFAULT_CHANNEL_TURN_MAX_STEPS = 20
+
+    def _is_verified_im_sender(
+        self, platform: str, user_id: Optional[str], team_id: Optional[str] = None
+    ) -> bool:
+        plat = str(platform or "").strip().lower()
+        uid = str(user_id or "").strip()
+        if plat not in ("feishu", "telegram", "slack") or not uid:
+            return False
+        settings = load_settings(self.secrets).get(plat)
+        if settings is None or not settings.enabled:
+            return False
+        if team_id:
+            team = settings.teams.get(team_id)
+            return bool(team and uid in team.allowed_users)
+        if uid in settings.allowed_users:
+            return True
+        if self.gateway is not None and plat in self.gateway.settings:
+            return uid in self.gateway.settings[plat].allowed_users
+        return False
+
+    def _primary_channel_owner_id(
+        self, platform: str, team_id: Optional[str] = None
+    ) -> str:
+        plat = str(platform or "").strip().lower()
+        if plat not in ("feishu", "telegram", "slack"):
+            return ""
+        profile_key = f"{plat}:team:{team_id}" if team_id else f"{plat}:default"
+        profile = self.secrets.get(profile_key) or {}
+        if team_id and profile.get("slack_user_id"):
+            return str(profile["slack_user_id"]).strip()
+        explicit = str(profile.get("primary_owner_id") or "").strip()
+        if explicit:
+            return explicit
+        owners = [str(u).strip() for u in (profile.get("approval_owner_ids") or []) if str(u).strip()]
+        if owners:
+            return owners[0]
+        allowed = [str(u).strip() for u in (profile.get("allowed_users") or []) if str(u).strip()]
+        if allowed:
+            return allowed[0]
+        if self.gateway is not None and plat in self.gateway.settings:
+            live = sorted(str(u).strip() for u in self.gateway.settings[plat].allowed_users if str(u).strip())
+            if live:
+                return live[0]
+        return ""
+
+    def _is_primary_channel_owner(
+        self, platform: str, user_id: Optional[str], team_id: Optional[str] = None
+    ) -> bool:
+        uid = str(user_id or "").strip()
+        if not uid or not self._is_verified_im_sender(platform, uid, team_id):
+            return False
+        primary = self._primary_channel_owner_id(platform, team_id)
+        return bool(primary and uid == primary)
+
+    def _is_verified_im_owner_dm(self, source: Any) -> bool:
+        if not isinstance(source, dict):
+            return False
+        plat = str(source.get("connector") or "").strip().lower()
+        kind = str(source.get("kind") or "").strip().lower()
+        sender_id = str(source.get("sender_id") or "").strip()
+        team_id = str(source.get("team_id") or "").strip() or None
+        if plat not in ("feishu", "telegram", "slack") or kind != "dm" or not sender_id:
+            return False
+        return self._is_primary_channel_owner(plat, sender_id, team_id)
+
+    def _acquire_owner_assistant_lease(self, session_id: str):
+        from ..super_assistant import AssistantIdentityError
+
+        binding = self.assistant_access.binding(session_id)
+        if not binding:
+            return None
+        subject = self.assistant_access.refresh()
+        if not subject:
+            raise AssistantIdentityError("authentication_required")
+        if self.assistant_access.store.owner_for(binding) != subject:
+            raise AssistantIdentityError("assistant_session_unavailable")
+        ctx = self.assistant_access.context_for(subject)
+        return self.assistant_access.authenticate(ctx, refresh=False)
+
+    def _resolve_or_create_super_assistant_dm_session(self) -> Optional[str]:
+        """Return (or lazily initialize) the owner's continuous Super Assistant DM session."""
+        from ..assistant_access import request_lease
+        from ..assistant_workspace import AssistantWorkspace
+        from ..super_assistant import AssistantIdentityError
+
+        try:
+            subject = self.assistant_access.refresh()
+            if not subject:
+                return None
+            with self.assistant_access.store._initialization_lock:
+                identity = self.assistant_access.store.get(subject)
+                if identity is None:
+                    identity = self.assistant_access.store.save(subject, "小王")
+                ctx = self.assistant_access.context_for(subject)
+                lease = self.assistant_access.authenticate(ctx, refresh=False)
+                token = request_lease.set(lease)
+                try:
+                    owner = identity["id"]
+                    if self.employees.get(owner) is not None:
+                        return None
+                    workspace = AssistantWorkspace(self.data_dir)
+                    pinned = workspace.conversation(owner)
+                    if pinned and self.session_store.load(pinned) is not None:
+                        rec = self.session_store.load(pinned)
+                        if not getattr(rec, "archived", False) and not self.assistant_tasks.for_session(pinned):
+                            return pinned
+                    rows = [
+                        row
+                        for row in self.list_sessions()
+                        if row.get("assistant_id") == owner
+                        and not row.get("archived")
+                        and not self.assistant_tasks.for_session(row["session_id"])
+                    ]
+                    if rows:
+                        sid = rows[0]["session_id"]
+                        workspace.conversation(owner, sid)
+                        return sid
+                    import uuid as _uuid
+
+                    sid = _uuid.uuid4().hex
+                    self.session_store.create_assistant_session(
+                        SessionRecord(
+                            session_id=sid,
+                            workspace=self._provision_scratch(sid),
+                            model=self.model,
+                            mode=self.mode.value,
+                            agent="cowork",
+                            employee_id=owner,
+                            assistant_id=owner,
+                        )
+                    )
+                    workspace.conversation(owner, sid)
+                    return sid
+                finally:
+                    request_lease.reset(token)
+        except (AssistantIdentityError, OSError, ValueError):
+            logger.debug("could not resolve super assistant DM session", exc_info=True)
+            return None
+
+    def _save_peer_dm_sessions(self) -> None:
+        try:
+            self._peer_dm_sessions_path.parent.mkdir(parents=True, exist_ok=True)
+            self._peer_dm_sessions_path.write_text(
+                json.dumps(self._peer_dm_sessions, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
+    def _resolve_or_create_peer_dm_session(self, src) -> Optional[str]:
+        """Isolate non-primary allowlisted IM senders into per-channel-peer ordinary sessions.
+
+        Prevents secondary contacts from ever reading or writing into Super Assistant's private
+        owner conversation thread.
+        """
+        import uuid as _uuid
+
+        key = f"{src.platform}:{src.team_id or ''}:{src.user_id or ''}"
+        existing = self._peer_dm_sessions.get(key)
+        if existing and self.session_store.load(existing) is not None:
+            return existing
+        sid = _uuid.uuid4().hex
+        engine = self.get_engine(sid, agent=self.personas.default_id())
+        if engine is None:
+            return None
+        self.save(sid, engine)
+        who = src.user_name or src.user_id or "?"
+        plat_label = self._platform_display_name(src.platform)
+        self.session_store.rename(sid, f"{plat_label} DM · {who}")
+        self.session_store.set_origin(sid, src.platform, f"DM · {who}")
+        self._peer_dm_sessions[key] = sid
+        self._save_peer_dm_sessions()
+        return sid
+
+    def _ensure_messaging_tools_on_engine(self, engine) -> None:
+        """Ensure live cached engines expose ``send_message``/``send_file`` once a channel connects."""
+        from ..connectors.tools import make_send_file_tool, make_send_message_tool
+
+        if engine is None or getattr(engine, "registry", None) is None:
+            return
+        if engine.registry.get("send_message") is None:
+            engine.registry.register(make_send_message_tool(self.secrets))
+        if engine.registry.get("send_file") is None:
+            ws = getattr(engine, "workspace", None)
+            roots = getattr(engine, "roots", None)
+            engine.registry.register(
+                make_send_file_tool(
+                    self.secrets,
+                    workspace=Path(ws) if ws else None,
+                    roots=roots or None,
+                )
+            )
+
     async def deliver_to_session(
-        self, session_id: str, message: str, *, source: Optional[dict[str, Any]] = None
+        self,
+        session_id: str,
+        message: str,
+        *,
+        source: Optional[dict[str, Any]] = None,
+        soul_muted: Optional[bool] = None,
+        max_steps: Optional[int] = None,
     ) -> None:
         """Deliver an out-of-band message to a (durable) session — the agent stays resumable
         forever, so this works with no live socket. Busy (mid tool-loop): steer it into the live
@@ -10899,54 +11586,109 @@ class SessionManager:
         by self-wake and channel-subscription delivery. `source` is the display-only MessageSource
         sidecar for connector messages (framed `message` stays the model-facing text).
         """
+        from ..assistant_access import request_lease
+
+        lease_token = None
         if self.assistant_access.binding(session_id):
-            from ..super_assistant import AssistantIdentityError
-            raise AssistantIdentityError("assistant_background_delivery_not_enabled")
-        if self._is_project_attempt(session_id) and not self.is_running(session_id):
-            logger.info("project attempt requires explicit task retry: %s", session_id)
-            return
-        engine = self.get_engine(session_id)
-        if engine is None:
-            return
-        if not self.try_mark_running(session_id):
-            engine.queue_steering(message, source)
-            return
+            if not self._is_verified_im_owner_dm(source):
+                from ..super_assistant import AssistantIdentityError
+                raise AssistantIdentityError("assistant_background_delivery_not_enabled")
+            owner_lease = self._acquire_owner_assistant_lease(session_id)
+            lease_token = request_lease.set(owner_lease)
         try:
-            async for event in engine.run(message, source=source):
-                # Stream every event to any socket viewing this session, so a background turn
-                # (channel delivery, self-wake, durable resume) is seen live — not just on reselect.
-                await self.broadcast_session(
-                    session_id, {"type": event.type.value, "data": event.data}
-                )
-                # A background turn has no user watching to read an inline error: a dead model or
-                # tool failure would otherwise vanish. Log it and park it in the dead-letter store.
-                if event.type.value == "error":
-                    reason = (event.data or {}).get("error", "unknown error")
-                    logger.warning(
-                        "background turn failed for %s: %s", session_id, reason
-                    )
-                    self.unrouted.record(session_id, "-", message, reason=reason)
-            self.save(session_id, engine)
-        except (
-            Exception
-        ) as exc:  # an unexpected raise out of the turn must not be swallowed
-            logger.warning("background turn crashed for %s: %s", session_id, exc)
-            self.unrouted.record(session_id, "-", message, reason=str(exc))
-            await self.broadcast_session(
-                session_id, {"type": "error", "data": {"error": str(exc)}}
+            if self._is_project_attempt(session_id) and not self.is_running(session_id):
+                logger.info("project attempt requires explicit task retry: %s", session_id)
+                return
+            engine = self.get_engine(session_id)
+            if engine is None:
+                return
+            is_channel_turn = bool(
+                isinstance(source, dict)
+                and source.get("connector")
+                and str(source.get("connector")).lower() != "gui"
             )
+            if is_channel_turn:
+                self._ensure_messaging_tools_on_engine(engine)
+            if not self.try_mark_running(session_id):
+                engine.queue_steering(message, source)
+                return
+
+            # Soul policy & unattended channel step-budget guardrail.
+            is_peer_session = session_id in set(self._peer_dm_sessions.values())
+            effective_soul_muted = False
+            effective_max_steps = max_steps
+            if is_channel_turn:
+                connector_name = str((source or {}).get("connector") or "").strip().lower()
+                pol = self.channel_policy(connector_name)
+                if soul_muted is not None:
+                    effective_soul_muted = bool(soul_muted)
+                else:
+                    effective_soul_muted = bool(
+                        pol.get("soul_policy") == "mute_soul" or is_peer_session
+                    )
+                if effective_max_steps is None:
+                    cur_limit = int(getattr(engine, "max_steps", 0) or 0)
+                    effective_max_steps = (
+                        min(cur_limit, self.DEFAULT_CHANNEL_TURN_MAX_STEPS)
+                        if cur_limit > 0
+                        else self.DEFAULT_CHANNEL_TURN_MAX_STEPS
+                    )
+                if str((source or {}).get("kind") or "").lower() == "dm":
+                    self._session_im_origins[session_id] = dict(source or {})
+            elif soul_muted is not None:
+                effective_soul_muted = bool(soul_muted)
+
+            try:
+                async for event in engine.run(
+                    message,
+                    source=source,
+                    soul_muted=effective_soul_muted,
+                    max_steps=effective_max_steps,
+                ):
+                    # Stream every event to any socket viewing this session, so a background turn
+                    # (channel delivery, self-wake, durable resume) is seen live — not just on reselect.
+                    await self.broadcast_session(
+                        session_id, {"type": event.type.value, "data": event.data}
+                    )
+                    # A background turn has no user watching to read an inline error: a dead model or
+                    # tool failure would otherwise vanish. Log it and park it in the dead-letter store.
+                    if event.type.value == "error":
+                        reason = (event.data or {}).get("error", "unknown error")
+                        logger.warning(
+                            "background turn failed for %s: %s", session_id, reason
+                        )
+                        self.unrouted.record(session_id, "-", message, reason=reason)
+                self.save(session_id, engine)
+            except (
+                Exception
+            ) as exc:  # an unexpected raise out of the turn must not be swallowed
+                logger.warning("background turn crashed for %s: %s", session_id, exc)
+                self.unrouted.record(session_id, "-", message, reason=str(exc))
+                await self.broadcast_session(
+                    session_id, {"type": "error", "data": {"error": str(exc)}}
+                )
+            finally:
+                self._session_im_origins.pop(session_id, None)
+                self.mark_idle(session_id)
+                await self.broadcast_session(session_id, {"type": "turn_done", "data": {}})
         finally:
-            self.mark_idle(session_id)
-            await self.broadcast_session(session_id, {"type": "turn_done", "data": {}})
+            if lease_token is not None:
+                request_lease.reset(lease_token)
 
     # -- channel subscriptions (inbound messaging) ------------------------------
     async def _dispatch_inbound(self, event) -> None:
         """Route a non-token inbound message. Channel messages are buffered (for catch-up) and
-        fanned out to every subscribed session; a DM (or any non-channel) goes to the user-designated
-        DM session (delivered like any background turn) or, if none is set, is parked as unrouted.
+        fanned out to every subscribed session; a DM goes to the user-designated DM session, or
+        for verified allowlisted IM owners defaults straight to Super Assistant (with non-primary
+        peers isolated into per-channel-peer sessions).
         """
+        from ..connectors.gateway import sanitize_inbound_message
+
+        if getattr(event, "sanitized_text", None) is None:
+            sanitize_inbound_message(event)
         src = event.source
         text = getattr(event, "text", "") or ""
+        model_text = getattr(event, "sanitized_text", None) or text
         who = src.user_name or src.user_id or "?"
         channel = f"{src.platform}:{src.chat_id}"  # thread-agnostic channel address
         self._note_person(src.platform, src.user_id, src.user_name)
@@ -10983,6 +11725,14 @@ class SessionManager:
             ts=_inbound_epoch(getattr(event, "message_id", None)),
             text=text,
         )
+        ms_dict = ms.to_dict()
+        if src.team_id:
+            ms_dict["team_id"] = src.team_id
+        umeta = getattr(event, "untrusted_metadata", None) or {}
+        if umeta.get("injection_suspected"):
+            ms_dict["injection_suspected"] = True
+            ms_dict["injection_flags"] = list(umeta.get("flags") or [])
+
         if src.chat_type in ("channel", "group"):
             self.channel_buffer.record(
                 channel, who, text, name=src.chat_name
@@ -10992,13 +11742,13 @@ class SessionManager:
             # subscribed sessions must answer it; an unsubscribed channel spawns (or steers)
             # the per-thread coworker session.
             if getattr(event, "mentions_me", False):
-                await self._route_mention(event, ms, subs)
+                await self._route_mention(event, ms, subs, ms_dict=ms_dict)
                 return
             if subs:
                 # Chattiness tiers (§31): untagged channel traffic is judgement-only —
                 # silence is the default; the must-respond framing is the mention path's.
                 msg = (
-                    f"💬 New message on {src.chat_name or channel} from {who}: {text}\n"
+                    f"💬 New message on {src.chat_name or channel} from {who}: {model_text}\n"
                     f"(You're subscribed to this channel but were NOT mentioned. Use your "
                     f"judgement: stay silent unless the message clearly concerns your job and "
                     f"a reply adds real value — most channel chatter needs no response from "
@@ -11013,36 +11763,80 @@ class SessionManager:
                         continue
                     try:
                         await self.deliver_to_session(
-                            sub.session_id, msg, source=ms.to_dict()
+                            sub.session_id, msg, source=ms_dict
                         )
                     except Exception:
                         pass
                 return
             return  # channel with no subscribers — nobody is listening
-        # DM (or any non-channel): route to the designated session, else park it for visibility.
+
+        # DM (or any non-channel): explicit dm_session wins; when unset, verified IM owners
+        # default straight to Super Assistant (non-primary peers get isolated per-peer threads).
         dm = self.dm_session()
-        if dm and self._inbound_connector_allowed(dm, src.platform):
-            await self.deliver_to_session(dm, event.tagged_text(), source=ms.to_dict())
-        elif dm:
-            # Designated, but this session has muted the connector → park rather than deliver.
-            self.unrouted.record(
-                src.target, who, text, reason="connector muted for DM session"
-            )
-        else:
-            self.unrouted.record(
-                src.target, who, text, reason="no DM session designated"
-            )
+        if dm:
+            if (
+                self.assistant_access.binding(dm)
+                and src.user_id
+                and self._is_verified_im_sender(src.platform, src.user_id, src.team_id)
+                and not self._is_primary_channel_owner(src.platform, src.user_id, src.team_id)
+            ):
+                peer_sid = self._resolve_or_create_peer_dm_session(src)
+                if peer_sid:
+                    await self.deliver_to_session(peer_sid, event.tagged_text(), source=ms_dict)
+                    return
+            if self._inbound_connector_allowed(dm, src.platform):
+                await self.deliver_to_session(dm, event.tagged_text(), source=ms_dict)
+            else:
+                # Designated, but this session has muted the connector → park rather than deliver.
+                self.unrouted.record(
+                    src.target, who, text, reason="connector muted for DM session"
+                )
+            return
+
+        if (
+            src.platform in ("feishu", "telegram", "slack")
+            and src.user_id
+            and self._is_verified_im_sender(src.platform, src.user_id, src.team_id)
+        ):
+            if self._is_primary_channel_owner(src.platform, src.user_id, src.team_id):
+                assistant_sid = self._resolve_or_create_super_assistant_dm_session()
+                if assistant_sid and self._inbound_connector_allowed(assistant_sid, src.platform):
+                    await self.deliver_to_session(
+                        assistant_sid, event.tagged_text(), source=ms_dict
+                    )
+                    return
+                if assistant_sid:
+                    self.unrouted.record(
+                        src.target, who, text, reason="connector muted for DM session"
+                    )
+                    return
+            else:
+                peer_sid = self._resolve_or_create_peer_dm_session(src)
+                if peer_sid:
+                    await self.deliver_to_session(
+                        peer_sid, event.tagged_text(), source=ms_dict
+                    )
+                    return
+
+        self.unrouted.record(
+            src.target, who, text, reason="no DM session designated"
+        )
 
     # -- mention router (§31) ----------------------------------------------------
-    async def _route_mention(self, event, ms: MessageSource, subs) -> None:
-        """@kdna-work tagged in a channel. A subscribed (user-connected) coworker owns the channel
+    async def _route_mention(
+        self, event, ms: MessageSource, subs, *, ms_dict: Optional[dict[str, Any]] = None
+    ) -> None:
+        """@bot tagged in a channel/group. A subscribed (user-connected) coworker owns the channel
         and must answer; otherwise the per-thread coworker session handles it — spawned on the
         first tag, steered by follow-ups (deduped on the thread target)."""
         from ..connectors.base import format_target
 
         src = event.source
-        # Slack semantics: replying to a top-level message threads on THAT message's ts, so a
-        # top-level tag (no thread_ts) keys — and is answered — on its own ts.
+        plat_name = self._platform_display_name(src.platform)
+        model_text = getattr(event, "sanitized_text", None) or (event.text or "")
+        sidecar = ms_dict if ms_dict is not None else ms.to_dict()
+        # Platform semantics: replying to a top-level message threads on THAT message's id/ts, so a
+        # top-level tag (no thread_id) keys — and is answered — on its own message_id.
         thread_key = src.thread_id or getattr(event, "message_id", None)
         thread_target = format_target(src.platform, src.chat_id, thread_key)
         who = src.user_name or src.user_id or "?"
@@ -11050,7 +11844,7 @@ class SessionManager:
         if subs:
             # The user connected a coworker to this channel — it answers tags; no spawn.
             msg = (
-                f"🔔 You were tagged by {who} in {chan}: {event.text}\n"
+                f"🔔 You were tagged by {who} in {chan}: {model_text}\n"
                 f"(You are subscribed to this channel and were mentioned directly — you must "
                 f"respond. Reply in the thread with the send_message tool, target "
                 f'"{thread_target}".)'
@@ -11060,7 +11854,7 @@ class SessionManager:
                     continue
                 try:
                     await self.deliver_to_session(
-                        sub.session_id, msg, source=ms.to_dict()
+                        sub.session_id, msg, source=sidecar
                     )
                 except Exception:
                     pass
@@ -11069,24 +11863,32 @@ class SessionManager:
         if sid and self.session_store.load(sid) is not None:
             # Follow-up tag in a thread we already own → steer the same session.
             msg = (
-                f"💬 Follow-up in your Slack thread ({chan}) from {who}: {event.text}\n"
+                f"💬 Follow-up in your {plat_name} thread ({chan}) from {who}: {model_text}\n"
                 f'(Reply in the thread with the send_message tool, target "{thread_target}" '
                 f"— replies there are pre-approved.)"
             )
-            await self.deliver_to_session(sid, msg, source=ms.to_dict())
+            await self.deliver_to_session(sid, msg, source=sidecar)
             return
-        await self._spawn_mention_session(event, ms, thread_target)
+        await self._spawn_mention_session(event, ms, thread_target, ms_dict=sidecar)
 
     async def _spawn_mention_session(
-        self, event, ms: MessageSource, thread_target: str
+        self,
+        event,
+        ms: MessageSource,
+        thread_target: str,
+        *,
+        ms_dict: Optional[dict[str, Any]] = None,
     ) -> None:
         """First tag in a thread: a NEW visible coworker session that owns the thread. Its
         in-thread replies carry a standing grant (§25 shape, exact-target match) so the
-        conversation never stalls on an approval nobody in Slack can see; everything else
+        conversation never stalls on an approval nobody in the chat can see; everything else
         asks as usual (approvals park to the Inbox)."""
         import uuid
 
         src = event.source
+        plat_name = self._platform_display_name(src.platform)
+        model_text = getattr(event, "sanitized_text", None) or (event.text or "")
+        sidecar = ms_dict if ms_dict is not None else ms.to_dict()
         who = src.user_name or src.user_id or "?"
         chan = f"#{src.chat_name}" if src.chat_name else src.chat_id
         sid = uuid.uuid4().hex
@@ -11107,7 +11909,7 @@ class SessionManager:
         self.save(sid, engine)  # the sessions row must exist before rename/set_origin
         # Title = the ASK first, channel last (owner call 2026-07-14): the text is what
         # varies between sessions, so it gets the truncation budget; the mention token is
-        # noise (origin is already told by the From Slack group + icon + origin_label).
+        # noise (origin is already told by the origin group + icon + origin_label).
         ask = re.sub(r"<@[^>]+>", "", event.text or "")
         ask = " ".join(ask.split())[:48]
         self.session_store.rename(sid, f"{ask} — {chan}" if ask else chan)
@@ -11117,16 +11919,16 @@ class SessionManager:
         recent = self.channel_buffer.recent(f"{src.platform}:{src.chat_id}", 7)[:-1]
         context = "\n".join(f"- {m['from']}: {m['text']}" for m in recent)
         opening = (
-            f"🔔 You were mentioned on Slack in {chan} by {who}: {event.text}\n\n"
-            f"You own this Slack thread. Reply in the thread using the send_message tool "
+            f"🔔 You were mentioned on {plat_name} in {chan} by {who}: {model_text}\n\n"
+            f"You own this {plat_name} thread. Reply in the thread using the send_message tool "
             f'with target "{thread_target}" — replies to this thread are pre-approved and '
             f"never prompt the user. Anything else (other channels, files, external "
             f"actions) asks for approval as usual. Keep replies concise and "
-            f"Slack-appropriate."
+            f"{plat_name}-appropriate."
             + (f"\n\nRecent channel context:\n{context}" if context else "")
         )
         try:
-            await self.deliver_to_session(sid, opening, source=ms.to_dict())
+            await self.deliver_to_session(sid, opening, source=sidecar)
         except Exception:
             logger.exception("mention session %s opening turn failed", sid)
 
@@ -12376,6 +13178,55 @@ class SessionManager:
             return False
         from ..directory_authority import configure_directory_authority
         return configure_directory_authority(engine, granted=roots[1:])
+
+    def grant_workspace_write_relief(
+        self, session_id: str, *, workspace: Optional[str | Path] = None
+    ) -> dict[str, Any]:
+        """Enable workspace-scoped ``WRITE_LOCAL`` standing relief for a local desktop session.
+
+        Hard security boundaries:
+        * Rejected for unattended, protected-project, or internal sessions;
+        * Automatically disengages during any remote IM/mobile turn (remote ``EXEC`` /
+          ``WRITE_LOCAL`` / ``EGRESS`` stay strictly approval-gated);
+        * Covers non-destructive workspace file writes only, backed by ``turn_checkpoints`` undo.
+        """
+        sid = str(session_id or "").strip()
+        if not sid or sid.startswith("__"):
+            return {"ok": False, "error": "invalid_session_id"}
+        self.assistant_access.check(sid)
+        if self.assistant_project_runtime.protected_session(sid):
+            return {"ok": False, "error": "protected_session_refused"}
+        if self.unattended.is_unattended(sid):
+            return {"ok": False, "error": "unattended_session_refused"}
+        engine = self.get_engine(sid)
+        if engine is None:
+            return {"ok": False, "error": "session_not_found"}
+        ws = workspace or getattr(engine, "workspace", None) or self.engine_workspace(sid)
+        if not ws or not Path(ws).expanduser().is_dir():
+            return {"ok": False, "error": "workspace_unavailable"}
+        from ..directory_authority import configure_local_workspace_write_relief
+
+        ok = configure_local_workspace_write_relief(engine, ws)
+        return {
+            "ok": bool(ok),
+            "session_id": sid,
+            "workspace": str(Path(ws).expanduser().resolve()) if ok else "",
+            "undo_backed_by": "turn_checkpoints",
+        }
+
+    def revoke_workspace_write_relief(self, session_id: str) -> dict[str, Any]:
+        """Revoke local desktop workspace write relief while keeping any extra-folder grants."""
+        sid = str(session_id or "").strip()
+        if not sid:
+            return {"ok": False, "error": "invalid_session_id"}
+        self.assistant_access.check(sid)
+        engine = self._engines.get(sid)
+        if engine is None:
+            return {"ok": True, "revoked": False}
+        from ..directory_authority import revoke_local_workspace_write_relief
+
+        revoked = revoke_local_workspace_write_relief(engine)
+        return {"ok": True, "revoked": bool(revoked)}
 
     # ── 930 第 02 线：具名有界工作授权合同 ─────────────────────────────────────
     # 合同本身与判定在 `coworker/bounded_work.py`（本线独占）。这里只做**接线与所有权校验**：

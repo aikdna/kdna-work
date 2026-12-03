@@ -31,7 +31,9 @@ export function AvailableDetail({
         <ConnectorBadge connector={c} size={44} title={c.title} />
         <div className="min-w-0 flex-1">
           <h2 className="text-title font-semibold tracking-tight leading-tight">{c.title}</h2>
-          <div className="text-caption text-muted">{c.blurb}</div>
+          <div className="text-caption text-muted">
+            {t(`conn.desc.${c.name}`, { defaultValue: c.blurb })}
+          </div>
         </div>
         <button
           className={PILL_ACCENT}

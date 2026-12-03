@@ -2789,6 +2789,41 @@ def create_app(manager: SessionManager) -> FastAPI:
         """Channels a user can really talk through + the honest "⌀ not supported" rows."""
         return manager.channel_catalog()
 
+    @app.post("/v1/channels/wake")
+    async def channels_wake() -> dict[str, Any]:
+        """Force-reconnect active IM adapters + run bounded 30-min backfill after OS wake."""
+        return await manager.wake_channels()
+
+    @app.post("/v1/channels/{name}/pairing/approve")
+    async def channel_pairing_approve(name: str, body: dict = Body(default={})) -> dict[str, Any]:
+        """Approve a pending 8-char pairing code, allowlist the sender, and optionally deliver."""
+        payload = body if isinstance(body, dict) else {}
+        code = str(payload.get("code") or "").strip() or None
+        request_id = str(payload.get("request_id") or "").strip() or None
+        deliver = bool(payload.get("deliver", True))
+        return await manager.approve_channel_pairing(
+            name, code=code, request_id=request_id, deliver=deliver
+        )
+
+    @app.post("/v1/channels/{name}/pairing/reject")
+    def channel_pairing_reject(name: str, body: dict = Body(default={})) -> dict[str, Any]:
+        """Reject and discard a pending 8-char pairing request."""
+        payload = body if isinstance(body, dict) else {}
+        code = str(payload.get("code") or "").strip() or None
+        request_id = str(payload.get("request_id") or "").strip() or None
+        return manager.reject_channel_pairing(name, code=code, request_id=request_id)
+
+    @app.post("/v1/channels/{name}/policy")
+    def channel_policy_update(name: str, body: dict = Body(default={})) -> dict[str, Any]:
+        """Update per-channel DM admission and Soul KDNA policies."""
+        payload = body if isinstance(body, dict) else {}
+        return manager.set_channel_policy(
+            name,
+            dm_policy=payload.get("dm_policy"),
+            soul_policy=payload.get("soul_policy"),
+            allow_soul_extraction=payload.get("allow_soul_extraction"),
+        )
+
     @app.post("/v1/channels/{name}/connect")
     async def channel_connect(name: str, body: dict) -> dict[str, Any]:
         # Same setup path as the Connectors page (the descriptor validates by a real API call);

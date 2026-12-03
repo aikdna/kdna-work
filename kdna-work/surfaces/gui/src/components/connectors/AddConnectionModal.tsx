@@ -61,8 +61,9 @@ export function AddConnectionModal({
     c.name === "notion" ||
     c.name === "attio" ||
     (mcpBacked && c.fields.length > 0);
-  const [pane, setPane] = useState<"one" | "manual">("one");
-  const [manualOpened, setManualOpened] = useState(false);
+  const defaultToManual = !mcpBacked && cloud === null;
+  const [pane, setPane] = useState<"one" | "manual">(defaultToManual ? "manual" : "one");
+  const [manualOpened, setManualOpened] = useState(defaultToManual);
   const { t } = useTranslation();
   const dialog = useRef<HTMLDivElement>(null);
   const dialogId = useId();

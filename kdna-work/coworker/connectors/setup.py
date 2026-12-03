@@ -384,10 +384,12 @@ def connect_connector(
     profile: dict[str, Any] = {"type": profile_type, "enabled": True, **token_creds}
     if any(f.key == "allowed_users" for f in d.fields):
         profile["allowed_users"] = allowed
-    if name == "slack" and existing.get("approval_owner_ids"):
-        # Re-pasting manual Socket Mode tokens must not erase the locally selected
-        # approval owners.
+    if existing.get("approval_owner_ids"):
+        # Re-pasting tokens must not erase locally selected approval owners.
         profile["approval_owner_ids"] = list(existing["approval_owner_ids"])
+    for preserve_key in ("dm_policy", "soul_policy", "allow_soul_extraction", "primary_owner_id", "learned_users"):
+        if preserve_key in existing:
+            profile[preserve_key] = existing[preserve_key]
     if identity:
         profile["account"] = identity
     if d.account_field:

@@ -122,3 +122,138 @@ def configure_directory_authority(engine, *, granted: Iterable[Any]) -> bool:
         return False
     target.directory_authority = resolve
     return True
+
+
+_LOCAL_WRITE_RELIEF_TOOLS = frozenset({"write_file", "replace_in_file", "office_document"})
+
+
+def _is_remote_turn_origin(origin: Any) -> bool:
+    """Return True when the current turn originated from a remote IM or mobile channel."""
+    if not isinstance(origin, dict) or not origin:
+        return False
+    connector = str(origin.get("connector") or "").strip().lower()
+    return bool(connector and connector != "gui")
+
+
+def local_workspace_write_decision(
+    tool_name: str,
+    arguments: Optional[dict[str, Any]],
+    workspace: str | Path,
+    *,
+    engine: Any = None,
+    metadata: Any = None,
+) -> Optional[Decision]:
+    """Workspace-scoped ``WRITE_LOCAL`` relief STRICTLY for local desktop interactive sessions.
+
+    Security invariants (fail-closed):
+    * Remote IM / mobile turns (any non-GUI ``turn_origin``) NEVER qualify — remote
+      ``EXEC`` / ``WRITE_LOCAL`` / ``EGRESS`` stay strictly approval-gated.
+    * Unattended or deferred-prompt sessions NEVER qualify.
+    * Only ``Mode.INTERACTIVE`` qualifies (never relaxes ``DISCUSS`` / ``PLAN`` read-only).
+    * Only non-destructive workspace-scoped file writes (``write_file``, ``replace_in_file``,
+      ``office_document`` with risk ``WRITE_LOCAL``) qualify — never ``run_shell``, never
+      deletes/patches, never ``EGRESS``/``EXTERNAL``, never sensitive credential paths,
+      never protected paths, never paths outside ``workspace``.
+    * Every edit covered here remains protected by ``turn_checkpoints`` / ``RecoveryStore``
+      pre-write snapshots for safe one-click undo.
+    """
+    from .permissions import Mode
+    from .protected_paths import protected_write_reason
+    from .risk import RiskClass, classify
+    from .workspace_safe import is_path_inside_workspace, is_sensitive_credential_path
+
+    if engine is not None:
+        if _is_remote_turn_origin(getattr(engine, "turn_origin", None)):
+            return None
+        perms = getattr(engine, "permissions", None)
+        if perms is not None:
+            if getattr(perms, "mode", None) is not Mode.INTERACTIVE:
+                return None
+            if getattr(perms, "unattended", False) or getattr(perms, "prompts_deferred", False):
+                return None
+
+    name = str(tool_name or "").strip().lower()
+    if name not in _LOCAL_WRITE_RELIEF_TOOLS:
+        return None
+    args = dict(arguments or {})
+    risk = classify(name, metadata, arguments=args)
+    if risk is not RiskClass.WRITE_LOCAL:
+        return None
+
+    targets = write_targets(name, args)
+    if not targets:
+        return None
+    try:
+        root = Path(workspace).expanduser().resolve()
+    except OSError:
+        return None
+    if not root.is_dir():
+        return None
+
+    for target in targets:
+        t_str = str(target)
+        if is_sensitive_credential_path(t_str) is not None:
+            return None
+        if not is_path_inside_workspace(t_str, root):
+            return None
+    if protected_write_reason(name, args, roots=[root], base_dir=root) is not None:
+        return None
+
+    return Decision(
+        True,
+        f"local desktop workspace write relief (undoable via turn_checkpoints): {root}",
+        rule=f"local_workspace_write:{root}",
+        rung=f"local_workspace_write:{root}",
+    )
+
+
+def configure_local_workspace_write_relief(
+    engine: Any,
+    workspace: str | Path,
+    *,
+    fallback: Optional[Any] = None,
+) -> bool:
+    """Install workspace-scoped ``WRITE_LOCAL`` standing relief for a local desktop interactive session.
+
+    Composes cleanly with any existing extra-folder ``directory_authority`` (``fallback``)
+    and automatically disengages whenever a remote channel/mobile ``turn_origin`` is active.
+    """
+    try:
+        root = Path(workspace).expanduser().resolve()
+    except OSError:
+        return False
+    if not root.is_dir():
+        return False
+
+    perms = getattr(engine, "permissions", engine)
+    existing = fallback if fallback is not None else getattr(perms, "directory_authority", None)
+    # Avoid double-wrapping if called repeatedly on the same engine.
+    if getattr(existing, "_local_workspace_relief", False):
+        existing = getattr(existing, "_base_resolver", None)
+
+    def resolve(
+        tool_name: str, arguments: dict[str, Any], metadata: Any = None
+    ) -> Optional[Decision]:
+        if existing is not None:
+            dec = existing(tool_name, arguments, metadata)
+            if dec is not None:
+                return dec
+        return local_workspace_write_decision(
+            tool_name, arguments, root, engine=engine, metadata=metadata
+        )
+
+    resolve._local_workspace_relief = True  # type: ignore[attr-defined]
+    resolve._base_resolver = existing  # type: ignore[attr-defined]
+    resolve._workspace_root = str(root)  # type: ignore[attr-defined]
+    perms.directory_authority = resolve
+    return True
+
+
+def revoke_local_workspace_write_relief(engine: Any) -> bool:
+    """Remove local workspace write relief while restoring any underlying extra-folder authority."""
+    perms = getattr(engine, "permissions", engine)
+    current = getattr(perms, "directory_authority", None)
+    if not getattr(current, "_local_workspace_relief", False):
+        return False
+    perms.directory_authority = getattr(current, "_base_resolver", None)
+    return True

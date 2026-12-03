@@ -8,9 +8,10 @@ actual Python import is ~0.5s). The wrinkles handled here:
   - aisuite is a regular pip dependency (git-pinned in pyproject.toml); collect coworker +
     aisuite submodules from the venv.
   - uvicorn loads its protocol/lifespan impls dynamically → collect_all.
-  - certifi's CA bundle must ship for TLS (OpenAI, web search, Telegram/Slack).
-  - messaging extras (slack_bolt, telegram) are optional; the macOS invitation
-    profile retains Slack support and excludes the Telegram listener SDK.
+  - certifi's CA bundle must ship for TLS (OpenAI, web search, Feishu/Telegram/Slack).
+  - Telegram two-way long-polling uses our pure-`httpx` `coworker.connectors.telegram_poll`
+    module (Apache-2.0 clean, bundled in every build including macOS DMGs); the LGPL
+    `telegram` (`python-telegram-bot`) site-package is permanently excluded below.
 
 Cross-platform: paths are derived from this spec's own location (SPECPATH), never hardcoded,
 so the same spec builds native binaries on macOS, Windows, and Linux. On Windows PyInstaller
@@ -169,10 +170,12 @@ for pkg in ("boto3", "botocore"):
     except Exception:
         pass
 
-# LGPL-3.0-only `telegram` (`python-telegram-bot`) is permanently excluded from
-# all PyInstaller bundles so official binaries stay Apache-2.0 / MIT / BSD clean.
-# Users who want Telegram inbound polling install the optional `messaging` extra
-# in a source checkout (`pip install -e ".[messaging]"`).
+# LGPL-3.0-only `telegram` (`python-telegram-bot`) site-package is permanently
+# excluded from all PyInstaller bundles so official binaries stay Apache-2.0 / MIT /
+# BSD clean. Two-way Telegram long-polling runs natively via our own pure-`httpx`
+# `coworker.connectors.telegram_poll` module (collected above with `coworker`), so
+# official DMG builds support Telegram two-way messaging out of the box with zero
+# LGPL dependencies.
 messaging_packages = ("slack_bolt",)
 for pkg in messaging_packages:
     try:

@@ -162,11 +162,18 @@ def test_unsupported_rows_are_honest_and_buttonless(tmp_path):
 def test_telegram_is_one_field_three_lines_and_one_link(tmp_path):
     row = _row(channels.channel_catalog(_secrets(tmp_path)), "telegram")
     assert [f["key"] for f in row["required_fields"]] == ["bot_token"]
-    # The advanced item is FOLDED, not deleted — the capability stays, the decision goes.
-    assert [f["key"] for f in row["optional_fields"]] == ["allowed_users"]
+    # Advanced items are FOLDED, not deleted — optional proxy_url + allowed_users stay available.
+    assert [f["key"] for f in row["optional_fields"]] == ["proxy_url", "allowed_users"]
+    assert all(f.get("advanced") for f in row["optional_fields"])
     assert len(row["instructions"]) == 3, row["instructions"]
     assert row["setup_url"] == "https://t.me/BotFather"
     assert row["docs"] == "docs/channels/telegram.md"
+    assert row["inbound_ready"] is True
+    assert row["transport_mode"] == "long_polling"
+    assert row["requires_public_ip"] is False
+    assert row["dm_policy"] == "pairing"
+    assert row["soul_policy"] == "local_soul"
+    assert row["allow_soul_extraction"] is False
 
 
 def test_slack_needs_two_fields_and_keeps_its_fold(tmp_path):
@@ -555,6 +562,16 @@ async def test_learning_records_the_first_private_sender_once(tmp_path):
     mgr = SessionManager(workspace=tmp_path, provider=ScriptedProvider())
     _connected_telegram(mgr)
 
+    # Default policy is "pairing" — unknown DM senders are NEVER silently auto-trusted.
+    assert (
+        await mgr._learn_first_contact(
+            _event(user_id="777", chat_type="dm", chat_id="555")
+        )
+        is False
+    )
+
+    # Explicit legacy opt-in (`dm_policy="first_dm"`) preserves single-shot first-contact learning.
+    assert mgr.set_channel_policy("telegram", dm_policy="first_dm")["ok"] is True
     learned = await mgr._learn_first_contact(
         _event(user_id="777", chat_type="dm", chat_id="555")
     )
@@ -578,14 +595,15 @@ async def test_learning_records_the_first_private_sender_once(tmp_path):
 async def test_learning_ignores_groups_relays_and_other_connectors(tmp_path):
     mgr = SessionManager(workspace=tmp_path, provider=ScriptedProvider())
     _connected_telegram(mgr)
+    mgr.set_channel_policy("telegram", dm_policy="first_dm")
     # A group message is not a way to claim the bot.
     assert await mgr._learn_first_contact(_event(chat_type="group")) is False
     assert mgr.secrets.get("telegram:default").get("allowed_users") in (None, [])
     # A managed relay install authorizes through the installer's OAuth identity, never this way.
-    mgr.secrets.put("telegram:default", {"type": "token", "mode": "relay"})
+    mgr.secrets.put("telegram:default", {"type": "token", "mode": "relay", "dm_policy": "first_dm"})
     assert await mgr._learn_first_contact(_event()) is False
     # A connector with no channel semantics (Notion) has no first-contact path either.
-    mgr.secrets.put("notion:default", {"type": "token", "token": "n"})
+    mgr.secrets.put("notion:default", {"type": "token", "token": "n", "dm_policy": "first_dm"})
     assert await mgr._learn_first_contact(_event(platform="notion")) is False
     # No user id → nothing to learn.
     assert await mgr._learn_first_contact(_event(user_id="")) is False

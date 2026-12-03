@@ -81,10 +81,33 @@ class ParkedStore:
                 if platform is None or i.platform == platform
             ]
 
+    def get(self, item_id: str) -> Optional[ParkedMessage]:
+        with self._lock:
+            for item in self._items:
+                if item.id == item_id:
+                    return item
+        return None
+
     def pop(self, item_id: str) -> Optional[ParkedMessage]:
         with self._lock:
             for i, item in enumerate(self._items):
                 if item.id == item_id:
+                    del self._items[i]
+                    self._save()
+                    return item
+        return None
+
+    def pop_latest_for_sender(
+        self, platform: str, user_id: str, *, team_id: Optional[str] = None
+    ) -> Optional[ParkedMessage]:
+        with self._lock:
+            for i in range(len(self._items) - 1, -1, -1):
+                item = self._items[i]
+                if (
+                    item.platform == platform
+                    and item.user_id == user_id
+                    and (item.team_id or None) == (team_id or None)
+                ):
                     del self._items[i]
                     self._save()
                     return item

@@ -32,7 +32,13 @@ export function ConnectorsList({
   const q = filter.trim().toLowerCase();
   const match = (c: Connector) => !q || c.title.toLowerCase().includes(q) || c.name.includes(q);
   const connected = connectors.filter((c) => c.connected && match(c));
-  const available = connectors.filter((c) => !c.connected && c.available && match(c));
+  const available = connectors.filter(
+    (c) =>
+      !c.connected &&
+      c.available === true &&
+      !(cloud === null && c.managed && !c.mcp && !(c.fields?.length) && c.auth !== "none") &&
+      match(c),
+  );
   const shown = showAll || q ? available : available.slice(0, AVAILABLE_FOLD);
   const connectingC = connecting ? connectors.find((c) => c.name === connecting) : null;
 

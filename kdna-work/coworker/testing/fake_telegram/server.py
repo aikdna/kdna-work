@@ -193,6 +193,43 @@ class FakeTelegram:
         self._updates.append(update)
         return update["update_id"]
 
+    async def inbound_callback_query(
+        self,
+        data: str,
+        *,
+        chat_id: str = "555",
+        user_id: str = "777",
+        name: str = "Fake Person",
+        message_id: int = 5001,
+        callback_id: Optional[str] = None,
+    ) -> int:
+        """Queue an inline-keyboard callback_query for the next ``getUpdates`` poll."""
+        self._update_seq += 1
+        cb_id = callback_id or f"cb-{self._update_seq}"
+        update = {
+            "update_id": self._update_seq,
+            "callback_query": {
+                "id": cb_id,
+                "from": {
+                    "id": int(user_id) if str(user_id).isdigit() else user_id,
+                    "is_bot": False,
+                    "first_name": name,
+                },
+                "message": {
+                    "message_id": message_id,
+                    "date": int(time.time()),
+                    "chat": {
+                        "id": int(chat_id) if str(chat_id).isdigit() else chat_id,
+                        "type": "private",
+                    },
+                    "text": "prompt",
+                },
+                "data": data,
+            },
+        }
+        self._updates.append(update)
+        return update["update_id"]
+
     def outbound(self) -> list[dict]:
         """Recorded ``sendMessage`` calls (most-recent last)."""
         return list(self._sent)
@@ -307,6 +344,7 @@ class FakeTelegram:
                 "chat_id": str(chat_id),
                 "text": payload.get("text"),
                 "thread_id": payload.get("message_thread_id"),
+                "reply_markup": payload.get("reply_markup"),
                 "message_id": self._message_seq,
             }
             self._sent.append(record)
@@ -325,6 +363,64 @@ class FakeTelegram:
                 },
                 200,
             )
+        if method == "sendDocument":
+            self._message_seq += 1
+            chat_id = payload.get("chat_id")
+            doc = payload.get("document")
+            filename = getattr(doc, "filename", None) or str(doc or "file")
+            record = {
+                "method": "sendDocument",
+                "chat_id": str(chat_id),
+                "filename": filename,
+                "caption": payload.get("caption"),
+                "thread_id": payload.get("message_thread_id"),
+                "message_id": self._message_seq,
+            }
+            self._sent.append(record)
+            return (
+                {
+                    "ok": True,
+                    "result": {
+                        "message_id": self._message_seq,
+                        "date": int(time.time()),
+                        "chat": {
+                            "id": int(chat_id) if str(chat_id).isdigit() else chat_id,
+                            "type": "private",
+                        },
+                        "document": {"file_name": filename},
+                    },
+                },
+                200,
+            )
+        if method == "editMessageText":
+            record = {
+                "method": "editMessageText",
+                "chat_id": str(payload.get("chat_id")),
+                "message_id": payload.get("message_id"),
+                "text": payload.get("text"),
+                "reply_markup": payload.get("reply_markup"),
+            }
+            self._sent.append(record)
+            return (
+                {
+                    "ok": True,
+                    "result": {
+                        "message_id": payload.get("message_id"),
+                        "text": payload.get("text") or "",
+                    },
+                },
+                200,
+            )
+        if method == "answerCallbackQuery":
+            self._sent.append(
+                {
+                    "method": "answerCallbackQuery",
+                    "callback_query_id": payload.get("callback_query_id"),
+                    "text": payload.get("text"),
+                    "show_alert": payload.get("show_alert"),
+                }
+            )
+            return {"ok": True, "result": True}, 200
         if method in _BENIGN_METHODS:
             return {"ok": True, "result": True}, 200
         self.unknown_methods.append(method)
@@ -427,6 +523,13 @@ class FakeTelegramThread:
         assert loop is not None, "start() the harness first"
         return asyncio.run_coroutine_threadsafe(
             self.fake.inbound(text, **kwargs), loop
+        ).result(timeout=15)
+
+    def inbound_callback_query(self, data: str, **kwargs) -> int:
+        loop = self._loop
+        assert loop is not None, "start() the harness first"
+        return asyncio.run_coroutine_threadsafe(
+            self.fake.inbound_callback_query(data, **kwargs), loop
         ).result(timeout=15)
 
     def outbound(self) -> list[dict]:

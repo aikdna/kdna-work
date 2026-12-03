@@ -26,8 +26,17 @@ from .relay_client import SlackRelayAdapter
 from .slack_addr import qualify as slack_qualify, split as slack_split
 from .descriptors import ConnectorDescriptor, get_descriptor, list_descriptors
 from .fake import FakeAdapter
-from .gateway import Gateway
-from .senders import DEFAULT_SENDERS
+from .gateway import Gateway, detect_prompt_injection, sanitize_inbound_message
+from .pairing import (
+    PAIRING_ALPHABET,
+    PairingRequest,
+    PairingStore,
+    format_pairing_notice,
+    generate_pairing_code,
+    normalize_pairing_code,
+)
+from .telegram_poll import TelegramPollAdapter
+from .senders import DEFAULT_FILE_SENDERS, DEFAULT_SENDERS
 from .setup import (
     connect_connector,
     connector_list,
@@ -58,7 +67,17 @@ __all__ = [
     "list_descriptors",
     "FakeAdapter",
     "Gateway",
+    "DEFAULT_FILE_SENDERS",
     "DEFAULT_SENDERS",
+    "PAIRING_ALPHABET",
+    "PairingRequest",
+    "PairingStore",
+    "TelegramPollAdapter",
+    "detect_prompt_injection",
+    "format_pairing_notice",
+    "generate_pairing_code",
+    "normalize_pairing_code",
+    "sanitize_inbound_message",
     "connect_connector",
     "connector_list",
     "disconnect_connector",

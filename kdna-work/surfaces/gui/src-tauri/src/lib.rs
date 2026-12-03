@@ -44,6 +44,8 @@ pub mod terminal;
 pub mod kdna_file_io;
 // Native OS biometric/passcode authentication IPC for Soul KDNA fork export.
 pub mod os_auth;
+// macOS NSWorkspaceDidWakeNotification observer to immediately reconnect IM channels on wake.
+pub mod wake_observer;
 
 const DEFAULT_QUICK_ASK_SHORTCUT: &str = "CommandOrControl+Shift+Space";
 
@@ -1011,6 +1013,12 @@ pub fn run() {
                 move || server_cmd.spawn(),
                 sidecar_watch::RestartPolicy::default(),
             ));
+
+            // 1b. macOS sleep/wake observer: notify the local sidecar (`POST /v1/channels/wake`)
+            // when the Mac wakes so Feishu WS / Telegram long-poll / Slack Socket reconnect right away.
+            if let Some(wake_guard) = wake_observer::install(port, api_token.clone()) {
+                app.manage(wake_guard);
+            }
 
             // Restore keep-awake from the last session.
             let ka = if read_keep_awake_pref(desktop_state) {

@@ -26,6 +26,8 @@ _ID_TOKEN = re.compile(r"\[o(?:c)?w:([0-9a-f]{6,})\]")
 # Whole words only — substring matching resolved "disallow" as allow and "note" as deny.
 _ALLOW_WORDS = re.compile(r"\b(?:approve|approved|allow|allowed|yes)\b")
 _DENY_WORDS = re.compile(r"\b(?:deny|denied|reject|rejected|no)\b")
+_ZH_DENY_WORDS = re.compile(r"(?:不同意|不批准|不允许|拒绝|驳回|禁止)")
+_ZH_ALLOW_WORDS = re.compile(r"(?:批准|同意|允许|通过)")
 
 
 @dataclass
@@ -133,10 +135,11 @@ def resolve_from_reply(
         return None
     item_id = m.group(1)
     lowered = reply.lower()
-    if _ALLOW_WORDS.search(lowered) or "👍" in reply or "✅" in reply:
-        resolution = "allow"
-    elif _DENY_WORDS.search(lowered) or "👎" in reply or "❌" in reply:
+    # Check negated Chinese phrases (e.g. "不同意") BEFORE positive ones ("同意").
+    if _DENY_WORDS.search(lowered) or _ZH_DENY_WORDS.search(reply) or "👎" in reply or "❌" in reply:
         resolution = "deny"
+    elif _ALLOW_WORDS.search(lowered) or _ZH_ALLOW_WORDS.search(reply) or "👍" in reply or "✅" in reply:
+        resolution = "allow"
     else:
         resolution = _ID_TOKEN.sub("", reply).strip()  # free-text answer to a question
     return resolve(item_id, resolution)

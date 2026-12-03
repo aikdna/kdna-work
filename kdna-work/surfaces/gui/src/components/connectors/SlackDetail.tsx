@@ -106,9 +106,15 @@ export function SlackDetail({ c, cloud, slack, onChanged }: DetailProps) {
 
       {!c.connected && (
         <div className={GRP}>
-          <div className={ROW + " text-[12.5px] text-muted"}>
-            {t("connDetail.slackNotConnDesc")}
-            {cloud?.signed_in ? "" : t("connDetail.slackNotConnCloud")}
+          <div className={ROW + " text-[12.5px] text-muted"} data-testid="slack-not-connected-note">
+            {cloud === null ? (
+              t("connDetail.slackNotConnLocal")
+            ) : (
+              <>
+                {t("connDetail.slackNotConnDesc")}
+                {cloud.signed_in ? "" : t("connDetail.slackNotConnCloud")}
+              </>
+            )}
           </div>
         </div>
       )}

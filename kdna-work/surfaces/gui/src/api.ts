@@ -1292,6 +1292,27 @@ export async function disconnectConnector(name: string): Promise<{ ok: boolean }
 // connector descriptors — the GUI never decides which channels exist or what they need.
 export type ChannelStatus = "disconnected" | "connected" | "connected_unverified" | "needs_reauth";
 
+export type ChannelTransportMode = "websocket" | "long_polling" | "socket_mode" | string;
+export type ChannelDmPolicy = "pairing" | "allowlist";
+export type ChannelSoulPolicy = "local_soul" | "mute_soul";
+
+export interface ChannelPendingPairing {
+  id: string;
+  code: string;
+  channel: string;
+  sender_id: string;
+  sender_name: string;
+  preview: string;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface ChannelDefaultDmTarget {
+  kind: "super_assistant" | "session";
+  session_id: string | null;
+  label: string;
+}
+
 export interface ChannelContact {
   user_id: string;
   name: string;
@@ -1309,6 +1330,13 @@ export interface Channel {
   configured?: boolean; // saved credentials may be usable when a listener is down
   connected: boolean;
   inbound_status?: TelegramInboundStatus | "";
+  inbound_ready?: boolean;
+  transport_mode?: ChannelTransportMode;
+  requires_public_ip?: boolean;
+  pending_pairings?: ChannelPendingPairing[];
+  dm_policy?: ChannelDmPolicy;
+  soul_policy?: ChannelSoulPolicy;
+  allow_soul_extraction?: boolean;
   identity: string; // e.g. "@my_bot" — captured at connect time, never a secret
   status: ChannelStatus;
   status_reason: string; // named probe failure code, e.g. "invalid_token"
@@ -1325,6 +1353,8 @@ export interface Channel {
   learned_users: Record<string, { name?: string; target?: string; at?: string; via?: string }>;
 }
 
+export type ChannelItem = Channel;
+
 export interface UnsupportedChannel {
   name: string;
   label: string; // 飞书 / Lark, 企业微信, 邮件, Discord, WhatsApp
@@ -1336,6 +1366,52 @@ export interface UnsupportedChannel {
 export interface ChannelCatalog {
   channels: Channel[];
   unsupported: UnsupportedChannel[];
+  default_dm_target?: ChannelDefaultDmTarget;
+}
+
+export type ChannelsResponse = ChannelCatalog;
+
+export interface ChannelPairingApprovePayload {
+  code?: string;
+  request_id?: string;
+  deliver?: boolean;
+}
+
+export interface ChannelPairingApproveResult {
+  ok: boolean;
+  sender_id?: string;
+  delivered?: boolean;
+  error?: string;
+  reason?: string;
+  message?: string;
+}
+
+export interface ChannelPairingRejectPayload {
+  code?: string;
+  request_id?: string;
+}
+
+export interface ChannelPairingRejectResult {
+  ok: boolean;
+  error?: string;
+  reason?: string;
+  message?: string;
+}
+
+export interface ChannelPolicyUpdatePayload {
+  dm_policy?: ChannelDmPolicy;
+  soul_policy?: ChannelSoulPolicy;
+  allow_soul_extraction?: boolean;
+}
+
+export interface ChannelPolicyUpdateResult {
+  ok: boolean;
+  dm_policy?: ChannelDmPolicy;
+  soul_policy?: ChannelSoulPolicy;
+  allow_soul_extraction?: boolean;
+  error?: string;
+  reason?: string;
+  message?: string;
 }
 
 export interface ChannelProbeResult {
@@ -1371,7 +1447,13 @@ export async function getChannels(): Promise<ChannelCatalog> {
   if (!body || body.ok === false || !Array.isArray(body.channels) || !Array.isArray(body.unsupported)) {
     throw new Error(i18n.t("api.providerNoResponse"));
   }
-  return { channels: body.channels, unsupported: body.unsupported };
+  return {
+    channels: body.channels,
+    unsupported: body.unsupported,
+    ...(body.default_dm_target && typeof body.default_dm_target === "object"
+      ? { default_dm_target: body.default_dm_target as ChannelDefaultDmTarget }
+      : {}),
+  };
 }
 
 /** Connect through the channel surface: the same setup path the Connectors page uses. */
@@ -1443,6 +1525,62 @@ export async function removeChannel(name: string): Promise<{ ok: boolean; error?
     method: "POST",
   });
   return res.json();
+}
+
+async function parseChannelMutationResponse<T extends { ok: boolean; error?: string }>(
+  res: Response,
+): Promise<T> {
+  let body: Record<string, unknown> | null = null;
+  try {
+    const parsed = await res.json();
+    if (parsed && typeof parsed === "object") body = parsed as Record<string, unknown>;
+  } catch {
+    body = null;
+  }
+  if (!res.ok) {
+    return {
+      ...(body || {}),
+      ok: false,
+      error: String(body?.error || body?.message || `HTTP ${res.status}`),
+    } as T;
+  }
+  return (body ? body : { ok: true }) as T;
+}
+
+export async function approveChannelPairing(
+  channel: string,
+  payload: ChannelPairingApprovePayload,
+): Promise<ChannelPairingApproveResult> {
+  const res = await fetch(`${httpBase()}/v1/channels/${encodeURIComponent(channel)}/pairing/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseChannelMutationResponse<ChannelPairingApproveResult>(res);
+}
+
+export async function rejectChannelPairing(
+  channel: string,
+  payload: ChannelPairingRejectPayload,
+): Promise<ChannelPairingRejectResult> {
+  const res = await fetch(`${httpBase()}/v1/channels/${encodeURIComponent(channel)}/pairing/reject`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseChannelMutationResponse<ChannelPairingRejectResult>(res);
+}
+
+export async function updateChannelPolicy(
+  channel: string,
+  payload: ChannelPolicyUpdatePayload,
+): Promise<ChannelPolicyUpdateResult> {
+  const res = await fetch(`${httpBase()}/v1/channels/${encodeURIComponent(channel)}/policy`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseChannelMutationResponse<ChannelPolicyUpdateResult>(res);
 }
 
 export async function updateConnectorTools(

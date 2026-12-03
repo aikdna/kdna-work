@@ -104,7 +104,7 @@ export function GithubDetail({ c, cloud, onChanged }: DetailProps) {
         <div className={GRP}>
           <div className={ROW + " text-[12.5px] text-muted"}>
             {t("connDetail.ghNotConnDesc")}
-            {cloud?.signed_in ? "" : t("connDetail.ghNotConnCloud")}
+            {cloud && !cloud.signed_in ? t("connDetail.ghNotConnCloud") : ""}
           </div>
         </div>
       )}

@@ -105,6 +105,8 @@ class RelayHub:
         self.dropped_frames = 0  # non-object frames refused at the socket boundary
         self.last_error: str = ""  # last connect/reconnect failure ("" once healthy)
         self._progress = asyncio.Event()
+        self._wake_event = asyncio.Event()
+        self._force_immediate_reconnect = False
 
     def register(
         self, provider: str, handler: Callable[[dict], Awaitable[None]]
@@ -175,10 +177,15 @@ class RelayHub:
             await self._reconnect()
 
     async def _reconnect(self) -> None:
-        try:
-            await asyncio.sleep(self._reconnect_delay)
-        except asyncio.CancelledError:
-            return
+        if not self._force_immediate_reconnect:
+            self._wake_event.clear()
+            try:
+                await asyncio.wait_for(self._wake_event.wait(), timeout=self._reconnect_delay)
+            except asyncio.TimeoutError:
+                pass
+            except asyncio.CancelledError:
+                return
+        self._force_immediate_reconnect = False
         if self._closing:
             return
         self._transport = self._transport_factory()
@@ -192,9 +199,27 @@ class RelayHub:
             self.last_error = str(exc) or type(exc).__name__
             logger.exception("relay reconnect failed — will retry")
 
+    async def force_reconnect(self) -> bool:
+        """Tear down any half-open relay socket and reconnect immediately (e.g. after OS wake)."""
+        self._closing = False
+        self._connected = False
+        self._force_immediate_reconnect = True
+        self._wake_event.set()
+        transport = self._transport
+        if transport is not None:
+            self._transport = None
+            try:
+                await transport.close()
+            except Exception:
+                pass
+        if self._task is None or self._task.done():
+            return await self.start()
+        return True
+
     async def stop(self) -> None:
         self._closing = True
         self._connected = False
+        self._wake_event.set()
         if self._transport is not None:
             try:
                 await self._transport.close()
@@ -305,6 +330,9 @@ class SlackRelayAdapter(BasePlatformAdapter):
 
     async def disconnect(self) -> None:
         await self._hub.release(self.platform)
+
+    async def force_reconnect(self) -> bool:
+        return await self._hub.force_reconnect()
 
     @property
     def reconnects(self) -> int:

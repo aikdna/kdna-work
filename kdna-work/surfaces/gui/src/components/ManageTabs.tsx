@@ -1247,7 +1247,7 @@ export function ConnectSetup({
           )}
         </div>
       )}
-      {c.managed && !c.mcp && !manualOnly && (
+      {c.managed && !c.mcp && !manualOnly && cloud !== null && (
         <div className="space-y-2" data-testid="managed-connect">
           {c.managed_paused ? (
             // One-click temporarily off (e.g. Google pending CASA verification):

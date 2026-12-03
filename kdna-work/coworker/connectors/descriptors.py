@@ -191,19 +191,40 @@ def _validate_telegram(creds: dict) -> ValidationResult:
     import httpx
 
     from .senders import _telegram_api_base
+    from .telegram_poll import scrub_telegram_secrets
 
-    token = creds.get("bot_token", "")
+    token = str(creds.get("bot_token") or "").strip()
+    proxy_url = str(creds.get("proxy_url") or "").strip() or None
     resp = None
     try:
-        resp = httpx.get(f"{_telegram_api_base()}{token}/getMe", timeout=15)
+        url = f"{_telegram_api_base()}{token}/getMe"
+        if proxy_url:
+            with httpx.Client(proxy=proxy_url, timeout=15) as client:
+                resp = client.get(url)
+        else:
+            resp = httpx.get(url, timeout=15)
         data = resp.json()
     except Exception as exc:
-        return _decode_failure(exc, resp)
-    if data.get("ok"):
+        failure = _decode_failure(exc, resp)
+        return ValidationResult(
+            False,
+            error=scrub_telegram_secrets(failure.error or "", token=token),
+            status=failure.status,
+            code=failure.code,
+            kind=failure.kind,
+        )
+    if isinstance(data, dict) and data.get("ok"):
         return ValidationResult(
             True, identity="@" + str(data["result"].get("username", "bot"))
         )
-    return _service_error(resp, data)
+    err = _service_error(resp, data if isinstance(data, dict) else {})
+    return ValidationResult(
+        False,
+        error=scrub_telegram_secrets(err.error or "", token=token),
+        status=err.status,
+        code=err.code,
+        kind=err.kind,
+    )
 
 
 def _validate_email(creds: dict) -> ValidationResult:
@@ -562,10 +583,10 @@ _ALLOWED_FIELD = Field(
     key="allowed_users",
     label="Allowed user IDs (advanced)",
     required=False,
+    advanced=True,
     help=(
-        "Leave this EMPTY: the bot records the first person who messages it in a private chat as "
-        "the only allowed user, and ignores everyone else. Fill it in only to override that by "
-        "hand (comma-separated ids)."
+        "Leave this EMPTY to require an 8-character pairing code for unknown DMs (approve in "
+        "Settings → Channels). Fill in comma-separated user IDs only to pre-allow specific senders."
     ),
     placeholder="123456789",
 )
@@ -588,6 +609,14 @@ DESCRIPTORS: list[ConnectorDescriptor] = [
                 secret=True,
                 help="From @BotFather — the only field you need.",
                 placeholder="123456:ABC-DEF…",
+            ),
+            Field(
+                "proxy_url",
+                "Proxy URL (optional)",
+                required=False,
+                advanced=True,
+                help="Optional HTTP or SOCKS5 proxy URL for Telegram API (e.g. http://127.0.0.1:7890).",
+                placeholder="http://127.0.0.1:7890",
             ),
             _ALLOWED_FIELD,
         ],
