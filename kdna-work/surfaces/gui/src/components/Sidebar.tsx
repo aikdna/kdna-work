@@ -81,6 +81,149 @@ export function AttnBadge({ n }: { n: number }) {
   );
 }
 
+/** Shared notification bell + viewport-clamped popover (`通知 / 收件箱 / 更新中心`),
+ *  used in both the expanded Sidebar header and the collapsed topbar cluster. */
+export function NotificationBellMenu({
+  totalAttention,
+  onOpenInbox,
+  onOpenUpdateCenter,
+  buttonClassName,
+  iconSize = 18,
+  align = "right",
+  testId = "rail-top-notify",
+}: {
+  totalAttention: number;
+  onOpenInbox: () => void;
+  onOpenUpdateCenter: () => void;
+  buttonClassName: string;
+  iconSize?: number;
+  align?: "left" | "right";
+  testId?: string;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number }>({ top: 44, left: 10 });
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+
+  const computePos = () => {
+    const MENU_W = 224;
+    const MARGIN = 10;
+    const rect = btnRef.current?.getBoundingClientRect();
+    if (!rect || (rect.width === 0 && rect.height === 0)) {
+      return { top: 44, left: MARGIN };
+    }
+    const maxLeft = Math.max(MARGIN, window.innerWidth - MENU_W - MARGIN);
+    const preferredLeft = align === "left" ? Math.round(rect.left) : Math.round(rect.right - MENU_W);
+    return {
+      top: Math.round(rect.bottom + 6),
+      left: Math.max(MARGIN, Math.min(preferredLeft, maxLeft)),
+    };
+  };
+
+  useEffect(() => {
+    const onNewTask = () => setOpen(false);
+    window.addEventListener(NEW_TASK, onNewTask);
+    return () => window.removeEventListener(NEW_TASK, onNewTask);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const update = () => setPos(computePos());
+    update();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("resize", update);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("keydown", onKey);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, align]);
+
+  return (
+    <div className="relative">
+      <button
+        ref={btnRef}
+        type="button"
+        className={buttonClassName}
+        title={t("shell.notifications")}
+        aria-label={t("shell.notifications")}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-testid={testId}
+        onClick={() => {
+          setOpen((v) => {
+            const next = !v;
+            if (next) setPos(computePos());
+            return next;
+          });
+        }}
+      >
+        <Icon name="bell" size={iconSize} />
+        {totalAttention > 0 && (
+          <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-accent" aria-hidden />
+        )}
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+          <div
+            className="fixed z-50 rounded-xl border border-line bg-panel shadow-2xl py-1"
+            style={{
+              top: `${pos.top}px`,
+              left: `${pos.left}px`,
+              width: "min(224px, calc(100vw - 20px))",
+            }}
+            role="menu"
+            aria-label={t("shell.notificationsMenuAria")}
+            data-testid="notify-menu"
+          >
+            <div
+              aria-hidden="true"
+              className="px-3 pt-1 pb-1 text-caption uppercase tracking-[0.06em] text-faint font-semibold"
+            >
+              {t("shell.notifications")}
+            </div>
+            <button
+              type="button"
+              role="menuitem"
+              className="w-full flex items-center gap-2.5 px-3 py-1.5 text-body text-left hover:bg-paper"
+              data-testid="notify-menu-inbox"
+              onClick={() => {
+                setOpen(false);
+                onOpenInbox();
+              }}
+            >
+              <Icon name="inbox" size={15} className="shrink-0 text-muted" />
+              <span className="flex-1">{t("shell.inbox")}</span>
+              {totalAttention > 0 && (
+                <span aria-hidden>
+                  <AttnBadge n={totalAttention} />
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="w-full flex items-center gap-2.5 px-3 py-1.5 text-body text-left hover:bg-paper"
+              data-testid="notify-menu-updates"
+              onClick={() => {
+                setOpen(false);
+                onOpenUpdateCenter();
+              }}
+            >
+              <Icon name="download" size={15} className="shrink-0 text-muted" />
+              <span className="flex-1">{t("shell.updateCenter")}</span>
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 // UX-023: unseen-run count on a Scheduled entry. Deliberately QUIET — same neutral
 // treatment as the attention badge; failure only colors the tooltip's words, not the
 // sidebar (owner call 2026-07-20: no color, and the entry alone carries the count).
@@ -262,40 +405,6 @@ export function Sidebar(props: Props) {
     () => (projects.overview ? deriveRailView(projects.overview) : null),
     [projects.overview],
   );
-  // The notification entry (§D30): one menu with the two things a bell in this product can
-  // mean — parked items waiting for you (收件箱), and the build itself (更新中心).
-  // Positioned via viewport-clamped fixed coords so narrow sidebars never clip its left edge.
-  const [notifyMenuOpen, setNotifyMenuOpen] = useState(false);
-  const [notifyMenuPos, setNotifyMenuPos] = useState<{ top: number; left: number }>({ top: 44, left: 10 });
-  const notifyBtnRef = useRef<HTMLButtonElement | null>(null);
-  const computeNotifyMenuPos = () => {
-    const MENU_W = 224;
-    const MARGIN = 10;
-    const rect = notifyBtnRef.current?.getBoundingClientRect();
-    if (!rect || (rect.width === 0 && rect.height === 0)) {
-      return { top: 44, left: MARGIN };
-    }
-    const maxLeft = Math.max(MARGIN, window.innerWidth - MENU_W - MARGIN);
-    const preferredLeft = Math.round(rect.right - MENU_W);
-    return {
-      top: Math.round(rect.bottom + 6),
-      left: Math.max(MARGIN, Math.min(preferredLeft, maxLeft)),
-    };
-  };
-  useEffect(() => {
-    if (!notifyMenuOpen) return;
-    const update = () => setNotifyMenuPos(computeNotifyMenuPos());
-    update();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setNotifyMenuOpen(false);
-    };
-    window.addEventListener("resize", update);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("resize", update);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [notifyMenuOpen]);
   // The account row: optional KDNA ID identity. Refreshed on focus and menu open.
   const [wall, setWall] = useState<WallStatus | null>(null);
   const refreshWall = () => {
@@ -309,7 +418,6 @@ export function Sidebar(props: Props) {
     // ⌘N fires while a menu may be open (that case is required, D29), so the rail's popovers
     // close on it the way they close on a click outside.
     const onNewTask = () => {
-      setNotifyMenuOpen(false);
       setAppMenuOpen(false);
     };
     window.addEventListener(NEW_TASK, onNewTask);
@@ -1201,90 +1309,16 @@ export function Sidebar(props: Props) {
           )}
           <span className="flex-1" />
           <div className="flex items-center gap-0.5 shrink-0" data-testid="rail-top-tools">
-          {/* Notifications (step 16, D30) — the bell opens a MENU of the two things it can mean:
-                · 收件箱 — the queue of parked items for this machine (the same count the Inbox
-                  chip and the account menu show; the dot rides the bell);
-                · 更新中心 — where the build answers "is there a newer version, and if you can't
-                  tell me, why?". A newer build still announces itself through UpdateBanner, but
-                  the user finally has a door to ASK, which is what the entry was missing.
-              The menu is `role="menu"` with menu items only (the step-9 axe rule: a menu may own
-              nothing but menuitem/group/separator, so the heading lives in an aria-hidden div and
-              the rows are real menu items). */}
-          <div className="relative">
-            <button
-              ref={notifyBtnRef}
-              className="rail-tool-btn relative w-7 h-7 grid place-items-center rounded-md text-faint hover:text-ink hover:bg-paper"
-              title={t("shell.notifications")}
-              aria-label={t("shell.notifications")}
-              aria-haspopup="menu"
-              aria-expanded={notifyMenuOpen}
-              data-testid="rail-top-notify"
-              onClick={() => {
-                setNotifyMenuOpen((v) => {
-                  const next = !v;
-                  if (next) setNotifyMenuPos(computeNotifyMenuPos());
-                  return next;
-                });
-              }}
-            >
-              <Icon name="bell" size={18} />
-              {totalAttention > 0 && (
-                <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-accent" aria-hidden />
-              )}
-            </button>
-            {notifyMenuOpen && (
-              <>
-                <div className="fixed inset-0 z-40" onClick={() => setNotifyMenuOpen(false)} />
-                <div
-                  className="fixed z-50 rounded-xl border border-line bg-panel shadow-2xl py-1"
-                  style={{
-                    top: `${notifyMenuPos.top}px`,
-                    left: `${notifyMenuPos.left}px`,
-                    width: "min(224px, calc(100vw - 20px))",
-                  }}
-                  role="menu"
-                  aria-label={t("shell.notificationsMenuAria")}
-                  data-testid="notify-menu"
-                >
-                  <div
-                    aria-hidden="true"
-                    className="px-3 pt-1 pb-1 text-caption uppercase tracking-[0.06em] text-faint font-semibold"
-                  >
-                    {t("shell.notifications")}
-                  </div>
-                  <button
-                    role="menuitem"
-                    className="w-full flex items-center gap-2.5 px-3 py-1.5 text-body text-left hover:bg-paper"
-                    data-testid="notify-menu-inbox"
-                    onClick={() => {
-                      setNotifyMenuOpen(false);
-                      props.onOpenInbox();
-                    }}
-                  >
-                    <Icon name="inbox" size={15} className="shrink-0 text-muted" />
-                    <span className="flex-1">{t("shell.inbox")}</span>
-                    {totalAttention > 0 && (
-                      <span aria-hidden>
-                        <AttnBadge n={totalAttention} />
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    role="menuitem"
-                    className="w-full flex items-center gap-2.5 px-3 py-1.5 text-body text-left hover:bg-paper"
-                    data-testid="notify-menu-updates"
-                    onClick={() => {
-                      setNotifyMenuOpen(false);
-                      props.onOpenUpdateCenter();
-                    }}
-                  >
-                    <Icon name="download" size={15} className="shrink-0 text-muted" />
-                    <span className="flex-1">{t("shell.updateCenter")}</span>
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
+          {/* Notifications (step 16, D30) — shared viewport-clamped bell menu for Inbox & Update Center. */}
+          <NotificationBellMenu
+            totalAttention={totalAttention}
+            onOpenInbox={props.onOpenInbox}
+            onOpenUpdateCenter={props.onOpenUpdateCenter}
+            buttonClassName="rail-tool-btn relative w-7 h-7 grid place-items-center rounded-md text-faint hover:text-ink hover:bg-paper"
+            iconSize={18}
+            align="right"
+            testId="rail-top-notify"
+          />
           {(props.companionEdge ?? DEFAULT_PRODUCT_CAPABILITIES.companion_edge).show_sidebar_entry && (
             <button
               className="rail-tool-btn w-7 h-7 grid place-items-center rounded-md text-faint hover:text-ink hover:bg-paper focus-visible:ring-2 focus-visible:ring-ink"

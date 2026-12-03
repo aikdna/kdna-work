@@ -6118,8 +6118,16 @@ export async function libraryStatus(): Promise<LibraryStatus> {
   return res.json();
 }
 
-export async function libraryAssets(): Promise<{ ok: boolean; assets: LibraryAssetEntry[] }> {
-  const res = await fetch(`${httpBase()}/v1/library/assets?include_disabled=true`);
+export async function libraryAssets(options?: {
+  includeDisabled?: boolean;
+  includeBuiltin?: boolean;
+  lang?: string;
+}): Promise<{ ok: boolean; assets: LibraryAssetEntry[] }> {
+  const params = new URLSearchParams();
+  params.set("include_disabled", options?.includeDisabled === false ? "false" : "true");
+  if (options?.includeBuiltin) params.set("include_builtin", "true");
+  if (options?.lang) params.set("lang", options.lang);
+  const res = await fetch(`${httpBase()}/v1/library/assets?${params.toString()}`);
   if (!res.ok) throw new Error(i18n.t("api.judgmentAssetsUnreadable"));
   return res.json();
 }

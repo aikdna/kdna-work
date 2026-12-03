@@ -1342,7 +1342,6 @@ export function KdnaWorkspace({
                 />
               )}
               <h2 className="kdna-page-intro-title">{t("kdnaStudio.homeTitle")}</h2>
-              <p className="kdna-page-intro-description">{t("kdnaStudio.homeIntro")}</p>
 
               {/* 6 Clean Starting Paths Grid (Zero Soul KDNA form) */}
               <div className="kdna-studio-starts kdna-studio-starts-6" aria-label={t("kdnaStudio.beginWith")}>
@@ -1353,13 +1352,8 @@ export function KdnaWorkspace({
                     onClick={() => openStartingPath(pathMeta.id)}
                     data-testid={`kdna-start-${pathMeta.id}`}
                   >
-                    <Icon name={pathMeta.icon} size={19} />
-                    <div className="kdna-start-card-head">
-                      <strong>{t(`kdnaStudio.starts.${pathMeta.id}.title`)}</strong>
-                      <em className="kdna-start-card-badge">
-                        {t(`kdnaStudio.starts.${pathMeta.id}.badge`)}
-                      </em>
-                    </div>
+                    <Icon name={pathMeta.icon} size={18} />
+                    <strong>{t(`kdnaStudio.starts.${pathMeta.id}.title`)}</strong>
                     <span>{t(`kdnaStudio.starts.${pathMeta.id}.hint`)}</span>
                   </button>
                 ))}

@@ -11,19 +11,17 @@
 
 /* ── Home: 6 Starting Paths & Persistent Drafts ───────────────────────────── */
 .kdna-studio-home.has-drafts { display: flex; flex-direction: column; }
-.kdna-studio-home.is-entry .kdna-studio-starts { margin-top: 24px; }
+.kdna-studio-home.is-entry .kdna-studio-starts { margin-top: 26px; }
 .kdna-studio-offline-banner { max-width: 760px; margin: 0 auto 18px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--muted); font-size: 12px; line-height: 1.6; }
 .kdna-studio-drafts-loading { max-width: 760px; margin: 0 auto 14px; color: var(--muted); font-size: 12px; text-align: center; }
 
 .kdna-studio-starts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 820px; margin: 0 auto; }
 .kdna-studio-starts-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 920px; }
-.kdna-studio-starts > button { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-content: start; gap: 6px 12px; min-width: 0; min-height: 120px; padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); text-align: left; transition: background-color 0.16s, border-color 0.16s, transform 0.16s; cursor: pointer; }
+.kdna-studio-starts > button { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-content: start; gap: 5px 11px; min-width: 0; min-height: 86px; padding: 15px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); text-align: left; transition: background-color 0.16s, border-color 0.16s, transform 0.16s; cursor: pointer; }
 .kdna-studio-starts > button:hover { background: var(--panel); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
 .kdna-studio-starts > button > svg { color: var(--accent); margin-top: 2px; grid-row: 1 / span 2; }
-.kdna-start-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.kdna-studio-starts strong { font-weight: 550; font-size: 14px; line-height: 1.45; color: var(--ink); }
-.kdna-start-card-badge { font-style: normal; font-size: var(--text-micro); color: var(--muted); padding: 1px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); white-space: nowrap; }
-.kdna-studio-starts > button > span { grid-column: 2; font-size: 12px; color: var(--muted); line-height: 1.7; }
+.kdna-studio-starts strong { font-weight: 550; font-size: 14px; line-height: 1.4; color: var(--ink); }
+.kdna-studio-starts > button > span { grid-column: 2; font-size: 12px; color: var(--muted); line-height: 1.55; }
 
 .kdna-studio-home-links { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 18px; margin: 26px 0 4px; }
 .kdna-studio-home-links button { display: flex; align-items: center; gap: 7px; color: var(--muted); padding: 7px 0; font-size: 12px; cursor: pointer; }

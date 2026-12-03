@@ -1283,41 +1283,54 @@ describe("authoritative reconnect recovery",()=>{
   // the 2026-09-25 receipt contract (no `accepted_client_message_ids`, no `user_message_accepted`)
   // behind a GUI that requires it, so the receipt never came. A turn that starts with this
   // window's own echo IS the delivery proof a pre-receipt backend ever offered.
-  it("clears the receipt and the draft on a legacy backend's turn echo (no receipt contract)",async()=>{
+  it("clears the composer immediately and settles on a legacy backend's turn echo (no receipt contract)",async()=>{
     api.observeTranscript=true;await enter();
     const socket=api.sockets[api.sockets.length-1]!;
     await act(async()=>socket.callbacks.onEvent({type:"ready",data:{session_id:socket.id,mode:"interactive",snapshot:{messages:[],running:false}}}));
     fireEvent.change(screen.getByRole("textbox"),{target:{value:"整理这批报销材料"}});
     fireEvent.click(screen.getByRole("button",{name:"Send"}));
     const id=api.send.mock.calls[0][4];expect(typeof id).toBe("string");
-    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("整理这批报销材料");
+    // Input clears immediately on send (backup held in memory for failure recovery only).
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
     await act(async()=>socket.callbacks.onEvent({type:"turn_start",data:{input:"整理这批报销材料"}}));
     const rows=JSON.parse(screen.getByTestId("observed-transcript").textContent||"[]");
     expect(rows.filter((row:any)=>row.kind==="user").map((row:any)=>row.delivery)).toEqual([undefined]);
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
     expect(screen.queryByTestId("message-send-error")).toBeNull();
   });
-  it("keeps a legacy backend's message unconfirmed until a turn really starts (positive control)",async()=>{
+  it("avoids premature unconfirmed status during grace window and restores draft after >=8s timeout on legacy backend",async()=>{
     api.observeTranscript=true;await enter();
     const socket=api.sockets[api.sockets.length-1]!;
     await act(async()=>socket.callbacks.onEvent({type:"ready",data:{session_id:socket.id,mode:"interactive",snapshot:{messages:[],running:false}}}));
+    vi.useFakeTimers();
     fireEvent.change(screen.getByRole("textbox"),{target:{value:"这批材料没有送到"}});
     fireEvent.click(screen.getByRole("button",{name:"Send"}));expect(api.send).toHaveBeenCalledTimes(1);
     await act(async()=>socket.callbacks.onEvent({type:"turn_start",data:{input:"另一个窗口发的另一件事"}}));
-    const rows=JSON.parse(screen.getByTestId("observed-transcript").textContent||"[]");
-    // The unrelated turn is its own row; the message this window sent stays unconfirmed.
-    expect(rows.find((row:any)=>row.text==="另一个窗口发的另一件事")?.delivery).toBeUndefined();
-    expect(rows.find((row:any)=>row.text==="这批材料没有送到")?.delivery).toBe("unconfirmed");
+    const inFlightRows=JSON.parse(screen.getByTestId("observed-transcript").textContent||"[]");
+    // During normal in-flight window (<8s), no premature "unconfirmed" warning and input is already cleared.
+    expect(inFlightRows.find((row:any)=>row.text==="另一个窗口发的另一件事")?.delivery).toBeUndefined();
+    expect(inFlightRows.find((row:any)=>row.text==="这批材料没有送到")?.delivery).toBe("sending");
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    // After >=8s timeout without ack, mark unconfirmed and restore unsent draft to composer.
+    await act(async()=>{await vi.advanceTimersByTimeAsync(8000);});
+    const timedOutRows=JSON.parse(screen.getByTestId("observed-transcript").textContent||"[]");
+    expect(timedOutRows.find((row:any)=>row.text==="这批材料没有送到")?.delivery).toBe("unconfirmed");
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("这批材料没有送到");
     expect(api.send).toHaveBeenCalledTimes(1);
   });
-  it("still waits for the durable receipt when the backend publishes the receipt set",async()=>{
+  it("stays quiet while awaiting durable receipt, restores on >=8s timeout, and clears on late acceptance",async()=>{
     api.observeTranscript=true;await enter();await ready();
+    vi.useFakeTimers();
     fireEvent.change(screen.getByRole("textbox"),{target:{value:"按回执判定"}});
     fireEvent.click(screen.getByRole("button",{name:"Send"}));const id=api.send.mock.calls[0][4];
     await act(async()=>api.sockets[api.sockets.length-1]!.callbacks.onEvent({type:"turn_start",data:{input:"按回执判定"}}));
-    const rows=JSON.parse(screen.getByTestId("observed-transcript").textContent||"[]");
-    expect(rows.filter((row:any)=>row.kind==="user").map((row:any)=>row.delivery)).toEqual(["unconfirmed"]);
+    const inFlight=JSON.parse(screen.getByTestId("observed-transcript").textContent||"[]");
+    expect(inFlight.filter((row:any)=>row.kind==="user").map((row:any)=>row.delivery)).toEqual(["sending"]);
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    // After 8s with no user_message_accepted, surfaces unconfirmed and restores draft.
+    await act(async()=>{await vi.advanceTimersByTimeAsync(8000);});
+    const timedOut=JSON.parse(screen.getByTestId("observed-transcript").textContent||"[]");
+    expect(timedOut.filter((row:any)=>row.kind==="user").map((row:any)=>row.delivery)).toEqual(["unconfirmed"]);
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("按回执判定");
     await act(async()=>api.sockets[api.sockets.length-1]!.callbacks.onEvent({type:"user_message_accepted",data:{session_id:api.sockets[api.sockets.length-1]!.id,client_message_id:id}}));
     const settled=JSON.parse(screen.getByTestId("observed-transcript").textContent||"[]");
@@ -4423,7 +4436,7 @@ describe("employee conversation ownership and visible work", () => {
     await waitFor(()=>expect(api.sockets[api.sockets.length - 1]?.id).toBe(A));await ready();
     expect(screen.getByRole("textbox")).toHaveProperty("value","First message");
     fireEvent.click(screen.getByRole("button",{name:"Send"}));expect(api.send).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("textbox")).toHaveProperty("value","First message");
+    expect(screen.getByRole("textbox")).toHaveProperty("value","");
     const socket=api.sockets[api.sockets.length - 1]!;await act(async()=>socket.callbacks.onEvent({type:"user_message_accepted",data:{session_id:A,client_message_id:api.send.mock.calls[0][4]}}));
     expect(screen.getByRole("textbox")).toHaveProperty("value","");
   });
@@ -5390,5 +5403,26 @@ describe("Phase 2 regressions: hard stop recovery, wallGate shortcuts, and en se
     const text = i18n.t("shell.settingsAdvancedHelp", { lng: "en" });
     expect(text).toContain("background organization");
     expect(text).not.toContain("background reflection");
+  });
+
+  it("collapsed sidebar topbar hides phone button in OSS default and keeps viewport-clamped notification bell menu", async () => {
+    api.realSidebar = true;
+    await enter();
+    await ready();
+
+    // Collapse the sidebar via ⌘B
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", metaKey: true, cancelable: true }));
+    });
+    const cluster = await screen.findByTestId("topbar-cluster");
+    // OSS default (companion_edge.show_sidebar_entry === false): zero phone icon in collapsed header.
+    expect(within(cluster).queryByTestId("topbar-phone")).toBeNull();
+    // Notification bell stays reachable and opens viewport-clamped menu (left >= 10px).
+    const bell = within(cluster).getByTestId("topbar-notify");
+    fireEvent.click(bell);
+    const menu = await screen.findByTestId("notify-menu");
+    expect(parseInt(menu.style.left, 10)).toBeGreaterThanOrEqual(10);
+    expect(within(menu).getByTestId("notify-menu-inbox")).toBeTruthy();
+    expect(within(menu).getByTestId("notify-menu-updates")).toBeTruthy();
   });
 });

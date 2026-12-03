@@ -1335,9 +1335,14 @@ def resolve_asset_all_judgment_ids(
 
 
 def confirmed_library_assets(library: KdnaLibrary) -> list[dict[str, Any]]:
-    """Return ONLY user-confirmed, enabled, visible, non-protected, non-quarantined
-    local judgment assets eligible for Auto discovery."""
-    entries = library.assets(include_disabled=False, include_hidden=False)
+    """Return enabled, visible, non-protected, non-quarantined local judgment
+    assets (including bundled built-in starter assets) eligible for Auto discovery."""
+    try:
+        entries = library.assets(
+            include_disabled=False, include_hidden=False, include_builtin=True
+        )
+    except TypeError:
+        entries = library.assets(include_disabled=False, include_hidden=False)
     out: list[dict[str, Any]] = []
     for entry in entries:
         if entry.get("state") != "enabled":
@@ -1601,7 +1606,12 @@ def build_auto_discovery_block(
                 seen.add(key)
                 ordered.append(row)
         try:
-            ranked = library.search(q=query_text, limit=limit, include_disabled=False)
+            try:
+                ranked = library.search(
+                    q=query_text, limit=limit, include_disabled=False, include_builtin=True
+                )
+            except TypeError:
+                ranked = library.search(q=query_text, limit=limit, include_disabled=False)
         except Exception:
             ranked = []
         for row in ranked:

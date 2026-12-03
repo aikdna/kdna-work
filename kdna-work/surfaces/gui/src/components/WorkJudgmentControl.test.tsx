@@ -217,4 +217,47 @@ describe("WorkJudgmentControl Auto / Custom capsule", () => {
     );
     expect(screen.getByTestId("work-judgment-read").textContent).toContain("已选 2 份判断");
   });
+
+  it("fetches built-in KDNA assets with includeBuiltin+lang, displays 内置 badge, and allows selecting KDNA Whitepaper", async () => {
+    const builtinWhitepaper: api.LibraryAssetEntry = {
+      asset_id: "asset:kdna-whitepaper",
+      version: "1.0.2",
+      title: "KDNA 白皮书",
+      summary: "系统了解 KDNA 判断资产的设计理念与规范",
+      domain: "methodology",
+      language: "zh-CN",
+      keywords: ["KDNA", "白皮书"],
+      state: "enabled",
+      source: "builtin",
+      builtin: true,
+      official: true,
+    };
+    const spy = vi.spyOn(api, "libraryAssets").mockResolvedValue({
+      ok: true,
+      assets: [builtinWhitepaper],
+    } as unknown as Awaited<ReturnType<typeof api.libraryAssets>>);
+
+    const onDraft = vi.fn();
+    render(<WorkJudgmentControl editable onDraft={onDraft} />);
+    fireEvent.click(screen.getByTestId("work-judgment-choose"));
+
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith({ includeBuiltin: true, lang: "zh-CN" }),
+    );
+    const row = await screen.findByTestId("work-multi-asset-asset:kdna-whitepaper@1.0.2");
+    expect(row.textContent).toContain("KDNA 白皮书");
+    expect(screen.getByTestId("work-multi-builtin-asset:kdna-whitepaper@1.0.2").textContent).toBe("内置");
+
+    fireEvent.click(row.querySelector("button.wj-asset-main")!);
+    fireEvent.click(screen.getByTestId("work-judgment-confirm"));
+    expect(onDraft).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        choice: {
+          asset_id: "asset:kdna-whitepaper",
+          asset_version: "1.0.2",
+          judgment_ids: ["*"],
+        },
+      }),
+    );
+  });
 });

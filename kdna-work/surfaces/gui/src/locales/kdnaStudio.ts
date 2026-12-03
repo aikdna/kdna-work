@@ -8,9 +8,7 @@ export const kdnaStudioZh = {
 
   // Creation Studio Home & 6 Starting Paths
   creationTitle: "创作工坊",
-  homeTitle: "把你的思考、判断与经验，创作成可复用、可修订的 KDNA 作品",
-  homeIntro:
-    "从访谈、材料、公开调研、工作记录或已有作品出发，通过真实对话逐条确权，实时预览 3D 螺旋与精读效果，发布为标准 .kdna 资产。",
+  homeTitle: "把你的思考、判断与经验，创作成可复用、可修订的判断文件",
   beginWith: "选择一条创作起点",
   continue: "继续未完成的创作草稿",
   savedLocally: "草稿已持久化，刷新或重启不丢失",
@@ -35,43 +33,37 @@ export const kdnaStudioZh = {
   starts: {
     interview: {
       title: "纯访谈共创",
-      badge: "访谈共创",
-      hint: "空白起步或抛出一个反复遇到的问题，通过 A/B 取舍卡片逐步说清自己的立场与边界。",
+      hint: "从零开聊，通过真实取舍梳理你的立场与边界",
       description: "可以先写下想梳理的主题、一次真实取舍，或直接空白开聊，AI 会通过具体两难情境帮你说清判断。",
       prompt: "我经常要在「先稳妥验证」和「先上线再迭代」之间做选择，想把这套决策标准理清楚。",
     },
     materials: {
       title: "材料提炼",
-      badge: "作品 / 资料",
-      hint: "拖入文档、文件夹、长文本（不限 4,000 字）、Obsidian、飞书或碎片记录，提炼可核验判断。",
+      hint: "导入文章、笔记或文件夹，提炼可核验判断",
       description: "导入你要提炼的材料，并明确区分「本人作品」还是「外部资料」，随后进入对照原文逐条确权。",
       prompt: "给团队写周报时，先给结论和可核验结果，再补背景；未定性事故先标明核验状态。",
     },
     data_interview: {
       title: "资料 + 访谈",
-      badge: "作品 + 共创",
-      hint: "先通读你的材料并发现前后张力，再只针对缺口、例外和当前立场开展针对性访谈。",
+      hint: "先读材料找分歧，再针对缺口补充当下立场",
       description: "先放入你的文章、笔记或历史文档，AI 通读后会标出潜在分歧与缺失边界，用访谈把当下立场补齐。",
       prompt: "这里有我过去两年的文章和复盘笔记，请先找出前后不一致的地方，再和我聊聊我现在怎么看。",
     },
     research: {
       title: "授权调研",
-      badge: "受托研究",
-      hint: "指定公开 HTTPS 链接或研究课题；先经你确认范围再检索，清晰标注公开出处。",
+      hint: "确认主题与公开来源后检索，逐条标注出处",
       description: "写下研究问题并可选填入公开 HTTPS 参考链接。调研前必须经你确认范围与来源路径。",
       prompt: "调研中型技术团队的代码评审策略：何时强制双人评审，何时允许小改快合？",
     },
     work_records: {
       title: "从工作记录沉淀",
-      badge: "实践沉淀",
-      hint: "勾选已完成的 Work 会话与交付记录，把实战中的纠偏与标准提炼成长期判断。",
+      hint: "勾选已完成会话，把实战标准沉淀为长期判断",
       description: "选择一次或多次已完成的工作会话，系统会从中提炼出反复出现的要求与边界，供你逐条采纳。",
       prompt: "从近期交付会话中沉淀质量标准与验收口径。",
     },
     revise_or_derive: {
       title: "同作修订 / 二创派生",
-      badge: "修订 / 派生",
-      hint: "优先基于同领域已有作品继续修订（保留原判断与 diff 预览），或显式声明二创派生。",
+      hint: "基于已有判断文件继续修订，或派生新作品",
       description: "优先选择同领域已有作品直接修订升级；如需另起分支，也可显式选择基于已有作品二创派生。",
       prompt: "基于已有作品继续修订，保留未改动判断并生成差异对比。",
     },
@@ -442,9 +434,7 @@ export const kdnaStudioEn = {
 
   // Creation Studio Home & 6 Starting Paths
   creationTitle: "Creation Studio",
-  homeTitle: "Turn your thinking, judgment and experience into reusable, revisable KDNA works",
-  homeIntro:
-    "Start from an interview, materials, authorized research, work records, or an existing work. Confirm each judgment through real dialogue, inspect the live 3D helix and reader preview, and publish a standard .kdna asset.",
+  homeTitle: "Turn your thinking, judgment, and experience into reusable, revisable judgment files",
   beginWith: "Choose a starting path",
   continue: "Continue saved drafts",
   savedLocally: "Drafts are persisted locally and survive restarts",
@@ -469,43 +459,37 @@ export const kdnaStudioEn = {
   starts: {
     interview: {
       title: "Pure Interview",
-      badge: "Interview",
-      hint: "Start blank or bring a recurring trade-off; clarify your stance and boundaries via A/B dilemma cards.",
+      hint: "Start blank and clarify your stance through real trade-offs.",
       description: "Describe a topic or real trade-off — or start completely blank — and co-author your judgments through concrete dilemmas.",
       prompt: "I repeatedly choose between validating thoroughly first versus shipping early and iterating; I want to clarify my rule.",
     },
     materials: {
       title: "Material Distillation",
-      badge: "Works / Research",
-      hint: "Drop files, folders, long pasted text (over 4,000 chars), Obsidian, Feishu, or notes to extract verifiable judgments.",
+      hint: "Drop docs, folders, or notes to extract verifiable judgments.",
       description: "Import your materials and choose whether they are your own works or external sources, then verify each candidate against its quotes.",
       prompt: "In weekly status reports, lead with verified outcomes before context; flag unverified incidents clearly.",
     },
     data_interview: {
       title: "Materials + Interview",
-      badge: "Works + Dialogue",
-      hint: "Read your materials first to surface tensions across time, then interview only on gaps and current boundaries.",
+      hint: "Scan your materials for gaps, then interview to fill them in.",
       description: "Bring articles, notes, or prior documents first. The assistant spots tensions and missing exceptions, then fills them in with you.",
       prompt: "Here are my essays and retrospectives from the last two years. Surface contradictions first, then interview me on my current view.",
     },
     research: {
       title: "Authorized Research",
-      badge: "Research",
-      hint: "Specify public HTTPS URLs or a research topic; confirm scope first, then gather cited public evidence.",
+      hint: "Approve scope and public sources first, with cited evidence.",
       description: "Define the question and optional public HTTPS links. Research runs only after you confirm the scope and source route.",
       prompt: "Research code-review policies for mid-size teams: when to require two reviewers vs allow fast-track small changes?",
     },
     work_records: {
       title: "Distill Work Records",
-      badge: "From Work",
-      hint: "Select completed Work sessions and deliverables to distill recurring corrections into durable judgments.",
+      hint: "Pick completed sessions to turn real corrections into rules.",
       description: "Pick one or more completed Work sessions to extract recurring standards and boundaries for adoption.",
       prompt: "Distill quality criteria and review habits from recent completed work sessions.",
     },
     revise_or_derive: {
       title: "Revise / Derive",
-      badge: "Revision / Lineage",
-      hint: "Prioritize continuing a same-domain work (preserving untouched judgments + diff preview), or create an explicit derivation.",
+      hint: "Continue revising an existing file or derive a new work.",
       description: "Continue revising a matching work in your library into a new version, or explicitly derive a new work with lineage.",
       prompt: "Revise an existing judgment asset while keeping untouched judgments intact and reviewing the diff.",
     },

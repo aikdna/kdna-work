@@ -244,7 +244,7 @@ export function linkedArtifactWritesOf(value: unknown): LinkedArtifactWrite[] {
 }
 
 export type Item =
-  | { kind: "user"; text: string; attachments?: Attachment[]; ts?: number; clientMessageId?:string; delivery?:"unconfirmed" }
+  | { kind: "user"; text: string; attachments?: Attachment[]; ts?: number; clientMessageId?:string; delivery?:"sending"|"unconfirmed" }
   // A connector-delivered inbound message (Slack/Salesforce/…), rendered as a structured card
   // (ConnectorMessageCard) instead of a plain user bubble. Generalizes to any connector via the
   // registry — no per-connector special-casing.

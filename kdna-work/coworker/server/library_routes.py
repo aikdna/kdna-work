@@ -986,23 +986,51 @@ def register_library_routes(app, manager) -> None:
         return library().status()
 
     # ------------------------------------------------------------------ #
-    # GET /v1/library/assets — every indexed entry
+    # GET /v1/library/assets — indexed entries (+ optional built-in starters)
     # ------------------------------------------------------------------ #
     @app.get("/v1/library/assets")
     def library_assets(
-        include_disabled: bool = True, include_hidden: bool = False
+        include_disabled: bool = True,
+        include_hidden: bool = False,
+        include_builtin: bool = False,
+        lang: str = "",
     ) -> dict[str, Any]:
         return {
             "ok": True,
             "assets": library().assets(
-                include_disabled=include_disabled, include_hidden=include_hidden
+                include_disabled=include_disabled,
+                include_hidden=include_hidden,
+                include_builtin=include_builtin,
+                lang=lang,
+            ),
+        }
+
+    # ------------------------------------------------------------------ #
+    # GET /v1/library/selectable — selectable judgment assets for Custom /
+    # Task pickers (merges user library + bundled built-in starter assets,
+    # deduplicated by asset_id@version).
+    # ------------------------------------------------------------------ #
+    @app.get("/v1/library/selectable")
+    def library_selectable_assets(
+        include_disabled: bool = False,
+        include_hidden: bool = False,
+        include_builtin: bool = True,
+        lang: str = "",
+    ) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "assets": library().assets(
+                include_disabled=include_disabled,
+                include_hidden=include_hidden,
+                include_builtin=include_builtin,
+                lang=lang,
             ),
         }
 
     # ------------------------------------------------------------------ #
     # GET /v1/library/assets/{asset_id}/{version}/raw-bytes — read-only
-    # raw .kdna bytes for INSTALLED UNPROTECTED assets only (for zero-
-    # subprocess Browser Web Worker reading). Protected/encrypted assets
+    # raw .kdna bytes for INSTALLED or BUILT-IN UNPROTECTED assets only (for
+    # zero-subprocess Browser Web Worker reading). Protected/encrypted assets
     # ALWAYS fail closed with HTTP 403 protected_asset_raw_bytes_forbidden.
     # ------------------------------------------------------------------ #
     @app.get("/v1/library/assets/{asset_id}/{version}/raw-bytes")
@@ -1029,27 +1057,20 @@ def register_library_routes(app, manager) -> None:
                 status_code=403,
             )
         rel_file = str(entry.get("file") or "")
-        if not rel_file or "\x00" in rel_file or Path(rel_file).is_absolute():
-            return JSONResponse(
-                {
-                    "ok": False,
-                    "code": "KDNA_LIBRARY_PATH_UNSAFE",
-                    "error": "unsafe library asset path",
-                },
-                status_code=403,
-            )
-        if lib.assets_dir.is_symlink():
-            return JSONResponse(
-                {
-                    "ok": False,
-                    "code": "KDNA_LIBRARY_SYMLINK_REFUSED",
-                    "error": "symlink library directories are refused",
-                },
-                status_code=403,
-            )
-        cursor = lib.root
-        for part in Path(rel_file).parts:
-            if part in ("", ".", ".."):
+        if entry.get("builtin") is True:
+            _, builtin_path = lib.resolve_builtin_path(asset_id, version)
+            if builtin_path is None or not builtin_path.is_file() or builtin_path.is_symlink():
+                return JSONResponse(
+                    {
+                        "ok": False,
+                        "code": "KDNA_LIBRARY_FILE_UNREADABLE",
+                        "error": "the built-in asset file cannot be read",
+                    },
+                    status_code=404,
+                )
+            resolved = builtin_path
+        else:
+            if not rel_file or "\x00" in rel_file or Path(rel_file).is_absolute():
                 return JSONResponse(
                     {
                         "ok": False,
@@ -1058,29 +1079,49 @@ def register_library_routes(app, manager) -> None:
                     },
                     status_code=403,
                 )
-            cursor = cursor / part
-            if cursor.is_symlink():
+            if lib.assets_dir.is_symlink():
                 return JSONResponse(
                     {
                         "ok": False,
                         "code": "KDNA_LIBRARY_SYMLINK_REFUSED",
-                        "error": "symlink asset paths are refused",
+                        "error": "symlink library directories are refused",
                     },
                     status_code=403,
                 )
-        assets_dir_resolved = lib.assets_dir.resolve()
-        resolved = cursor.resolve()
-        try:
-            resolved.relative_to(assets_dir_resolved)
-        except ValueError:
-            return JSONResponse(
-                {
-                    "ok": False,
-                    "code": "KDNA_LIBRARY_PATH_UNSAFE",
-                    "error": "library asset escapes assets/",
-                },
-                status_code=403,
-            )
+            cursor = lib.root
+            for part in Path(rel_file).parts:
+                if part in ("", ".", ".."):
+                    return JSONResponse(
+                        {
+                            "ok": False,
+                            "code": "KDNA_LIBRARY_PATH_UNSAFE",
+                            "error": "unsafe library asset path",
+                        },
+                        status_code=403,
+                    )
+                cursor = cursor / part
+                if cursor.is_symlink():
+                    return JSONResponse(
+                        {
+                            "ok": False,
+                            "code": "KDNA_LIBRARY_SYMLINK_REFUSED",
+                            "error": "symlink asset paths are refused",
+                        },
+                        status_code=403,
+                    )
+            assets_dir_resolved = lib.assets_dir.resolve()
+            resolved = cursor.resolve()
+            try:
+                resolved.relative_to(assets_dir_resolved)
+            except ValueError:
+                return JSONResponse(
+                    {
+                        "ok": False,
+                        "code": "KDNA_LIBRARY_PATH_UNSAFE",
+                        "error": "library asset escapes assets/",
+                    },
+                    status_code=403,
+                )
         open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         try:
             fd = os.open(resolved, open_flags)

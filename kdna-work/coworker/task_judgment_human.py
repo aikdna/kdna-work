@@ -856,6 +856,20 @@ def _render_verified_body(content: dict[str, Any], roles: dict[str, list[dict[st
     return "\n".join(lines)
 
 
+_RETAINED_HANDLE_RE = re.compile(r"\[retained-handle:[^\]]+\]")
+
+
+def _strip_per_read_handles(text: str, content: dict[str, Any]) -> str:
+    """Replace opaque per-read retained handle IDs so human blocks stay deterministic across turns."""
+    out = _RETAINED_HANDLE_RE.sub("[retained-handle:omitted]", text)
+    for item in content.get("expansion_handles") or ():
+        if isinstance(item, dict):
+            hid = item.get("handle_id")
+            if isinstance(hid, str) and hid:
+                out = out.replace(hid, "omitted")
+    return out
+
+
 def render_human_text(envelope: dict[str, Any]) -> str | None:
     """Return deterministic human text, or leave the binding on its complete representation."""
     try:
@@ -866,6 +880,8 @@ def render_human_text(envelope: dict[str, Any]) -> str | None:
         text = render_exact_read_human(envelope)
         if text is None:
             text = _render_verified_body(content, roles)
+        else:
+            text = _strip_per_read_handles(text, content)
         _require(text)
         visible = _stable_prose(text)
         _require(all(_stable_prose(statement) in visible for statement in must_render))

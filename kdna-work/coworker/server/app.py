@@ -4414,46 +4414,82 @@ def create_app(manager: SessionManager) -> FastAPI:
             failure = None
             delivery_turn_id = ""
             terminal_status = ""
+            ack_sent = False
+            initial_saved = False
             try:
                 if lease and not access.live(lease):
-                    return
-                try:
-                    prepared = await manager.refresh_claimed_mcp_tools(session_id, engine, preparation)
-                except Exception:
-                    prepared = False
-                if not prepared:
-                    failure = "Turn preparation stopped or changed; no new model request was started."
-                    await manager.broadcast_session(session_id, {"type": "input_rejected", "data": {
-                        "code": "turn_preparation_refused", "error": failure,
-                        "client_message_id": client_message_id,
-                    }})
                     return
                 delivery_source = None if retry else manager.project_delivery_source(session_id)
                 delivery_turn_id = (manager.restore_project_delivery(session_id, engine) if retry
                                     else (delivery_source or {}).get("source_turn_id", ""))
-                events = (
-                    engine.retry()
-                    if retry
-                    else engine.run(content, display=display,
-                                    **({"project_delivery": delivery_source} if delivery_source else {}), **({
-                        "client_message_id": client_message_id,
-                        "client_message_digest": client_message_digest,
-                    } if client_message_id else {}),
-                                    **({"judgment_selection": judgment_selection} if judgment_selection is not None else {}),
-                                    **({"protected_authorization": protected_authorization} if protected_authorization is not None else {}),
-                                    **({"ephemeral": True} if ephemeral else {}),
-                                    **({"soul_muted": True} if soul_muted else {}))
-                )
+
+                async def _prepare_mcp() -> bool:
+                    nonlocal failure
+                    if lease and not access.live(lease):
+                        return False
+                    try:
+                        prepared = await manager.refresh_claimed_mcp_tools(
+                            session_id, engine, preparation
+                        )
+                    except Exception:
+                        prepared = False
+                    if not prepared:
+                        failure = "Turn preparation stopped or changed; no new model request was started."
+                        await manager.broadcast_session(session_id, {"type": "input_rejected", "data": {
+                            "code": "turn_preparation_refused", "error": failure,
+                            "client_message_id": client_message_id,
+                        }})
+                        return False
+                    # Re-project codemode tool directory now that MCP tools are refreshed.
+                    engine._refresh_tool_directory(force=True)
+                    return True
+
+                async def _persist_and_ack_user_message() -> None:
+                    nonlocal ack_sent, initial_saved
+                    if lease and not access.live(lease):
+                        return
+                    # Persist the user message durably and emit user_message_accepted
+                    # IMMEDIATELY before slow MCP connection, Auto KDNA preloading,
+                    # memory/soul retrieval, workspace scan, or LLM first token.
+                    if client_message_id or delivery_turn_id:
+                        manager.save(session_id, engine)
+                        initial_saved = True
+                    if client_message_id:
+                        ack_sent = True
+                        await manager.broadcast_session(session_id, {"type": "user_message_accepted", "data": {
+                            "session_id": session_id, "client_message_id": client_message_id,
+                        }})
+
+                if retry:
+                    if not await _prepare_mcp():
+                        return
+                    events = engine.retry()
+                else:
+                    events = engine.run(
+                        content,
+                        display=display,
+                        **({"project_delivery": delivery_source} if delivery_source else {}),
+                        **({
+                            "client_message_id": client_message_id,
+                            "client_message_digest": client_message_digest,
+                        } if client_message_id else {}),
+                        **({"judgment_selection": judgment_selection} if judgment_selection is not None else {}),
+                        **({"protected_authorization": protected_authorization} if protected_authorization is not None else {}),
+                        **({"ephemeral": True} if ephemeral else {}),
+                        **({"soul_muted": True} if soul_muted else {}),
+                        on_user_message_ready=_persist_and_ack_user_message,
+                        before_loop=_prepare_mcp,
+                    )
                 async for event in manager.project_delivery_events(session_id, engine, events, delivery_turn_id):
                     if lease and not access.live(lease):
                         engine.request_interrupt()
                     manager.observe_automation_event(automation_run, event)
-                    if event.type.value == "turn_start" and client_message_id:
-                        # Receipt means the actual user message is durable, not
-                        # merely that its transport frame arrived. No model call
-                        # has happened before this first engine event.
+                    if event.type.value == "turn_start" and client_message_id and not ack_sent:
+                        # Fallback guard if an engine path reached turn_start without the early ACK callback.
                         if not delivery_turn_id:
                             manager.save(session_id, engine)
+                            initial_saved = True
+                        ack_sent = True
                         await manager.broadcast_session(session_id, {"type": "user_message_accepted", "data": {
                             "session_id": session_id, "client_message_id": client_message_id,
                         }})
@@ -4467,7 +4503,8 @@ def create_app(manager: SessionManager) -> FastAPI:
                     elif event.type.value == "turn_end":
                         terminal_status = str((event.data or {}).get("status") or "")
                     if event.type.value in _CHECKPOINTS and not (
-                        event.type.value == "turn_start" and (delivery_turn_id or client_message_id)
+                        event.type.value == "turn_start"
+                        and (delivery_turn_id or (initial_saved and "work_judgment" not in (event.data or {})))
                     ):
                         manager.save(session_id, engine)
                 if delivery_turn_id and terminal_status == "completed" and failure is None:

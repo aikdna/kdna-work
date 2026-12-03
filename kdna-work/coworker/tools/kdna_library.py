@@ -39,6 +39,7 @@ import os
 import re
 import select
 import shutil
+import sys
 import threading
 import time
 import zipfile
@@ -310,6 +311,267 @@ def idle_seconds_from_days(days: Optional[int]) -> float:
     return float((days if days else DEFAULT_ONESHOT_IDLE_DAYS) * 86400)
 
 
+_BUILTIN_CACHE_LOCK = threading.Lock()
+_BUILTIN_CACHE: dict[str, Any] = {"key": None, "records": []}
+
+
+def builtin_sample_search_dirs() -> list[Path]:
+    """Candidate directories holding bundled read-only starter ``.kdna`` samples."""
+    dirs: list[Path] = []
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            dirs.append(Path(meipass) / "coworker" / "data" / "samples")
+    coworker_dir = Path(__file__).resolve().parent.parent
+    dirs.append(coworker_dir / "data" / "samples")
+    dirs.append(coworker_dir.parent / "surfaces" / "gui" / "src-tauri" / "resources" / "samples")
+    return dirs
+
+
+def _safe_sample_filename(value: Any) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    name = value.strip()
+    if (
+        not name
+        or "\x00" in name
+        or "/" in name
+        or "\\" in name
+        or name in (".", "..")
+        or not name.endswith(".kdna")
+    ):
+        return None
+    return name
+
+
+def _resolve_sample_file(filename: str, dirs: list[Path]) -> Optional[Path]:
+    for directory in dirs:
+        try:
+            if not directory.is_dir() or directory.is_symlink():
+                continue
+            candidate = directory / filename
+            if candidate.is_symlink() or not candidate.is_file():
+                continue
+            resolved_dir = directory.resolve()
+            resolved = candidate.resolve()
+            resolved.relative_to(resolved_dir)
+            return resolved
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def _discover_builtin_records() -> list[dict[str, Any]]:
+    """Discover bundled starter ``.kdna`` assets from ``data/samples/index.json``.
+
+    Grouped by ``(asset_id, version)`` so bilingual editions of the same asset
+    coordinate surface as one clean selectable entry while retaining sibling
+    edition metadata and verified SHA-256 paths. Cached by file mtimes.
+    """
+    dirs = builtin_sample_search_dirs()
+    index_path: Optional[Path] = None
+    for directory in dirs:
+        cand = directory / "index.json"
+        try:
+            if not directory.is_symlink() and cand.is_file() and not cand.is_symlink():
+                index_path = cand.resolve()
+                break
+        except OSError:
+            continue
+    if index_path is None:
+        return []
+    try:
+        index_st = index_path.stat()
+        raw_index = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return []
+    raw_samples = raw_index.get("samples") if isinstance(raw_index, dict) else None
+    if not isinstance(raw_samples, list):
+        return []
+
+    resolved_items: list[tuple[dict[str, Any], Path, tuple[str, int, int]]] = []
+    cache_key_parts: list[Any] = [str(index_path), index_st.st_mtime_ns, index_st.st_size]
+    for item in raw_samples:
+        if not isinstance(item, dict):
+            continue
+        fname = _safe_sample_filename(item.get("fileName") or item.get("filename"))
+        if not fname:
+            continue
+        fpath = _resolve_sample_file(fname, dirs)
+        if fpath is None:
+            continue
+        try:
+            st = fpath.stat()
+        except OSError:
+            continue
+        sig = (str(fpath), st.st_mtime_ns, st.st_size)
+        resolved_items.append((item, fpath, sig))
+        cache_key_parts.append(sig)
+
+    cache_key = tuple(cache_key_parts)
+    with _BUILTIN_CACHE_LOCK:
+        if _BUILTIN_CACHE["key"] == cache_key:
+            return list(_BUILTIN_CACHE["records"])
+
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    order: list[tuple[str, str]] = []
+    for item, fpath, (_pstr, _mtime, size_bytes) in resolved_items:
+        manifest = _native_manifest(fpath)
+        if not manifest:
+            continue
+        if (manifest.get("payload") or {}).get("encrypted"):
+            continue
+        asset_id = str(manifest.get("asset_id") or "").strip()
+        if not asset_id:
+            continue
+        version, ver_err = _safe_version(manifest.get("version") or item.get("version"))
+        if ver_err or not version:
+            continue
+        try:
+            digest = _sha256(fpath)
+        except OSError:
+            continue
+
+        manifest_langs = manifest.get("languages")
+        lang_code = str(
+            item.get("language")
+            or manifest.get("language")
+            or (manifest_langs[0] if isinstance(manifest_langs, list) and manifest_langs else "")
+            or "zh-CN"
+        ).strip()
+        is_en = lang_code.lower().startswith("en")
+        keywords = _extract_entry_keywords(manifest)
+        summary = _extract_entry_summary(manifest)
+        domain, domains = _extract_entry_domain(manifest, keywords=keywords)
+        license_str = _extract_license(manifest.get("license")) or str(item.get("license") or "").strip()
+        title_from_manifest = str(manifest.get("title") or "").strip()
+        if is_en:
+            ed_title = str(item.get("titleEn") or title_from_manifest or item.get("title") or asset_id).strip()
+        else:
+            ed_title = str(item.get("title") or title_from_manifest or asset_id).strip()
+        slug = str(item.get("slug") or "").strip()
+        edition_rec = {
+            "language": lang_code,
+            "slug": slug,
+            "title": ed_title,
+            "summary": summary,
+            "keywords": keywords,
+            "domain": domain,
+            "domains": domains,
+            "license": license_str,
+            "asset_uid": manifest.get("asset_uid"),
+            "digest_c": _observed_digest_c(manifest),
+            "file": f"samples/{fpath.name}",
+            "path": fpath,
+            "size_bytes": size_bytes,
+            "sha256": digest,
+            "featured": bool(item.get("featured")),
+        }
+
+        coord = (asset_id, version)
+        bucket = grouped.get(coord)
+        if bucket is None:
+            bucket = {
+                "asset_id": asset_id,
+                "version": version,
+                "primary": edition_rec,
+                "editions": [edition_rec],
+                "title_zh": "",
+                "title_en": "",
+                "summary_zh": "",
+                "summary_en": "",
+                "keywords": list(keywords),
+                "available_languages": [lang_code],
+            }
+            grouped[coord] = bucket
+            order.append(coord)
+        else:
+            bucket["editions"].append(edition_rec)
+            if lang_code not in bucket["available_languages"]:
+                bucket["available_languages"].append(lang_code)
+            for kw in keywords:
+                if kw not in bucket["keywords"]:
+                    bucket["keywords"].append(kw)
+            # Prefer zh-CN as canonical primary edition when both exist so coordinate
+            # resolution is deterministic across list, native_read, and TaskJudgment.
+            primary_lang = str(bucket["primary"].get("language") or "").lower()
+            if not primary_lang.startswith("zh") and lang_code.lower().startswith("zh"):
+                bucket["primary"] = edition_rec
+
+        if is_en:
+            if not bucket["title_en"]:
+                bucket["title_en"] = ed_title
+            if not bucket["summary_en"] and summary:
+                bucket["summary_en"] = summary
+        else:
+            if not bucket["title_zh"]:
+                bucket["title_zh"] = ed_title
+            if not bucket["summary_zh"] and summary:
+                bucket["summary_zh"] = summary
+
+    records: list[dict[str, Any]] = []
+    for coord in order:
+        bucket = grouped[coord]
+        primary = bucket["primary"]
+        title_zh = bucket["title_zh"] or primary["title"]
+        title_en = bucket["title_en"] or primary["title"]
+        summary_zh = bucket["summary_zh"] or primary["summary"]
+        summary_en = bucket["summary_en"] or primary["summary"]
+        entry: dict[str, Any] = {
+            "asset_id": bucket["asset_id"],
+            "asset_uid": primary.get("asset_uid"),
+            "version": bucket["version"],
+            "title": primary["title"],
+            "title_zh": title_zh,
+            "title_en": title_en,
+            "summary": primary["summary"],
+            "summary_zh": summary_zh,
+            "summary_en": summary_en,
+            "domain": primary["domain"],
+            "domains": list(primary["domains"]),
+            "language": primary["language"],
+            "available_languages": list(bucket["available_languages"]),
+            "license": primary["license"],
+            "keywords": list(bucket["keywords"]),
+            "file": primary["file"],
+            "size_bytes": primary["size_bytes"],
+            "sha256": primary["sha256"],
+            "asset_sha256": primary["sha256"],
+            "digest_c": primary.get("digest_c"),
+            "tuple": None,
+            "snapshot_id": None,
+            "read_status": "not_read",
+            "read_channel": None,
+            "read_budget": None,
+            "read_diagnostics": [],
+            "source": "builtin",
+            "builtin": True,
+            "official": True,
+            "slug": primary["slug"],
+            "added_at": None,
+            "state": "enabled",
+            "priority": 1000,
+            "quarantine": None,
+            "lifecycle": "user",
+            "provenance": {"kind": "builtin"},
+            "usage": {"last_used": None, "use_count": 0},
+            "soul": False,
+            "protected": False,
+            "requires_decryption": False,
+            "visibility": "visible",
+        }
+        records.append({
+            "entry": entry,
+            "primary_path": primary["path"],
+            "editions": bucket["editions"],
+        })
+
+    with _BUILTIN_CACHE_LOCK:
+        _BUILTIN_CACHE["key"] = cache_key
+        _BUILTIN_CACHE["records"] = list(records)
+    return records
+
+
 class KdnaLibrary:
     """One judgment library rooted at ``root`` (thread-safe index mutations)."""
 
@@ -388,24 +650,112 @@ class KdnaLibrary:
             "assets_dir": str(self.assets_dir),
         }
 
+    # -- built-in bundled starter assets (read-only) --------------------------
+    def builtin_assets(self, *, lang: str = "") -> list[dict[str, Any]]:
+        """Return read-only metadata entries for bundled starter ``.kdna`` assets."""
+        want_en = str(lang or "").strip().lower().startswith("en")
+        out: list[dict[str, Any]] = []
+        for rec in _discover_builtin_records():
+            entry = copy.deepcopy(rec["entry"])
+            if want_en:
+                entry["title"] = entry.get("title_en") or entry.get("title") or ""
+                entry["summary"] = entry.get("summary_en") or entry.get("summary") or ""
+            else:
+                entry["title"] = entry.get("title_zh") or entry.get("title") or ""
+                entry["summary"] = entry.get("summary_zh") or entry.get("summary") or ""
+            out.append(entry)
+        return out
+
+    def resolve_builtin_path(
+        self,
+        asset_id: str,
+        version: Optional[str] = None,
+        *,
+        expected_sha256: Optional[str] = None,
+    ) -> tuple[Optional[dict[str, Any]], Optional[Path]]:
+        """Resolve a bundled starter asset's entry and verified on-disk ``.kdna`` path."""
+        aid = str(asset_id or "").strip()
+        if not aid:
+            return None, None
+        matches = [
+            rec for rec in _discover_builtin_records()
+            if rec["entry"].get("asset_id") == aid
+            and (version is None or rec["entry"].get("version") == version)
+        ]
+        if not matches:
+            return None, None
+        if version is None and len(matches) > 1:
+            return None, None
+        rec = matches[0]
+        entry = copy.deepcopy(rec["entry"])
+        path: Path = rec["primary_path"]
+        if expected_sha256:
+            norm = expected_sha256.strip().lower()
+            for ed in rec["editions"]:
+                if str(ed.get("sha256") or "").lower() == norm:
+                    path = ed["path"]
+                    entry["sha256"] = ed["sha256"]
+                    entry["asset_sha256"] = ed["sha256"]
+                    entry["file"] = ed["file"]
+                    entry["size_bytes"] = ed["size_bytes"]
+                    entry["language"] = ed["language"]
+                    entry["title"] = ed["title"]
+                    entry["summary"] = ed["summary"]
+                    break
+        if path.is_symlink() or not path.is_file():
+            return None, None
+        resolved = path.resolve()
+        in_samples = False
+        for directory in builtin_sample_search_dirs():
+            try:
+                if not directory.is_dir() or directory.is_symlink():
+                    continue
+                resolved.relative_to(directory.resolve())
+                in_samples = True
+                break
+            except (OSError, ValueError):
+                continue
+        if not in_samples:
+            return None, None
+        return entry, resolved
+
     # -- install / remove -----------------------------------------------------
     def entry(
-        self, asset_id: str, version: Optional[str] = None, *, include_hidden: bool = True
+        self,
+        asset_id: str,
+        version: Optional[str] = None,
+        *,
+        include_hidden: bool = True,
+        include_builtin: bool = True,
     ) -> dict[str, Any]:
-        """Resolve one indexed entry by exact coordinate (never guesses a version)."""
+        """Resolve one indexed entry by exact coordinate (never guesses a version).
+
+        Falls back to read-only bundled starter assets when ``include_builtin``
+        is enabled and the coordinate is not installed in ``library.json``.
+        """
         with self._lock:
             data, health = self._read_index()
-            if data is None:
-                return {
-                    "ok": False,
-                    "code": "KDNA_LIBRARY_NOT_FOUND",
-                    "error": "the library index is missing",
-                    "index_health": health,
-                }
-            entry, error = self._resolve_entry(data, asset_id, version, include_hidden=include_hidden)
-            if error:
+            if data is not None:
+                entry, error = self._resolve_entry(data, asset_id, version, include_hidden=include_hidden)
+                if error is None:
+                    return {"ok": True, "entry": dict(entry)}
+                if error.get("code") == "KDNA_LIBRARY_VERSION_REQUIRED":
+                    return error
+                if include_builtin:
+                    b_entry, _ = self.resolve_builtin_path(asset_id, version)
+                    if b_entry is not None:
+                        return {"ok": True, "entry": b_entry}
                 return error
-            return {"ok": True, "entry": dict(entry)}
+            if include_builtin:
+                b_entry, _ = self.resolve_builtin_path(asset_id, version)
+                if b_entry is not None:
+                    return {"ok": True, "entry": b_entry}
+            return {
+                "ok": False,
+                "code": "KDNA_LIBRARY_NOT_FOUND",
+                "error": "the library index is missing",
+                "index_health": health,
+            }
 
     def _probe_asset(self, src: Path, validator: str) -> dict[str, Any]:
         """Validate and read discovery metadata.
@@ -1242,9 +1592,16 @@ class KdnaLibrary:
         with self._lock:
             data, health = self._read_index()
             if data is None:
+                b_entry, _ = self.resolve_builtin_path(asset_id, version)
+                if b_entry is not None:
+                    return {"ok": True, "builtin": True, "entry": b_entry}
                 return {"ok": False, "error": "index missing or corrupt — reindex first"}
             entry, error = self._resolve_entry(data, asset_id, version)
             if error:
+                if error.get("code") != "KDNA_LIBRARY_VERSION_REQUIRED":
+                    b_entry, _ = self.resolve_builtin_path(asset_id, version)
+                    if b_entry is not None:
+                        return {"ok": True, "builtin": True, "entry": b_entry}
                 return error
             usage = dict(entry.get("usage") or {})
             usage["last_used"] = _now_iso()
@@ -1434,25 +1791,40 @@ class KdnaLibrary:
 
     # -- query ----------------------------------------------------------------
     def assets(
-        self, include_disabled: bool = True, include_hidden: bool = False
+        self,
+        include_disabled: bool = True,
+        include_hidden: bool = False,
+        *,
+        include_builtin: bool = False,
+        lang: str = "",
     ) -> list[dict[str, Any]]:
-        data, _ = self._read_index()
-        if data is None:
-            return []
-        entries = []
-        for e in data["assets"]:
-            # normalize v1 (pre-W11) entries on read — lifecycle defaults to "user"
-            # (the approved default for existing user-installed assets).
-            e = dict(e)
-            e.setdefault("lifecycle", "user")
-            e.setdefault("soul", False)
-            e.setdefault("provenance", {})
-            e.setdefault("usage", {"last_used": None, "use_count": 0})
-            e.setdefault("visibility", "visible")
-            if not include_hidden and e.get("visibility") == "hidden":
-                continue
-            if include_disabled or e.get("state") != "disabled":
-                entries.append(e)
+        data, health = self._read_index()
+        entries: list[dict[str, Any]] = []
+        indexed_coords: set[tuple[str, str]] = set()
+        if data is not None:
+            for e in data["assets"]:
+                # normalize v1 (pre-W11) entries on read — lifecycle defaults to "user"
+                # (the approved default for existing user-installed assets).
+                e = dict(e)
+                e.setdefault("lifecycle", "user")
+                e.setdefault("soul", False)
+                e.setdefault("provenance", {})
+                e.setdefault("usage", {"last_used": None, "use_count": 0})
+                e.setdefault("visibility", "visible")
+                aid = str(e.get("asset_id") or "")
+                ver = str(e.get("version") or "")
+                if aid and ver:
+                    indexed_coords.add((aid, ver))
+                if not include_hidden and e.get("visibility") == "hidden":
+                    continue
+                if include_disabled or e.get("state") != "disabled":
+                    entries.append(e)
+        if include_builtin and health != "corrupt":
+            for b in self.builtin_assets(lang=lang):
+                coord = (str(b.get("asset_id") or ""), str(b.get("version") or ""))
+                if coord in indexed_coords:
+                    continue
+                entries.append(b)
         return entries
 
     def native_read(
@@ -1465,7 +1837,7 @@ class KdnaLibrary:
         *,
         catalog_asset_sha256: Optional[str] = None,
     ) -> dict[str, Any]:
-        """Read one installed asset through the native contract (read-only).
+        """Read one installed (or bundled built-in) asset through the native contract (read-only).
 
         The library never fabricates a body: the result is the adapter's public
         channel projection plus the entry identity. Pass ``version`` when the
@@ -1479,20 +1851,30 @@ class KdnaLibrary:
         ):
             return {"ok": False, "error": "task catalog requires an exact version and asset SHA-256"}
         data, health = self._read_index()
-        if data is None:
-            return {
-                "ok": False,
-                "error": "library index unavailable",
-                "index_health": health,
-            }
-        entry = self._find_version(data, asset_id, version)
+        entry = self._find_version(data, asset_id, version) if data is not None else None
+        is_builtin = False
+        path: Optional[Path] = None
         if entry is None:
-            return {
-                "ok": False,
-                "error": "asset not found in library",
-                "asset_id": asset_id,
-                "version": version,
-            }
+            b_entry, b_path = self.resolve_builtin_path(
+                asset_id, version, expected_sha256=catalog_asset_sha256
+            )
+            if b_entry is not None and b_path is not None:
+                entry = b_entry
+                path = b_path
+                is_builtin = True
+            elif data is None:
+                return {
+                    "ok": False,
+                    "error": "library index unavailable",
+                    "index_health": health,
+                }
+            else:
+                return {
+                    "ok": False,
+                    "error": "asset not found in library",
+                    "asset_id": asset_id,
+                    "version": version,
+                }
         if entry.get("protected"):
             return {
                 "ok": False,
@@ -1501,11 +1883,13 @@ class KdnaLibrary:
                 "asset_id": entry.get("asset_id"),
                 "version": entry.get("version"),
             }
-        path = (self.root / str(entry.get("file") or "")).resolve()
-        try:
-            path.relative_to(self.assets_dir.resolve())
-        except ValueError:
-            return {"ok": False, "error": "library entry escapes assets/"}
+        if not is_builtin:
+            path = (self.root / str(entry.get("file") or "")).resolve()
+            try:
+                path.relative_to(self.assets_dir.resolve())
+            except ValueError:
+                return {"ok": False, "error": "library entry escapes assets/"}
+        assert path is not None
         # Same version, different bytes is a refusal, not a read: the entry's
         # recorded digest is what the identity means. Legacy entries without a
         # digest keep working, but never silently serve changed bytes for an
@@ -1544,7 +1928,11 @@ class KdnaLibrary:
             if _observed_asset_sha(result) != expected:
                 return {"ok": False, "code": "KDNA_LIBRARY_FILE_CHANGED"}
             return {"ok": True, "asset": result.get("asset"), "asset_sha256": expected, "catalog": result.get("catalog")}
-        updated = self._record_read(asset_id, version, result) if result.get("ok") else None
+        updated = (
+            self._record_read(asset_id, version, result)
+            if (result.get("ok") and not is_builtin)
+            else None
+        )
         result["read_recorded"] = updated is not None
         recorded = updated or entry
         result["entry"] = {
@@ -1559,6 +1947,7 @@ class KdnaLibrary:
             "digest_c": recorded.get("digest_c"),
             "read_status": recorded.get("read_status"),
             "snapshot_id": recorded.get("snapshot_id"),
+            **({"builtin": True, "source": "builtin"} if is_builtin else {}),
         }
         result["asset_sha256"] = (
             result.get("asset_sha256")
@@ -1686,12 +2075,19 @@ class KdnaLibrary:
         domain: Optional[str] = None,
         limit: int = 20,
         include_disabled: bool = False,
+        *,
+        include_builtin: bool = False,
+        lang: str = "",
     ) -> list[dict[str, Any]]:
         """Domain filter + keyword search over the in-memory index. Bounded by
         design: the index is small (B2 acceptance: 20 assets < 100 ms)."""
         tokens = self._tokenize(q)
         out: list[tuple[int, dict[str, Any]]] = []
-        for entry in self.assets(include_disabled=include_disabled):
+        for entry in self.assets(
+            include_disabled=include_disabled,
+            include_builtin=include_builtin,
+            lang=lang,
+        ):
             if domain and entry.get("domain") != domain:
                 continue
             if tokens:

@@ -28,6 +28,8 @@ const ASSET_SOURCES = new Map([
   ["local", "tasks.createAssetLocalSource"],
   ["work-authoring", "tasks.createAssetWorkSource"],
   ["work-revision", "tasks.createAssetWorkSource"],
+  ["builtin", "workJudgment.builtinTag"],
+  ["bundled", "workJudgment.builtinTag"],
 ]);
 const SELECTION_ERRORS = new Map([
   ["KDNA_TASK_SELECTION_INVALID", "tasks.createSelectRequired"],
@@ -188,7 +190,10 @@ export function TaskJudgmentPicker({
 
   const loadAssets = () => {
     setAssets(loading());
-    const mainPromise = libraryAssets();
+    const mainPromise = libraryAssets({
+      includeBuiltin: true,
+      lang: zh ? "zh-CN" : "en",
+    });
     const hiddenPromise = allowProtected && includeHiddenProtected
       ? listProtectedPersonalAssets().catch(() => ({ ok: false, assets: [] as LibraryAssetEntry[] }))
       : Promise.resolve({ ok: true, assets: [] as LibraryAssetEntry[] });

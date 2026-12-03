@@ -175,6 +175,7 @@
   --topbar-cluster-span: 98px;
   --topbar-cluster-gutter: 14px;
 }
+.app:has([data-testid="topbar-phone"]) { --topbar-cluster-span: 132px; }
 
 /* Dark palette. `data-theme` is set on <html> by an inline script in index.html (pre-paint)
    and kept current by src/theme.ts (Light / Dark / Auto-as-system, stored in localStorage). */
@@ -1020,6 +1021,10 @@ button.btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(-
    unchanged; settings and their menus stay in normal flow without clipping the popovers. */
 .main-chat.first-screen .composer-wrap { padding-top: var(--space-5); }
 .main-chat.first-screen .composer { max-width: 720px; border-radius: 18px; border-color: var(--line-strong); box-shadow: var(--shadow-1); }
+.composer-ephemeral-banner {
+  width: 100%; max-width: 48rem; margin-inline: auto; box-sizing: border-box;
+}
+.main-chat.first-screen .composer-ephemeral-banner { max-width: 720px; }
 .composer-strip {
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
   margin: 0; padding: 7px 10px 8px;
@@ -1029,11 +1034,6 @@ button.btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(-
 .composer-strip > * { min-width: 0; max-width: 100%; }
 .composer-strip .composer-setting-trigger { max-width: min(240px, 100%); }
 .composer-strip [data-testid="work-judgment-control"] { margin: 0 0 0 auto; max-width: 100%; }
-.composer-below {
-  display: flex; align-items: center; justify-content: flex-end;
-  flex-wrap: wrap; gap: 6px; margin-top: var(--space-1); padding: 0 2px;
-}
-.composer-below [data-testid="work-judgment-control"] { margin: 0; max-width: 100%; }
 
 /* Auto / Custom Judgment Capsule & Multi-Select Picker */
 .wj-control { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: 100%; }
@@ -1124,6 +1124,11 @@ button.btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(-
 .wj-asset-tag {
   font-size: var(--text-micro); color: var(--muted); padding: 1px 6px;
   border-radius: 999px; border: 1px solid var(--line); flex: none;
+}
+.wj-asset-tag.is-builtin {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 .wj-asset-summary { font-size: var(--text-caption); color: var(--muted); }
 .wj-fine-btn {

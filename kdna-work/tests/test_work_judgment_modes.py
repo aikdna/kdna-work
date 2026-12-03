@@ -1154,3 +1154,175 @@ def test_super_assistant_reconnected_to_memory_soul_and_work_kdna(tmp_path, monk
         assert "not yet connected" not in sys_msg.lower()
     finally:
         close_engines(manager)
+
+
+@pytest.mark.usefixtures("offline_046_cli")
+def test_builtin_whitepaper_selectable_deduped_and_consumable_in_custom_and_auto_modes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue 3 regression: built-in bundled KDNA Whitepaper is exposed as a selectable
+    asset on a brand-new empty library, deduplicated cleanly when installed locally,
+    readable via native-read/raw-bytes, and consumable end-to-end in Custom & Auto turns."""
+    import hashlib
+    from urllib.parse import quote
+
+    state = tmp_path / "state"
+    monkeypatch.setenv("COWORKER_STATE_DIR", str(state))
+    lib = KdnaLibrary(tmp_path / "empty-library")
+
+    provider = ScriptedProvider([
+        AssistantTurn(text="已依据内置 KDNA 白皮书通篇判断完成阐述。", finish_reason="stop"),
+        AssistantTurn(text="已依据内置 KDNA 白皮书 judgment:origins 完成阐述。", finish_reason="stop"),
+        AssistantTurn(text="第二轮复用同一内置白皮书绑定通过校验。", finish_reason="stop"),
+        AssistantTurn(text="自动模式已发现并预载内置 KDNA 白皮书。", finish_reason="stop"),
+    ])
+    manager = SessionManager(data_dir=state, provider=provider, model="local:fixture")
+    manager._kdna_library = lib
+    manager._maybe_autotitle = lambda *_: None
+    try:
+        app = create_app(manager)
+        client = TestClient(app)
+
+        # 1. Backward compatibility: default GET /v1/library/assets keeps empty user index empty.
+        default_list = client.get("/v1/library/assets").json()
+        assert default_list["ok"] is True
+        assert default_list["assets"] == []
+
+        # 2. Selectable / include_builtin=true exposes built-in KDNA Whitepaper with clear markers.
+        with_builtin = client.get("/v1/library/assets?include_disabled=true&include_builtin=true").json()
+        assert with_builtin["ok"] is True
+        wp_rows = [a for a in with_builtin["assets"] if a["asset_id"] == "asset:kdna-whitepaper"]
+        assert len(wp_rows) == 1
+        wp = wp_rows[0]
+        assert wp["version"] == "1.0.2"
+        assert wp["builtin"] is True
+        assert wp["official"] is True
+        assert wp["source"] == "builtin"
+        assert wp["state"] == "enabled"
+        assert wp["protected"] is False
+        assert wp["title"] == "KDNA 白皮书"
+        assert wp["title_en"] == "KDNA Whitepaper"
+        assert wp["asset_sha256"].startswith("sha256:")
+
+        # Language localization keeps canonical asset_sha256 consistent.
+        en_list = client.get("/v1/library/selectable?lang=en").json()
+        assert en_list["ok"] is True
+        wp_en = next(a for a in en_list["assets"] if a["asset_id"] == "asset:kdna-whitepaper")
+        assert wp_en["title"] == "KDNA Whitepaper"
+        assert wp_en["asset_sha256"] == wp["asset_sha256"]
+
+        # 3. native-read (catalog) and raw-bytes work directly on the built-in asset without mutating library.json.
+        cat_res = client.post(
+            "/v1/library/native-read",
+            json={"asset_id": "asset:kdna-whitepaper", "version": "1.0.2", "mode": "catalog"},
+        ).json()
+        assert cat_res["ok"] is True
+        assert len(cat_res["catalog"]) == 45
+        assert cat_res["read_recorded"] is False
+        assert lib.status()["index_health"] == "missing"
+
+        raw_res = client.get(
+            f"/v1/library/assets/{quote('asset:kdna-whitepaper', safe='')}/1.0.2/raw-bytes"
+        )
+        assert raw_res.status_code == 200
+        assert f"sha256:{hashlib.sha256(raw_res.content).hexdigest()}" == wp["asset_sha256"]
+
+        # 4a. Custom Mode WS turn selecting built-in Whitepaper via wildcard ["*"] (multi-select modal default)!
+        with client.websocket_connect("/ws/session/builtin-custom-wildcard?agent=cowork") as ws:
+            assert ws.receive_json()["type"] == "ready"
+            ws.send_json({
+                "type": "user_message",
+                "client_message_id": "m-builtin-wild",
+                "text": "请用 KDNA 白皮书说明判断资产与普通文档的区别",
+                "judgment_selection": {
+                    "asset_id": "asset:kdna-whitepaper",
+                    "asset_version": "1.0.2",
+                    "judgment_ids": [ALL_JUDGMENTS_SENTINEL],
+                },
+            })
+            fw = drain(ws)
+            tw_start = next(f["data"] for f in fw if f["type"] == "turn_start")
+            tw_end = next(f["data"] for f in fw if f["type"] == "turn_end")
+            assert tw_start["work_judgment"]["mode"] == MODE_SELECTED
+            assert tw_start["work_judgment"]["asset"]["asset_id"] == "asset:kdna-whitepaper"
+            assert tw_end["status"] == "completed"
+            assert tw_end["read_trace"]["mode"] == "custom"
+            assert tw_end["read_trace"]["assets"][0]["asset_id"] == "asset:kdna-whitepaper"
+            assert len(tw_end["read_trace"]["assets"][0]["read_judgment_ids"]) >= 1
+
+        # 4b. Custom Mode WS turn selecting built-in Whitepaper with explicit judgment_id + Turn 2 verify!
+        with client.websocket_connect("/ws/session/builtin-custom?agent=cowork") as ws:
+            assert ws.receive_json()["type"] == "ready"
+            ws.send_json({
+                "type": "user_message",
+                "client_message_id": "m-builtin-1",
+                "text": "请用 KDNA 白皮书解释判断作品的起源",
+                "judgment_selection": {
+                    "asset_id": "asset:kdna-whitepaper",
+                    "asset_version": "1.0.2",
+                    "judgment_ids": ["judgment:origins"],
+                },
+            })
+            f1 = drain(ws)
+            t1_start = next(f["data"] for f in f1 if f["type"] == "turn_start")
+            t1_end = next(f["data"] for f in f1 if f["type"] == "turn_end")
+            assert t1_start["work_judgment"]["mode"] == MODE_SELECTED
+            assert t1_start["work_judgment"]["asset"]["asset_id"] == "asset:kdna-whitepaper"
+            assert t1_end["status"] == "completed"
+            assert t1_end["read_trace"]["mode"] == "custom"
+            assert t1_end["read_trace"]["assets"][0]["asset_id"] == "asset:kdna-whitepaper"
+            assert "judgment:origins" in t1_end["read_trace"]["assets"][0]["cited_judgment_ids"]
+
+            # Turn 2 re-verifies the existing built-in binding cleanly.
+            ws.send_json({
+                "type": "user_message",
+                "client_message_id": "m-builtin-2",
+                "text": "继续补充一个例子",
+            })
+            f2 = drain(ws)
+            assert any(f["type"] == "turn_end" and f["data"]["status"] == "completed" for f in f2)
+
+        sys_custom = str(provider.inputs[0][0]["content"])
+        assert "<task-judgment-context>" in sys_custom
+        assert "asset:kdna-whitepaper" in sys_custom
+
+        # 5. Auto Mode WS turn on an empty user library discovers & preloads built-in Whitepaper.
+        with client.websocket_connect("/ws/session/builtin-auto?agent=cowork") as ws:
+            assert ws.receive_json()["type"] == "ready"
+            ws.send_json({
+                "type": "user_message",
+                "client_message_id": "m-builtin-auto-1",
+                "text": "请根据 KDNA 白皮书解释什么是判断系统",
+                "judgment_selection": "auto",
+            })
+            fa = drain(ws)
+            ta_end = next(f["data"] for f in fa if f["type"] == "turn_end")
+            assert ta_end["status"] == "completed"
+            assert ta_end["read_trace"]["mode"] == "auto"
+            assert [a["asset_id"] for a in ta_end["read_trace"]["assets"]] == ["asset:kdna-whitepaper"]
+
+        # 6. Deduplication: installing a local copy keeps one entry and preserves user state.
+        wp_src = (
+            Path(__file__).resolve().parents[1]
+            / "coworker"
+            / "data"
+            / "samples"
+            / "kdna-whitepaper-1.0.2.zh-CN.kdna"
+        )
+        installed = lib.install(str(wp_src), source="local")
+        assert installed["ok"] is True
+        deduped = client.get("/v1/library/assets?include_disabled=true&include_builtin=true").json()
+        wp_after = [a for a in deduped["assets"] if a["asset_id"] == "asset:kdna-whitepaper"]
+        assert len(wp_after) == 1
+        assert wp_after[0]["source"] == "local"
+        assert wp_after[0].get("builtin") is not True
+
+        # Disabling the user-installed copy must not resurrect a duplicate built-in entry.
+        assert lib.set_state("asset:kdna-whitepaper", "disabled", "1.0.2")["ok"] is True
+        selectable_after_disable = client.get("/v1/library/selectable").json()
+        assert not any(
+            a["asset_id"] == "asset:kdna-whitepaper" for a in selectable_after_disable["assets"]
+        )
+    finally:
+        close_engines(manager)

@@ -246,11 +246,29 @@ describe("Composer first screen (D2–D4)", () => {
     const card2 = wrap2.querySelector(":scope > .composer");
     expect(card2).toBeTruthy();
     expect(wrap2.firstElementChild).toBe(card2);
-    const below = screen.getByTestId("composer-below");
-    expect(card2?.nextElementSibling).toBe(below);
-    expect(below.className).toContain("max-w-3xl");
-    expect(below.className).toContain("mx-auto");
-    expect(below.contains(screen.getByTestId("work-judgment-control"))).toBe(true);
+    // Active conversation keeps [自动 | 自定义] inside the composer card's footer bar, never dangling outside.
+    expect(screen.queryByTestId("composer-below")).toBeNull();
+    const strip2 = screen.getByTestId("composer-strip");
+    expect(card2?.contains(strip2)).toBe(true);
+    expect(strip2.contains(screen.getByTestId("work-judgment-control"))).toBe(true);
+  });
+
+  it("clears textarea immediately on async send and restores draft with retry button only if ack fails", async () => {
+    let settle!: (accepted: boolean) => void;
+    const onSend = vi.fn(() => new Promise<boolean>((resolve) => { settle = resolve; }));
+    render(<Composer {...props()} onSend={onSend} />);
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "下午好" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    // Immediate clear — no stuck text in the input box during normal in-flight send.
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    expect(screen.queryByTestId("message-send-error")).toBeNull();
+
+    // Genuine failure restores the unsent draft cleanly and surfaces a retry action.
+    await act(async () => settle(false));
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("下午好");
+    expect(screen.getByTestId("message-send-error")).toBeTruthy();
+    expect(screen.getByTestId("message-send-retry")).toBeTruthy();
   });
 });
 

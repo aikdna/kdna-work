@@ -48,6 +48,17 @@ function assetKey(asset_id: string, version: string) {
   return `${asset_id}@${version}`;
 }
 
+function isBuiltinEntry(entry?: LibraryAssetEntry | null): boolean {
+  if (!entry) return false;
+  return Boolean(entry.builtin || entry.source === "builtin" || entry.source === "bundled");
+}
+
+function matchesUiLanguage(language: string | undefined, isZh: boolean): boolean {
+  const norm = (language || "").trim().toLowerCase();
+  if (!norm) return false;
+  return isZh ? norm.startsWith("zh") : norm.startsWith("en");
+}
+
 function receiptChoiceOf(receipt?: TaskJudgmentDetail | null): TaskJudgmentPayload | undefined {
   if (!receipt) return undefined;
   if (receipt.mode === "none") return "none";
@@ -118,7 +129,8 @@ export function WorkJudgmentControl({
     authorization: ProtectedTaskAuthorizationRequest,
   ) => Promise<{ ok: boolean; code?: string; error?: string }>;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isZhUi = (i18n.resolvedLanguage || i18n.language || "zh").toLowerCase().startsWith("zh");
   const [pending, setPending] = useState<TaskJudgmentDraft | undefined>(draft);
   const [pendingProtectedAuth, setPendingProtectedAuth] = useState<ProtectedTaskAuthorizationRequest | null>(null);
   const [view, setView] = useState<"choose" | "fine" | "read" | null>(null);
@@ -215,7 +227,10 @@ export function WorkJudgmentControl({
   const loadLibrary = useCallback(async () => {
     setLibraryState("loading");
     try {
-      const pubRes = await libraryAssets();
+      const pubRes = await libraryAssets({
+        includeBuiltin: true,
+        lang: isZhUi ? "zh-CN" : "en",
+      });
       const pubAssets = (pubRes?.assets || []).filter(
         (entry) => entry.state === "enabled" && !isProtectedEntry(entry),
       );
@@ -237,13 +252,19 @@ export function WorkJudgmentControl({
           merged.push(entry);
         }
       }
+      // Keep non-builtin library assets first; order built-in assets with the current UI language first.
+      const rank = (entry: LibraryAssetEntry): number => {
+        if (!isBuiltinEntry(entry)) return 0;
+        return matchesUiLanguage(entry.language, isZhUi) ? 1 : 2;
+      };
+      merged.sort((a, b) => rank(a) - rank(b));
       setLibraryRows(merged);
       setLibraryState("ready");
     } catch {
       setLibraryRows([]);
       setLibraryState("error");
     }
-  }, [allowProtected]);
+  }, [allowProtected, isZhUi]);
 
   const effectiveChoice: TaskJudgmentPayload =
     pending?.choice ?? receiptChoiceOf(receipt) ?? "auto";
@@ -871,6 +892,7 @@ export function WorkJudgmentControl({
                         const key = assetKey(entry.asset_id, entry.version);
                         const checked = checkedKeys.includes(key);
                         const isProt = isProtectedEntry(entry);
+                        const isBuiltin = isBuiltinEntry(entry);
                         const hasAuth = Boolean(multiAuthMap[key]);
                         const titleText = (isProt && entry.label?.trim()) || entry.title || entry.asset_id;
                         return (
@@ -892,6 +914,11 @@ export function WorkJudgmentControl({
                                 <span className="wj-asset-top">
                                   <strong className="truncate">{titleText}</strong>
                                   <span className="wj-asset-ver">{`v${entry.version}`}</span>
+                                  {isBuiltin && (
+                                    <span className="wj-asset-tag is-builtin" data-testid={`work-multi-builtin-${key}`}>
+                                      {t("workJudgment.builtinTag")}
+                                    </span>
+                                  )}
                                   {isProt && (
                                     <span className="wj-asset-tag">{t("workJudgment.encryptedTag")}</span>
                                   )}

@@ -133,6 +133,8 @@ interface Props {
   pendingPrompt?: number;
   onSendWhilePending?: (text: string, attachments?: Attachment[], skill?: string) => void|boolean|Promise<boolean>;
   acceptedSubmission?:UserSubmission;
+  /** Keep draft text visible in the textarea until acceptedSubmission arrives (used by modal-like forms without a transcript). */
+  retainTextUntilAccepted?: boolean;
   // Feeds the "/" force-run popup (SKILLS-SPEC §4.1 #3): the popup lists this session's
   // effective skill menu. Absent (e.g. tests without sessions) → the popup never opens.
   sessionId?: string;
@@ -201,7 +203,13 @@ export function Composer(props: Props) {
   const textRef=useRef(text);textRef.current=text;
   const [sending,setSending]=useState(false),[sendError,setSendError]=useState(false);
   const submissionTicket=useRef(0),submitting=useRef(false);
-  useEffect(()=>()=>{submissionTicket.current++;submitting.current=false;},[]);
+  const inFlightDraftRef = useRef<{
+    ticket: number;
+    text: string;
+    attachments: Attachment[];
+    skill: SessionSkillRow | null;
+  } | null>(null);
+  useEffect(()=>()=>{submissionTicket.current++;submitting.current=false;inFlightDraftRef.current=null;},[]);
   const [voiceHint,setVoiceHint]=useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>(props.retainedDraft?.current.attachments || []);
   // Step 14 (D26): the row's degradation step, measured off the card itself. It starts at "full"
@@ -340,7 +348,7 @@ export function Composer(props: Props) {
   const draftContext = useRef<string|null>(null);
   useLayoutEffect(() => {
     invalidateReads();
-    submissionTicket.current++;submitting.current=false;setSending(false);setSendError(false);
+    submissionTicket.current++;submitting.current=false;inFlightDraftRef.current=null;setSending(false);setSendError(false);
     const previous=draftContext.current;
     if(previous!==draftIdentity){
       draftContext.current=draftIdentity;
@@ -641,19 +649,66 @@ export function Composer(props: Props) {
       props.onConnectModel?.();
       return;
     }
-    const originalText=text,originalAttachments=JSON.stringify(attachments),ticket=++submissionTicket.current;
-    const finish=(accepted:boolean)=>{
-      if(ticket!==submissionTicket.current)return;
-      submitting.current=false;setSending(false);setSendError(!accepted);
-      if(accepted&&textRef.current===originalText&&JSON.stringify(attachmentsRef.current)===originalAttachments){
-        invalidateReads();setText("");replaceAttachments([]);setAttachIssues([]);setPendingSkill(null);
+    const originalText = text;
+    const originalAttachmentsList = [...attachments];
+    const originalAttachments = JSON.stringify(attachments);
+    const originalSkill = pendingSkill;
+    const ticket = ++submissionTicket.current;
+    const immediateClear = !props.retainTextUntilAccepted;
+    const finish = (accepted: boolean) => {
+      if (ticket !== submissionTicket.current) return;
+      const backup = inFlightDraftRef.current?.ticket === ticket ? inFlightDraftRef.current : null;
+      if (backup) inFlightDraftRef.current = null;
+      submitting.current = false;
+      setSending(false);
+      setSendError(!accepted);
+      if (accepted) {
+        if (
+          textRef.current === originalText &&
+          JSON.stringify(attachmentsRef.current) === originalAttachments
+        ) {
+          invalidateReads();
+          setText("");
+          replaceAttachments([]);
+          setAttachIssues([]);
+          setPendingSkill(null);
+        }
+      } else if (backup && textRef.current === "" && attachmentsRef.current.length === 0) {
+        // Restore unsent draft only if the user hasn't started typing a new message.
+        setText(backup.text);
+        replaceAttachments(backup.attachments);
+        setPendingSkill(backup.skill);
       }
     };
-    try{
-      const result=props.onSend(t,attachments,skill);setSendError(false);
-      if(result&&typeof result==="object"&&"then" in result){submitting.current=true;setSending(true);void result.then(value=>finish(value!==false),()=>finish(false));}
-      else finish(result!==false);
-    }catch{finish(false);}
+    try {
+      const result = props.onSend(t, attachments, skill);
+      setSendError(false);
+      if (result && typeof result === "object" && "then" in result) {
+        submitting.current = true;
+        setSending(true);
+        if (immediateClear) {
+          inFlightDraftRef.current = {
+            ticket,
+            text: originalText,
+            attachments: originalAttachmentsList,
+            skill: originalSkill,
+          };
+          invalidateReads();
+          setText("");
+          replaceAttachments([]);
+          setAttachIssues([]);
+          setPendingSkill(null);
+        }
+        void result.then(
+          (value) => finish(value !== false),
+          () => finish(false),
+        );
+      } else {
+        finish(result !== false);
+      }
+    } catch {
+      finish(false);
+    }
   };
 
   const onKey = (e: React.KeyboardEvent) => {
@@ -813,6 +868,9 @@ export function Composer(props: Props) {
   // A pinned /skill is sendable content on its own (tester catch 2026-07-26: the arrow
   // stayed grey after picking a skill, reading as "stuck").
   const hasContent = text.trim().length > 0 || attachments.length > 0 || !!pendingSkill;
+  // Unified bottom context bar inside the composer card whenever on the first screen OR when
+  // judgment controls are active in a regular Work session (no dangling controls below the box).
+  const hasFooterStrip = Boolean(props.firstScreen || (!props.minimal && props.judgmentSlot));
 
   // The Dropdown renders inline, including when this whole control is portaled into
   // assistant preferences. Only this fieldset remounts when access changes, closing
@@ -857,7 +915,25 @@ export function Composer(props: Props) {
         </div>
       )}
 
-      {sendError&&<p role="alert" className="text-caption text-muted px-3 pb-2" data-testid="message-send-error">{t("composer.sendUnconfirmed")}</p>}
+      {sendError && (
+        <div
+          role="alert"
+          className="composer-ephemeral-banner mb-1.5 flex items-center justify-between gap-2 px-3 py-1 text-caption text-muted"
+          data-testid="message-send-error"
+        >
+          <span>{t("composer.sendUnconfirmed")}</span>
+          {props.connected && !props.running && hasContent && (
+            <button
+              type="button"
+              className="text-caption font-medium text-accent hover:underline shrink-0"
+              data-testid="message-send-retry"
+              onClick={submit}
+            >
+              {t("common.retry")}
+            </button>
+          )}
+        </div>
+      )}
       {dictationError && (
         <div className="max-w-3xl mx-auto mb-2 px-1 text-caption text-red-600" role="alert">
           {dictationError}
@@ -896,10 +972,10 @@ export function Composer(props: Props) {
         </div>
       )}
 
-      {/* Ephemeral (临时对话) banner — zero memory read/write & zero Soul distillation; confirmed Soul stays read-only unless muted. */}
+      {/* Ephemeral (临时对话) banner — aligned to the exact composer width. */}
       {props.ephemeral && (
         <div
-          className="max-w-3xl mx-auto mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/35 bg-accentSoft/60 px-3 py-1.5 text-caption text-ink"
+          className="composer-ephemeral-banner mb-1.5 flex items-center justify-between gap-2 rounded-xl border border-accent/35 bg-accentSoft/60 px-3 py-1.5 text-caption text-ink"
           role="status"
           data-testid="ephemeral-banner"
         >
@@ -909,7 +985,7 @@ export function Composer(props: Props) {
               {t(props.soulMuted ? "composer.ephemeralBannerMuted" : "composer.ephemeralBanner")}
             </span>
           </span>
-          <span className="flex items-center gap-2 shrink-0">
+          <span className="flex items-center gap-2.5 shrink-0">
             {props.onToggleSoulMuted && (
               <button
                 type="button"
@@ -1083,7 +1159,7 @@ export function Composer(props: Props) {
                     under the box (WorkBuddy's shape), so the box's own row carries only what
                     goes in (＋) and what happens next (模型 / 发送). In a conversation they stay
                     exactly where step 5 put them. One control either way — never two. */}
-                {!props.minimal && !props.firstScreen && spacePermissions(composerWidth)}
+                {!props.minimal && !hasFooterStrip && spacePermissions(composerWidth)}
                 {props.onToggleEphemeral && (
                   <button
                     type="button"
@@ -1308,20 +1384,15 @@ export function Composer(props: Props) {
           )}
           </div>
         </div>
-        {/* First-screen settings belong to the same input card. Keep their own quiet layer
-            below the writing actions, without a detached bar or duplicate controls. */}
-        {props.firstScreen && (
+        {/* Context settings and judgment mode toggle live together inside the composer's
+            bottom bar on both New Task landing and active Work sessions — never dangling outside. */}
+        {hasFooterStrip && (
           <div className="composer-strip" data-testid="composer-strip">
-            {spacePermissions("full")}
+            {spacePermissions(props.firstScreen ? "full" : composerWidth)}
             {props.judgmentSlot}
           </div>
         )}
       </div>
-      {!props.firstScreen && props.judgmentSlot && (
-        <div className="composer-below max-w-3xl mx-auto" data-testid="composer-below">
-          {props.judgmentSlot}
-        </div>
-      )}
       <span className="sr-only" role="status" aria-live="polite">
         {ownRecording
           ? t("composer.listening", { time: recordingTime })

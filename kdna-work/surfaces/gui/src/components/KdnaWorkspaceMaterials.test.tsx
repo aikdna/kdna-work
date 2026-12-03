@@ -115,4 +115,21 @@ describe("KdnaWorkspace materials & pillars integration", () => {
     rerender(<KdnaWorkspace active assetRequest={{ key: 3, view: "notes" }} />);
     expect(await screen.findByTestId("kdna-notes-view")).toBeTruthy();
   });
+
+  it("renders decluttered Creation Studio landing with crisp headline, zero subtitle/badge pills, and 判断库 link", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, assets: [], sessions: [] }) })),
+    );
+
+    const { container } = render(<KdnaWorkspace active assetRequest={{ key: 4, view: "create" }} />);
+    await screen.findByTestId("kdna-start-interview");
+
+    expect(container.querySelector(".kdna-page-intro-title")?.textContent).toBe(
+      "把你的思考、判断与经验，创作成可复用、可修订的判断文件",
+    );
+    expect(container.querySelector(".kdna-page-intro-description")).toBeNull();
+    expect(container.querySelectorAll(".kdna-start-card-badge")).toHaveLength(0);
+    expect(screen.getByTestId("kdna-browse").textContent?.trim()).toBe("判断库");
+  });
 });

@@ -1916,34 +1916,42 @@ class TurnEngine:
         )
         return re.sub(r"\n{3,}", "\n\n", text).strip()
 
-    def _prepare_personal_context(
+    def _resolve_personal_context_dict(
         self,
         *,
         ephemeral: bool = False,
         soul_muted: bool = False,
         query: str = "",
+    ) -> dict[str, Any]:
+        if self.personal_context_resolver is None:
+            return {}
+        try:
+            try:
+                return self.personal_context_resolver(
+                    ephemeral=ephemeral,
+                    soul_muted=soul_muted,
+                    query=query,
+                ) or {}
+            except TypeError:
+                return self.personal_context_resolver(
+                    ephemeral=ephemeral,
+                    soul_muted=soul_muted,
+                ) or {}
+        except Exception:
+            logger.exception("personal_context_resolver failed")
+            return {}
+
+    def _apply_personal_context_resolved(
+        self,
+        resolved: dict[str, Any],
+        *,
+        ephemeral: bool = False,
+        soul_muted: bool = False,
     ) -> None:
         from .task_judgment import build_personal_context_trace
 
         self._turn_ephemeral = bool(ephemeral)
         self._turn_soul_muted = bool(soul_muted)
-        resolved: dict[str, Any] = {}
-        if self.personal_context_resolver is not None:
-            try:
-                try:
-                    resolved = self.personal_context_resolver(
-                        ephemeral=self._turn_ephemeral,
-                        soul_muted=self._turn_soul_muted,
-                        query=query,
-                    ) or {}
-                except TypeError:
-                    resolved = self.personal_context_resolver(
-                        ephemeral=self._turn_ephemeral,
-                        soul_muted=self._turn_soul_muted,
-                    ) or {}
-            except Exception:
-                logger.exception("personal_context_resolver failed")
-                resolved = {}
 
         base = self._directory_base_instructions or ""
         # Always replace any prior turn's `<user_memory>` / `<soul_kdna>` block cleanly
@@ -1985,6 +1993,49 @@ class TurnEngine:
             soul_topic_count=int(resolved.get("soul_topic_count") or 0) if not self._turn_soul_muted else 0,
             soul_topics=eff_soul_topics,
             ephemeral=self._turn_ephemeral,
+        )
+
+    def _prepare_personal_context(
+        self,
+        *,
+        ephemeral: bool = False,
+        soul_muted: bool = False,
+        query: str = "",
+    ) -> None:
+        resolved = self._resolve_personal_context_dict(
+            ephemeral=bool(ephemeral),
+            soul_muted=bool(soul_muted),
+            query=query,
+        )
+        self._apply_personal_context_resolved(
+            resolved,
+            ephemeral=bool(ephemeral),
+            soul_muted=bool(soul_muted),
+        )
+
+    async def _prepare_personal_context_async(
+        self,
+        *,
+        ephemeral: bool = False,
+        soul_muted: bool = False,
+        query: str = "",
+    ) -> None:
+        if self.personal_context_resolver is None:
+            resolved: dict[str, Any] = {}
+        else:
+            resolved = await self._interruptible(
+                asyncio.to_thread(
+                    self._resolve_personal_context_dict,
+                    ephemeral=bool(ephemeral),
+                    soul_muted=bool(soul_muted),
+                    query=query,
+                ),
+                {},
+            ) or {}
+        self._apply_personal_context_resolved(
+            resolved,
+            ephemeral=bool(ephemeral),
+            soul_muted=bool(soul_muted),
         )
 
     def record_auto_judgment_load(
@@ -2166,6 +2217,22 @@ class TurnEngine:
         self._turn_read_trace = build_read_trace(binding, meta=context.get("meta"))
         return binding if selection is not None else None
 
+    def _requires_pre_persist_work_judgment(self, selection: Any) -> bool:
+        """True when judgment preparation must fail closed before persisting the user message.
+
+        Explicit Custom selections (dict/list) and existing Custom (``MODE_SELECTED``)
+        conversation bindings must verify/read their pinned assets before admitting the
+        turn so disabled/missing/tampered assets reject cleanly without persisting a user
+        message. Plain chat, Pure-LLM (``"none"``), and Auto mode (``"auto"``) never fail
+        closed on preparation and defer work judgment until after immediate durable ACK.
+        """
+        from .task_judgment import MODE_SELECTED, conversation_binding
+
+        if selection is not None:
+            return not isinstance(selection, str)
+        existing = conversation_binding(self.messages)
+        return isinstance(existing, dict) and existing.get("mode") == MODE_SELECTED
+
     async def run(
         self,
         user_input: "str | list",
@@ -2181,6 +2248,8 @@ class TurnEngine:
         soul_muted: bool = False,
         max_steps: Optional[int] = None,
         max_cost_usd: Optional[float] = None,
+        on_user_message_ready: Optional[Callable[[], Awaitable[None]]] = None,
+        before_loop: Optional[Callable[[], Awaitable[bool]]] = None,
     ) -> AsyncIterator[Event]:
         # `user_input` is a string, or OpenAI content-parts (text + image_url) for attachments.
         # `source` (a MessageSource dict) is a display-only sidecar for connector messages: it
@@ -2200,16 +2269,16 @@ class TurnEngine:
         if not production_allowed():
             raise PermissionError("authentication_required")
         self._cancel.clear()
-        work_judgment = await self._prepare_work_judgment(
-            judgment_selection,
-            protected_authorization=protected_authorization,
-            user_text=self._plain_user_text(user_input),
-        )
-        self._prepare_personal_context(
-            ephemeral=bool(ephemeral),
-            soul_muted=bool(soul_muted),
-            query=self._plain_user_text(user_input),
-        )
+        plain_user_text = self._plain_user_text(user_input)
+        work_judgment: Optional[dict[str, Any]] = None
+        work_judgment_prepared = False
+        if self._requires_pre_persist_work_judgment(judgment_selection):
+            work_judgment = await self._prepare_work_judgment(
+                judgment_selection,
+                protected_authorization=protected_authorization,
+                user_text=plain_user_text,
+            )
+            work_judgment_prepared = True
         source = _persistable_source(source)
         message: dict[str, Any] = {
             "role": "user",
@@ -2252,9 +2321,44 @@ class TurnEngine:
         self._tool_evidence_user = message
         self._project_delivery_user = message if project_delivery is not None else None
         self._project_delivery_execution_failed = False
+        # Persist and ACK the user message immediately BEFORE slow pre-turn work
+        # (cold MCP server startup, Auto KDNA preloading, memory/soul retrieval,
+        # workspace stat scan, or LLM first token).
+        if on_user_message_ready is not None:
+            try:
+                await on_user_message_ready()
+            except BaseException:
+                if self.messages and self.messages[-1] is message:
+                    self.messages.pop()
+                self._tool_evidence_user = None
+                self._project_delivery_user = None
+                raise
+        if before_loop is not None:
+            prepared = await before_loop()
+            if not prepared:
+                if client_message_id is None and self.messages and self.messages[-1] is message:
+                    self.messages.pop()
+                    self._tool_evidence_user = None
+                    self._project_delivery_user = None
+                return
+        if not work_judgment_prepared:
+            work_judgment = await self._prepare_work_judgment(
+                judgment_selection,
+                protected_authorization=protected_authorization,
+                user_text=plain_user_text,
+            )
+            if work_judgment is not None:
+                message["_work_judgment"] = work_judgment
+        await self._prepare_personal_context_async(
+            ephemeral=bool(ephemeral),
+            soul_muted=bool(soul_muted),
+            query=plain_user_text,
+        )
         # 阶段 11 recoverability: a new turn is a new snapshot run, so the same file is
         # snapshotted at most once per turn ("每轮首次修改前快照") instead of on every edit.
-        self._begin_recovery_turn(pre_turn_message_count=pre_turn_message_count)
+        await asyncio.to_thread(
+            self._begin_recovery_turn, pre_turn_message_count=pre_turn_message_count
+        )
         extra: dict[str, Any] = {}
         if source is not None:
             extra["source"] = source

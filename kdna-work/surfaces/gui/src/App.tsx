@@ -135,7 +135,7 @@ import { InboxItemCard } from "./components/InboxItemCard";
 import { isTauri, platformOS, startWindowDrag, takePendingOpenKdna, type ClaimedKdnaFile } from "./tauri";
 import { Icon } from "./components/Icon";
 import { BRAND_FINISH_DURATION_MS, BrandMark } from "./components/BrandMark";
-import { Sidebar } from "./components/Sidebar";
+import { NotificationBellMenu, Sidebar } from "./components/Sidebar";
 import { ThinkingBlock, Transcript } from "./components/Transcript";
 import { Composer, type ComposerDraft } from "./components/Composer";
 import { setComposerTextDraftOwner, WorkTextDraft } from "./composerTextDraft";
@@ -1617,8 +1617,41 @@ export function App() {
   // automatic re-verification impossible (V's harness saw the dialog and could not answer it).
   const [abandonPending, setAbandonPending] =
     useState<AbandonOutbox | null>(null);
+  const MESSAGE_ACK_TIMEOUT_MS = 8000;
   const pendingUserEchoRef = useRef<{ sessionId: string; item: Extract<Item, { kind: "user" }> } | null>(null);
-  const pendingSubmission=useRef<{sessionId:string;submission:UserSubmission;item:Extract<Item,{kind:"user"}>;settle:(accepted:boolean)=>void}|null>(null);
+  const pendingSubmission = useRef<{
+    sessionId: string;
+    submission: UserSubmission;
+    item: Extract<Item, { kind: "user" }>;
+    settle: (accepted: boolean) => void;
+    timer?: ReturnType<typeof setTimeout>;
+  } | null>(null);
+  const markSubmissionUnconfirmed = (id: string) => {
+    setItems((previous) =>
+      previous.map((item) =>
+        item.kind === "user" && item.clientMessageId === id && item.delivery !== undefined
+          ? { ...item, delivery: "unconfirmed" }
+          : item,
+      ),
+    );
+  };
+  const failPendingSubmission = (pending: NonNullable<typeof pendingSubmission.current>) => {
+    if (pending.timer) {
+      clearTimeout(pending.timer);
+      pending.timer = undefined;
+    }
+    markSubmissionUnconfirmed(pending.submission.id);
+    pending.settle(false);
+  };
+  useEffect(
+    () => () => {
+      if (pendingSubmission.current?.timer) {
+        clearTimeout(pendingSubmission.current.timer);
+        pendingSubmission.current.timer = undefined;
+      }
+    },
+    [],
+  );
   // J1 (930 line 05): does THIS session's backend implement the 2026-09-25 durable message-receipt
   // contract? The `ready` frame is the capability probe — a backend that never publishes
   // `accepted_client_message_ids` also never broadcasts `user_message_accepted`, so a receipt that
@@ -2485,6 +2518,7 @@ export function App() {
     const acceptPendingSubmission=(match:(submission:UserSubmission)=>boolean)=>{
       const pending=pendingSubmission.current;
       if(pending?.sessionId!==sessionId||!match(pending.submission))return null;
+      if(pending.timer){clearTimeout(pending.timer);pending.timer=undefined;}
       pending.settle(true);setAcceptedSubmission({sessionId,submission:pending.submission});pendingSubmission.current=null;
       return pending.submission.id;
     };
@@ -2593,7 +2627,8 @@ export function App() {
             if(pending?.sessionId===sessionId&&!accepted.includes(pending.submission.id)){
               const unconfirmed=restored.find(item=>item.kind==="user"&&item.clientMessageId===pending.submission.id);
               if(unconfirmed?.kind==="user")unconfirmed.delivery="unconfirmed";
-              else restored.push(pending.item);
+              else restored.push({...pending.item,delivery:"unconfirmed"});
+              if(pending.timer){clearTimeout(pending.timer);pending.timer=undefined;}
               pending.settle(false);
             }
             if (employeeAccess.current.active && employeeAccess.current.sessionId === sessionId) {
@@ -2958,7 +2993,7 @@ export function App() {
             break;
           }
           pendingUserEchoRef.current = null;
-          {const pending=pendingSubmission.current;if(typeof d.client_message_id==="string"&&pending?.submission.id===d.client_message_id)pending?.settle(false);}
+          {const pending=pendingSubmission.current;if(pending&&typeof d.client_message_id==="string"&&pending.submission.id===d.client_message_id)failPendingSubmission(pending);}
           // WF-16: a rejection the server already named gets a human sentence; anything unnamed
           // keeps the server's own text (it is the detail), so nothing is invented or hidden.
           setItems((p) => [
@@ -3029,7 +3064,7 @@ export function App() {
         turnClock.close();
         setItems(settleUnfinishedTools);
         clearTimeout(stableTimer);
-        if(pendingSubmission.current?.sessionId===sessionId)pendingSubmission.current.settle(false);
+        if(pendingSubmission.current?.sessionId===sessionId)failPendingSubmission(pendingSubmission.current);
         // A pre-connect intention is a retained draft, never a retryable send command.
         if(pendingPromptRef.current?.sessionId===sessionId){
           const prompt=pendingPromptRef.current;pendingPromptRef.current=null;
@@ -3155,7 +3190,13 @@ export function App() {
     }
     catch{return false;}
     if (!model && composerModel) setModel(composerModel);
-    previous?.settle(false);
+    if (previous) {
+      if (previous.timer) {
+        clearTimeout(previous.timer);
+        previous.timer = undefined;
+      }
+      previous.settle(false);
+    }
     if (composerDraft) {
       const nextJudgment =
         composerDraft.current.judgment?.protectedAuthorization ||
@@ -3173,8 +3214,23 @@ export function App() {
       if (composerDraft instanceof WorkTextDraft) composerDraft.sent(sessionId, id, shown, attachments);
     }
     wipeDraftProtectedAuth(sessionId);
-    const item: Extract<Item, { kind: "user" }> = { kind: "user", text: shown, attachments, ts: Date.now() / 1000,clientMessageId:id,delivery:"unconfirmed" };
-    const receipt=new Promise<boolean>(settle=>{pendingSubmission.current={sessionId,submission,item,settle};});
+    const item: Extract<Item, { kind: "user" }> = { kind: "user", text: shown, attachments, ts: Date.now() / 1000, clientMessageId: id, delivery: "sending" };
+    const targetSessionId = sessionId;
+    const receipt = new Promise<boolean>((settle) => {
+      const entry: NonNullable<typeof pendingSubmission.current> = {
+        sessionId: targetSessionId,
+        submission,
+        item,
+        settle,
+      };
+      entry.timer = setTimeout(() => {
+        if (pendingSubmission.current !== entry) return;
+        entry.timer = undefined;
+        if (currentSessionId.current === targetSessionId) markSubmissionUnconfirmed(id);
+        entry.settle(false);
+      }, MESSAGE_ACK_TIMEOUT_MS);
+      pendingSubmission.current = entry;
+    });
     pendingUserEchoRef.current = { sessionId, item };
     setItems((p) => [...p.filter(value=>!(value.kind==="user"&&value.clientMessageId===id)),item]);
     followLatest(); // sending always re-engages stream-following, wherever the user had scrolled
@@ -4644,6 +4700,7 @@ export function App() {
               pendingPrompt={projectAssistantSurface?0:assistantPendingCount}
               onSendWhilePending={projectAssistantSurface?undefined:sendWhilePending}
               acceptedSubmission={projectAssistantSurface?projectRequestReceipt:acceptedSubmission?.sessionId===(employeeSurface?employeeSessionId:sessionId)?acceptedSubmission.submission:undefined}
+              retainTextUntilAccepted={projectAssistantSurface}
               onInterrupt={() => void interrupt()}
               onModeChange={changeMode}
               configurationDisabled={projectAssistantSurface || (employeeSurface && !employeeSessionReady)}
@@ -5127,9 +5184,10 @@ export function App() {
         style={{ "--rail-w": `${railWidth}px` } as CSSProperties}
       >
         <div className="main-topbar">
-          {/* Left: the contextual cluster — [sidebar] [+ new session] [phone] — rendered ONLY
-              while the sidebar is collapsed (§22; the expanded sidebar already owns those
-              actions). Clicks must not start a window drag. */}
+          {/* Left: the contextual cluster — [sidebar] [+ new session] [bell] (+ [phone] only
+              when companionEdge.show_sidebar_entry is enabled) — rendered ONLY while the sidebar
+              is collapsed (§22; the expanded sidebar already owns those actions). Clicks must not
+              start a window drag. */}
           <div className="main-topbar-side" onPointerDown={beginWindowDrag}>
             {navCollapsed && (
               <div
@@ -5153,15 +5211,34 @@ export function App() {
                 >
                   <Icon name="plus" size={16} />
                 </button>
-                <button
-                  className="topbar-icon-btn"
-                  data-testid="topbar-phone"
-                  onClick={() => setSurface("tasks")}
-                  aria-label={t("tasks.title")}
-                  title={t("tasks.title")}
-                >
-                  <Icon name="phone" size={16} />
-                </button>
+                <NotificationBellMenu
+                  totalAttention={sessions.reduce(
+                    (sum, s) =>
+                      !s.session_id.startsWith("__") && !s.archived ? sum + (s.attention || 0) : sum,
+                    0,
+                  )}
+                  onOpenInbox={() => {
+                    setInboxFocusId(null);
+                    setInboxReturnTaskId(null);
+                    setSurface("inbox");
+                  }}
+                  onOpenUpdateCenter={() => setSurface("updates")}
+                  buttonClassName="topbar-icon-btn relative"
+                  iconSize={16}
+                  align="left"
+                  testId="topbar-notify"
+                />
+                {productCapabilities.companion_edge.show_sidebar_entry && (
+                  <button
+                    className="topbar-icon-btn"
+                    data-testid="topbar-phone"
+                    onClick={() => setSurface("tasks")}
+                    aria-label={t("tasks.title")}
+                    title={t("tasks.title")}
+                  >
+                    <Icon name="phone" size={16} />
+                  </button>
+                )}
               </div>
             )}
             {/* §32: no session-settings row up here anymore — the §23 rest/hover/click glance

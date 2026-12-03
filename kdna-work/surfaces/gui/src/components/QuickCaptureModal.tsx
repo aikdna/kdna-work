@@ -329,7 +329,7 @@ export function QuickCaptureModal({
     mode === "note"
       ? copy(
           "quickCapture.noteHelper",
-          "按 Enter 立即存入碎片记录（默认待归类，并自动倾听潜在 Soul 洞察）；按 ⌘+Enter 可记为记忆。",
+          "按 Enter 立即存入碎片记录（默认待归类，并自动倾听潜在灵魂洞察）；按 ⌘+Enter 可记为记忆。",
           "Press Enter to capture into Fragmented Notes (unfiled by default, with background Soul discovery), or ⌘+Enter to save to memory.",
         )
       : mode === "task"

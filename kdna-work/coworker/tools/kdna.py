@@ -678,12 +678,21 @@ def kdna_library_tools(
         confirmed_keys = {(e.get("asset_id"), e.get("version")) for e in confirmed}
         rows: list[dict[str, Any]] = []
         if (query or "").strip() or (domain or "").strip():
-            ranked = lib.search(
-                q=(query or "").strip(),
-                domain=(domain or "").strip() or None,
-                limit=max_rows,
-                include_disabled=False,
-            )
+            try:
+                ranked = lib.search(
+                    q=(query or "").strip(),
+                    domain=(domain or "").strip() or None,
+                    limit=max_rows,
+                    include_disabled=False,
+                    include_builtin=True,
+                )
+            except TypeError:
+                ranked = lib.search(
+                    q=(query or "").strip(),
+                    domain=(domain or "").strip() or None,
+                    limit=max_rows,
+                    include_disabled=False,
+                )
             rows = [r for r in ranked if (r.get("asset_id"), r.get("version")) in confirmed_keys]
         if not rows and not (domain or "").strip():
             rows = confirmed[:max_rows]
