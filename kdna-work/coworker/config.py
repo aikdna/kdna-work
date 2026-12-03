@@ -41,6 +41,11 @@ class Config:
     # resolves from prefs/connected providers and the UI shows connect
     # guidance until then. Never present an unconfigured model as live.
     model: str = ""
+    # Optional single-hop failover model (e.g. "anthropic:claude-sonnet-4-6" or
+    # "ollama:llama3.3") used ONLY when the primary provider raises a transient
+    # network, timeout, 429 rate-limit, or 5xx error. Auth (401/403) and invalid
+    # request (400) errors never trigger failover. Global-only.
+    fallback_model: Optional[str] = None
     # Optional model for passive image caption fallback. Empty disables that fallback;
     # explicit perception observations may still use the vision-capable main model.
     # When the active model has no vision, image attachments (and rasterized PDF
@@ -261,6 +266,7 @@ class Config:
 
 _FIELDS = {
     "model",
+    "fallback_model",
     "vision_model",
     "small_model",
     "dual_model_routing",
@@ -323,7 +329,7 @@ _GLOBAL_ONLY_FIELDS = {"allowed_commands", "sandbox_auto_run", "sandbox_auto_wri
                        "permission_tier_overrides", "attempt_round_limit",
                        "subagent_max_concurrency", "dual_model_routing",
                        "lead_model", "worker_model", "capability_gateway",
-                       "tool_loading"}
+                       "tool_loading", "fallback_model"}
 _WORKSPACE_FIELDS = _FIELDS - _GLOBAL_ONLY_FIELDS
 
 
@@ -752,6 +758,8 @@ def load_config(
         cfg.lead_model = str(cfg.lead_model or "").strip()
         cfg.worker_model = str(cfg.worker_model or "").strip()
         cfg.capability_gateway = bool(cfg.capability_gateway)
+        raw_fallback = str(cfg.fallback_model or "").strip() if cfg.fallback_model is not None else ""
+        cfg.fallback_model = raw_fallback or None
     if workspace:
         w = Path(workspace).expanduser() / ".coworker" / "config.toml"
         if w.is_file():

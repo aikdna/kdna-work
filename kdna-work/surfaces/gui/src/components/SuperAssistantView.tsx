@@ -1,10 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  DEFAULT_PRODUCT_CAPABILITIES,
   getAssistantSessions,
   getPersonalMemory,
   libraryAssets,
   libraryPersonalAssets,
+  type CompanionEdgeCapability,
   type SuperAssistantIdentity,
   type SuperAssistantSnapshot,
 } from "../api";
@@ -81,20 +83,24 @@ function useSuperAssistantLiveContext(enabled: boolean): LiveContextState {
   return state;
 }
 
-export function AssistantPreferences({settingsRef,phoneOpen=false,snapshot,onSave,phoneRequests,configuration,onRefreshModel,onConfigureModel,onPrepareTask,onKeepDraft,onOpenInbox,onOpenMemorySettings,onOpenKdnaLibrary}: {
+export function AssistantPreferences({settingsRef,phoneOpen=false,snapshot,onSave,phoneRequests,configuration,onRefreshModel,onConfigureModel,onPrepareTask,onKeepDraft,onOpenInbox,onOpenMemorySettings,onOpenKdnaLibrary,companionEdge=DEFAULT_PRODUCT_CAPABILITIES.companion_edge}: {
   settingsRef?:(node:HTMLDivElement|null)=>void;phoneOpen?:boolean;snapshot:SuperAssistantSnapshot|null;onSave:SaveName;phoneRequests:AssistantPhoneRequests;
   configuration:AssistantModelConfiguration;onRefreshModel:()=>void;onOpenInbox?:(id:string,taskId?:string)=>void;
   onOpenMemorySettings?:()=>void;onOpenKdnaLibrary?:()=>void;
+  companionEdge?:CompanionEdgeCapability;
 } & AssistantTaskRecovery) {
   const {t}=useTranslation();
   const [authoritiesOpen,setAuthoritiesOpen]=useState(false);
   const [contextOpen,setContextOpen]=useState(false);
   const liveCtx = useSuperAssistantLiveContext(contextOpen);
+  const showPhoneContact = Boolean(companionEdge.show_assistant_phone_tab);
   return <>
     <div ref={settingsRef}/>
     <details onToggle={event=>setAuthoritiesOpen(event.currentTarget.open)}><summary>{t("assistantDesk.projectAuthorities")}</summary>{authoritiesOpen&&<AssistantProjectAuthorities key={snapshot?.context}/>}</details>
     <details><summary>{t("superAssistant.identity")}</summary><AssistantNameForm identity={snapshot?.identity} onSave={onSave}/><p>{t("superAssistant.permissionsHelp")}</p></details>
-    <details open={phoneOpen || undefined}><summary>{t("superAssistant.phone")}</summary><AssistantPhoneContact name={snapshot?.identity?.name || ""} requests={phoneRequests} configuration={configuration} onRefreshModel={onRefreshModel} onConfigureModel={onConfigureModel} onPrepareTask={onPrepareTask} onKeepDraft={onKeepDraft} onOpenInbox={onOpenInbox}/></details>
+    {showPhoneContact && (
+      <details open={phoneOpen || undefined}><summary>{t("superAssistant.phone")}</summary><AssistantPhoneContact name={snapshot?.identity?.name || ""} requests={phoneRequests} configuration={configuration} onRefreshModel={onRefreshModel} onConfigureModel={onConfigureModel} onPrepareTask={onPrepareTask} onKeepDraft={onKeepDraft} onOpenInbox={onOpenInbox}/></details>
+    )}
     <details onToggle={event=>setContextOpen(event.currentTarget.open)} data-testid="assistant-live-context-details">
       <summary>{t("assistantDesk.privateKdna")}</summary>
       <p>{t("assistantDesk.privateKdnaHelp")}</p>
@@ -203,7 +209,7 @@ export function SuperAssistantNaming({
   </div>;
 }
 
-export function SuperAssistantView({ snapshot, loading, error, onRetry, onSave, onNewConversation, onStartAssistant, onResumeAssistant, onOpenInbox, onOpenMemorySettings, onOpenKdnaLibrary, openError, phoneRequests, taskId, onCloseTask, initialTab, configuration, onRefreshModel, onConfigureModel, onPrepareTask, onKeepDraft }: {
+export function SuperAssistantView({ snapshot, loading, error, onRetry, onSave, onNewConversation, onStartAssistant, onResumeAssistant, onOpenInbox, onOpenMemorySettings, onOpenKdnaLibrary, openError, phoneRequests, taskId, onCloseTask, initialTab, configuration, onRefreshModel, onConfigureModel, onPrepareTask, onKeepDraft, companionEdge = DEFAULT_PRODUCT_CAPABILITIES.companion_edge }: {
   snapshot: SuperAssistantSnapshot | null; loading: boolean; error: boolean;
   onRetry: () => void; onSave: SaveName; onNewConversation: () => void;
   onStartAssistant?: () => void; onResumeAssistant?: (id: string, workspace: string, agent: string) => void;
@@ -212,10 +218,21 @@ export function SuperAssistantView({ snapshot, loading, error, onRetry, onSave, 
   onOpenKdnaLibrary?: () => void;
   taskId?: string | null; onCloseTask?: () => void; openError?: boolean; phoneRequests: AssistantPhoneRequests;
   initialTab?: string; configuration?: AssistantModelConfiguration; onRefreshModel?: () => void;
+  companionEdge?: CompanionEdgeCapability;
 } & AssistantTaskRecovery) {
   const { t } = useTranslation();
-  const [tab, setTab] = useState(initialTab || "conversation");
-  useEffect(() => { if (initialTab) setTab(initialTab); }, [initialTab]);
+  const showPhoneTab = Boolean(companionEdge.show_assistant_phone_tab);
+  const resolveTab = (candidate?: string) => {
+    const chosen = candidate || "conversation";
+    return chosen === "phone" && !showPhoneTab ? "conversation" : chosen;
+  };
+  const [tab, setTab] = useState(() => resolveTab(initialTab));
+  useEffect(() => {
+    if (initialTab) setTab(resolveTab(initialTab));
+  }, [initialTab, showPhoneTab]);
+  useEffect(() => {
+    if (!showPhoneTab && tab === "phone") setTab("conversation");
+  }, [showPhoneTab, tab]);
   const identity = snapshot?.identity;
   const liveCtx = useSuperAssistantLiveContext(Boolean(identity));
   const [history, setHistory] = useState<SessionInfo[]>([]);
@@ -231,6 +248,9 @@ export function SuperAssistantView({ snapshot, loading, error, onRetry, onSave, 
     }
     return () => { active = false; };
   }, [tab, snapshot?.context, snapshot?.capabilities?.conversation]);
+  const visibleTabs = showPhoneTab
+    ? ["conversation", "history", "memory", "judgment", "phone", "identity"]
+    : ["conversation", "history", "memory", "judgment", "identity"];
   return <PageShell testId="super-assistant-page" width="max-w-4xl"><div className="assistant-page">
     <header className="assistant-page-header">
       <span className="assistant-monogram" aria-hidden="true">{identity?.name.slice(0, 1) || <BrandMark size={26} mode="static" variant="plate" />}</span>
@@ -241,11 +261,11 @@ export function SuperAssistantView({ snapshot, loading, error, onRetry, onSave, 
       !snapshot?.authenticated ? <div className="assistant-section"><h2>{t("superAssistant.signInTitle")}</h2><p>{t("superAssistant.signInHelp")}</p></div> :
       !identity ? <div className="assistant-section"><AssistantNameForm onSave={onSave} /></div> : <>
       <nav className="assistant-tabs" aria-label={t("superAssistant.sections")}>
-        {["conversation", "history", "memory", "judgment", "phone", "identity"].map((key) => <button key={key}
-          type="button" aria-current={(taskId ? key === "phone" : tab === key) ? "page" : undefined}
+        {visibleTabs.map((key) => <button key={key}
+          type="button" aria-current={(taskId && showPhoneTab ? key === "phone" : tab === key) ? "page" : undefined}
           onClick={() => { onCloseTask?.(); setTab(key); }}>{t(`superAssistant.${key}`)}</button>)}
       </nav>
-      {taskId ? <AssistantTaskView key={taskId} taskId={taskId} onBack={() => { onCloseTask?.(); setTab("phone"); }} onOpenInbox={onOpenInbox} onConfigureModel={onConfigureModel} onPrepareTask={onPrepareTask} onKeepDraft={onKeepDraft}/> : <section className="assistant-section" key={tab}>
+      {taskId ? <AssistantTaskView key={taskId} taskId={taskId} onBack={() => { onCloseTask?.(); setTab(showPhoneTab ? "phone" : "conversation"); }} onOpenInbox={onOpenInbox} onConfigureModel={onConfigureModel} onPrepareTask={onPrepareTask} onKeepDraft={onKeepDraft}/> : <section className="assistant-section" key={tab}>
         {openError && <p role="alert">{t("superAssistant.openError")}</p>}
         {tab === "conversation" && (snapshot?.capabilities?.conversation ? <>
           <h2>{t("superAssistant.conversationReady")}</h2>
@@ -268,7 +288,7 @@ export function SuperAssistantView({ snapshot, loading, error, onRetry, onSave, 
             <time>{Number.isFinite(timestamp) ? new Date(timestamp).toLocaleString() : ""}</time>
           </button>; })}</div>
         </> : <><h2>{t("superAssistant.historyPending")}</h2><p>{t("superAssistant.historyHelp")}</p></>)}
-        {tab === "phone" && <AssistantPhoneContact key={snapshot.context} name={identity.name} onOpenInbox={onOpenInbox} requests={phoneRequests} configuration={configuration || {state:"unknown"}} onRefreshModel={onRefreshModel || (() => {})} onConfigureModel={onConfigureModel} onPrepareTask={onPrepareTask} onKeepDraft={onKeepDraft} />}
+        {tab === "phone" && showPhoneTab && <AssistantPhoneContact key={snapshot.context} name={identity.name} onOpenInbox={onOpenInbox} requests={phoneRequests} configuration={configuration || {state:"unknown"}} onRefreshModel={onRefreshModel || (() => {})} onConfigureModel={onConfigureModel} onPrepareTask={onPrepareTask} onKeepDraft={onKeepDraft} />}
         {tab === "memory" && (
           <div className="space-y-4" data-testid="super-assistant-memory-live">
             <h2>{t("superAssistant.memoryLiveTitle")}</h2>

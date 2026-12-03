@@ -4,6 +4,7 @@ import type { KdnaNavigationView } from "./KdnaNavigationModel";
 import {
   announceWallChanged,
   AUTOMATIONS_CHANGED,
+  DEFAULT_PRODUCT_CAPABILITIES,
   getAutomations,
   getPersonas,
   getSettings,
@@ -11,6 +12,7 @@ import {
   NEW_TASK,
   PERSONAS_CHANGED,
   setNavLayout,
+  type CompanionEdgeCapability,
   type PreparedProjectFeedback,
   type Automation,
   type Persona,
@@ -155,8 +157,9 @@ interface Props {
   // "who is working", not about KDNA assets, so it hides with 新任务/最近 in KDNA mode. Read-only
   // surface: nothing behind this row writes an employee (creating one is still the CLI's job).
   onOpenEmployees: () => void;
-  // Top phone tool opens connections and remote work history.
+  // Top phone tool opens connections and remote work history (hidden unless companion edge enables it).
   onOpenTasks: () => void;
+  companionEdge?: CompanionEdgeCapability;
   onOpenProject?: (id: string, taskId?: string, memberId?: string) => void;
   /** 左栏"现在打开的是谁"（Owner 22:5x）：非空 ⇒ 项目/员工行的选中态；空 ⇒ 会话行照旧。 */
   projectSelection?: { projectId?: string; memberId?: string } | null;
@@ -1282,16 +1285,18 @@ export function Sidebar(props: Props) {
               </>
             )}
           </div>
-          <button
-            className="rail-tool-btn w-7 h-7 grid place-items-center rounded-md text-faint hover:text-ink hover:bg-paper focus-visible:ring-2 focus-visible:ring-ink"
-            title={t("tasks.title")}
-            aria-label={t("tasks.title")}
-            aria-pressed={props.tasksActive}
-            data-testid="rail-top-phone"
-            onClick={props.onOpenTasks}
-          >
-            <Icon name="phone" size={18} />
-          </button>
+          {(props.companionEdge ?? DEFAULT_PRODUCT_CAPABILITIES.companion_edge).show_sidebar_entry && (
+            <button
+              className="rail-tool-btn w-7 h-7 grid place-items-center rounded-md text-faint hover:text-ink hover:bg-paper focus-visible:ring-2 focus-visible:ring-ink"
+              title={t("tasks.title")}
+              aria-label={t("tasks.title")}
+              aria-pressed={props.tasksActive}
+              data-testid="rail-top-phone"
+              onClick={props.onOpenTasks}
+            >
+              <Icon name="phone" size={18} />
+            </button>
+          )}
         </div>
         </div>
       </div>

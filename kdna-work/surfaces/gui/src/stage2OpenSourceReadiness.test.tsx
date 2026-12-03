@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -350,5 +350,83 @@ describe("Stage 2 global EN/ZH locale detection & tray sync", () => {
   it("falls back to legacy openwork-language storage key on read", () => {
     localStorage.setItem("openwork-language", "zh");
     expect(getLanguage()).toBe("zh");
+  });
+});
+
+describe("Phase C OSS asset hygiene, capabilities client, and legacy string purge", () => {
+  it("deletes unused 40.4 MB visual review gallery.html files", () => {
+    expect(existsSync(path.resolve(__dirname, "assets/visual-system/gallery.html"))).toBe(false);
+    expect(existsSync(path.resolve(__dirname, "assets/illustrations/line/gallery.html"))).toBe(false);
+  });
+
+  it("getCapabilities() reads /v1/capabilities and falls back safely to OSS developer_only on 404", async () => {
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          distribution: "self-hosted",
+          cloud_identity: { enabled: false },
+          companion_edge: {
+            state: "ready",
+            show_sidebar_entry: true,
+            show_assistant_phone_tab: true,
+            edge_mode: "sealed",
+            notice: null,
+          },
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        json: async () => ({ detail: "Not Found" }),
+      } as Response);
+    vi.stubGlobal("fetch", fetchSpy);
+    try {
+      const ready = await api.getCapabilities();
+      expect(ready.distribution).toBe("self-hosted");
+      expect(ready.cloud_identity.enabled).toBe(false);
+      expect(ready.companion_edge.state).toBe("ready");
+      expect(ready.companion_edge.show_sidebar_entry).toBe(true);
+
+      const fallback = await api.getCapabilities();
+      expect(fallback).toEqual(api.DEFAULT_PRODUCT_CAPABILITIES);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("purges OpenWorker, aikdna iOS (Private Beta), and hardcoded account.aikdna.* commercial domains from GUI runtime sources", () => {
+    const walk = (dir: string): string[] => {
+      const out: string[] = [];
+      for (const entry of readdirSync(dir)) {
+        const full = path.join(dir, entry);
+        const st = statSync(full);
+        if (st.isDirectory()) {
+          if (entry === "assets" || entry === "ui-states" || entry === "kdna-reader-core") continue;
+          out.push(...walk(full));
+        } else if (/\.(ts|tsx)$/.test(entry) && !/\.(test|spec|d)\.tsx?$/.test(entry)) {
+          out.push(full);
+        }
+      }
+      return out;
+    };
+
+    const hits: string[] = [];
+    for (const file of walk(__dirname)) {
+      const rel = path.relative(__dirname, file);
+      const src = readFileSync(file, "utf8");
+      if (rel !== "components/kdna-ui.ts" && /OpenWorker/.test(src)) {
+        hits.push(`${rel}: OpenWorker`);
+      }
+      if (/aikdna iOS|Private Beta|内测/.test(src)) {
+        hits.push(`${rel}: legacy Private Beta / 内测 string`);
+      }
+      if (/https:\/\/account\.aikdna\.(cn|com)/.test(src)) {
+        hits.push(`${rel}: hardcoded commercial account domain`);
+      }
+    }
+    expect(hits).toEqual([]);
   });
 });

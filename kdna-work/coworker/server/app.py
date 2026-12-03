@@ -2784,10 +2784,17 @@ def create_app(manager: SessionManager) -> FastAPI:
     # own surface and its own four verbs. Everything below delegates to the ONE module that owns
     # the channel list / probe / test message (`coworker/connectors/channels.py`), which is also
     # what `kdna-work-home channels …` calls — no second copy of the channel logic exists.
+    @app.get("/v1/capabilities")
+    def product_capabilities() -> dict[str, Any]:
+        """Pure-local product overlay & companion-edge capabilities (zero network calls)."""
+        return manager.capabilities()
+
     @app.get("/v1/channels")
     def channels_list() -> dict[str, Any]:
         """Channels a user can really talk through + the honest "⌀ not supported" rows."""
-        return manager.channel_catalog()
+        payload = dict(manager.channel_catalog())
+        payload["capabilities"] = manager.capabilities()
+        return payload
 
     @app.post("/v1/channels/wake")
     async def channels_wake() -> dict[str, Any]:
@@ -2979,7 +2986,17 @@ def create_app(manager: SessionManager) -> FastAPI:
     def wall_status() -> dict[str, Any]:
         from .. import account_wall
 
-        return account_wall.status()
+        st = dict(account_wall.status())
+        st["capabilities"] = manager.capabilities(auth_status=st)
+        return st
+
+    @app.get("/v1/auth/status")
+    def auth_status() -> dict[str, Any]:
+        from .. import account_wall
+
+        st = dict(account_wall.status())
+        st["capabilities"] = manager.capabilities(auth_status=st)
+        return st
 
     @app.post("/v1/wall/login")
     def wall_login(body: dict = Body(default={})) -> Any:

@@ -123,7 +123,7 @@ class ConnectorDescriptor:
     # (connectors/experimental/) that release builds exclude entirely.
     experimental: bool = False
     risk_notice: str = ""
-    # One-click managed OAuth via kdna work Cloud (requires cloud sign-in).
+    # Optional managed OAuth when a cloud relay/broker overlay is configured.
     # Manual token paste ALWAYS remains available — signed out or in — managed
     # is an extra path, never a replacement (local-only open-source flow is
     # sacred).
@@ -633,7 +633,7 @@ DESCRIPTORS: list[ConnectorDescriptor] = [
         name="slack",
         title="Slack",
         icon="💬",
-        blurb="Two-way messaging — one-click via kdna work Cloud, or a manual Slack app (Socket Mode).",
+        blurb="Two-way messaging with a Slack app over Socket Mode (zero public IP required).",
         auth="socket_app",
         two_way=True,
         channels=True,
@@ -902,8 +902,7 @@ DESCRIPTORS: list[ConnectorDescriptor] = [
             ),
         ],
         instructions=[
-            "One click connects via kdna work Cloud (recommended).",
-            "Manual: paste a Microsoft Graph access token with Mail and Calendar scopes.",
+            "Paste a Microsoft Graph access token with Mail and Calendar scopes.",
         ],
         validate=_validate_outlook,
         available=True,
@@ -1183,7 +1182,7 @@ DESCRIPTORS: list[ConnectorDescriptor] = [
         ],
         instructions=[
             "Create an app in the Dropbox App Console with files.metadata.read and files.content.read scopes.",
-            "Generate an access token and paste it below. Managed sign-in will replace this manual step later.",
+            "Generate an access token and paste it below.",
         ],
         validate=_validate_dropbox,
     ),
@@ -1206,7 +1205,7 @@ DESCRIPTORS: list[ConnectorDescriptor] = [
         ],
         instructions=[
             "Create a Box app at app.box.com/developers/console.",
-            "Generate a developer token (or OAuth access token) and paste it below. Managed sign-in will replace this manual step later.",
+            "Generate a developer token (or OAuth access token) and paste it below.",
         ],
         validate=_validate_box,
     ),
@@ -1272,7 +1271,7 @@ DESCRIPTORS: list[ConnectorDescriptor] = [
         instructions=[
             "Create an app at developer.intuit.com and authorize it against your company (the OAuth playground works for testing).",
             "Copy the access token and the company ID (realm ID) and paste them below.",
-            "Intuit access tokens expire after about an hour. Managed sign-in will replace this manual step later.",
+            "Intuit access tokens expire after about an hour; refresh and re-paste when expired.",
         ],
         validate=_validate_quickbooks,
     ),
@@ -1505,8 +1504,7 @@ DESCRIPTORS: list[ConnectorDescriptor] = [
             ),
         ],
         instructions=[
-            "One click connects via kdna work Cloud (recommended).",
-            "Manual: create an internal integration at notion.so/my-integrations,",
+            "Create an internal integration at notion.so/my-integrations,",
             "copy its secret, and share the relevant pages with the integration.",
         ],
         validate=_validate_notion,
@@ -1534,8 +1532,7 @@ DESCRIPTORS: list[ConnectorDescriptor] = [
             ),
         ],
         instructions=[
-            "One click connects via kdna work Cloud (recommended).",
-            "Manual: create an API key under Workspace Settings → Developers.",
+            "Create an API key under Workspace Settings → Developers and paste it below.",
         ],
         validate=_validate_attio,
         brand_color="#2d7ff9",

@@ -1,51 +1,76 @@
 # Open-Core Boundary & Sustainability
 
-We believe great open-source software earns lasting trust through **clarity up front**, not surprise paywalls later. Like projects such as OpenCode, Obsidian, and Zed, AIKDNA separates an **open, self-sufficient local core** from **commercial companion products and optional ecosystem services**.
+Great open-source software earns lasting trust through **clarity up front**, not surprise paywalls later. Like VS Code, Obsidian, and Zed, AIKDNA cleanly separates an **open, self-sufficient Apache-2.0 local core** from **optional distribution overlays and external companion products**.
 
 ---
 
 ## 1. What Is Forever Open (`Apache-2.0`)
 
-Everything required to author, inspect, encrypt, share, and execute `.kdna` judgment systems on your own computer is open source with **zero vendor lock-in**:
+Everything required to author, inspect, encrypt, share, and execute `.kdna` judgment systems on your own machine is open source with **zero vendor lock-in**:
 
-- **The `.kdna` Open Standard & Toolchain**: [`aikdna/kdna`](https://github.com/aikdna/kdna) (container spec `0.6.0`, `@aikdna/kdna-core`, `@aikdna/kdna-read`), [`aikdna/kdna-cli`](https://github.com/aikdna/kdna-cli), [`aikdna/kdna-skills`](https://github.com/aikdna/kdna-skills) (`@aikdna/kdna-mcp-server`), and [`aikdna/kdna-assets`](https://github.com/aikdna/kdna-assets) — permanently **100% account-free**.
+- **The `.kdna` Open Standard & Toolchain**: [`aikdna/kdna`](https://github.com/aikdna/kdna) (Container `0.6.0`, `@aikdna/kdna-core`, `@aikdna/kdna-read`), [`aikdna/kdna-cli`](https://github.com/aikdna/kdna-cli), [`aikdna/kdna-skills`](https://github.com/aikdna/kdna-skills) (`@aikdna/kdna-mcp-server`), and [`aikdna/kdna-assets`](https://github.com/aikdna/kdna-assets) — permanently **100% account-free**.
 - **KDNA Work Desktop Workstation (`aikdna/kdna-work`, `Apache-2.0`)**:
-  - Full **Tauri v2 (Rust)** desktop shell + **Python FastAPI** agent sidecar + **React/Vite** frontend;
-  - All local agent capabilities: Word/Excel/code deliverables, file & terminal tools, approval ladder, container/worktree isolation, MCP client, local connectors, and scheduled routines;
-  - `.kdna` authoring Studio (`kdna.draft/1` & Container `0.6.0`), the built-in bilingual *KDNA Whitepaper* (`1.0.2`), and the embedded pure-ESM `kdna-reader-core` modules (full reading & 3D inspection parity with KDNA Reader `v0.3.7`);
-  - **Skip-login local standalone mode** and **zero background cloud heartbeat**.
+  - Full **Tauri (Rust)** desktop shell + **Python FastAPI** agent sidecar + **React/Vite** frontend;
+  - All local agent capabilities: Word/Excel/PowerPoint/code deliverables, file & terminal tools, turn checkpoints & undo, approval ladder, container/worktree isolation, MCP client, local connectors, scheduled routines, and optional `fallback_model` failover;
+  - **Terminal-Sovereign Soul KDNA**: local personal judgment authoring, explicit diff-merge review, clickable turn attribution, and zero background auto-sync;
+  - **Zero-Public-IP Two-Way Chat Channels**: Feishu/Lark WebSocket long connection, Slack Socket Mode, and **pure-`httpx` Apache-2.0 Telegram long-polling** (`coworker/connectors/telegram_poll.py`) — bundled directly into official macOS DMGs with **zero LGPL dependencies** (`python-telegram-bot` is permanently excluded from PyInstaller specs);
+  - **Super Assistant** (`local:default`), `.kdna` Authoring Studio (`kdna.draft/1`), the single-source bilingual *KDNA Whitepaper* (`1.0.2`), and embedded pure-ESM `kdna-reader-core` 3D Reader modules;
+  - **Open Companion Edge Protocol (`sealed/1`)**: full RFC 9180 HPKE encryption, device registry, pairing handshake, and self-hosted LAN/relay support ([`docs/protocols/companion-edge.md`](docs/protocols/companion-edge.md)).
 
-You can clone, audit, self-build, fork, and run KDNA Work locally under the terms of [`LICENSE`](LICENSE) without ever creating an AIKDNA account.
-
----
-
-## 2. Bring Your Own Model (Factual Posture Today)
-
-- **Today**, KDNA Work does **not** bundle free LLM credits or sell tokens. You bring your own API keys (OpenAI, Anthropic, Google Gemini, DeepSeek, Kimi, Qwen, MiniMax, Mistral, xAI, Together, Fireworks, OpenRouter, etc.) or run local models via **Ollama**.
-- Your model keys are stored locally (`0600` secret store / OS Keyring) and traffic goes directly from your machine to the provider you select.
-- Regardless of how optional cloud or ecosystem services evolve in the future, **BYO-LLM and local offline execution in KDNA Work's Apache-2.0 core remain first-class and open with zero lock-in**.
+You can clone, audit, self-build, fork, and run KDNA Work locally under [`LICENSE`](LICENSE) without ever creating an account.
 
 ---
 
-## 3. What `KDNA ID` & Commercial Ecosystem Products Cover
+## 2. Zero Telemetry & Zero Cloud Heartbeat (`RL-04` / `RL-05` / `RL-07`)
 
-To sustain full-time engineering on both the open protocol and end-user apps without compromising the local desktop codebase, AIKDNA develops commercial companion software and optional account-backed services in separate private repositories:
-
-| Layer | Status | Open / Commercial | Purpose |
-| :--- | :--- | :--- | :--- |
-| **`aikdna` Mobile App (iOS)** | Private Beta (TestFlight) | Closed Commercial | Flagship mobile companion for pocket voice/text capture, native 3D `.kdna` reading, on-the-go `.kdna` creation, and remote control of desktop KDNA Work |
-| **`KDNA ID` Account Infrastructure** | Optional | Private Service | Identity infrastructure for **permissions/entitlements and cross-device information sharing** (mobile pairing, remote cross-device task dispatch, and future cross-device sharing) |
-| **Encrypted Mobile Relay** | Private Service (In Development) | Private Service | Zero-knowledge sealed-frame transport bridging `aikdna` Mobile and desktop KDNA Work across networks (never stores plaintext or session state) |
-| **`KDNA Reader` Native macOS Shell** | Live (`v0.3.7`) | Free notarized binary (shell source private; core reader modules Apache-2.0 inside KDNA Work) | Ultra-lightweight instant `.kdna` viewer distributed free via [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) |
-
-### What Requires `KDNA ID` Inside KDNA Work?
-- **Not required**: Opening KDNA Work, running local agent tasks, producing Word/Excel/code deliverables, authoring or unlocking `.kdna` files, running MCP/local connectors, or using local models.
-- **Required**: Account-linked and cross-device operations — specifically pairing with `aikdna` Mobile over the cloud relay, dispatching work across devices, and future permission-controlled / cross-device information sharing features.
+- **No periodic network calls (`RL-04`)**: Default OSS installs never phone home, never run background telemetry beacons, and never poll cloud endpoints on boot or timers.
+- **Account-free local core (`RL-05`)**: Skipping sign-in unlocks 100% of single-machine capabilities, local Super Assistant, Soul KDNA, Chat Channels, `.kdna` Studio, and 3D Reader.
+- **Pure-local capability resolution (`GET /v1/capabilities`)**: UI feature visibility is computed strictly from local `product.json`, local `config.toml`, environment variables, and local device state — making **0 outbound network calls**.
+- **Bring Your Own Model**: KDNA Work does not sell LLM tokens or proxy prompts through an AIKDNA server. Keys live in local `0600` storage / OS Keyring and requests go directly to your chosen provider or local **Ollama**.
 
 ---
 
-## 4. No Surprises Commitment
+## 3. VS Code-Style `product.json` Distribution Overlay
 
-1. **No bait-and-switch on local features**: Local agent execution, local `.kdna` authoring/reading, and BYO-LLM support in `aikdna/kdna-work` will not be moved behind a mandatory login wall.
-2. **Honest status labeling**: Features that depend on upcoming services (such as public App Store release of `aikdna` iOS or public cloud sign-in activation while anti-abuse rate limits finalize) are clearly labeled in the UI and docs rather than silently failing.
-3. **Trademark clarity**: Source code is Apache-2.0; official names, logos, and notarized binaries are protected under [`TRADEMARK.md`](TRADEMARK.md).
+Rather than scattering conditional commercial branding or dead buttons across open-source code, KDNA Work follows a **VS Code-style `product.json` overlay** pattern:
+
+- The repository ships a clean, neutral OSS default at [`kdna-work/product.json`](kdna-work/product.json):
+  ```json
+  {
+    "name": "KDNA Work",
+    "distribution": "oss",
+    "cloudIdentity": {
+      "enabled": false,
+      "providers": {}
+    },
+    "companionEdge": {
+      "mode": "developer_only",
+      "defaultEdgeMode": "sealed",
+      "managedRelayUrl": null,
+      "protocolDoc": "docs/protocols/companion-edge.md"
+    }
+  }
+  ```
+- Self-hosters, enterprises, or optional managed distributions override behavior cleanly by providing a `product.json` overlay via `KDNWORK_PRODUCT_JSON=/path/to/product.json` (or packaging their own `product.json` next to the binary).
+- In default OSS (`companionEdge.mode: "developer_only"`), companion pairing controls stay tucked inside a clean collapsed developer disclosure in **Settings → Channels** until a user explicitly configures `mobile_relay_ws_url`, sets `KDNWORK_COMPANION_EDGE=enabled`, or pairs a device.
+
+---
+
+## 4. External Companion Ecosystem & Optional Services
+
+To fund sustained full-time engineering on the open protocol and desktop workstation without locking down local features, AIKDNA develops optional companion apps and hosted services in separate private repositories:
+
+| Layer | License / Availability | Role |
+| :--- | :--- | :--- |
+| **KDNA Work Desktop (`aikdna/kdna-work`)** | **Apache-2.0** (Open Source) | Full local desktop AI workstation, Soul KDNA, Chat Channels (incl. pure-`httpx` Telegram in DMGs), `.kdna` Studio, 3D Reader, and Companion Edge server |
+| **Companion Edge Protocol (`sealed/1`)** | **Apache-2.0** (Open Spec & Implementation) | RFC 9180 HPKE end-to-end encrypted protocol usable with self-hosted relays, LAN direct mode, or third-party companion clients |
+| **`KDNA Reader` Native macOS Shell** | Free notarized binary (`aikdna/kdna-reader-releases`) | Lightweight standalone `.kdna` viewer (core pure-ESM reader modules are Apache-2.0 inside KDNA Work) |
+| **Optional Managed Companion Apps & Hosted Relay / Identity** | Separate Commercial Products / Services | Optional managed mobile companion, hosted zero-knowledge `sealed/1` relay, and `KDNA ID` cross-device identity overlays — never required to run KDNA Work locally |
+
+---
+
+## 5. No Surprises Commitment
+
+1. **No bait-and-switch on local features**: Local agent execution, deliverables, Soul KDNA, Feishu/Telegram/Slack channels, `.kdna` Studio/Reader, and BYO-LLM support in `aikdna/kdna-work` remain account-free and Apache-2.0.
+2. **Protocol openness**: Any developer can build a companion client or self-host a `sealed/1` WebSocket relay using [`docs/protocols/companion-edge.md`](docs/protocols/companion-edge.md) without proprietary lock-in.
+3. **Trademark clarity**: Source code is Apache-2.0; official names, logos, and notarized binaries are governed by [`TRADEMARK.md`](TRADEMARK.md).

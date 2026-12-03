@@ -1,6 +1,6 @@
 # KDNA Work Architecture
 
-KDNA Work is a **local-first desktop AI workstation** built on a **Tauri v2 (Rust)** native shell, a **React + Vite** UI with embedded `.kdna` Reader capabilities, and a **local Python FastAPI** sidecar that owns all agent execution, tool orchestration, permissions, and state.
+KDNA Work is a **local-first desktop AI workstation** built on a **Tauri (Rust)** native shell, a **React + Vite** UI with embedded `.kdna` 3D Reader capabilities, and a **local Python FastAPI** sidecar that owns all agent execution, tool orchestration, permissions, Soul KDNA compilation, and state.
 
 ---
 
@@ -9,82 +9,99 @@ KDNA Work is a **local-first desktop AI workstation** built on a **Tauri v2 (Rus
 ```mermaid
 flowchart TB
     subgraph Desktop["Desktop Application (Local Machine)"]
-        Tauri["Tauri v2 Native Shell (Rust)<br/>Window · Tray · Updater (minisign) · Process Supervisor"]
-        GUI["React + Vite GUI<br/>Workspace · Projects · Studio · Embedded kdna-reader-core"]
-        Sidecar["Local Python FastAPI Sidecar (127.0.0.1)<br/>Per-Launch Token · Host/Origin Guard · Sandboxed Artifacts"]
-        Engine["TurnEngine &amp; PermissionEngine<br/>Approval Ladder · Hard-Floor Rules · Git Worktree Isolation"]
-        KDNA["KDNA Layer<br/>Pinned @aikdna/kdna-cli · Local Python Core · MCP Client"]
-        Tools["Execution Backends<br/>Office (Word/Excel) · Files · Container/Local Shell · Browser CDP · 25+ Connectors"]
+        Tauri["Tauri Native Shell (Rust)<br/>Window · Tray · File I/O · Updater (minisign) · Sidecar Supervisor"]
+        GUI["React + Vite GUI<br/>Workspace · Projects · Soul KDNA · Studio · Embedded kdna-reader-core"]
+        Sidecar["Local Python FastAPI Sidecar (127.0.0.1)<br/>Per-Launch Token · Host/Origin Guard · /v1/capabilities (product.json)"]
+        Engine["TurnEngine &amp; PermissionEngine<br/>Approval Ladder · Hard-Floor Rules · Checkpoints/Undo · Worktree Isolation"]
+        Router["ProviderRouter<br/>Multi-Provider Dispatch · Optional Single-Hop fallback_model Failover"]
+        KDNA["KDNA &amp; Soul Layer<br/>Pinned @aikdna/kdna-cli · Python Core · Terminal-Sovereign Soul KDNA · MCP"]
+        Channels["Zero-Public-IP Chat Channels<br/>Feishu WS · Telegram Pure-httpx Poll · Slack Socket Mode · 8-Char Pairing"]
+        Edge["Open Companion Edge (sealed/1)<br/>RFC 9180 HPKE · DeviceRegistry · LAN Direct / Self-Hosted Relay"]
         Storage["Local State (~/.kdnawork/state)<br/>SQLite · JSONL Event Logs · 0600 Secrets · OS Keyring"]
     end
 
-    subgraph UserChosen["User-Chosen Model &amp; Optional Services"]
-        LLM["BYO-LLM / Local Ollama<br/>(User API Keys or Local Inference)"]
-        KDNAID["Optional KDNA ID Gateway<br/>(Permissions &amp; Cross-Device Identity)"]
-        Relay["Optional E2EE Mobile Relay<br/>(Sealed Transport Only — Zero State)"]
-        Mobile["aikdna Mobile App (iOS)<br/>(Commercial Companion — Private Beta)"]
+    subgraph External["User-Chosen Models &amp; Optional Transports"]
+        LLM["BYO-LLM / Local Ollama<br/>(Direct from Local Machine)"]
+        IM["Feishu / Telegram / Slack APIs<br/>(Outbound Long Connection / Polling)"]
+        Relay["Optional Self-Hosted or Overlay Relay<br/>(Opaque sealed/1 Ciphertext Only)"]
+        Companion["External Companion Clients<br/>(Companion Edge sealed/1 Protocol)"]
     end
 
     Tauri <-->|"IPC &amp; Supervises"| GUI
     Tauri <-->|"Spawns &amp; In-Memory Token"| Sidecar
     GUI <-->|"HTTP / WebSocket (Loopback Only)"| Sidecar
     Sidecar --> Engine
+    Engine --> Router
     Engine --> KDNA
-    Engine --> Tools
     Engine <--> Storage
-    Engine -->|"User-Configured Provider"| LLM
-    Sidecar -.->|"Optional Sign-In Only"| KDNAID
-    Sidecar -.->|"Optional Signed-In Pairing"| Relay
-    Relay -.->|"Sealed Frames"| Mobile
+    Sidecar --> Channels
+    Sidecar --> Edge
+    Router -->|"User-Configured Provider"| LLM
+    Channels <-->|"User Bot Credentials"| IM
+    Edge -.->|"LAN Direct or Opt-In Relay"| Relay
+    Relay -.->|"sealed/1 Frames"| Companion
 ```
 
 ---
 
-## Core Components
+## Contributor Module Map
 
-### 1. Native Shell — Tauri v2 (`kdna-work/surfaces/gui/src-tauri/`)
-- Supervises the local Python sidecar lifecycle, injects an ephemeral in-memory launch token (`X-Kdna-Work-Token`), and cleans up child processes on exit.
-- Handles OS integration (menu bar tray, native file dialogs, deep links, and minisign-verified self-updates configured via `KDNAWORK_UPDATE_FEED_BASE_URL`).
-- Never embeds user LLM keys or cloud secrets in the frontend bundle.
+### Backend Sidecar (`kdna-work/coworker/`)
+| Path | Responsibility |
+| :--- | :--- |
+| `kdna-work/product.json` | VS Code-style OSS distribution defaults (`cloudIdentity.enabled: false`, `companionEdge.mode: "developer_only"`) |
+| `coworker/product_config.py` | Pure-local `product.json` / `KDNWORK_PRODUCT_JSON` loader & `resolve_capabilities()` (0 network calls) |
+| `coworker/config.py` | Layered TOML configuration (`config.toml`), global-only trust boundaries, `fallback_model`, budgets |
+| `coworker/server/app.py` | Loopback FastAPI app, `X-Kdna-Work-Token` auth, Host/Origin guards, `/v1/capabilities`, `/v1/channels`, `/v1/auth/status`, `/v1/wall/status` |
+| `coworker/server/manager.py` | `SessionManager`: single state owner coordinating engines, sessions, channels, devices, Soul KDNA, and capabilities |
+| `coworker/server/*_routes.py` | Modular route groups: `soul_routes.py`, `kdna_routes.py`, `library_routes.py`, `turn_checkpoint_routes.py`, `wall_auth_routes.py`, `capability_routes.py`, `project_*_routes.py` |
+| `coworker/engine.py` | `TurnEngine`: multi-step tool loop, streaming, compaction, edit-guard, diagnostics, turn checkpoints |
+| `coworker/providers/` | `ProviderRouter` (with single-hop transient `fallback_model` failover), OpenAI/Anthropic/Gemini/Ollama/Bedrock/Vertex clients, hygiene |
+| `coworker/connectors/` | Zero-public-IP two-way chat channels (`feishu_ws.py`, pure-`httpx` `telegram_poll.py`, `adapters.py`, `channels.py`, `descriptors.py`), 8-char pairing |
+| `coworker/edge/` | Open Apache-2.0 Companion Edge `sealed/1` protocol: RFC 9180 HPKE (`crypto.py`), wire AAD (`wire.py`), sealing (`sealed.py`), key rings (`keys.py`), `service.py` |
+| `coworker/soul_kdna.py` | Terminal-sovereign Soul KDNA compiler, candidate review, diff merge, and clickable attribution |
+| `coworker/tools/` | Native Container `0.6.0` wrappers (`kdna_native.py`, `kdna_authoring.py`, `kdna_library.py`), Office (`.docx`/`.xlsx`/`.pptx`), browser, container/local shell |
+| `coworker/account_wall.py` | Optional local-first identity layer reading `product.json` overlay flags/endpoints with zero background heartbeat |
+| `coworker/data/samples/` | Single authoritative source for bundled bilingual *KDNA Whitepaper* `1.0.2` `.kdna` samples (reused by backend, tests, and Tauri bundle) |
 
-### 2. Frontend & Embedded Reader (`kdna-work/surfaces/gui/src/`)
-- **React + TypeScript + Vite** workspace UI covering conversations, projects, `.kdna` authoring Studio, artifact previews, approval prompts, and settings.
-- **`src/kdna-reader-core/`**: 22 pure-ESM modules + vendored browser bundles (Apache-2.0) providing offline `.kdna` inspection, 3D double-helix visualization, and local AEAD passphrase unlock without leaving KDNA Work.
-
-### 3. Local Agent Sidecar (`kdna-work/coworker/`)
-- **Single-Owner State Discipline**: Acquires `<state-dir>/owner.lock` (`coworker/state_owner.py`) so concurrent launches attach cleanly to the running owner instead of corrupting SQLite or JSONL stores.
-- **`TurnEngine` & `PermissionEngine`**: Orchestrates multi-step tool calls with turn/session cost and step budgets, edit-guard staleness protection (`read` before `write`), post-edit syntax diagnostics, and a three-rung approval ladder (`once` → `standing` → `allowlist`, see [`docs/approval-ladder-1.md`](docs/approval-ladder-1.md)).
-- **Hard-Floor Safety**: Unbypassable command guards (`coworker/risk.py:HARD_FLOOR_RULES`) enforced at both policy evaluation and process execution boundaries, plus optional Docker/Podman container isolation (`coworker/tools/executor_container.py`) and per-task git worktree isolation ([`docs/task-worktree-isolation-1.md`](docs/task-worktree-isolation-1.md)).
-- **KDNA Integration**: Invokes official `@aikdna/kdna-cli` and the vendored Python conformance core (`vendor/kdna-python-sdk`) following the `inspect → validate → plan-load → load` contract, alongside optional operator-bound MCP (`kdna-mcp.template.json`).
-
-### 4. Local Storage & Secret Hygiene (`~/.kdnawork/`)
-- Default macOS/Linux base space is `~/.kdnawork/` (`state/` for config, SQLite DBs, JSONL ledgers, and `0600` `secrets.json`; `sessions/` for per-conversation working files). Windows defaults to `%APPDATA%\kdnawork`. Override via `COWORKER_STATE_DIR`.
-- **Credential Isolation**: Secrets live in `0600` local storage or OS Keyring and are **never injected into model prompts, tool transcripts, or shell subprocess environments** (allowlisted environment passthrough drops API keys/tokens before spawning commands).
+### Frontend & Desktop Shell (`kdna-work/surfaces/gui/`)
+| Path | Responsibility |
+| :--- | :--- |
+| `src/api.ts` | Loopback HTTP/WS client (including boot-time `GET /v1/capabilities`, zero polling) |
+| `src/App.tsx` | Top-level desktop layout, capability-aware chrome, workspace & session routing |
+| `src/components/` | Workspace views, `SoulKdnaScreen`, `ChannelsSection`, `SettingsView`, `SuperAssistantView`, `MobilePairingPanel` (Companion Edge `sealed/1`), artifact previews |
+| `src/kdna-reader-core/` | 22 pure-ESM Apache-2.0 modules + vendored bundles providing offline `.kdna` reading, 3D helix view, and AEAD passphrase unlock |
+| `src/locales/` | `zh.ts` and `en.ts` locale dictionaries enforced at 100% key parity by `scripts/check_i18n.py` |
+| `src-tauri/` | Tauri Rust shell: `src/lib.rs` (process supervision, tray, menus), `src/kdna_file_io.rs` (verified file & bundled sample access), `tauri.conf.json` |
 
 ---
 
-## Local-First vs Optional Cloud Boundary
+## Core Architectural Invariants
 
-KDNA Work is engineered so that **100% of single-machine functionality operates locally with zero mandatory account and zero background cloud heartbeat**.
+### 1. Single-Owner Local State (`~/.kdnawork/`)
+- Acquires `<state-dir>/owner.lock` (`coworker/state_owner.py`) so concurrent launches attach cleanly to the running owner instead of corrupting SQLite or JSONL stores.
+- Default macOS/Linux base space is `~/.kdnawork/` (`state/` for `config.toml`, SQLite DBs, JSONL ledgers, and `0600` `secrets.json`; `sessions/` for working files). Windows defaults to `%APPDATA%\kdnawork`. Override via `COWORKER_STATE_DIR`.
+- **Credential Isolation**: API keys and connector tokens live in `0600` local storage or OS Keyring and are never injected into model prompts, transcripts, or shell subprocess environments.
 
-| Capability | Local Standalone (No Login) | Signed-In `KDNA ID` (Optional) | Network Traffic |
+### 2. Local-First vs Optional Overlay Boundary
+KDNA Work ships account-free with **zero background cloud heartbeat (`RL-04`)**:
+
+| Capability | Default OSS (`product.json`) | Self-Hosted / Distribution Overlay | Network Traffic |
 | :--- | :--- | :--- | :--- |
-| **Chat, File, Office (Word/Excel) & Code Execution** | Full | Full | Only to your configured LLM provider (or `127.0.0.1` for Ollama) |
-| **`.kdna` Authoring Studio & Embedded 3D Reader** | Full (including local AEAD passphrase lock/unlock) | Full | None (100% offline) |
-| **Projects, Memory, Drafts, Local Super Assistant** | Full (scoped to local subject `local:default`) | Full (account-scoped) | None |
-| **MCP Servers & Manual Connectors (Slack/Telegram/Email/etc.)** | Full (local credentials) | Full | Direct to services you configure |
-| **Background Cloud `heartbeat` / Telemetry** | **None (permanently disabled)** | **None (permanently disabled)** | Zero periodic heartbeat traffic |
-| **Mobile Pairing (`aikdna` iOS) & Remote Cross-Device Dispatch** | Local LAN only (no cloud relay) | **Required** for cross-network relay & device identity | Sealed E2EE frames via optional mobile relay transport |
-| **Account Permissions / Future Cross-Device Info Sharing** | Not active | **Required** (`KDNA ID` infrastructure) | Authenticated calls to `KDNA ID` gateway only when invoked |
+| **Chat, Office (`.docx`/`.xlsx`/`.pptx`) & Code Execution** | Full | Full | Only to your configured LLM provider (or `127.0.0.1` Ollama) |
+| **`.kdna` Studio, Soul KDNA & Embedded 3D Reader** | Full (100% local, zero auto-sync) | Full | None (100% offline) |
+| **Feishu / Telegram / Slack Two-Way Chat Channels** | Full (8-char pairing, pure-`httpx` Telegram) | Full | Direct to user-configured bot APIs (zero public IP) |
+| **Super Assistant, Projects, Checkpoints & Undo** | Full (`local:default`) | Full | None |
+| **`GET /v1/capabilities` & Background Heartbeat** | Pure local (0 periodic calls) | Pure local (0 periodic calls) | **Zero periodic heartbeat traffic** |
+| **Companion Edge (`sealed/1`)** | `developer_only` (collapsed disclosure; `edge_mode: "sealed"`) | `ready` via `mobile_relay_ws_url` / `KDNWORK_COMPANION_EDGE=enabled` / overlay | LAN direct or opt-in `sealed/1` WebSocket relay only |
+| **Optional Cloud Identity** | Disabled (`cloudIdentity.enabled: false`) | Opt-in via `KDNWORK_PRODUCT_JSON` or `KDNWORK_CLOUD_SIGNIN_ENABLED=1` | Authenticated calls only when explicitly invoked by the user |
 
-### Authority Boundary for Multi-Host / Mobile Sessions
-When connected to external hosts (such as mobile `aikdna` or third-party SDK clients using `sdk/python/kdna_session_client.py`), the **local KDNA Work server remains the sole source of truth** for project event streams, visibility rules, and approval state. Any external relay acts purely as an opaque sealed-frame transport (see [`docs/session-contract-1.md`](docs/session-contract-1.md) and [`docs/session-relay-boundary.md`](docs/session-relay-boundary.md)).
+### 3. Defense-in-Depth Loopback Security
+1. **Per-Launch Auth Token**: Every HTTP/WebSocket request requires `X-Kdna-Work-Token` (`?token=` is restricted strictly to artifact streaming endpoints).
+2. **DNS-Rebinding & CSRF Protection**: Enforces a loopback `Host` allowlist (`127.0.0.1`, `localhost`, `[::1]`) and rejects untrusted `Origin` headers on state-changing HTTP methods.
+3. **Sandboxed Artifact Streaming**: Serves session artifacts with unconditional `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`.
+4. **Workspace Trust Gate**: Per-workspace `.coworker/config.toml` and `.coworker/mcp.json` are ignored until trusted, and safety/routing controls (`allowed_commands`, `fallback_model`, `attempt_round_limit`, `subagent_max_concurrency`, `permission_tier`) remain global-user-only.
+5. **Hard-Floor Execution Safety**: Unbypassable command rules (`coworker/risk.py:HARD_FLOOR_RULES`), explicit three-rung approval ladder ([`docs/approval-ladder-1.md`](docs/approval-ladder-1.md)), optional Docker/Podman container isolation, and per-task git worktree isolation ([`docs/task-worktree-isolation-1.md`](docs/task-worktree-isolation-1.md)).
 
----
-
-## Security Controls (Loopback Sidecar)
-
-1. **Per-Launch Auth Token**: Every HTTP/WebSocket request requires `X-Kdna-Work-Token` (the `?token=` query parameter is restricted strictly to artifact streaming endpoints).
-2. **DNS-Rebinding & CSRF Protection**: Enforces a loopback `Host` header allowlist (`127.0.0.1`, `localhost`, `[::1]`) and rejects untrusted `Origin` headers on state-changing HTTP methods (`POST`, `PUT`, `PATCH`, `DELETE`).
-3. **Sandboxed Artifact Streaming**: Serves session artifacts with strict `Content-Security-Policy: sandbox` unconditionally so user-generated HTML/SVG outputs cannot execute scripts inside the app origin.
-4. **Workspace Trust Gate**: Per-workspace `.coworker/config.toml` and `.coworker/mcp.json` overrides are ignored until the user explicitly trusts that canonical directory path, and safety caps (`allowed_commands`, `attempt_round_limit`, `subagent_max_concurrency`) remain global-user-only.
+### 4. Multi-Host Authority Boundary
+When external companion clients or SDK clients (`sdk/python/kdna_session_client.py`) connect over LAN or a `sealed/1` relay, the **local KDNA Work server remains the sole source of truth** for devices, approvals, project event streams, and `.kdna` provenance (see [`docs/session-contract-1.md`](docs/session-contract-1.md), [`docs/session-relay-boundary.md`](docs/session-relay-boundary.md), and [`docs/protocols/companion-edge.md`](docs/protocols/companion-edge.md)).

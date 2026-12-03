@@ -2,6 +2,7 @@ import { VOICE_TEST_OWNER } from "../dictationDraft";
 import { useEffect, useRef, useState } from "react";
 import {
   clearBrowserRun,
+  DEFAULT_PRODUCT_CAPABILITIES,
   getBrowserRun,
   getSettings,
   getTrustedWorkspaces,
@@ -14,6 +15,7 @@ import {
   setSessionsPeek,
   setWorkspaceTrusted,
   type BrowserRunStatus,
+  type CompanionEdgeCapability,
   type CompactionSettings,
   type ModelSettings,
   type PdfSettings,
@@ -150,6 +152,8 @@ export function SettingsView({
   onCreateSkill,
   onOpenKdnaLibrary,
   returnAction,
+  companionEdge = DEFAULT_PRODUCT_CAPABILITIES.companion_edge,
+  cloudIdentityEnabled = DEFAULT_PRODUCT_CAPABILITIES.cloud_identity.enabled,
 }: {
   initialTab?: SetTab;
   returnAction?: { label: string; onReturn: () => void };
@@ -159,6 +163,8 @@ export function SettingsView({
   onCreateSkill?: (description: string) => void;
   /** Jump to the KDNA judgment asset library from the Preferences & Memory boundary card. */
   onOpenKdnaLibrary?: () => void;
+  companionEdge?: CompanionEdgeCapability;
+  cloudIdentityEnabled?: boolean;
 }) {
   const { t: tr } = useTranslation();
   // Account is always discoverable. The backend status owns availability;
@@ -172,6 +178,7 @@ export function SettingsView({
       ? initialTab
       : "appearance";
   const [tab, setTab] = useState<SetTab>(wanted);
+  const [devCompanionOpen, setDevCompanionOpen] = useState(false);
 
   return (
     <PageShell
@@ -236,7 +243,77 @@ export function SettingsView({
           <PanelHead title={tr("shell.settingsChannels")} sub={tr("shell.channelsSub")} />
           <ChannelsSection />
           <div className="mt-6">
-            <MobilePairingPanel onOpenAccountSettings={() => setTab("account")} />
+            {companionEdge.state === "ready" ? (
+              <MobilePairingPanel
+                onOpenAccountSettings={cloudIdentityEnabled ? () => setTab("account") : undefined}
+                cloudIdentityEnabled={cloudIdentityEnabled}
+                edgeModeHint={companionEdge.edge_mode}
+              />
+            ) : companionEdge.state === "sign_in_required" ? (
+              <div className={CARD + " p-4"} data-testid="companion-edge-signin-card" role="note">
+                <div className="flex items-start justify-between gap-4 flex-wrap">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-body font-semibold text-ink">
+                      {tr("mobilePairing.signInGuidanceTitle")}
+                    </h2>
+                    <p className={FIELD_HELP}>
+                      {companionEdge.notice || tr("mobilePairing.signInGuidanceDesc")}
+                    </p>
+                  </div>
+                  {cloudIdentityEnabled && (
+                    <button
+                      type="button"
+                      className={BTN_ACCENT}
+                      data-testid="companion-edge-signin-btn"
+                      onClick={() => setTab("account")}
+                    >
+                      {tr("mobilePairing.signInCardAction")}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : companionEdge.state === "unavailable" ? (
+              <div className={CARD + " p-4"} data-testid="companion-edge-unavailable-card" role="note">
+                <h2 className="text-body font-semibold text-ink">
+                  {tr("mobilePairing.unavailableTitle")}
+                </h2>
+                <p className={FIELD_HELP}>
+                  {companionEdge.notice || tr("mobilePairing.unavailableDesc")}
+                </p>
+              </div>
+            ) : (
+              <details
+                className={CARD + " p-4 companion-edge-dev-disclosure"}
+                data-testid="companion-edge-dev-disclosure"
+                onToggle={(event) => setDevCompanionOpen(event.currentTarget.open)}
+              >
+                <summary
+                  className="cursor-pointer select-none flex items-start justify-between gap-3"
+                  data-testid="companion-edge-dev-summary"
+                >
+                  <div className="min-w-0">
+                    <div className="text-body font-medium text-ink">
+                      {tr("mobilePairing.devDisclosureTitle")}
+                    </div>
+                    <p className={FIELD_HELP}>{tr("mobilePairing.devDisclosureDesc")}</p>
+                  </div>
+                  <Icon
+                    name="chevronDown"
+                    size={14}
+                    className="companion-edge-dev-chevron text-muted shrink-0 mt-1"
+                  />
+                </summary>
+                {devCompanionOpen && (
+                  <div className="mt-4">
+                    <MobilePairingPanel
+                      onOpenAccountSettings={cloudIdentityEnabled ? () => setTab("account") : undefined}
+                      cloudIdentityEnabled={cloudIdentityEnabled}
+                      edgeModeHint={companionEdge.edge_mode}
+                    />
+                  </div>
+                )}
+              </details>
+            )}
           </div>
         </section>
       ) : tab === "models" ? (
@@ -263,7 +340,7 @@ export function SettingsView({
       ) : (
         <section>
           <PanelHead title={tr("shell.settingsAccount")} sub={tr("shell.accountSub")} />
-          <AccountSection />
+          <AccountSection cloudIdentityEnabled={cloudIdentityEnabled} />
         </section>
       )}
     </PageShell>

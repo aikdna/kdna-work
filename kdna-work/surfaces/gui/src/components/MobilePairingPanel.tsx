@@ -36,6 +36,8 @@ export interface MobilePairingPanelProps {
   t?: MobilePairingTranslateFn;
   onChanged?: () => void;
   onOpenAccountSettings?: () => void;
+  cloudIdentityEnabled?: boolean;
+  edgeModeHint?: "sealed" | "plain";
   className?: string;
 }
 
@@ -108,6 +110,8 @@ export function MobilePairingPanel({
   t: tProp,
   onChanged,
   onOpenAccountSettings,
+  cloudIdentityEnabled,
+  edgeModeHint,
   className = "",
 }: MobilePairingPanelProps) {
   const { t: i18nT, i18n } = useTranslation();
@@ -479,11 +483,14 @@ export function MobilePairingPanel({
   };
 
   const edge = snapshot?.edge;
-  const fingerprint = edge?.edge_mode === "sealed" ? edge.ring?.identity_fingerprint || "" : "";
+  const effectiveEdgeMode = edge?.edge_mode ?? edgeModeHint ?? "sealed";
+  const fingerprint = effectiveEdgeMode === "sealed" ? edge?.ring?.identity_fingerprint || "" : "";
   const relay = snapshot?.relay;
+  const relayConfigured = Boolean(relay?.configured);
+  const showPlainWarning = relayConfigured && effectiveEdgeMode === "plain";
   const relayStateNorm = String(relay?.relay_state || "").trim().toLowerCase();
   const relayReady =
-    Boolean(relay?.configured) &&
+    relayConfigured &&
     (relayStateNorm === "live" ||
       relayStateNorm === "connected" ||
       relayStateNorm === "online" ||
@@ -492,33 +499,49 @@ export function MobilePairingPanel({
   const devices = snapshot?.devices ?? [];
   const activeDevices = devices.filter((d) => d.state === "active");
   const revokedDevices = devices.filter((d) => d.state !== "active");
+  const cloudIdentityAvailable =
+    cloudIdentityEnabled !== undefined
+      ? cloudIdentityEnabled && wall?.cloud_signin_enabled !== false
+      : wall?.capabilities?.cloud_identity?.enabled !== undefined
+        ? wall.capabilities.cloud_identity.enabled && wall?.cloud_signin_enabled !== false
+        : wall?.cloud_signin_enabled !== false;
   const relayNeedsSignIn =
-    relaySignInNeeded ||
-    Boolean(
-      wall &&
-        !wall.signed_in &&
-        Boolean(wall.auth_available ?? wall.enabled) &&
-        !relayReady,
-    );
+    cloudIdentityAvailable &&
+    (relaySignInNeeded ||
+      Boolean(
+        wall &&
+          !wall.signed_in &&
+          Boolean(wall.auth_available ?? wall.enabled) &&
+          relayConfigured &&
+          !relayReady,
+      ));
 
   return (
     <section
       className={`mpp-panel ${className}`.trim()}
       data-testid="mobile-pairing-panel"
-      aria-label={copy("mobilePairing.aria", "手机配对与设备审批", "Mobile pairing and device approval")}
+      aria-label={copy(
+        "mobilePairing.aria",
+        "伴侣设备配对与审批（Companion Edge · sealed/1）",
+        "Companion Device Pairing (Companion Edge · sealed/1)",
+      )}
     >
       <div className="mpp-head">
         <div className="mpp-head-text">
           <div className="mpp-title-row">
             <Icon name="phone" size={16} />
             <h2 className="mpp-title">
-              {copy("mobilePairing.title", "手机配对与设备审批", "Mobile pairing & approvals")}
+              {copy(
+                "mobilePairing.title",
+                "伴侣设备配对与审批（Companion Edge · sealed/1）",
+                "Companion Device Pairing (Companion Edge · sealed/1)",
+              )}
             </h2>
           </div>
           <p className="mpp-sub">
             {copy(
               "mobilePairing.subtitle",
-              "本机设备表是唯一裁决方：配对码只用于发起请求，必须在此处点击「批准」后手机才会获得凭据。",
+              "本机设备表是唯一裁决方：配对码只用于发起请求，必须在此处点击「批准」后伴侣设备才会获得凭据。",
               "This desktop owns the device registry: a pairing code only opens a request, and credentials are issued only after you approve it here.",
             )}
           </p>
@@ -609,12 +632,20 @@ export function MobilePairingPanel({
                   </span>
                 </button>
               </div>
-            ) : (
+            ) : showPlainWarning ? (
               <p className="mpp-plain-notice" data-testid="desktop-edge-plain-notice">
                 {copy(
                   "mobilePairing.plainModeNotice",
-                  "当前处于明文传输模式（plain），尚未启用端到端加密边缘，因此不展示电脑稳定身份指纹。",
-                  "Running in plain transport mode without sealed edge encryption, so no desktop identity fingerprint is active.",
+                  "当前中继处于明文传输模式（plain），尚未启用端到端加密边缘，因此不展示电脑稳定身份指纹。",
+                  "Relay is running in plain transport mode without sealed edge encryption, so no desktop identity fingerprint is active.",
+                )}
+              </p>
+            ) : (
+              <p className="mpp-empty" data-testid="desktop-fingerprint-pending">
+                {copy(
+                  "mobilePairing.fingerprintPending",
+                  "生成配对码或接入自托管加密中继后，将在此展示本机稳定身份指纹。",
+                  "Desktop identity fingerprint appears here once pairing or a self-hosted sealed relay is initialized.",
                 )}
               </p>
             )}
@@ -670,8 +701,8 @@ export function MobilePairingPanel({
                   <p className="mpp-signin-desc">
                     {copy(
                       "mobilePairing.signInCardDesc",
-                      "登录可选的 KDNA ID 即可通过加密中继配对 aikdna iOS（内测）并远程分发任务。单机本地工作与局域网配对无需登录。",
-                      "Sign in with an optional KDNA ID to pair aikdna iOS (Private Beta) over the encrypted relay and dispatch remote work. Single-machine local work and LAN pairing need no sign-in.",
+                      "登录可选的 KDNA ID 即可通过加密中继配对伴侣设备（Companion Edge · sealed/1）并远程分发任务。单机本地工作与局域网配对无需登录。",
+                      "Sign in with an optional KDNA ID to pair companion devices over the encrypted Companion Edge (sealed/1) relay and dispatch remote work. Single-machine local work and LAN pairing need no sign-in.",
                     )}
                   </p>
                 </div>
@@ -760,8 +791,8 @@ export function MobilePairingPanel({
 
                 {invite.origin === "relay" && !invite.accountId && (
                   <p className="mpp-row-meta">
-                    {copy("mobilePairing.accountRequired", "登录后重新生成邀请码，以便在 iPhone 上填写账号标识。",
-                      "Sign in and issue a new code to get the account ID required by iPhone.")}
+                    {copy("mobilePairing.accountRequired", "登录后重新生成邀请码，以便在伴侣设备上填写账号标识。",
+                      "Sign in and issue a new code to get the account ID required by your companion device.")}
                   </p>
                 )}
                 {invite.fallbackReason && (

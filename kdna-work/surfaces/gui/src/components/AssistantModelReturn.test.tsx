@@ -35,6 +35,7 @@ function Harness({identityId="assistant-a", startTask=false}:{identityId?:string
     {surface==="settings"?<SettingsView initialTab="models" returnAction={flow.returnTarget?{label:flow.returnTarget.taskId?"返回原任务":"返回手机联系",onReturn:back}:undefined}/>:surface==="super-assistant"?
       <SuperAssistantView key={identityId+key} snapshot={{ok:true,authenticated:true,identity:{id:identityId,name:"向北",created_at:1,updated_at:1}}} loading={false} error={false} onRetry={()=>{}} onSave={vi.fn()} onNewConversation={()=>{}}
         phoneRequests={requests} initialTab="phone" taskId={taskId} onCloseTask={()=>setTaskId(null)} configuration={flow.configuration} onRefreshModel={flow.refresh}
+        companionEdge={{ state: "ready", show_sidebar_entry: true, show_assistant_phone_tab: true, edge_mode: "sealed", protocol_doc: "docs/protocols/companion-edge.md", notice: null }}
         onConfigureModel={configure} onPrepareTask={prepare} onKeepDraft={phone}/>:null}</>;
 }
 

@@ -40,6 +40,10 @@ Example `<state-dir>/config.toml`:
 # Default model using `<provider>:<model_id>` routing
 model = "anthropic:claude-sonnet-4-5"
 
+# Optional single-hop failover model on transient network/timeout/429/5xx errors
+# (auth 401/403 and invalid-request 400 errors never trigger failover; global-only)
+fallback_model = ""
+
 # Optional auxiliary models
 vision_model = ""                  # Fallback vision model if primary model has no vision
 small_model = ""                   # Optional lightweight model for non-judgment helpers (e.g. session titles)
@@ -85,6 +89,14 @@ pids = 256
 ---
 
 ## 3. Environment Variables Reference
+
+### Product Overlay & Companion Edge (`sealed/1`) Controls
+
+| Variable | Values | Default | Behavior |
+| :--- | :--- | :--- | :--- |
+| **`KDNWORK_PRODUCT_JSON`** | Path to JSON file | `kdna-work/product.json` | Overrides the VS Code-style distribution overlay (`cloudIdentity`, `companionEdge`, `distribution`) without modifying source code. Zero network calls. |
+| **`KDNWORK_COMPANION_EDGE`** | `enabled` \| *(unset)* | *(unset)* | Explicitly activates the Companion Edge UI (`GET /v1/capabilities` → `companion_edge.state = "ready"`) for self-hosted LAN or relay setups. |
+| **`KDNWORK_EDGE_MODE`** | `sealed` \| `plain` | `sealed` *(via `product.json`)* | Explicit runtime override for Companion Edge transport encryption (RFC 9180 HPKE `sealed/1` vs plaintext development frames). See [`protocols/companion-edge.md`](protocols/companion-edge.md). |
 
 ### Authentication & Optional `KDNA ID` Controls
 

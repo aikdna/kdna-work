@@ -389,12 +389,12 @@ describe("New-task rail row", () => {
 // two global tools; the big accent "new session" button became a nav row; the KDNA row says what
 // it holds; connectors got a first-class row; and the empty state tells the user what to do.
 describe("Rail top structure", () => {
-  it("identity row: brand mark + the two global tools, one search only", async () => {
+  it("identity row: hides top-left phone button in default OSS developer_only and shows it when companion edge is ready", async () => {
     stubFetch([
       { match: "/v1/personas", method: "GET", json: PERSONAS },
       { match: "/v1/settings", method: "GET", json: { nav_layout: "flat" } },
     ]);
-    render(<Sidebar {...baseProps} />);
+    const { rerender } = render(<Sidebar {...baseProps} />);
     await screen.findByLabelText("分组和筛选会话");
 
     expect(screen.queryByTestId("rail-brand")).toBeNull();
@@ -402,7 +402,23 @@ describe("Rail top structure", () => {
     const tools = screen.getByTestId("rail-top-tools");
     expect(within(tools).queryByLabelText("搜索")).toBeNull();
     expect(within(tools).getByLabelText("通知")).toBeTruthy();
-    fireEvent.click(within(tools).getByLabelText("手机与渠道"));
+    // Default OSS developer_only: top-left phone button is hidden (clean rail toggle + bell only).
+    expect(within(tools).queryByTestId("rail-top-phone")).toBeNull();
+
+    // When companion edge is ready, top-left phone entry becomes visible and triggers onOpenTasks.
+    rerender(
+      <Sidebar
+        {...baseProps}
+        companionEdge={{
+          state: "ready",
+          show_sidebar_entry: true,
+          show_assistant_phone_tab: true,
+          edge_mode: "sealed",
+          notice: null,
+        }}
+      />,
+    );
+    fireEvent.click(within(tools).getByTestId("rail-top-phone"));
     expect(baseProps.onOpenTasks).toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("account-row"));
     fireEvent.click(within(screen.getByTestId("account-menu")).getByText("搜索"));
@@ -521,7 +537,9 @@ describe("Rail top structure", () => {
     const create = vi.fn();
     const navigate = vi.fn();
     render(<Sidebar {...baseProps} mode="kdna" kdnaActiveView="reader" onOpenAssistant={vi.fn()} onCreateKdna={create} onNavigateKdna={navigate}
-      onOpenKdnaAsset={open} kdnaReaderTabCount={2} kdnaRecent={[
+      onOpenKdnaAsset={open} kdnaReaderTabCount={2}
+      companionEdge={{ state: "ready", show_sidebar_entry: true, show_assistant_phone_tab: true, edge_mode: "sealed", notice: null }}
+      kdnaRecent={[
         { path: "kdna-whitepaper-1.0.2.zh-CN.kdna", name: "kdna-whitepaper-1.0.2.zh-CN" },
         { path: "/w/a.kdna", name: "a.kdna" },
       ]} />);

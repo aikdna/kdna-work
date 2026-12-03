@@ -1097,17 +1097,27 @@ fn resolve_bundled_sample_raw(app: &AppHandle, rel_name: &str) -> Option<Vec<u8>
     if let Some(asset) = app.asset_resolver().get(format!("samples/{rel_name}")) {
         return Some(asset.bytes);
     }
-    // 2. Tauri bundle resource directory (`bundle.resources`: `resources/samples/* -> samples/`).
+    // 2. Tauri bundle resource directory (`bundle.resources`: `../../../coworker/data/samples/* -> samples/`).
     if let Ok(res_dir) = app.path().resource_dir() {
         if let Some(bytes) = read_sample_file_from_dir(&res_dir.join("samples"), rel_name) {
             return Some(bytes);
         }
     }
-    // 3. Dev / Cargo manifest local fallback (`src-tauri/resources/samples/`).
-    let dev_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+    // 3. Dev / Cargo manifest local fallback (canonical `coworker/data/samples/`, then legacy `resources/samples/`).
+    let canonical_dev_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("..")
+        .join("coworker")
+        .join("data")
+        .join("samples");
+    if let Some(bytes) = read_sample_file_from_dir(&canonical_dev_dir, rel_name) {
+        return Some(bytes);
+    }
+    let legacy_dev_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("resources")
         .join("samples");
-    read_sample_file_from_dir(&dev_dir, rel_name)
+    read_sample_file_from_dir(&legacy_dev_dir, rel_name)
 }
 
 /// List verified bundled bilingual KDNA Whitepaper v1.0.2 editions.
@@ -1801,7 +1811,11 @@ mod tests {
     #[test]
     fn bundled_whitepapers_match_pinned_sha256_and_reject_tampering() {
         let samples_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("resources")
+            .join("..")
+            .join("..")
+            .join("..")
+            .join("coworker")
+            .join("data")
             .join("samples");
         let index_bytes = fs::read(samples_dir.join("index.json")).unwrap();
         let entries = parse_sample_index(&index_bytes);

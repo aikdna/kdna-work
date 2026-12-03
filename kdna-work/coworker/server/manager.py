@@ -457,7 +457,10 @@ class SessionManager:
         # shared by every engine and the `/v1/chat/completions` proxy.
         if self.provider is None:
             self.provider = ProviderRouter(
-                self.secrets, default_provider="openai", on_use=self._note_provider_use
+                self.secrets,
+                default_provider="openai",
+                on_use=self._note_provider_use,
+                fallback_model_resolver=self._configured_fallback_model,
             )
         self.mcp = MCPManager(secrets=self.secrets)
         self._work_turn_preparations: dict[str, tuple[object, TurnEngine]] = {}
@@ -6882,6 +6885,53 @@ class SessionManager:
             "relay": self.mobile_relay.status(),
             "edge": self.edge.status(),
         }
+
+    def capabilities(self, *, auth_status: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        """Pure-local distribution & companion-edge capabilities snapshot (zero network calls)."""
+        from .. import account_wall
+        from ..product_config import resolve_capabilities
+
+        wall_st = auth_status if isinstance(auth_status, dict) else account_wall.status()
+        try:
+            cfg = load_config(self.default_workspace)
+            mobile_relay_ws_url = str(getattr(cfg, "mobile_relay_ws_url", "") or "").strip()
+        except Exception:  # noqa: BLE001 — unreadable config degrades cleanly to empty relay URL
+            mobile_relay_ws_url = ""
+        try:
+            paired_count = len(self.devices.active_devices())
+        except Exception:  # noqa: BLE001
+            paired_count = 0
+
+        raw_caps = wall_st.get("capabilities")
+        session_caps = raw_caps if isinstance(raw_caps, (list, tuple, set)) else ()
+        raw_notice = wall_st.get("capability_notice")
+        session_notice = (
+            str(raw_notice).strip()
+            if isinstance(raw_notice, str) and raw_notice.strip()
+            else None
+        )
+        cloud_enabled = (
+            bool(wall_st["cloud_signin_enabled"])
+            if "cloud_signin_enabled" in wall_st
+            else account_wall.cloud_signin_enabled()
+        )
+        return resolve_capabilities(
+            mobile_relay_ws_url=mobile_relay_ws_url or None,
+            paired_device_count=paired_count,
+            signed_in=bool(wall_st.get("signed_in")),
+            session_capabilities=session_caps,
+            session_capability_notice=session_notice,
+            cloud_identity_enabled=cloud_enabled,
+        )
+
+    def _configured_fallback_model(self) -> Optional[str]:
+        """Read global-only optional ``fallback_model`` from config.toml (zero network calls)."""
+        try:
+            cfg = load_config(self.default_workspace)
+            val = getattr(cfg, "fallback_model", None)
+            return str(val).strip() if isinstance(val, str) and val.strip() else None
+        except Exception:  # noqa: BLE001
+            return None
 
     # -- the mobile relay socket, its identity, and its trust anchor (阶段 4) ------
     def _outbound_hub(self) -> Any:

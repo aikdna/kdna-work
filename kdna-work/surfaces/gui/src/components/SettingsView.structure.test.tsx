@@ -96,4 +96,103 @@ describe("Settings owns one page title", () => {
       pageTitle(container, i18n.t("shell.settingsGeneral"));
     },
   );
+
+  it("renders Channels tab cleanly across all 4 companionEdge capability states with a single h1", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.includes("/v1/channels")) return response({ ok: true, channels: [], unsupported: [] });
+      if (u.includes("/v1/devices")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            devices: [],
+            pending_pairings: [],
+            relay: { configured: false, relay_state: "unwired", queued: 0 },
+            edge: { edge_mode: "sealed", ring: { identity_fingerprint: "SHA256:dev-fp" } },
+          }),
+        } as Response;
+      }
+      return response({});
+    }));
+
+    // 1. developer_only (default OSS): collapsed disclosure, zero plain warning, zero Private Beta, zero dead sign-in button
+    const { container } = render(<SettingsView initialTab="channels" />);
+    pageTitle(container, i18n.t("shell.settingsChannels"));
+    const devDisclosure = screen.getByTestId("companion-edge-dev-disclosure") as HTMLDetailsElement;
+    expect(devDisclosure.open).toBe(false);
+    expect(devDisclosure.textContent || "").toContain("开发者：伴侣设备边缘协议（Companion Edge · sealed/1）");
+    expect(devDisclosure.textContent || "").toContain("RFC 9180 HPKE");
+    expect(screen.queryByTestId("mobile-pairing-panel")).toBeNull();
+    expect(screen.queryByTestId("desktop-edge-plain-notice")).toBeNull();
+    expect(container.textContent || "").not.toContain("aikdna iOS");
+    expect(container.textContent || "").not.toContain("内测");
+    expect(container.textContent || "").not.toContain("前往登录 KDNA ID");
+
+    // Expanding disclosure reveals full self-hosted MobilePairingPanel
+    devDisclosure.open = true;
+    fireEvent(devDisclosure, new Event("toggle"));
+    expect(await screen.findByTestId("mobile-pairing-panel")).toBeTruthy();
+    expect(screen.queryByTestId("desktop-edge-plain-notice")).toBeNull();
+    pageTitle(container, i18n.t("shell.settingsChannels"));
+
+    // 2. sign_in_required: single restrained sign-in guidance card (no plain warning, no dead invite button)
+    cleanup();
+    const signInView = render(
+      <SettingsView
+        initialTab="channels"
+        cloudIdentityEnabled={true}
+        companionEdge={{
+          state: "sign_in_required",
+          show_sidebar_entry: false,
+          show_assistant_phone_tab: false,
+          edge_mode: "sealed",
+          notice: null,
+        }}
+      />,
+    );
+    pageTitle(signInView.container, i18n.t("shell.settingsChannels"));
+    expect(screen.getByTestId("companion-edge-signin-card")).toBeTruthy();
+    expect(screen.getByTestId("companion-edge-signin-btn")).toBeTruthy();
+    expect(screen.queryByTestId("mobile-pairing-panel")).toBeNull();
+    expect(screen.queryByTestId("desktop-edge-plain-notice")).toBeNull();
+
+    // 3. unavailable: single restrained notice card using backend notice
+    cleanup();
+    const unavailView = render(
+      <SettingsView
+        initialTab="channels"
+        companionEdge={{
+          state: "unavailable",
+          show_sidebar_entry: false,
+          show_assistant_phone_tab: false,
+          edge_mode: "sealed",
+          notice: "当前策略已禁用伴侣设备中继。",
+        }}
+      />,
+    );
+    pageTitle(unavailView.container, i18n.t("shell.settingsChannels"));
+    const unavailCard = screen.getByTestId("companion-edge-unavailable-card");
+    expect(unavailCard.textContent || "").toContain("当前策略已禁用伴侣设备中继。");
+    expect(screen.queryByTestId("mobile-pairing-panel")).toBeNull();
+    expect(screen.queryByTestId("desktop-edge-plain-notice")).toBeNull();
+
+    // 4. ready: renders MobilePairingPanel openly
+    cleanup();
+    const readyView = render(
+      <SettingsView
+        initialTab="channels"
+        companionEdge={{
+          state: "ready",
+          show_sidebar_entry: true,
+          show_assistant_phone_tab: true,
+          edge_mode: "sealed",
+          notice: null,
+        }}
+      />,
+    );
+    expect(await screen.findByTestId("mobile-pairing-panel")).toBeTruthy();
+    pageTitle(readyView.container, i18n.t("shell.settingsChannels"));
+  });
 });

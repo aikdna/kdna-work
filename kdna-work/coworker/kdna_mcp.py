@@ -1,7 +1,7 @@
 """kdna MCP bridge — install helper for the official @aikdna/kdna-mcp-server.
 
-Phase 2 of kdna work: alongside the native CLI tools (coworker/tools/kdna.py), the agent can
-also consume KDNA judgment assets through the official MCP adapter. OpenWorker already has a
+Phase 2 of KDNA Work: alongside the native CLI tools (coworker/tools/kdna.py), the agent can
+also consume KDNA judgment assets through the official MCP adapter. KDNA Work already has a
 generic MCP client (coworker/mcp/) driven by the standard ``mcpServers`` JSON, so this module
 does NOT reimplement transport — it only produces a *correct, consent-respecting* server entry
 and registers it via the existing ``put_global_server`` API.
@@ -105,7 +105,7 @@ def build_server_config(
 
     ``server_bin`` is the absolute path to ``bin/kdna-mcp.mjs`` when ``use_npx`` is False,
     or ignored (the package name is used) when ``use_npx`` is True. The result is shaped for
-    OpenWorker's MCPServerDef parser: stdio transport, explicit ``include_tools`` (the three
+    KDNA Work's MCPServerDef parser: stdio transport, explicit ``include_tools`` (the three
     normative tools — never a wildcard), and the three required env vars.
     """
     root = validate_workspace_root(workspace_root)

@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   cancelTask,
+  DEFAULT_PRODUCT_CAPABILITIES,
   getTasks,
   TASKS_CHANGED, WALL_CHANGED,
   takeoverTask,
+  type CompanionEdgeCapability,
   type LibraryAssetEntry,
   type LibraryReadSelection,
   type TaskActionResult,
@@ -234,6 +236,8 @@ export function TasksView({
   phoneDevices,
   allowProtected = false,
   activeModel,
+  companionEdge = DEFAULT_PRODUCT_CAPABILITIES.companion_edge,
+  cloudIdentityEnabled = DEFAULT_PRODUCT_CAPABILITIES.cloud_identity.enabled,
 }: {
   onOpenSession: (task: DispatchedTask) => void;
   onOpenInbox?: (itemId: string) => void;
@@ -242,6 +246,8 @@ export function TasksView({
   phoneDevices?: React.ReactNode;
   allowProtected?: boolean;
   activeModel?: string;
+  companionEdge?: CompanionEdgeCapability;
+  cloudIdentityEnabled?: boolean;
 }) {
   const { t } = useTranslation();
   const [snap, setSnap] = useState<Async<TasksSnapshot>>(pending());
@@ -390,14 +396,18 @@ export function TasksView({
       ) : (
         <>
           <section className="remote-connections" aria-label={t("tasks.connections")}>
-            <div>
-              {phoneDevices}
-              {phoneDevices && (
+            {companionEdge.state === "ready" && phoneDevices && (
+              <div>
+                {phoneDevices}
                 <div className="mt-4">
-                  <MobilePairingPanel onOpenAccountSettings={onOpenAccount} />
+                  <MobilePairingPanel
+                    onOpenAccountSettings={cloudIdentityEnabled ? onOpenAccount : undefined}
+                    cloudIdentityEnabled={cloudIdentityEnabled}
+                    edgeModeHint={companionEdge.edge_mode}
+                  />
                 </div>
-              )}
-            </div>
+              </div>
+            )}
             {onOpenChannels && <div><div><h2>{t("tasks.channelTitle")}</h2><p>{t("tasks.channelHelp")}</p></div><button className={BTN} onClick={onOpenChannels} data-testid="remote-channels">
               {t("tasks.channels")}
             </button></div>}

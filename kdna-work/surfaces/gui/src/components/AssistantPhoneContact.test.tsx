@@ -14,7 +14,8 @@ function Harness({ onOpenInbox, fullPage = false, identityId = "assistant-a" }: 
  const requests=useAssistantPhoneRequests(identityId), [visible,setVisible]=useState(true);
  return <><button onClick={()=>setVisible(value=>!value)}>{visible ? "离开页面" : "返回页面"}</button>
  {visible && (fullPage ? <SuperAssistantView snapshot={{ok:true,authenticated:true,identity:{id:identityId,name:"向北",created_at:1,updated_at:1}}}
- loading={false} error={false} onRetry={()=>{}} onSave={async()=>({id:identityId,name:"向北",created_at:1,updated_at:1})} onNewConversation={()=>{}} phoneRequests={requests} configuration={{state:"configured",model:"synthetic"}}/> :
+ loading={false} error={false} onRetry={()=>{}} onSave={async()=>({id:identityId,name:"向北",created_at:1,updated_at:1})} onNewConversation={()=>{}} phoneRequests={requests} configuration={{state:"configured",model:"synthetic"}}
+ companionEdge={{ state: "ready", show_sidebar_entry: true, show_assistant_phone_tab: true, edge_mode: "sealed", protocol_doc: "docs/protocols/companion-edge.md", notice: null }}/> :
  <AssistantPhoneContact name="向北" onOpenInbox={onOpenInbox} requests={requests} configuration={{state:"configured",model:"synthetic"}} onRefreshModel={()=>{}}/>)}</>;
 }
 const d = { device_id:"phone-a", display_name:"合成手机",platform:"iOS",state:"active",consent_state:"ungranted" as const,revision:"r1" };

@@ -1367,6 +1367,7 @@ export interface ChannelCatalog {
   channels: Channel[];
   unsupported: UnsupportedChannel[];
   default_dm_target?: ChannelDefaultDmTarget;
+  capabilities?: ProductCapabilities;
 }
 
 export type ChannelsResponse = ChannelCatalog;
@@ -1452,6 +1453,9 @@ export async function getChannels(): Promise<ChannelCatalog> {
     unsupported: body.unsupported,
     ...(body.default_dm_target && typeof body.default_dm_target === "object"
       ? { default_dm_target: body.default_dm_target as ChannelDefaultDmTarget }
+      : {}),
+    ...(body.capabilities && typeof body.capabilities === "object"
+      ? { capabilities: normalizeProductCapabilities(body.capabilities) }
       : {}),
   };
 }
@@ -4601,7 +4605,7 @@ export interface SlackMember {
 }
 
 // One channel from the workspace roster. Private channels appear only where the
-// bot is a member (Slack API constraint); is_member=false → "invite @OpenWorker" hint.
+// bot is a member (Slack API constraint); is_member=false → "invite @KDNA Work" hint.
 export interface SlackChannelEntry {
   id: string;
   name: string;
@@ -6865,6 +6869,124 @@ const ACCOUNT_POST = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+export interface CompanionEdgeCapability {
+  state: "developer_only" | "sign_in_required" | "ready" | "unavailable";
+  show_sidebar_entry: boolean;
+  show_assistant_phone_tab: boolean;
+  edge_mode: "sealed" | "plain";
+  protocol_doc?: string;
+  notice?: string | null;
+}
+
+export interface ProductCapabilities {
+  distribution: string;
+  cloud_identity: { enabled: boolean };
+  companion_edge: CompanionEdgeCapability;
+}
+
+export const DEFAULT_PRODUCT_CAPABILITIES: ProductCapabilities = {
+  distribution: "oss",
+  cloud_identity: { enabled: false },
+  companion_edge: {
+    state: "developer_only",
+    show_sidebar_entry: false,
+    show_assistant_phone_tab: false,
+    edge_mode: "sealed",
+    notice: null,
+  },
+};
+
+const VALID_COMPANION_STATES: ReadonlySet<CompanionEdgeCapability["state"]> = new Set([
+  "developer_only",
+  "sign_in_required",
+  "ready",
+  "unavailable",
+]);
+
+export function normalizeProductCapabilities(raw: unknown): ProductCapabilities {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return DEFAULT_PRODUCT_CAPABILITIES;
+  }
+  const envelope = raw as Record<string, unknown>;
+  const root =
+    envelope.capabilities &&
+    typeof envelope.capabilities === "object" &&
+    !Array.isArray(envelope.capabilities)
+      ? (envelope.capabilities as Record<string, unknown>)
+      : envelope;
+  const distribution =
+    typeof root.distribution === "string" && root.distribution.trim()
+      ? root.distribution.trim()
+      : DEFAULT_PRODUCT_CAPABILITIES.distribution;
+  const cloudRaw =
+    root.cloud_identity && typeof root.cloud_identity === "object" && !Array.isArray(root.cloud_identity)
+      ? (root.cloud_identity as Record<string, unknown>)
+      : null;
+  const cloudEnabled =
+    typeof cloudRaw?.enabled === "boolean"
+      ? cloudRaw.enabled
+      : DEFAULT_PRODUCT_CAPABILITIES.cloud_identity.enabled;
+  const edgeRaw =
+    root.companion_edge && typeof root.companion_edge === "object" && !Array.isArray(root.companion_edge)
+      ? (root.companion_edge as Record<string, unknown>)
+      : null;
+  const rawState = typeof edgeRaw?.state === "string" ? edgeRaw.state.trim() : "";
+  const state: CompanionEdgeCapability["state"] = VALID_COMPANION_STATES.has(
+    rawState as CompanionEdgeCapability["state"],
+  )
+    ? (rawState as CompanionEdgeCapability["state"])
+    : DEFAULT_PRODUCT_CAPABILITIES.companion_edge.state;
+  const edgeMode: "sealed" | "plain" = edgeRaw?.edge_mode === "plain" ? "plain" : "sealed";
+  const showSidebarEntry =
+    typeof edgeRaw?.show_sidebar_entry === "boolean"
+      ? edgeRaw.show_sidebar_entry
+      : state === "ready";
+  const showAssistantPhoneTab =
+    typeof edgeRaw?.show_assistant_phone_tab === "boolean"
+      ? edgeRaw.show_assistant_phone_tab
+      : state === "ready";
+  const protocolDoc =
+    typeof edgeRaw?.protocol_doc === "string" && edgeRaw.protocol_doc.trim()
+      ? edgeRaw.protocol_doc.trim()
+      : undefined;
+  const notice =
+    typeof edgeRaw?.notice === "string"
+      ? edgeRaw.notice
+      : edgeRaw?.notice === null
+        ? null
+        : null;
+
+  return {
+    distribution,
+    cloud_identity: { enabled: cloudEnabled },
+    companion_edge: {
+      state,
+      show_sidebar_entry: showSidebarEntry,
+      show_assistant_phone_tab: showAssistantPhoneTab,
+      edge_mode: edgeMode,
+      ...(protocolDoc ? { protocol_doc: protocolDoc } : {}),
+      notice,
+    },
+  };
+}
+
+/** Distribution & feature capability probe (GET /v1/capabilities) — zero polling, safe OSS fallback on 404/error. */
+export async function getCapabilities(): Promise<ProductCapabilities> {
+  try {
+    const res = await fetch(`${httpBase()}/v1/capabilities`, { cache: "no-store" });
+    if (!res.ok) return DEFAULT_PRODUCT_CAPABILITIES;
+    const body = await res.json();
+    if (!body || typeof body !== "object") return DEFAULT_PRODUCT_CAPABILITIES;
+    const rec = body as Record<string, unknown>;
+    if (!rec.companion_edge && !rec.cloud_identity && !rec.distribution && !rec.capabilities) {
+      return DEFAULT_PRODUCT_CAPABILITIES;
+    }
+    return normalizeProductCapabilities(rec);
+  } catch {
+    return DEFAULT_PRODUCT_CAPABILITIES;
+  }
+}
+
 // -- login wall / optional KDNA ID --------------------------------------------
 
 export interface WallAttempt { attempt_id: string; region: AccountRegion; lang: "zh" | "en"; authorize_url: string; expires_at: number }
@@ -6887,6 +7009,9 @@ export interface WallStatus {
   access_expired: boolean;
   offline: boolean;
   offline_permanent?: boolean;
+  account_base?: string;
+  account_urls?: { domestic?: string; overseas?: string };
+  capabilities?: ProductCapabilities;
   // The OS token vault (Keychain / Credential Manager) could not be read within
   // its deadline (stuck or missing backend, headless context). `signed_in` is
   // false because the read did not happen — never because the user signed out.
@@ -6894,15 +7019,41 @@ export interface WallStatus {
   vault_error?: string;
 }
 
+function hydrateWallStatus(raw: Record<string, unknown> | null): WallStatus | null {
+  if (!raw) return null;
+  const status = raw as unknown as WallStatus;
+  if (raw.capabilities && typeof raw.capabilities === "object") {
+    return {
+      ...status,
+      capabilities: normalizeProductCapabilities(raw.capabilities),
+    };
+  }
+  return status;
+}
+
 /** Offline-safe session status (GET /v1/wall/status) — never the network. */
 export async function wallStatus(): Promise<WallStatus | null> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
-    return await accountFetch("/v1/wall/status", { signal: controller.signal, cache: "no-store" }) as unknown as WallStatus | null;
+    const raw = await accountFetch("/v1/wall/status", { signal: controller.signal, cache: "no-store" });
+    return hydrateWallStatus(raw);
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/** Auth & capability status (GET /v1/auth/status, falling back to /v1/wall/status on older servers). */
+export async function getAuthStatus(): Promise<WallStatus | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const raw = await accountFetch("/v1/auth/status", { signal: controller.signal, cache: "no-store" });
+    if (raw) return hydrateWallStatus(raw);
+  } finally {
+    clearTimeout(timeout);
+  }
+  return wallStatus();
 }
 
 /** Start sign-in: returns the gateway authorize URL the sidecar opens (POST

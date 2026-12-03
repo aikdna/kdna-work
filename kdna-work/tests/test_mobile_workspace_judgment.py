@@ -465,6 +465,13 @@ def test_never_falls_back_to_global_path_kdna_and_preserves_active_workspace_on_
 # --------------------------------------------------------------------------- #
 
 
+def _resolve_official_sample(official_060_samples: Path, filename: str) -> Path:
+    candidate = official_060_samples / filename
+    if candidate.is_file():
+        return candidate
+    return Path(__file__).resolve().parents[1] / "coworker" / "data" / "samples" / filename
+
+
 @pytest.mark.usefixtures("offline_046_cli")
 @pytest.mark.parametrize(
     ("filename", "expected_asset_id", "expected_version", "expected_title", "expected_count"),
@@ -480,7 +487,7 @@ def test_real_0460_cli_activates_all_three_official_060_chinese_assets(
     expected_title: str,
     expected_count: int,
 ) -> None:
-    asset_path = official_060_samples / filename
+    asset_path = _resolve_official_sample(official_060_samples, filename)
     assert asset_path.is_file()
 
     canary = _install_poisoned_path_kdna(tmp_path, monkeypatch)

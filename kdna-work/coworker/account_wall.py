@@ -463,10 +463,11 @@ def auth_available() -> bool:
 def cloud_signin_enabled() -> bool:
     """Whether live cloud sign-in/registration calls are enabled.
 
-    In ``optional`` mode this defaults to ``False`` until gateway anti-abuse
-    hardening is enabled, preventing accidental unthrottled traffic from public
-    open-source installs. Explicit ``KDNWORK_CLOUD_SIGNIN_ENABLED=1`` enables
-    it; ``auth_mode() == "required"`` enables it unless explicitly set to ``0``.
+    Precedence (zero network calls):
+    1. ``auth_mode() == "disabled"`` -> ``False``.
+    2. Explicit ``KDNWORK_CLOUD_SIGNIN_ENABLED`` env var (``1/true/yes/on`` vs ``0/false/no/off``).
+    3. ``auth_mode() == "required"`` -> ``True``.
+    4. Active ``product.json`` overlay ``cloudIdentity.enabled`` (default ``False`` in OSS).
     """
     mode = auth_mode()
     if mode == AUTH_MODE_DISABLED:
@@ -476,16 +477,34 @@ def cloud_signin_enabled() -> bool:
         return True
     if raw in ("0", "false", "no", "off"):
         return False
-    return mode == AUTH_MODE_REQUIRED
+    if mode == AUTH_MODE_REQUIRED:
+        return True
+    from .product_config import product_cloud_identity_enabled
+
+    return product_cloud_identity_enabled()
 
 
 def account_base_url(region: str = "overseas") -> str:
-    """The gateway base URL. Env override first, then the production default."""
+    """The gateway base URL. Env override first, then product.json overlay, then regional default."""
+    from .product_config import product_provider_base_url
+
     if region == "domestic":
-        return ((os.environ.get("KDNWORK_DOMESTIC_ACCOUNT_BASE_URL") or "").strip() or "https://account.aikdna.cn").rstrip("/")
+        env_url = (os.environ.get("KDNWORK_DOMESTIC_ACCOUNT_BASE_URL") or "").strip()
+        if env_url:
+            return env_url.rstrip("/")
+        overlay_url = product_provider_base_url("domestic")
+        if overlay_url:
+            return overlay_url.rstrip("/")
+        return "https://account.aikdna.cn"
     if region != "overseas":
         raise ValueError("invalid_region")
-    return ((os.environ.get(ENV_BASE_URL) or "").strip() or "https://account.aikdna.com").rstrip("/")
+    env_url = (os.environ.get(ENV_BASE_URL) or "").strip()
+    if env_url:
+        return env_url.rstrip("/")
+    overlay_url = product_provider_base_url("overseas")
+    if overlay_url:
+        return overlay_url.rstrip("/")
+    return "https://account.aikdna.com"
 
 
 def _b64url(raw: bytes) -> str:
@@ -1967,6 +1986,8 @@ def production_allowed() -> bool:
 def request_allowed(method: str, path: str) -> bool:
     public_get = {
         "/v1/health",
+        "/v1/capabilities",
+        "/v1/auth/status",
         "/v1/wall/status",
         "/v1/wall/resolve-region",
         "/v1/wall/rescue/assets",

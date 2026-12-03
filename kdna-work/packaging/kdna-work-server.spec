@@ -49,7 +49,10 @@ if INVITATION and sys.platform != "darwin":
     raise SystemExit("The invitation package profile is for macOS")
 
 hiddenimports = []
-datas = [("../coworker/offline-session-pins.json", "coworker")]
+datas = [
+    ("../coworker/offline-session-pins.json", "coworker"),
+    ("../product.json", "."),
+]
 binaries = []
 
 # Bundled Container 0.6.0 sample assets (e.g., bilingual KDNA Whitepaper 1.0.2

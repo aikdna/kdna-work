@@ -41,7 +41,10 @@ import {
   announceInboxUnlock,
   openAssistantConversation, isAssistantSession, isProjectEmployeeSession,
   finalizeAutomationRun,
+  DEFAULT_PRODUCT_CAPABILITIES,
+  getCapabilities,
   getHealth,
+  type ProductCapabilities,
   getProjects,
   getRecentWorkspaces,
   getSessionMessages,
@@ -494,6 +497,9 @@ export function App() {
   // Resolve account access before session-specific requests or entry dialogs.
   const [wallGate, setWallGate] = useState<boolean | null>(null);
   const [wallStatusSnapshot, setWallStatusSnapshot] = useState<WallStatus | null>(null);
+  const [productCapabilities, setProductCapabilities] = useState<ProductCapabilities>(
+    DEFAULT_PRODUCT_CAPABILITIES,
+  );
   const wallGateRef = useRef<boolean | null>(wallGate);
   wallGateRef.current = wallGate;
   const [wallChecking, setWallChecking] = useState(true);
@@ -2060,6 +2066,24 @@ export function App() {
     };
   }, [bootAttempt]);
 
+  // Fetch product & companion-edge capabilities once on boot (zero polling;
+  // only re-reads on explicit account change).
+  useEffect(() => {
+    if (booting || !backendReady) return;
+    let active = true;
+    const readCapabilities = () => {
+      void getCapabilities().then((caps) => {
+        if (active) setProductCapabilities(caps);
+      });
+    };
+    readCapabilities();
+    window.addEventListener(WALL_CHANGED, readCapabilities);
+    return () => {
+      active = false;
+      window.removeEventListener(WALL_CHANGED, readCapabilities);
+    };
+  }, [booting, backendReady]);
+
   // A failed local status read suspends private work. Only a verified status
   // can decide whether to resume the same account or ask for sign-in.
   useEffect(() => {
@@ -2109,6 +2133,9 @@ export function App() {
       if (identity && !confirmDraftOwner(identity)) return;
       const showOptionalWelcome = localOptional && authAvailable && !isWelcomeDismissed();
       setWallStatusSnapshot(status);
+      if (status.capabilities) {
+        setProductCapabilities(status.capabilities);
+      }
       setWallGate((wallRequired && !status.signed_in) || showOptionalWelcome ? true : null);
       setWallUnavailable(false);
       setWallChecking(false);
@@ -4827,6 +4854,7 @@ export function App() {
         employeesActive={surface === "employees"}
         tasksActive={surface === "tasks"}
         onOpenTasks={() => setSurface("tasks")}
+        companionEdge={productCapabilities.companion_edge}
         onOpenProject={(id, taskId, memberId) => { setProjectSelection({id, taskId, memberId}); setSurface("employee"); }}
         updateCenterActive={surface === "updates"}
         collapsed={navCollapsed}
@@ -4994,6 +5022,8 @@ export function App() {
           key={settingsTab}
           initialTab={settingsTab}
           returnAction={settingsReturnAction}
+          companionEdge={productCapabilities.companion_edge}
+          cloudIdentityEnabled={productCapabilities.cloud_identity.enabled}
           onOpenPersona={(id) => openPersona(id, "settings")}
           onOpenKdnaLibrary={() => {
             setKdnaLibraryKey((k) => k + 1);
@@ -5040,6 +5070,7 @@ export function App() {
           onOpenInbox={(id, taskId) => { setInboxFocusId(id); setInboxReturnTaskId(taskId || null); setSurface("inbox"); }}
           onOpenMemorySettings={() => openSettings("memory")}
           onOpenKdnaLibrary={() => { setKdnaLibraryKey((k) => k + 1); setSurface("kdna"); }}
+          companionEdge={productCapabilities.companion_edge}
           openError={assistantOpenError} /></AssistantEntryState>
       ) : surface === "employees" ? (
         <EmployeeRosterView
@@ -5056,7 +5087,9 @@ export function App() {
           onOpenAccount={() => openSettings("account", true)}
           onOpenInbox={id => { setInboxFocusId(id); setInboxReturnTaskId(null); setSurface("inbox"); }}
           allowProtected activeModel={composerModel || model}
-          phoneDevices={<PhoneConnections />} />
+          companionEdge={productCapabilities.companion_edge}
+          cloudIdentityEnabled={productCapabilities.cloud_identity.enabled}
+          phoneDevices={productCapabilities.companion_edge.state === "ready" ? <PhoneConnections /> : undefined} />
       ) : surface === "updates" ? (
         <UpdateCenter />
       ) : surface === "persona" ? (
@@ -5732,6 +5765,7 @@ export function App() {
               scope={assistant.snapshot?.context || ""} railOpen={!railHidden}
               responseCount={assistantPendingCount} responseState={promptError ? "failed" : inboxLoading || !sessionEntryReady ? "loading" : "ready"} responses={null} onOpenResponses={focusResponses}
               preferences={<AssistantPreferences settingsRef={setAssistantSettingsTarget} phoneOpen={assistantPhoneReturn>0} snapshot={assistant.snapshot} onSave={assistant.save} phoneRequests={assistantPhoneRequests}
+          companionEdge={productCapabilities.companion_edge}
           configuration={assistantModelSetup.configuration} onRefreshModel={assistantModelSetup.refresh} onConfigureModel={openAssistantModelSettings}
           onPrepareTask={prepareAssistantTask} onKeepDraft={showAssistantPhone}
           onOpenMemorySettings={() => openSettings("memory")}

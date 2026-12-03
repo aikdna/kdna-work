@@ -108,18 +108,77 @@ describe("MobilePairingPanel", () => {
     expect(screen.getByText("已配对")).toBeTruthy();
   });
 
-  it("shows honest plain-mode notice when edge encryption is off", async () => {
-    const api = makeMockApi(
+  it("hides scary plain-mode warning when relay is not configured, and shows it only when a configured relay runs in plain mode", async () => {
+    const unwiredApi = makeMockApi(
       makeSnapshot({
         edge: { edge_mode: "plain" },
         relay: { configured: false, relay_state: "offline", queued: 0 },
       }),
     );
 
-    render(<MobilePairingPanel api={api} />);
+    render(<MobilePairingPanel api={unwiredApi} />);
+
+    expect(await screen.findByTestId("desktop-fingerprint-pending")).toBeTruthy();
+    expect(screen.queryByTestId("desktop-edge-plain-notice")).toBeNull();
+    expect(screen.queryByTestId("desktop-identity-fingerprint")).toBeNull();
+
+    cleanup();
+
+    const wiredPlainApi = makeMockApi(
+      makeSnapshot({
+        edge: { edge_mode: "plain" },
+        relay: { configured: true, relay_state: "offline", queued: 0 },
+      }),
+    );
+
+    render(<MobilePairingPanel api={wiredPlainApi} />);
 
     expect(await screen.findByTestId("desktop-edge-plain-notice")).toBeTruthy();
     expect(screen.queryByTestId("desktop-identity-fingerprint")).toBeNull();
+  });
+
+  it("reframes panel as Companion Edge sealed/1 with zero Private Beta strings and hides sign-in card when cloud identity is disabled", async () => {
+    const fetchSpy = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        enabled: false,
+        auth_available: true,
+        cloud_signin_enabled: false,
+        signed_in: false,
+        user_id: "",
+        email: "",
+        access_expires_at: 0,
+        access_expired: false,
+        offline: false,
+      }),
+    }) as Response);
+    vi.stubGlobal("fetch", fetchSpy);
+    try {
+      const api = makeMockApi(
+        makeSnapshot({
+          relay: { configured: true, relay_state: "offline", queued: 0 },
+        }),
+      );
+      const { container } = render(
+        <MobilePairingPanel
+          api={api}
+          cloudIdentityEnabled={false}
+          onOpenAccountSettings={vi.fn()}
+        />,
+      );
+      expect(await screen.findByTestId("desktop-identity-fingerprint")).toBeTruthy();
+      expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
+        "伴侣设备配对与审批（Companion Edge · sealed/1）",
+      );
+      expect(screen.queryByTestId("mobile-relay-signin-card")).toBeNull();
+      expect(screen.queryByText("前往登录 KDNA ID")).toBeNull();
+      expect(container.textContent || "").not.toContain("内测");
+      expect(container.textContent || "").not.toContain("aikdna iOS");
+      expect(container.textContent || "").not.toContain("Private Beta");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("generates pairing code preferring relay and falling back to local code without textbox inputs", async () => {

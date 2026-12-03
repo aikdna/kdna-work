@@ -2498,6 +2498,21 @@
           "settings-advanced-summary"
         ],
         [
+          "companion-edge-signin-card"
+        ],
+        [
+          "companion-edge-signin-btn"
+        ],
+        [
+          "companion-edge-unavailable-card"
+        ],
+        [
+          "companion-edge-dev-disclosure"
+        ],
+        [
+          "companion-edge-dev-summary"
+        ],
+        [
           "voice-model-card"
         ],
         [
@@ -2580,7 +2595,7 @@
         "vitest": [
           "kdna-work/surfaces/gui/src/App.entry.test.tsx ×3 (handle: data-surface + \"settings\")",
           "kdna-work/surfaces/gui/src/Wave3FrontendPolish.test.tsx ×1 (handle: <SettingsView)",
-          "kdna-work/surfaces/gui/src/WaveE.integration.test.tsx ×2 (handle: <SettingsView)"
+          "kdna-work/surfaces/gui/src/WaveE.integration.test.tsx ×3 (handle: <SettingsView)"
         ],
         "e2e": [
           "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×1 (handle: settings-tab-)",
@@ -2820,7 +2835,7 @@
       ],
       "covered_by": {
         "vitest": [
-          "kdna-work/surfaces/gui/src/WaveE.integration.test.tsx ×1 (handle: <TasksView)",
+          "kdna-work/surfaces/gui/src/WaveE.integration.test.tsx ×2 (handle: <TasksView)",
           "kdna-work/surfaces/gui/src/components/AssistantTaskNavigation.test.tsx ×2 (handle: <TasksView)",
           "kdna-work/surfaces/gui/src/components/ProtectedTaskAuthModal.test.tsx ×4 (handle: task-detail-)"
         ],

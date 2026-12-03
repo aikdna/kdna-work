@@ -3,8 +3,8 @@
 The desktop offers the user two ways to receive Slack:
 - **Socket Mode** (`SlackAdapter`): manual bot + app tokens, one workspace, a
   direct WebSocket to Slack. No cloud involved.
-- **Managed relay** (`SlackRelayAdapter`, here): "Add to Slack" OAuth, no tokens
-  typed, *many* workspaces, events pushed from kdna work Cloud over one
+- **Managed relay** (`SlackRelayAdapter`, here): optional OAuth relay, no tokens
+  typed, *many* workspaces, events pushed from a configured relay server over one
   authenticated WebSocket. Replies still go desktop → Slack Web API directly
   with the per-team bot token.
 

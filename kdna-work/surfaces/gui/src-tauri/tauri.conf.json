@@ -51,7 +51,7 @@
     ],
     "resources": {
       "binaries/sidecar": "sidecar",
-      "resources/samples/*": "samples/",
+      "../../../coworker/data/samples/*": "samples/",
       "../../../../NOTICE": "NOTICE",
       "../../../../kdna-work/LICENSE": "LICENSE"
     },

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { initI18n } from "../i18n";
-import { AssistantNameForm, SuperAssistantNaming, SuperAssistantView } from "./SuperAssistantView";
+import { AssistantNameForm, AssistantPreferences, SuperAssistantNaming, SuperAssistantView } from "./SuperAssistantView";
 
 initI18n();
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -84,4 +84,41 @@ it("shows stored UTC history times in local time and omits invalid timestamps", 
   const utc = await screen.findByRole("button", { name: /UTC history/ });
   expect(utc.querySelector("time")?.textContent).toBe(new Date(Date.UTC(2026, 8, 29, 1)).toLocaleString());
   expect(screen.getByRole("button", { name: "Invalid history" }).querySelector("time")?.textContent).toBe("");
+});
+
+it("hides phone tab and AssistantPhoneContact in default OSS developer_only, and shows them when companion edge enables the phone tab", () => {
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, devices: [], assets: [], memory: [] }) })));
+  const { rerender } = render(<SuperAssistantView {...props} initialTab="phone" />);
+  // Default developer_only hides the phone tab and falls back cleanly from initialTab="phone".
+  expect(screen.queryByRole("button", { name: "手机联系" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "刷新手机列表" })).toBeNull();
+
+  // Ready companion edge with show_assistant_phone_tab: true surfaces the phone tab.
+  rerender(
+    <SuperAssistantView
+      {...props}
+      initialTab="phone"
+      companionEdge={{
+        state: "ready",
+        show_sidebar_entry: true,
+        show_assistant_phone_tab: true,
+        edge_mode: "sealed",
+        notice: null,
+      }}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "手机联系" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "刷新手机列表" })).toBeTruthy();
+
+  cleanup();
+  render(
+    <AssistantPreferences
+      snapshot={props.snapshot}
+      onSave={props.onSave}
+      phoneRequests={props.phoneRequests}
+      configuration={{ state: "configured", model: "synthetic" }}
+      onRefreshModel={vi.fn()}
+    />,
+  );
+  expect(screen.queryByText("手机联系")).toBeNull();
 });

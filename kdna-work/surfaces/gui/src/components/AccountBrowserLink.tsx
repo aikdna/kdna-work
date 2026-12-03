@@ -5,13 +5,14 @@ import { isTauri } from "../tauri";
 
 /** Native builds open account pages through the sidecar's bounded allowlist. */
 export function AccountBrowserLink({ href, destination, region, lang, attemptId, className, children }: {
-  href: string; destination: Parameters<typeof wallOpenBrowser>[0]; region: AccountRegion;
+  href?: string; destination: Parameters<typeof wallOpenBrowser>[0]; region: AccountRegion;
   lang: "zh" | "en"; attemptId?: string; className?: string; children: ReactNode;
 }) {
   const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
-  return <><a className={className} href={href} target="_blank" rel="noreferrer" onClick={event => {
-    if (!isTauri()) return;
+  const hasAbsoluteHref = Boolean(href && /^https?:\/\//i.test(href));
+  return <><a className={className} href={href || "#"} target={hasAbsoluteHref ? "_blank" : undefined} rel={hasAbsoluteHref ? "noreferrer" : undefined} onClick={event => {
+    if (!isTauri() && hasAbsoluteHref) return;
     event.preventDefault(); setFailed(false);
     void wallOpenBrowser(destination, region, lang, attemptId).then(out => {
       if (!out?.ok || !out.browser_opened) setFailed(true);
