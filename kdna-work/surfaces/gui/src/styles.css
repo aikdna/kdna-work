@@ -3270,6 +3270,67 @@ html[data-theme="dark"] .kdna-space-primary { background: var(--accent-fill); bo
 .page-scroll { overscroll-behavior:contain; }
 .page-content { margin:0 auto; padding:72px 32px 40px; overflow-wrap:anywhere; }
 .page-content-preserved { padding:80px 40px 32px; }
+/* Safe optical centering for hero / landing / empty-state pages:
+   flex-column scroll container + margin-block:auto on inner block (NEVER bare justify-content:center),
+   with subtle bottom optical lift (~45-47% down 1440x950) and guaranteed >=24px clearance below
+   the 48px drag strip on short viewports so top content never clips. */
+.page-shell-centered > .page-scroll { display:flex; flex-direction:column; }
+.page-shell-centered > .page-scroll > .page-content,
+.page-shell-centered > .page-scroll > .page-content.page-content-preserved {
+  width:100%;
+  margin:auto;
+  padding-top:72px;
+  padding-bottom:clamp(56px, 9vh, 104px);
+}
+/* Fill mode for tabbed/filtered views whose header stays top-anchored while an empty body
+   below expands to optically center its empty-state stage. */
+.page-shell-fill > .page-scroll { display:flex; flex-direction:column; }
+.page-shell-fill > .page-scroll > .page-content {
+  width:100%;
+  flex:1 0 auto;
+  display:flex;
+  flex-direction:column;
+}
+.page-empty-stage {
+  flex:1 0 auto;
+  display:flex;
+  flex-direction:column;
+  width:100%;
+}
+.page-empty-stage-body {
+  margin:auto;
+  width:100%;
+  max-width:440px;
+  padding:var(--space-6) var(--space-4) clamp(48px, 10vh, 104px);
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  text-align:center;
+  gap:var(--space-3);
+}
+.page-empty-stage-icon {
+  width:44px;
+  height:44px;
+  border-radius:var(--radius-lg);
+  border:1px solid var(--line);
+  background:var(--panel);
+  color:var(--muted);
+  display:grid;
+  place-items:center;
+}
+.page-empty-stage-title {
+  margin:0;
+  font-size:var(--text-body);
+  line-height:var(--lh-body);
+  font-weight:500;
+  color:var(--ink);
+}
+.page-empty-stage-sub {
+  margin:0;
+  font-size:var(--text-caption);
+  line-height:1.7;
+  color:var(--muted);
+}
 .page-description { margin:0 0 24px; max-width:640px; }
 .page-description p { margin:0; font-size:13px; line-height:1.7; }
 .subpage-disclosure { color:var(--muted); font-size:13px; }
@@ -3299,13 +3360,14 @@ html[data-theme="dark"] .kdna-space-primary { background: var(--accent-fill); bo
 /* Settings and connectors share horizontal section navigation: no second sidebar. */
 .page-shell.has-subnav { flex-direction:column; }
 .page-shell .page-subnav, .app.nav-collapsed .page-shell .page-subnav {
- display:flex; width:auto; flex-shrink:0; gap:4px; padding:56px 24px 10px;
+ display:flex; width:auto; flex-shrink:0; gap:4px;
+ padding:56px max(12px, calc((100% - var(--page-col-max, 56rem)) / 2 + 20px)) 10px;
  border-right:0; border-bottom:1px solid var(--line); background:transparent; overflow-x:auto;
 }
 .page-subnav > h1, .page-subnav > div:first-child { display:none; }
 .page-shell .page-subnav button { width:auto; flex-shrink:0; white-space:nowrap; padding:8px 12px; }
 .page-subnav button > span:last-child:not(:first-child) { margin-left:8px; }
-.has-subnav .page-content { padding-top:24px; }
+.has-subnav .page-content { padding-top:32px; padding-bottom:56px; }
 .settings-general > div { border-radius:0; border-width:0 0 1px; background:transparent; padding:20px 0; margin:0; }
 .settings-general > .page-description { padding-top:0; border:0; }
 .settings-general .seg { max-width:360px; }
@@ -3711,6 +3773,7 @@ html[data-theme="dark"] .kdna-space-primary { background: var(--accent-fill); bo
 /* Project creation starts with a choice; the form and conversation follow separately. */
 .project-creation-welcome-content { width: min(100%, 964px); }
 .project-creation-welcome { margin-block: clamp(var(--space-6), 4vh, var(--space-9)) var(--space-8); text-align: center; }
+.project-creation-welcome-page.page-shell-centered .project-creation-welcome { margin-block: 0; }
 .project-creation-introduction { max-width: 680px; margin-inline: auto; text-align: center; }
 .project-creation-introduction h2 { margin: 0; font-size: var(--text-display); line-height: var(--lh-title); font-weight: 600; letter-spacing: var(--tracking-tight); text-wrap: balance; }
 .project-creation-introduction > p { margin: var(--space-4) 0 0; color: var(--muted); font-size: var(--text-body); line-height: 1.8; text-wrap: pretty; }

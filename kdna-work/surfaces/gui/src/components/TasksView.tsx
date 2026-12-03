@@ -428,9 +428,9 @@ export function TasksView({
             />
           )}
           {snap.state === "empty" && (
-            <div className={CARD + " p-t4"} data-testid="tasks-empty">
-              <div className="text-body text-ink">{t("tasks.emptyTitle")}</div>
-              <p className="text-caption text-muted mt-t1">{t("tasks.emptyHow")}</p>
+            <div className={CARD + " py-t8 px-t6 text-center"} data-testid="tasks-empty">
+              <div className="text-body font-medium text-ink">{t("tasks.emptyTitle")}</div>
+              <p className="text-caption text-muted mt-t2">{t("tasks.emptyHow")}</p>
             </div>
           )}
           {snap.state === "ready" && (

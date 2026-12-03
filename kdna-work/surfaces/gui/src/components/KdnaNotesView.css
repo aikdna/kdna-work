@@ -13,6 +13,11 @@
   gap: var(--space-5);
 }
 
+.knotes-page.is-empty {
+  max-width: 780px;
+  padding: 0;
+}
+
 .knotes-page * {
   box-sizing: border-box;
 }

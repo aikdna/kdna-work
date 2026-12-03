@@ -28,7 +28,7 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--space-6) var(--space-6) var(--space-9);
+  padding: var(--space-8) var(--space-6) var(--space-9);
 }
 
 .soul-screen {
@@ -369,7 +369,7 @@
 }
 
 .soul-empty-card {
-  padding: var(--space-5);
+  padding: var(--space-9) var(--space-6);
   border-radius: var(--radius-card);
   border: var(--hairline) dashed var(--line-strong);
   background: var(--paper);
@@ -377,6 +377,10 @@
   font-size: var(--text-caption);
   line-height: var(--lh-body);
   text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
 }
 
 /* Pending candidate cards */

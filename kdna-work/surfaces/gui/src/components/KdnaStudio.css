@@ -43,6 +43,7 @@
 
 /* ── Path-Specific Entry Setup ────────────────────────────────────────────── */
 .kdna-studio-entry-input { max-width: 760px; margin: 0 auto; padding: clamp(16px, 4vh, 36px) 0 28px; }
+.page-shell-centered .kdna-studio-entry-input { padding-block: 0; }
 .kdna-studio-entry-input-intro { max-width: 660px; color: var(--muted); font-size: 14px; line-height: 1.85; margin: 0 0 20px; }
 .kdna-entry-panel { display: flex; flex-direction: column; gap: 16px; }
 .kdna-entry-panel h3 { margin: 4px 0 0; font-size: 14px; font-weight: 600; }

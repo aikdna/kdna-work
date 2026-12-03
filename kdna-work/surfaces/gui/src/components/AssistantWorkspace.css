@@ -3,10 +3,12 @@
 .page-canvas > .page-scroll { display:flex; overflow:hidden; padding-top:48px; }
 .page-canvas .page-content { display:flex; flex:1; width:100%; min-width:0; min-height:0; padding:0; margin:0; max-width:none; }
 
-/* Super Assistant welcome canvas + centered unified composer when conversation has no history yet */
-.main-column.is-assistant-empty { justify-content:center; padding-bottom:6vh; }
-.main-column.is-assistant-empty > .main-scroll { flex:0 0 auto; overflow:visible; padding:0 28px 26px; }
-.main-column.is-assistant-empty > .composer-dock { flex:none; padding:0 28px; }
+/* Super Assistant welcome canvas + centered unified composer when conversation has no history yet.
+   Uses safe flex auto-margin optical centering (never bare justify-content: center) so short
+   viewports scroll cleanly with zero top clipping while tall viewports hold ~46% optical center. */
+.main-column.is-assistant-empty { justify-content:flex-start; overflow-y:auto; padding-top:24px; padding-bottom:clamp(40px, 8vh, 84px); }
+.main-column.is-assistant-empty > .main-scroll { flex:0 0 auto; overflow:visible; margin-top:auto; padding:0 28px 26px; }
+.main-column.is-assistant-empty > .composer-dock { flex:none; margin-bottom:auto; padding:0 28px; }
 .main-column.is-assistant-empty .assistant-composer { padding:0; }
 .main-column.is-assistant-empty .assistant-composer .composer { max-width:660px; margin:0 auto; background:var(--panel); border-color:var(--line-strong); box-shadow:var(--shadow-1); }
 

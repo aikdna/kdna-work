@@ -15,7 +15,7 @@ export function ProjectCreationWelcome({ onBack, onAssistant, onCustom }: {
   useEffect(() => { introduction.current?.focus({ preventScroll: true }); }, []);
 
   return (
-    <PageShell className="project-creation-welcome-page" width="project-creation-welcome-content" testId="project-creation-welcome">
+    <PageShell centered className="project-creation-welcome-page" width="project-creation-welcome-content" testId="project-creation-welcome">
       <PageTitle>{t("shell.newProject")}</PageTitle>
       <PageBack label={t("common.back")} testId="project-creation-back" onClick={onBack} />
       <section className="project-creation-welcome" aria-labelledby={headingId}>

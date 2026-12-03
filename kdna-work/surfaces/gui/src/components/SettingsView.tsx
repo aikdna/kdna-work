@@ -597,7 +597,12 @@ function VoiceInputSection() {
       />
 
       {!desktop ? (
-        <div className={CARD + " p-4 text-body text-muted"}>{t("shell.voiceDesktopOnly")}</div>
+        <div className={CARD + " py-10 px-6 flex flex-col items-center text-center gap-3"}>
+          <span className="page-empty-stage-icon" aria-hidden="true">
+            <Icon name="mic" size={20} />
+          </span>
+          <p className="text-body text-muted max-w-md">{t("shell.voiceDesktopOnly")}</p>
+        </div>
       ) : (
         <div className="space-y-4">
           <div className="rounded-tokmd border border-okLine bg-okSoft px-4 py-3 text-caption text-ok">

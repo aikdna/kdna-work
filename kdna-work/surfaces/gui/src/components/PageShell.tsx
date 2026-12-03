@@ -28,17 +28,30 @@ export function PageAction({label, className = "", children, ...props}: Componen
 export function PageRefresh({label, onClick, disabled, testId}: {label:string; onClick:()=>void; disabled?:boolean; testId?:string}) {
   return <PageActions><button type="button" className="page-action" aria-label={label} title={label} onClick={onClick} disabled={disabled} data-testid={testId}><Icon name="refresh" size={16}/></button></PageActions>;
 }
-export function PageShell({ lead, trail, subnav, width = "max-w-4xl", testId, children, preserveBodyTop = false, canvas = false, hidden = false, className = "", style }: {
+const PAGE_WIDTH_MAX: Record<string, string> = {
+  "max-w-xl": "36rem",
+  "max-w-2xl": "42rem",
+  "max-w-3xl": "48rem",
+  "max-w-4xl": "56rem",
+  "max-w-5xl": "64rem",
+  "max-w-6xl": "72rem",
+};
+
+export function PageShell({ lead, trail, subnav, width = "max-w-4xl", testId, children, preserveBodyTop = false, canvas = false, centered = false, fill = false, hidden = false, className = "", style }: {
   lead?: ReactNode; trail?: ReactNode; subnav?: ReactNode; width?: string;
   testId?: string; children: ReactNode; preserveBodyTop?: boolean;
-  canvas?: boolean; hidden?: boolean;
+  canvas?: boolean; centered?: boolean; fill?: boolean; hidden?: boolean;
   /** 这一页自己的类/样式（例如"右侧显示区开着时，顶栏也要让开那条宽"）。 */
   className?: string; style?: React.CSSProperties;
 }) {
   const [title, setTitle] = useState<HTMLDivElement | null>(null);
   const [back, setBack] = useState<HTMLDivElement | null>(null);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
-  return <div hidden={hidden} style={style} className={`page-shell relative flex-1 min-w-0 flex bg-paper${subnav ? " has-subnav" : ""}${canvas ? " page-canvas" : ""}${className ? ` ${className}` : ""}`}>
+  const colMax = PAGE_WIDTH_MAX[width];
+  const shellStyle = colMax
+    ? ({ "--page-col-max": colMax, ...style } as React.CSSProperties)
+    : style;
+  return <div hidden={hidden} style={shellStyle} className={`page-shell relative flex-1 min-w-0 flex bg-paper${subnav ? " has-subnav" : ""}${canvas ? " page-canvas" : ""}${centered ? " page-shell-centered" : ""}${fill ? " page-shell-fill" : ""}${className ? ` ${className}` : ""}`}>
     <div className="page-drag-strip" onPointerDown={e => { if (e.button === 0) startWindowDrag(); }}>
       <div className="page-back-slot" ref={setBack} onPointerDown={e => e.stopPropagation()}/>
       {lead && <div className="page-lead" onPointerDown={e => e.stopPropagation()}>{lead}</div>}

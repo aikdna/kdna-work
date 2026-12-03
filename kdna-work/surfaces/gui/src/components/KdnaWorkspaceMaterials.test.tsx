@@ -116,7 +116,7 @@ describe("KdnaWorkspace materials & pillars integration", () => {
     expect(await screen.findByTestId("kdna-notes-view")).toBeTruthy();
   });
 
-  it("renders decluttered Creation Studio landing with crisp headline, zero subtitle/badge pills, and 判断库 link", async () => {
+  it("renders decluttered Creation Studio landing with crisp headline, zero subtitle/badge pills, and no redundant bottom 判断库 link", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, assets: [], sessions: [] }) })),
@@ -130,6 +130,6 @@ describe("KdnaWorkspace materials & pillars integration", () => {
     );
     expect(container.querySelector(".kdna-page-intro-description")).toBeNull();
     expect(container.querySelectorAll(".kdna-start-card-badge")).toHaveLength(0);
-    expect(screen.getByTestId("kdna-browse").textContent?.trim()).toBe("判断库");
+    expect(screen.queryByTestId("kdna-browse")).toBeNull();
   });
 });

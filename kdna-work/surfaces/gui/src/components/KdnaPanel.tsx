@@ -84,6 +84,7 @@ export function KdnaPanel({
   const { t } = useTranslation();
   const [workspaceView, setWorkspaceView] = useState("manage");
   const [panelOverlay, setPanelOverlay] = useState<"none" | "soul" | "notes">("none");
+  const [notesEmpty, setNotesEmpty] = useState(true);
   const [studioSeed, setStudioSeed] = useState<CreationStudioSeed | null>(null);
   const [forwardedRequest, setForwardedRequest] = useState<KdnaWorkspaceRequest | undefined>(undefined);
   const [workspaceExternalOpen, setWorkspaceExternalOpen] = useState<
@@ -310,12 +311,16 @@ export function KdnaPanel({
   const isReaderView = panelOverlay === "none" && workspaceView === "reader";
   const isSoulView = panelOverlay === "soul";
   const isStudioView = panelOverlay === "none" && workspaceView === "studio";
+  const isCenteredView =
+    (panelOverlay === "none" && (workspaceView === "create" || workspaceView === "create-input")) ||
+    (panelOverlay === "notes" && notesEmpty);
   const showLibraryTrail =
     panelOverlay === "notes" || (panelOverlay === "none" && workspaceView !== "manage" && !isReaderView);
 
   return (
     <PageShell
       preserveBodyTop
+      centered={isCenteredView}
       testId="kdna-panel"
       width="max-w-6xl"
       className={`kdna-mode-shell${
@@ -365,6 +370,7 @@ export function KdnaPanel({
         <KdnaNotesView
           active={active && panelOverlay === "notes"}
           onStartCreationFromNotes={handleStartCreationFromNotes}
+          onEmptyChange={setNotesEmpty}
         />
       )}
 

@@ -1358,13 +1358,6 @@ export function KdnaWorkspace({
                   </button>
                 ))}
               </div>
-
-              <div className="kdna-studio-home-links">
-                <button type="button" onClick={() => setView("manage")} data-testid="kdna-browse">
-                  <Icon name="book" size={15} />
-                  {t("kdnaSpace.pillarLibrary")}
-                </button>
-              </div>
             </div>
           </section>
         )}

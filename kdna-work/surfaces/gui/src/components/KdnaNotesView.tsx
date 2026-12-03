@@ -31,6 +31,7 @@ export interface NotesStudioSeedPayload {
 export interface KdnaNotesViewProps {
   active?: boolean;
   onStartCreationFromNotes?: (seed: NotesStudioSeedPayload) => void;
+  onEmptyChange?: (empty: boolean) => void;
 }
 
 const UNDO_WINDOW_SECONDS = 8;
@@ -45,6 +46,7 @@ const UNDO_WINDOW_SECONDS = 8;
 export function KdnaNotesView({
   active = true,
   onStartCreationFromNotes,
+  onEmptyChange,
 }: KdnaNotesViewProps) {
   const { t, i18n } = useTranslation();
 
@@ -316,9 +318,14 @@ export function KdnaNotesView({
   };
 
   const hasDraft = draftText.trim().length > 0;
+  const isEmptyHome = notes.length === 0 && domains.length === 0 && !error && !creatingDomain;
+
+  useEffect(() => {
+    onEmptyChange?.(isEmptyHome);
+  }, [isEmptyHome, onEmptyChange]);
 
   return (
-    <section className="knotes-page" data-testid="kdna-notes-view">
+    <section className={`knotes-page${isEmptyHome ? " is-empty" : ""}`} data-testid="kdna-notes-view">
       {/* Header */}
       <header className="knotes-head">
         <div>

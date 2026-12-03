@@ -435,7 +435,10 @@ export function EmployeeRosterView({
   );
   if(historicalProject)return <ProjectDetailView selection={historicalProject} readOnly backLabel={t("projectNav.backEmployees")} onBack={()=>setHistoricalProject(null)}/>;
   return (
-    <PageShell testId="employee-roster">
+    <PageShell
+      centered={rows.state === "empty" && !showCreate && !projectTeamsOpen}
+      testId="employee-roster"
+    >
       <PageTitle>{t("roster.title")}</PageTitle>
       <PageRefresh label={t("common.refresh")} onClick={() => {load(); if (openId) loadDetail(openId);}} testId="employee-roster-refresh" />
       <header className="work-home-header" data-testid="work-home-intro-employees">

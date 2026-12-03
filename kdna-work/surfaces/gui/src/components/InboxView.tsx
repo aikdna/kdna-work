@@ -262,8 +262,8 @@ export function InboxView({
   const routingLabel = routingName ? `#${routingName}` : routing;
 
   return (
-    <PageShell>
-      <div onClickCapture={() => { autoFocusAllowed.current = false; }} onFocusCapture={event => {
+    <PageShell fill>
+      <div className="flex-1 flex flex-col" onClickCapture={() => { autoFocusAllowed.current = false; }} onFocusCapture={event => {
         // Keyboard navigation can express intent before a button is activated.
         // Do not treat our own one-time focus placement as a manual navigation.
         if (event.target !== focusRef.current) autoFocusAllowed.current = false;
@@ -386,8 +386,15 @@ export function InboxView({
           ) : (
             <>
               {visible.length === 0 ? (
-                <div className="manage-empty">
-                  {tab === "results" ? t("inbox.resultsEmpty") : pendingCount === 0 ? t("inbox.empty") : t("inbox.emptyFilter")}
+                <div className="page-empty-stage">
+                  <div className="manage-empty page-empty-stage-body">
+                    <span className="page-empty-stage-icon" aria-hidden="true">
+                      <Icon name="inbox" size={20} />
+                    </span>
+                    <p className="page-empty-stage-title">
+                      {tab === "results" ? t("inbox.resultsEmpty") : pendingCount === 0 ? t("inbox.empty") : t("inbox.emptyFilter")}
+                    </p>
+                  </div>
                 </div>
               ) : null}
 

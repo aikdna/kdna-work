@@ -178,9 +178,9 @@ export function AccountSection({
   // ---- state: signed out + wall live — native sign-in card ------------------
   return (
     <div className="space-y-t4" data-testid="account-wall">
-      <div className={CARD + " p-t4"}>
+      <div className={CARD + " p-t6"}>
         <div className="text-body font-semibold">{t("account.title")}</div>
-        <p className="text-caption text-muted mt-t1">{t("account.sub")}</p>
+        <p className="text-caption text-muted mt-t1 leading-relaxed">{t("account.sub")}</p>
 
         {error && (
           <p className="text-caption text-danger mt-t2" role="alert" data-testid="account-error">
@@ -188,11 +188,11 @@ export function AccountSection({
           </p>
         )}
 
-        <div className="mt-t3">
+        <div className="mt-t4">
           {cloudGated ? (
-            <div className="rounded-lg border border-line bg-paper p-t3" data-testid="account-cloud-gated">
+            <div className="rounded-tokmd border border-line bg-paper p-t4" data-testid="account-cloud-gated">
               <div className="text-body font-medium text-ink">{t("account.cloudGatedTitle")}</div>
-              <p className="text-caption text-muted mt-t1">{t("account.cloudGatedNote")}</p>
+              <p className="text-caption text-muted mt-t2 leading-relaxed">{t("account.cloudGatedNote")}</p>
             </div>
           ) : (
             <AccountSignIn

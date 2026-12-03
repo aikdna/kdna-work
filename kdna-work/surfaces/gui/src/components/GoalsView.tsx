@@ -523,7 +523,7 @@ function GoalWorkspaceView({ sessionId, onOpenWork }: { sessionId?: string; onOp
   const adoptionPct = offered > 0 ? Math.round((adopted / offered) * 100) : null;
 
   return (
-    <PageShell>
+    <PageShell centered={allEmpty}>
       <PageTitle>{t("shell.goals")}</PageTitle>
       <PageRefresh
         label={t("common.refresh")}

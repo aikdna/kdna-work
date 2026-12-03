@@ -140,7 +140,7 @@ export function ScheduledView({ onOpenRun, onRunNow, initialOpenId }: Props) {
   const empty = tasks.state === "empty";
 
   return (
-    <PageShell>
+    <PageShell centered={empty && !showForm}>
       <PageTitle>{t("shell.automations")}</PageTitle>
       <header className="work-home-header" data-testid="work-home-intro-automations">
         <div className="work-home-header-copy">
