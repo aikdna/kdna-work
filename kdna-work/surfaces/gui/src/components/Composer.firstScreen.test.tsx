@@ -246,7 +246,11 @@ describe("Composer first screen (D2–D4)", () => {
     const card2 = wrap2.querySelector(":scope > .composer");
     expect(card2).toBeTruthy();
     expect(wrap2.firstElementChild).toBe(card2);
-    expect(card2?.nextElementSibling).toBe(screen.getByTestId("work-judgment-control"));
+    const below = screen.getByTestId("composer-below");
+    expect(card2?.nextElementSibling).toBe(below);
+    expect(below.className).toContain("max-w-3xl");
+    expect(below.className).toContain("mx-auto");
+    expect(below.contains(screen.getByTestId("work-judgment-control"))).toBe(true);
   });
 });
 

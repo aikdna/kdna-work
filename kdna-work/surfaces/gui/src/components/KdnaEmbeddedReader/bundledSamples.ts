@@ -198,6 +198,8 @@ export async function selectBundledSample(
       const fileName = sanitizeReaderFileName(claimed.fileName, `${cleanSlug}.kdna`);
       const sizeBytes = typeof claimed.sizeBytes === "number" ? claimed.sizeBytes : 0;
       const sha256 = typeof claimed.sha256 === "string" ? claimed.sha256 : "";
+      const isEn = cleanSlug.endsWith("-en") || cleanSlug === "en" || /\.en\.kdna$/i.test(fileName);
+      const displayTitle = isEn ? "KDNA Whitepaper" : "KDNA 白皮书";
       return {
         slug: cleanSlug,
         fileName,
@@ -208,6 +210,8 @@ export async function selectBundledSample(
           kind: "selection",
           selectionId: claimed.selectionId,
           fileName,
+          title: displayTitle,
+          builtIn: true,
           sizeBytes,
           sha256: sha256 || undefined,
         },
@@ -254,6 +258,9 @@ export async function selectBundledSample(
       );
       const sha256 =
         matched?.sha256 || res.headers?.get?.("x-kdna-sha256") || "";
+      const displayTitle =
+        (langParam === "en" ? matched?.titleEn || matched?.title : matched?.title) ||
+        (langParam === "en" ? "KDNA Whitepaper" : "KDNA 白皮书");
       return {
         slug: matched?.slug || cleanSlug,
         fileName,
@@ -264,6 +271,8 @@ export async function selectBundledSample(
           kind: "bytes",
           fileName,
           bytes,
+          title: displayTitle,
+          builtIn: true,
           sha256: sha256 || undefined,
         },
       };

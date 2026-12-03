@@ -12,12 +12,16 @@ import {
   libraryEncyclopediaRawBytes,
   libraryInstall,
   libraryPersonalAssets,
+  libraryProtectedImport,
+  libraryProtectedInspect,
   libraryStatus,
   libraryUninstall,
   type LibraryAssetEntry,
   type LibraryCatalogItem,
   type LibraryInstallFailure,
-  type LibraryStatus,
+  type ProtectedCreateResult,
+  type ProtectedInspectResult,
+  type ProtectedSlot,
 } from "../api";
 import {
   listTasksUsingAsset,
@@ -28,14 +32,30 @@ import { listConsolidationProposals } from "../api/memoryConsolidation";
 import { getSoulStatus, type SoulStatus } from "../api/soulMemoryNotes";
 import { selectBundledSample } from "./KdnaEmbeddedReader";
 import type { ReaderSourceDescriptor } from "./KdnaEmbeddedReader/kdnaReaderTypes";
-import { displayPersonalTitle, protectedEntry } from "./KdnaPersonalCopy";
+import {
+  displayPersonalTitle,
+  personalErrorKey,
+  protectedEntry,
+  recoverySlotIndex,
+} from "./KdnaPersonalCopy";
+import { KdnaPersonalRecoveryPanel } from "./KdnaPersonalRecoveryPanel";
 import "./KdnaRealLibrary.css";
 import "./KdnaPersonal.css";
 
 // Deprecated fallback export retained solely for KdnaReaderHost's mock-backend legacy fallback.
 export { KdnaRealReader } from "./KdnaLegacyReaderFallback";
 
-type LibraryFilter = "all" | "personal" | "domain" | "official" | "local";
+export type AssetAccessKind = "open" | "encrypted" | "licensed";
+type LibraryFilter = "all" | "open" | "encrypted";
+
+export function resolveAssetAccessKind(entry: LibraryAssetEntry): AssetAccessKind {
+  if (protectedEntry(entry)) return "encrypted";
+  const src = (entry.source || "").toLowerCase();
+  if (src === "online-license" || src === "licensed" || src === "remote-license") {
+    return "licensed";
+  }
+  return "open";
+}
 
 function compareVersionDesc(a: string, b: string): number {
   const partsA = a.split(".").map((segment) => Number.parseInt(segment, 10));
@@ -116,6 +136,18 @@ function isSoulAsset(entry: LibraryAssetEntry): boolean {
   return id.includes(":soul:") || id.endsWith(":soul");
 }
 
+function isWhitepaperCatalogItem(item: LibraryCatalogItem): boolean {
+  const slug = (item.slug || "").toLowerCase();
+  const id = (item.asset_id || "").toLowerCase();
+  const title = `${item.title || ""} ${item.title_zh || ""} ${item.title_en || ""}`.toLowerCase();
+  return (
+    slug.includes("whitepaper") ||
+    id.includes("whitepaper") ||
+    title.includes("whitepaper") ||
+    title.includes("白皮书")
+  );
+}
+
 type LibraryCardCopy = {
   versionCount: (count: number) => string;
   versionSelectLabel: string;
@@ -168,16 +200,27 @@ type AttributionEntryState = {
   data?: AssetTaskAttributionResult;
 };
 
+type ProtectedImportModalState = {
+  path: string;
+  inspection: ProtectedInspectResult;
+  code: string;
+  label: string;
+  busy: boolean;
+  error: string;
+  result: ProtectedCreateResult | null;
+  copiedRecovery: boolean;
+};
+
 const DEFAULT_EXEMPLAR_FALLBACK: LibraryCatalogItem[] = [
   {
     slug: "human-writing-system",
     asset_id: "asset:human-writing-system",
     version: "1.0.1",
     title: "Human Writing System",
-    title_zh: "人性化写作判断体系",
+    title_zh: "「活人感写作」判断系统",
     title_en: "Human Writing System",
-    summary_zh: "去除 AI 模板腔、建立真实沟通节奏与表达张力的官方 Apache-2.0 判断示例。",
-    summary_en: "Official Apache-2.0 judgment exemplar for authentic, non-robotic writing craft.",
+    summary_zh: "去除模板腔与机械感，在清晰、克制与自然表达之间建立写作判断标准。",
+    summary_en: "Judgment standards for authentic, natural writing free of robotic phrasing.",
     domain: "writing",
     official: true,
   },
@@ -186,10 +229,10 @@ const DEFAULT_EXEMPLAR_FALLBACK: LibraryCatalogItem[] = [
     asset_id: "asset:code-review-system",
     version: "1.0.2",
     title: "Code Review System",
-    title_zh: "工程代码审查判断体系",
+    title_zh: "「代码审查」判断系统",
     title_en: "Code Review System",
-    summary_zh: "聚焦正确性、安全边界与可维护性的官方 Apache-2.0 代码审查判断示例。",
-    summary_en: "Official Apache-2.0 judgment exemplar for rigorous, high-signal code reviews.",
+    summary_zh: "围绕正确性、安全红线与可维护性做高信号代码审查，区分阻塞项与建议项。",
+    summary_en: "High-signal code review standards covering correctness, safety, and maintainability.",
     domain: "engineering",
     official: true,
   },
@@ -197,6 +240,7 @@ const DEFAULT_EXEMPLAR_FALLBACK: LibraryCatalogItem[] = [
 
 export function KdnaRealLibrarySection({
   active,
+  ownerId = "",
   refreshKey = 0,
   title,
   onOpen,
@@ -204,13 +248,12 @@ export function KdnaRealLibrarySection({
   onCreate,
   onCreateSoul,
   onOpenSoul,
+  onProtectAsset,
   onRerunTask,
-  onOpenLocalReader,
-  openReaderTabCount = 0,
-  onReturnToReader,
   onLibraryMutated,
 }: {
   active: boolean;
+  ownerId?: string;
   refreshKey?: number;
   title?: string;
   onOpen: (entry: LibraryAssetEntry) => void;
@@ -218,6 +261,7 @@ export function KdnaRealLibrarySection({
   onCreate?: () => void;
   onCreateSoul?: () => void;
   onOpenSoul?: () => void;
+  onProtectAsset?: (entry: LibraryAssetEntry) => void;
   onRerunTask?: (payload: AssetTaskRerunPayload) => void;
   onOpenLocalReader?: () => void;
   openReaderTabCount?: number;
@@ -228,7 +272,6 @@ export function KdnaRealLibrarySection({
   const isZh = (i18n.resolvedLanguage || i18n.language || "zh").toLowerCase().startsWith("zh");
   const cardCopy = getLibraryCardCopy(i18n.resolvedLanguage || i18n.language || "zh");
 
-  const [status, setStatus] = useState<LibraryStatus | null>(null);
   const [assets, setAssets] = useState<LibraryAssetEntry[]>([]);
   const [personalAssets, setPersonalAssets] = useState<LibraryAssetEntry[]>([]);
   const [soulStatus, setSoulStatus] = useState<SoulStatus | null>(null);
@@ -237,6 +280,7 @@ export function KdnaRealLibrarySection({
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<LibraryInstallFailure | "picker" | null>(null);
+  const [protectedImport, setProtectedImport] = useState<ProtectedImportModalState | null>(null);
 
   // Built-in Bilingual KDNA Whitepaper 1.0.2 state
   const [whitepaperLang, setWhitepaperLang] = useState<"zh-CN" | "en">(isZh ? "zh-CN" : "en");
@@ -249,12 +293,14 @@ export function KdnaRealLibrarySection({
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
 
-  // Search, filter pills, version switcher, attribution, uninstall & export
+  // Unified My Assets search, protection filter pills, version switcher, attribution, card overflow menu, recovery & delete
   const [searchQuery, setSearchQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState<LibraryFilter>("all");
   const [selectedVersions, setSelectedVersions] = useState<Record<string, string>>({});
   const [expandedAttribution, setExpandedAttribution] = useState<Record<string, boolean>>({});
   const [attributionMap, setAttributionMap] = useState<Record<string, AttributionEntryState>>({});
+  const [openMenuAssetId, setOpenMenuAssetId] = useState<string | null>(null);
+  const [recoveryTarget, setRecoveryTarget] = useState<LibraryAssetEntry | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<LibraryAssetEntry | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -264,14 +310,32 @@ export function KdnaRealLibrarySection({
   const visible = useRef(active);
   visible.current = active;
 
+  const formatDomainLabel = useCallback(
+    (raw?: string): string => {
+      const clean = (raw || "").trim();
+      if (!clean) return t("kdnaLibrary.real.domainUnclassified");
+      const key = clean.toLowerCase();
+      if (
+        key === "writing" ||
+        key === "engineering" ||
+        key === "personal" ||
+        key === "design" ||
+        key === "research" ||
+        key === "communication"
+      ) {
+        return t(`kdnaLibrary.real.domainLabels.${key}`);
+      }
+      return clean;
+    },
+    [t],
+  );
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [nextStatus, nextAssets] = await Promise.all([libraryStatus(), libraryAssets()]);
-      setStatus(nextStatus);
+      const [, nextAssets] = await Promise.all([libraryStatus(), libraryAssets()]);
       setAssets(Array.isArray(nextAssets.assets) ? nextAssets.assets : []);
       setError(null);
-      // Secondary non-blocking metadata hydration (personal Soul lookup, catalog, candidate count).
       const secondary: Promise<unknown>[] = [];
       if (typeof libraryPersonalAssets === "function") {
         secondary.push(
@@ -351,11 +415,32 @@ export function KdnaRealLibrarySection({
     if (!active) {
       setImporting(false);
       setImportError(null);
+      setOpenMenuAssetId(null);
+      setProtectedImport((prev) => (prev ? { ...prev, code: "" } : null));
     }
     return () => {
       importRequest.current = null;
     };
   }, [active]);
+
+  useEffect(() => {
+    if (!openMenuAssetId) return;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest?.(`[data-card-menu-owner="${CSS.escape(openMenuAssetId)}"]`)) {
+        setOpenMenuAssetId(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpenMenuAssetId(null);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenuAssetId]);
 
   const refreshCatalogOnline = async () => {
     if (catalogRefreshing) return;
@@ -381,11 +466,17 @@ export function KdnaRealLibrarySection({
     setWhitepaperBusy("open");
     setWhitepaperError(null);
     const slug = whitepaperLang === "en" ? "kdna-whitepaper-en" : "kdna-whitepaper";
+    const displayTitle =
+      whitepaperLang === "en" ? t("kdnaReader.whitepaperTitleEn") : t("kdnaReader.whitepaperTitleZh");
     try {
       try {
         const bundled = await selectBundledSample(slug);
         if (bundled?.openInput && onOpenExternal) {
-          onOpenExternal(bundled.openInput);
+          onOpenExternal({
+            ...bundled.openInput,
+            title: bundled.openInput.title || displayTitle,
+            builtIn: true,
+          });
           return;
         }
       } catch {
@@ -397,6 +488,8 @@ export function KdnaRealLibrarySection({
           kind: "bytes",
           fileName: res.fileName,
           bytes: res.bytes,
+          title: displayTitle,
+          builtIn: true,
           sha256: res.sha256,
         });
         return;
@@ -468,6 +561,7 @@ export function KdnaRealLibrarySection({
   }, []);
 
   const toggleAttribution = (assetId: string, version: string) => {
+    setOpenMenuAssetId(null);
     const nextOpen = !expandedAttribution[assetId];
     setExpandedAttribution((current) => ({ ...current, [assetId]: nextOpen }));
     if (nextOpen) {
@@ -506,6 +600,28 @@ export function KdnaRealLibrarySection({
       if (result.ok) {
         onOpen(result.entry);
         onLibraryMutated?.();
+      } else if (result.reason === "protected") {
+        // Auto-detect encrypted .kdna and transition smoothly into unlock/import modal.
+        try {
+          const inspected = await libraryProtectedInspect(chosen);
+          if (!current()) return;
+          if (inspected?.ok) {
+            setProtectedImport({
+              path: chosen,
+              inspection: inspected,
+              code: "",
+              label: "",
+              busy: false,
+              error: "",
+              result: null,
+              copiedRecovery: false,
+            });
+            return;
+          }
+        } catch {
+          // Fall through to protected notice below when inspection endpoint is unavailable.
+        }
+        if (current()) setImportError("protected");
       } else {
         setImportError(result.reason);
       }
@@ -519,7 +635,69 @@ export function KdnaRealLibrarySection({
     }
   };
 
+  const submitProtectedImport = async () => {
+    if (!protectedImport || protectedImport.busy || !protectedImport.code.trim()) return;
+    const { path, inspection, code, label } = protectedImport;
+    const slots: ProtectedSlot[] = inspection.slots || [];
+    const hasRecovery =
+      inspection.has_recovery === true ||
+      (inspection.has_recovery !== false && slots.some((slot) => slot.slot === "recovery"));
+    const passwordSlot = slots.find((slot) => slot.slot === "password");
+    const isPasswordRewrap = !hasRecovery && Boolean(passwordSlot);
+    if (!hasRecovery && !isPasswordRewrap) return;
+
+    setProtectedImport((prev) => (prev ? { ...prev, busy: true, error: "" } : null));
+    try {
+      const out = await libraryProtectedImport(
+        isPasswordRewrap
+          ? {
+              path,
+              password: code,
+              slot_index: passwordSlot?.index,
+              label: label.trim() || undefined,
+              rewrap_to_vault: true,
+            }
+          : {
+              path,
+              recovery_code: code,
+              slot_index: recoverySlotIndex(inspection.slots) ?? undefined,
+              label: label.trim() || undefined,
+            },
+      );
+      if (!visible.current) return;
+      if (!out?.ok) {
+        setProtectedImport((prev) =>
+          prev
+            ? { ...prev, busy: false, code: "", error: t(personalErrorKey(out?.code)) }
+            : null,
+        );
+        return;
+      }
+      setProtectedImport((prev) =>
+        prev
+          ? { ...prev, busy: false, code: "", error: "", result: out, copiedRecovery: false }
+          : null,
+      );
+      await load();
+      onLibraryMutated?.();
+    } catch {
+      if (visible.current) {
+        setProtectedImport((prev) =>
+          prev
+            ? {
+                ...prev,
+                busy: false,
+                code: "",
+                error: t("kdnaPersonal.errors.KDNA_PROTECTION_UNKNOWN"),
+              }
+            : null,
+        );
+      }
+    }
+  };
+
   const handleExportAsset = async (entry: LibraryAssetEntry) => {
+    setOpenMenuAssetId(null);
     const key = `${entry.asset_id}@${entry.version}`;
     if (exportingKey) return;
     setExportingKey(key);
@@ -580,24 +758,29 @@ export function KdnaRealLibrarySection({
     return [...candidates].sort((a, b) => compareVersionDesc(a.version, b.version))[0];
   }, [allMergedAssets]);
 
+  // Filter built-in KDNA Whitepaper out of Featured Official Exemplars (it already sits in top Hero Shelf).
+  const displayCatalogItems = useMemo(
+    () => catalogItems.filter((item) => !isWhitepaperCatalogItem(item)),
+    [catalogItems],
+  );
+
   const catalogAssetIds = useMemo(
     () => new Set(catalogItems.map((item) => item.asset_id)),
     [catalogItems],
   );
 
-  const visibleAssets = useMemo(
-    () => assets.filter((entry) => !protectedEntry(entry) || entry.visibility === "visible"),
-    [assets],
+  // Unified user library: merges plaintext domain assets & encrypted personal assets (excluding pinned Soul KDNA).
+  const unifiedUserAssets = useMemo(
+    () => allMergedAssets.filter((entry) => !isSoulAsset(entry)),
+    [allMergedAssets],
   );
 
   const filteredAssets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return visibleAssets.filter((entry) => {
-      if (activeFilter === "personal" && !protectedEntry(entry)) return false;
-      if (activeFilter === "domain" && (protectedEntry(entry) || isOfficialAsset(entry, catalogAssetIds)))
-        return false;
-      if (activeFilter === "official" && !isOfficialAsset(entry, catalogAssetIds)) return false;
-      if (activeFilter === "local" && entry.state === "disabled") return false;
+    return unifiedUserAssets.filter((entry) => {
+      const accessKind = resolveAssetAccessKind(entry);
+      if (activeFilter === "open" && accessKind !== "open") return false;
+      if (activeFilter === "encrypted" && accessKind !== "encrypted") return false;
       if (!q) return true;
       return [
         entry.title,
@@ -610,98 +793,87 @@ export function KdnaRealLibrarySection({
         .filter(Boolean)
         .some((val) => String(val).toLowerCase().includes(q));
     });
-  }, [visibleAssets, activeFilter, searchQuery, catalogAssetIds]);
+  }, [unifiedUserAssets, activeFilter, searchQuery]);
 
   const groupedAssets = useMemo(() => groupAssetsById(filteredAssets), [filteredAssets]);
 
   const filterPills: Array<{ id: LibraryFilter; labelKey: string }> = [
     { id: "all", labelKey: "kdnaLibrary.real.filterAll" },
-    { id: "personal", labelKey: "kdnaLibrary.real.filterPersonal" },
-    { id: "domain", labelKey: "kdnaLibrary.real.filterDomain" },
-    { id: "official", labelKey: "kdnaLibrary.real.filterOfficial" },
-    { id: "local", labelKey: "kdnaLibrary.real.filterLocal" },
+    { id: "open", labelKey: "kdnaLibrary.real.filterOpen" },
+    { id: "encrypted", labelKey: "kdnaLibrary.real.filterPersonal" },
   ];
+
+  const protectedSlots: ProtectedSlot[] = protectedImport?.inspection.slots || [];
+  const protectedHasRecovery =
+    protectedImport?.inspection.has_recovery === true ||
+    (protectedImport?.inspection.has_recovery !== false &&
+      protectedSlots.some((slot) => slot.slot === "recovery"));
+  const protectedPasswordSlot = protectedSlots.find((slot) => slot.slot === "password");
+  const protectedIsPasswordRewrap = !protectedHasRecovery && Boolean(protectedPasswordSlot);
 
   return (
     <section className="kdna-real-library" data-testid="kdna-real-library-section">
-      {/* Header */}
+      {/* Minimal Header: Title + Single Unified Primary Action (+ subtle icon-only refresh) */}
       <div className="kdna-real-header">
         <div>
           <h2>{title || t("kdnaLibrary.real.libraryTitle")}</h2>
           <p className="kdna-real-hint">{t("kdnaLibrary.real.librarySubtitle")}</p>
         </div>
         <div className="kdna-real-actions">
-          {openReaderTabCount > 0 && onReturnToReader && (
-            <button
-              type="button"
-              className="kdna-real-refresh"
-              data-testid="kdna-return-to-reader"
-              onClick={onReturnToReader}
-            >
-              {t("kdnaReader.returnToReader", { count: openReaderTabCount })}
-            </button>
-          )}
-          {onOpenLocalReader && (
-            <button
-              type="button"
-              className="kdna-real-refresh"
-              data-testid="kdna-open-local-reader"
-              onClick={onOpenLocalReader}
-            >
-              {t("kdnaReader.openLocal")}
-            </button>
-          )}
           <button
             type="button"
-            className="kdna-real-refresh kdna-real-import"
+            className="kdna-real-import-primary"
             data-testid="kdna-real-import"
             onClick={() => void importAsset()}
             disabled={!active || importing}
             aria-busy={importing}
           >
-            {importing && (
+            {importing ? (
               <span aria-hidden="true">
                 <Spinner />
               </span>
+            ) : (
+              <Icon name="plus" size={14} />
             )}
-            {t("kdnaLibrary.real.import")}
+            <span>{t("kdnaLibrary.real.import")}</span>
           </button>
           <button
             type="button"
-            className="kdna-real-refresh"
+            className="kdna-real-icon-btn"
             data-testid="kdna-real-refresh"
+            aria-label={t("kdnaLibrary.real.refresh")}
+            title={t("kdnaLibrary.real.refresh")}
             onClick={() => void load()}
             disabled={loading}
           >
-            {t("kdnaLibrary.real.refresh")}
+            <Icon name="refresh" size={15} />
           </button>
         </div>
       </div>
 
-      {/* Top Hero Shelf: Book #1 Soul KDNA + Book #2 Built-in Bilingual Whitepaper 1.0.2 */}
+      {/* Top Featured Shelf: Soul KDNA + Built-in Bilingual Whitepaper 1.0.2 (Zero internal jargon) */}
       <div
         className="kdna-hero-shelf"
         role="region"
         aria-label={t("kdnaLibrary.real.heroShelfAria")}
         data-testid="kdna-library-hero-shelf"
       >
-        {/* Book #1: Soul KDNA Cognitive Mirror (zero external lock clutter) */}
+        {/* Soul KDNA: serene indigo cover (no lock clutter on outer card) */}
         <article className="kdna-hero-card kdna-hero-soul" data-testid="kdna-hero-soul">
           <div className="kdna-hero-top">
-            <span className="kdna-hero-badge">{t("kdnaLibrary.real.soulBookBadge")}</span>
+            <h3 className="kdna-hero-title">
+              {soulAsset
+                ? protectedEntry(soulAsset)
+                  ? displayPersonalTitle(soulAsset, t("kdnaLibrary.real.soulBookTitle"))
+                  : soulAsset.title || t("kdnaLibrary.real.soulBookTitle")
+                : t("kdnaLibrary.real.soulBookTitle")}
+            </h3>
             {soulCandidateCount > 0 && (
               <span className="kdna-hero-pill" data-testid="kdna-hero-soul-candidates">
                 {t("kdnaLibrary.real.soulBookCandidates", { count: soulCandidateCount })}
               </span>
             )}
           </div>
-          <h3 className="kdna-hero-title">
-            {soulAsset
-              ? protectedEntry(soulAsset)
-                ? displayPersonalTitle(soulAsset, t("kdnaLibrary.real.soulBookTitle"))
-                : soulAsset.title || t("kdnaLibrary.real.soulBookTitle")
-              : t("kdnaLibrary.real.soulBookTitle")}
-          </h3>
           <p className="kdna-hero-desc">{t("kdnaLibrary.real.soulBookDesc")}</p>
           <div className="kdna-hero-footer">
             <span className="kdna-hero-status">
@@ -739,10 +911,13 @@ export function KdnaRealLibrarySection({
           </div>
         </article>
 
-        {/* Book #2: Built-in Bilingual KDNA Whitepaper 1.0.2 */}
+        {/* Built-in Bilingual KDNA Whitepaper 1.0.2 */}
         <article className="kdna-hero-card kdna-hero-whitepaper" data-testid="kdna-hero-whitepaper">
           <div className="kdna-hero-top">
-            <span className="kdna-hero-badge">{t("kdnaLibrary.real.whitepaperBadge")}</span>
+            <h3 className="kdna-hero-title">
+              {t("kdnaLibrary.real.whitepaperTitle")}
+              <span className="kdna-hero-ver">{t("kdnaLibrary.real.whitepaperVersion")}</span>
+            </h3>
             <div className="kdna-lang-seg" role="group" aria-label={t("settings.language")}>
               <button
                 type="button"
@@ -764,10 +939,6 @@ export function KdnaRealLibrarySection({
               </button>
             </div>
           </div>
-          <h3 className="kdna-hero-title">
-            {t("kdnaLibrary.real.whitepaperTitle")}
-            <span className="kdna-hero-ver">{t("kdnaLibrary.real.whitepaperVersion")}</span>
-          </h3>
           <p className="kdna-hero-desc">{t("kdnaLibrary.real.whitepaperDesc")}</p>
           {whitepaperError && (
             <p className="kdna-hero-error" role="alert">
@@ -804,7 +975,7 @@ export function KdnaRealLibrarySection({
         </article>
       </div>
 
-      {/* Official Exemplars / Catalog Section (zero polling; explicit 1-shot refresh) */}
+      {/* Featured Official Exemplars (Whitepaper filtered out — shows only downloadable exemplars) */}
       <section className="kdna-catalog-section" data-testid="kdna-library-catalog">
         <div className="kdna-catalog-head">
           <div>
@@ -813,7 +984,7 @@ export function KdnaRealLibrarySection({
           </div>
           <button
             type="button"
-            className="kdna-real-refresh"
+            className="kdna-real-ghost-btn"
             data-testid="kdna-catalog-refresh"
             disabled={catalogRefreshing}
             onClick={() => void refreshCatalogOnline()}
@@ -829,7 +1000,7 @@ export function KdnaRealLibrarySection({
           </p>
         )}
         <div className="kdna-catalog-grid">
-          {catalogItems.map((item) => {
+          {displayCatalogItems.map((item) => {
             const key = `${item.asset_id}@${item.version}`;
             const installedEntry = allMergedAssets.find(
               (a) => a.asset_id === item.asset_id && (!item.version || a.version === item.version),
@@ -851,17 +1022,22 @@ export function KdnaRealLibrarySection({
                 </div>
                 {displaySummary && <p className="kdna-catalog-summary">{displaySummary}</p>}
                 <div className="kdna-catalog-card-foot">
-                  {isBuiltIn ? (
-                    <span className="kdna-catalog-badge is-ready" data-testid="kdna-catalog-badge-builtin">
-                      {t("kdnaLibrary.real.catalogBadgeBuiltIn")}
+                  <div className="kdna-catalog-meta">
+                    {isBuiltIn ? (
+                      <span className="kdna-catalog-badge is-ready" data-testid="kdna-catalog-badge-builtin">
+                        {t("kdnaLibrary.real.catalogBadgeBuiltIn")}
+                      </span>
+                    ) : isInstalled ? (
+                      <span className="kdna-catalog-badge is-ready" data-testid="kdna-catalog-badge-downloaded">
+                        {t("kdnaLibrary.real.catalogBadgeDownloaded")}
+                      </span>
+                    ) : (
+                      <span className="kdna-catalog-domain">{formatDomainLabel(item.domain)}</span>
+                    )}
+                    <span className="kdna-access-chip is-open" title={t("kdnaLibrary.real.accessOpenTooltip")}>
+                      {t("kdnaLibrary.real.accessOpen")}
                     </span>
-                  ) : isInstalled ? (
-                    <span className="kdna-catalog-badge is-ready" data-testid="kdna-catalog-badge-downloaded">
-                      {t("kdnaLibrary.real.catalogBadgeDownloaded")}
-                    </span>
-                  ) : (
-                    <span className="kdna-catalog-domain">{item.domain || t("kdnaLibrary.real.domainUnclassified")}</span>
-                  )}
+                  </div>
                   {installedEntry ? (
                     <button
                       type="button"
@@ -889,302 +1065,543 @@ export function KdnaRealLibrarySection({
       </section>
 
       {importError && (
-        <p className="kdna-real-notice" role="alert">
+        <p className="kdna-real-notice is-alert" role="alert">
           {t(`kdnaLibrary.real.importErrors.${importError}`)}
         </p>
       )}
       {actionError && (
-        <p className="kdna-real-notice" role="alert" data-testid="kdna-library-action-error">
+        <p className="kdna-real-notice is-alert" role="alert" data-testid="kdna-library-action-error">
           {actionError}
         </p>
       )}
 
-      {/* Search Bar & Filter Pills */}
-      <div className="kdna-library-toolbar">
-        <div className="kdna-library-search-wrap">
-          <Icon name="search" size={14} className="text-muted shrink-0" />
-          <input
-            type="search"
-            className="kdna-library-search-input"
-            data-testid="kdna-library-search"
-            placeholder={t("kdnaLibrary.real.searchPlaceholder")}
-            aria-label={t("kdnaLibrary.real.searchPlaceholder")}
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-          />
+      {/* Unified "My Judgment Assets" Section — merges Open & Encrypted assets with inline Access Badges */}
+      <section className="kdna-my-assets-section" data-testid="kdna-my-assets-section">
+        <div className="kdna-my-assets-head">
+          <h3>{t("kdnaLibrary.real.myAssetsTitle")}</h3>
         </div>
-        <div className="kdna-library-filters" role="group" aria-label={t("kdnaLibrary.filters")} data-testid="kdna-library-filters">
-          {filterPills.map((pill) => (
-            <button
-              key={pill.id}
-              type="button"
-              className={`kdna-filter-pill${activeFilter === pill.id ? " is-active" : ""}`}
-              aria-pressed={activeFilter === pill.id}
-              data-testid={`kdna-library-filter-${pill.id}`}
-              onClick={() => setActiveFilter(pill.id)}
+
+        {/* Show Search & Protection Filter ONLY when user has >= 1 asset */}
+        {unifiedUserAssets.length >= 1 && (
+          <div className="kdna-library-toolbar">
+            <div className="kdna-library-search-wrap">
+              <Icon name="search" size={14} className="text-muted shrink-0" />
+              <input
+                type="search"
+                className="kdna-library-search-input"
+                data-testid="kdna-library-search"
+                placeholder={t("kdnaLibrary.real.searchPlaceholder")}
+                aria-label={t("kdnaLibrary.real.searchPlaceholder")}
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+              />
+            </div>
+            <div
+              className="kdna-library-filters"
+              role="group"
+              aria-label={t("kdnaLibrary.filters")}
+              data-testid="kdna-library-filters"
             >
-              {t(pill.labelKey)}
-            </button>
-          ))}
-        </div>
-      </div>
+              {filterPills.map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  className={`kdna-filter-pill${activeFilter === pill.id ? " is-active" : ""}`}
+                  aria-pressed={activeFilter === pill.id}
+                  data-testid={`kdna-library-filter-${pill.id}`}
+                  onClick={() => setActiveFilter(pill.id)}
+                >
+                  {t(pill.labelKey)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
-      {loading && <p className="kdna-real-notice">{t("kdnaLibrary.real.loading")}</p>}
-      {error && (
-        <p className="kdna-real-notice" role="alert" data-testid="kdna-real-unreadable">
-          {t("kdnaLibrary.real.unreadable")} <code>{error}</code>
-        </p>
-      )}
-      {!loading && !error && visibleAssets.length === 0 && (
-        <p className="kdna-real-notice" data-testid="kdna-real-empty">
-          {assets.some(protectedEntry) ? t("kdnaPersonal.noOtherRealAssets") : t("kdnaLibrary.real.empty")}
-        </p>
-      )}
-      {!loading && !error && visibleAssets.length > 0 && groupedAssets.length === 0 && (
-        <p className="kdna-real-notice" data-testid="kdna-library-no-matches">
-          {t("kdnaLibrary.real.noMatchingAssets")}
-        </p>
-      )}
+        {loading && <p className="kdna-real-notice">{t("kdnaLibrary.real.loading")}</p>}
+        {error && (
+          <p className="kdna-real-notice is-alert" role="alert" data-testid="kdna-real-unreadable">
+            {t("kdnaLibrary.real.unreadable")} <code>{error}</code>
+          </p>
+        )}
 
-      {/* User Domain & Personal Encrypted Assets Grid */}
-      {groupedAssets.length > 0 && (
-        <ul className="kdna-real-grid" data-testid="kdna-real-asset-grid">
-          {groupedAssets.map((group) => {
-            const preferredVersion = selectedVersions[group.assetId];
-            const entry =
-              group.versions.find((item) => item.version === preferredVersion) || group.versions[0];
-            const isProt = protectedEntry(entry);
-            const isOfficial = isOfficialAsset(entry, catalogAssetIds);
-            const attrKey = `${entry.asset_id}@${entry.version}`;
-            const attrOpen = !!expandedAttribution[group.assetId];
-            const attrState = attributionMap[attrKey];
-            const displayTitle = isProt
-              ? displayPersonalTitle(entry, t("kdnaPersonal.neutralTitle"))
-              : entry.title || entry.asset_id;
-            return (
-              <li
-                key={group.assetId}
-                className="kdna-asset-card"
-                data-testid="kdna-real-asset-card"
-                data-asset-id={group.assetId}
-              >
+        {!loading && !error && unifiedUserAssets.length === 0 && (
+          <div className="kdna-my-assets-empty" data-testid="kdna-real-empty">
+            <p>{t("kdnaLibrary.real.empty")}</p>
+            <div className="kdna-my-assets-empty-actions">
+              {onCreate && (
                 <button
                   type="button"
-                  className="kdna-real-row"
-                  data-testid="kdna-real-asset-row"
-                  data-status={entry.read_status || "not_read"}
-                  data-protected={String(isProt)}
-                  onClick={() => onOpen(entry)}
+                  className="kdna-empty-link-btn"
+                  data-testid="kdna-empty-create-btn"
+                  onClick={onCreate}
                 >
-                  <span className="kdna-real-row-main">
-                    <span className="kdna-asset-title-line">
-                      <strong>{displayTitle}</strong>
-                      <span className="kdna-asset-ver-pill">{entry.version}</span>
-                    </span>
-                    {entry.summary && <span className="kdna-asset-summary">{entry.summary}</span>}
-                    <span className="kdna-asset-tags">
-                      {isProt ? (
-                        <span className="kdna-asset-tag is-protected">
-                          <Icon name="shield" size={12} />
-                          {t("kdnaPersonal.sectionTitle")}
-                        </span>
-                      ) : (
-                        <span className="kdna-asset-tag">
-                          {entry.domain || t("kdnaLibrary.real.domainUnclassified")}
-                        </span>
-                      )}
-                      {isOfficial && (
-                        <span className="kdna-asset-tag is-official">{t("kdnaLibrary.real.filterOfficial")}</span>
-                      )}
-                    </span>
-                  </span>
-                  <Icon name="chevronRight" size={16} className="text-muted shrink-0" />
+                  <Icon name="plus" size={13} />
+                  {t("kdnaLibrary.real.emptyCreateAction")}
                 </button>
+              )}
+              <button
+                type="button"
+                className="kdna-empty-link-btn"
+                data-testid="kdna-empty-import-btn"
+                onClick={() => void importAsset()}
+                disabled={!active || importing}
+              >
+                <Icon name="download" size={13} />
+                {t("kdnaLibrary.real.emptyImportAction")}
+              </button>
+            </div>
+          </div>
+        )}
 
-                <div
-                  className="kdna-asset-card-tools"
-                  data-testid="kdna-real-card-tools"
+        {!loading && !error && unifiedUserAssets.length > 0 && groupedAssets.length === 0 && (
+          <p className="kdna-real-notice" data-testid="kdna-library-no-matches">
+            {t("kdnaLibrary.real.noMatchingAssets")}
+          </p>
+        )}
+
+        {/* Unified User Asset Cards Grid */}
+        {groupedAssets.length > 0 && (
+          <ul className="kdna-real-grid" data-testid="kdna-real-asset-grid">
+            {groupedAssets.map((group) => {
+              const preferredVersion = selectedVersions[group.assetId];
+              const entry =
+                group.versions.find((item) => item.version === preferredVersion) || group.versions[0];
+              const accessKind = resolveAssetAccessKind(entry);
+              const isProt = accessKind === "encrypted";
+              const isOfficial = isOfficialAsset(entry, catalogAssetIds);
+              const attrKey = `${entry.asset_id}@${entry.version}`;
+              const attrOpen = !!expandedAttribution[group.assetId];
+              const attrState = attributionMap[attrKey];
+              const menuOpen = openMenuAssetId === group.assetId;
+              const displayTitle = isProt
+                ? displayPersonalTitle(entry, t("kdnaPersonal.neutralTitle"))
+                : entry.title || entry.asset_id;
+              return (
+                <li
+                  key={group.assetId}
+                  className="kdna-asset-card"
+                  data-testid="kdna-real-asset-card"
+                  data-asset-id={group.assetId}
+                  data-access-kind={accessKind}
                 >
-                  <div className="flex flex-wrap items-center gap-2">
-                    {group.versions.length > 1 && (
-                      <span className="inline-flex items-center gap-1.5" data-testid="kdna-real-version-switcher">
-                        <span>{cardCopy.versionCount(group.versions.length)}</span>
-                        <select
-                          aria-label={cardCopy.versionSelectLabel}
-                          data-testid="kdna-real-version-select"
-                          value={entry.version}
-                          onChange={(event) => handleVersionChange(group.assetId, event.target.value)}
-                          className="rounded border border-line bg-paper px-2 py-0.5 text-caption text-ink"
-                        >
-                          {group.versions.map((ver) => (
-                            <option key={ver.version} value={ver.version}>
-                              {ver.version}
-                            </option>
-                          ))}
-                        </select>
+                  <button
+                    type="button"
+                    className="kdna-real-row"
+                    data-testid="kdna-real-asset-row"
+                    data-status={entry.read_status || "not_read"}
+                    data-protected={String(isProt)}
+                    onClick={() => onOpen(entry)}
+                  >
+                    <span className="kdna-real-row-main">
+                      <span className="kdna-asset-title-line">
+                        <strong>{displayTitle}</strong>
+                        <span className="kdna-asset-ver-pill">{entry.version}</span>
                       </span>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      className="kdna-card-action-btn"
-                      aria-expanded={attrOpen}
-                      data-testid="kdna-real-attribution-toggle"
-                      onClick={() => toggleAttribution(entry.asset_id, entry.version)}
-                    >
-                      {cardCopy.attributionToggle}
-                    </button>
-                    {!isProt && (
+                      {entry.summary && <span className="kdna-asset-summary">{entry.summary}</span>}
+                      <span className="kdna-asset-tags">
+                        {accessKind === "encrypted" ? (
+                          <span
+                            className="kdna-access-chip is-encrypted"
+                            title={t("kdnaLibrary.real.accessEncryptedTooltip")}
+                            data-testid="kdna-asset-access-badge"
+                          >
+                            <Icon name="shield" size={11} />
+                            {t("kdnaLibrary.real.accessEncrypted")}
+                          </span>
+                        ) : accessKind === "licensed" ? (
+                          <span
+                            className="kdna-access-chip is-licensed"
+                            title={t("kdnaLibrary.real.accessLicensedTooltip")}
+                            data-testid="kdna-asset-access-badge"
+                          >
+                            {t("kdnaLibrary.real.accessLicensed")}
+                          </span>
+                        ) : (
+                          <span
+                            className="kdna-access-chip is-open"
+                            title={t("kdnaLibrary.real.accessOpenTooltip")}
+                            data-testid="kdna-asset-access-badge"
+                          >
+                            {t("kdnaLibrary.real.accessOpen")}
+                          </span>
+                        )}
+                        {entry.domain && (
+                          <span className="kdna-asset-tag">{formatDomainLabel(entry.domain)}</span>
+                        )}
+                        {isOfficial && (
+                          <span className="kdna-asset-tag is-official">{t("kdnaLibrary.real.filterOfficial")}</span>
+                        )}
+                      </span>
+                    </span>
+                    <Icon name="chevronRight" size={16} className="text-muted shrink-0" />
+                  </button>
+
+                  <div className="kdna-asset-card-tools" data-testid="kdna-real-card-tools">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {group.versions.length > 1 && (
+                        <span className="inline-flex items-center gap-1.5" data-testid="kdna-real-version-switcher">
+                          <span>{cardCopy.versionCount(group.versions.length)}</span>
+                          <select
+                            aria-label={cardCopy.versionSelectLabel}
+                            data-testid="kdna-real-version-select"
+                            value={entry.version}
+                            onChange={(event) => handleVersionChange(group.assetId, event.target.value)}
+                            className="rounded border border-line bg-paper px-2 py-0.5 text-caption text-ink"
+                          >
+                            {group.versions.map((ver) => (
+                              <option key={ver.version} value={ver.version}>
+                                {ver.version}
+                              </option>
+                            ))}
+                          </select>
+                        </span>
+                      )}
+                    </div>
+                    <div className="kdna-card-more-wrap" data-card-menu-owner={group.assetId}>
                       <button
                         type="button"
-                        className="kdna-card-action-btn"
-                        data-testid="kdna-real-export"
-                        disabled={exportingKey === attrKey}
-                        onClick={() => void handleExportAsset(entry)}
+                        className={`kdna-card-action-btn kdna-card-more-btn${menuOpen ? " is-active" : ""}`}
+                        aria-expanded={menuOpen}
+                        aria-label={t("kdnaLibrary.real.cardMoreActions")}
+                        title={t("kdnaLibrary.real.cardMoreActions")}
+                        data-testid="kdna-card-more"
+                        onClick={() =>
+                          setOpenMenuAssetId((prev) => (prev === group.assetId ? null : group.assetId))
+                        }
                       >
-                        {t("kdnaLibrary.real.exportAction")}
+                        <Icon name="moreHorizontal" size={14} />
                       </button>
-                    )}
+                      {menuOpen && (
+                        <div
+                          className="kdna-card-overflow-menu"
+                          role="menu"
+                          aria-label={t("kdnaLibrary.real.cardMoreActions")}
+                          data-testid="kdna-card-more-menu"
+                        >
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="kdna-card-overflow-item"
+                            data-testid="kdna-real-attribution-toggle"
+                            onClick={() => toggleAttribution(entry.asset_id, entry.version)}
+                          >
+                            <Icon name="clock" size={13} />
+                            <span>{cardCopy.attributionToggle}</span>
+                          </button>
+                          {accessKind === "open" && !isOfficial && onProtectAsset && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="kdna-card-overflow-item"
+                              data-testid="kdna-real-enable-protection"
+                              onClick={() => {
+                                setOpenMenuAssetId(null);
+                                onProtectAsset(entry);
+                              }}
+                            >
+                              <Icon name="shield" size={13} />
+                              <span>{t("kdnaLibrary.real.enableProtectionAction")}</span>
+                            </button>
+                          )}
+                          {isProt && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="kdna-card-overflow-item"
+                              data-testid="kdna-real-recovery"
+                              onClick={() => {
+                                setOpenMenuAssetId(null);
+                                setRecoveryTarget(entry);
+                              }}
+                            >
+                              <Icon name="shield" size={13} />
+                              <span>{t("kdnaLibrary.real.recoveryAction")}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="kdna-card-overflow-item"
+                            data-testid="kdna-real-export"
+                            disabled={exportingKey === attrKey}
+                            onClick={() => void handleExportAsset(entry)}
+                          >
+                            <Icon name="download" size={13} />
+                            <span>{t("kdnaLibrary.real.exportAction")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="kdna-card-overflow-item is-danger"
+                            data-testid="kdna-real-delete"
+                            onClick={() => {
+                              setOpenMenuAssetId(null);
+                              setActionError(null);
+                              setDeleteTarget(entry);
+                            }}
+                          >
+                            <Icon name="trash" size={13} />
+                            <span>{t("kdnaLibrary.real.deleteAction")}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {attrOpen && (
+                    <div
+                      className="kdna-asset-attribution-wrap"
+                      data-testid="kdna-real-attribution-panel"
+                    >
+                      {(!attrState || attrState.status === "loading") && (
+                        <p className="text-muted">{cardCopy.attributionLoading}</p>
+                      )}
+                      {attrState?.status === "error" && (
+                        <p className="text-muted" role="alert">
+                          {cardCopy.attributionError}
+                        </p>
+                      )}
+                      {attrState?.status === "ready" && attrState.data && (
+                        <div className="space-y-2">
+                          <p className="text-muted" data-testid="kdna-real-attribution-summary">
+                            {cardCopy.attributionSummary(
+                              attrState.data.summary.effective_count,
+                              attrState.data.summary.authorized_only_count,
+                            )}
+                          </p>
+                          {attrState.data.tasks.length === 0 ? (
+                            <p className="text-muted" data-testid="kdna-real-attribution-empty">
+                              {cardCopy.attributionEmpty}
+                            </p>
+                          ) : (
+                            <ul className="space-y-2" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+                              {attrState.data.tasks.map((task) => (
+                                <li
+                                  key={task.task_id}
+                                  className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2"
+                                  data-testid="kdna-real-attribution-task"
+                                  data-attribution-kind={task.attribution_kind}
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <strong className="text-ink">{task.text || task.task_id}</strong>
+                                      <span className="rounded border border-line px-1.5 py-0.5 text-muted">
+                                        {task.effective ? cardCopy.badgeEffective : cardCopy.badgeAuthorizedOnly}
+                                      </span>
+                                    </div>
+                                    <div className="text-muted">
+                                      <code>{task.last_used_at || task.created_at}</code>
+                                      {" · "}
+                                      <span>{cardCopy.judgmentsUsed(task.judgment_ids.length)}</span>
+                                      {" · "}
+                                      <code>{task.state}</code>
+                                    </div>
+                                  </div>
+                                  {onRerunTask && (
+                                    <button
+                                      type="button"
+                                      className="kdna-real-refresh"
+                                      data-testid="kdna-real-attribution-rerun"
+                                      onClick={() => onRerunTask(task.rerun_payload)}
+                                    >
+                                      {cardCopy.rerunAction}
+                                    </button>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      {/* Auto-detected Encrypted .kdna Import Unlock Modal (zero password retention) */}
+      {protectedImport && (
+        <div className="kdna-personal-dialog-backdrop">
+          <div
+            className="kdna-personal-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="kdna-protected-import-title"
+            data-testid="kdna-protected-import-modal"
+          >
+            {protectedImport.result?.ok ? (
+              <>
+                <h2 id="kdna-protected-import-title">{t("kdnaPersonal.importSuccessTitle")}</h2>
+                <p>
+                  {typeof protectedImport.result.recovery_code === "string" &&
+                  protectedImport.result.recovery_code
+                    ? t("kdnaPersonal.importRewrapSuccessBody")
+                    : t("kdnaPersonal.importSuccessBody")}
+                </p>
+                {typeof protectedImport.result.recovery_code === "string" &&
+                  protectedImport.result.recovery_code && (
+                    <div className="kdna-personal-recovery" data-testid="kdna-protected-import-recovery">
+                      <strong>{t("kdnaPersonal.importRewrapRecoveryTitle")}</strong>
+                      <code>{protectedImport.result.recovery_code}</code>
+                      <button
+                        type="button"
+                        className="kdna-personal-secondary"
+                        onClick={() => {
+                          const rc = protectedImport.result?.recovery_code;
+                          if (typeof rc !== "string" || !rc) return;
+                          void navigator.clipboard
+                            .writeText(rc)
+                            .then(() =>
+                              setProtectedImport((prev) =>
+                                prev ? { ...prev, copiedRecovery: true } : null,
+                              ),
+                            )
+                            .catch(() => {});
+                        }}
+                      >
+                        {protectedImport.copiedRecovery
+                          ? t("kdnaPersonal.recoveryCopied")
+                          : t("kdnaPersonal.recoveryCopy")}
+                      </button>
+                    </div>
+                  )}
+                <div className="kdna-personal-footer-actions">
+                  {protectedImport.result.entry && (
                     <button
                       type="button"
-                      className="kdna-card-action-btn is-danger"
-                      data-testid="kdna-real-delete"
+                      className="kdna-personal-primary"
+                      data-testid="kdna-protected-import-open"
                       onClick={() => {
-                        setActionError(null);
-                        setDeleteTarget(entry);
+                        const importedEntry = protectedImport.result?.entry;
+                        setProtectedImport(null);
+                        if (importedEntry) onOpen(importedEntry);
                       }}
                     >
-                      {t("kdnaLibrary.real.deleteAction")}
+                      {t("kdnaPersonal.importOpen")}
                     </button>
-                  </div>
-                </div>
-
-                {attrOpen && (
-                  <div
-                    className="mt-1 rounded border border-line bg-paper px-3 py-2 text-caption"
-                    data-testid="kdna-real-attribution-panel"
+                  )}
+                  <button
+                    type="button"
+                    className="kdna-personal-text"
+                    onClick={() => setProtectedImport(null)}
                   >
-                    {(!attrState || attrState.status === "loading") && (
-                      <p className="text-muted">{cardCopy.attributionLoading}</p>
+                    {t("kdnaPersonal.importDone")}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <form
+                className="kdna-personal-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void submitProtectedImport();
+                }}
+              >
+                <h2 id="kdna-protected-import-title">{t("kdnaPersonal.importTitle")}</h2>
+                <p className="kdna-personal-muted">
+                  {protectedImport.path.split(/[\\/]/).pop()}
+                </p>
+                <label className="kdna-personal-field">
+                  <span>
+                    {t(
+                      protectedIsPasswordRewrap
+                        ? "kdnaPersonal.importPasswordLabel"
+                        : "kdnaPersonal.importCodeLabel",
                     )}
-                    {attrState?.status === "error" && (
-                      <p className="text-muted" role="alert">
-                        {cardCopy.attributionError}
-                      </p>
+                  </span>
+                  <input
+                    type="password"
+                    value={protectedImport.code}
+                    autoComplete="off"
+                    spellCheck={false}
+                    disabled={protectedImport.busy}
+                    placeholder={t(
+                      protectedIsPasswordRewrap
+                        ? "kdnaPersonal.importPasswordPlaceholder"
+                        : "kdnaPersonal.importCodePlaceholder",
                     )}
-                    {attrState?.status === "ready" && attrState.data && (
-                      <div className="space-y-2">
-                        <p className="text-muted" data-testid="kdna-real-attribution-summary">
-                          {cardCopy.attributionSummary(
-                            attrState.data.summary.effective_count,
-                            attrState.data.summary.authorized_only_count,
-                          )}
-                        </p>
-                        {attrState.data.tasks.length === 0 ? (
-                          <p className="text-muted" data-testid="kdna-real-attribution-empty">
-                            {cardCopy.attributionEmpty}
-                          </p>
-                        ) : (
-                          <ul className="space-y-2" style={{ listStyle: "none", padding: 0, margin: 0 }}>
-                            {attrState.data.tasks.map((task) => (
-                              <li
-                                key={task.task_id}
-                                className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2"
-                                data-testid="kdna-real-attribution-task"
-                                data-attribution-kind={task.attribution_kind}
-                              >
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <strong className="text-ink">{task.text || task.task_id}</strong>
-                                    <span className="rounded border border-line px-1.5 py-0.5 text-muted">
-                                      {task.effective ? cardCopy.badgeEffective : cardCopy.badgeAuthorizedOnly}
-                                    </span>
-                                  </div>
-                                  <div className="text-muted">
-                                    <code>{task.last_used_at || task.created_at}</code>
-                                    {" · "}
-                                    <span>{cardCopy.judgmentsUsed(task.judgment_ids.length)}</span>
-                                    {" · "}
-                                    <code>{task.state}</code>
-                                  </div>
-                                </div>
-                                {onRerunTask && (
-                                  <button
-                                    type="button"
-                                    className="kdna-real-refresh"
-                                    data-testid="kdna-real-attribution-rerun"
-                                    onClick={() => onRerunTask(task.rerun_payload)}
-                                  >
-                                    {cardCopy.rerunAction}
-                                  </button>
-                                )}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                    )}
-                  </div>
+                    onChange={(event) =>
+                      setProtectedImport((prev) =>
+                        prev ? { ...prev, code: event.target.value, error: "" } : null,
+                      )
+                    }
+                    data-testid="kdna-protected-import-code"
+                  />
+                </label>
+                <label className="kdna-personal-field">
+                  <span>{t("kdnaPersonal.labelLabel")}</span>
+                  <input
+                    type="text"
+                    value={protectedImport.label}
+                    maxLength={200}
+                    disabled={protectedImport.busy}
+                    onChange={(event) =>
+                      setProtectedImport((prev) =>
+                        prev ? { ...prev, label: event.target.value } : null,
+                      )
+                    }
+                    data-testid="kdna-protected-import-label"
+                  />
+                </label>
+                {protectedImport.error && (
+                  <p className="kdna-personal-error" role="alert" data-testid="kdna-protected-import-error">
+                    {protectedImport.error}
+                  </p>
                 )}
-              </li>
-            );
-          })}
-        </ul>
+                <div className="kdna-personal-footer-actions">
+                  <button
+                    type="submit"
+                    className="kdna-personal-primary"
+                    disabled={
+                      protectedImport.busy ||
+                      !protectedImport.code.trim() ||
+                      (!protectedHasRecovery && !protectedIsPasswordRewrap)
+                    }
+                    data-testid="kdna-protected-import-submit"
+                  >
+                    {protectedImport.busy
+                      ? t("kdnaPersonal.importBusy")
+                      : t(
+                          protectedIsPasswordRewrap
+                            ? "kdnaPersonal.importRewrapButton"
+                            : "kdnaPersonal.importButton",
+                        )}
+                  </button>
+                  <button
+                    type="button"
+                    className="kdna-personal-text"
+                    disabled={protectedImport.busy}
+                    onClick={() => setProtectedImport(null)}
+                  >
+                    {t("common.cancel")}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
       )}
 
-      {/* Collapsed Technical Details & Local Path Import Inspector Drawer */}
-      <details className="kdna-tech-inspector" data-testid="kdna-library-tech-inspector">
-        <summary>{t("kdnaLibrary.real.techInspectorSummary")}</summary>
-        <div className="kdna-tech-inspector-body">
-          {status && (
-            <p className="kdna-real-meta" data-testid="kdna-real-status">
-              <span>
-                {t("kdnaLibrary.real.root")}: <code>{status.root}</code>
-              </span>
-              <span>
-                {t("kdnaLibrary.real.indexHealth")}: <code>{status.index_health}</code>
-              </span>
-              <span>{t("kdnaLibrary.real.count", { count: status.asset_count ?? assets.length })}</span>
-            </p>
-          )}
-          <form
-            className="kdna-tech-import-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const path = new FormData(event.currentTarget).get("asset");
-              if (typeof path === "string" && path.trim()) void importAsset(path.trim());
-            }}
-          >
-            <label>
-              <span>{t("kdnaLibrary.real.importPathLabel")}</span>
-              <input name="asset" type="text" required autoComplete="off" spellCheck={false} />
-            </label>
-            <button type="submit" className="kdna-real-refresh" disabled={!active || importing}>
-              {importing && (
-                <span aria-hidden="true">
-                  <Spinner />
-                </span>
-              )}
-              {t("kdnaLibrary.real.importPathAction")}
-            </button>
-          </form>
-          {visibleAssets.length > 0 && (
-            <dl className="kdna-tech-digests">
-              {visibleAssets.map((entry) => (
-                <div key={`${entry.asset_id}@${entry.version}`}>
-                  <dt>
-                    <code>{`${entry.asset_id}@${entry.version}`}</code>
-                  </dt>
-                  <dd>
-                    <code>{entry.asset_sha256 || entry.sha256 || "—"}</code>
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          )}
+      {/* In-place Recovery Code Panel for Encrypted Assets */}
+      {recoveryTarget && (
+        <div className="kdna-personal-dialog-backdrop">
+          <div className="kdna-personal-dialog">
+            <KdnaPersonalRecoveryPanel
+              entry={recoveryTarget}
+              ownerId={ownerId}
+              onClose={() => setRecoveryTarget(null)}
+              onChanged={() => {
+                void load();
+                onLibraryMutated?.();
+              }}
+            />
+          </div>
         </div>
-      </details>
+      )}
 
       {/* Delete / Uninstall Confirmation Modal (incl. confirmed protected uninstall) */}
       {deleteTarget && (

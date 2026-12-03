@@ -63,7 +63,13 @@ describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall
           } as Response;
         }
         if (url.includes("/v1/library/assets") && method === "GET") {
-          return { ok: true, json: async () => ({ ok: true, assets: [domainAsset] }) } as Response;
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              assets: url.includes("include_hidden=true") ? [domainAsset, soulAsset] : [domainAsset],
+            }),
+          } as Response;
         }
         if (url.includes("/v1/library/personal/assets")) {
           return { ok: true, json: async () => ({ ok: true, assets: [soulAsset] }) } as Response;
@@ -132,19 +138,22 @@ describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall
     const onOpen = vi.fn();
     render(<KdnaRealLibrarySection active onOpen={onOpen} />);
 
-    // Hero Shelf: Book #1 Soul KDNA with candidate badge & Book #2 Whitepaper 1.0.2 with language toggle
+    // Hero Shelf: Soul KDNA with candidate badge & bilingual Whitepaper 1.0.2 (zero internal Book #1/2 jargon)
     const soulCard = await screen.findByTestId("kdna-hero-soul");
     expect(soulCard.textContent).toContain("灵魂 KDNA");
+    expect(soulCard.textContent).not.toContain("Book #1");
+    await waitFor(() => expect(soulCard.textContent).toContain("查看灵魂 KDNA"));
     await waitFor(() =>
       expect(screen.getByTestId("kdna-hero-soul-candidates").textContent).toContain("3"),
     );
 
     const wpCard = screen.getByTestId("kdna-hero-whitepaper");
     expect(wpCard.textContent).toContain("1.0.2");
+    expect(wpCard.textContent).not.toContain("Book #2");
     fireEvent.click(screen.getByTestId("kdna-whitepaper-lang-en"));
     expect(screen.getByTestId("kdna-whitepaper-lang-en").getAttribute("aria-pressed")).toBe("true");
 
-    // Official Exemplars Catalog: built-in badge, 1-shot refresh, zero-login download
+    // Featured Official Exemplars: built-in badge, 1-shot refresh, zero-login download
     await screen.findByTestId("kdna-catalog-badge-builtin");
     fireEvent.click(screen.getByTestId("kdna-catalog-refresh"));
     await waitFor(() =>
@@ -162,15 +171,18 @@ describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall
       ).toBe(true),
     );
 
-    // Search + Filter pills
+    // Search + Unified Protection Filter pills (全部 | 公开 | 已加密)
     fireEvent.change(screen.getByTestId("kdna-library-search"), { target: { value: "API" } });
     expect(screen.getByTestId("kdna-real-asset-row").textContent).toContain("API 设计判断");
     fireEvent.change(screen.getByTestId("kdna-library-search"), { target: { value: "" } });
-    fireEvent.click(screen.getByTestId("kdna-library-filter-official"));
+    fireEvent.click(screen.getByTestId("kdna-library-filter-encrypted"));
     expect(screen.queryByText("API 设计判断")).toBeNull();
+    fireEvent.click(screen.getByTestId("kdna-library-filter-open"));
+    expect(screen.getByTestId("kdna-real-asset-row").textContent).toContain("API 设计判断");
     fireEvent.click(screen.getByTestId("kdna-library-filter-all"));
 
-    // Confirmed Uninstall
+    // Confirmed Uninstall via card overflow menu
+    fireEvent.click(screen.getByTestId("kdna-card-more"));
     fireEvent.click(screen.getByTestId("kdna-real-delete"));
     expect(screen.getByRole("alertdialog")).toBeTruthy();
     fireEvent.click(screen.getByTestId("kdna-delete-confirm"));

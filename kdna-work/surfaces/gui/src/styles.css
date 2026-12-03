@@ -1029,7 +1029,11 @@ button.btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(-
 .composer-strip > * { min-width: 0; max-width: 100%; }
 .composer-strip .composer-setting-trigger { max-width: min(240px, 100%); }
 .composer-strip [data-testid="work-judgment-control"] { margin: 0 0 0 auto; max-width: 100%; }
-.composer + [data-testid="work-judgment-control"] { margin-top: var(--space-1); margin-bottom: 0; }
+.composer-below {
+  display: flex; align-items: center; justify-content: flex-end;
+  flex-wrap: wrap; gap: 6px; margin-top: var(--space-1); padding: 0 2px;
+}
+.composer-below [data-testid="work-judgment-control"] { margin: 0; max-width: 100%; }
 
 /* Auto / Custom Judgment Capsule & Multi-Select Picker */
 .wj-control { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: 100%; }

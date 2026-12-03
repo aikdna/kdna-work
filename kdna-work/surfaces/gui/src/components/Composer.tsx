@@ -606,7 +606,7 @@ export function Composer(props: Props) {
   useEffect(() => {
     setModeCheckingSlow(false);
     if (!modeCheckingNow) return;
-    const timer = window.setTimeout(() => setModeCheckingSlow(true), 650);
+    const timer = window.setTimeout(() => setModeCheckingSlow(true), 2500);
     return () => window.clearTimeout(timer);
   }, [modeCheckingNow, props.sessionId]);
 
@@ -851,7 +851,7 @@ export function Composer(props: Props) {
         <div className="max-w-3xl mx-auto mb-2 px-1 text-caption" data-testid="permission-mode-status"
           ref={modeErrorRef} tabIndex={-1} role={props.modeError ? "alert" : "status"} aria-live="polite">
           <span>{props.modeError || t(props.modePending ? "composer.modeWait" : "composer.modeChecking")}</span>
-          {props.onModeReconnect && <button className="btn ml-2" type="button" onClick={props.onModeReconnect}>
+          {props.modeError && props.onModeReconnect && <button className="btn ml-2" type="button" onClick={props.onModeReconnect}>
             {t("composer.modeReconnect")}
           </button>}
         </div>
@@ -1317,7 +1317,11 @@ export function Composer(props: Props) {
           </div>
         )}
       </div>
-      {!props.firstScreen && props.judgmentSlot}
+      {!props.firstScreen && props.judgmentSlot && (
+        <div className="composer-below max-w-3xl mx-auto" data-testid="composer-below">
+          {props.judgmentSlot}
+        </div>
+      )}
       <span className="sr-only" role="status" aria-live="polite">
         {ownRecording
           ? t("composer.listening", { time: recordingTime })

@@ -16,6 +16,8 @@ export type ExternalReaderOpenInput =
       kind: "selection";
       selectionId: string;
       fileName: string;
+      title?: string;
+      builtIn?: boolean;
       sizeBytes?: number;
       sha256?: string;
       sourcePath?: string;
@@ -24,6 +26,8 @@ export type ExternalReaderOpenInput =
       kind: "bytes";
       fileName: string;
       bytes: Uint8Array;
+      title?: string;
+      builtIn?: boolean;
       sha256?: string;
       sourcePath?: string;
     };
@@ -124,6 +128,48 @@ export function descriptorTabKey(descriptor: ReaderSourceDescriptor): string {
     : `bytes:${sanitizeReaderFileName(descriptor.fileName)}:${descriptor.bytes.byteLength}`;
 }
 
+const WHITEPAPER_FILENAME_RE = /^kdna-whitepaper(?:[-._].*)?(?:\.kdna)?$/i;
+
+export function isWhitepaperFileName(raw: string | undefined | null): boolean {
+  if (typeof raw !== "string") return false;
+  const base = sanitizeReaderFileName(raw, "");
+  return WHITEPAPER_FILENAME_RE.test(base);
+}
+
+/** Format raw built-in Whitepaper filenames into clean human titles while preserving ordinary names. */
+export function humanizeKdnaAssetTitle(
+  rawTitle: string | undefined | null,
+  pathOrFileName?: string,
+  preferZh = true,
+): string {
+  const trimmed = typeof rawTitle === "string" ? rawTitle.trim() : "";
+  const candidate = trimmed || sanitizeReaderFileName(pathOrFileName, "").replace(/\.kdna$/i, "");
+  if (isWhitepaperFileName(candidate) || (!trimmed && isWhitepaperFileName(pathOrFileName))) {
+    const check = `${candidate} ${pathOrFileName || ""}`.toLowerCase();
+    if (/(?:^|[-._])en(?:\.kdna|$|[-._])/.test(check) && !check.includes("zh")) {
+      return "KDNA Whitepaper";
+    }
+    return preferZh ? "KDNA 白皮书" : "KDNA Whitepaper";
+  }
+  return candidate;
+}
+
+export function isBuiltInDescriptor(
+  descriptor: ReaderSourceDescriptor,
+  meta?: { fileName?: string; assetId?: string },
+): boolean {
+  if ((descriptor.kind === "selection" || descriptor.kind === "bytes") && descriptor.builtIn) {
+    return true;
+  }
+  if (descriptor.kind === "library-public" && (descriptor.entry.builtin || descriptor.entry.source === "builtin")) {
+    return true;
+  }
+  const fname = meta?.fileName || descriptorFileName(descriptor);
+  if (isWhitepaperFileName(fname)) return true;
+  const assetId = (meta?.assetId || (descriptor.kind === "library-public" ? descriptor.entry.asset_id : "") || "").toLowerCase();
+  return assetId.includes("whitepaper");
+}
+
 export function descriptorInitialTitle(descriptor: ReaderSourceDescriptor, neutralProtectedTitle: string): string {
   if (descriptor.kind === "library-protected") {
     return descriptor.entry.label?.trim() || descriptor.entry.title?.trim() || neutralProtectedTitle;
@@ -131,7 +177,37 @@ export function descriptorInitialTitle(descriptor: ReaderSourceDescriptor, neutr
   if (descriptor.kind === "library-public") {
     return descriptor.entry.title?.trim() || descriptor.entry.asset_id;
   }
-  return sanitizeReaderFileName(descriptor.fileName).replace(/\.kdna$/i, "");
+  if (descriptor.title?.trim()) {
+    return descriptor.title.trim();
+  }
+  const cleanName = sanitizeReaderFileName(descriptor.fileName).replace(/\.kdna$/i, "");
+  return humanizeKdnaAssetTitle(cleanName, descriptor.fileName, !/(?:^|[-._])en(?:\.kdna|$|[-._])/i.test(descriptor.fileName));
+}
+
+export const KDNA_READER_STATE_EVENT = "coworker:kdna-reader-state";
+export const KDNA_CLOSE_RECENT_EVENT = "coworker:kdna-close-recent";
+
+export interface KdnaReaderActiveState {
+  activePath: string | null;
+  activeTitle: string | null;
+  openPaths: string[];
+}
+
+let currentReaderState: KdnaReaderActiveState = {
+  activePath: null,
+  activeTitle: null,
+  openPaths: [],
+};
+
+export function getActiveKdnaReaderState(): KdnaReaderActiveState {
+  return currentReaderState;
+}
+
+export function publishKdnaReaderState(next: KdnaReaderActiveState): void {
+  currentReaderState = next;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<KdnaReaderActiveState>(KDNA_READER_STATE_EVENT, { detail: next }));
+  }
 }
 
 export function descriptorFileName(descriptor: ReaderSourceDescriptor): string {

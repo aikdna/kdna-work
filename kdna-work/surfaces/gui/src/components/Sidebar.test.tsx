@@ -512,22 +512,30 @@ describe("Rail top structure", () => {
     expect(baseProps.onOpenEmployees).toHaveBeenCalled();
   });
 
-  it("KDNA mode has 4 clean pillars, hides Super Assistant and Work tools, and preserves global controls", async () => {
+  it("KDNA mode has 3 clean primary items, hides redundant reader tab row, humanizes Whitepaper recent reads, and preserves global controls", async () => {
     stubFetch([{ match: "/v1/personas", method: "GET", json: PERSONAS }, { match: "/v1/settings", method: "GET", json: { nav_layout: "flat" } }]);
     const open = vi.fn();
     const create = vi.fn();
     const navigate = vi.fn();
-    const openLocalReader = vi.fn();
-    render(<Sidebar {...baseProps} mode="kdna" onOpenAssistant={vi.fn()} onCreateKdna={create} onNavigateKdna={navigate}
-      onOpenKdnaAsset={open} onOpenKdnaLocalReader={openLocalReader} kdnaReaderTabCount={2} kdnaRecent={[{path:"/w/a.kdna",name:"a.kdna"}]} />);
+    render(<Sidebar {...baseProps} mode="kdna" kdnaActiveView="reader" onOpenAssistant={vi.fn()} onCreateKdna={create} onNavigateKdna={navigate}
+      onOpenKdnaAsset={open} kdnaReaderTabCount={2} kdnaRecent={[
+        { path: "kdna-whitepaper-1.0.2.zh-CN.kdna", name: "kdna-whitepaper-1.0.2.zh-CN" },
+        { path: "/w/a.kdna", name: "a.kdna" },
+      ]} />);
     fireEvent.click(await screen.findByTestId("nav-kdna-create"));
     expect(create).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", {name:"a.kdna"}));
+    // Raw Whitepaper filename is humanized to KDNA 白皮书, NEVER shown as raw slug
+    const whitepaperBtn = screen.getByRole("button", { name: "KDNA 白皮书" });
+    expect(screen.queryByText("kdna-whitepaper-1.0.2.zh-CN")).toBeNull();
+    fireEvent.click(whitepaperBtn);
+    expect(open).toHaveBeenCalledWith("kdna-whitepaper-1.0.2.zh-CN.kdna");
+    fireEvent.click(screen.getByRole("button", { name: "a.kdna" }));
     expect(open).toHaveBeenCalledWith("/w/a.kdna");
-    for (const id of ["nav-super-assistant", "rail-new-task", "recent-header", "nav-goals", "nav-automations", "nav-connectors", "nav-employees", "nav-more-tools", "nav-kdna-domains", "nav-kdna-insights", "kdna-more-tools", "nav-kdna-legacy-browse"]) {
+    // Redundant 阅读标签 (nav-kdna-open-local) and Work-only rows are GONE
+    for (const id of ["nav-kdna-open-local", "nav-super-assistant", "rail-new-task", "recent-header", "nav-goals", "nav-automations", "nav-connectors", "nav-employees", "nav-more-tools", "nav-kdna-domains", "nav-kdna-insights", "kdna-more-tools", "nav-kdna-legacy-browse"]) {
       expect(screen.queryByTestId(id)).toBeNull();
     }
-    for (const id of ["rail-mode-work", "rail-top-phone", "rail-top-notify", "account-row", "nav-kdna-library", "nav-kdna-create", "nav-kdna-notes", "nav-kdna-open-local"]) {
+    for (const id of ["rail-mode-work", "rail-top-phone", "rail-top-notify", "account-row", "nav-kdna-library", "nav-kdna-create", "nav-kdna-notes"]) {
       expect(screen.getByTestId(id)).toBeTruthy();
     }
     for (const [route, id] of [["manage", "library"], ["notes", "notes"]] as const) {
@@ -536,10 +544,11 @@ describe("Rail top structure", () => {
       fireEvent.click(entry);
       expect(navigate).toHaveBeenLastCalledWith(route);
     }
-    const localReader = screen.getByTestId("nav-kdna-open-local");
-    expect(localReader.textContent).toContain("2");
-    fireEvent.click(localReader);
-    expect(openLocalReader).toHaveBeenCalledOnce();
+    // Hover remove button dismisses recent item cleanly
+    const removeButtons = screen.getAllByTestId("kdna-recent-remove");
+    expect(removeButtons).toHaveLength(2);
+    fireEvent.click(removeButtons[1]);
+    expect(screen.queryByRole("button", { name: "a.kdna" })).toBeNull();
   });
 
   it("the empty state names the two moves that are on screen", async () => {

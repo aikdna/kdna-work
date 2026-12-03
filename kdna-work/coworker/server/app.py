@@ -4240,8 +4240,12 @@ def create_app(manager: SessionManager) -> FastAPI:
 
         workspace = ws.query_params.get("workspace")
         try:
+            # Attach only already-connected MCP tools synchronously on WS connect so
+            # cold/slow stdio or HTTP MCP servers never stall the `ready` handshake.
+            # `run_turn` calls `refresh_claimed_mcp_tools` (connect=True) before every
+            # turn's first provider request.
             mcp_tools = await manager.prepare_mcp_tools(
-                session_id, workspace=workspace, agent=agent
+                session_id, workspace=workspace, agent=agent, connect=False
             )
             engine = manager.get_engine(
                 session_id,

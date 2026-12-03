@@ -2842,22 +2842,108 @@ describe("员工与普通会话共用中间内容列的输入框", () => {
     await waitFor(()=>expect(api.sockets[api.sockets.length-1]?.id).toBe(sid));
     await waitFor(()=>expect(screen.getByTestId("observed-transcript").textContent).toContain("Readable assistant history before ready"));
     const dock=screen.getByTestId("composer-dock-full"),box=within(dock).getByRole("textbox");
-    const checking=await screen.findByTestId("assistant-connection-status");
-    expect(checking.closest(".main-scroll")).toBeNull();expect(checking.parentElement).toBe(dock.parentElement);
-    expect(checking.nextElementSibling).toBe(screen.getByTestId("conversation-response-dock"));
-    expect(screen.getByTestId("conversation-response-dock").nextElementSibling).toBe(dock);
+    // Super Assistant never displays the spurious "正在核对此会话当前生效的权限模式…" banner
+    // while connecting, while remaining fail-closed until `ready` confirms the session.
+    expect(screen.queryByTestId("assistant-connection-status")).toBeNull();
+    expect(screen.queryByText(i18n.t("composer.modeChecking"))).toBeNull();
     fireEvent.change(box,{target:{value:"Keep assistant reconnect draft"}});fireEvent.keyDown(box,{key:"Enter"});
     expect(api.send).not.toHaveBeenCalled();expect(within(dock).getByRole("button",{name:"Send"})).toHaveProperty("disabled",true);
     const socket=lastItem(api.sockets)!;
-    await act(async () => socket.callbacks.onEvent({ type: "ready", data: { session_id: sid, mode: "interactive", snapshot: { messages, running: false }, accepted_client_message_ids: [] } }));
+    await act(async () => socket.callbacks.onEvent({ type: "ready", data: { session_id: sid, mode: "interactive", work_judgment_available: true, snapshot: { messages, running: false }, accepted_client_message_ids: [] } }));
     expect(screen.queryByTestId("assistant-connection-status")).toBeNull();
+    expect(screen.queryByTestId("work-judgment-control")).toBeNull();
+    expect(screen.queryByTestId("composer-ephemeral-toggle")).toBeNull();
     await act(async()=>socket.callbacks.onClose({code:1006}));
     const error=await screen.findByTestId("assistant-connection-status");
-    expect(error.closest(".main-scroll")).toBeNull();expect(error.textContent).toContain(i18n.t("composer.reconnecting"));
+    expect(error.closest(".main-scroll")).toBeNull();expect(error.parentElement).toBe(dock.parentElement);
+    expect(error.nextElementSibling).toBe(screen.getByTestId("conversation-response-dock"));
+    expect(screen.getByTestId("conversation-response-dock").nextElementSibling).toBe(dock);
+    expect(error.textContent).toContain(i18n.t("composer.reconnecting"));
     expect(screen.getByTestId("observed-transcript").textContent).toContain("Readable assistant history before ready");
     await waitFor(()=>expect(lastItem(api.sockets)).not.toBe(socket),{timeout:2_000});
     expect(lastItem(api.sockets)?.id).toBe(sid);await ready();
     expect(screen.queryByTestId("assistant-connection-status")).toBeNull();expect(box).toHaveProperty("value","Keep assistant reconnect draft");expect(api.send).not.toHaveBeenCalled();
+  });
+
+  it("keeps Super Assistant welcome pure (no mode-check banner, no Auto/Custom, no Ephemeral) and preserves Work task controls", async () => {
+    api.realSidebar = true;
+    const sid = "assistant-welcome-pure";
+    api.messages.mockResolvedValue([]);
+    vi.stubGlobal("fetch", async (url: RequestInfo | URL) => {
+      const path = new URL(String(url), "http://test").pathname;
+      if (path === "/v1/super-assistant") {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            authenticated: true,
+            context: "pure-account",
+            identity: { id: "sa-" + "c".repeat(32), name: "小王", created_at: 1, updated_at: 1 },
+          }),
+        } as Response;
+      }
+      if (path === "/v1/super-assistant/conversation") {
+        api.assistantSession = sid;
+        return { ok: true, json: async () => ({ ok: true, session_id: sid, workspace: "/pure/assistant" }) } as Response;
+      }
+      throw new Error("unexpected fetch: " + path);
+    });
+    await enter();
+    const regularSocket = lastItem(api.sockets)!;
+    await act(async () =>
+      regularSocket.callbacks.onEvent({
+        type: "ready",
+        data: {
+          session_id: regularSocket.id,
+          mode: "interactive",
+          work_judgment_available: true,
+          snapshot: { messages: [], running: false },
+          accepted_client_message_ids: [],
+        },
+      }),
+    );
+    // Regular Work New Task keeps both Auto/Custom and Ephemeral controls, without any checking banner.
+    expect(screen.getByTestId("work-judgment-control")).toBeTruthy();
+    expect(screen.getByTestId("composer-ephemeral-toggle")).toBeTruthy();
+    expect(screen.queryByTestId("permission-mode-status")).toBeNull();
+
+    // Switch to Super Assistant welcome screen.
+    const entry = await screen.findByTestId("nav-super-assistant");
+    await waitFor(() => expect(entry.textContent).toContain("小王"));
+    fireEvent.click(entry);
+    await waitFor(() => expect(lastItem(api.sockets)?.id).toBe(sid));
+    // Even if `ready` takes > 1s, Super Assistant welcome never shows permission-mode checking.
+    expect(screen.queryByTestId("assistant-connection-status")).toBeNull();
+    expect(screen.queryByTestId("permission-mode-status")).toBeNull();
+    expect(screen.queryByText(i18n.t("composer.modeChecking"))).toBeNull();
+
+    const assistantSocket = lastItem(api.sockets)!;
+    await act(async () =>
+      assistantSocket.callbacks.onEvent({
+        type: "ready",
+        data: {
+          session_id: sid,
+          mode: "interactive",
+          work_judgment_available: true,
+          snapshot: { messages: [], running: false },
+          accepted_client_message_ids: [],
+        },
+      }),
+    );
+    expect(screen.getByTestId("assistant-welcome")).toBeTruthy();
+    expect(screen.queryByTestId("work-judgment-control")).toBeNull();
+    expect(screen.queryByTestId("composer-ephemeral-toggle")).toBeNull();
+    expect(screen.queryByTestId("ephemeral-banner")).toBeNull();
+    expect(screen.queryByTestId("assistant-connection-status")).toBeNull();
+    expect(screen.queryByTestId("permission-mode-status")).toBeNull();
+
+    // Sending a turn in Super Assistant uses automatic background discovery ("auto") and never sends ephemeral.
+    const input = within(screen.getByTestId("composer-dock-full")).getByRole("textbox");
+    fireEvent.change(input, { target: { value: "帮我整理今天待办" } });
+    fireEvent.click(within(screen.getByTestId("composer-dock-full")).getByRole("button", { name: "Send" }));
+    expect(api.send).toHaveBeenCalledOnce();
+    expect(api.send.mock.calls[0][5]).toBe("auto");
+    expect(api.send.mock.calls[0][7]).toBeUndefined();
   });
 
 });

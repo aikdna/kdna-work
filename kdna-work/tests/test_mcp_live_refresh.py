@@ -296,3 +296,37 @@ async def test_cold_reopen_cannot_reuse_name_only_mcp_grants_for_changed_source(
     decision = reopened.permissions.evaluate(spec.name, {}, spec.metadata)
     assert not decision.allowed and decision.needs_user
     await fresh.mcp.aclose()
+
+
+def test_websocket_ready_never_blocks_on_cold_mcp_connect_and_attaches_on_first_turn(tmp_path, monkeypatch):
+    """Cold/slow MCP servers must not stall WebSocket `ready`; they connect before Turn 1."""
+    import time
+
+    manager = manager_for(tmp_path)
+    server = configure(manager, command="SLOW_COLD_MCP")
+    ensure_calls = []
+
+    async def fake_ensure(srv, *, interactive=False):
+        ensure_calls.append(srv.name)
+        conn, _ = install(manager, srv, identity="lazy-turn1")
+        return conn
+
+    monkeypatch.setattr(manager.mcp, "ensure", fake_ensure)
+
+    with TestClient(create_app(manager)) as client:
+        t0 = time.monotonic()
+        with client.websocket_connect('/ws/session/cold-mcp?agent=cowork') as ws:
+            ready = until(ws, 'ready')
+            elapsed = time.monotonic() - t0
+            assert ready['data']['mode'] == 'interactive'
+            assert ensure_calls == [], 'WS ready must not block on cold MCP server startup'
+            assert elapsed < 2.0
+
+            # Sending the first user message still connects and exposes the MCP server's tools.
+            ws.send_json({'type': 'user_message', 'text': 'hello with mcp'})
+            until(ws, 'turn_done')
+            assert ensure_calls == [server.name]
+            engine = manager._engines['cold-mcp']
+            assert engine.registry.get('mcp__audit__snapshot') is not None
+            assert 'mcp__audit__snapshot' in manager.provider.requests[-1]['messages'][0]['content']
+

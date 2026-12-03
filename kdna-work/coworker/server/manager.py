@@ -1076,8 +1076,8 @@ class SessionManager:
                 "what is running and what the user decides next. "
                 "Never poll with sleep, loop or wait commands: read the project with inspect_owned_projects "
                 "when you actually need its state, then answer or stop. "
-                "Confirmed personal memory, Soul KDNA context, and KDNA judgment asset consumption "
-                "(Auto, Custom, or pure-LLM) are available according to the user's session controls. "
+                "Confirmed personal memory, Soul KDNA context, and automatic background KDNA judgment "
+                "discovery are available to assist your replies. "
                 "Do not claim elevated operating-system privileges.\n" + ag.system_prompt
             ))
 
@@ -2806,19 +2806,34 @@ class SessionManager:
 
     # -- MCP --------------------------------------------------------------------
     async def prepare_mcp_tools(
-        self, session_id: str, *, workspace: Optional[str] = None, agent: str = "code"
+        self,
+        session_id: str,
+        *,
+        workspace: Optional[str] = None,
+        agent: str = "code",
+        connect: bool = True,
     ) -> list[Any]:
         """Connect enabled MCP servers (global + workspace) and return their tool callables.
 
         Called from the async WS handler before `get_engine`; no-op if the engine is already
-        built (its MCP tools are attached). Servers that fail to connect are skipped.
+        built (its MCP tools are attached). When `connect=False`, only already-live matching
+        connections are attached synchronously so cold stdio/HTTP MCP servers never stall the
+        WebSocket `ready` handshake (cold servers connect before the first turn via
+        `refresh_claimed_mcp_tools`). Servers that fail to connect are skipped.
         """
         if session_id in self._engines:
             return []
-        return await self._collect_mcp_tools(session_id, workspace=workspace, agent=agent)
+        return await self._collect_mcp_tools(
+            session_id, workspace=workspace, agent=agent, connect=connect
+        )
 
     async def _collect_mcp_tools(
-        self, session_id: str, *, workspace: Optional[str] = None, agent: str = "code"
+        self,
+        session_id: str,
+        *,
+        workspace: Optional[str] = None,
+        agent: str = "code",
+        connect: bool = True,
     ) -> list[Any]:
         """Prepare a candidate menu without mutating any session's live registry."""
         from ..connectors.descriptors import get_descriptor
@@ -2877,17 +2892,22 @@ class SessionManager:
             backed = descriptor is not None and bool(descriptor.mcp_url)
             try:
                 current = pool._conns.get(server.name)
-                if current is not None and (current.server != server or current.shutdown.is_set()):
-                    # An explicit configuration change takes effect on a new turn. Do not
-                    # retire another running session's connection underneath its call.
-                    if self._mcp_server_in_use(server.name, excluding=session_id):
-                        self._mcp_errors[server.name] = (
-                            "MCP configuration changed while another turn uses the prior connection; "
-                            "retry after that turn finishes"
-                        )
+                if not connect:
+                    if current is None or current.server != server or current.shutdown.is_set():
                         return []
-                    await pool.close(server.name)
-                conn = await pool.ensure(server)
+                    conn = current
+                else:
+                    if current is not None and (current.server != server or current.shutdown.is_set()):
+                        # An explicit configuration change takes effect on a new turn. Do not
+                        # retire another running session's connection underneath its call.
+                        if self._mcp_server_in_use(server.name, excluding=session_id):
+                            self._mcp_errors[server.name] = (
+                                "MCP configuration changed while another turn uses the prior connection; "
+                                "retry after that turn finishes"
+                            )
+                            return []
+                        await pool.close(server.name)
+                    conn = await pool.ensure(server)
             except Exception as exc:
                 if mcp_oauth.is_auth_required(exc):
                     # Stored tokens no longer refresh (vendor rotated/expired

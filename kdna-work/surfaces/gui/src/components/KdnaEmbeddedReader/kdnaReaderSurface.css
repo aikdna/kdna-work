@@ -69,18 +69,58 @@ html[data-theme="dark"] .kdna-view-style-settings {
   --specimen-grid-cross: rgba(165, 180, 252, 0.2);
 }
 
+/* ---------------------------------------------------------------------------
+ * Full-Viewport Reader Shell (eliminates double stacked bars & bottom-left void)
+ * ------------------------------------------------------------------------- */
+.kdna-reader-shell .page-drag-strip {
+  pointer-events: none;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.kdna-reader-shell .page-scroll {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.kdna-reader-shell .page-content {
+  max-width: none;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.kdna-reader-shell .page-content > div:not([hidden]),
+.kdna-reader-shell .kdna-studio-space,
+.kdna-reader-shell .kdna-workspace-content,
+.kdna-reader-shell [data-testid="kdna-real-detail"]:not([hidden]) {
+  flex: 1 1 0%;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .kdna-reader-surface {
   width: 100%;
   min-width: 0;
   max-width: 100%;
+  flex: 1 1 0%;
   height: 100%;
+  min-height: 0;
   color: var(--ink);
   font-size: var(--text-body, 14px);
   line-height: var(--lh-body, 1.6);
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  overflow-x: clip;
+  gap: 0;
+  overflow: hidden;
 }
 
 .kdna-reader-surface *,
@@ -95,42 +135,94 @@ html[data-theme="dark"] .kdna-view-style-settings {
 .kdna-reader-surface .kdna-reader-tab-panel:not([hidden]) {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 
 .kdna-reader-surface .kdna-reader-host {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-width: 0;
   min-height: 0;
-  overflow-x: clip;
+  overflow: hidden;
 }
 
 .kdna-reader-surface .kdna-reader-stage-scroll {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-width: 0;
   min-height: 0;
   overflow-x: clip;
   overflow-y: auto;
-  padding: 4px 2px 32px;
+  padding: 12px 28px 40px;
 }
 
 /* ---------------------------------------------------------------------------
- * Compact Single-Row Browser Tab Strip (Bar 1)
+ * Unified Single 48px Reader Chrome Bar (Replaces stacked PageShell + TabBar)
  * ------------------------------------------------------------------------- */
 .kdna-reader-surface .kdna-reader-tabbar {
+  position: relative;
+  z-index: 8;
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 38px;
-  padding: 4px 8px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
+  height: 48px;
+  min-height: 48px;
+  flex: 0 0 48px;
+  padding: 0 18px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--page);
   min-width: 0;
+}
+
+.app.tauri-overlay .kdna-reader-shell .kdna-reader-tabbar {
+  -webkit-app-region: drag;
+}
+
+.app.tauri-overlay .kdna-reader-shell .kdna-reader-tabbar button {
+  -webkit-app-region: no-drag;
+}
+
+.app.nav-collapsed .kdna-reader-shell .kdna-reader-tabbar {
+  padding-left: 54px;
+}
+
+.app.nav-collapsed.tauri-overlay .kdna-reader-shell .kdna-reader-tabbar {
+  padding-left: calc(var(--overlay-traffic-clearance) + 40px);
+}
+
+.kdna-reader-surface .kdna-reader-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.kdna-reader-surface .kdna-reader-back-btn:hover {
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.kdna-reader-surface .kdna-reader-bar-sep {
+  width: 1px;
+  height: 16px;
+  flex: 0 0 1px;
+  background: var(--line);
 }
 
 .kdna-reader-surface .kdna-reader-tablist {
@@ -139,6 +231,7 @@ html[data-theme="dark"] .kdna-view-style-settings {
   gap: 4px;
   flex: 1 1 auto;
   min-width: 0;
+  height: 100%;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -151,7 +244,7 @@ html[data-theme="dark"] .kdna-view-style-settings {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: 240px;
+  max-width: 260px;
   min-width: 0;
   padding: 4px 6px 4px 10px;
   border: 1px solid transparent;
@@ -162,14 +255,42 @@ html[data-theme="dark"] .kdna-view-style-settings {
 }
 
 .kdna-reader-surface .kdna-reader-tab:hover {
-  background: color-mix(in srgb, var(--panel-raised) 70%, transparent);
+  background: color-mix(in srgb, var(--panel) 80%, transparent);
   color: var(--ink);
 }
 
 .kdna-reader-surface .kdna-reader-tab.is-active {
-  background: var(--panel-raised);
+  background: var(--panel);
   border-color: var(--line);
   color: var(--ink);
+}
+
+/* Single open tab renders as a clean inline title without heavy chrome box nesting */
+.kdna-reader-surface .kdna-reader-tab.is-single {
+  max-width: min(460px, 100%);
+  padding: 4px 6px 4px 4px;
+  border-color: transparent;
+  background: transparent;
+}
+
+.kdna-reader-surface .kdna-reader-tab.is-single:hover {
+  background: transparent;
+}
+
+.kdna-reader-surface .kdna-reader-tab.is-single .kdna-reader-tab-select {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.kdna-reader-surface .kdna-reader-tab.is-single .kdna-reader-tab-close {
+  opacity: 0.45;
+  transition: opacity 140ms var(--ease), background-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.kdna-reader-surface .kdna-reader-tab.is-single:hover .kdna-reader-tab-close,
+.kdna-reader-surface .kdna-reader-tab.is-single:focus-within .kdna-reader-tab-close {
+  opacity: 1;
 }
 
 .kdna-reader-surface .kdna-reader-tab-select {
@@ -181,7 +302,7 @@ html[data-theme="dark"] .kdna-view-style-settings {
   padding: 0;
   background: transparent;
   color: inherit;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 550;
   cursor: pointer;
 }
@@ -192,9 +313,17 @@ html[data-theme="dark"] .kdna-view-style-settings {
   white-space: nowrap;
 }
 
+.kdna-reader-surface .kdna-reader-tab-ver {
+  flex: 0 0 auto;
+  color: var(--quiet);
+  font-family: var(--specimen-mono);
+  font-size: 11px;
+  font-weight: 500;
+}
+
 .kdna-reader-surface .kdna-reader-tab-badge {
   flex: 0 0 auto;
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
@@ -228,6 +357,18 @@ html[data-theme="dark"] .kdna-view-style-settings {
   align-items: center;
   gap: 6px;
   flex: 0 0 auto;
+}
+
+.kdna-reader-surface .kdna-reader-ghost-btn {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.kdna-reader-surface .kdna-reader-ghost-btn:hover:not(:disabled) {
+  border-color: var(--line);
+  background: var(--panel);
+  color: var(--ink);
 }
 
 /* ---------------------------------------------------------------------------
@@ -290,12 +431,125 @@ html[data-theme="dark"] .kdna-view-style-settings {
   margin-left: auto;
 }
 
+/* Eliminate stray repeating ruler dashes from upstream 34px marker column */
+.kdna-reader-surface .problem-column::before,
+.kdna-reader-surface .reading-stage .problem-panel::before {
+  content: none;
+  display: none;
+}
+
 .kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] {
   padding-top: 8px;
 }
 
+/* Desktop Judgment Mode: full-viewport dual-pane independent scrolling (zero clipping, zero void) */
+@media (min-width: 761px) {
+  .kdna-reader-surface .kdna-reader-host[data-reader-entry="judgment"] .kdna-reader-stage-scroll {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
+  }
+
+  .kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] {
+    flex: 1 1 0%;
+    min-height: 0;
+    height: 100%;
+    padding-top: 0;
+    display: grid;
+    grid-template-columns: clamp(268px, 24vw, 316px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "sidebar content";
+    gap: 0;
+    align-items: stretch;
+    overflow: hidden;
+  }
+
+  .kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] > .reader-sidebar {
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 16px 14px 0 20px;
+    border-right: 1px solid var(--line);
+    background: var(--page);
+  }
+
+  .kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] .reader-sidebar-sticky {
+    position: static;
+    flex: 1 1 0%;
+    height: 100%;
+    min-height: 0;
+    max-height: none;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] .reader-sidebar .problem-column {
+    flex: 1 1 0%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] .reader-sidebar .problem-sticky {
+    position: static;
+    flex: 1 1 0%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] .reader-sidebar .problem-panel {
+    flex: 1 1 0%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] .reader-sidebar .problem-track {
+    flex: 1 1 0%;
+    min-height: 0;
+    height: auto;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] .reader-sidebar .problem-list-viewport {
+    flex: 1 1 0%;
+    min-height: 0;
+    height: auto;
+    max-height: none;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 4px 28px 0;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+
+  .kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] > .reader-content {
+    height: 100%;
+    min-height: 0;
+    overflow-x: clip;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 16px 36px 56px 32px;
+  }
+}
+
 .kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] > .reader-sidebar .reader-mode-switch {
-  margin-bottom: 12px;
+  margin-bottom: 14px;
+}
+
+.kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] .problem-heading {
+  margin-bottom: 8px;
 }
 
 .kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] .problem-search {
@@ -313,11 +567,37 @@ html[data-theme="dark"] .kdna-view-style-settings {
   color: var(--quiet);
   font-size: 12px;
   line-height: 1.4;
+  flex: 0 0 auto;
+}
+
+.kdna-reader-surface .kdna-problem-row-group + .kdna-problem-row-group {
+  margin-top: 2px;
 }
 
 .kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] .problem-option {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
   min-height: 0;
-  padding: 10px 12px;
+  padding: 9px 11px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+}
+
+.kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] .problem-option:hover {
+  background: color-mix(in srgb, var(--panel) 80%, transparent);
+}
+
+.kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] .problem-option.is-current {
+  background: var(--accent-soft);
+  border-color: var(--reader-accent-border);
+}
+
+.kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] .problem-option.is-current .problem-option-num {
+  color: var(--accent);
 }
 
 .kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] .problem-option.is-nested {
@@ -326,7 +606,13 @@ html[data-theme="dark"] .kdna-view-style-settings {
 
 .kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] .problem-option strong {
   font-size: 13px;
-  line-height: 1.5;
+  font-weight: 500;
+  line-height: 1.48;
+  color: var(--ink);
+}
+
+.kdna-reader-surface .reader-workspace[data-reader-section-mode="issues"] .problem-option.is-current strong {
+  font-weight: 600;
 }
 
 .kdna-reader-surface .problem-option-num {
@@ -341,12 +627,19 @@ html[data-theme="dark"] .kdna-view-style-settings {
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  margin: 12px 0 4px;
-  padding: 4px 6px;
+  margin: 14px 0 6px;
+  padding: 8px 8px 4px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
   color: var(--quiet);
   font-size: 11px;
   font-weight: 650;
   letter-spacing: 0.03em;
+}
+
+.kdna-reader-surface .kdna-problem-row-group:first-child .problem-section-header {
+  margin-top: 2px;
+  padding-top: 2px;
+  border-top: 0;
 }
 
 .kdna-reader-surface .problem-section-range {
@@ -572,6 +865,62 @@ html[data-theme="dark"] .kdna-reader-surface .kdna-reader-btn.is-primary {
   color: var(--accent);
 }
 
+.kdna-reader-surface .kdna-reader-more-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.kdna-reader-surface .kdna-reader-more-trigger {
+  min-width: 30px;
+  padding: 4px 7px;
+}
+
+.kdna-reader-surface .kdna-reader-more-trigger.is-active {
+  border-color: var(--line-strong);
+  background: var(--panel);
+}
+
+.kdna-reader-surface .kdna-reader-overflow-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 42;
+  min-width: 176px;
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel-raised);
+  box-shadow: 0 14px 32px -12px var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kdna-reader-surface .kdna-reader-overflow-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.kdna-reader-surface .kdna-reader-overflow-item:hover {
+  background: var(--panel);
+}
+
+.kdna-reader-surface .kdna-reader-overflow-item > span:first-of-type {
+  flex: 1 1 auto;
+}
+
 .kdna-reader-surface .kdna-reader-drawer {
   margin-top: 8px;
   padding: 12px 14px;
@@ -741,6 +1090,7 @@ html[data-theme="dark"] .kdna-reader-surface .kdna-reader-status-banner.is-error
   align-items: center;
   justify-content: center;
   gap: 8px;
+  margin: 24px 28px 0;
   padding: 40px 20px;
   border: 1px dashed var(--line-strong);
   border-radius: 12px;
@@ -765,6 +1115,7 @@ html[data-theme="dark"] .kdna-reader-surface .kdna-reader-status-banner.is-error
   display: flex;
   flex-direction: column;
   gap: 8px;
+  margin: 16px 28px 28px;
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 10px;

@@ -66,7 +66,77 @@
 .kdna-real-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
+}
+.kdna-real-import-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: #ffffff;
+  font: inherit;
+  font-size: var(--text-caption);
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity .15s ease;
+}
+[data-theme="dark"] .kdna-real-import-primary {
+  color: #0b0e14;
+}
+.kdna-real-import-primary:hover:not(:disabled) {
+  opacity: 0.9;
+}
+.kdna-real-import-primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.kdna-real-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color .15s ease, color .15s ease, border-color .15s ease;
+}
+.kdna-real-icon-btn:hover:not(:disabled) {
+  background: var(--panel);
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.kdna-real-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.kdna-real-ghost-btn {
+  min-height: 30px;
+  padding: 0 10px;
+  border: var(--hairline) solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-caption);
+  cursor: pointer;
+}
+.kdna-real-ghost-btn:hover:not(:disabled) {
+  border-color: var(--line);
+  background: var(--paper);
+  color: var(--ink);
+}
+.kdna-real-ghost-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .kdna-real-header h2,
 .kdna-real-identity h2,
@@ -359,8 +429,13 @@
   background: var(--accent);
   color: #fff;
 }
+[data-theme="dark"] .kdna-hero-whitepaper .kdna-hero-btn.is-primary {
+  color: #0b0e14;
+  font-weight: 600;
+}
 .kdna-hero-soul .kdna-hero-btn.is-primary {
   background: #4f46e5;
+  color: #fff;
 }
 .kdna-hero-btn:disabled {
   opacity: 0.55;
@@ -418,8 +493,16 @@
 }
 .kdna-catalog-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
+}
+@media (max-width: 760px) {
+  .kdna-catalog-grid { grid-template-columns: 1fr; }
+}
+.kdna-catalog-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 .kdna-catalog-card {
   display: flex;
@@ -536,13 +619,182 @@
   grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
   gap: var(--space-3);
 }
+/* Unified My Judgment Assets Section */
+.kdna-my-assets-section {
+  margin-top: var(--space-2);
+}
+.kdna-my-assets-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.kdna-my-assets-head h3 {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--ink);
+}
+.kdna-my-assets-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 16px 18px;
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+}
+.kdna-my-assets-empty p {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--muted);
+  line-height: 1.6;
+}
+.kdna-my-assets-empty-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+.kdna-empty-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 11px;
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  cursor: pointer;
+}
+.kdna-empty-link-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.kdna-empty-link-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Unified Access / Protection Badges (open | encrypted | licensed) */
+.kdna-access-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: var(--hairline) solid var(--line);
+  background: var(--paper);
+  color: var(--muted);
+  font-size: var(--text-micro);
+  font-weight: 550;
+}
+.kdna-access-chip.is-open {
+  color: var(--muted);
+}
+.kdna-access-chip.is-encrypted {
+  color: #4f46e5;
+  border-color: color-mix(in srgb, #4f46e5 38%, var(--line));
+  background: color-mix(in srgb, #4f46e5 9%, var(--paper));
+}
+[data-theme="dark"] .kdna-access-chip.is-encrypted {
+  color: #a5b4fc;
+  background: color-mix(in srgb, #4f46e5 18%, var(--paper));
+}
+.kdna-access-chip.is-licensed {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, var(--paper));
+}
+
+.kdna-real-notice.is-alert {
+  padding: 10px 12px;
+  border: var(--hairline) solid color-mix(in srgb, #dc2626 35%, var(--line));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, #dc2626 7%, var(--panel));
+  color: var(--danger, #dc2626);
+  margin-bottom: var(--space-3);
+}
+
+/* Asset Card Overflow Menu */
 .kdna-asset-card {
   display: flex;
   flex-direction: column;
   border: var(--hairline) solid var(--line);
   border-radius: var(--radius-md);
   background: var(--panel);
-  overflow: hidden;
+  overflow: visible;
+}
+.kdna-card-more-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.kdna-card-more-btn {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+  min-height: 26px;
+  padding: 3px 6px;
+}
+.kdna-card-more-btn.is-active {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.kdna-card-overflow-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  min-width: 168px;
+  padding: 4px;
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  box-shadow: 0 12px 28px -12px rgba(0, 0, 0, 0.32);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.kdna-card-overflow-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-caption);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.kdna-card-overflow-item:hover:not(:disabled) {
+  background: var(--panel);
+}
+.kdna-card-overflow-item.is-danger {
+  color: var(--danger, #dc2626);
+}
+.kdna-card-overflow-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.kdna-asset-attribution-wrap {
+  margin: 0 var(--space-3) var(--space-3);
+  padding: 10px 12px;
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  font-size: var(--text-caption);
 }
 .kdna-asset-card .kdna-real-row {
   border: 0;

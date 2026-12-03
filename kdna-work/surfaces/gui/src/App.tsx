@@ -1876,13 +1876,14 @@ export function App() {
     const checking =
       sessionSurfaceVisible &&
       sessionConnectionReady &&
+      !assistantConversation &&
       !modeError &&
       !pendingMode &&
       (!modeReady || confirmedModeSession.current !== sessionId);
     if (!checking) return;
-    const timer = window.setTimeout(() => setModeCheckingSlow(true), 650);
+    const timer = window.setTimeout(() => setModeCheckingSlow(true), 2500);
     return () => window.clearTimeout(timer);
-  }, [sessionSurfaceVisible, sessionConnectionReady, modeError, pendingMode, modeReady, sessionId]);
+  }, [sessionSurfaceVisible, sessionConnectionReady, assistantConversation, modeError, pendingMode, modeReady, sessionId]);
   useEffect(() => {
     if (!sessionEntryReady) return;
     try { localStorage.setItem(LAST_CONVERSATION_KIND_KEY, assistantConversation ? "assistant" : "ordinary"); }
@@ -3064,25 +3065,34 @@ export function App() {
     // Force-run shows exactly what the user typed: "/name rest". Must match the server's
     // `display` sidecar formula so the turn_start dedupe recognizes the local echo.
     const shown = skill ? `/${skill}${text ? ` ${text}` : ""}` : text;
-    const draftChoice = composerDraft?.current.judgment?.choice;
+    const regularWorkSession =
+      rawSurface === "session" &&
+      !assistantConversation &&
+      !projectAssistantSurface &&
+      !isProjectEmployeeSession(sessionId);
+    const draftChoice = regularWorkSession ? composerDraft?.current.judgment?.choice : undefined;
     const judgmentSelection =
-      workJudgment && rawSurface === "session"
-        ? draftChoice !== undefined
-          ? draftChoice
-          : !workJudgment.started && !assistantConversation
+      workJudgment && rawSurface === "session" && !projectAssistantSurface && !isProjectEmployeeSession(sessionId)
+        ? assistantConversation
+          ? !workJudgment.started
             ? "auto"
             : undefined
+          : draftChoice !== undefined
+            ? draftChoice
+            : !workJudgment.started
+              ? "auto"
+              : undefined
         : undefined;
-    const rawProtectedList = composerDraft?.current.judgment?.protectedAuthorizations;
+    const rawProtectedList = regularWorkSession ? composerDraft?.current.judgment?.protectedAuthorizations : undefined;
     const protectedAuthorization =
-      workJudgment && rawSurface === "session"
+      workJudgment && regularWorkSession
         ? rawProtectedList && rawProtectedList.length > 0
           ? rawProtectedList.length === 1
             ? rawProtectedList[0]
             : rawProtectedList
           : composerDraft?.current.judgment?.protectedAuthorization ?? null
         : null;
-    const ephemeralEligible = rawSurface === "session" && !projectAssistantSurface;
+    const ephemeralEligible = regularWorkSession;
     const sendOpts =
       ephemeralEligible && (ephemeralRef.current || soulMutedRef.current)
         ? {
@@ -4514,12 +4524,17 @@ export function App() {
   const composerSlotKey = projectAssistantSurface ? `project-assistant:${draftOwner}`
     : employeeSurface ? employeeDraftKey : composerKey(assistantConversation, draftOwner, draftScope, sessionId);
   const restoredDraftRevision = composerDraft instanceof WorkTextDraft ? composerDraft.revision : 0;
+  const regularWorkSessionSurface =
+    rawSurface === "session" &&
+    !assistantConversation &&
+    !projectAssistantSurface &&
+    !employeeSurface;
   const composerNode = (
             <Composer
               key={JSON.stringify([composerSlotKey, restoredDraftRevision])}
               draftIdentity={projectAssistantSurface?`project-assistant:${draftOwner}`:employeeSurface?employeeDraftKey:undefined}
               retainedDraft={composerDraft}
-              judgmentSlot={workJudgment && composerDraft && rawSurface === "session" && (
+              judgmentSlot={workJudgment && composerDraft && regularWorkSessionSurface && (
                 <WorkJudgmentControl key={sessionId} draft={composerDraft.current.judgment} receipt={workJudgment.receipt}
                   allowProtected targetModel={composerModel}
                   readRequest={workReadRequest?.sessionId === sessionId && workReadRequest.owner === draftOwner ? workReadRequest.key : undefined}
@@ -4527,10 +4542,10 @@ export function App() {
                     composerDraft.current = { ...composerDraft.current, judgment };
                   }} />
               )}
-              ephemeral={rawSurface === "session" && !projectAssistantSurface ? ephemeral : false}
-              onToggleEphemeral={rawSurface === "session" && !projectAssistantSurface ? () => setEphemeral((v) => !v) : undefined}
-              soulMuted={soulMuted}
-              onToggleSoulMuted={rawSurface === "session" && !projectAssistantSurface ? () => setSoulMuted((v) => !v) : undefined}
+              ephemeral={regularWorkSessionSurface ? ephemeral : false}
+              onToggleEphemeral={regularWorkSessionSurface ? () => setEphemeral((v) => !v) : undefined}
+              soulMuted={regularWorkSessionSurface ? soulMuted : false}
+              onToggleSoulMuted={regularWorkSessionSurface ? () => setSoulMuted((v) => !v) : undefined}
               dictationOwner={projectAssistantSurface?"":dictationOwner}
               onDictationStart={()=>{if(composerDraft)voiceDrafts.current.set(dictationOwner,{draft:composerDraft,workspace:workspace||"",agent,project:employeeSurface?projectSelection:null});}}
               canReturnToDictation={owner=>owner===VOICE_TEST_OWNER || !!(voiceConversation(owner,draftOwner) && (voiceDrafts.current.has(owner)||sessions.some(row=>row.session_id===voiceConversation(owner,draftOwner))))}
@@ -5285,7 +5300,7 @@ export function App() {
                     aria-expanded={chatDrawerOpen}
                     onClick={() => openChatDrawer("history")}
                   >
-                    <Icon name="list" size={18} />
+                    <Icon name="book" size={18} />
                   </button>
                   {(
                     <button
@@ -5640,8 +5655,8 @@ export function App() {
               <span>{modeError||t(pendingMode?"composer.modeWait":"composer.modeChecking")}</span>
               {modeError&&<button className="assistant-text-button" onClick={()=>{reconnectState.current.attempts=0;setModeConnectionEpoch(value=>value+1);}}>{t("composer.modeReconnect")}</button>}
             </div>}
-            {assistantConversation&&sessionConnectionReady&&(reconnecting||pendingMode||modeError||modeCheckingSlow)&&<div className="assistant-connection shrink-0" role={modeError?"alert":"status"} data-testid="assistant-connection-status">
-              <span>{reconnecting?t("composer.reconnecting"):modeError||t(pendingMode?"composer.modeWait":"composer.modeChecking")}</span>
+            {assistantConversation&&sessionConnectionReady&&(reconnecting||pendingMode||modeError)&&<div className="assistant-connection shrink-0" role={modeError?"alert":"status"} data-testid="assistant-connection-status">
+              <span>{reconnecting?t("composer.reconnecting"):modeError||t("composer.modeWait")}</span>
               {modeError&&!reconnecting&&<button className="assistant-text-button" onClick={()=>{reconnectState.current.attempts=0;setModeConnectionEpoch(value=>value+1);}}>{t("composer.modeReconnect")}</button>}
             </div>}
             {/* One response surface for every role, outside the history scrollport. The record
@@ -5844,11 +5859,11 @@ export function App() {
             }}
             onOpenKdnaCreate={() => setCreateKdnaOpen(true)}
             sessionKdna={railSessionReady ? sessionKdna : null}
-            workJudgment={railSessionReady && rawSurface === "session" ? workJudgment?.receipt : undefined}
+            workJudgment={railSessionReady && regularWorkSessionSurface ? workJudgment?.receipt : undefined}
             onOpenWorkJudgment={openWorkJudgment}
-            ephemeral={rawSurface === "session" ? ephemeral : false}
-            soulMuted={soulMuted}
-            onToggleSoulMuted={rawSurface === "session" ? () => setSoulMuted((v) => !v) : undefined}
+            ephemeral={regularWorkSessionSurface ? ephemeral : false}
+            soulMuted={regularWorkSessionSurface ? soulMuted : false}
+            onToggleSoulMuted={regularWorkSessionSurface ? () => setSoulMuted((v) => !v) : undefined}
             personalContextTrace={railSessionReady ? (livePersonalContextTrace ?? latestTraceFromItems.personalContextTrace) : null}
             readTrace={railSessionReady ? (liveReadTrace ?? latestTraceFromItems.readTrace) : null}
             onOpenCitation={openCitationInReader}

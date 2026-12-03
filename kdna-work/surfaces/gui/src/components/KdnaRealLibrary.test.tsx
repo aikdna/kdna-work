@@ -4,7 +4,17 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { initI18n } from "../i18n";
 import { KdnaRealLibrarySection, KdnaRealReader } from "./KdnaRealLibrary";
 import { pickAssetFile } from "../tauri";
-import { libraryAssets, libraryInstall, libraryNativeRead, libraryStatus, type LibraryAssetEntry } from "../api";
+import {
+  libraryAssets,
+  libraryCatalog,
+  libraryInstall,
+  libraryNativeRead,
+  libraryPersonalAssets,
+  libraryProtectedImport,
+  libraryProtectedInspect,
+  libraryStatus,
+  type LibraryAssetEntry,
+} from "../api";
 
 vi.mock("../api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api")>();
@@ -15,6 +25,8 @@ vi.mock("../api", async (importOriginal) => {
     libraryInstall: vi.fn(),
     libraryNativeRead: vi.fn(),
     libraryPersonalAssets: vi.fn().mockResolvedValue({ ok: true, assets: [] }),
+    libraryProtectedInspect: vi.fn().mockResolvedValue({ ok: false }),
+    libraryProtectedImport: vi.fn().mockResolvedValue({ ok: false }),
     libraryCatalog: vi.fn().mockResolvedValue({ ok: true, items: [] }),
     libraryEncyclopedia: vi.fn().mockResolvedValue({ ok: true, items: [] }),
     libraryUninstall: vi.fn().mockResolvedValue({ ok: true }),
@@ -184,6 +196,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(pickAssetFile).mockReset();
   vi.mocked(libraryInstall).mockReset();
+  vi.mocked(libraryPersonalAssets).mockResolvedValue({ ok: true, assets: [] });
+  vi.mocked(libraryCatalog).mockResolvedValue({ ok: true, items: [] });
+  vi.mocked(libraryProtectedInspect).mockResolvedValue({ ok: false });
+  vi.mocked(libraryProtectedImport).mockResolvedValue({ ok: false });
   vi.mocked(libraryStatus).mockResolvedValue({
     ok: true,
     root: "/tmp/lib",
@@ -199,22 +215,114 @@ beforeEach(() => {
 });
 
 describe("KdnaRealLibrarySection", () => {
-  it("can import a pasted local path without opening a native dialog", async () => {
+  it("omits tech path inspector, filters duplicate Whitepaper from exemplars, hides search bar when empty, and auto-detects encrypted .kdna on import", async () => {
     vi.mocked(libraryAssets).mockResolvedValue({ ok: true, assets: [] });
-    vi.mocked(libraryInstall).mockResolvedValue({ ok: true, entry });
+    vi.mocked(libraryCatalog).mockResolvedValue({
+      ok: true,
+      items: [
+        {
+          slug: "kdna-whitepaper",
+          asset_id: "asset:kdna-whitepaper",
+          version: "1.0.2",
+          title: "KDNA 白皮书",
+          builtin: true,
+        },
+        {
+          slug: "human-writing-system",
+          asset_id: "asset:human-writing-system",
+          version: "1.0.1",
+          title: "Human Writing System",
+          title_zh: "「活人感写作」判断系统",
+          domain: "writing",
+        },
+        {
+          slug: "code-review-system",
+          asset_id: "asset:code-review-system",
+          version: "1.0.2",
+          title: "Code Review System",
+          title_zh: "「代码审查」判断系统",
+          domain: "engineering",
+        },
+      ],
+    });
+    vi.mocked(pickAssetFile).mockResolvedValue("/tmp/secret.kdna");
+    vi.mocked(libraryInstall).mockResolvedValue({ ok: false, reason: "protected" });
+    vi.mocked(libraryProtectedInspect).mockResolvedValue({
+      ok: true,
+      slots: [{ index: 0, slot: "password", kdf_profile: "scrypt-sha256" }],
+      has_recovery: false,
+    });
+    vi.mocked(libraryProtectedImport).mockResolvedValue({
+      ok: true,
+      asset_id: "asset:secret",
+      version: "1.0.0",
+      recovery_code: "REC-CODE-ONCE-1234",
+      entry: { ...entry, asset_id: "asset:secret", title: "加密策略", protected: true },
+    });
+
     const onOpen = vi.fn();
     render(<KdnaRealLibrarySection active onOpen={onOpen} />);
+    await screen.findByTestId("kdna-real-empty");
 
-    const techDetails = screen.getByTestId("kdna-library-tech-inspector");
-    techDetails.setAttribute("open", "");
-    fireEvent.change(screen.getByRole("textbox", { name: "本机 .kdna 文件路径" }), {
-      target: { value: "/tmp/official white paper.kdna" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "导入此文件" }));
+    // Technical path inspector and search toolbar must be absent when user has 0 assets.
+    expect(screen.queryByTestId("kdna-library-tech-inspector")).toBeNull();
+    expect(screen.queryByTestId("kdna-library-search")).toBeNull();
+    expect(screen.queryByTestId("kdna-catalog-item-kdna-whitepaper")).toBeNull();
+    expect(screen.getByTestId("kdna-catalog-item-human-writing-system")).toBeTruthy();
+    expect(screen.getByTestId("kdna-catalog-item-code-review-system")).toBeTruthy();
 
-    await waitFor(() => expect(onOpen).toHaveBeenCalledWith(entry));
-    expect(libraryInstall).toHaveBeenCalledWith("/tmp/official white paper.kdna");
-    expect(pickAssetFile).not.toHaveBeenCalled();
+    // Clicking unified + 导入 .kdna on a protected file smoothly opens unlock modal.
+    fireEvent.click(screen.getByTestId("kdna-real-import"));
+    const codeInput = (await screen.findByTestId("kdna-protected-import-code")) as HTMLInputElement;
+    fireEvent.change(codeInput, { target: { value: "my-secret-pass" } });
+    fireEvent.click(screen.getByTestId("kdna-protected-import-submit"));
+
+    await waitFor(() =>
+      expect(libraryProtectedImport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          path: "/tmp/secret.kdna",
+          password: "my-secret-pass",
+          rewrap_to_vault: true,
+        }),
+      ),
+    );
+    expect(await screen.findByTestId("kdna-protected-import-recovery")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("my-secret-pass");
+  });
+
+  it("merges open and encrypted personal assets into one unified list with access badges, filter pills, and in-place protection actions", async () => {
+    const protectedAsset: LibraryAssetEntry = {
+      ...entry,
+      asset_id: "asset:personal:notes",
+      version: "1.0.0",
+      title: "私密判断",
+      label: "私密判断",
+      protected: true,
+      source: "work-protected",
+    };
+    vi.mocked(libraryAssets).mockResolvedValue({ ok: true, assets: [entry] });
+    vi.mocked(libraryPersonalAssets).mockResolvedValue({ ok: true, assets: [protectedAsset] });
+
+    const onOpen = vi.fn();
+    const onProtectAsset = vi.fn();
+    render(<KdnaRealLibrarySection active onOpen={onOpen} onProtectAsset={onProtectAsset} />);
+
+    await waitFor(() => expect(screen.getAllByTestId("kdna-real-asset-card")).toHaveLength(2));
+    const cards = screen.getAllByTestId("kdna-real-asset-card");
+    expect(cards.map((c) => c.getAttribute("data-access-kind"))).toEqual(["open", "encrypted"]);
+
+    // Filter by 公开 vs 已加密
+    fireEvent.click(screen.getByTestId("kdna-library-filter-encrypted"));
+    expect(screen.getAllByTestId("kdna-real-asset-card")).toHaveLength(1);
+    expect(screen.getByTestId("kdna-real-asset-row").textContent).toContain("私密判断");
+    fireEvent.click(screen.getByTestId("kdna-library-filter-open"));
+    expect(screen.getAllByTestId("kdna-real-asset-card")).toHaveLength(1);
+    expect(screen.getByTestId("kdna-real-asset-row").textContent).toContain("Test asset");
+
+    // In-place 启用加密保护 action on user-owned open asset card menu
+    fireEvent.click(screen.getByTestId("kdna-card-more"));
+    fireEvent.click(screen.getByTestId("kdna-real-enable-protection"));
+    expect(onProtectAsset).toHaveBeenCalledWith(expect.objectContaining({ asset_id: "asset:test" }));
   });
 
   it("lets a new library start a regular import from the existing .kdna picker", async () => {
@@ -223,7 +331,7 @@ describe("KdnaRealLibrarySection", () => {
     const onOpen = vi.fn();
     render(<KdnaRealLibrarySection active onOpen={onOpen} />);
     await screen.findByTestId("kdna-real-empty");
-    const action = screen.getByRole("button", {name:"导入 .kdna 文件"}) as HTMLButtonElement;
+    const action = screen.getByTestId("kdna-real-import") as HTMLButtonElement;
     fireEvent.click(action);
     await waitFor(() => expect(pickAssetFile).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(action.disabled).toBe(false));
@@ -243,7 +351,7 @@ describe("KdnaRealLibrarySection", () => {
     }
     render(<Journey/>);
     expect((await screen.findByTestId("kdna-real-asset-row")).textContent).toContain("2.0.0");
-    fireEvent.click(screen.getByRole("button",{name:"导入 .kdna 文件"}));
+    fireEvent.click(screen.getByTestId("kdna-real-import"));
     await waitFor(() => expect(libraryNativeRead).toHaveBeenCalledWith(expect.objectContaining({
       asset_id: entry.asset_id, version: entry.version, mode:"catalog",
     })));
@@ -254,15 +362,16 @@ describe("KdnaRealLibrarySection", () => {
 
   it.each([
     ["conflict", "资料库已有相同版本，内容不同。请选择新版本的文件。"],
-    ["protected", "这是加密文件。请在「个人加密」中使用「导入加密资产」。"],
+    ["protected", "这是受密码保护的 .kdna 文件，请输入密码或恢复码以导入。"],
     ["invalid", "文件未通过 KDNA 校验。请重新下载或选择另一份 .kdna 文件。"],
   ] as const)("explains a refused %s import and leaves the existing entry available", async (reason, message) => {
     vi.mocked(pickAssetFile).mockResolvedValue("/tmp/file.kdna");
     vi.mocked(libraryInstall).mockResolvedValue({ok:false,reason});
+    vi.mocked(libraryProtectedInspect).mockResolvedValue({ ok: false });
     const onOpen = vi.fn();
     render(<KdnaRealLibrarySection active onOpen={onOpen}/>);
     await screen.findByTestId("kdna-real-asset-row");
-    const action = screen.getByRole("button",{name:"导入 .kdna 文件"}) as HTMLButtonElement;
+    const action = screen.getByTestId("kdna-real-import") as HTMLButtonElement;
     fireEvent.click(action);
     expect((await screen.findByRole("alert")).textContent).toBe(message);
     expect(action.disabled).toBe(false);
@@ -279,22 +388,22 @@ describe("KdnaRealLibrarySection", () => {
     }));
     const onOpen = vi.fn();
     const view = render(<KdnaRealLibrarySection active onOpen={onOpen}/>);
-    fireEvent.click(screen.getByRole("button",{name:"导入 .kdna 文件"}));
+    fireEvent.click(screen.getByTestId("kdna-real-import"));
     await waitFor(() => expect(libraryInstall).toHaveBeenCalledTimes(1));
     view.rerender(<KdnaRealLibrarySection active={false} onOpen={onOpen}/>);
     await act(async () => finish());
     expect(onOpen).not.toHaveBeenCalled();
     view.rerender(<KdnaRealLibrarySection active onOpen={onOpen}/>);
-    expect((screen.getByRole("button",{name:"导入 .kdna 文件"}) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByTestId("kdna-real-import") as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("lists real library assets and opens one", async () => {
+  it("lists real library assets with access badge and opens one", async () => {
     const onOpen = vi.fn();
     render(<KdnaRealLibrarySection active onOpen={onOpen} />);
     const row = await screen.findByTestId("kdna-real-asset-row");
     expect(row.textContent).toContain("Test asset");
     expect(row.textContent).toContain("1.1.0");
-    expect(screen.getByTestId("kdna-real-status").textContent).toContain("/tmp/lib");
+    expect(screen.getByTestId("kdna-asset-access-badge").textContent).toContain("公开");
     fireEvent.click(row);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ asset_id: "asset:test" }));
   });
@@ -439,7 +548,8 @@ describe("KdnaRealLibrarySection", () => {
     expect(rows[0].textContent).toContain("1.0.2");
     expect(screen.getByTestId("kdna-real-version-switcher").textContent).toContain("共 3 个版本");
 
-    // Expand bidirectional attribution for 1.0.2
+    // Expand bidirectional attribution for 1.0.2 via card overflow menu
+    fireEvent.click(screen.getByTestId("kdna-card-more"));
     fireEvent.click(screen.getByTestId("kdna-real-attribution-toggle"));
     expect((await screen.findByTestId("kdna-real-attribution-summary")).textContent).toContain(
       "实际精读并生效 1 条 · 仅授权记录 1 条",

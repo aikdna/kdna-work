@@ -11,10 +11,41 @@ from __future__ import annotations
 from dataclasses import dataclass
 from contextvars import ContextVar
 from copy import deepcopy
+import json
+import threading
 from typing import Any, Callable, Optional
 
 from aisuite.utils.tools import Tools
 from jsonschema.validators import validator_for
+
+
+_SCHEMA_VALIDATOR_CACHE: dict[str, Any] = {}
+_SCHEMA_VALIDATOR_CACHE_LOCK = threading.Lock()
+_SCHEMA_VALIDATOR_CACHE_MAX = 512
+
+
+def _validated_schema_validator(params: Any) -> Any:
+    """Validate and compile a tool parameter schema, caching immutable validators."""
+    cache_key: Optional[str] = None
+    try:
+        cache_key = json.dumps(params, sort_keys=True, separators=(",", ":"))
+    except (TypeError, ValueError):
+        cache_key = None
+    if cache_key is not None:
+        with _SCHEMA_VALIDATOR_CACHE_LOCK:
+            cached = _SCHEMA_VALIDATOR_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+    _local_schema(params)
+    cls = validator_for(params)
+    cls.check_schema(params)
+    validator = cls(params)
+    if cache_key is not None:
+        with _SCHEMA_VALIDATOR_CACHE_LOCK:
+            if len(_SCHEMA_VALIDATOR_CACHE) >= _SCHEMA_VALIDATOR_CACHE_MAX:
+                _SCHEMA_VALIDATOR_CACHE.clear()
+            _SCHEMA_VALIDATOR_CACHE[cache_key] = validator
+    return validator
 
 
 current_tool_cancellation: ContextVar[Optional[Callable[[], bool]]] = ContextVar(
@@ -87,10 +118,7 @@ class ToolRegistry:
         validator = None
         if schema is not None or hasattr(func, "__coworker_schema__"):
             params = resolved_schema.get("function", {}).get("parameters", {})
-            _local_schema(params)
-            cls = validator_for(params)
-            cls.check_schema(params)
-            validator = cls(params)
+            validator = _validated_schema_validator(params)
         spec = ToolSpec(name=name, schema=resolved_schema, func=func, metadata=meta,
                         validator=validator)
         self._tools[name] = spec

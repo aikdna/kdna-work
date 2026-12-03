@@ -155,10 +155,72 @@ describe("Wave 3 — i18n zero-leak & session title normalization", () => {
         />,
       );
       await act(async () => {
-        vi.advanceTimersByTime(1000);
+        vi.advanceTimersByTime(3000);
       });
       expect(screen.queryByTestId("permission-mode-status")).toBeNull();
       expect(screen.queryByText(i18n.t("composer.modeChecking"))).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not flash permission checking on normal handshake (<2.5s) and never renders reconnect button without modeError", async () => {
+    vi.useFakeTimers();
+    try {
+      const onModeReconnect = vi.fn();
+      const { rerender } = render(
+        <Composer
+          connected
+          running={false}
+          sessionId="sess-normal-1"
+          workspace="/tmp/demo-space"
+          model="openai:gpt-5.4"
+          models={["openai:gpt-5.4"]}
+          modeReady={false}
+          modeStatusVisible
+          onModeReconnect={onModeReconnect}
+          mode="interactive"
+          onSend={vi.fn()}
+          onInterrupt={vi.fn()}
+          onModeChange={vi.fn()}
+          onModelChange={vi.fn()}
+        />,
+      );
+      // Normal session open latency (< 2.5s) stays silent — no checking banner or reconnect button.
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+      });
+      expect(screen.queryByTestId("permission-mode-status")).toBeNull();
+
+      // Even if a handshake genuinely stalls past 2.5s without an error, never show a misleading Reconnect button.
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+      });
+      const status = screen.getByTestId("permission-mode-status");
+      expect(status.textContent).toContain(i18n.t("composer.modeChecking"));
+      expect(screen.queryByRole("button", { name: i18n.t("composer.modeReconnect") })).toBeNull();
+
+      // Genuine modeError DOES surface the Reconnect action.
+      rerender(
+        <Composer
+          connected={false}
+          running={false}
+          sessionId="sess-normal-1"
+          workspace="/tmp/demo-space"
+          model="openai:gpt-5.4"
+          models={["openai:gpt-5.4"]}
+          modeReady={false}
+          modeStatusVisible
+          modeError={i18n.t("composer.modeDisconnected")}
+          onModeReconnect={onModeReconnect}
+          mode="interactive"
+          onSend={vi.fn()}
+          onInterrupt={vi.fn()}
+          onModeChange={vi.fn()}
+          onModelChange={vi.fn()}
+        />,
+      );
+      expect(screen.getByRole("button", { name: i18n.t("composer.modeReconnect") })).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }

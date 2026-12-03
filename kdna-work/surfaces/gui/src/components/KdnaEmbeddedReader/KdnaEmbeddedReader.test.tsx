@@ -777,14 +777,16 @@ describe("KdnaEmbeddedReader", () => {
     fireEvent.click(screen.getByTestId("kdna-reader-search-clear"));
     expect(screen.getAllByTestId("kdna-real-catalog-row")).toHaveLength(3);
 
-    // 5. Work's 4 superset actions
+    // 5. Focused Work actions: 1 primary CTA + compact `⋯` overflow menu (ZERO "加入个人加密金库" clutter)
+    expect(screen.queryByTestId("kdna-reader-action-add-vault")).toBeNull();
     fireEvent.click(screen.getByTestId("kdna-reader-action-start-task"));
     expect(onStartTaskWithJudgment).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(screen.getByTestId("kdna-reader-action-more"));
     fireEvent.click(screen.getByTestId("kdna-reader-action-revise"));
     expect(onReviseAsset).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByTestId("kdna-reader-action-add-vault"));
-    expect(onSavePublicToVault).toHaveBeenCalledTimes(1);
 
+    fireEvent.click(screen.getByTestId("kdna-reader-action-more"));
     fireEvent.click(screen.getByTestId("kdna-reader-action-asset-tasks"));
     const taskRow = await screen.findByTestId("kdna-reader-task-row");
     expect(taskRow.getAttribute("data-cited-current")).toBe("true");
@@ -796,69 +798,57 @@ describe("KdnaEmbeddedReader", () => {
     );
   });
 
-  it("supports external password-protected vault rewrap via Work bar without retaining password", async () => {
-    const fixture = buildSectionedFixture();
-    const source = createFakeSource(fixture, { protectedFlag: true });
-    vi.mocked(tauri.pickAssetFile).mockResolvedValue("/Users/mock/external-secret.kdna");
-    vi.mocked(api.libraryProtectedImport).mockResolvedValue({
-      ok: true,
-      asset_id: "asset:embedded:reading-room",
-      version: "1.2.0",
-      recovery_code: "REWRAPPED-ONCE-CODE-9999",
-      entry: {
-        asset_id: "asset:embedded:reading-room",
-        version: "1.2.0",
-        title: "个人加密资产",
-        summary: "",
-        domain: "",
-        state: "enabled",
-        added_at: "",
-        file: "assets/rewrapped.kdna",
-        protected: true,
+  it("renders built-in Whitepaper in single sleek top bar with 内置 badge (never 本地文件) and omits vault button", () => {
+    const onSelectTab = vi.fn();
+    const onCloseTab = vi.fn();
+    const onUpdateTab = vi.fn();
+    const onOpenExternalFiles = vi.fn();
+    const onBackToLibrary = vi.fn();
+
+    const singleTab: ReaderTabItem[] = [
+      {
+        tabId: "t-wp",
+        tabKey: "bytes:kdna-whitepaper-1.0.2.zh-CN.kdna:10",
+        title: "KDNA 白皮书",
+        fileName: "kdna-whitepaper-1.0.2.zh-CN.kdna",
+        version: "1.0.2",
+        descriptor: {
+          kind: "bytes",
+          fileName: "kdna-whitepaper-1.0.2.zh-CN.kdna",
+          bytes: encoder.encode("placeholder"),
+          title: "KDNA 白皮书",
+          builtIn: true,
+        },
+        activeEntry: "asset",
+        activePage: "view",
+        activeJudgmentId: null,
+        scrollY: 0,
+        issueQuery: "",
+        unlocked: true,
+        openedAt: 1,
       },
-    } as api.ProtectedCreateResult);
-    const onImportedToVault = vi.fn();
+    ];
 
     render(
-      <div className="kdna-reader-surface">
-        <KdnaReaderHost
-          tabId="tab-ext-prot"
-          active
-          descriptor={{
-            kind: "bytes",
-            fileName: "external-secret.kdna",
-            bytes: encoder.encode("placeholder"),
-          }}
-          readSourceOverride={source}
-          onImportedToVault={onImportedToVault}
-        />
-      </div>,
+      <KdnaReaderTabs
+        tabs={singleTab}
+        activeTabId="t-wp"
+        recentShelf={[]}
+        onSelectTab={onSelectTab}
+        onCloseTab={onCloseTab}
+        onUpdateTab={onUpdateTab}
+        onOpenExternalFiles={onOpenExternalFiles}
+        onBackToLibrary={onBackToLibrary}
+      />,
     );
 
-    await screen.findByTestId("kdna-reader-protected-badge");
-    fireEvent.click(screen.getByTestId("kdna-reader-action-add-vault"));
-    await screen.findByTestId("kdna-reader-vault-drawer");
-
-    fireEvent.click(screen.getByTestId("kdna-reader-vault-pick"));
-    await waitFor(() => expect(tauri.pickAssetFile).toHaveBeenCalledTimes(1));
-
-    const pwdInput = screen.getByTestId("kdna-reader-vault-password") as HTMLInputElement;
-    fireEvent.change(pwdInput, { target: { value: "ext-pass-123" } });
-    fireEvent.change(screen.getByTestId("kdna-reader-vault-label"), { target: { value: "外部密库" } });
-    fireEvent.click(screen.getByTestId("kdna-reader-vault-submit"));
-
-    await waitFor(() =>
-      expect(api.libraryProtectedImport).toHaveBeenCalledWith({
-        path: "/Users/mock/external-secret.kdna",
-        password: "ext-pass-123",
-        label: "外部密库",
-        rewrap_to_vault: true,
-      }),
-    );
-
-    expect(await screen.findByTestId("kdna-reader-vault-recovery")).toBeTruthy();
-    expect(document.body.textContent).not.toContain("ext-pass-123");
-    expect(onImportedToVault).toHaveBeenCalledTimes(1);
+    const tabBar = screen.getByTestId("kdna-reader-tabbar");
+    expect(tabBar.textContent).toContain("KDNA 白皮书");
+    expect(tabBar.textContent).toContain("内置");
+    expect(tabBar.textContent).not.toContain("本地文件");
+    expect(screen.getByTestId("kdna-reader-tab").className).toContain("is-single");
+    fireEvent.click(screen.getByTestId("kdna-real-back"));
+    expect(onBackToLibrary).toHaveBeenCalledOnce();
   });
 
   it("unlocks real RFC-0018 AEAD password-protected .kdna in memory and clears password immediately", async () => {
@@ -895,16 +885,9 @@ describe("KdnaEmbeddedReader", () => {
     expect(setItemSpy).not.toHaveBeenCalled();
   });
 
-  it("clears rewrap password on drawer collapse, failed response, and thrown error", async () => {
+  it("keeps Work bar focused on protected assets without Add-to-Vault clutter", () => {
     const fx = buildSectionedFixture();
     const protectedAsset: AssetView = { ...fx.asset, protected: true };
-    vi.mocked(tauri.pickAssetFile).mockResolvedValue("/Users/mock/external-secret.kdna");
-    vi.mocked(api.libraryProtectedImport)
-      .mockResolvedValueOnce({
-        ok: false,
-        code: "KDNA_PROTECTION_CREDENTIAL_INVALID",
-      } as Awaited<ReturnType<typeof api.libraryProtectedImport>>)
-      .mockRejectedValueOnce(new Error("network-down"));
 
     render(
       <div className="kdna-reader-surface">
@@ -913,36 +896,19 @@ describe("KdnaEmbeddedReader", () => {
           whole={fx.whole}
           currentJudgment={null}
           descriptor={{ kind: "bytes", fileName: "external-secret.kdna", bytes: new Uint8Array([1, 2, 3]) }}
+          onStartTaskWithJudgment={vi.fn()}
+          onReviseAsset={vi.fn()}
         />
       </div>,
     );
 
-    // 1. Collapsing the vault drawer via the toolbar button must wipe any typed password.
-    fireEvent.click(screen.getByTestId("kdna-reader-action-add-vault"));
-    let pwdInput = (await screen.findByTestId("kdna-reader-vault-password")) as HTMLInputElement;
-    fireEvent.change(pwdInput, { target: { value: "typed-before-close" } });
-    expect(pwdInput.value).toBe("typed-before-close");
-    fireEvent.click(screen.getByTestId("kdna-reader-action-add-vault"));
-    expect(screen.queryByTestId("kdna-reader-vault-drawer")).toBeNull();
-    fireEvent.click(screen.getByTestId("kdna-reader-action-add-vault"));
-    pwdInput = (await screen.findByTestId("kdna-reader-vault-password")) as HTMLInputElement;
-    expect(pwdInput.value).toBe("");
-
-    // Pick file once for submit tests.
-    fireEvent.click(screen.getByTestId("kdna-reader-vault-pick"));
-    await waitFor(() => expect(tauri.pickAssetFile).toHaveBeenCalledTimes(1));
-
-    // 2. Backend refusal (`ok: false`) must clear the password input immediately.
-    fireEvent.change(pwdInput, { target: { value: "wrong-rewrap-pass" } });
-    fireEvent.click(screen.getByTestId("kdna-reader-vault-submit"));
-    expect(await screen.findByTestId("kdna-reader-vault-error")).toBeTruthy();
-    expect(pwdInput.value).toBe("");
-
-    // 3. Thrown exception (`catch`) must also clear the password input immediately.
-    fireEvent.change(pwdInput, { target: { value: "throw-rewrap-pass" } });
-    fireEvent.click(screen.getByTestId("kdna-reader-vault-submit"));
-    await waitFor(() => expect(api.libraryProtectedImport).toHaveBeenCalledTimes(2));
-    expect(pwdInput.value).toBe("");
+    expect(screen.getByTestId("kdna-reader-protected-badge")).toBeTruthy();
+    expect(screen.queryByTestId("kdna-reader-action-add-vault")).toBeNull();
+    expect(screen.getByTestId("kdna-reader-action-start-task")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("kdna-reader-action-more"));
+    expect(screen.getByTestId("kdna-reader-more-menu")).toBeTruthy();
+    expect(screen.getByTestId("kdna-reader-action-revise")).toBeTruthy();
+    expect(screen.getByTestId("kdna-reader-action-asset-tasks")).toBeTruthy();
   });
 
   it("manages multi-tab switching, lease release on close, and path-free recent shelf", () => {

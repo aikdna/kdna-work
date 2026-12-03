@@ -228,14 +228,16 @@ export function KdnaPanel({
     [soulReaderOpen, onExternalOpenHandled],
   );
 
-  const showLibraryTrail = panelOverlay !== "none" || workspaceView !== "manage";
+  const isReaderView = panelOverlay === "none" && workspaceView === "reader";
+  const isStudioView = panelOverlay === "none" && workspaceView === "studio";
+  const showLibraryTrail = panelOverlay !== "none" || (workspaceView !== "manage" && !isReaderView);
 
   return (
     <PageShell
       preserveBodyTop
       testId="kdna-panel"
       width="max-w-6xl"
-      className={`kdna-mode-shell${panelOverlay === "none" && workspaceView === "studio" ? " kdna-studio-shell" : ""}`}
+      className={`kdna-mode-shell${isStudioView ? " kdna-studio-shell" : isReaderView ? " kdna-reader-shell" : ""}`}
       trail={
         showLibraryTrail && (
           <button

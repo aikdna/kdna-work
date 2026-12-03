@@ -1,7 +1,6 @@
 export const kdnaPersonalZh = {
   sectionTitle: "个人加密",
   sectionHint: "判断正文加密；标题、摘要、版本记录不会加密。",
-  noOtherRealAssets: "没有其他真实资产。个人加密资产在上方。",
   neutralTitle: "个人加密资产",
   emptyTitle: "还没有个人加密资产",
   emptyBody: "把一份真实草稿保存为个人加密资产。判断正文加密，标签会以明文保存在本机库索引。",
@@ -185,7 +184,6 @@ export const kdnaPersonalZh = {
 export const kdnaPersonalEn = {
   sectionTitle: "Personal encryption",
   sectionHint: "The judgment body is encrypted; titles, summaries and version records are not.",
-  noOtherRealAssets: "No other real assets. Personal encrypted assets are above.",
   neutralTitle: "Encrypted personal judgment",
   emptyTitle: "No encrypted personal judgments yet",
   emptyBody: "Save a real draft as a personal encrypted asset. The judgment body is encrypted; the label is stored in plaintext in this device's library index.",

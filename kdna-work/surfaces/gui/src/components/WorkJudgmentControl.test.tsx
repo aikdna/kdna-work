@@ -69,12 +69,20 @@ describe("WorkJudgmentControl Auto / Custom capsule", () => {
     // Disabled assets must not be offered in the confirmed library list
     expect(screen.queryByTestId("work-multi-asset-disabled.old@1.0.0")).toBeNull();
 
-    // Confirm with 0 checked -> pure LLM
+    // Confirm with 0 checked -> pure LLM, with NO redundant "纯大模型" chip next to the capsule
     const confirm = screen.getByTestId("work-judgment-confirm");
     expect(confirm.textContent).toContain("纯大模型运行");
     fireEvent.click(confirm);
     expect(onDraft).toHaveBeenLastCalledWith({ choice: "none" });
-    expect(screen.getByTestId("work-judgment-choose").textContent).toContain("纯大模型");
+    const customBtn = screen.getByTestId("work-judgment-choose");
+    expect(customBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(customBtn.textContent).toContain("自定义");
+    expect(screen.queryByText(/纯大模型/)).toBeNull();
+
+    // Clicking Custom again while in Custom (0 assets) re-opens the asset picker
+    fireEvent.click(customBtn);
+    expect(await screen.findByTestId("work-multi-asset-writing.style@1.0.0")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
 
     // Switch back to Auto
     fireEvent.click(screen.getByTestId("work-judgment-mode-auto"));

@@ -9,13 +9,17 @@ import type { KdnaNavigationView } from "./KdnaNavigationModel";
 import { KdnaStudio } from "./KdnaStudio";
 import { KdnaRealLibrarySection } from "./KdnaRealLibrary";
 import {
+  KDNA_CLOSE_RECENT_EVENT,
   KdnaReaderTabs,
   descriptorFileName,
   descriptorInitialTitle,
   descriptorTabKey,
+  isWhitepaperFileName,
+  publishKdnaReaderState,
   readRecentShelf,
   recordRecentShelf,
   removeRecentShelf,
+  selectBundledSample,
   type ExternalReaderOpenInput,
   type ReaderRevisionContext,
   type ReaderSourceDescriptor,
@@ -27,6 +31,8 @@ import {
   getAssistantSessions,
   getSessions,
   libraryAssets,
+  libraryEncyclopediaRawBytes,
+  libraryNativeRead,
   libraryPersonalAssets,
   type LibraryAssetEntry,
 } from "../api";
@@ -57,7 +63,6 @@ import type {
   StudioDraftSession,
   StudioDraftSummary,
 } from "./KdnaStudioTypes";
-import { KdnaPersonalSection } from "./KdnaPersonalSection";
 import { KdnaPersonalSavePanel } from "./KdnaPersonalSavePanel";
 import { nextPersonalVersion, protectedEntry } from "./KdnaPersonalCopy";
 import "./KdnaStudio.css";
@@ -429,6 +434,63 @@ export function KdnaWorkspace({
     [openDescriptorsInReader],
   );
 
+  const tabRecentPath = useCallback((tab: ReaderTabItem): string => {
+    if (tab.descriptor.kind === "library-public" || tab.descriptor.kind === "library-protected") {
+      return tab.descriptor.entry.file || `${tab.descriptor.entry.asset_id}@${tab.descriptor.entry.version}`;
+    }
+    return tab.fileName;
+  }, []);
+
+  useEffect(() => {
+    const activeTab =
+      readerTabs.find((tab) => tab.tabId === activeReaderTabId) ??
+      readerTabs[readerTabs.length - 1] ??
+      null;
+    publishKdnaReaderState({
+      activePath: view === "real-detail" && activeTab ? tabRecentPath(activeTab) : null,
+      activeTitle: view === "real-detail" && activeTab ? activeTab.title : null,
+      openPaths: readerTabs.map(tabRecentPath),
+    });
+  }, [activeReaderTabId, readerTabs, tabRecentPath, view]);
+
+  useEffect(() => {
+    const onCloseRecent = (event: Event) => {
+      const targetPath = (event as CustomEvent<{ path?: string }>).detail?.path;
+      if (!targetPath) return;
+      const matchingTabs = readerTabsRef.current.filter(
+        (tab) =>
+          tabRecentPath(tab) === targetPath ||
+          tab.fileName === targetPath ||
+          `${tab.assetId}@${tab.version}` === targetPath,
+      );
+      if (matchingTabs.length > 0) {
+        for (const tab of matchingTabs) {
+          if (tab.descriptor.kind === "selection") {
+            void Promise.resolve(releaseKdnaSelection(tab.descriptor.selectionId)).catch(() => {});
+          }
+          setRecentShelf(removeRecentShelf(tab.tabKey));
+        }
+        const closingIds = new Set(matchingTabs.map((tab) => tab.tabId));
+        const remaining = readerTabsRef.current.filter((tab) => !closingIds.has(tab.tabId));
+        readerTabsRef.current = remaining;
+        setReaderTabs(remaining);
+        if (activeReaderTabId && closingIds.has(activeReaderTabId)) {
+          setActiveReaderTabId(remaining[remaining.length - 1]?.tabId ?? null);
+        }
+        if (remaining.length === 0 && view === "real-detail") {
+          setView("manage");
+        }
+      } else {
+        const shelfItem = readRecentShelf().find(
+          (item) => item.fileName === targetPath || `${item.assetId}@${item.version}` === targetPath,
+        );
+        if (shelfItem) setRecentShelf(removeRecentShelf(shelfItem.key));
+      }
+    };
+    window.addEventListener(KDNA_CLOSE_RECENT_EVENT, onCloseRecent);
+    return () => window.removeEventListener(KDNA_CLOSE_RECENT_EVENT, onCloseRecent);
+  }, [activeReaderTabId, tabRecentPath, view]);
+
   const openPathInReader = useCallback(
     async (rawPath: string) => {
       const target = rawPath.trim();
@@ -447,6 +509,40 @@ export function KdnaWorkspace({
         setActiveReaderTabId(existingTab.tabId);
         setView("real-detail");
         return;
+      }
+      if (isWhitepaperFileName(target)) {
+        const isEn = /(?:^|[-._])en(?:\.kdna|$)/i.test(target) && !target.toLowerCase().includes("zh");
+        const slug = isEn ? "kdna-whitepaper-en" : "kdna-whitepaper";
+        const displayTitle = isEn ? t("kdnaReader.whitepaperTitleEn") : t("kdnaReader.whitepaperTitleZh");
+        try {
+          const bundled = await selectBundledSample(slug);
+          if (bundled?.openInput) {
+            openDescriptorsInReader([
+              { ...bundled.openInput, title: bundled.openInput.title || displayTitle, builtIn: true },
+            ]);
+            return;
+          }
+        } catch {
+          // Fall through to raw bytes endpoint.
+        }
+        try {
+          const raw = await libraryEncyclopediaRawBytes(isEn ? "en" : "zh-CN");
+          if (raw.ok) {
+            openDescriptorsInReader([
+              {
+                kind: "bytes",
+                fileName: raw.fileName,
+                bytes: raw.bytes,
+                title: displayTitle,
+                builtIn: true,
+                sha256: raw.sha256,
+              },
+            ]);
+            return;
+          }
+        } catch {
+          // Fall through to library lookup below.
+        }
       }
       try {
         const [pubRes, protRes] = await Promise.all([
@@ -471,7 +567,7 @@ export function KdnaWorkspace({
       }
       setView("real-detail");
     },
-    [openLibraryEntryInReader],
+    [openDescriptorsInReader, openLibraryEntryInReader, t],
   );
 
   useEffect(() => {
@@ -820,6 +916,12 @@ export function KdnaWorkspace({
           protected: updated.protected,
         }),
       );
+      if (patch.title && onAssetOpened) {
+        onAssetOpened({
+          path: tabRecentPath(updated),
+          name: updated.title || updated.fileName,
+        });
+      }
     }
   };
 
@@ -937,10 +1039,48 @@ export function KdnaWorkspace({
     });
   };
 
-  const savePublicToVaultFromReader = (ctx: ReaderRevisionContext) => {
-    const doc = buildStudioDocFromReader(ctx);
-    openPersonalSave(doc);
-  };
+  const protectLibraryAsset = useCallback(
+    async (assetEntry: LibraryAssetEntry) => {
+      let issues: StudioDocument["issues"] = [];
+      try {
+        const res = await libraryNativeRead({
+          asset_id: assetEntry.asset_id,
+          version: assetEntry.version,
+          mode: "catalog",
+        });
+        if (res?.ok && Array.isArray(res.catalog)) {
+          issues = res.catalog.map((row) => ({
+            id: row.judgment_id,
+            question: row.focus || row.judgment_id,
+            judgment: "",
+            why: "",
+            conditions: "",
+            source: assetEntry.title || assetEntry.asset_id,
+          }));
+        }
+      } catch {
+        // Proceed with metadata-only draft if catalog read is unavailable.
+      }
+      const doc: StudioDocument = {
+        id: `protect-${++serial.current}`,
+        assetId: assetEntry.asset_id,
+        title: assetEntry.title || assetEntry.asset_id,
+        summary: assetEntry.summary || "",
+        domain: assetEntry.domain || t("kdnaSpace.domains.unclassified"),
+        relation: "mine",
+        stage: "draft",
+        version: assetEntry.version || "1.0.0",
+        updated: t("kdnaStudio.savedWindow"),
+        author: t("kdnaStudio.currentCreation"),
+        source: `${assetEntry.title || assetEntry.asset_id} · ${assetEntry.version}`,
+        issues,
+        changes: [t("kdnaStudio.reviseChange")],
+      };
+      openPersonalSave(doc);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [t],
+  );
 
   const openPersonalReader = (assetEntry: LibraryAssetEntry) => {
     setPersonalDraft(null);
@@ -1017,19 +1157,6 @@ export function KdnaWorkspace({
         {active && view === "personal-save" && (
           <PageBack label={t("kdnaPersonal.cancel")} onClick={closePersonalSave} testId="kdna-personal-back" />
         )}
-        {active && view === "real-detail" && (
-          <>
-            <PageBack
-              label={t("kdnaReader.backToLibrary")}
-              onClick={() => setView("manage")}
-              testId="kdna-real-back"
-            />
-            <PageTitle>
-              {(readerTabs.find((tab) => tab.tabId === activeReaderTabId) ??
-                readerTabs[readerTabs.length - 1])?.title || t("kdnaSpace.pillarLibrary")}
-            </PageTitle>
-          </>
-        )}
         {active && view !== "manage" && view !== "real-detail" && view !== "personal-save" && (
           <>
             <PageBack
@@ -1053,11 +1180,12 @@ export function KdnaWorkspace({
           </>
         )}
 
-        {/* Pillar 1: Judgment Asset Library (Default KDNA View) */}
+        {/* Pillar 1: Unified Judgment Asset Library (Default KDNA View) */}
         <section hidden={view !== "manage"} data-testid="kdna-manager" className="kdna-studio-library">
           <KdnaRealLibrarySection
             active={active && view === "manage"}
-            refreshKey={libraryRefreshKey}
+            ownerId={ownerId}
+            refreshKey={libraryRefreshKey + personalStateKey}
             onOpen={openLibraryEntryInReader}
             onOpenExternal={(descriptor) => openDescriptorsInReader([descriptor])}
             onCreate={() => setView("create")}
@@ -1066,23 +1194,9 @@ export function KdnaWorkspace({
               if (onOpenSoul) onOpenSoul();
               else setView("create");
             }}
+            onProtectAsset={(entry) => void protectLibraryAsset(entry)}
             onRerunTask={onRerunTask}
-            openReaderTabCount={readerTabs.length}
-            onReturnToReader={() => setView("real-detail")}
-            onOpenLocalReader={() => setView("real-detail")}
             onLibraryMutated={() => {
-              setLibraryRefreshKey((key) => key + 1);
-              setPersonalStateKey((key) => key + 1);
-            }}
-          />
-          <KdnaPersonalSection
-            active={active && view === "manage"}
-            ownerId={ownerId}
-            refreshKey={libraryRefreshKey}
-            stateKey={personalStateKey}
-            onOpen={openLibraryEntryInReader}
-            onCreate={() => setView("create")}
-            onChanged={() => {
               setLibraryRefreshKey((key) => key + 1);
               setPersonalStateKey((key) => key + 1);
             }}
@@ -1784,17 +1898,12 @@ export function KdnaWorkspace({
               onSelectTab={setActiveReaderTabId}
               onCloseTab={closeReaderTab}
               onUpdateTab={updateReaderTab}
+              onBackToLibrary={() => setView("manage")}
               onOpenExternalFiles={(files) => openDescriptorsInReader(files)}
               onOpenShelfItem={openShelfItemInReader}
               onRemoveShelfItem={(key) => setRecentShelf(removeRecentShelf(key))}
               onStartTaskWithJudgment={onStartTask}
               onReviseAsset={reviseFromReader}
-              onSavePublicToVault={savePublicToVaultFromReader}
-              onImportedToVault={(assetEntry) => {
-                setLibraryRefreshKey((key) => key + 1);
-                setPersonalStateKey((key) => key + 1);
-                openLibraryEntryInReader(assetEntry);
-              }}
               onRerunTask={onRerunTask}
             />
           </section>

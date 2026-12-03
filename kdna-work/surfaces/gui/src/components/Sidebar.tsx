@@ -38,6 +38,13 @@ import { baseName } from "../paths";
 import { showPersonas } from "../flags";
 import { displaySessionTitle } from "../humanize";
 import { SidebarActivity } from "./SidebarActivity";
+import {
+  KDNA_CLOSE_RECENT_EVENT,
+  KDNA_READER_STATE_EVENT,
+  getActiveKdnaReaderState,
+  humanizeKdnaAssetTitle,
+  type KdnaReaderActiveState,
+} from "./KdnaEmbeddedReader/kdnaReaderTypes";
 
 // Session surfaces shown as accordions, in display order. The surfaced personas drive this list
 // (so third-party / Ops personas appear); the hardcoded set is the fallback before personas load.
@@ -195,7 +202,52 @@ export function Sidebar(props: Props) {
     sessionOperationErrorRef.current?.scrollIntoView?.({ block: "nearest" });
     sessionOperationErrorRef.current?.focus({ preventScroll: true });
   }, [props.sessionOperationError]);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isZh = (i18n.resolvedLanguage || i18n.language || "zh").toLowerCase().startsWith("zh");
+  const [kdnaReaderState, setKdnaReaderState] = useState<KdnaReaderActiveState>(() =>
+    getActiveKdnaReaderState(),
+  );
+  const [dismissedKdnaRecent, setDismissedKdnaRecent] = useState<Set<string>>(() => new Set());
+  const prevKdnaRecentRef = useRef<typeof props.kdnaRecent>(props.kdnaRecent);
+
+  useEffect(() => {
+    const onReaderState = (event: Event) => {
+      const detail = (event as CustomEvent<KdnaReaderActiveState>).detail;
+      if (!detail) return;
+      setKdnaReaderState(detail);
+      if (detail.openPaths?.length) {
+        setDismissedKdnaRecent((prev) => {
+          let changed = false;
+          const next = new Set(prev);
+          for (const openPath of detail.openPaths) {
+            if (next.delete(openPath)) changed = true;
+          }
+          return changed ? next : prev;
+        });
+      }
+    };
+    window.addEventListener(KDNA_READER_STATE_EVENT, onReaderState);
+    return () => window.removeEventListener(KDNA_READER_STATE_EVENT, onReaderState);
+  }, []);
+
+  useEffect(() => {
+    const prevHead = prevKdnaRecentRef.current?.[0]?.path;
+    const nextHead = props.kdnaRecent?.[0]?.path;
+    prevKdnaRecentRef.current = props.kdnaRecent;
+    if (nextHead && nextHead !== prevHead) {
+      setDismissedKdnaRecent((prev) => {
+        if (!prev.has(nextHead)) return prev;
+        const next = new Set(prev);
+        next.delete(nextHead);
+        return next;
+      });
+    }
+  }, [props.kdnaRecent]);
+
+  const visibleKdnaRecent = useMemo(
+    () => (props.kdnaRecent || []).filter((asset) => !dismissedKdnaRecent.has(asset.path)),
+    [props.kdnaRecent, dismissedKdnaRecent],
+  );
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [appMenuOpen, setAppMenuOpen] = useState(false);
   const [accountActionError, setAccountActionError] = useState("");
@@ -1239,92 +1291,106 @@ export function Sidebar(props: Props) {
         </>
       )}
 
-      {/* KDNA Mode: 4 clean pillars — Judgment Asset Library, Creation Studio, Fragmented Notes, Reader Tabs / Open local .kdna */}
+      {/* KDNA Mode: 3 clean primary items — Judgment Asset Library, + Creation Studio, Fragmented Notes */}
       {props.mode === "kdna" && (
-        <>
-          <div className="rail-primary-action">
-            <button
-              type="button"
-              className="rail-primary-button w-full rounded-lg focus-visible:ring-2 focus-visible:ring-accent"
-              onClick={() => (props.onCreateKdna ? props.onCreateKdna() : props.onNavigateKdna?.("create"))}
-              data-testid="nav-kdna-create"
-              aria-current={props.kdnaActiveView === "create" ? "page" : undefined}
-            >
-              <Icon name="plus" size={15} className="shrink-0" />
-              <span>{t("kdnaSpace.pillarStudio")}</span>
-            </button>
-          </div>
-          <div className="px-2.5 mt-1">
-            <button
-              type="button"
-              className={
-                "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink " +
-                (props.kdnaActiveView === "manage" ? "text-ink bg-paper font-medium" : "text-muted")
-              }
-              data-testid="nav-kdna-library"
-              aria-current={props.kdnaActiveView === "manage" ? "page" : undefined}
-              onClick={() => props.onNavigateKdna?.("manage")}
-            >
-              <Icon name="book" size={15} className="shrink-0" />
-              <span className="flex-1 truncate">{t("kdnaSpace.pillarLibrary")}</span>
-            </button>
-          </div>
-          <div className="px-2.5 mt-1">
-            <button
-              type="button"
-              className={
-                "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink " +
-                (props.kdnaActiveView === "notes" ? "text-ink bg-paper font-medium" : "text-muted")
-              }
-              data-testid="nav-kdna-notes"
-              aria-current={props.kdnaActiveView === "notes" ? "page" : undefined}
-              onClick={() => props.onNavigateKdna?.("notes")}
-            >
-              <Icon name="sparkle" size={15} className="shrink-0" />
-              <span className="flex-1 truncate">{t("kdnaSpace.pillarNotes")}</span>
-            </button>
-          </div>
-          <div className="px-2.5 mt-1">
-            <button
-              type="button"
-              className={
-                "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink " +
-                (props.kdnaActiveView === "reader" ? "text-ink bg-paper font-medium" : "text-muted")
-              }
-              data-testid="nav-kdna-open-local"
-              aria-current={props.kdnaActiveView === "reader" ? "page" : undefined}
-              onClick={() => (props.onOpenKdnaLocalReader ? props.onOpenKdnaLocalReader() : props.onNavigateKdna?.("reader"))}
-            >
-              <Icon name="file" size={15} className="shrink-0" />
-              <span className="flex-1 truncate">
-                {props.kdnaReaderTabCount && props.kdnaReaderTabCount > 0
-                  ? t("kdnaSpace.readerTabsCount", { count: props.kdnaReaderTabCount })
-                  : t("kdnaSpace.pillarReader")}
-              </span>
-            </button>
-          </div>
-        </>
+        <div className="px-2.5 mt-2 space-y-1">
+          <button
+            type="button"
+            className={
+              "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink focus-visible:ring-2 focus-visible:ring-accent " +
+              (props.kdnaActiveView === "manage" ? "text-ink bg-ink/[0.055] font-medium" : "text-muted")
+            }
+            data-testid="nav-kdna-library"
+            aria-current={props.kdnaActiveView === "manage" ? "page" : undefined}
+            onClick={() => props.onNavigateKdna?.("manage")}
+          >
+            <Icon name="book" size={15} className="shrink-0" />
+            <span className="flex-1 truncate">{t("kdnaSpace.pillarLibrary")}</span>
+          </button>
+          <button
+            type="button"
+            className={
+              "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink focus-visible:ring-2 focus-visible:ring-accent " +
+              (props.kdnaActiveView === "create" ? "text-ink bg-ink/[0.055] font-medium" : "text-muted")
+            }
+            onClick={() => (props.onCreateKdna ? props.onCreateKdna() : props.onNavigateKdna?.("create"))}
+            data-testid="nav-kdna-create"
+            aria-current={props.kdnaActiveView === "create" ? "page" : undefined}
+          >
+            <Icon name="plus" size={15} className="shrink-0" />
+            <span className="flex-1 truncate">{t("kdnaSpace.pillarStudio")}</span>
+          </button>
+          <button
+            type="button"
+            className={
+              "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink focus-visible:ring-2 focus-visible:ring-accent " +
+              (props.kdnaActiveView === "notes" ? "text-ink bg-ink/[0.055] font-medium" : "text-muted")
+            }
+            data-testid="nav-kdna-notes"
+            aria-current={props.kdnaActiveView === "notes" ? "page" : undefined}
+            onClick={() => props.onNavigateKdna?.("notes")}
+          >
+            <Icon name="sparkle" size={15} className="shrink-0" />
+            <span className="flex-1 truncate">{t("kdnaSpace.pillarNotes")}</span>
+          </button>
+        </div>
       )}
 
       {props.mode === "kdna" && (
-        <div className="flex-1 min-h-0 overflow-y-auto px-2.5 mt-5 pb-2" data-testid="kdna-navigation">
-          <div>
-            <div className="px-2.5 mb-2 text-caption text-muted">{t("kdnaSpace.recent")}</div>
-            {!props.kdnaRecent?.length && (
+        <div className="flex-1 min-h-0 overflow-y-auto px-2.5 mt-4 pb-2" data-testid="kdna-navigation">
+          <div className="border-t border-line/60 pt-3">
+            <div className="px-2.5 mb-2 text-caption text-faint font-medium">{t("kdnaSpace.recent")}</div>
+            {!visibleKdnaRecent.length && (
               <p className="px-2.5 text-caption text-muted leading-relaxed">{t("kdnaSpace.noRecent")}</p>
             )}
-            {props.kdnaRecent?.map((asset) => (
-              <button
-                key={asset.path}
-                type="button"
-                className="w-full flex items-center gap-2 px-2.5 py-2 text-left text-body text-muted hover:bg-paper hover:text-ink rounded-lg focus-visible:ring-2 focus-visible:ring-accent"
-                onClick={() => props.onOpenKdnaAsset?.(asset.path)}
-                title={asset.name}
-              >
-                <Icon name="file" size={14} className="shrink-0" />
-                <span className="truncate">{asset.name}</span>
-              </button>
-            ))}
+            <div className="space-y-0.5">
+              {visibleKdnaRecent.map((asset, idx) => {
+                const displayTitle = humanizeKdnaAssetTitle(asset.name, asset.path, isZh);
+                const isActiveReaderAsset =
+                  props.kdnaActiveView === "reader" &&
+                  (kdnaReaderState.activePath ? kdnaReaderState.activePath === asset.path : idx === 0);
+                return (
+                  <div
+                    key={asset.path}
+                    className={
+                      "group flex items-center gap-1 rounded-lg " +
+                      (isActiveReaderAsset
+                        ? "bg-ink/[0.055] text-ink font-medium"
+                        : "text-muted hover:bg-paper hover:text-ink")
+                    }
+                    data-testid="kdna-recent-row"
+                    data-active={isActiveReaderAsset ? "true" : "false"}
+                  >
+                    <button
+                      type="button"
+                      className="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-2 text-left text-body rounded-lg focus-visible:ring-2 focus-visible:ring-accent"
+                      aria-current={isActiveReaderAsset ? "page" : undefined}
+                      onClick={() => props.onOpenKdnaAsset?.(asset.path)}
+                      title={displayTitle}
+                    >
+                      <Icon name="file" size={14} className="shrink-0" />
+                      <span className="truncate">{displayTitle}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="shrink-0 w-6 h-6 mr-1 grid place-items-center rounded-md text-faint hover:text-ink hover:bg-panel opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
+                      aria-label={t("kdnaReader.recentShelfRemove")}
+                      title={t("kdnaReader.recentShelfRemove")}
+                      data-testid="kdna-recent-remove"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setDismissedKdnaRecent((prev) => new Set(prev).add(asset.path));
+                        window.dispatchEvent(
+                          new CustomEvent(KDNA_CLOSE_RECENT_EVENT, { detail: { path: asset.path } }),
+                        );
+                      }}
+                    >
+                      <Icon name="x" size={12} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}

@@ -119,8 +119,6 @@ export function KdnaReaderHost({
   onReadingStateChange,
   onStartTaskWithJudgment,
   onReviseAsset,
-  onSavePublicToVault,
-  onImportedToVault,
   onRerunTask,
   readSourceOverride,
   onSaveOriginalOverride,
@@ -176,6 +174,7 @@ export function KdnaReaderHost({
   const sessionRef = useRef<ReadSession<unknown> | null>(null);
   const sourceRef = useRef<ReaderSource<unknown> | null>(null);
   const scrollHostRef = useRef<HTMLDivElement | null>(null);
+  const contentScrollRef = useRef<HTMLDivElement | null>(null);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   const htmlStageRef = useRef<HTMLDivElement | null>(null);
   const railButtonsRef = useRef<Array<HTMLButtonElement | null>>([]);
@@ -501,6 +500,9 @@ export function KdnaReaderHost({
       if (!session || !judgmentId) return;
       if (switchToJudgment) transitionToEntry("judgment");
       setActiveJudgmentId(judgmentId);
+      if (contentScrollRef.current) {
+        contentScrollRef.current.scrollTop = 0;
+      }
       const cached = session.cachedJudgments().get(judgmentId);
       if (cached) {
         setCurrentJudgment(cached);
@@ -1017,11 +1019,10 @@ export function KdnaReaderHost({
       currentSectionTitle={activeSectionTitle}
       descriptor={descriptor}
       compact
+      inJudgmentMode={isJudgmentMode}
       leadingSlot={activeEntry === "asset" && assetPage === "view" ? <ReaderViewStylePopover /> : undefined}
       onStartTaskWithJudgment={onStartTaskWithJudgment}
       onReviseAsset={onReviseAsset}
-      onSavePublicToVault={onSavePublicToVault}
-      onImportedToVault={onImportedToVault}
       onRerunTask={onRerunTask}
     />
   ) : null;
@@ -1333,7 +1334,15 @@ export function KdnaReaderHost({
               </div>
             </aside>
 
-            <div className="reader-content">
+            <div
+              ref={contentScrollRef}
+              className="reader-content"
+              onScroll={(event) => {
+                if (isJudgmentMode) {
+                  savedScrollRef.current = event.currentTarget.scrollTop;
+                }
+              }}
+            >
               {!isJudgmentMode && assetPage === "view" && (
                 <KdnaSpecimenStage
                   asset={asset}

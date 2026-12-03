@@ -612,10 +612,10 @@ export function WorkJudgmentControl({
               )}
             </>
           )}
-          {isCustomMode && (
+          {isCustomMode && selectedList.length > 0 && (
             <button
               type="button"
-              className={`wj-selection-chip${selectedList.length > 0 ? " has-selection" : ""}`}
+              className="wj-selection-chip has-selection"
               data-testid="work-judgment-choose"
               aria-haspopup="dialog"
               title={customChipLabel}
@@ -655,7 +655,7 @@ export function WorkJudgmentControl({
             <button
               type="button"
               className={`wj-seg${isCustomMode ? " is-active" : ""}`}
-              data-testid={isCustomMode ? "work-judgment-mode-custom" : "work-judgment-choose"}
+              data-testid={isCustomMode && selectedList.length > 0 ? "work-judgment-mode-custom" : "work-judgment-choose"}
               aria-pressed={isCustomMode}
               aria-haspopup="dialog"
               title={t("workJudgment.modeCustomTitle")}
