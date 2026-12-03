@@ -1552,6 +1552,16 @@ export function KdnaRealLibrarySection({
                     {protectedImport.error}
                   </p>
                 )}
+                {protectedIsPasswordRewrap && (
+                  <p
+                    className="kdna-offline-password-warning"
+                    role="note"
+                    data-testid="kdna-offline-password-warning"
+                  >
+                    <Icon name="shield" size={13} />
+                    <span>{t("kdnaPersonal.offlinePasswordWarning")}</span>
+                  </p>
+                )}
                 <div className="kdna-personal-footer-actions">
                   <button
                     type="submit"

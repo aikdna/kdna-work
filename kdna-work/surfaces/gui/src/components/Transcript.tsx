@@ -517,31 +517,160 @@ interface Props {
     judgmentId?: string | null;
     title?: string;
   }) => void;
+  onOpenSoulTopic?: (topicId?: string | null) => void;
+  soulMuted?: boolean;
+  onToggleSoulMuted?: () => void;
 }
 
-function PersonalContextPills({ trace }: { trace?: PersonalContextTrace | null }) {
+function PersonalContextPills({
+  trace,
+  onOpenSoulTopic,
+  soulMuted = false,
+  onToggleSoulMuted,
+}: {
+  trace?: PersonalContextTrace | null;
+  onOpenSoulTopic?: (topicId?: string | null) => void;
+  soulMuted?: boolean;
+  onToggleSoulMuted?: () => void;
+}) {
   const { t } = useTranslation();
+  const [soulOpen, setSoulOpen] = useState(false);
   if (!trace) return null;
+  const soulTopics = trace.soul_topics ?? [];
+  const soulCount = trace.soul_topic_count > 0 ? trace.soul_topic_count : soulTopics.length;
   const showMemory = trace.memory_count > 0;
-  const showSoul = trace.soul_active;
+  const showSoul = trace.soul_active || soulCount > 0;
   const showEphemeral = trace.ephemeral;
   if (!showMemory && !showSoul && !showEphemeral) return null;
   return (
-    <div className="personal-context-pills" data-testid="personal-context-trace">
-      {showEphemeral && (
-        <span className="personal-context-pill ephemeral" data-testid="trace-pill-ephemeral">
-          {t("turnAttribution.ephemeralPill")}
-        </span>
-      )}
-      {showMemory && (
-        <span className="personal-context-pill memory" data-testid="trace-pill-memory">
-          {t("turnAttribution.memoryPill", { count: trace.memory_count })}
-        </span>
-      )}
-      {showSoul && (
-        <span className="personal-context-pill soul" data-testid="trace-pill-soul">
-          {t("turnAttribution.soulPill")}
-        </span>
+    <div className="personal-context-wrap">
+      <div className="personal-context-pills" data-testid="personal-context-trace">
+        {showEphemeral && (
+          <span className="personal-context-pill ephemeral" data-testid="trace-pill-ephemeral">
+            {t("turnAttribution.ephemeralPill")}
+          </span>
+        )}
+        {showMemory && (
+          <span className="personal-context-pill memory" data-testid="trace-pill-memory">
+            {t("turnAttribution.memoryPill", { count: trace.memory_count })}
+          </span>
+        )}
+        {showSoul && (
+          <button
+            type="button"
+            className="personal-context-pill soul is-clickable"
+            data-testid="trace-pill-soul"
+            aria-expanded={soulOpen}
+            onClick={(event) => {
+              event.stopPropagation();
+              setSoulOpen((prev) => !prev);
+            }}
+          >
+            <Icon name="shield" size={11} />
+            <span>
+              {soulCount > 0
+                ? t("turnAttribution.soulPillCount", { count: soulCount })
+                : t("turnAttribution.soulPill")}
+            </span>
+          </button>
+        )}
+      </div>
+
+      {showSoul && soulOpen && (
+        <div
+          className="soul-attribution-popover"
+          role="region"
+          aria-label={t("turnAttribution.soulPopoverTitle")}
+          data-testid="soul-attribution-popover"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <div className="soul-attribution-popover-head">
+            <strong>{t("turnAttribution.soulPopoverTitle")}</strong>
+            <button
+              type="button"
+              className="soul-attribution-close"
+              aria-label={t("common.close")}
+              onClick={() => setSoulOpen(false)}
+            >
+              <Icon name="x" size={12} />
+            </button>
+          </div>
+
+          {soulTopics.length > 0 ? (
+            <ul className="soul-attribution-list">
+              {soulTopics.map((topic) => (
+                <li
+                  key={topic.topic_id}
+                  className="soul-attribution-item"
+                  data-testid="soul-attribution-topic"
+                  data-topic-id={topic.topic_id}
+                >
+                  <div className="soul-attribution-item-copy">
+                    <div className="soul-attribution-item-head">
+                      <span className="soul-attribution-topic-title">{topic.title}</span>
+                      {typeof topic.judgment_count === "number" && topic.judgment_count > 0 && (
+                        <span className="soul-attribution-topic-count">
+                          {t("turnAttribution.soulJudgmentCount", { count: topic.judgment_count })}
+                        </span>
+                      )}
+                    </div>
+                    {topic.summary && (
+                      <p className="soul-attribution-topic-summary">{topic.summary}</p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="soul-attribution-link"
+                    data-testid="soul-attribution-view-topic"
+                    onClick={() => {
+                      setSoulOpen(false);
+                      onOpenSoulTopic?.(topic.topic_id);
+                    }}
+                  >
+                    {t("turnAttribution.soulViewTopic")}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="soul-attribution-fallback">
+              <span>
+                {soulCount > 0
+                  ? t("turnAttribution.soulPopoverFallbackCount", { count: soulCount })
+                  : t("turnAttribution.soulPopoverFallback")}
+              </span>
+              <button
+                type="button"
+                className="soul-attribution-link"
+                data-testid="soul-attribution-view-topic"
+                onClick={() => {
+                  setSoulOpen(false);
+                  onOpenSoulTopic?.(null);
+                }}
+              >
+                {t("turnAttribution.soulViewTopic")}
+              </button>
+            </div>
+          )}
+
+          {onToggleSoulMuted && (
+            <div className="soul-attribution-popover-footer">
+              <button
+                type="button"
+                className="soul-attribution-mute-btn"
+                data-testid="soul-attribution-mute-session"
+                onClick={() => {
+                  onToggleSoulMuted();
+                  setSoulOpen(false);
+                }}
+              >
+                {soulMuted
+                  ? t("turnAttribution.soulUnmuteSession")
+                  : t("turnAttribution.soulMuteSession")}
+              </button>
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
@@ -859,6 +988,9 @@ export function Transcript({
   liveReadTrace = null,
   livePersonalContextTrace = null,
   onOpenCitation,
+  onOpenSoulTopic,
+  soulMuted = false,
+  onToggleSoulMuted,
 }: Props) {
   const { t } = useTranslation();
   const replySessionId = replyArtifacts ? sessionId : undefined;
@@ -1058,7 +1190,12 @@ export function Transcript({
                   )}
                 </div>}
                 {item.reasoning && <ThinkingBlock text={item.reasoning} />}
-                <PersonalContextPills trace={item.personalContextTrace} />
+                <PersonalContextPills
+                  trace={item.personalContextTrace}
+                  onOpenSoulTopic={onOpenSoulTopic}
+                  soulMuted={soulMuted}
+                  onToggleSoulMuted={onToggleSoulMuted}
+                />
                 <Markdown text={item.text} artifactReply={replyOf(item.artifactReplyId)} />
                 <ReadTraceDisclosure
                   trace={item.readTrace}
@@ -1179,7 +1316,12 @@ export function Transcript({
       })}
       {running && (livePersonalContextTrace || liveReadTrace) && (
         <div className="turn-live-traces" data-testid="turn-live-traces">
-          <PersonalContextPills trace={livePersonalContextTrace} />
+          <PersonalContextPills
+            trace={livePersonalContextTrace}
+            onOpenSoulTopic={onOpenSoulTopic}
+            soulMuted={soulMuted}
+            onToggleSoulMuted={onToggleSoulMuted}
+          />
           <ReadTraceDisclosure
             trace={liveReadTrace}
             streaming

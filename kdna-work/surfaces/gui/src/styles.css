@@ -3776,11 +3776,16 @@ html[data-theme="dark"] .kdna-space-primary { background: var(--accent-fill); bo
 .employee-roster-illustration { width:min(100%, 340px); }
 
 /* ── Wave 1: ReadTrace, Personal Context Pills, Active Context, Ephemeral, Notes ── */
+.personal-context-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 6px;
+}
 .personal-context-pills {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 6px;
 }
 .personal-context-pill {
   display: inline-flex;
@@ -3798,6 +3803,135 @@ html[data-theme="dark"] .kdna-space-primary { background: var(--accent-fill); bo
   border-color: color-mix(in srgb, #6366f1 35%, var(--border));
   background: color-mix(in srgb, #6366f1 10%, var(--surface));
   color: var(--ink);
+}
+.personal-context-pill.is-clickable {
+  cursor: pointer;
+  font-family: inherit;
+  transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.personal-context-pill.is-clickable:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+.soul-attribution-popover {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 10px 12px;
+  box-shadow: var(--shadow-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--ink);
+}
+.soul-attribution-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.soul-attribution-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.soul-attribution-close:hover {
+  background: var(--paper);
+  color: var(--ink);
+}
+.soul-attribution-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.soul-attribution-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--paper);
+}
+.soul-attribution-item-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.soul-attribution-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.soul-attribution-topic-title {
+  font-weight: 600;
+  color: var(--ink);
+}
+.soul-attribution-topic-count {
+  font-size: var(--text-micro);
+  color: var(--muted);
+}
+.soul-attribution-topic-summary {
+  margin: 0;
+  color: var(--muted);
+}
+.soul-attribution-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+}
+.soul-attribution-link {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--accent);
+  font-family: inherit;
+  font-size: var(--text-micro);
+  font-weight: 600;
+  cursor: pointer;
+}
+.soul-attribution-link:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.soul-attribution-popover-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.soul-attribution-mute-btn {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: var(--text-micro);
+  cursor: pointer;
+}
+.soul-attribution-mute-btn:hover {
+  color: var(--ink);
+  background: var(--paper);
 }
 .personal-context-pill.memory {
   border-color: color-mix(in srgb, var(--accent) 30%, var(--border));

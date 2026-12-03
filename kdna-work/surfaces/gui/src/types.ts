@@ -161,11 +161,19 @@ export interface TurnKdna {
   applied?: boolean;
 }
 
+export interface SoulAttributionTopic {
+  topic_id: string;
+  title: string;
+  judgment_count?: number;
+  summary?: string;
+}
+
 export interface PersonalContextTrace {
   memory_count: number;
   memory_ids: string[];
   soul_active: boolean;
   soul_topic_count: number;
+  soul_topics?: SoulAttributionTopic[];
   ephemeral: boolean;
 }
 

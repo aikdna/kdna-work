@@ -4389,7 +4389,8 @@ describe("employee conversation ownership and visible work", () => {
   });
 
   it("revokes a ready employee binding when that same member disappears, while retaining their draft",async()=>{
-    const model=await setupEmployee();await selectEmployee("a2");await ready();
+    const model=await setupEmployee();await selectEmployee("a2");
+    await waitFor(()=>expect(api.sockets[api.sockets.length-1]?.id).toBe(A));await ready();
     const socket=api.sockets[api.sockets.length-1]!;
     expect(socket.id).toBe(A);expect(screen.getByRole("button",{name:"Send"})).toHaveProperty("disabled",false);
     fireEvent.change(screen.getByRole("textbox"),{target:{value:"Keep A object draft"}});
@@ -4448,6 +4449,7 @@ describe("employee conversation ownership and visible work", () => {
 
     fireEvent.change(within(screen.getByTestId("composer-dock-full")).getByRole("textbox"), {target:{value:"B's existing draft"}});
     await selectEmployee("a2");
+    await waitFor(() => expect(api.sockets[api.sockets.length - 1]?.id).toBe(A));
     const socket = api.sockets[api.sockets.length - 1]!;
     await act(async () => socket.callbacks.onEvent({type:"ready",data:{session_id:A,mode:"interactive",snapshot:{messages,running:false}}}));
     fireEvent.click(await screen.findByTestId("bubble-quote"));
@@ -4469,6 +4471,7 @@ describe("employee conversation ownership and visible work", () => {
     const messages = [{role:"assistant",content:"A's quotable finding"}];
     api.messages.mockImplementation(async id => id === A ? messages : []);
     await setupEmployee(); api.realTranscript = true; await selectEmployee("a2");
+    await waitFor(() => expect(api.sockets[api.sockets.length - 1]?.id).toBe(A));
     const socket = api.sockets[api.sockets.length - 1]!;
     await act(async () => socket.callbacks.onEvent({type:"ready",data:{session_id:A,mode:"interactive",snapshot:{messages,running:false}}}));
     fireEvent.click(await screen.findByTestId("bubble-quote"));
@@ -4490,6 +4493,7 @@ describe("employee conversation ownership and visible work", () => {
     const old = deferred<any[]>();
     api.messages.mockImplementation(id => id === A ? old.promise : Promise.resolve([]));
     await setupEmployee(A, bSession); await selectEmployee("a2");
+    await waitFor(() => expect(api.sockets[api.sockets.length - 1]?.id).toBe(A));
     const socket = api.sockets[api.sockets.length - 1]!;
     api.inbox.mockImplementation(async id => id === A ? [{id:"a-question",session_id:A,kind:"question",title:"A needs a decision",body:"",state:"pending",resolution:null,inbox:"default",created_at:"",resolved_at:null,allow_text:true,data:{}}] : []);
     await act(async () => socket.callbacks.onEvent({type:"ready",data:{session_id:A,mode:"interactive",snapshot:{messages:[],running:true}}}));

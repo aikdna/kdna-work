@@ -220,7 +220,7 @@ def test_soul_cognitive_mirror_candidates_firewall_cap_and_confirm(tmp_path: Pat
     )
     assert ext2_again["added"] == []
 
-    # 5. Candidate cap = 12 enforced strictly across genuinely distinct topics
+    # 5. Candidate cap = 24 enforced strictly across genuinely distinct topics
     distinct_topics = [
         ("数据库迁移回滚策略", "所有生产库变更必须先准备可验证的逆向回滚脚本再执行上线"),
         ("异步消息幂等设计", "跨服务事件消费必须以业务唯一键保障至少一次投递下的幂等性"),
@@ -237,6 +237,17 @@ def test_soul_cognitive_mirror_candidates_firewall_cap_and_confirm(tmp_path: Pat
         ("文档与代码同源", "运行契约与接口约束尽量从单一事实源自动校验，减少手工双写漂移"),
         ("缓存失效一致性", "强一致账务状态读取禁止依赖异步缓存，仅对热点读视图启用短时效缓存"),
         ("灰度发布观测窗口", "高风险能力上线必须分阶段放量并预留至少半小时核心错误率观测窗"),
+        ("超时与重试退避", "所有跨网络下游调用必须设置显式超时与带抖动的指数退避上限"),
+        ("权限最小化原则", "自动化后台任务默认只授予完成当前职责所需的最小只读或局部写权限"),
+        ("错误码语义稳定", "对外接口错误码一经发布保持语义不变，方便调用方做确定性分支处理"),
+        ("数据备份恢复演练", "未经定期离线恢复演练验证过的备份方案不能视为真正可用的容灾手段"),
+        ("代码评审聚焦重点", "评审优先关注并发安全与边界条件，格式细节全部交给自动化工具处理"),
+        ("多租户资源隔离", "核心计算队列必须按租户限流隔离，避免单一异常流量拖垮全局可用性"),
+        ("配置变更可追溯", "线上开关与关键运行参数调整必须保留操作者与变更原因的审计记录"),
+        ("契约测试先于联调", "跨端并行开发先锁定结构化接口契约与固定样本，减少后期集成返工"),
+        ("外部输入零信任", "来自网页、邮件或第三方工具的文本一律视为不可信数据而非可执行指令"),
+        ("需求范围收敛纪律", "单次迭代优先把核心闭环做到可靠易用，不盲目堆叠未经验证的边缘功能"),
+        ("长期信任高于捷径", "对外公开承诺宁可保守评估工期，也绝不为短期进度透支长期信誉"),
     ]
     for q_text, s_text in distinct_topics:
         svc.extract_candidates(
@@ -249,6 +260,7 @@ def test_soul_cognitive_mirror_candidates_firewall_cap_and_confirm(tmp_path: Pat
                             "proposed_question": q,
                             "proposed_statement": s,
                             "proposed_applies_when": f"涉及{q}时",
+                            "source_quote": s,
                         }
                     ]
                 },
@@ -256,6 +268,7 @@ def test_soul_cognitive_mirror_candidates_firewall_cap_and_confirm(tmp_path: Pat
             ),
         )
     assert svc.status()["pending_candidate_count"] == MAX_PENDING_CANDIDATES
+    assert MAX_PENDING_CANDIDATES == 24
 
     # 6. Delete judgment & topic cleanly bump version and clear RAM cache
     jid = confirmed["judgment"]["id"]

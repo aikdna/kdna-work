@@ -417,3 +417,17 @@ button.kdna-personal-badge { cursor: pointer; font: inherit; }
 }
 .kdna-personal-slots li { margin: 2px 0; }
 .kdna-personal-slots small { color: var(--muted); }
+.kdna-offline-password-warning {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: var(--hairline) solid color-mix(in srgb, var(--warn-ink) 35%, var(--line));
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}

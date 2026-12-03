@@ -74,10 +74,39 @@ export function normalizePersonalContextTrace(raw: unknown): PersonalContextTrac
   const memoryCount = typeof obj.memory_count === "number" && Number.isFinite(obj.memory_count)
     ? obj.memory_count
     : memoryIds.length;
-  const soulActive = Boolean(obj.soul_active);
+  const rawSoulTopics = Array.isArray(obj.soul_topics) ? obj.soul_topics : [];
+  const soulTopics = rawSoulTopics
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+    .map((entry) => {
+      const topicId = typeof entry.topic_id === "string"
+        ? entry.topic_id.trim()
+        : typeof entry.id === "string"
+          ? entry.id.trim()
+          : "";
+      const title = typeof entry.title === "string"
+        ? entry.title.trim()
+        : typeof entry.question === "string"
+          ? entry.question.trim()
+          : "";
+      const judgmentCount = typeof entry.judgment_count === "number" && Number.isFinite(entry.judgment_count)
+        ? entry.judgment_count
+        : undefined;
+      const summary = typeof entry.summary === "string" && entry.summary.trim()
+        ? entry.summary.trim()
+        : undefined;
+      if (!topicId && !title) return null;
+      return {
+        topic_id: topicId || title,
+        title: title || topicId,
+        ...(judgmentCount !== undefined ? { judgment_count: judgmentCount } : {}),
+        ...(summary ? { summary } : {}),
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
   const soulTopicCount = typeof obj.soul_topic_count === "number" && Number.isFinite(obj.soul_topic_count)
     ? obj.soul_topic_count
-    : 0;
+    : soulTopics.length;
+  const soulActive = Boolean(obj.soul_active) || soulTopics.length > 0 || soulTopicCount > 0;
   const ephemeral = Boolean(obj.ephemeral);
   if (!memoryCount && !soulActive && !ephemeral) return undefined;
   return {
@@ -85,6 +114,7 @@ export function normalizePersonalContextTrace(raw: unknown): PersonalContextTrac
     memory_ids: memoryIds,
     soul_active: soulActive,
     soul_topic_count: soulTopicCount,
+    ...(soulTopics.length > 0 ? { soul_topics: soulTopics } : {}),
     ephemeral,
   };
 }

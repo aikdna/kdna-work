@@ -56,6 +56,34 @@ function errFrom(res: Response, data: Record<string, unknown>, ok: boolean): str
 // 1. Soul KDNA Cognitive Mirror (/v1/soul/*) & Tauri OS Auth
 // ============================================================================
 
+export type SoulSignalKind =
+  | "direct_expression"
+  | "correction"
+  | "explicit_endorsement"
+  | "authored_corpus";
+
+export interface SoulTargetTopicHint {
+  mode: "new" | "existing";
+  topic_id?: string;
+  topic_title: string;
+}
+
+export interface SoulMergedFrom {
+  source_asset_id: string;
+  source_terminal: string;
+}
+
+export interface SoulCorpusJob {
+  job_id: string;
+  title: string;
+  source_type: string;
+  total_chunks: number;
+  completed_chunks: number;
+  extracted_count: number;
+  has_more: boolean;
+  created_at: string;
+}
+
 export interface SoulJudgment {
   id: string;
   statement: string;
@@ -71,6 +99,8 @@ export interface SoulTopic {
   question: string;
   created_at?: string | null;
   updated_at?: string | null;
+  origin_terminal?: string | null;
+  merged_from?: SoulMergedFrom | null;
   judgments: SoulJudgment[];
 }
 
@@ -86,6 +116,13 @@ export interface SoulCandidate {
   source_label?: string | null;
   source_kind?: string | null;
   created_at?: string | null;
+  signal_kind?: SoulSignalKind | string;
+  suggested_boundaries?: string[];
+  prior_context_excerpt?: string | null;
+  target_topic_hint?: SoulTargetTopicHint | null;
+  status?: "pending" | "snoozed" | string;
+  source_terminal?: string | null;
+  source_asset_id?: string | null;
 }
 
 export interface SoulExportReceipt {
@@ -110,11 +147,31 @@ export interface SoulStatus {
   encrypted: boolean;
   key_fingerprint?: string | null;
   has_soul_file?: boolean;
+  terminal_label?: string;
+  vault_id?: string;
+  candidate_cap?: number;
+  snoozed_count?: number;
+  muted?: boolean;
+  corpus_jobs?: SoulCorpusJob[];
   topics: SoulTopic[];
   candidates: SoulCandidate[];
   export_receipts: SoulExportReceipt[];
   code?: string;
   error?: string;
+}
+
+export interface SoulConfirmCandidateRequest {
+  edited_conclusion?: string;
+  edited_boundaries?: string[];
+  selected_suggested_boundaries?: string[];
+  target_topic_id?: string;
+}
+
+export interface SoulSettingsPatch {
+  enabled?: boolean;
+  auto_extract?: boolean;
+  muted?: boolean;
+  terminal_label?: string;
 }
 
 export interface SoulActionResponse {
@@ -123,8 +180,103 @@ export interface SoulActionResponse {
   status?: SoulStatus;
   topic?: SoulTopic;
   judgment?: SoulJudgment;
+  candidate_id?: string;
+  candidate?: SoulCandidate;
   ignored_id?: string;
   auto_extract?: boolean;
+  muted?: boolean;
+  terminal_label?: string;
+  code?: string;
+  error?: string;
+}
+
+export interface SoulCorpusGrowRequest {
+  title?: string;
+  source_type: "file" | "paste" | "url";
+  filename?: string;
+  content_b64?: string;
+  text?: string;
+  url?: string;
+  extract_first?: boolean;
+}
+
+export interface SoulCorpusGrowResponse {
+  ok: boolean;
+  job?: SoulCorpusJob;
+  candidates_added: number;
+  status?: SoulStatus;
+  code?: string;
+  error?: string;
+}
+
+export interface SoulMineResponse {
+  ok: boolean;
+  scanned: number;
+  candidates_added: number;
+  status?: SoulStatus;
+  code?: string;
+  error?: string;
+}
+
+export type SoulImportDiffBucket = "added" | "identical" | "boundary_enrichment" | "conflict";
+
+export interface SoulImportDiffItem {
+  item_id: string;
+  bucket: SoulImportDiffBucket;
+  topic_title: string;
+  incoming_conclusion: string;
+  incoming_boundaries: string[];
+  incoming_reasons: string[];
+  local_topic_id?: string | null;
+  local_topic_title?: string | null;
+  local_conclusion?: string | null;
+  local_boundaries?: string[];
+}
+
+export interface SoulImportPreviewRequest {
+  filename?: string;
+  content_b64: string;
+  passphrase?: string;
+}
+
+export interface SoulImportPreviewResponse {
+  ok: boolean;
+  preview_id: string;
+  source_asset_id: string;
+  source_terminal: string;
+  source_version: string;
+  counts: {
+    added: number;
+    identical: number;
+    boundary_enrichment: number;
+    conflict: number;
+  };
+  items: SoulImportDiffItem[];
+  code?: string;
+  error?: string;
+}
+
+export type SoulImportDecisionAction = "accept" | "keep_local" | "keep_both_scoped";
+
+export interface SoulImportDecision {
+  item_id: string;
+  action: SoulImportDecisionAction;
+  local_scope?: string;
+  incoming_scope?: string;
+}
+
+export interface SoulImportApplyRequest {
+  preview_id: string;
+  mode: "calibration_deck" | "direct_restore";
+  decisions: SoulImportDecision[];
+}
+
+export interface SoulImportApplyResponse {
+  ok: boolean;
+  applied: number;
+  queued: number;
+  skipped: number;
+  status?: SoulStatus;
   code?: string;
   error?: string;
 }
@@ -180,13 +332,41 @@ function normalizeSoulJudgment(raw: Record<string, unknown>): SoulJudgment {
   };
 }
 
+function normalizeSoulCorpusJob(raw: Record<string, unknown>): SoulCorpusJob {
+  const total = typeof raw.total_chunks === "number" && Number.isFinite(raw.total_chunks) ? raw.total_chunks : 0;
+  const completed =
+    typeof raw.completed_chunks === "number" && Number.isFinite(raw.completed_chunks) ? raw.completed_chunks : 0;
+  return {
+    job_id: String(raw.job_id ?? raw.id ?? ""),
+    title: String(raw.title ?? ""),
+    source_type: String(raw.source_type ?? "paste"),
+    total_chunks: total,
+    completed_chunks: completed,
+    extracted_count:
+      typeof raw.extracted_count === "number" && Number.isFinite(raw.extracted_count) ? raw.extracted_count : 0,
+    has_more: typeof raw.has_more === "boolean" ? raw.has_more : completed < total,
+    created_at: typeof raw.created_at === "string" ? raw.created_at : "",
+  };
+}
+
 function normalizeSoulTopic(raw: Record<string, unknown>): SoulTopic {
   const rawJudgments = Array.isArray(raw.judgments) ? raw.judgments : [];
+  const rawMerged = raw.merged_from && typeof raw.merged_from === "object" && !Array.isArray(raw.merged_from)
+    ? (raw.merged_from as Record<string, unknown>)
+    : null;
+  const mergedFrom: SoulMergedFrom | null = rawMerged
+    ? {
+        source_asset_id: String(rawMerged.source_asset_id ?? ""),
+        source_terminal: String(rawMerged.source_terminal ?? ""),
+      }
+    : null;
   return {
     id: String(raw.id ?? ""),
     question: String(raw.question ?? ""),
     created_at: typeof raw.created_at === "string" ? raw.created_at : null,
     updated_at: typeof raw.updated_at === "string" ? raw.updated_at : null,
+    origin_terminal: typeof raw.origin_terminal === "string" ? raw.origin_terminal : null,
+    merged_from: mergedFrom,
     judgments: rawJudgments
       .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
       .map(normalizeSoulJudgment),
@@ -194,6 +374,20 @@ function normalizeSoulTopic(raw: Record<string, unknown>): SoulTopic {
 }
 
 function normalizeSoulCandidate(raw: Record<string, unknown>): SoulCandidate {
+  const rawBoundaries = Array.isArray(raw.suggested_boundaries)
+    ? raw.suggested_boundaries.filter((b): b is string => typeof b === "string" && b.trim().length > 0)
+    : undefined;
+  const rawHint =
+    raw.target_topic_hint && typeof raw.target_topic_hint === "object" && !Array.isArray(raw.target_topic_hint)
+      ? (raw.target_topic_hint as Record<string, unknown>)
+      : null;
+  const targetHint: SoulTargetTopicHint | null = rawHint
+    ? {
+        mode: rawHint.mode === "existing" ? "existing" : "new",
+        ...(typeof rawHint.topic_id === "string" && rawHint.topic_id ? { topic_id: rawHint.topic_id } : {}),
+        topic_title: String(rawHint.topic_title ?? raw.proposed_question ?? ""),
+      }
+    : null;
   return {
     id: String(raw.id ?? ""),
     target_topic_id: typeof raw.target_topic_id === "string" ? raw.target_topic_id : null,
@@ -206,6 +400,13 @@ function normalizeSoulCandidate(raw: Record<string, unknown>): SoulCandidate {
     source_label: typeof raw.source_label === "string" ? raw.source_label : null,
     source_kind: typeof raw.source_kind === "string" ? raw.source_kind : null,
     created_at: typeof raw.created_at === "string" ? raw.created_at : null,
+    signal_kind: typeof raw.signal_kind === "string" ? raw.signal_kind : undefined,
+    suggested_boundaries: rawBoundaries,
+    prior_context_excerpt: typeof raw.prior_context_excerpt === "string" ? raw.prior_context_excerpt : null,
+    target_topic_hint: targetHint,
+    status: typeof raw.status === "string" ? raw.status : "pending",
+    source_terminal: typeof raw.source_terminal === "string" ? raw.source_terminal : null,
+    source_asset_id: typeof raw.source_asset_id === "string" ? raw.source_asset_id : null,
   };
 }
 
@@ -231,7 +432,12 @@ export function normalizeSoulStatus(data: Record<string, unknown>, ok: boolean, 
   const exportReceipts = (Array.isArray(data.export_receipts) ? data.export_receipts : [])
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
     .map(normalizeSoulReceipt);
+  const corpusJobs = (Array.isArray(data.corpus_jobs) ? data.corpus_jobs : [])
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map(normalizeSoulCorpusJob);
   const totalJudgments = topics.reduce((sum, topic) => sum + topic.judgments.length, 0);
+  const pendingFallback = candidates.filter((c) => c.status !== "snoozed").length;
+  const snoozedFallback = candidates.filter((c) => c.status === "snoozed").length;
   return {
     ok,
     initialized: Boolean(data.initialized),
@@ -242,11 +448,17 @@ export function normalizeSoulStatus(data: Record<string, unknown>, ok: boolean, 
     pending_candidate_count:
       typeof data.pending_candidate_count === "number"
         ? data.pending_candidate_count
-        : candidates.length,
+        : pendingFallback,
     auto_extract: data.auto_extract !== false,
     encrypted: data.encrypted !== false,
     key_fingerprint: typeof data.key_fingerprint === "string" ? data.key_fingerprint : null,
     has_soul_file: typeof data.has_soul_file === "boolean" ? data.has_soul_file : Boolean(data.initialized),
+    terminal_label: typeof data.terminal_label === "string" ? data.terminal_label : undefined,
+    vault_id: typeof data.vault_id === "string" ? data.vault_id : undefined,
+    candidate_cap: typeof data.candidate_cap === "number" ? data.candidate_cap : undefined,
+    snoozed_count: typeof data.snoozed_count === "number" ? data.snoozed_count : snoozedFallback,
+    muted: typeof data.muted === "boolean" ? data.muted : false,
+    corpus_jobs: corpusJobs,
     topics,
     candidates,
     export_receipts: exportReceipts,
@@ -283,11 +495,14 @@ export async function bootstrapSoul(): Promise<SoulActionResponse> {
   };
 }
 
-export async function confirmSoulCandidate(candidateId: string): Promise<SoulActionResponse> {
+export async function confirmSoulCandidate(
+  candidateId: string,
+  payload?: SoulConfirmCandidateRequest,
+): Promise<SoulActionResponse> {
   const res = await authedFetch(`/v1/soul/candidates/${encodeURIComponent(candidateId)}/confirm`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({}),
+    body: JSON.stringify(payload ?? {}),
   });
   const data = await parseJsonSafe<Record<string, unknown>>(res);
   const ok = res.ok && data.ok !== false;
@@ -321,6 +536,49 @@ export async function ignoreSoulCandidate(candidateId: string): Promise<SoulActi
   return {
     ok,
     ignored_id: typeof data.ignored_id === "string" ? data.ignored_id : candidateId,
+    status:
+      data.status && typeof data.status === "object"
+        ? normalizeSoulStatus(data.status as Record<string, unknown>, ok)
+        : undefined,
+    code: typeof data.code === "string" ? data.code : undefined,
+    error: errFrom(res, data, ok),
+  };
+}
+
+export async function snoozeSoulCandidate(candidateId: string): Promise<SoulActionResponse> {
+  const res = await authedFetch(`/v1/soul/candidates/${encodeURIComponent(candidateId)}/snooze`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  const data = await parseJsonSafe<Record<string, unknown>>(res);
+  const ok = res.ok && data.ok !== false;
+  return {
+    ok,
+    candidate_id: typeof data.candidate_id === "string" ? data.candidate_id : candidateId,
+    status:
+      data.status && typeof data.status === "object"
+        ? normalizeSoulStatus(data.status as Record<string, unknown>, ok)
+        : undefined,
+    code: typeof data.code === "string" ? data.code : undefined,
+    error: errFrom(res, data, ok),
+  };
+}
+
+export async function undoSoulCandidate(candidateId: string): Promise<SoulActionResponse> {
+  const res = await authedFetch(`/v1/soul/candidates/${encodeURIComponent(candidateId)}/undo`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  const data = await parseJsonSafe<Record<string, unknown>>(res);
+  const ok = res.ok && data.ok !== false;
+  return {
+    ok,
+    candidate:
+      data.candidate && typeof data.candidate === "object"
+        ? normalizeSoulCandidate(data.candidate as Record<string, unknown>)
+        : undefined,
     status:
       data.status && typeof data.status === "object"
         ? normalizeSoulStatus(data.status as Record<string, unknown>, ok)
@@ -364,7 +622,7 @@ export async function deleteSoulJudgment(judgmentId: string): Promise<SoulAction
   };
 }
 
-export async function updateSoulSettings(patch: { auto_extract: boolean }): Promise<SoulActionResponse> {
+export async function updateSoulSettings(patch: SoulSettingsPatch): Promise<SoulActionResponse> {
   const res = await authedFetch("/v1/soul/settings", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -375,6 +633,220 @@ export async function updateSoulSettings(patch: { auto_extract: boolean }): Prom
   return {
     ok,
     auto_extract: typeof data.auto_extract === "boolean" ? data.auto_extract : patch.auto_extract,
+    muted: typeof data.muted === "boolean" ? data.muted : patch.muted,
+    terminal_label: typeof data.terminal_label === "string" ? data.terminal_label : patch.terminal_label,
+    status:
+      data.status && typeof data.status === "object"
+        ? normalizeSoulStatus(data.status as Record<string, unknown>, ok)
+        : undefined,
+    code: typeof data.code === "string" ? data.code : undefined,
+    error: errFrom(res, data, ok),
+  };
+}
+
+export async function growSoulCorpus(req: SoulCorpusGrowRequest): Promise<SoulCorpusGrowResponse> {
+  const res = await authedFetch("/v1/soul/grow/corpus", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  });
+  const data = await parseJsonSafe<Record<string, unknown>>(res);
+  const ok = res.ok && data.ok !== false;
+  return {
+    ok,
+    job:
+      data.job && typeof data.job === "object"
+        ? normalizeSoulCorpusJob(data.job as Record<string, unknown>)
+        : undefined,
+    candidates_added:
+      typeof data.candidates_added === "number" && Number.isFinite(data.candidates_added)
+        ? data.candidates_added
+        : 0,
+    status:
+      data.status && typeof data.status === "object"
+        ? normalizeSoulStatus(data.status as Record<string, unknown>, ok)
+        : undefined,
+    code: typeof data.code === "string" ? data.code : undefined,
+    error: errFrom(res, data, ok),
+  };
+}
+
+export async function growSoulCorpusNextChunk(jobId: string): Promise<SoulCorpusGrowResponse> {
+  const res = await authedFetch(`/v1/soul/grow/corpus/${encodeURIComponent(jobId)}/next-chunk`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  const data = await parseJsonSafe<Record<string, unknown>>(res);
+  const ok = res.ok && data.ok !== false;
+  return {
+    ok,
+    job:
+      data.job && typeof data.job === "object"
+        ? normalizeSoulCorpusJob(data.job as Record<string, unknown>)
+        : undefined,
+    candidates_added:
+      typeof data.candidates_added === "number" && Number.isFinite(data.candidates_added)
+        ? data.candidates_added
+        : 0,
+    status:
+      data.status && typeof data.status === "object"
+        ? normalizeSoulStatus(data.status as Record<string, unknown>, ok)
+        : undefined,
+    code: typeof data.code === "string" ? data.code : undefined,
+    error: errFrom(res, data, ok),
+  };
+}
+
+export async function deleteSoulCorpusJob(jobId: string): Promise<SoulActionResponse> {
+  const res = await authedFetch(`/v1/soul/grow/corpus/${encodeURIComponent(jobId)}`, {
+    method: "DELETE",
+  });
+  const data = await parseJsonSafe<Record<string, unknown>>(res);
+  const ok = res.ok && data.ok !== false;
+  return {
+    ok,
+    status:
+      data.status && typeof data.status === "object"
+        ? normalizeSoulStatus(data.status as Record<string, unknown>, ok)
+        : undefined,
+    code: typeof data.code === "string" ? data.code : undefined,
+    error: errFrom(res, data, ok),
+  };
+}
+
+export async function mineSoulNotes(): Promise<SoulMineResponse> {
+  const res = await authedFetch("/v1/soul/grow/mine-notes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  const data = await parseJsonSafe<Record<string, unknown>>(res);
+  const ok = res.ok && data.ok !== false;
+  return {
+    ok,
+    scanned: typeof data.scanned === "number" && Number.isFinite(data.scanned) ? data.scanned : 0,
+    candidates_added:
+      typeof data.candidates_added === "number" && Number.isFinite(data.candidates_added)
+        ? data.candidates_added
+        : 0,
+    status:
+      data.status && typeof data.status === "object"
+        ? normalizeSoulStatus(data.status as Record<string, unknown>, ok)
+        : undefined,
+    code: typeof data.code === "string" ? data.code : undefined,
+    error: errFrom(res, data, ok),
+  };
+}
+
+export async function mineSoulConversations(): Promise<SoulMineResponse> {
+  const res = await authedFetch("/v1/soul/grow/mine-conversations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  const data = await parseJsonSafe<Record<string, unknown>>(res);
+  const ok = res.ok && data.ok !== false;
+  return {
+    ok,
+    scanned: typeof data.scanned === "number" && Number.isFinite(data.scanned) ? data.scanned : 0,
+    candidates_added:
+      typeof data.candidates_added === "number" && Number.isFinite(data.candidates_added)
+        ? data.candidates_added
+        : 0,
+    status:
+      data.status && typeof data.status === "object"
+        ? normalizeSoulStatus(data.status as Record<string, unknown>, ok)
+        : undefined,
+    code: typeof data.code === "string" ? data.code : undefined,
+    error: errFrom(res, data, ok),
+  };
+}
+
+function normalizeSoulImportDiffItem(raw: Record<string, unknown>): SoulImportDiffItem {
+  const bucketRaw = String(raw.bucket ?? "added");
+  const bucket: SoulImportDiffBucket =
+    bucketRaw === "identical" || bucketRaw === "boundary_enrichment" || bucketRaw === "conflict"
+      ? bucketRaw
+      : "added";
+  return {
+    item_id: String(raw.item_id ?? ""),
+    bucket,
+    topic_title: String(raw.topic_title ?? ""),
+    incoming_conclusion: String(raw.incoming_conclusion ?? ""),
+    incoming_boundaries: Array.isArray(raw.incoming_boundaries)
+      ? raw.incoming_boundaries.filter((b): b is string => typeof b === "string" && b.trim().length > 0)
+      : [],
+    incoming_reasons: Array.isArray(raw.incoming_reasons)
+      ? raw.incoming_reasons.filter((r): r is string => typeof r === "string" && r.trim().length > 0)
+      : [],
+    local_topic_id: typeof raw.local_topic_id === "string" ? raw.local_topic_id : null,
+    local_topic_title: typeof raw.local_topic_title === "string" ? raw.local_topic_title : null,
+    local_conclusion: typeof raw.local_conclusion === "string" ? raw.local_conclusion : null,
+    local_boundaries: Array.isArray(raw.local_boundaries)
+      ? raw.local_boundaries.filter((b): b is string => typeof b === "string" && b.trim().length > 0)
+      : [],
+  };
+}
+
+export async function previewSoulImport(req: SoulImportPreviewRequest): Promise<SoulImportPreviewResponse> {
+  const res = await authedFetch("/v1/soul/import/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  });
+  const data = await parseJsonSafe<Record<string, unknown>>(res);
+  const ok = res.ok && data.ok !== false;
+  const items = (Array.isArray(data.items) ? data.items : [])
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map(normalizeSoulImportDiffItem);
+  const rawCounts =
+    data.counts && typeof data.counts === "object" && !Array.isArray(data.counts)
+      ? (data.counts as Record<string, unknown>)
+      : {};
+  return {
+    ok,
+    preview_id: typeof data.preview_id === "string" ? data.preview_id : "",
+    source_asset_id: typeof data.source_asset_id === "string" ? data.source_asset_id : "",
+    source_terminal: typeof data.source_terminal === "string" ? data.source_terminal : "",
+    source_version: typeof data.source_version === "string" ? data.source_version : "",
+    counts: {
+      added:
+        typeof rawCounts.added === "number"
+          ? rawCounts.added
+          : items.filter((i) => i.bucket === "added").length,
+      identical:
+        typeof rawCounts.identical === "number"
+          ? rawCounts.identical
+          : items.filter((i) => i.bucket === "identical").length,
+      boundary_enrichment:
+        typeof rawCounts.boundary_enrichment === "number"
+          ? rawCounts.boundary_enrichment
+          : items.filter((i) => i.bucket === "boundary_enrichment").length,
+      conflict:
+        typeof rawCounts.conflict === "number"
+          ? rawCounts.conflict
+          : items.filter((i) => i.bucket === "conflict").length,
+    },
+    items,
+    code: typeof data.code === "string" ? data.code : undefined,
+    error: errFrom(res, data, ok),
+  };
+}
+
+export async function applySoulImport(req: SoulImportApplyRequest): Promise<SoulImportApplyResponse> {
+  const res = await authedFetch("/v1/soul/import/apply", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  });
+  const data = await parseJsonSafe<Record<string, unknown>>(res);
+  const ok = res.ok && data.ok !== false;
+  return {
+    ok,
+    applied: typeof data.applied === "number" && Number.isFinite(data.applied) ? data.applied : 0,
+    queued: typeof data.queued === "number" && Number.isFinite(data.queued) ? data.queued : 0,
+    skipped: typeof data.skipped === "number" && Number.isFinite(data.skipped) ? data.skipped : 0,
     status:
       data.status && typeof data.status === "object"
         ? normalizeSoulStatus(data.status as Record<string, unknown>, ok)

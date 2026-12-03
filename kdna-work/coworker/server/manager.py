@@ -8079,6 +8079,87 @@ class SessionManager:
         )
         return len(res.get("added") or [])
 
+    def collect_recent_soul_conversation_turns(self, limit: int = 24) -> list[dict[str, Any]]:
+        """Collect recent non-ephemeral desktop user turns paired ONLY with prior assistant context.
+
+        Strictly excludes internal ``__`` sessions, member conversations, protected sessions,
+        ephemeral/muted user turns, and NEVER pairs a user turn with the current turn's AI reply.
+        """
+        from ..memory.sleep_consolidation import _extract_plain_message_text
+
+        collected: list[dict[str, Any]] = []
+        runtime = getattr(self, "assistant_project_runtime", None)
+        try:
+            sessions = self.session_store.list()
+        except Exception:  # noqa: BLE001
+            return []
+
+        for rec_summary in sessions[:20]:
+            sid = str(getattr(rec_summary, "session_id", "") or "").strip()
+            if not sid or sid.startswith("__"):
+                continue
+            if getattr(rec_summary, "archived", False):
+                continue
+            if getattr(rec_summary, "project_member_id", "") or self._is_member_conversation(sid):
+                continue
+            if runtime and runtime.protected_session(sid):
+                continue
+
+            messages = None
+            eng = self._engines.get(sid)
+            if eng is not None and getattr(eng, "messages", None):
+                messages = list(eng.messages)
+            else:
+                try:
+                    loaded = self.session_store.load(sid)
+                    if loaded is not None and getattr(loaded, "messages", None):
+                        messages = list(loaded.messages)
+                except Exception:  # noqa: BLE001
+                    messages = None
+            if not messages:
+                continue
+
+            title = str(getattr(rec_summary, "title", "") or "")[:48]
+            prior_assistant_text = ""
+            session_turns: list[dict[str, Any]] = []
+            for idx, msg in enumerate(messages):
+                if not isinstance(msg, dict):
+                    continue
+                role = msg.get("role")
+                if role == "user":
+                    is_ephemeral = bool(msg.get("_ephemeral"))
+                    is_muted = bool(msg.get("_soul_muted"))
+                    msg_src = msg.get("source")
+                    if isinstance(msg_src, dict) and msg_src.get("connector"):
+                        conn = str(msg_src.get("connector") or "").strip().lower()
+                        if conn and conn != "gui":
+                            continue
+                    u_text = _extract_plain_message_text(msg.get("content")).strip()
+                    if not is_ephemeral and not is_muted and len(u_text) >= 6:
+                        mid = str(msg.get("_client_message_id") or msg.get("ts") or idx)
+                        fp = hashlib.sha256(u_text.encode("utf-8")).hexdigest()[:12]
+                        session_turns.append(
+                            {
+                                "turn_key": f"{sid}:{mid}:{fp}",
+                                "user_text": u_text,
+                                "prior_context": prior_assistant_text,
+                                "title": title,
+                                "ephemeral": False,
+                                "protected": False,
+                            }
+                        )
+                elif role == "assistant":
+                    a_text = _extract_plain_message_text(msg.get("content")).strip()
+                    if a_text:
+                        prior_assistant_text = a_text
+
+            # Prefer newest turns in each recent session
+            for turn in reversed(session_turns):
+                collected.append(turn)
+                if len(collected) >= limit:
+                    return collected
+        return collected
+
     def resolve_personal_context(
         self,
         session_id: str,
@@ -8123,6 +8204,7 @@ class SessionManager:
 
         soul_active = False
         soul_topic_count = 0
+        soul_topics: list[dict[str, Any]] = []
         soul_block = ""
         if not soul_muted:
             # 1. Primary hot-path: RAM-cached confirmed Soul KDNA (active even on ephemeral turns!)
@@ -8134,6 +8216,7 @@ class SessionManager:
                         soul_block = s_block
                         soul_active = True
                         soul_topic_count = len(s_topic_ids)
+                        soul_topics = svc.get_topic_summaries(s_topic_ids)
             except Exception:
                 logger.debug("soul_service prompt resolution skipped for %s", session_id, exc_info=True)
 
@@ -8176,6 +8259,15 @@ class SessionManager:
                                 else:
                                     topics.append(title)
                         soul_topic_count = len(topics)
+                        soul_topics = [
+                            {
+                                "topic_id": f"legacy-soul-topic-{idx}",
+                                "title": t[:160],
+                                "judgment_count": 1,
+                                "summary": "",
+                            }
+                            for idx, t in enumerate(topics[:12], 1)
+                        ]
                         preview_lines = [f"- {t[:180]}" for t in topics[:12]]
                         body = "\n".join(preview_lines)[:1400]
                         soul_block = (
@@ -8195,6 +8287,7 @@ class SessionManager:
             "memory_block": memory_block,
             "soul_active": soul_active,
             "soul_topic_count": soul_topic_count,
+            "soul_topics": soul_topics,
             "soul_block": soul_block,
             "ephemeral": bool(ephemeral),
         }
@@ -11313,6 +11406,16 @@ class SessionManager:
                             "skipped": "channel_soul_extraction_disabled",
                         }
             if allow_soul and len(user_text) >= 6:
+                # 3-Gate Anti-AI-Echo: pass ONLY the immediately preceding turn's assistant reply
+                # as read-only reference context (NEVER the current turn's AI reply!).
+                prior_assistant_text = ""
+                for prev_idx in range(last_user_idx - 1, -1, -1):
+                    prev_msg = messages[prev_idx]
+                    if isinstance(prev_msg, dict) and prev_msg.get("role") == "assistant":
+                        pt = _extract_plain_message_text(prev_msg.get("content")).strip()
+                        if pt:
+                            prior_assistant_text = pt
+                            break
                 svc = self.soul_service()
                 if svc.is_initialized() or self.has_configured_llm():
                     soul_res = svc.extract_candidates(
@@ -11321,6 +11424,7 @@ class SessionManager:
                         source_label="超级助手" if source_kind == "assistant" else "工作对话",
                         ephemeral=False,
                         protected=False,
+                        prior_context=prior_assistant_text or None,
                         llm_complete=llm_fn,
                     )
 

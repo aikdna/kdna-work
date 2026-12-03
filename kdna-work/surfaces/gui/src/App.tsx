@@ -638,6 +638,7 @@ export function App() {
   const [kdnaRecent, setKdnaRecent] = useState<{ scope: string; assets: {path: string; name: string}[] }>({scope: "", assets: []});
   const [kdnaLibraryKey, setKdnaLibraryKey] = useState(0);
   const [kdnaSoulKey, setKdnaSoulKey] = useState(0);
+  const [kdnaSoulFocusTopic, setKdnaSoulFocusTopic] = useState<{ key: number; topicId: string | null } | null>(null);
   const [kdnaReaderTabCount, setKdnaReaderTabCount] = useState(0);
   const [soulCandidateCount, setSoulCandidateCount] = useState(0);
   const [soulCandidateDismissed, setSoulCandidateDismissed] = useState(false);
@@ -647,9 +648,11 @@ export function App() {
     setChatDrawerTab(tab);
     setChatDrawerOpen(true);
   }, []);
-  const openSoulScreen = useCallback(() => {
+  const openSoulScreen = useCallback((topicId?: string | null) => {
+    const resolvedTopic = typeof topicId === "string" && topicId.trim() ? topicId.trim() : null;
     setSoulCandidateDismissed(true);
     setKdnaSoulKey((k) => k + 1);
+    setKdnaSoulFocusTopic((prev) => ({ key: (prev?.key ?? 0) + 1, topicId: resolvedTopic }));
     setSurface("kdna");
   }, []);
   const [kdnaReaderJump, setKdnaReaderJump] = useState<{
@@ -4930,6 +4933,7 @@ export function App() {
           onSampleHandled={() => setKdnaSampleKey(0)}
           openCreateKey={kdnaCreateKey} openLibraryKey={kdnaLibraryKey} openSampleKey={kdnaSampleKey}
           openSoulKey={kdnaSoulKey}
+          soulFocusTopic={kdnaSoulFocusTopic}
           initialSeed={kdnaStudioSeed}
           onSeedConsumed={() => setKdnaStudioSeed(null)}
           onSoulStatusChanged={(st) => setSoulCandidateCount(st.pending_candidate_count)}
@@ -5167,7 +5171,7 @@ export function App() {
             if (!target?.closest) return;
             if (target.closest('[data-testid="trace-pill-memory"], [data-testid="active-context-memory"]')) {
               openChatDrawer("memory");
-            } else if (target.closest('[data-testid="trace-pill-soul"], [data-testid="active-context-soul-status"]')) {
+            } else if (target.closest('[data-testid="active-context-soul-status"]')) {
               openSoulScreen();
             }
           }}
@@ -5577,6 +5581,9 @@ export function App() {
                     liveReadTrace={liveReadTrace}
                     livePersonalContextTrace={livePersonalContextTrace}
                     onOpenCitation={openCitationInReader}
+                    onOpenSoulTopic={(topicId) => openSoulScreen(topicId)}
+                    soulMuted={regularWorkSessionSurface ? soulMuted : false}
+                    onToggleSoulMuted={regularWorkSessionSurface ? () => setSoulMuted((v) => !v) : undefined}
                     onOpenJudgment={assetId => {
                       if (assetId && workJudgment?.receipt?.selection?.asset_id === assetId) openWorkJudgment();
                       else if (assetId) openCitationInReader({ assetId });
@@ -6119,7 +6126,7 @@ export function App() {
         onRenameSession={renameConversation}
         onDeleteSession={deleteConversation}
         onOpenNotes={openNotesScreen}
-        onOpenSoul={openSoulScreen}
+        onOpenSoul={() => openSoulScreen()}
       />
       {soulCandidateCount > 0 && !soulCandidateDismissed && !kdnaMode && accountReady && (
         <div
@@ -6133,7 +6140,7 @@ export function App() {
             type="button"
             className="soul-candidate-pill-action"
             data-testid="soul-candidate-pill-open"
-            onClick={openSoulScreen}
+            onClick={() => openSoulScreen()}
           >
             {t("soulBanner.candidatePillReview")}
           </button>

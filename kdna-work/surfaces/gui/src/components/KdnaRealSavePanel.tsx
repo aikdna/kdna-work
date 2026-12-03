@@ -1140,6 +1140,16 @@ export function KdnaRealSavePanel({
           </div>
 
           <div className="kdna-save-sticky-footer">
+            {isStudioMode && protectEnabled && (
+              <p
+                className="kdna-offline-password-warning"
+                role="note"
+                data-testid="kdna-offline-password-warning"
+              >
+                <Icon name="shield" size={13} />
+                <span>{t("kdnaStudio.offlinePasswordWarning")}</span>
+              </p>
+            )}
             <button
               type="submit"
               form={formId}

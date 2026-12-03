@@ -43,6 +43,7 @@ export function KdnaPanel({
   openLibraryKey = 0,
   openSampleKey = 0,
   openSoulKey = 0,
+  soulFocusTopic = null,
   initialSeed = null,
   onSeedConsumed,
   onSampleHandled,
@@ -75,6 +76,7 @@ export function KdnaPanel({
   openBrowseKey?: number;
   openSampleKey?: number;
   openSoulKey?: number;
+  soulFocusTopic?: { key: number; topicId: string | null } | null;
   onCreateConversation?: () => void;
   onStartTask?: (asset: { path: string; name: string }, options?: StartTaskJudgmentOptions) => void;
   onRerunTask?: (payload: AssetTaskRerunPayload) => void;
@@ -350,6 +352,8 @@ export function KdnaPanel({
       {panelOverlay === "soul" && (
         <SoulKdnaScreen
           active={active && panelOverlay === "soul"}
+          initialTopicId={soulFocusTopic?.topicId ?? null}
+          initialTopicKey={soulFocusTopic?.key ?? 0}
           onBack={returnToLibrary}
           onOpenInReader={handleOpenSoulInReader}
           onOpenLocalKdna={() => void handlePickLocalKdna()}

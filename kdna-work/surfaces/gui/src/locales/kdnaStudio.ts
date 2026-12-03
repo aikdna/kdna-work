@@ -273,6 +273,7 @@ export const kdnaStudioZh = {
   protectPasswordHint: "启用后判断正文将以标准 AEAD 加密封装；打开或导出时需输入该口令。",
   protectPasswordTooShort: "保护口令至少需要 8 个字符。",
   protectPasswordMismatch: "两次输入的保护口令不一致。",
+  offlinePasswordWarning: "密码仅用于本地加密，AIKDNA 永不保存也无法找回，请妥善记录。",
 
   // Human-readable diff & technical receipt disclosure
   diffPreviewTitle: "本次修订变更摘要",
@@ -706,6 +707,7 @@ export const kdnaStudioEn = {
   protectPasswordHint: "Encrypts the judgment body with standard AEAD protection; opening or exporting will require this passphrase.",
   protectPasswordTooShort: "Protection passphrase must be at least 8 characters.",
   protectPasswordMismatch: "Passphrases do not match.",
+  offlinePasswordWarning: "This password is only used for local encryption. AIKDNA never stores it and cannot recover it — please save it safely.",
 
   // Human-readable diff & technical receipt disclosure
   diffPreviewTitle: "Revision change summary",

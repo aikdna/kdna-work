@@ -585,4 +585,46 @@ describe("KdnaRealSavePanel", () => {
     }));
     expect(onSave).not.toHaveBeenCalled();
   });
+
+  it("displays explicit offline password warning right above confirm CTA when encrypting a domain .kdna asset", () => {
+    const studioDraft = {
+      draft_id: "draft-enc-1",
+      title: "风控判断",
+      summary: "核心风险判断",
+      domain: "风控",
+      language: "zh",
+      starting_path: "interview" as const,
+      epistemic_mode: "works" as const,
+      stage: "draft" as const,
+      created_at: "2026-12-03T00:00:00Z",
+      updated_at: "2026-12-03T00:00:00Z",
+      sources: [],
+      messages: [],
+      judgments: [
+        {
+          id: "j-1",
+          focus: "高风险交易怎么判？",
+          statement: "先核验资金链路。",
+          reasons: [],
+          applies_when: "",
+          boundaries: "",
+          exceptions: [],
+          source_refs: [],
+          adoption: "adopted" as const,
+        },
+      ],
+    };
+    render(
+      <KdnaRealSavePanel
+        studioDraft={studioDraft as never}
+        onPublishStudio={vi.fn()}
+        onReadReal={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId("kdna-offline-password-warning")).toBeNull();
+    fireEvent.click(screen.getByTestId("kdna-save-protect-toggle"));
+    const warning = screen.getByTestId("kdna-offline-password-warning");
+    expect(warning.textContent).toContain("密码仅用于本地加密，AIKDNA 永不保存也无法找回，请妥善记录。");
+  });
 });

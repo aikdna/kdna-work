@@ -2948,6 +2948,7 @@ def build_personal_context_trace(
     memory_count: Optional[int] = None,
     soul_active: bool = False,
     soul_topic_count: int = 0,
+    soul_topics: Optional[list[dict[str, Any]]] = None,
     ephemeral: bool = False,
 ) -> dict[str, Any]:
     """Build the typed ``personal_context_trace`` emitted on WS turn events and persisted messages."""
@@ -2959,14 +2960,45 @@ def build_personal_context_trace(
         clean_ids = list(dict.fromkeys(clean_ids))
         eff_mem_count = max(0, int(memory_count)) if memory_count is not None else len(clean_ids)
     eff_soul_active = bool(soul_active)
+    clean_topics: Optional[list[dict[str, Any]]] = None
+    if soul_topics is not None:
+        if eff_soul_active:
+            seen_tids: set[str] = set()
+            clean_topics = []
+            for item in soul_topics[:12]:
+                if not isinstance(item, dict):
+                    continue
+                tid = str(item.get("topic_id") or "").strip()[:128]
+                title = str(item.get("title") or "").strip()[:160]
+                if not tid or not title or tid in seen_tids:
+                    continue
+                seen_tids.add(tid)
+                summary = str(item.get("summary") or "").strip()[:160]
+                row: dict[str, Any] = {
+                    "topic_id": tid,
+                    "title": title,
+                    "judgment_count": max(0, int(item.get("judgment_count") or 0)),
+                }
+                if summary:
+                    row["summary"] = summary
+                clean_topics.append(row)
+        else:
+            clean_topics = []
+
     eff_soul_topics = max(0, int(soul_topic_count)) if eff_soul_active else 0
-    return {
+    if eff_soul_active and eff_soul_topics == 0 and clean_topics:
+        eff_soul_topics = len(clean_topics)
+
+    trace: dict[str, Any] = {
         "memory_count": eff_mem_count,
         "memory_ids": clean_ids,
         "soul_active": eff_soul_active,
         "soul_topic_count": eff_soul_topics,
         "ephemeral": bool(ephemeral),
     }
+    if clean_topics is not None:
+        trace["soul_topics"] = clean_topics
+    return trace
 
 
 def extract_cited_judgment_ids(

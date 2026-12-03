@@ -1972,11 +1972,18 @@ class TurnEngine:
             self._current_instructions = base
             self._refresh_tool_directory(force=True)
 
+        raw_soul_topics = resolved.get("soul_topics")
+        eff_soul_topics = (
+            ([] if "soul_topics" in resolved else None)
+            if self._turn_soul_muted
+            else (raw_soul_topics if isinstance(raw_soul_topics, list) else None)
+        )
         self._turn_personal_context_trace = build_personal_context_trace(
             memory_ids=resolved.get("memory_ids") if not self._turn_ephemeral else [],
             memory_count=resolved.get("memory_count") if not self._turn_ephemeral else 0,
             soul_active=bool(resolved.get("soul_active")) and not self._turn_soul_muted,
             soul_topic_count=int(resolved.get("soul_topic_count") or 0) if not self._turn_soul_muted else 0,
+            soul_topics=eff_soul_topics,
             ephemeral=self._turn_ephemeral,
         )
 
