@@ -10,7 +10,7 @@
 * **判据只判结果**：本文件只测"工具拿到的东西对不对／有没有界／关掉会不会**只少它一件**"，
   ⛔ 不奖励任何动作。
 
-**一键关**＝把 `symbols` 这一格从能力表里去掉 ⇒ 池回到 95、**并且只少这一件**。
+关闭 `symbols` 能力时，工具表只移除 `find_symbol`。
 """
 
 from __future__ import annotations
@@ -135,8 +135,7 @@ def test_one_switch_off_removes_exactly_this_tool(tmp_path):
         cw.COWORK_CAPABILITIES = original
 
     assert "find_symbol" in on and "find_symbol" not in off
-    assert on - off == {"find_symbol"}          # **只少这一件**，其余逐件不动
-    assert (len(on), len(off)) == (97, 96)      # 池 97 ⇄ 96（第 110 件 94→95、第 209 件 95→96、Phase 2 office_document 96→97）
+    assert off == on - {"find_symbol"}
 
 
 def test_the_schema_is_self_describing(tmp_path):

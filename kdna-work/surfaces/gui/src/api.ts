@@ -32,13 +32,13 @@ export function getSidecarReadConnection() {
 let assistantContext = "";
 export const ASSISTANT_CONTEXT_CHANGED = "coworker:assistant-context-changed";
 const assistantSessions = new Set<string>();
-let assistantConversationId = "";
+let assistantConversation: {session_id:string;workspace?:string} | undefined;
 const assistantBlobs = new Set<string>();
 export function setAssistantContext(context = "") {
   const changed = context !== assistantContext;
   if (changed) {
     assistantSessions.clear();
-    assistantConversationId = "";
+    assistantConversation = undefined;
     for (const url of assistantBlobs) URL.revokeObjectURL(url);
     assistantBlobs.clear();
   }
@@ -46,6 +46,7 @@ export function setAssistantContext(context = "") {
   if (changed && typeof window !== "undefined") window.dispatchEvent(new Event(ASSISTANT_CONTEXT_CHANGED));
 }
 export function isAssistantSession(id: string) { return assistantSessions.has(id); }
+export function knownAssistantConversation(context: string) { return context === assistantContext ? assistantConversation : undefined; }
 
 // All local REST calls pass through this module, so a module-local wrapper applies launch
 // authentication without asking every endpoint helper to remember the security header.
@@ -183,7 +184,7 @@ export async function openAssistantConversation(context: string): Promise<{sessi
   const data = await phoneRequest("conversation", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({context})});
   if (typeof data.session_id !== "string") throw new Error("assistant_session_unavailable");
   assistantSessions.add(data.session_id);
-  assistantConversationId = data.session_id;
+  assistantConversation = {session_id:data.session_id,workspace:data.workspace};
   return data;
 }
 export interface AssistantEntry {
@@ -287,11 +288,12 @@ export async function grantAssistantProjectAuthority(projectId:string):Promise<v
 }
 export interface AssistantProjectUpdate {
   id:string;project_id:string;title:string;task_id:string;attempt_id:string|null;
-  phase:"implementation"|"review"|"review_reported"|"reported";state:"queued"|"running"|"reported"|"interrupted";
+  phase:"coordination"|"implementation"|"review"|"review_reported"|"reported";state:"queued"|"running"|"reported"|"interrupted";
   summary:string;review_status:"assessment_recorded"|"needs_work"|"unverified"|null;accepted:false;
   owner_decision?: { attempt: string; status: "accepted" | "returned" | "partial";
     accepted: number; returned: number; undecided: number };
   waiting_for:{item_id:string;kind:string;title:string}[];
+  activity?: {status:"starting"|"working"|"between"|"stepFailed"|"finishing"|"problem"; tool?:string} | null;
   // WF-30: why the last execution stopped (the record's own words, never a canned sentence) and
   // the one action that continues the project. Optional on purpose — a backend that does not send
   // them yet simply renders a row without them, so the two sides can be updated separately.
@@ -2887,7 +2889,7 @@ export async function getInbox(sessionId?: string, state?: string, includeOwnedP
   if (state) q.set("state", state);
   // Historical assistant sessions retain their own Inbox, but only the server-opened
   // canonical conversation can request its controlled projects. A history listing is not that binding.
-  if (includeOwnedProjects && sessionId === assistantConversationId) q.set("include_owned_projects", "true");
+  if (includeOwnedProjects && sessionId === assistantConversation?.session_id) q.set("include_owned_projects", "true");
   const res = await fetch(`${httpBase()}/v1/inbox?${q.toString()}`);
   // 阶段 17m 对抗审计 R5-a（第一形态）：这里原本**没有 res.ok**，于是 500 错误体也能"成功"
   // 返回 `undefined`，事实层 `.filter` 抛异常、`refresh()` 在 setFacts 之前中断 ⇒ 整张卡
@@ -3664,7 +3666,8 @@ export interface ProjectOwnerDelivery {
 }
 export interface ProjectDetail {
   ok: boolean; error?: string; assistant_managed?: boolean;
-  project: {id: string; title: string; goal: string; criteria?: string[]; revision?: number; status: string; workspace: string; coordinator_agent_id?: string; tasks: ProjectTaskDetail[]; artifacts: ProjectArtifactRecord[]};
+  coordination?: import("./projectBoard").ProjectDetailLike["coordination"];
+  project: {id: string; title: string; goal: string; criteria?: string[]; revision?: number; status: string; workspace: string; coordinator_agent_id?: string; assistant_review_member?: string; messages?: import("./projectBoard").ProjectMessage[]; tasks: ProjectTaskDetail[]; artifacts: ProjectArtifactRecord[]};
   /** **口径与概览一致（2026-09-27 第 18 回合）**：`members` ＝**在册**的人；归档的人进 `archived_members`
    *  （与 `/v1/projects` 的 `members`／`archived_members` 同一个行构造器、同一份读法）。 */
   members: ProjectMemberRow[]; archived_members?: ProjectMemberRow[];
@@ -3683,6 +3686,28 @@ export async function getProjectDetail(id: string): Promise<ProjectDetail> {
     if(task.followup&&typeof task.followup==="object"&&!Array.isArray(task.followup)&&Object.keys(task.followup).length===0)delete task.followup;
   }
   return body;
+}
+
+export async function sendManagedProjectMemberMessage(projectId: string, memberId: string, text: string, requestKey: string) {
+  const context = assistantContext;
+  const path = `/v1/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/messages`;
+  const response = await fetch(`${httpBase()}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, request_key: requestKey }),
+  });
+  const data = await response.json() as {
+    ok?: boolean;
+    message?: import("./projectBoard").ProjectMessage;
+    reply_status?: "replied" | "pending" | "unavailable";
+  };
+  const message = data.message;
+  if (context !== assistantContext || !response.ok || data.ok !== true || message?.frm !== "user" ||
+      message.to !== memberId || message.body !== text || message.refs?.request_key !== requestKey ||
+      !message.id || !data.reply_status || !["replied", "pending", "unavailable"].includes(data.reply_status)) {
+    throw new Error("project_member_message_unconfirmed");
+  }
+  return data.reply_status;
 }
 
 export async function decideProjectOwnerDelivery(projectId: string, row: ProjectOwnerDelivery,

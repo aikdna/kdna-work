@@ -113,7 +113,7 @@ describe("WorkJudgmentControl Auto / Custom capsule", () => {
         },
       }),
     );
-    expect(screen.getByTestId("work-judgment-choose").textContent).toContain("已选 2 份");
+    expect(screen.getByTestId("work-judgment-read").textContent).toContain("已选 2 份");
   });
 
   it("keeps Auto mode intact when opening Custom and clicking Cancel or Close", async () => {
@@ -134,7 +134,7 @@ describe("WorkJudgmentControl Auto / Custom capsule", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onDraft).not.toHaveBeenCalled();
     expect(screen.getByTestId("work-judgment-mode-auto").getAttribute("aria-pressed")).toBe("true");
-    expect(screen.queryByTestId("work-judgment-mode-custom")).toBeNull();
+    expect(screen.getByTestId("work-judgment-choose").getAttribute("aria-pressed")).toBe("false");
 
     // Open again and close via the modal X button -> Auto still remains active
     fireEvent.click(screen.getByTestId("work-judgment-choose"));
@@ -155,7 +155,7 @@ describe("WorkJudgmentControl Auto / Custom capsule", () => {
     fireEvent.click(first.querySelector("button.wj-asset-main")!);
     fireEvent.click(screen.getByTestId("work-judgment-confirm"));
     expect(onDraft).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("work-judgment-choose").textContent).toContain("极简沟通写作原则");
+    expect(screen.getByTestId("work-judgment-read").textContent).toContain("极简沟通写作原则");
 
     // Reopen picker, check a second asset, then Cancel -> original 1-asset selection stays intact
     fireEvent.click(screen.getByTestId("work-judgment-choose"));
@@ -163,7 +163,7 @@ describe("WorkJudgmentControl Auto / Custom capsule", () => {
     fireEvent.click(second.querySelector("button.wj-asset-main")!);
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(onDraft).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("work-judgment-choose").textContent).toContain("极简沟通写作原则");
+    expect(screen.getByTestId("work-judgment-read").textContent).toContain("极简沟通写作原则");
   });
 
   it("renders read-only receipts for Auto (with auto-loaded assets), multi-selected, and pure-LLM tasks", () => {

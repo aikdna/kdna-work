@@ -165,7 +165,9 @@ describe("Wave E frontend integration contracts", () => {
     expect(bars[0].textContent).toContain("2 条判断");
 
     fireEvent.click(screen.getByTestId("turn-attribution-open"));
-    expect(onOpenJudgment).toHaveBeenCalledWith("asset:work:review");
+    expect(onOpenJudgment).toHaveBeenCalledWith(expect.objectContaining({
+      asset_id: "asset:work:review", version: "1.3.0", judgment_ids: ["j1", "j2"],
+    }));
 
     fireEvent.click(screen.getByTestId("turn-attribution-correct"));
     expect(onCorrectJudgment).toHaveBeenCalledWith(

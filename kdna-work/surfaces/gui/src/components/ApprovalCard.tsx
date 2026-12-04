@@ -191,6 +191,8 @@ export function scopeNote(
     return { text: tr("approval.scopeSkill", "saves to Settings ▸ Skills"), external: false };
   if (category === "connector")
     return { text: tr("approval.scopeConnector", "acts on a connected service"), external: true };
+  if (name === "web_search" || name === "web_fetch" || name === "research")
+    return { text: tr("approval.scopeWeb", "contacts an online service"), external: true };
   if (EXTERNAL.has(name)) {
     const platform = String(args?.target ?? "").split(":")[0];
     const names: Record<string, string> = { slack: "Slack", telegram: "Telegram" };
@@ -257,17 +259,23 @@ export function FileChangePreview({name,args}:{name:string;args:any}) {
 }
 
 export function ProjectActionPreview({name,args}:{name:string;args:any}) {
+  const continuing = name === "continue_project_task";
   return <div className="approval-project-scope" data-testid="project-action-preview">
-    {args?.title&&<div className="approval-with"><strong>{String(args.title)}</strong></div>}
-    {name==="continue_project_task"&&<div className="approval-with">{tr("approval.projectContinue","Continue the existing project")} · <code>{String(args?.project_id||"")}</code></div>}
-    {args?.instructions&&<PreviewBlock text={String(args.instructions)} mono={false}/>}
-    {args?.feedback&&<PreviewBlock text={String(args.feedback)} mono={false}/>}
-    {name==="delegate_project_task"&&<>
+    {continuing && <p>{tr("approval.projectContinue","Continue the existing project")}</p>}
+    <p className="approval-scope-description">{tr("approval.projectScopeChoice", "Allow once to approve this action. Project authorization covers work inside this folder only.")}</p>
+    {!continuing && (
       <p className="approval-with">{tr("approval.projectRoles","Implementation: {{role}} · {{review}}",{role:String(args?.role_title||tr("approval.projectWorker","project employee")),review:tr(args?.independent_review===false?"approval.projectNoReview":"approval.projectReview",args?.independent_review===false?"no independent review requested":"separate review employee")})}</p>
-    </>}
-    <p className="approval-with">{args?.execution_policy==="project-local-trusted"?tr("approval.projectTrustedScope","Allows this project’s employees to create, edit, and run isolated local checks within its project folder. No network, publishing, or access outside the authorized scope. Revoke in More → Project permissions."):name==="continue_project_task"?tr(args?.execution_policy==="ask"?"approval.projectContinueAsk":"approval.projectContinueScope",args?.execution_policy==="ask"?"Continue this project with approval for each action.":"Continue within this project’s existing authorization; this does not grant broader access."):tr("approval.projectAskScope","Create the project and delegate this task. Actions keep the existing approval policy.")}</p>
-    <p className="approval-with">{tr("approval.projectScopeChoice","“Allow once” keeps asking you for each action. “Authorize this project” approves the project folder once so its employees can keep working — it never grants network, publishing, or access outside the project, and you can stop it any time in More → Project permissions.")}</p>
-    {Array.isArray(args?.input_files)&&args.input_files.length>0&&<div className="approval-with">{tr("approval.projectInputs","Reference files copied into this project")}<ul>{args.input_files.map((file:unknown,i:number)=><li key={i}><code>{String(file)}</code></li>)}</ul></div>}
+    )}
+    {(args?.instructions || args?.feedback || args?.input_files?.length > 0) &&
+      <details className="approval-disclosure">
+        <summary>{tr("approval.projectPlanDetails", "View task details")}</summary>
+        {args?.instructions && <div className="approval-plan-text">{String(args.instructions)}</div>}
+        {args?.feedback && <div className="approval-plan-text">{String(args.feedback)}</div>}
+        {Array.isArray(args?.input_files) && args.input_files.length > 0 && <div className="approval-with">
+          {tr("approval.projectInputs","Reference files copied into this project")}
+          <ul>{args.input_files.map((file:unknown,i:number)=><li key={i}><code>{String(file)}</code></li>)}</ul>
+        </div>}
+      </details>}
   </div>;
 }
 
@@ -391,24 +399,35 @@ function Buttons({
   onApprove,
   runTask,
   primaryLabel,
+  submitting = false,
   denyLabel = tr("approval.deny", "Deny"),
 }: {
   item: ApprovalItem;
   onApprove: (decision: ApprovalDecision) => void;
   runTask?: { id: string; title: string } | null;
   primaryLabel: string;
+  submitting?: boolean;
   denyLabel?: string;
 }) {
   const connector = item.category === "connector";
-  const offerStanding = item.name!==PLANNED_START && !!(runTask && item.standingTarget);
+  const onceOnly = item.reconfirmation || item.name === "web_search" || item.name === "web_fetch";
+  const offerStanding = !onceOnly && item.name!==PLANNED_START && !!(runTask && item.standingTarget);
+  if (isProjectAction(item.name)) return <div className="approval-btns approval-project-buttons" aria-busy={submitting}>
+    <button className="btn quiet-deny" disabled={submitting} onClick={() => onApprove("deny")}>{denyLabel}</button>
+    <span className="spacer" />
+    <button className="btn" disabled={submitting} onClick={() => onApprove("once")}>{primaryLabel}</button>
+    <button className="btn approval-primary" disabled={submitting} data-testid="approval-project-scope"
+      title={approvalScopeLabels().title} onClick={() => onApprove("project_scope")}>{approvalScopeLabels().scope}</button>
+  </div>;
   return (
-    <div className="approval-btns">
-      <button className="btn approval-primary" onClick={() => onApprove("once")}>
+    <div className="approval-btns" aria-busy={submitting}>
+      <button className="btn approval-primary" disabled={submitting} onClick={() => onApprove("once")}>
         {primaryLabel}
       </button>
       {offerStanding && (
         <button
           className="btn"
+          disabled={submitting}
           title={tr("inbox.cardAllowEveryTimeTitle", "Always allow against {{target}} for “{{task}}” — revoke any time on its Automations page", {
             target: item.standingTarget,
             task: runTask?.title || tr("inbox.cardThisAutomation", "this automation"),
@@ -425,9 +444,10 @@ function Buttons({
           tool-wide one stays out of the card. */}
       {/* save_skill: no session-wide "always" — every skill proposal gets its own review
           (SKILLS-SPEC §5: one gate, always). */}
-      {!connector && !offerStanding && item.name !== "run_shell" && item.name !== "save_skill" && item.name!==PLANNED_START && !isProjectAction(item.name) && (
+      {!onceOnly && !connector && !offerStanding && item.name !== "run_shell" && item.name !== "save_skill" && item.name!==PLANNED_START && (
         <button
           className="btn"
+          disabled={submitting}
           title={tr("approval.alwaysAllowTitle", "Always allow {{verb}} for this session", {
             verb: VERB_KEYS[item.name] ? toolVerb(item.name).toLowerCase() : item.name,
           })}
@@ -436,25 +456,13 @@ function Buttons({
           {tr("approval.alwaysAllow", "Always allow")}
         </button>
       )}
-      {/* Project delegation: the scope is the user's decision, not the model's. Two
-          explicit answers replace the (correctly absent) tool-wide "always allow". */}
-      {isProjectAction(item.name) && (
-        <button
-          className="btn approval-scope"
-          data-testid="approval-project-scope"
-          title={approvalScopeLabels().title}
-          onClick={() => onApprove("project_scope")}
-        >
-          {approvalScopeLabels().scope}
-        </button>
-      )}
-      {item.name === "run_shell" && (
-        <button className="btn" onClick={() => onApprove("always_command")}>
+      {!onceOnly && item.name === "run_shell" && (
+        <button className="btn" disabled={submitting} onClick={() => onApprove("always_command")}>
           {tr("approval.alwaysAllowCommand", "Always allow this command")}
         </button>
       )}
       <span className="spacer" />
-      <button className="btn quiet-deny" onClick={() => onApprove("deny")}>
+      <button className="btn quiet-deny" disabled={submitting} onClick={() => onApprove("deny")}>
         {denyLabel}
       </button>
     </div>
@@ -467,6 +475,7 @@ export function ApprovalCard({
   onChooseJudgment,
   runTask,
   compact = false,
+  submitting = false,
 }: {
   item: ApprovalItem;
   onApprove: (decision: ApprovalDecision) => void;
@@ -475,12 +484,21 @@ export function ApprovalCard({
   // task-persistent "Allow every time" (in-app only, §25).
   runTask?: { id: string; title: string } | null;
   compact?: boolean;
+  submitting?: boolean;
 }) {
   const [peek, setPeek] = useState(false);
   const judgmentRequired=isPlannedJudgmentRequest(item.name,item.reason);
   const judgmentTarget=judgmentRequired?plannedJudgmentTarget(item):undefined;
   const canChooseJudgment=!!judgmentTarget&&!!onChooseJudgment;
+  const projectAction = isProjectAction(item.name);
+  const webSearch = item.name === "web_search";
+  const webPage = item.name === "web_fetch" && typeof item.args?.url === "string" ? item.args.url : "";
+  const query = item.args?.query;
+  const queries: string[] = webSearch ? (Array.isArray(query) ? query.filter(term => typeof term === "string")
+    : typeof query === "string" ? [query] : []) : [];
   const title = judgmentRequired?{pre:tr("approval.plannedJudgmentTitle","Choose judgments for the planned task")}
+    :webSearch?{pre:tr("approval.searchTitle","Allow web search")}
+    :webPage?{pre:tr("approval.readWebTitle","Allow reading this page")}
     :humanizeApprovalTitle(item.name, item.args);
   const scope = scopeNote(item.name, item.args, item.category);
   const grants = item.name === "create_scheduled_task" ? permissionLines(item.args) : [];
@@ -508,6 +526,7 @@ export function ApprovalCard({
             item={item}
             onApprove={onApprove}
             runTask={runTask}
+            submitting={submitting}
             primaryLabel={tr("approval.allow", "Allow")}
           />
         </div>
@@ -523,7 +542,7 @@ export function ApprovalCard({
   }
 
   return (
-    <div className={"approval" + (scope.external ? " approval-external" : "") + dock}>
+    <div className={"approval" + (scope.external ? " approval-external" : "") + (projectAction || webSearch || webPage ? " approval-decision" : "") + dock}>
       <div className="approval-top">
         <div className="approval-heading">
           <span className="approval-ico" title={tr("approval.toolTitle", "Tool: {{name}}", { name: item.name })}>
@@ -539,7 +558,19 @@ export function ApprovalCard({
         <PreviewBlock text={String(item.args.command)} />
       )}
       {FILE_WRITES.has(item.name) && <FileChangePreview name={item.name} args={item.args}/>}
-      {isProjectAction(item.name)&&<ProjectActionPreview name={item.name} args={item.args}/>}
+      {projectAction && <ProjectActionPreview name={item.name} args={item.args}/>}
+      {webSearch && queries.length > 0 && <div className="approval-queries">
+        <p>{tr("approval.searchDestination", "The configured search service will receive these queries.")}</p>
+        <ul>{queries.map((term, index) => <li key={index}>{term}</li>)}</ul>
+      </div>}
+      {webPage && <div className="approval-queries">
+        <p>{tr("approval.readWebDestination", "The app will open this address to read the page.")}</p>
+        <ul><li>{webPage}</li></ul>
+      </div>}
+      {item.reconfirmation && item.externalSources && item.externalSources.length > 0 && <details className="approval-disclosure">
+        <summary>{tr("approval.externalSources", "Earlier external sources")}</summary>
+        <ul>{item.externalSources.map((source, index) => <li key={index}>{source.target || source.tool}</li>)}</ul>
+      </details>}
       {item.name === "send_file" && (
         <>
           <span className="approval-filechip">
@@ -581,11 +612,13 @@ export function ApprovalCard({
       )}
       {/* Long-tail tools: no bespoke preview — fall back to the compact args line. */}
       {!FILE_WRITES.has(item.name) &&
-        !isProjectAction(item.name) &&
+        !projectAction &&
+        !webSearch &&
+        !webPage &&
         !["run_shell", "send_message", "send_file", "save_skill"].includes(item.name) &&
         !grants.length &&
         shortArgs(item.args) && <div className="approval-rest">{shortArgs(item.args)}</div>}
-      {reason && <div className="approval-reason">{judgmentRequired?
+      {reason && !(projectAction && reason === "new project scope needs your approval") && <div className="approval-reason">{judgmentRequired?
         canChooseJudgment?tr("approval.plannedJudgmentReason","Choose the asset, version, and judgments in this task, then confirm execution.")
           :tr("approval.plannedJudgmentUnavailable","This planned task could not be located. Open it again from the project.")
         :engineReason(reason)}</div>}
@@ -603,17 +636,18 @@ export function ApprovalCard({
         </div>
       ) : judgmentRequired ? (
         <div className="approval-btns">
-          {judgmentTarget&&onChooseJudgment&&<button type="button" className="btn approval-primary" onClick={()=>onChooseJudgment(judgmentTarget)}>
+          {judgmentTarget&&onChooseJudgment&&<button type="button" className="btn approval-primary" disabled={submitting} onClick={()=>onChooseJudgment(judgmentTarget)}>
             {tr("approval.openPlannedJudgment","Open task and choose judgments")}
           </button>}
           <span className="spacer" />
-          <button type="button" className="btn quiet-deny" onClick={()=>onApprove("deny")}>{approvalActionLabels(item.name).deny}</button>
+          <button type="button" className="btn quiet-deny" disabled={submitting} onClick={()=>onApprove("deny")}>{approvalActionLabels(item.name).deny}</button>
         </div>
       ) : (
         <Buttons
           item={item}
           onApprove={onApprove}
           runTask={runTask}
+          submitting={submitting}
           primaryLabel={approvalActionLabels(item.name).allow}
           denyLabel={approvalActionLabels(item.name).deny}
         />

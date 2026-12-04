@@ -186,12 +186,21 @@ def test_real_main_turn_approval_delegates_to_existing_worker_runtime(setup):
         asked.append(request.tool_name)
         return ApprovalOutcome.ONCE
     engine.approver = approve
+    steps = []
     def complete(**kwargs):
         s.provider.calls += 1
         messages = kwargs['messages']
+        if messages[0]["content"].startswith("你是这个项目唯一的负责人。"):
+            if "向执行专员派单" in messages[0]["content"]:
+                steps.append("lead dispatch")
+                return AssistantTurn(text="先完成课程说明，再对照验收要求。")
+            steps.append("lead reply")
+            return AssistantTurn(text="收到来源说明和课程报告。")
         main_turn = "user's named Super Assistant" in str(messages[0].get('content'))
         if main_turn and not any(m['role'] == 'tool' for m in messages):
             return AssistantTurn(tool_calls=[ToolCall('delegate', 'delegate_project_task', ARGS)])
+        if not main_turn:
+            steps.append("specialist")
         return AssistantTurn(text='已委派，尚未验收。' if main_turn else '专业编辑完成，来源说明已核对。')
     s.provider.complete = complete
     async def go():
@@ -205,8 +214,124 @@ def test_real_main_turn_approval_delegates_to_existing_worker_runtime(setup):
         out = await invoke(s, engine, 'inspect_owned_projects', {'project_id': listing['projects'][0]['project_id']})
         assert out['project']['state'] == 'reported'
         assert '来源说明' in str(out['project']['report']) and not out['project']['accepted']
+        summary = listing["projects"][0]
+        with scope(s):
+            project = s.manager.project_service().store.get(summary["project_id"])
+        assert summary["coordinator_id"] == project.coordinator_agent_id
+        assert "recent_messages" not in out["project"]
+        messages = project.messages
+        assert [row.kind for row in messages] == ["ask", "dispatch", "report", "answer"]
+        assert messages[0].to == messages[1].frm == messages[2].to == messages[3].frm
+        assert messages[1].to == messages[2].frm == messages[3].to
+        assert messages[1].body == "先完成课程说明，再对照验收要求。"
+        assert messages[3].refs["in_reply_to"] == messages[2].id
     asyncio.run(go())
-    assert asked == ['delegate_project_task'] and s.provider.calls == 3
+    assert asked == ['delegate_project_task'] and s.provider.calls == 5
+    assert steps == ["lead dispatch", "specialist", "lead reply"]
+
+
+def test_project_conversations_keep_member_and_project_boundaries(setup):
+    s = setup
+    sid, engine = main(s)
+    with scope(s):
+        other_project = admit(s, sid, request_id="second-project-123")
+    s.provider.turns = [AssistantTurn(tool_calls=[ToolCall("write", "write_file", {"path": "notes.txt", "content": "synth"})])]
+
+    async def go():
+        out = await invoke(s, engine, "delegate_project_task", ARGS)
+        pid = out["project"]["project_id"]
+        await until(lambda: next(iter(s.manager.inbox.pending()), None))
+        run = s.manager.assistant_project_runtime.jobs[pid]
+        worker = s.manager._engines[run.session_id]
+        with scope(s):
+            service = s.manager.project_service()
+            lead = service.store.get(pid).coordinator_agent_id
+            other_lead = service.store.get(other_project["project_id"]).coordinator_agent_id
+        question = await invoke(s, worker, "send_project_message",
+                                {"member_id": lead, "message": "第一步已核对，请确认下一步范围。", "request_key": "progress-001"})
+        await until(lambda: len(s.provider.coordinator_calls) == 2)
+        for _ in range(20):
+            conversation = await invoke(s, worker, "read_project_conversation")
+            if any(row["refs"].get("in_reply_to") == question["message_id"] for row in conversation["messages"]):
+                break
+            await asyncio.sleep(.025)
+        assert any(row["frm"] == lead and row["to"] == run.member_id
+                   and row["refs"].get("in_reply_to") == question["message_id"] for row in conversation["messages"])
+        with pytest.raises(ToolExecutionError):
+            await invoke(s, worker, "send_project_message",
+                         {"member_id": other_lead, "message": "不能越项目发送", "request_key": "rejected-001"})
+        target = {"project_id": other_project["project_id"], "member_id": other_lead,
+                  "message": "请跟进这个项目的准备情况。", "request_key": "cross-project-001"}
+        first = await invoke(s, engine, "send_project_member_message", target)
+        assert await invoke(s, engine, "send_project_member_message", target) == first
+        with scope(s):
+            record = service.store.get(target["project_id"])
+            assert record.messages[-1].frm == "assistant" and record.messages[-1].to == other_lead
+            assert not record.tasks[0].runs
+        await invoke(s, engine, "stop_owned_project", {"project_id": pid})
+
+    asyncio.run(go())
+
+
+def test_owner_can_message_each_managed_member_without_starting_work(setup):
+    s = setup
+    sid, _ = main(s)
+    with scope(s):
+        pid = admit(s, sid, independent_review=True, coordinator_first=True)["project_id"]
+        project = s.manager.project_service().store.get(pid)
+    recipients = (project.coordinator_agent_id, project.tasks[0].assignee, project.assistant_review_member)
+    assert all(recipients) and len(set(recipients)) == 3
+    calls = []
+
+    def complete(**kwargs):
+        assert kwargs["tools"] is None
+        calls.append(kwargs["messages"])
+        return AssistantTurn(text="收到。我会根据当前记录向你说明。")
+
+    s.provider.complete = complete
+    http = client(s)
+    for index, recipient in enumerate(recipients):
+        route = f"/v1/projects/{pid}/members/{recipient}/messages"
+        payload = {"text": f"请说明第 {index + 1} 项的当前进展", "request_key": f"member-chat-{index}"}
+        assert http.post(route, json={**payload, "frm": "assistant"}).status_code == 400
+        assert http.post(route, json=payload, headers={"X-Assistant-Context": ""}).status_code == 403
+        response = http.post(route, json=payload)
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["reply_status"] == "replied"
+        assert data["message"]["to"] == recipient and data["message"]["frm"] == "user"
+        assert http.post(route, json=payload).json() == data
+        assert http.post(route, json={**payload, "text": "changed"}).status_code == 409
+        assert project.agent(recipient).name in calls[-1][-1]["content"]
+        detail = http.get(f"/v1/projects/{pid}").json()
+        messages = detail["project"]["messages"]
+        assert len([row for row in messages if row["id"] == data["message"]["id"]]) == 1
+        reply = [row for row in messages if row["refs"].get("in_reply_to") == data["message"]["id"]]
+        assert len(reply) == 1 and reply[0]["frm"] == recipient and reply[0]["to"] == "user"
+        assert not detail["project"]["tasks"][0]["runs"]
+        assert http.post(f"/v1/projects/{pid}/members/{recipient}/conversation").status_code == 403
+    assert len(calls) == 3
+    assert not s.manager.assistant_project_runtime.jobs
+    assert s.manager.inbox.pending() == []
+
+
+def test_owner_message_survives_unavailable_model(setup):
+    s = setup
+    sid, _ = main(s)
+    with scope(s):
+        pid = admit(s, sid, coordinator_first=True)["project_id"]
+        lead = s.manager.project_service().store.get(pid).coordinator_agent_id
+    s.provider.turns = [AssistantTurn(text="")]
+    http = client(s)
+    route = f"/v1/projects/{pid}/members/{lead}/messages"
+    payload = {"text": "目前还有哪些材料要确认？", "request_key": "member-chat-unavailable"}
+    first = http.post(route, json=payload).json()
+    assert first["reply_status"] == "unavailable"
+    second = http.post(route, json=payload).json()
+    assert second["reply_status"] == "replied"
+    assert first["message"] == second["message"]
+    messages = http.get(f"/v1/projects/{pid}").json()["project"]["messages"]
+    assert len([m for m in messages if m["body"] == payload["text"]]) == 1
 
 
 def test_existing_legacy_engine_gets_controls_only_after_canonical_selection(setup):

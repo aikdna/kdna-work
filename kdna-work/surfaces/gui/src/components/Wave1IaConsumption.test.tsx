@@ -3,7 +3,6 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { initI18n } from "../i18n";
 import { KdnaRealLibrarySection } from "./KdnaRealLibrary";
 import { WorkJudgmentControl } from "./WorkJudgmentControl";
-import { Composer } from "./Composer";
 import { Transcript } from "./Transcript";
 import { SettingsView } from "./SettingsView";
 import type { Item, PersonalContextTrace, ReadTrace } from "../types";
@@ -321,83 +320,7 @@ describe("Wave 1 Mid-Session Switching & Encrypted Multi-Select", () => {
   });
 });
 
-describe("Wave 1 Ephemeral toggle, ReadTrace citations, and View Style settings", () => {
-  it("renders Ephemeral toggle and banner with Soul mute and 1-click Exit in Composer", () => {
-    const onToggleEphemeral = vi.fn();
-    const onToggleSoulMuted = vi.fn();
-    const { rerender } = render(
-      <Composer
-        mode="interactive"
-        model="gpt-5"
-        models={["gpt-5"]}
-        running={false}
-        connected
-        onSend={vi.fn()}
-        onInterrupt={vi.fn()}
-        onModeChange={vi.fn()}
-        onModelChange={vi.fn()}
-        ephemeral={false}
-        onToggleEphemeral={onToggleEphemeral}
-        soulMuted={false}
-        onToggleSoulMuted={onToggleSoulMuted}
-      />,
-    );
-    expect(screen.queryByTestId("ephemeral-banner")).toBeNull();
-    fireEvent.click(screen.getByTestId("composer-ephemeral-toggle"));
-    expect(onToggleEphemeral).toHaveBeenCalledOnce();
-
-    rerender(
-      <Composer
-        mode="interactive"
-        model="gpt-5"
-        models={["gpt-5"]}
-        running={false}
-        connected
-        onSend={vi.fn()}
-        onInterrupt={vi.fn()}
-        onModeChange={vi.fn()}
-        onModelChange={vi.fn()}
-        ephemeral
-        onToggleEphemeral={onToggleEphemeral}
-        soulMuted={false}
-        onToggleSoulMuted={onToggleSoulMuted}
-      />,
-    );
-    const banner = screen.getByTestId("ephemeral-banner");
-    expect(banner).toBeTruthy();
-    expect(banner.className).toContain("composer-ephemeral-banner");
-    expect(banner.className).not.toContain("max-w-3xl");
-    expect(banner.textContent).toContain("临时对话 · 不记录记忆，仅参考灵魂");
-    expect(banner.textContent).not.toContain("Soul");
-    expect(screen.getByTestId("ephemeral-soul-mute-toggle").textContent).toBe("静音灵魂");
-    expect(screen.getByTestId("ephemeral-exit").textContent).toBe("退出");
-    fireEvent.click(screen.getByTestId("ephemeral-soul-mute-toggle"));
-    expect(onToggleSoulMuted).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByTestId("ephemeral-exit"));
-    expect(onToggleEphemeral).toHaveBeenCalledTimes(2);
-
-    rerender(
-      <Composer
-        mode="interactive"
-        model="gpt-5"
-        models={["gpt-5"]}
-        running={false}
-        connected
-        onSend={vi.fn()}
-        onInterrupt={vi.fn()}
-        onModeChange={vi.fn()}
-        onModelChange={vi.fn()}
-        ephemeral
-        onToggleEphemeral={onToggleEphemeral}
-        soulMuted
-        onToggleSoulMuted={onToggleSoulMuted}
-      />,
-    );
-    expect(screen.getByTestId("ephemeral-banner").textContent).toContain("临时对话 · 不记录记忆，已静音灵魂");
-    expect(screen.getByTestId("ephemeral-banner").textContent).not.toContain("Soul");
-    expect(screen.getByTestId("ephemeral-soul-mute-toggle").textContent).toBe("恢复灵魂");
-  });
-
+describe("ReadTrace citations and View Style settings", () => {
   it("renders personal_context_trace pills, multi-asset ReadTrace, clickable verified citation cards, and unverified/truncated warnings", () => {
     const personalContextTrace: PersonalContextTrace = {
       memory_count: 2,

@@ -164,7 +164,6 @@
 .assistant-composer .composer { position:relative; display:flex; align-items:flex-end; flex-wrap:wrap; gap:8px; min-height:58px; padding:8px; border-radius:30px; max-width:960px; }
 .assistant-composer .composer textarea { order:2; flex:1; min-width:0; width:auto; padding:8px 4px; font-size:15px; line-height:24px; min-height:40px; }
 .assistant-composer .composer-row, .assistant-composer .composer-row-left { display:contents; }
-.assistant-composer .composer-row > .ml-auto { display:none; }
 .assistant-composer .composer-row-left > .relative { order:1; align-self:flex-end; }
 .assistant-composer .composer-row-left > .relative > button { width:40px; height:40px; border-radius:50%; background:var(--paper); border:1px solid var(--line); }
 .assistant-composer .composer-row-left > .relative > button svg { width:21px; height:21px; }
@@ -207,4 +206,8 @@
 .assistant-project-update-title strong { font-weight:550; overflow-wrap:anywhere; }
 .assistant-project-update-title svg { flex:none; }
 .assistant-project-update-state { color:var(--muted); font-size:var(--text-micro); line-height:1.6; }
+.assistant-project-recovery-files { color: var(--muted); font-size: var(--text-caption); overflow-wrap: anywhere; }
+.assistant-project-recovery-files summary { cursor: pointer; width: fit-content; padding-block: 4px; }
+.assistant-project-recovery-files ul { padding-inline-start: 16px; }
+.assistant-project-recovery-files p { white-space: pre-wrap; }
 .assistant-project-update-summary { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; font-size:var(--text-caption); line-height:1.7; }

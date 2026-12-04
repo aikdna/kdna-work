@@ -18,7 +18,6 @@ import {
   TitleText,
   FileChangePreview,
   isFileWrite,
-  ProjectActionPreview,
   isProjectAction,
   isPlannedJudgmentRequest,
   type PlannedJudgmentTarget,
@@ -373,8 +372,11 @@ export function InboxItemCard({
     <h3 className="text-body mt-2">{title}</h3>{body}
     {item.resolution && <p className="text-caption text-muted whitespace-pre-wrap">{t("inbox.recordedAnswer", { answer: resolutionLabel(t, item) })}</p>}{chip}
   </div>;
-  if (item.kind === "approval" && item.data && isPlannedJudgmentRequest(item.data.tool, item.data.reason)) {
-    return <div className="space-y-t2">
+  if (item.kind === "approval" && item.data?.tool && (
+    isPlannedJudgmentRequest(item.data.tool, item.data.reason) || isProjectAction(item.data.tool)
+    || item.data.tool === "web_search" || item.data.tool === "web_fetch" || item.data.reconfirmation === "external_source"
+  )) {
+    return <>
       <ApprovalCard item={{
         kind: "approval",
         name: item.data.tool,
@@ -384,14 +386,16 @@ export function InboxItemCard({
         plannedJudgment: item.data.planned_judgment,
         review: item.data.review,
         provenance: item.data.provenance,
+        reconfirmation: item.data.reconfirmation === "external_source",
+        externalSources: Array.isArray(item.data.external_sources) ? item.data.external_sources : undefined,
         prompt: { prompt_id: item.id, prompt_kind: "approval", session_id: item.session_id },
       }} onApprove={decision => onResolve(item.id, decision)} onChooseJudgment={onChooseJudgment} compact={compact} />
       {chip}
-    </div>;
+    </>;
   }
   return (
     <div
-      className={"inbox-item-card " + (
+      className={"inbox-item-card " + (isQuestion ? "inbox-question-card " : "") + (
         compact
           ? "max-w-3xl mx-auto mb-2.5 rounded-tokcard border border-lineStrong bg-panel px-4 py-3.5 shadow-[0_8px_24px_rgba(0,0,0,0.08)]"
           : "mb-2.5 rounded-tokcard border border-line bg-panel px-3.5 py-3"
@@ -425,8 +429,6 @@ export function InboxItemCard({
       {item.kind === "approval" && item.data?.tool === "save_skill" ? (
         // Parked skill proposals wear the same review surface as the live card (§5.2).
         <SaveSkillPreview args={item.data.arguments} />
-      ) : item.kind === "approval" && item.data?.tool && isProjectAction(item.data.tool) ? (
-        <ProjectActionPreview name={item.data.tool} args={item.data.arguments}/>
       ) : item.kind === "approval" && item.data?.tool && isFileWrite(item.data.tool) ? (
         <FileChangePreview name={item.data.tool} args={item.data.arguments}/>
       ) : item.kind === "approval" && item.data?.tool && typeof item.data.arguments?.command === "string" ? (
@@ -465,19 +467,6 @@ export function InboxItemCard({
           >
             {item.data?.tool ? approvalActionLabels(item.data.tool).allow : t("inbox.cardApprove")}
           </button>
-          {/* Project delegation: the scope answer belongs to the parked card too. Without it
-              a delegation that was parked (or restored after a restart) could only be allowed
-              action-by-action or denied — the same decision the live card offers, missing. */}
-          {item.data?.tool && isProjectAction(item.data.tool) && (
-            <button
-              className={BTN_BORDERED}
-              data-testid="approval-project-scope"
-              title={approvalScopeLabels().title}
-              onClick={() => onResolve(item.id, "project_scope")}
-            >
-              {approvalScopeLabels().scope}
-            </button>
-          )}
           {/* Task-persistent standing grant (§25) — present only when the approval was
               raised inside an automation run AND the call can carry a tool+target rule.
               In-app only by construction: Slack mirrors render Approve/Deny buttons. */}

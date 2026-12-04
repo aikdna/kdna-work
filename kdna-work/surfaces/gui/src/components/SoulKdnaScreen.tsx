@@ -36,6 +36,7 @@ import "./SoulKdnaScreen.css";
 
 export interface SoulKdnaScreenProps {
   active?: boolean;
+  reviewOnly?: boolean;
   initialTopicId?: string | null;
   initialTopicKey?: number;
   onBack?: () => void;
@@ -100,6 +101,7 @@ function signalKindLabelKey(kind?: string): string {
  */
 export function SoulKdnaScreen({
   active = true,
+  reviewOnly = false,
   initialTopicId = null,
   initialTopicKey = 0,
   onBack,
@@ -196,7 +198,7 @@ export function SoulKdnaScreen({
   }, [initialTopicId, initialTopicKey, highlightedTopicId]);
 
   const selectSmartDefaultTab = useCallback((res: SoulStatus) => {
-    if (userPickedTabRef.current) return;
+    if (reviewOnly || userPickedTabRef.current) return;
     const pendingCount = res.candidates.filter((c) => c.status !== "snoozed").length;
     if (pendingCount > 0) {
       setActiveTab("confirm");
@@ -205,7 +207,7 @@ export function SoulKdnaScreen({
     } else {
       setActiveTab("grow");
     }
-  }, []);
+  }, [reviewOnly]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1012,9 +1014,9 @@ export function SoulKdnaScreen({
   };
 
   return (
-    <div className="soul-surface" data-testid="soul-kdna-screen">
+    <div className={"soul-surface"+(reviewOnly?" soul-insight-review":"")} data-testid="soul-kdna-screen">
       {/* Unified 48px Top Bar — identical chrome grammar to Embedded Reader */}
-      <div className="kdna-reader-surface soul-topbar-surface">
+      {!reviewOnly && <div className="kdna-reader-surface soul-topbar-surface">
         <div
           className="kdna-reader-tabbar"
           data-testid="soul-topbar"
@@ -1083,12 +1085,12 @@ export function SoulKdnaScreen({
             </button>
           </div>
         </div>
-      </div>
+      </div>}
 
       <div className="soul-screen-scroll hairline-scroll">
         <section className="soul-screen">
           {/* Compact Terminal-Sovereign Header */}
-          <header className="soul-hero" data-testid="soul-hero-card">
+          {!reviewOnly && <><header className="soul-hero" data-testid="soul-hero-card">
             <div className="soul-hero-head">
               <div className="soul-hero-title-group">
                 <div className="soul-hero-title-row">
@@ -1344,7 +1346,7 @@ export function SoulKdnaScreen({
               <span>{t("soulScreen.tabRead")}</span>
               {topics.length > 0 && <span className="soul-tab-count is-subtle">{topics.length}</span>}
             </button>
-          </nav>
+          </nav></>}
 
           {error && (
             <div className="soul-banner is-error" role="alert" data-testid="soul-error-banner">
@@ -1404,7 +1406,7 @@ export function SoulKdnaScreen({
           )}
 
           {/* TAB 1: CONFIRM — Anti-Barnum Calibration Deck */}
-          {activeTab === "confirm" && (
+          {activeTab === "confirm" && !(reviewOnly && !status && (loading || error)) && (
             <section className="soul-section" role="tabpanel" data-testid="soul-confirm-panel">
               <div className="soul-deck-toolbar">
                 <div className="soul-deck-progress-group">
@@ -1479,8 +1481,8 @@ export function SoulKdnaScreen({
 
               {visibleCandidates.length === 0 ? (
                 <div className="soul-empty-card" data-testid="soul-candidates-empty">
-                  <p>{t("soulScreen.pendingEmpty")}</p>
-                  <div className="soul-empty-actions">
+                  <p>{t(reviewOnly?"kdnaSpace.insightsSoulEmpty":"soulScreen.pendingEmpty")}</p>
+                  {!reviewOnly && <div className="soul-empty-actions">
                     <button
                       type="button"
                       className="soul-btn is-primary"
@@ -1488,7 +1490,7 @@ export function SoulKdnaScreen({
                     >
                       {t("soulScreen.goToGrowAction")}
                     </button>
-                  </div>
+                  </div>}
                 </div>
               ) : deckViewMode === "deck" && currentCard ? (
                 <div className="soul-deck-stage" data-testid="soul-calibration-deck">

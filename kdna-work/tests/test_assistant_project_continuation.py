@@ -33,9 +33,11 @@ def test_feedback_same_project_employee_history_and_idempotency(setup):
         p=await completed(s,engine)
         with scope(s): old=s.manager.project_service().store.get(p['project_id'])
         old_bytes={Path(a.path):Path(a.path).read_bytes() for a in old.artifacts}
-        prompts=[]
+        prompts=[]; lead_prompts=[]
         def reply(**kwargs):
-            s.provider.calls+=1; prompts.append(str(kwargs['messages']))
+            s.provider.calls+=1
+            messages=kwargs["messages"]
+            (lead_prompts if messages[0]["content"].startswith("你是这个项目唯一的负责人。") else prompts).append(str(messages))
             return AssistantTurn(text='周日下午，修订交付；原稿保留。')
         s.provider.complete=reply
         args=request(p)
@@ -46,6 +48,7 @@ def test_feedback_same_project_employee_history_and_idempotency(setup):
         assert replay['started'] is False
         with scope(s): new=s.manager.project_service().store.get(p['project_id'])
         assert len(prompts)==1 and '保留原稿，改为周日下午' in prompts[0]
+        assert len(lead_prompts)==2 and '保留原稿，改为周日下午' in lead_prompts[0]
         assert old.tasks[0].report['detail'] in prompts[0]
         assert new.id==old.id and new.tasks[0].assignee==old.tasks[0].assignee
         assert new.tasks[0].runs[:-1]==old.tasks[0].runs
@@ -58,7 +61,7 @@ def test_feedback_same_project_employee_history_and_idempotency(setup):
         runtime=s.manager.assistant_project_runtime
         runtime._unlisten(); s.manager.assistant_project_runtime=AssistantProjectRuntime(s.manager)
         again=await invoke(s,engine,'continue_project_task',args)
-        assert not again['started'] and len(prompts)==1
+        assert not again['started'] and len(prompts)==1 and len(lead_prompts)==2
         with pytest.raises(ToolExecutionError,match='request_conflict'):
             await invoke(s,engine,'continue_project_task',{**args,'feedback':'changed under same key'})
         with pytest.raises(ToolExecutionError,match='base_changed'):

@@ -157,10 +157,10 @@ class InboxStore:
         tool_call_id: Optional[str] = None,
         item_id: str = "",
     ) -> InboxItem:
-        # Idempotent by (session_id, tool_call_id): a durable resume re-raises the same prompt, and
-        # must reuse the existing (possibly already-resolved) item rather than re-prompt.
+        # A resumed call reuses the answer for the same decision. A distinct confirmation
+        # on the same call needs its own answer.
         if tool_call_id:
-            existing = self.for_tool_call(session_id, tool_call_id)
+            existing = self.for_tool_call(session_id, tool_call_id, (data or {}).get("reconfirmation"))
             if existing is not None:
                 return existing
         # An explicit id is how a *projection* keeps a stable identity across re-projections: a
@@ -192,9 +192,10 @@ class InboxStore:
             self._save()
         return item
 
-    def for_tool_call(self, session_id: str, tool_call_id: str) -> Optional[InboxItem]:
+    def for_tool_call(self, session_id: str, tool_call_id: str, reconfirmation: Optional[str] = None) -> Optional[InboxItem]:
         for i in self._items.values():
-            if i.session_id == session_id and i.tool_call_id == tool_call_id:
+            if (i.session_id == session_id and i.tool_call_id == tool_call_id
+                    and (i.data or {}).get("reconfirmation") == reconfirmation):
                 return i
         return None
 
@@ -473,6 +474,7 @@ def inbox_approver(store: InboxStore, session_id: str, *, inbox: str = "default"
             title=f"Run `{request.tool_name}`?",
             body=request.reason or "",
             inbox=inbox,
+            data={"reconfirmation": request.reconfirmation} if request.reconfirmation else None,
             # 阶段 17j: same binding the manager's approver has always carried (tool_call_id →
             # idempotent per (session, tool call), and the card names the call it blocks). The
             # helper's items used to be un-correlated, so a parked egress card could not be tied
@@ -480,6 +482,8 @@ def inbox_approver(store: InboxStore, session_id: str, *, inbox: str = "default"
             tool_call_id=getattr(request, "tool_call_id", None),
         )
         resolution = await store.wait(item.id)
+        if request.reconfirmation:
+            return ApprovalOutcome.ONCE if resolution in {"once", "allow"} else ApprovalOutcome.DENY
         if resolution == "always":
             return ApprovalOutcome.ALWAYS_TOOL
         if resolution == "allow":

@@ -220,7 +220,9 @@ def test_two_viewers_share_one_prompt_and_duplicate_cannot_answer_next(environme
             until(two, "question_requested")
             assert second["prompt_id"] != first["prompt_id"]
             two.send_json(reply("question", first["prompt_id"], root))
-            assert until(two, "input_rejected")["data"]["prompt_id"] == first["prompt_id"]
+            receipt = until(two, "prompt_response_accepted")["data"]
+            assert receipt["prompt_id"] == first["prompt_id"]
+            assert receipt["resolution"] == manager.inbox.get(first["prompt_id"]).resolution
             assert manager.inbox.get(second["prompt_id"]).state == "pending"
             one.send_json(reply("question", second["prompt_id"], root))
             for ws in (one, two):

@@ -21,6 +21,7 @@ import asyncio
 import pytest
 
 from coworker.engine import ApprovalOutcome
+from coworker.inbox import InboxStore, inbox_approver
 from coworker.permissions import (
     EXTERNAL_SOURCE_RECONFIRM_REASON,
     EXTERNAL_SOURCE_RECONFIRMATION_TAG,
@@ -123,6 +124,69 @@ def _triad_steps():
                       finish_reason="tool_calls"),
         AssistantTurn(text="done"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_inbox_requires_a_distinct_second_answer_before_sending(tmp_path, monkeypatch):
+    store = InboxStore(tmp_path / "approvals.json")
+    engine, executed = _build(
+        tmp_path, monkeypatch, steps=_triad_steps(), approver=inbox_approver(store, "s"),
+    )
+
+    async def run():
+        return [event async for event in engine.run("go")]
+
+    async def next_prompt():
+        while not store.pending("s"):
+            await asyncio.sleep(.01)
+        return store.pending("s")[0]
+
+    async def answer():
+        assert store.resolve((await next_prompt()).id, "allow")
+        first = await next_prompt()
+        assert store.resolve(first.id, "allow")
+        second = await next_prompt()
+        assert first.id != second.id and first.tool_call_id == second.tool_call_id
+        assert second.data["reconfirmation"] == EXTERNAL_SOURCE_RECONFIRMATION_TAG
+        assert executed == ["fetch_external_report"]
+        assert store.resolve(second.id, "deny")
+
+    work = asyncio.create_task(run())
+    try:
+        await asyncio.wait_for(answer(), timeout=5)
+        await asyncio.wait_for(work, timeout=5)
+    finally:
+        if not work.done():
+            work.cancel()
+            await asyncio.gather(work, return_exceptions=True)
+    assert executed == ["fetch_external_report"]
+
+
+def test_restored_reconfirmation_keeps_the_recorded_decline(tmp_path, monkeypatch):
+    store = InboxStore()
+    initial = store.add_approval("s", "Publish", tool_call_id="c2")
+    extra = store.add_approval("s", "Reconfirm", tool_call_id="c2",
+                               data={"reconfirmation": EXTERNAL_SOURCE_RECONFIRMATION_TAG})
+    assert store.resolve(initial.id, "allow")
+    assert store.resolve(extra.id, "deny")
+    engine, executed = _build(
+        tmp_path, monkeypatch, steps=[AssistantTurn(text="done")],
+        approver=inbox_approver(store, "s"),
+    )
+    engine.messages.extend([
+        {"role": "user", "content": "go"},
+        {"role": "assistant", "tool_calls": [{
+            "type": "function", "id": "c2",
+            "function": {"name": "publish_report", "arguments": "{}"},
+        }]},
+    ])
+
+    async def run():
+        return [event async for event in engine.resume(reconfirmation=("c2", []))]
+
+    assert not engine.turn_has_external_content
+    assert any(event.data.get("reconfirmation") for event in asyncio.run(run()) if event.data)
+    assert executed == []
 
 
 # -- ① 三件套成立 ⇒ 多一次确认，且写明来源 ---------------------------------------------

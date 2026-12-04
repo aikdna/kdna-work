@@ -22,6 +22,7 @@ import {
 } from "../api/projectDeliverables";
 import { usePanelDialog } from "../usePanelDialog";
 import { DeliverableReviewCard } from "./DeliverableReviewCard";
+import { Icon } from "./Icon";
 import { TextDiffView } from "./TextDiffView";
 
 export const ownerDeliveryKey = (row: ProjectOwnerDelivery) =>
@@ -40,6 +41,11 @@ export const ownerDeliveryVersion = (
     ? ["projectDelivery.revision", { count: row.revision_number }]
     : ["projectDelivery.original", { count: 1 }];
 
+export const registeredOwnerArtifact = (data: ProjectDetail, row: ProjectOwnerDelivery) =>
+  data.project.artifacts.find(record => record.id === row.artifact_id &&
+    record.sha256 === row.artifact_sha256 && record.task_id === row.task_id &&
+    record.source_session_id === row.attempt && record.produced_by === row.author_id);
+
 type Props = {
   data: ProjectDetail;
   rows: ProjectOwnerDelivery[];
@@ -47,6 +53,7 @@ type Props = {
   readOnly?: boolean;
   loading?: boolean;
   home?: boolean;
+  panel?: boolean;
   onTask: (id: string) => void;
   onArtifact: (record: ProjectArtifactRecord) => void;
   onDraft?: (row: ProjectOwnerDelivery) => void;
@@ -74,6 +81,7 @@ export function ProjectOwnerDeliveries({
   readOnly,
   loading,
   home,
+  panel = false,
   onTask,
   onArtifact,
   onDraft,
@@ -107,17 +115,8 @@ export function ProjectOwnerDeliveries({
   const canChoose =
     !readOnly && typeof data.assistant_managed === "boolean" && data.project.status === "active";
   const current = choice && rows.find((row) => ownerDeliveryKey(row) === ownerDeliveryKey(choice.row));
-  const registeredArtifact = (row: ProjectOwnerDelivery) =>
-    data.project.artifacts.find(
-      (record) =>
-        record.id === row.artifact_id &&
-        record.sha256 === row.artifact_sha256 &&
-        record.task_id === row.task_id &&
-        record.source_session_id === row.attempt &&
-        record.produced_by === row.author_id,
-    );
   const canOpenDraft = (row: ProjectOwnerDelivery) =>
-    !!(registeredArtifact(row) || (data.assistant_managed && onDraft && row.draft?.path));
+    !!(registeredOwnerArtifact(data, row) || (data.assistant_managed && onDraft && row.draft?.path));
   const decisionsFor = (row: ProjectOwnerDelivery): ProjectDeliveryVerdict[] => {
     if (!canChoose || row.decision || !canOpenDraft(row)) return [];
     if (data.assistant_managed) return row.allowed_decisions || [];
@@ -314,7 +313,7 @@ export function ProjectOwnerDeliveries({
 
   const renderRow = (row: ProjectOwnerDelivery) => {
     const rowKey = ownerDeliveryKey(row);
-    const artifact = registeredArtifact(row);
+    const artifact = registeredOwnerArtifact(data, row);
     const task = data.project.tasks.find((item) => item.id === row.task_id);
     const isCurrent = (task?.source_attempt || task?.report?.evidence?.session_id) === row.attempt;
     const decisions = decisionsFor(row);
@@ -323,67 +322,59 @@ export function ProjectOwnerDeliveries({
     const matchedStack = stackMatchFor(row);
     const diffState = inlineDiffs[rowKey];
 
+    const evidence = <>
+      {chips.length > 0 && (
+        <span className="project-delivery-chip-group" data-testid={`delivery-evidence-chips-${row.artifact_id}`}>
+          {chips.map((chip) => {
+            const selected = inspectedChip?.rowKey === rowKey && inspectedChip.chip.short_id === chip.short_id;
+            const label = isEn ? chip.summary_en : chip.summary_zh;
+            return <button key={chip.short_id} type="button"
+              className={`project-delivery-evidence-chip ${selected ? "is-selected" : ""}`}
+              aria-pressed={selected} title={label} onClick={() => setInspectedChip(selected ? null : { rowKey, chip })}>
+              <span>{chip.short_id}</span>{panel && label && <span>{label}</span>}
+            </button>;
+          })}
+        </span>
+      )}
+      {inspectedChip?.rowKey === rowKey && (
+        <div className="project-delivery-chip-detail" data-testid={`delivery-evidence-detail-${row.artifact_id}`}>
+          <strong>{inspectedChip.chip.short_id} · {isEn ? inspectedChip.chip.summary_en : inspectedChip.chip.summary_zh}</strong>
+          <div className="project-detail-muted">
+            {inspectedChip.chip.tool_name}
+            {inspectedChip.chip.target_path ? ` · ${inspectedChip.chip.target_path}` : ""}
+            {inspectedChip.chip.sha256 ? ` · sha256:${inspectedChip.chip.sha256.slice(0, 16)}` : ""}
+          </div>
+        </div>
+      )}
+    </>;
+
     return (
       <li
         key={rowKey}
         className={`project-owner-delivery-row ${row.status === "superseded" ? "project-owner-delivery-row--superseded" : ""}`}
-        data-testid={`owner-delivery-${row.artifact_id}`}
+        data-testid={`owner-delivery-${row.artifact_id}`} data-state={row.status}
       >
         <div className="project-owner-delivery-heading">
           <strong>{row.name}</strong>
-          <span className="project-detail-muted" aria-live="polite">
+          <span className={panel ? "project-draft-status" : "project-detail-muted"} aria-live="polite">
             {t(`projectDelivery.status.${row.status}`)}
           </span>
-          {row.status === "pending" && (
+          {!panel && row.status === "pending" && (
             <span className="project-delivery-latest-pill">
               {isEn ? "Latest active" : "当前最新稿"}
             </span>
           )}
         </div>
-        <p className="project-detail-muted">
+        <p className="project-detail-muted project-draft-meta">
           {description(row)}
-          {row.artifact_sha256 ? ` · sha256:${row.artifact_sha256.slice(0, 8)}` : ""}
+          {!panel && row.artifact_sha256 ? ` · sha256:${row.artifact_sha256.slice(0, 8)}` : ""}
         </p>
         <div className="project-owner-delivery-review-row">
           <span className={`project-delivery-verify-pill project-delivery-tone--${tone}`}>
             {review(row)}
           </span>
-          {chips.length > 0 && (
-            <span className="project-delivery-chip-group" data-testid={`delivery-evidence-chips-${row.artifact_id}`}>
-              {chips.map((chip) => {
-                const selected =
-                  inspectedChip?.rowKey === rowKey && inspectedChip.chip.short_id === chip.short_id;
-                return (
-                  <button
-                    key={chip.short_id}
-                    type="button"
-                    className={`project-delivery-evidence-chip ${selected ? "is-selected" : ""}`}
-                    aria-pressed={selected}
-                    title={isEn ? chip.summary_en : chip.summary_zh}
-                    onClick={() =>
-                      setInspectedChip(selected ? null : { rowKey, chip })
-                    }
-                  >
-                    {chip.short_id}
-                  </button>
-                );
-              })}
-            </span>
-          )}
+          {!panel && evidence}
         </div>
-        {inspectedChip?.rowKey === rowKey && (
-          <div className="project-delivery-chip-detail" data-testid={`delivery-evidence-detail-${row.artifact_id}`}>
-            <strong>
-              {inspectedChip.chip.short_id} ·{" "}
-              {isEn ? inspectedChip.chip.summary_en : inspectedChip.chip.summary_zh}
-            </strong>
-            <div className="project-detail-muted">
-              {inspectedChip.chip.tool_name}
-              {inspectedChip.chip.target_path ? ` · ${inspectedChip.chip.target_path}` : ""}
-              {inspectedChip.chip.sha256 ? ` · sha256:${inspectedChip.chip.sha256.slice(0, 16)}` : ""}
-            </div>
-          </div>
-        )}
         {decisions.includes("return") &&
           !decisions.includes("accept") &&
           row.review.status === "unverified" && (
@@ -399,7 +390,7 @@ export function ProjectOwnerDeliveries({
           {canOpenDraft(row) && (
             <button
               type="button"
-              className="project-text-action"
+              className="project-text-action project-draft-open"
               onClick={() => {
                 if (artifact) onArtifact(artifact);
                 else onDraft?.(row);
@@ -480,6 +471,14 @@ export function ProjectOwnerDeliveries({
               </button>
             )}
         </div>
+        {panel && (chips.length > 0 || row.artifact_sha256) && <details className="project-draft-evidence">
+          <summary><Icon name="chevronRight" size={14}/>{chips.length > 0
+            ? t("projectDelivery.evidence", { count: chips.length }) : t("projectDetail.followupVersion")}</summary>
+          {evidence}
+          {row.artifact_sha256 && <p className="project-detail-muted project-draft-meta">
+            {t("projectDetail.followupFileHash")} <code>{row.artifact_sha256}</code>
+          </p>}
+        </details>}
         {diffState?.open && (
           <div className="project-delivery-inline-diff">
             {diffState.loading ? (
@@ -514,7 +513,7 @@ export function ProjectOwnerDeliveries({
             data-testid="owner-deliveries-superseded-toggle"
             onClick={() => setSupersededOpen((open) => !open)}
           >
-            {supersededOpen
+            {panel ? <><Icon name="chevronRight" size={14}/>{t("projectDelivery.pastDrafts", { count: supersededRows.length })}</> : supersededOpen
               ? isEn
                 ? `Hide previous drafts (${supersededRows.length})`
                 : `收起历史旧稿（${supersededRows.length} 份）`

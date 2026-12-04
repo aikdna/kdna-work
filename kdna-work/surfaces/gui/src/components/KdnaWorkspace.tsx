@@ -232,6 +232,7 @@ export function KdnaWorkspace({
   const [personalStateKey, setPersonalStateKey] = useState(0);
   const [personalDraft, setPersonalDraft] = useState<PersonalDraft | null>(null);
   const [personalLinkError, setPersonalLinkError] = useState("");
+  const [readerJumpUnavailable, setReaderJumpUnavailable] = useState(false);
   const [notes, setNotes] = useState<FragmentedNote[]>(() => readFragmentedNotes());
   const [noteInput, setNoteInput] = useState("");
 
@@ -661,7 +662,7 @@ export function KdnaWorkspace({
 
   useEffect(() => {
     if (!readerJumpRequest?.key || readerJumpRequest.key === handledReaderJumpKeyRef.current) return;
-    handledReaderJumpKeyRef.current = readerJumpRequest.key;
+    setReaderJumpUnavailable(false);
     let cancelled = false;
     void (async () => {
       try {
@@ -670,19 +671,21 @@ export function KdnaWorkspace({
           libraryPersonalAssets().catch(() => ({ ok: false, assets: [] as LibraryAssetEntry[] })),
         ]);
         if (cancelled) return;
+        handledReaderJumpKeyRef.current = readerJumpRequest.key;
         const all = [...(pubRes.assets || []), ...(protRes.assets || [])];
         const matched =
           all.find(
             (a) =>
               a.asset_id === readerJumpRequest.assetId &&
               (!readerJumpRequest.version || a.version === readerJumpRequest.version),
-          ) || all.find((a) => a.asset_id === readerJumpRequest.assetId);
+          );
         if (matched) {
           openLibraryEntryInReader(matched, {
             initialEntry: readerJumpRequest.judgmentId ? "judgment" : "asset",
             initialJudgmentId: readerJumpRequest.judgmentId ?? null,
           });
         } else {
+          setReaderJumpUnavailable(true);
           setView("manage");
         }
       } finally {
@@ -1249,6 +1252,11 @@ export function KdnaWorkspace({
 
         {/* Pillar 1: Unified Judgment Asset Library (Default KDNA View) */}
         <section hidden={view !== "manage"} data-testid="kdna-manager" className="kdna-studio-library">
+          {readerJumpUnavailable && (
+            <p role="status" className="kdna-personal-error" data-testid="kdna-reader-jump-unavailable">
+              {t("workJudgment.sourceUnavailable")}
+            </p>
+          )}
           <KdnaRealLibrarySection
             active={active && view === "manage"}
             ownerId={ownerId}

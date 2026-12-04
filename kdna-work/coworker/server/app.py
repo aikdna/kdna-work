@@ -441,7 +441,10 @@ def create_app(manager: SessionManager) -> FastAPI:
                             r"/v1/projects/p[0-9a-f]{12}/deliverables/d-[0-9a-f]{16}/decision", path
                         )
                     )
-                    if request.method != "GET" and not (explicit_start or owner_decision):
+                    member_message = bool(lease) and request.method == "POST" and bool(
+                        re.fullmatch(r"/v1/projects/p[0-9a-f]{12}/members/[^/]+/messages", path)
+                    )
+                    if request.method != "GET" and not (explicit_start or owner_decision or member_message):
                         raise ProjectError("assistant_project_execution_not_enabled")
                 except ProjectError as exc:
                     code = ("assistant_project_execution_not_enabled"
@@ -1471,6 +1474,29 @@ def create_app(manager: SessionManager) -> FastAPI:
         except (OSError, ValueError):
             error = MemberConversationError("project_member_conversation_unavailable")
             return JSONResponse({"ok": False, "code": error.code, "error": str(error)}, status_code=500)
+
+    @app.post("/v1/projects/{project_id}/members/{member_id}/messages")
+    async def message_project_member(project_id: str, member_id: str, request: Request, body: dict):
+        from ..projects import ProjectError
+
+        if set(body) != {"text", "request_key"}:
+            return JSONResponse({"ok": False, "code": "project_message_invalid"}, status_code=400)
+        try:
+            return await manager.assistant_project_runtime.message_from_owner(
+                request.headers.get("x-assistant-context", ""), project_id, member_id, body["text"], body["request_key"])
+        except AssistantIdentityError:
+            return JSONResponse({"ok": False, "code": "account_context_changed"}, status_code=403)
+        except ProjectError as exc:
+            code = str(exc)
+            statuses = {
+                "assistant_project_unavailable": 403,
+                "assistant_project_member_unavailable": 409,
+                "project_message_invalid": 400,
+                "project_message_request_invalid": 400,
+                "project_message_request_conflict": 409,
+            }
+            return JSONResponse({"ok": False, "code": code if code in statuses else "project_message_unavailable"},
+                                status_code=statuses.get(code, 409))
 
     # -- 消息（B4 读面：按视角取消息 + 复查记录） --------------------------------
     #
@@ -4204,19 +4230,32 @@ def create_app(manager: SessionManager) -> FastAPI:
             # Never echo an attacker-controlled object or oversized identifier.
             prompt_id = raw_id if isinstance(raw_id, str) and len(raw_id) <= 256 else None
 
-            async def reject(reason: str) -> None:
+            async def reject(reason: str, *, unavailable: bool = False) -> None:
                 await send_json({"type": "input_rejected", "data": {
                     "code": "prompt_response_rejected", "prompt_id": prompt_id,
                     "prompt_kind": expected_kind, "session_id": session_id, "message": reason,
+                    "prompt_unavailable": unavailable,
                 }})
+
+            async def reply_with_current_resolution(item) -> None:
+                if (item.state == "resolved" and item.resolved_via
+                        and item.resolved_by != "system" and item.resolution is not None):
+                    await send_json({"type": "prompt_response_accepted", "data": {
+                        "prompt_id": item.id, "prompt_kind": item.kind,
+                        "session_id": session_id, "resolution": item.resolution,
+                    }})
+                else:
+                    await reject("This prompt is no longer pending.", unavailable=True)
 
             if not prompt_id or not prompt_id.strip():
                 await reject("A valid prompt_id is required.")
                 return
             item = manager.inbox.get(prompt_id)
-            if (item is None or item.session_id != session_id
-                    or item.kind != expected_kind or item.state != "pending"):
-                await reject("This prompt is not pending for this session and response type.")
+            if item is None or item.session_id != session_id or item.kind != expected_kind:
+                await reject("This prompt is not pending for this session and response type.", unavailable=True)
+                return
+            if item.state != "pending":
+                await reply_with_current_resolution(item)
                 return
 
             if expected_kind == "approval":
@@ -4230,6 +4269,9 @@ def create_app(manager: SessionManager) -> FastAPI:
                 # approval for that project's own workspace, never a tool-wide grant.
                 if resolution == "project_scope" and str((item.data or {}).get("tool", "")) not in EXPLICIT_PROJECT_APPROVAL_TOOLS:
                     await reject("This approval does not offer project scope.")
+                    return
+                if (item.data or {}).get("reconfirmation") and resolution not in {"once", "deny"}:
+                    await reject("This confirmation only applies to this action.")
                     return
             elif expected_kind == "question":
                 resolution = message.get("answer")
@@ -4261,7 +4303,7 @@ def create_app(manager: SessionManager) -> FastAPI:
             # the answer is taken here and the turn still runs alone.
             try:
                 if not await manager.resolve_inbox(prompt_id, resolution, background=True, via="in-app"):
-                    await reject("This prompt was already answered.")
+                    await reply_with_current_resolution(item)
             except MemberConversationError as exc:
                 await reject(str(exc))
 
@@ -4566,6 +4608,17 @@ def create_app(manager: SessionManager) -> FastAPI:
             # claiming the session so a rejected message leaves no trace. `retry` re-runs an
             # errored tail, not a suspended prompt, so it is never gated.
             if not retry:
+                from ..sessions import session_temporary_mode
+
+                existing_temporary = session_temporary_mode(engine.messages)
+                if existing_temporary is False and ephemeral:
+                    await reject_input(
+                        "Temporary mode is chosen before the first message. Start a new conversation to use it.",
+                        code="client_temporary_mode_locked",
+                    )
+                    return
+                if existing_temporary is not None:
+                    ephemeral = existing_temporary
                 conflict = manager.pending_prompt_conflict(session_id)
                 if conflict is not None:
                     await reject_input(

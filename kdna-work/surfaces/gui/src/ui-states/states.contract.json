@@ -317,6 +317,9 @@
           "approval-external"
         ],
         [
+          "approval-decision"
+        ],
+        [
           "approval-top"
         ],
         [
@@ -327,6 +330,12 @@
         ],
         [
           "approval-scope"
+        ],
+        [
+          "approval-queries"
+        ],
+        [
+          "approval-disclosure"
         ],
         [
           "approval-filechip"
@@ -369,6 +378,7 @@
           "kdna-work/surfaces/gui/src/designTokens.test.ts ×2 (handle: approval-scope)"
         ],
         "e2e": [
+          "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×1 (handle: approval-disclosure)",
           "kdna-work/surfaces/gui/e2e/standing-approvals.spec.ts ×1 (handle: approval-grants)"
         ]
       },
@@ -397,9 +407,6 @@
         ],
         [
           "SaveSkillPreview"
-        ],
-        [
-          "ProjectActionPreview"
         ],
         [
           "FileChangePreview"
@@ -583,8 +590,8 @@
         ],
         "e2e": [
           "kdna-work/surfaces/gui/e2e/approval-card.spec.ts ×1 (handle: permission_required)",
-          "kdna-work/surfaces/gui/e2e/chat.spec.ts ×1 (handle: permission_required)",
-          "kdna-work/surfaces/gui/e2e/project-detail.spec.ts ×1 (handle: permission_required)"
+          "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×1 (handle: permission_required)",
+          "kdna-work/surfaces/gui/e2e/chat.spec.ts ×1 (handle: permission_required)"
         ]
       },
       "uncovered": false
@@ -674,6 +681,7 @@
       ],
       "covered_by": {
         "e2e": [
+          "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×1 (handle: question_requested)",
           "kdna-work/surfaces/gui/e2e/prompt-identity.spec.ts ×3 (handle: question_requested)"
         ]
       },
@@ -834,9 +842,6 @@
           "SaveSkillPreview"
         ],
         [
-          "ProjectActionPreview"
-        ],
-        [
           "FileChangePreview"
         ],
         [
@@ -870,6 +875,9 @@
           "inbox-item-card"
         ],
         [
+          "inbox-question-card"
+        ],
+        [
           "justify-between"
         ],
         [
@@ -882,7 +890,7 @@
       "covered_by": {
         "vitest": [
           "kdna-work/surfaces/gui/src/App.entry.test.tsx ×4 (handle: Markdown)",
-          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×41 (handle: ApprovalCard)",
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×42 (handle: ApprovalCard)",
           "kdna-work/surfaces/gui/src/components/AuditView.test.tsx ×1 (handle: ApprovalCard)"
         ],
         "e2e": [
@@ -2155,7 +2163,7 @@
         "e2e": [
           "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×2 (handle: project-navigation)",
           "kdna-work/surfaces/gui/e2e/employee-layout.spec.ts ×1 (handle: project-navigation)",
-          "kdna-work/surfaces/gui/e2e/employee-work-records.spec.ts ×2 (handle: project-owner-line)"
+          "kdna-work/surfaces/gui/e2e/employee-work-records.spec.ts ×1 (handle: project-employee-line)"
         ],
         "visual": [
           "scripts/gui_visual_check.cjs ×11 (handle: data-surface + \"project\")"

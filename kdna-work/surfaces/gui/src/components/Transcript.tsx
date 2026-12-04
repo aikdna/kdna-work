@@ -17,6 +17,7 @@ import { ResultCard } from "./ResultCard";
 import { Icon } from "./Icon";
 import { BrandMark } from "./BrandMark";
 import { formatDuration } from "./TurnProgress";
+import { assistantActivity, type AssistantPending } from "./AssistantActivity";
 import { useKdnaDeclaredScope } from "../useKdnaDeclaredScope";
 
 // Long user pastes swallow the transcript (owner ask 2026-07-30): clamp past a generous
@@ -244,17 +245,17 @@ type ApprovalItem = Extract<Item, { kind: "approval" }>;
 type AssistantItem = Extract<Item, { kind: "assistant" }>;
 type TurnItem = ToolItem | ApprovalItem | AssistantItem;
 
-// Public narration stays in reading order. A disclosure contains only contiguous operations.
-// Approval identity comes from the persisted inbox; legacy records remain separate.
+// Narration stays in reading order. Assistant turns keep their decisions and tool work
+// together, while older presentations can pair a decision with its executed tool.
 type TurnRow =
   | { type: "step"; tool: ToolItem; approval?: ApprovalItem }
   | { type: "ask"; approval: ApprovalItem };
 
-function buildRows(items: TurnItem[]): TurnRow[] {
+function buildRows(items: TurnItem[], pairApprovals: boolean): TurnRow[] {
   const tools = items.filter((item): item is ToolItem => item.kind === "tool");
   const paired = new Map<ToolItem, ApprovalItem>();
   for (const item of items) {
-    if (item.kind !== "approval" || !item.toolCallId || item.resolved === "deny") continue;
+    if (!pairApprovals || item.kind !== "approval" || !item.toolCallId || item.resolved === "deny") continue;
     const tool = tools.find(tool => tool.id === item.toolCallId && tool.name === item.name);
     if (tool && !paired.has(tool)) paired.set(tool, item);
   }
@@ -272,7 +273,9 @@ function ApprovalChip({ resolved }: { resolved: ApprovalDecision | undefined }) 
   return (
     <span
       className="text-micro px-1.5 rounded-full bg-okSoft text-ok shrink-0"
-      title={resolved ? t("transcript.approvedDetailTitle", { detail: resolved.replace(/_/g, " ") }) : t("transcript.approvedTitle")}
+      title={resolved ? t("transcript.approvedDetailTitle", {
+        detail: resolved === "project_scope" ? t("approval.projectScope") : resolved.replace(/_/g, " "),
+      }) : t("transcript.approvedTitle")}
     >
       {t("transcript.approvedChip")}
     </span>
@@ -398,15 +401,18 @@ function AskRow({ approval }: { approval: ApprovalItem }) {
 
 const toolArtifactKey = (replyId: string, path: string) => JSON.stringify([replyId, path]);
 
-function TurnGroup({items, replySessionId, showCollapsedArtifacts, linkedWrites, onOpenBrowser}: {
+function TurnGroup({items, replySessionId, showCollapsedArtifacts, linkedWrites, onOpenBrowser, singleActivity, showRecordSteps, liveLabel}: {
   items: TurnItem[];
   replySessionId?: string;
   showCollapsedArtifacts: boolean;
   linkedWrites?: ReadonlySet<string>;
   onOpenBrowser?: () => void;
+  singleActivity?: boolean;
+  showRecordSteps?: boolean;
+  liveLabel?: string;
 }) {
   const {t} = useTranslation();
-  const rows = buildRows(items);
+  const rows = buildRows(items, !singleActivity);
   const tools = items.filter((item): item is ToolItem => item.kind === "tool");
   const [open, setOpen] = useState(false);
   // Only server-bound deliveries earn a shortcut. The open group owns the normal tool-row chip.
@@ -429,13 +435,23 @@ function TurnGroup({items, replySessionId, showCollapsedArtifacts, linkedWrites,
   const declined = items.filter(item => item.kind === "approval" && item.resolved === "deny").length;
   const hiddenTotal = tools.reduce((total, tool) => total + (tool.hidden || 0), 0);
   const hasBrowser = tools.some(tool => tool.name.startsWith("browser_"));
-  const disclosure = <details className={"stepgroup" + (collapsedArtifacts.size && open ? " w-full" : "")} open={open}>
+  const steps = <div className="stepgroup-body">{rows.map((row,i) => row.type === "step"
+    ? <StepRow tool={row.tool} approval={row.approval} replySessionId={replySessionId} onOpenBrowser={onOpenBrowser} key={row.tool.id || i} />
+    : <AskRow approval={row.approval} key={`approval-${i}`} />)}</div>;
+  if (showRecordSteps) return steps;
+  const disclosure = <details className={"stepgroup" + (singleActivity ? " stepgroup-assistant" : "") + (collapsedArtifacts.size && open ? " w-full" : "")}
+    data-testid={singleActivity ? "assistant-turn-activity" : undefined} open={open}>
     <summary className="stepgroup-head" onClick={event => {event.preventDefault();setOpen(value => !value);}}>
       <Icon name="chevronRight" size={12} className={"stepgroup-chevron" + (open ? " open" : "")} />
-      <span className="stepgroup-title">{summary.text}<span className="stepgroup-count"> · {t("transcript.steps", {count:rows.length})}</span></span>
-      {active && <span className="stepgroup-current" data-testid="turn-live-line"><span className="spinner" />{active.text}</span>}
-      {!active && proposed && <span className="text-faint">{t("toolPresentation.proposed")}</span>}
-      {warnings.map(label => <span className="text-danger" key={label}>{label}</span>)}
+      {singleActivity ? <span className="stepgroup-title" role="status">
+        {liveLabel || t("assistantDesk.turnProcess")}
+        {!liveLabel && <span className="stepgroup-count"> · {t("transcript.steps", {count:rows.length})}</span>}
+      </span> : <>
+        <span className="stepgroup-title">{summary.text}<span className="stepgroup-count"> · {t("transcript.steps", {count:rows.length})}</span></span>
+        {active && <span className="stepgroup-current" data-testid="turn-live-line"><span className="spinner" />{active.text}</span>}
+        {!active && proposed && <span className="text-faint">{t("toolPresentation.proposed")}</span>}
+      </>}
+      {!liveLabel && warnings.map(label => <span className="text-danger" key={label}>{label}</span>)}
       {declined > 0 && <span className="text-danger" data-testid="stepgroup-declined">{t("transcript.declinedCount",{count:declined})}</span>}
       {hiddenTotal > 0 && <span className="text-warnInk" data-testid="stepgroup-hidden">{t("transcript.hiddenByFilters",{count:hiddenTotal})}</span>}
       {hasBrowser && onOpenBrowser && (
@@ -449,14 +465,12 @@ function TurnGroup({items, replySessionId, showCollapsedArtifacts, linkedWrites,
         </button>
       )}
     </summary>
-    {open && <div className="stepgroup-body">{rows.map((row,i) => row.type === "step"
-      ? <StepRow tool={row.tool} approval={row.approval} replySessionId={replySessionId} onOpenBrowser={onOpenBrowser} key={row.tool.id || i} />
-      : <AskRow approval={row.approval} key={`approval-${i}`} />)}</div>}
+    {open && steps}
   </details>;
-  if (!replySessionId || !collapsedArtifacts.size) return disclosure;
+  if (!singleActivity && (!replySessionId || !collapsedArtifacts.size)) return disclosure;
   return <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
     {disclosure}
-    {!open && [...collapsedArtifacts].map(([key, {path, replyId}]) =>
+    {replySessionId && !open && [...collapsedArtifacts].map(([key, {path, replyId}]) =>
       <ArtifactChip key={key} path={path} title={path.split("/").pop() || path}
         artifactReply={{sessionId: replySessionId, replyId}} />)}
   </div>;
@@ -470,6 +484,8 @@ interface Props {
   // ASSISTANT bubble and then vanish into the group when the next tool call arrived
   // (owner report 2026-07-13). The answer bubble appears once, when the turn ends.
   running?: boolean;
+  activity?: { pending?: AssistantPending; compacting: boolean; streaming: boolean };
+  projectRecord?: boolean;
   // Sub-threshold streamed text (streamGate mode "quiet") — handed to the live turn group.
   streamingText?: string;
   // Re-run the failed turn (no new user message). Offered only on a retriable notice that
@@ -488,10 +504,8 @@ interface Props {
   // LAST answer — the inline progress line used to float this number in the middle of the
   // column, where it belonged to nothing.
   lastTurnMs?: number | null;
-  // D7 ① per-turn attribution: open the judgment this answer's turn actually carried. The
-  // door is the session's existing 判断 view (the same one the header chip opens) — the row
-  // itself adds no standing control, and it says nothing when the turn carried nothing.
-  onOpenJudgment?: (assetId: string | null) => void;
+  // Open the judgment recorded for this answer, including its version.
+  onOpenJudgment?: (judgment: TurnKdna) => void;
   // Wave E · Pillar E1: lightweight per-turn attribution correction → opens FeedbackToJudgmentSheet
   // prefilled with this turn's actual judgment asset / version / judgment id.
   onCorrectJudgment?: (payload: { kdna: TurnKdna; text: string; turnIndex: number }) => void;
@@ -837,7 +851,7 @@ function JudgmentChip({
   onOpen,
 }: {
   kdna: TurnKdna;
-  onOpen?: (assetId: string | null) => void;
+  onOpen?: Props["onOpenJudgment"];
 }) {
   const { t } = useTranslation();
   const title = kdna.title || kdna.asset_id || "";
@@ -857,7 +871,7 @@ function JudgmentChip({
         // The declaration is the button's DESCRIPTION: a screen reader reads it on focus
         // without it ever becoming part of the chip's visible length.
         aria-describedby={scope ? scopeId : undefined}
-        onClick={() => onOpen?.(kdna.asset_id ?? null)}
+        onClick={() => onOpen?.(kdna)}
       >
         <Icon name="diamond" size={11} />
         <span className="msg-judgment-name">{t("transcript.judgmentWho", { title })}</span>
@@ -971,6 +985,8 @@ function NoticeRow({
 export function Transcript({
   items,
   running,
+  activity,
+  projectRecord,
   streamingText,
   onRetry,
   onRemember,
@@ -993,6 +1009,7 @@ export function Transcript({
   onToggleSoulMuted,
 }: Props) {
   const { t } = useTranslation();
+  const singleActivity = !!activity || !!projectRecord;
   const replySessionId = replyArtifacts ? sessionId : undefined;
   const replyOf = (replyId?: string) => replySessionId ? { sessionId: replySessionId, replyId: replyId ?? null } : undefined;
   // §33 grouping: a turn = the maximal run of assistant/tool/resolved-approval items between
@@ -1001,9 +1018,18 @@ export function Transcript({
   // stay inside. A run with no activity at all is just bubbles (unchanged chat behavior).
   const blocks: Array<{ turn: TurnItem[]; turnIndex: number } | { narration: AssistantItem } | { item: Item; i: number; turnIndex?: number }> = [];
   const linkedWritesByTurn = new Map<number, Set<string>>();
+  const activityByTurn = new Map<number, TurnItem[]>();
   let run: TurnItem[] = [];
   let currentTurn = 0;
   let fallbackTurn = 0;
+  const turnActivity = () => {
+    const existing = activityByTurn.get(currentTurn);
+    if (existing) return existing;
+    const turn: TurnItem[] = [];
+    activityByTurn.set(currentTurn, turn);
+    blocks.push({ turn, turnIndex: currentTurn });
+    return turn;
+  };
   const flush = (live = false) => {
     if (!run.length) return;
     const turn = [...run];
@@ -1016,7 +1042,13 @@ export function Transcript({
       while (turn.length && turn[turn.length - 1].kind === "assistant")
         answers.unshift(turn.pop() as AssistantItem);
     let operations: TurnItem[] = [];
-    const flushOperations = () => { if (operations.length) blocks.push({turn: operations, turnIndex: currentTurn}); operations = []; };
+    const flushOperations = () => {
+      if (operations.length) {
+        if (singleActivity) turnActivity().push(...operations);
+        else blocks.push({turn: operations, turnIndex: currentTurn});
+      }
+      operations = [];
+    };
     for (const item of turn) {
       if (item.kind === "assistant") {
         flushOperations();
@@ -1051,11 +1083,32 @@ export function Transcript({
       return;
     } else {
       flush();
-      if (item.kind === "user" || item.kind === "connector") currentTurn += 1;
       blocks.push({ item, i });
+      if (item.kind === "user" || item.kind === "connector") {
+        currentTurn += 1;
+        if (singleActivity) turnActivity();
+      }
     }
   });
   flush(!!running);
+  let liveLabel: string | undefined;
+  if (activity && (running || activity.pending)) {
+    const { current, proposed } = assistantActivity(items);
+    const tool = current || proposed;
+    if (activity.pending) {
+      const key = activity.pending === "question" ? "answerNeeded" : activity.pending === "planreq"
+        ? "planDecisionNeeded" : tool?.name === "delegate_project_task" ? "projectPermissionNeeded" : "permissionNeeded";
+      liveLabel = t(`assistantDesk.${key}`);
+    } else if (activity.compacting) {
+      liveLabel = t("app.compacting");
+    } else if (tool) {
+      const presentation = toolPresentation(tool.name, tool.args, tool.status, tool.phase);
+      liveLabel = `${presentation.stateLabel} · ${presentation.text}`;
+    } else {
+      liveLabel = t(activity.streaming ? "assistantDesk.replying" : "assistantDesk.preparingNext");
+    }
+    turnActivity();
+  }
 
   // The answer that carries the finished-turn duration: the last assistant bubble in the
   // transcript (a turn's answer, not one of its interior narration rows).
@@ -1073,7 +1126,9 @@ export function Transcript({
   return (
     <div className="transcript" key={sessionId}>
       {blocks.map((block, bi) => {
-        if ("turn" in block)
+        if ("turn" in block) {
+          const label = block.turnIndex === currentTurn ? liveLabel : undefined;
+          if (!block.turn.length && !label) return null;
           return (
             <TurnGroup
               items={block.turn}
@@ -1081,9 +1136,13 @@ export function Transcript({
               showCollapsedArtifacts={block.turnIndex > 0}
               linkedWrites={linkedWritesByTurn.get(block.turnIndex)}
               onOpenBrowser={onOpenBrowser}
-              key={bi}
+              singleActivity={singleActivity}
+              showRecordSteps={projectRecord}
+              liveLabel={label}
+              key={singleActivity ? `turn-activity-${block.turnIndex}` : bi}
             />
           );
+        }
         if ("narration" in block) return <div className="turn-narr" key={bi} data-testid="turn-narration">
           <Markdown text={block.narration.text} artifactReply={replyOf(block.narration.artifactReplyId)} />
         </div>;
@@ -1096,6 +1155,12 @@ export function Transcript({
           case "user": {
             // **F-09**：派单那一类消息＝人话一行 ＋ 原始载荷折叠（别的用户消息原样）。
             const dispatchOf = dispatchPromptOf(item.text || "");
+            if (projectRecord && (dispatchOf || block.i === 0)) return (
+              <details className="project-role-goal project-record-instructions" key={bi}>
+                <summary>{t("projectDetail.instructions")}</summary>
+                <p>{dispatchOf?.visible || item.text}</p>
+              </details>
+            );
             return (
               // Step 12 (D22): the user bubble is a turn's ANCHOR — the history popover jumps
               // here. The index is the item's own position in `items`, carried as data so the
@@ -1212,7 +1277,7 @@ export function Transcript({
                       className="turn-attribution-link"
                       data-testid="turn-attribution-open"
                       title={t("turnAttribution.openHint", { title: attrTitle })}
-                      onClick={() => onOpenJudgment?.(item.kdna!.asset_id ?? null)}
+                      onClick={() => onOpenJudgment?.(item.kdna!)}
                     >
                       <Icon name="diamond" size={11} />
                       <span className="turn-attribution-title">

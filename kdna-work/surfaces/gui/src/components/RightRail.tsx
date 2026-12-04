@@ -166,9 +166,8 @@ type RailTabsState = { tabs: RailViewId[]; active: RailViewId | null; previewSes
 // A remembered face is a preference, not a project binding. After removing a face whose
 // context is unavailable, select a surviving face (or the existing doors when none survive).
 // Keep the pair coherent on both startup and same-reader context changes.
-function availableRailTabs(state: RailTabsState, hasProject: boolean, hasPreview: boolean, sessionId: string): RailTabsState {
-  const tabs = state.tabs.filter(id => (id !== "project" || hasProject)
-    && (id !== "preview" || (hasPreview && state.previewSessionId === sessionId)));
+function availableRailTabs(state: RailTabsState, available: (id: RailViewId) => boolean, sessionId: string): RailTabsState {
+  const tabs = state.tabs.filter(id => available(id) && (id !== "preview" || state.previewSessionId === sessionId));
   const active = state.active && tabs.includes(state.active) ? state.active : tabs[0] ?? null;
   return tabs.length === state.tabs.length && active === state.active ? state : { ...state, tabs, active };
 }
@@ -194,7 +193,9 @@ function kindFromPath(path: string): string {
   return "text";
 }
 
-type PreviewArtifact = RailArtifact & { replyId?: string | null };
+type PreviewReturn = {label:string;open:()=>void};
+type PreviewArtifact = RailArtifact & { replyId?: string | null; onRevise?: () => void; protectedSource?: boolean; returnTo?: PreviewReturn };
+export type RailArtifactIntent = {sessionId:string;path:string;key:number;registered?:boolean;provenance?:string;onRevise?:()=>void;protectedSource?:boolean;returnTo?:PreviewReturn};
 
 function replyFileTreePath(path: string, workspace?: string): string {
   const windows = /^[a-z]:[\\/]|^\\\\/i.test(workspace || "");
@@ -229,6 +230,7 @@ interface Props {
   sessionAvailable?: boolean;
   sessionStatus?: string;
   projectArtifacts?: RailArtifact[];
+  contentOnly?: boolean;
   onRefreshProject?: () => void;
   refreshKey: number;
   toolNames: string[];
@@ -261,7 +263,7 @@ interface Props {
   /** The host supplies only this session's running preview, never a remembered URL. */
   localPreview?: {url:string;onStop:()=>void;onHide:()=>void};
   onLocalPreviewViewChange?: (visible:boolean)=>void;
-  artifactIntent?: {sessionId:string;path:string;key:number};
+  artifactIntent?: RailArtifactIntent;
   // The conversation has started (transcript items exist) — Space folders are locked.
   spaceLocked?: boolean;
   onOpenIntegrations?: () => void;
@@ -349,6 +351,7 @@ function SessionRail({
   sessionAvailable = true,
   sessionStatus,
   projectArtifacts,
+  contentOnly = false,
   onRefreshProject,
   refreshKey,
   toolNames,
@@ -406,15 +409,16 @@ function SessionRail({
   // tabs must not refetch, and a half-written list or an expanded folder must not be lost.
   /** 手里没有项目 ⇒ **「项目」这一面不存在**（连上次留下的那个标签也收掉，不让它挂着一句空话）。 */
   const hasLocalPreview = !!localPreview?.url;
-  const available = (id: RailViewId) => (id !== "project" || !!projectFace) && (id !== "preview" || hasLocalPreview);
+  const available = (id: RailViewId) => contentOnly ? id === "artifacts" || id === "files"
+    : (id !== "project" || !!projectFace) && (id !== "preview" || hasLocalPreview);
   const [tabState, setTabState] = useState<RailTabsState>(() => {
     const stored = readRailTabs(tabContext);
     const tabs = stored.tabs.length || stored.chosen ? stored.tabs : defaultFace ? [defaultFace] : [];
     const active = stored.tabs.length || stored.chosen ? stored.active : defaultFace;
     // Global tab preferences never authorize reopening a session's local URL. A fresh host
     // must supply an explicit preview intent; otherwise retain a surviving ordinary view.
-    const initial = availableRailTabs({ tabs, active }, !!projectFace, hasLocalPreview, sessionId);
-    if (projectViewVisible && projectFace && !focusTab) {
+    const initial = availableRailTabs({ tabs, active }, available, sessionId);
+    if (projectViewVisible && available("project") && !focusTab) {
       return { tabs: initial.tabs.includes("project") ? initial.tabs : [...initial.tabs, "project"], active: "project" };
     }
     if (!focusTab || !available(focusTab.tab)) return initial;
@@ -424,7 +428,7 @@ function SessionRail({
       previewSessionId: focusTab.tab === "preview" ? sessionId : undefined,
     };
   });
-  const currentTabs = availableRailTabs(tabState, !!projectFace, hasLocalPreview, sessionId);
+  const currentTabs = availableRailTabs(tabState, available, sessionId);
   const { tabs, active: activeTab } = currentTabs;
   useEffect(() => {
     if (currentTabs !== tabState) setTabState(currentTabs);
@@ -454,7 +458,7 @@ function SessionRail({
   // Tab bookkeeping: opening an already-open view switches to it (never a duplicate); closing
   // the active view falls back to the tab on its left, or to "nothing open" (which offers `+`).
   const commitTabs = (next: RailViewId[], active: RailViewId | null) => {
-    setTabState(availableRailTabs({ tabs: next, active, previewSessionId: sessionId }, !!projectFace, hasLocalPreview, sessionId));
+    setTabState(availableRailTabs({ tabs: next, active, previewSessionId: sessionId }, available, sessionId));
   };
   const openTab = (id: RailViewId) => {
     setAddOpen(false);
@@ -687,7 +691,9 @@ function SessionRail({
   useEffect(()=>{
     if(!active||!artifactIntent||seenArtifactIntent.current===artifactIntent.key)return;
     seenArtifactIntent.current=artifactIntent.key;
-    selectArtifact({path:artifactIntent.path,name:artifactIntent.path.split("/").pop()||artifactIntent.path,kind:kindFromPath(artifactIntent.path),size:0,modified_at:0,sourceSessionId:artifactIntent.sessionId});
+    selectArtifact({path:artifactIntent.path,name:artifactIntent.path.split("/").pop()||artifactIntent.path,kind:kindFromPath(artifactIntent.path),size:0,modified_at:0,
+      sourceSessionId:artifactIntent.sessionId,registered:artifactIntent.registered,provenance:artifactIntent.provenance,
+      onRevise:artifactIntent.onRevise,protectedSource:artifactIntent.protectedSource,returnTo:artifactIntent.returnTo});
     // The explicit intent includes its own read-only source; no session socket is needed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[active,artifactIntent?.key]);
@@ -1000,16 +1006,17 @@ function SessionRail({
           artifact={selected}
           content={content}
           onReload={reloadSelected}
-          onBack={() => selectArtifact(null)}
+          onBack={() => {selectArtifact(null);selected.returnTo?.open();}}
           compact
+          protectedSession={selected.protectedSource}
           collectionLabel={t(selected.replyId !== undefined ? "rail.replyArtifactVersion" : selected.history_status ? "rail.taskArtifactVersion" :
             selected.registered ? selected.report ? "rail.executionReport" : "rail.registeredFile" : "rail.workspaceFiles")}
-          backLabel={selected.registered ? t("rail.backToRegisteredFiles") : undefined}
+          backLabel={selected.returnTo?.label ?? (selected.registered ? t("rail.backToRegisteredFiles") : undefined)}
           onRevealCurrent={selected.history_status && sessionAvailable && (selected.replyId !== undefined || !selected.path.startsWith("/"))
             ? () => revealInFiles(selected.replyId !== undefined ? replyFileTreePath(selected.path, workspace) : selected.path) : undefined}
           onOpenEntry={(path) =>
             selectArtifact({
-              sourceSessionId: selected.sourceSessionId, registered: selected.registered,
+              sourceSessionId: selected.sourceSessionId, registered: selected.registered, protectedSource:selected.protectedSource,returnTo:selected.returnTo,
               history_status: selected.history_status ? "unknown" : undefined,
               replyId: selected.replyId !== undefined ? null : undefined,
               path,
@@ -1157,6 +1164,7 @@ function SessionRail({
               count={listedArtifacts.length}
               showArtifacts={showArtifacts}
               showProject={!!projectFace}
+              contentOnly={contentOnly}
               showPreview={hasLocalPreview}
               onOpen={openTab}
               label={viewLabel}
@@ -1207,6 +1215,7 @@ function SessionRail({
 export function RailDoors({
   showArtifacts,
   showProject,
+  contentOnly = false,
   showPreview,
   onOpen,
   label,
@@ -1215,6 +1224,7 @@ export function RailDoors({
   showArtifacts: boolean;
   /** 手里真有项目 ⇒ 那扇「项目」门才出现（没有项目就不摆一扇点了没用的门）。 */
   showProject?: boolean;
+  contentOnly?: boolean;
   showPreview?: boolean;
   onOpen: (id: RailViewId) => void;
   label: (id: RailViewId) => string;
@@ -1233,7 +1243,8 @@ export function RailDoors({
   );
   // 产物 is the cowork personas' deliverables list; the code-family sessions have no such list, so
   // that door is not drawn for them — the same rule the tab and the view itself follow.
-  const doors = RAIL_VIEWS.filter((id) => (id === "artifacts" ? showArtifacts : id === "project" ? !!showProject : id === "preview" ? !!showPreview : true));
+  const doors = RAIL_VIEWS.filter((id) => (!contentOnly || id === "artifacts" || id === "files")
+    && (id === "artifacts" ? showArtifacts : id === "project" ? !!showProject : id === "preview" ? !!showPreview : true));
   const secondary = new Set<RailViewId>(["kdna", "plan", "review"]);
   // **Owner 22:5x（结构更正）**：右栏是**所有面共享的显示区**（预览窗口：成果／文件／判断／计划／终端／
   // 浏览器／审查），它**不随"这是员工面"而换形**。员工自己的任务/产物面板搬去**内容区的面板**
@@ -1245,10 +1256,10 @@ export function RailDoors({
       <div className="rail-door-tiles" data-testid="rail-door-list">
         {doors.filter(id => !secondary.has(id)).map(doorOf)}
       </div>
-      <details className="rail-more-tools">
+      {!contentOnly && <details className="rail-more-tools">
         <summary>{t("rail.moreTools")}</summary>
         <div className="rail-door-list">{doors.filter(id => secondary.has(id)).map(doorOf)}</div>
-      </details>
+      </details>}
     </div>
   );
 }
@@ -2055,6 +2066,8 @@ export function ArtifactViewer({
             <button className="artifact-menu-action" role="menuitem" onClick={() => {setActionMenu(null);setReloadKey(value => value + 1);void onReload();}}>{t("rail.refreshPreview")}</button>
             {onRevealCurrent && <button className="artifact-menu-action" role="menuitem"
               onClick={() => {setActionMenu(null);onRevealCurrent();}}>{t("rail.taskArtifactCurrentFile")}</button>}
+            {artifact.onRevise && <button className="artifact-menu-action" role="menuitem"
+              onClick={() => {setActionMenu(null);artifact.onRevise?.();}}>{t("projectHome.modify")}</button>}
             {actions.map(action => <button key={action} className="artifact-menu-action" role="menuitem" disabled={!!busy}
               onClick={() => {setActionMenu(null);void perform(action);}}>
               {t(actionLabels[action])}

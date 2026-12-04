@@ -32,7 +32,7 @@ beforeEach(() => {
   vi.mocked(api.getKdnaActivation).mockResolvedValue({ assets: [], active_record: null } as never);
 });
 
-function renderTranscript(items: Item[], onOpenJudgment?: (id: string | null) => void) {
+function renderTranscript(items: Item[], onOpenJudgment?: React.ComponentProps<typeof Transcript>["onOpenJudgment"]) {
   return render(
     <Transcript items={items} onApprove={() => {}} onOpenJudgment={onOpenJudgment} />,
   );
@@ -42,13 +42,13 @@ const JUDGMENT = { asset_id: "kdna:contract-review", title: "契约评审私规"
 
 describe("Transcript per-turn judgment attribution (D7 ①)", () => {
   it("an injected turn's answer wears the judgment, name, version and asset id", async () => {
-    const seen: Array<string | null> = [];
+    const onOpen = vi.fn();
     renderTranscript(
       [
         { kind: "user", text: "帮我审这份合同" },
         { kind: "assistant", text: "审完了。", kdna: JUDGMENT },
       ],
-      (id) => seen.push(id),
+      onOpen,
     );
 
     const chip = screen.getByTestId("message-kdna");
@@ -60,7 +60,7 @@ describe("Transcript per-turn judgment attribution (D7 ①)", () => {
     expect(chip.getAttribute("title")).toContain("1.2.0");
 
     chip.click();
-    expect(seen).toEqual(["kdna:contract-review"]);
+    expect(onOpen).toHaveBeenCalledWith(JUDGMENT);
   });
 
   it("a turn that carried nothing leaves its answer bare — and no placeholder is invented", () => {
@@ -102,14 +102,15 @@ describe("Transcript per-turn judgment attribution (D7 ①)", () => {
     expect(chips[0].textContent).toContain("kdna:x");
   });
 
-  it("hands the door a null asset id when the payload has none — and never throws without a callback", () => {
-    const seen: Array<string | null> = [];
+  it("keeps the recorded judgment when its asset id is missing", () => {
+    const onOpen = vi.fn();
+    const judgment = { ...JUDGMENT, asset_id: null };
     const { unmount } = renderTranscript(
-      [{ kind: "assistant", text: "c", kdna: { ...JUDGMENT, asset_id: null } }],
-      (id) => seen.push(id),
+      [{ kind: "assistant", text: "c", kdna: judgment }],
+      onOpen,
     );
     screen.getByTestId("message-kdna").click();
-    expect(seen).toEqual([null]);
+    expect(onOpen).toHaveBeenCalledWith(judgment);
 
     // No callback wired (e.g. a read-only host): the chip still renders and clicking is inert.
     unmount();

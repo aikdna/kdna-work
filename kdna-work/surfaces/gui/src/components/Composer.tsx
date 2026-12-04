@@ -149,11 +149,6 @@ interface Props {
   unattended?: boolean;
   onUnattendedChange?: (on: boolean) => void;
   approvalSlot?: ReactNode;
-  judgmentSlot?: ReactNode;
-  ephemeral?: boolean;
-  onToggleEphemeral?: () => void;
-  soulMuted?: boolean;
-  onToggleSoulMuted?: () => void;
   // App binds each request to a conversation and consumes it after application;
   // a remounted composer must not replay a previous quote over a retained draft.
   prefill?: { sessionId?: string; text: string; attachments?: Attachment[]; nonce: number };
@@ -173,11 +168,7 @@ interface Props {
   // Settings toggle (default off): true shows the fill bar instead of the session total.
   contextBar?: boolean;
   // ── First screen (owner UI direction 2026-09-16: D2–D4) ──────────────────────────────
-  // App supplies these only while the conversation is EMPTY (the first screen), which is the
-  // screen the owner settled: the box, and the light strip of 空间/权限 under it (step 8/D18).
-  // They are presentation for state App already owns — the 权限 picker is the same permission
-  // mode as the in-box chip, never a second source of truth. The 任务 | KDNA segment control is
-  // NOT here: step 8 moved it up into `SessionIntro`, above the starter chips.
+  // The welcome screen supplies the default working folder before the conversation has a space.
   firstScreen?: {
     // 空间 as the user should read it: the default space, or the chosen folder's name.
     spaceLabel: string;
@@ -817,12 +808,8 @@ export function Composer(props: Props) {
       ? { label: props.firstScreen.spaceLabel, repo: false, onPick: props.firstScreen.onPickSpace }
       : null;
 
-  // 空间 and 权限 — one control each throughout the session. On the first screen they share
-  // the composer's bottom layer; in a conversation they stay in the action row's left group.
-  // 权限 belongs to every workspace-bearing surface; Chat has neither.
-  // Step 14 (D26): the SAME two controls, at the degradation step the row has room for. The
-  // first-screen strip keeps the full form (it is its own row and may wrap); only the row inside
-  // the box steps down.
+  // Workspace and permission share the same toolbar at every stage of a Work conversation.
+  // Their labels shorten together when the conversation column narrows.
   const spacePermissions = (compact: ComposerWidth) => (
     <>
       {spacePick && (spacePick.onPick ? (
@@ -868,10 +855,6 @@ export function Composer(props: Props) {
   // A pinned /skill is sendable content on its own (tester catch 2026-07-26: the arrow
   // stayed grey after picking a skill, reading as "stuck").
   const hasContent = text.trim().length > 0 || attachments.length > 0 || !!pendingSkill;
-  // Unified bottom context bar inside the composer card whenever on the first screen OR when
-  // judgment controls are active in a regular Work session (no dangling controls below the box).
-  const hasFooterStrip = Boolean(props.firstScreen || (!props.minimal && props.judgmentSlot));
-
   // The Dropdown renders inline, including when this whole control is portaled into
   // assistant preferences. Only this fieldset remounts when access changes, closing
   // an already-open model menu without remounting the composer or its draft.
@@ -972,44 +955,6 @@ export function Composer(props: Props) {
         </div>
       )}
 
-      {/* Ephemeral (临时对话) banner — aligned to the exact composer width. */}
-      {props.ephemeral && (
-        <div
-          className="composer-ephemeral-banner mb-1.5 flex items-center justify-between gap-2 rounded-xl border border-accent/35 bg-accentSoft/60 px-3 py-1.5 text-caption text-ink"
-          role="status"
-          data-testid="ephemeral-banner"
-        >
-          <span className="flex items-center gap-1.5 min-w-0">
-            <Icon name="shield" size={13} className="text-accent shrink-0" />
-            <span className="truncate">
-              {t(props.soulMuted ? "composer.ephemeralBannerMuted" : "composer.ephemeralBanner")}
-            </span>
-          </span>
-          <span className="flex items-center gap-2.5 shrink-0">
-            {props.onToggleSoulMuted && (
-              <button
-                type="button"
-                className="text-caption text-muted hover:text-ink underline"
-                data-testid="ephemeral-soul-mute-toggle"
-                onClick={props.onToggleSoulMuted}
-              >
-                {t(props.soulMuted ? "composer.ephemeralSoulRestore" : "composer.ephemeralSoulMute")}
-              </button>
-            )}
-            {props.onToggleEphemeral && (
-              <button
-                type="button"
-                className="text-caption font-medium text-accent hover:underline"
-                data-testid="ephemeral-exit"
-                onClick={props.onToggleEphemeral}
-              >
-                {t("composer.ephemeralExit")}
-              </button>
-            )}
-          </span>
-        </div>
-      )}
-
       {/* Attachments preview — a strip ABOVE the input box (mock/Claude-style). */}
       {attachments.length > 0 && (
         <div className="max-w-3xl mx-auto mb-1.5 flex flex-wrap gap-2">
@@ -1026,6 +971,7 @@ export function Composer(props: Props) {
           // card's top-left corner arc. See `.composer textarea` in styles.css for the rest of
           // the body-parity work.
           "composer max-w-3xl mx-auto rounded-[18px]" +
+          (props.minimal ? "" : " work-composer") +
           (dragging ? " dragging" : "")
         }
         onDragOver={(e) => {
@@ -1155,29 +1101,7 @@ export function Composer(props: Props) {
               </div>
             ) : (
               <>
-                {/* Step 8 (D18): on the FIRST screen these two move down into the light strip
-                    under the box (WorkBuddy's shape), so the box's own row carries only what
-                    goes in (＋) and what happens next (模型 / 发送). In a conversation they stay
-                    exactly where step 5 put them. One control either way — never two. */}
-                {!props.minimal && !hasFooterStrip && spacePermissions(composerWidth)}
-                {props.onToggleEphemeral && (
-                  <button
-                    type="button"
-                    className={
-                      "inline-flex items-center gap-1 px-2 py-1 rounded-full border text-caption transition-colors shrink-0 " +
-                      (props.ephemeral
-                        ? "border-accent bg-accentSoft text-accent font-medium"
-                        : "border-line bg-paper text-muted hover:text-ink hover:border-lineStrong")
-                    }
-                    data-testid="composer-ephemeral-toggle"
-                    aria-pressed={Boolean(props.ephemeral)}
-                    title={t("composer.ephemeralTitle")}
-                    onClick={props.onToggleEphemeral}
-                  >
-                    <Icon name="clock" size={12} className="shrink-0" />
-                    <span>{t("composer.ephemeralToggle")}</span>
-                  </button>
-                )}
+                {!props.minimal && spacePermissions(composerWidth === "full" ? "label" : composerWidth)}
                 {!props.minimal && !props.firstScreen && props.usage && totalTokens(props.usage) > 0 && (() => {
                   const total = totalTokens(props.usage);
                   const pct = props.contextWindow
@@ -1239,7 +1163,7 @@ export function Composer(props: Props) {
                             />
                           )}
                         </svg>
-                        <span>{pctText}</span>
+                        <span className="sr-only">{pctText}</span>
                       </button>
                       {usageOpen && (
                         <>
@@ -1270,9 +1194,7 @@ export function Composer(props: Props) {
             {(dictationBusy === "transcribing" || (ownVoice && dictation?.phase === "transcribing")) && <span className="text-caption text-accent">{t("composer.transcribing")}</span>}
           </div>
 
-          <span className="ml-auto" />
-
-          <div className="composer-row-right flex items-center gap-1.5 min-w-0">
+          <div className="composer-row-right ml-auto flex items-center gap-1.5 min-w-0">
             {props.prominentVoice && !ownRecording && <button className={iconBtn} data-testid="assistant-microphone" disabled={!!dictationBusy || nativeBusy || foreignVoice}
               aria-label={t("composer.voiceInput")} title={t(isTauri() ? "composer.startDictation" : "assistantDesk.voiceNative")}
               onClick={()=>{if(isTauri())void toggleDictation();else setVoiceHint(v=>!v);}}><Icon name="mic" size={16}/></button>}
@@ -1352,16 +1274,14 @@ export function Composer(props: Props) {
                 // exact square, centred shape. Out-of-band kill switch remains clickable even
                 // when `!props.connected && props.running` because HTTP `/v1/sessions/{id}/stop`
                 // bypasses WebSocket backpressure or disconnect.
-                className={(props.minimal ? "w-7 h-7 rounded-full grid place-items-center shrink-0 " : "") + "btn danger"}
+                className="composer-stop-control w-7 h-7 rounded-full grid place-items-center shrink-0 btn danger"
                 data-testid="composer-stop"
                 onClick={props.onInterrupt}
                 aria-busy={props.stopping || undefined}
                 title={t("composer.stopTitle")}
                 aria-label={props.stopping ? t("composer.stopping") : t("composer.stop")}
               >
-                {props.minimal
-                  ? <Icon name="stop" size={16}/>
-                  : <>⏹ {props.stopping ? t("composer.stopping") : t("composer.stop")}</>}
+                <Icon name="stop" size={16} />
               </button>
             </>
           ) : (
@@ -1384,14 +1304,6 @@ export function Composer(props: Props) {
           )}
           </div>
         </div>
-        {/* Context settings and judgment mode toggle live together inside the composer's
-            bottom bar on both New Task landing and active Work sessions — never dangling outside. */}
-        {hasFooterStrip && (
-          <div className="composer-strip" data-testid="composer-strip">
-            {spacePermissions(props.firstScreen ? "full" : composerWidth)}
-            {props.judgmentSlot}
-          </div>
-        )}
       </div>
       <span className="sr-only" role="status" aria-live="polite">
         {ownRecording

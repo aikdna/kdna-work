@@ -894,8 +894,7 @@ def test_mid_session_judgment_switching_and_read_trace_provenance(tmp_path, monk
 
 
 def test_ephemeral_and_soul_muted_turn_contract(tmp_path, monkeypatch):
-    """Ephemeral turns skip Memory read, block Memory write & consolidation, and keep confirmed
-    Soul KDNA read-only active unless soul_muted=True — with zero bleed-over onto normal turns."""
+    """The first user message fixes temporary mode and later turns keep its memory boundary."""
     state = tmp_path / "state"
     monkeypatch.setenv("COWORKER_STATE_DIR", str(state))
     lib = _seed_library(tmp_path)
@@ -916,7 +915,8 @@ def test_ephemeral_and_soul_muted_turn_contract(tmp_path, monkeypatch):
         AssistantTurn(text="临时对话已完成（保持 Soul，不读写记忆）。", finish_reason="stop"),
         # Turn 2 (ephemeral=True, soul_muted=True): neither Memory nor Soul active
         AssistantTurn(text="临时对话且已静音 Soul。", finish_reason="stop"),
-        # Turn 3 (normal turn): Memory and Soul cleanly restored
+        AssistantTurn(text="这仍然是临时对话。", finish_reason="stop"),
+        # A separate normal conversation restores Memory and Soul.
         AssistantTurn(text="正常对话已恢复记忆与 Soul。", finish_reason="stop"),
     ])
     manager = SessionManager(data_dir=state, provider=provider, model="local:fixture")
@@ -997,27 +997,46 @@ def test_ephemeral_and_soul_muted_turn_contract(tmp_path, monkeypatch):
             assert "USER_MEMORY_SENTINEL_XYZ" not in sys2
             assert "SOUL_KDNA_SENTINEL_ABC" not in sys2
 
-            # Turn 3: normal turn (ephemeral=False, soul_muted=False)
+        with TestClient(create_app(manager)).websocket_connect("/ws/session/eph-s1?agent=cowork") as ws:
+            assert ws.receive_json()["data"]["snapshot"]["temporary"] is True
             ws.send_json({
                 "type": "user_message",
                 "client_message_id": "m-eph-3",
-                "text": "恢复正常对话",
-                "ephemeral": False,
+                "text": "继续临时对话，不再传模式字段",
                 "soul_muted": False,
                 "judgment_selection": "none",
             })
             f3 = drain(ws)
             t3_end = next(f["data"] for f in f3 if f["type"] == "turn_end")
             assert t3_end["personal_context_trace"] == {
-                "memory_count": 2,
-                "memory_ids": ["mem-pref-1", "mem-pref-2"],
+                "memory_count": 0,
+                "memory_ids": [],
                 "soul_active": True,
                 "soul_topic_count": 2,
-                "ephemeral": False,
+                "ephemeral": True,
             }
             sys3 = str(provider.inputs[3][0]["content"])
-            assert "USER_MEMORY_SENTINEL_XYZ" in sys3
+            assert "USER_MEMORY_SENTINEL_XYZ" not in sys3
             assert "SOUL_KDNA_SENTINEL_ABC" in sys3
+
+        with TestClient(create_app(manager)).websocket_connect("/ws/session/normal-s1?agent=cowork") as ws:
+            assert ws.receive_json()["type"] == "ready"
+            ws.send_json({
+                "type": "user_message",
+                "client_message_id": "m-normal-1",
+                "text": "这是独立的常规对话",
+                "judgment_selection": "none",
+            })
+            normal_frames = drain(ws)
+            normal = next(f["data"] for f in normal_frames if f["type"] == "turn_end")
+            assert normal["personal_context_trace"]["memory_count"] == 2
+            assert normal["personal_context_trace"]["ephemeral"] is False
+            assert "USER_MEMORY_SENTINEL_XYZ" in str(provider.inputs[4][0]["content"])
+            ws.send_json({"type": "user_message", "text": "中途尝试切换", "ephemeral": True})
+            refused = ws.receive_json()
+            assert refused["type"] == "input_rejected"
+            assert refused["data"]["code"] == "client_temporary_mode_locked"
+            assert len(provider.inputs) == 5
 
         # Snapshot strips internal _ephemeral/_soul_muted markers but preserves personal_context_trace.
         snap = manager.session_messages_snapshot("eph-s1")
@@ -1031,7 +1050,7 @@ def test_ephemeral_and_soul_muted_turn_contract(tmp_path, monkeypatch):
         assert len(assistant_msgs) == 3
         assert assistant_msgs[0]["personal_context_trace"]["ephemeral"] is True
         assert assistant_msgs[1]["personal_context_trace"]["soul_active"] is False
-        assert assistant_msgs[2]["personal_context_trace"]["memory_count"] == 2
+        assert assistant_msgs[2]["personal_context_trace"]["memory_count"] == 0
     finally:
         close_engines(manager)
 

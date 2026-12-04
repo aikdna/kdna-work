@@ -238,6 +238,7 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
+  overflow-wrap: anywhere;
 }
 
 .ob-choice-body strong {
@@ -251,6 +252,14 @@
   font-size: var(--text-caption);
   color: var(--muted);
   line-height: 1.45;
+}
+
+.ob-workspace-card .ob-choice-body > strong,
+.ob-workspace-card .ob-workspace-path {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 
 .ob-choice-chevron {

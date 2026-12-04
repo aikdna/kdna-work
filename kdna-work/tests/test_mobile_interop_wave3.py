@@ -659,22 +659,20 @@ def test_structured_material_handoff_strips_superseded_attachments_and_guards_ta
 # --------------------------------------------------------------------------- #
 
 
-def test_updater_config_is_wired_to_github_releases_and_strictly_one_shot() -> None:
+def test_updater_requires_a_build_time_feed_and_is_strictly_one_shot() -> None:
     tauri_conf_path = REPO / "surfaces" / "gui" / "src-tauri" / "tauri.conf.json"
     updater_rs_path = REPO / "surfaces" / "gui" / "src-tauri" / "src" / "updater.rs"
 
     conf = json.loads(tauri_conf_path.read_text(encoding="utf-8"))
-    endpoints = conf["plugins"]["updater"]["endpoints"]
-    assert endpoints == [
-        "https://github.com/aikdna/kdna-work/releases/latest/download/latest.json"
-    ]
+    assert conf["plugins"]["updater"]["endpoints"] == []
 
     src = updater_rs_path.read_text(encoding="utf-8")
     # RL-04: zero periodic polling timers or infinite loops in updater.rs.
     assert "setInterval" not in src
     assert "tokio::time::interval" not in src
     assert "loop {" not in src
-    assert "https://github.com/aikdna/kdna-work/releases/latest/download" in src
+    assert 'option_env!("KDNAWORK_UPDATE_FEED_BASE_URL")' in src
+    assert "https://github.com/aikdna/kdna-work/releases/latest/download" not in src
 
 
 def test_native_pins_declare_all_cross_platform_targets_and_fail_closed_when_unpinned() -> None:

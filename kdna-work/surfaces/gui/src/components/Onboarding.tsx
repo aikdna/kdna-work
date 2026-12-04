@@ -923,7 +923,7 @@ export function Onboarding({
             <div className="ob-choices">
               <button
                 type="button"
-                className="ob-choice-card"
+                className="ob-choice-card ob-workspace-card"
                 data-testid="ob-pick-folder"
                 onClick={() => void pickWorkspaceFolder()}
               >
@@ -936,7 +936,7 @@ export function Onboarding({
                       ? shortFolderName(workspacePath)
                       : t("onboarding.pickFolder")}
                   </strong>
-                  <span title={workspacePath || undefined}>
+                  <span className="ob-workspace-path" title={workspacePath || undefined}>
                     {workspacePath
                       ? prettifyPath(workspacePath)
                       : t("onboarding.pickFolderHint")}

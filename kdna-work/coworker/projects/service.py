@@ -1280,6 +1280,7 @@ class ProjectService:
         criteria_refs: Sequence[str] = (),
         role_origin: Optional[dict[str, Any]] = None,
         parallel_group: str = "",
+        announce: bool = True,
     ) -> dict[str, Any]:
         """派单。派单本身**不检查判据**（判据在"标完成"那一步才有牙），但会提示。
 
@@ -1324,15 +1325,9 @@ class ProjectService:
         }
         if role_origin:
             refs["role_origin"] = dict(role_origin)
-        self._emit(
-            project,
-            kind=MessageKind.DISPATCH,
-            frm=frm,
-            to=to,
-            body=title,
-            visibility=Visibility.CONCLUSION,
-            refs=refs,
-        )
+        if announce:
+            self._emit(project, kind=MessageKind.DISPATCH, frm=frm, to=to, body=title,
+                       visibility=Visibility.CONCLUSION, refs=refs)
         self.store.save(project)
         return {
             "task": task,
@@ -2008,10 +2003,15 @@ class ProjectService:
         task.status = "reported"
         task.updated_at = time.time()
         attempt.update(status="reported", ended_at=time.time(), review=copy.deepcopy(record))
+        findings = [str(item)[:500] for item in record.get("findings", [])[:5] if isinstance(item, str)]
+        summary = "\n".join([reason, *findings])
+        refs = {"task_id": task.id, "review_of": attempt["review_of"],
+                "reviewer_session": attempt["session_id"], "source_sha256": attempt["source_sha256"]}
         self._emit(project, kind=MessageKind.REVIEW, frm=reviewer, to=task.assignee,
-                   body=f"独立检查：{label}（待核查证据与用户验收）", visibility=Visibility.CONCLUSION,
-                   refs={"task_id": task.id, "review_of": attempt["review_of"],
-                         "reviewer_session": attempt["session_id"], "source_sha256": attempt["source_sha256"]})
+                   body=summary, visibility=Visibility.CONCLUSION, refs=refs)
+        if any(m.refs.get("coordination") == "brief" for m in project.messages):
+            self._emit(project, kind=MessageKind.REVIEW, frm=reviewer, to=project.coordinator_agent_id,
+                       body=summary, visibility=Visibility.PROCESS, refs=refs)
         self.store.save(project)
         self._notify_artifacts(project, recorded)
         return {"task": task, "accepted": False}

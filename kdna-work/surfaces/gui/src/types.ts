@@ -269,6 +269,8 @@ export type Item =
       // The exact target a standing rule could pin (server-computed) — with a run
       // context, the card offers "Allow every time" (§25).
       standingTarget?: string;
+      reconfirmation?: boolean;
+      externalSources?: { tool?: string; target?: string }[];
       // 阶段 15B 交付 2c: the independent reviewer's own verdict + reason — why it hesitated
       // (or why it could not decide) and therefore why a person is being asked. Absent when the
       // review layer is off, or when the action never reached it.

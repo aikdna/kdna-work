@@ -101,16 +101,14 @@ describe("Composer first screen (D2–D4)", () => {
     expect(screen.getByRole("textbox").getAttribute("placeholder")).toContain("@ 引用材料");
     expect(screen.getByRole("textbox").getAttribute("placeholder")).toContain("/ 调用工具");
     expect(screen.queryByTestId("first-screen-hints")).toBeNull();
-    // D4, regrouped by D18: 空间 + 权限 live in the strip, and there is exactly one of each.
-    expect(screen.getByTestId("space-menu").textContent).toContain("空间：默认空间");
-    expect(screen.getByTestId("permission-menu").textContent).toContain("权限：每步先问我");
+    const row = screen.getByTestId("composer-row");
+    expect(screen.getByTestId("space-menu").textContent).toContain("默认空间");
+    expect(screen.getByTestId("permission-menu").textContent).toContain("每步先问我");
     expect(screen.getAllByTestId("permission-menu")).toHaveLength(1);
     expect(screen.getAllByTestId("space-menu")).toHaveLength(1);
-    expect(screen.getByTestId("composer-strip").contains(screen.getByTestId("space-menu"))).toBe(true);
-    expect(screen.getByTestId("composer-strip").contains(screen.getByTestId("permission-menu"))).toBe(true);
-    // …and the box's own row no longer carries either of them.
-    expect(screen.getByTestId("composer-row").contains(screen.getByTestId("space-menu"))).toBe(false);
-    expect(screen.getByTestId("composer-row").contains(screen.getByTestId("permission-menu"))).toBe(false);
+    expect(row.contains(screen.getByTestId("space-menu"))).toBe(true);
+    expect(row.contains(screen.getByTestId("permission-menu"))).toBe(true);
+    expect(screen.queryByTestId("composer-strip")).toBeNull();
     // Owner 2026-10-03: the input card has no standing AI notice underneath it.
     expect(screen.queryByTestId("composer-ai-notice")).toBeNull();
     expect(screen.queryByTestId("first-screen-footer")).toBeNull();
@@ -223,34 +221,6 @@ describe("Composer first screen (D2–D4)", () => {
     expect(screen.queryByTestId("composer-strip")).toBeNull();
     expect(screen.getByTestId("permission-menu")).toBeTruthy();
     expect(screen.getByTestId("composer-row").contains(screen.getByTestId("permission-menu"))).toBe(true);
-  });
-
-  it("keeps .composer as the first child of .composer-wrap when judgmentSlot is supplied", () => {
-    const slot = <div data-testid="work-judgment-control">选择判断</div>;
-    const { rerender } = render(
-      <Composer
-        {...props({
-          firstScreen: { spaceLabel: "默认空间", onPickSpace: vi.fn(async () => null) },
-          judgmentSlot: slot,
-        })}
-      />,
-    );
-    const wrap = screen.getByTestId("composer-wrap");
-    const card = wrap.querySelector(":scope > .composer");
-    expect(card).toBeTruthy();
-    expect(wrap.firstElementChild).toBe(card);
-    expect(screen.getByTestId("composer-strip").contains(screen.getByTestId("work-judgment-control"))).toBe(true);
-
-    rerender(<Composer {...props({ workspace: "/Users/me/Projects/handbook", judgmentSlot: slot })} />);
-    const wrap2 = screen.getByTestId("composer-wrap");
-    const card2 = wrap2.querySelector(":scope > .composer");
-    expect(card2).toBeTruthy();
-    expect(wrap2.firstElementChild).toBe(card2);
-    // Active conversation keeps [自动 | 自定义] inside the composer card's footer bar, never dangling outside.
-    expect(screen.queryByTestId("composer-below")).toBeNull();
-    const strip2 = screen.getByTestId("composer-strip");
-    expect(card2?.contains(strip2)).toBe(true);
-    expect(strip2.contains(screen.getByTestId("work-judgment-control"))).toBe(true);
   });
 
   it("clears textarea immediately on async send and restores draft with retry button only if ack fails", async () => {

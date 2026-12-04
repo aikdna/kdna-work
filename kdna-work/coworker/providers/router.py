@@ -344,6 +344,7 @@ class ProviderRouter(ProviderClient):
         model: str,
         messages: list[dict[str, Any]],
         tools: Optional[list[dict[str, Any]]] = None,
+        allow_fallback: bool = True,
         **settings: Any,
     ):
         scope_info = _usage.current_scope()
@@ -357,7 +358,7 @@ class ProviderRouter(ProviderClient):
                 scope_info=scope_info,
             )
         except Exception as exc:
-            fallback = self._resolve_fallback_model(model)
+            fallback = self._resolve_fallback_model(model) if allow_fallback else None
             if fallback and is_transient_failover_error(exc):
                 logger.warning(
                     "Primary model %s failed with transient error (%s); failing over once to fallback model %s",

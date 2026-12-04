@@ -269,6 +269,8 @@ class PermissionRequest:
     # "whose artifact is this" exactly like the in-conversation card does.
     review: Optional[dict[str, Any]] = None  # the reviewer's own verdict + reason
     provenance: tuple[dict[str, Any], ...] = ()  # our records for the files the action names
+    reconfirmation: Optional[str] = None
+    external_sources: tuple[dict[str, Any], ...] = ()
 
 
 Approver = Callable[[PermissionRequest], Awaitable[ApprovalOutcome]]
@@ -973,6 +975,7 @@ class TurnEngine:
         # transcript. In particular, inserting into an imported history would move
         # its compaction boundary. Only a genuinely new conversation gets the
         # historical initial-system record; None/empty keep legacy behavior.
+        instructions = instructions if (instructions or "").strip() else None
         self._initial_directory_base_instructions = instructions
         self._directory_base_instructions = instructions
         self.work_base_instructions = instructions
@@ -1032,6 +1035,7 @@ class TurnEngine:
         #: 记的是 `{tool, target}`（供"致命三件套"那条红线**再确认时说明来源**用）。
         #: **只标记、不阻断**：它不影响任何一次授权判定。
         self.turn_external_content: list[dict[str, Any]] = []
+        self._resumed_reconfirmation_id: Optional[str] = None
         #: Lethal Trifecta Leg 1 — local/private data reads observed in this session
         #: (persists across turns because prior tool results stay in conversation history)
         #: and in the current turn. Pure public web research without any local private
@@ -2266,8 +2270,12 @@ class TurnEngine:
         # 在"落盘失败不执行副作用"的检查下把这**一整轮**的工具调用全挡死（W55 负向用例喂
         # `b"bytes-source"` 即此路）。判定四字段仍在 `_turn_start_event` 里现算，fail closed 不变。
         from .account_wall import production_allowed
+        from .sessions import session_temporary_mode
         if not production_allowed():
             raise PermissionError("authentication_required")
+        existing_temporary = session_temporary_mode(self.messages)
+        if existing_temporary is not None:
+            ephemeral = existing_temporary
         self._cancel.clear()
         plain_user_text = self._plain_user_text(user_input)
         work_judgment: Optional[dict[str, Any]] = None
@@ -2356,9 +2364,12 @@ class TurnEngine:
         )
         # 阶段 11 recoverability: a new turn is a new snapshot run, so the same file is
         # snapshotted at most once per turn ("每轮首次修改前快照") instead of on every edit.
-        await asyncio.to_thread(
-            self._begin_recovery_turn, pre_turn_message_count=pre_turn_message_count
-        )
+        if getattr(self, "recovery", None) is None:
+            self._begin_recovery_turn(pre_turn_message_count=pre_turn_message_count)
+        else:
+            await asyncio.to_thread(
+                self._begin_recovery_turn, pre_turn_message_count=pre_turn_message_count
+            )
         extra: dict[str, Any] = {}
         if source is not None:
             extra["source"] = source
@@ -2652,7 +2663,9 @@ class TurnEngine:
             close_bounded_work(self)
             self.permissions.end_task_scope()
 
-    async def resume(self) -> AsyncIterator[Event]:
+    async def resume(
+        self, *, reconfirmation: tuple[str, list[dict[str, Any]]] | None = None,
+    ) -> AsyncIterator[Event]:
         """Continue a turn that was suspended at a prompt and persisted — durable resume after a
         restart (or engine eviction). Re-process the trailing assistant message's UNANSWERED
         tool-calls (the prompt callbacks find the already-resolved Inbox item and return without
@@ -2683,6 +2696,8 @@ class TurnEngine:
         # 阶段 13 (audit fix P0-3①): a resume executes the pending tool-calls (including
         # recoverable deletes and writes), so it opens its own snapshot run too.
         self._begin_recovery_turn(pre_turn_message_count=len(self.messages))
+        if reconfirmation:
+            self._resumed_reconfirmation_id, self.turn_external_content = reconfirmation
         try:
             yield self._turn_start_event("(resumed)")
             async for event in self._handle_tool_calls(pending):
@@ -2700,6 +2715,7 @@ class TurnEngine:
                 finally:
                     self.usage_purpose = previous
         finally:
+            self._resumed_reconfirmation_id = None
             self._finish_recovery_turn()
             self._close_project_delivery_execution()
             from .bounded_work import close_bounded_work
@@ -5152,13 +5168,16 @@ class TurnEngine:
         * **② 不可信/外部内容** —— 本轮的只读标记 `turn_external_content`（第 50 回合落的那一条）。
         * **③ 外发** —— `permissions.is_outbound_call`（风险类 `egress`／`external`，或命令行带出网意图）。
         """
-        if not self.turn_has_external_content:
-            return ""
         from .permissions import (
             EXTERNAL_SOURCE_RECONFIRM_REASON,
             is_outbound_call,
             is_public_readonly_web_call,
         )
+        # A parked secondary decision already established the need for this exact gate.
+        if self._resumed_reconfirmation_id is not None and self._resumed_reconfirmation_id == tool_call.id:
+            return EXTERNAL_SOURCE_RECONFIRM_REASON
+        if not self.turn_has_external_content:
+            return ""
 
         args = tool_call.arguments or {}
         overrides = getattr(self.permissions, "risk_overrides", None)
@@ -5597,6 +5616,8 @@ class TurnEngine:
                                 tool_call_id=tool_call.id,
                                 review=review_note,
                                 provenance=tuple(entry.to_dict() for entry in provenance),
+                                reconfirmation=EXTERNAL_SOURCE_RECONFIRMATION_TAG,
+                                external_sources=tuple(sources),
                             )
                         ),
                         interrupted=ApprovalOutcome.DENY,

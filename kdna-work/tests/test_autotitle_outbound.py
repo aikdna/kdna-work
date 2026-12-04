@@ -1,12 +1,13 @@
-"""Capture the foreground and automatic-title payloads on two actual loopback endpoints."""
+"""Capture foreground and background payloads on two actual loopback endpoints."""
 
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-from threading import Thread
+from threading import Event, Thread
 import time
 
 from fastapi.testclient import TestClient
+import pytest
 
 from coworker.server import SessionManager, create_app
 
@@ -17,10 +18,11 @@ JUDGMENT_TEXT = "private-selected-judgment"
 FIRST_TEXT = "Summarize the attached work notes. " + "保留细节。" * 65 + " typed-end-marker"
 MAIN_REPLY = "A draft from the attached notes."
 TITLE = "Attached Work Notes Summary"
+LEARNING_PROMPTS = ("You maintain a bi-temporal", "You distill durable personal")
 
 
 @contextmanager
-def model_endpoint(*, ollama):
+def model_endpoint(*, ollama, fail_learning=False):
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -48,7 +50,11 @@ def model_endpoint(*, ollama):
                 return
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append(request)
-            title_call = "title chat sessions" in request["messages"][0]["content"]
+            system = request["messages"][0]["content"]
+            if fail_learning and any(prompt in system for prompt in LEARNING_PROMPTS):
+                self.send_error(503)
+                return
+            title_call = "title chat sessions" in system
             text = TITLE if title_call else MAIN_REPLY
             if ollama:
                 data = {"message": {"role": "assistant", "content": text}, "done": True,
@@ -94,22 +100,38 @@ def wait_for_title(manager, session_id):
     assert session_id not in manager._autotitle_inflight
 
 
-def test_autotitle_stays_with_the_foreground_destination_and_only_receives_typed_text(tmp_path):
+@pytest.mark.parametrize("fail_learning", [False, True])
+def test_background_calls_stay_with_the_foreground_destination(tmp_path, fail_learning):
     state = tmp_path / "state"
     workspace = tmp_path / "workspace"
     config = workspace / ".coworker" / "config.toml"
     config.parent.mkdir(parents=True)
     config.write_text('small_model = "openai:fixture-small"\nmodel_reasoning_effort = "high"\n', encoding="utf-8")
 
-    with model_endpoint(ollama=True) as (local, local_calls), model_endpoint(ollama=False) as (compat, compat_calls):
+    openers = {"local-title": "Local-only. " + FIRST_TEXT, "custom-title": "Custom endpoint. " + FIRST_TEXT}
+    learned = {session_id: Event() for session_id in openers}
+    with (
+        model_endpoint(ollama=True, fail_learning=fail_learning) as (local, local_calls),
+        model_endpoint(ollama=False) as (compat, compat_calls),
+    ):
         manager = SessionManager(workspace=workspace, data_dir=state, model="ollama:fixture-writer")
+        manager.provider._fallback_model = "openai:fixture-cloud-fallback"
         resolve_judgment = manager.resolve_work_judgment
+        learn = manager.run_personal_learning_sync
 
         def fixture_judgment(selection, previous):
             binding, context = resolve_judgment(selection, previous)
             return binding, {**context, "block": f"<task-judgment-context>{JUDGMENT_TEXT}</task-judgment-context>"}
 
         manager.resolve_work_judgment = fixture_judgment
+
+        def observe_learning(session_id, **kwargs):
+            result = learn(session_id, **kwargs)
+            assert result["ok"]
+            learned[session_id].set()
+            return result
+
+        manager.run_personal_learning_sync = observe_learning
         with TestClient(create_app(manager)) as client:
             for name, fields in (("ollama", {"base_url": local}),
                                  ("openai", {"base_url": f"{compat}/v1", "api_key": "fixture-key"})):
@@ -120,10 +142,11 @@ def test_autotitle_stays_with_the_foreground_destination_and_only_receives_typed
             for session_id, model in sessions.items():
                 with client.websocket_connect(f"/ws/session/{session_id}?agent=cowork") as ws:
                     assert ws.receive_json()["type"] == "ready"
-                    send_turn(ws, client_message_id="first", text=FIRST_TEXT, model=model,
+                    send_turn(ws, client_message_id="first", text=openers[session_id], model=model,
                               judgment_selection="none", attachments=[{
                                   "kind": "text", "name": ATTACHMENT_NAME, "text": ATTACHMENT_TEXT,
                               }])
+                    assert learned[session_id].wait(timeout=10), "personal learning did not finish"
                     wait_for_title(manager, session_id)
                 record = manager.session_store.load(session_id)
                 assert record.title == TITLE
@@ -133,16 +156,27 @@ def test_autotitle_stays_with_the_foreground_destination_and_only_receives_typed
                 rename = client.patch(f"/v1/sessions/{session_id}", json={"title": "My own title"})
                 assert rename.json()["ok"] and manager.session_store.load(session_id).title == "My own title"
 
-    assert [call["model"] for call in local_calls] == ["fixture-writer", "fixture-writer"]
-    assert [call["model"] for call in compat_calls] == ["fixture-writer", "fixture-small"]
-    for main, title in (local_calls, compat_calls):
+    for calls, session_id, title_model in (
+        (local_calls, "local-title", "fixture-writer"),
+        (compat_calls, "custom-title", "fixture-small"),
+    ):
+        assert len(calls) == 4
+        main = calls[0]
+        title, = [call for call in calls if "title chat sessions" in call["messages"][0]["content"]]
+        assert main["model"] == "fixture-writer"
+        assert title["model"] == title_model
+        for prompt in LEARNING_PROMPTS:
+            learning, = [call for call in calls if prompt in call["messages"][0]["content"]]
+            assert learning["model"] == "fixture-writer"
+            assert openers[session_id] in json.dumps(learning["messages"], ensure_ascii=False)
         foreground = json.dumps(main["messages"], ensure_ascii=False)
-        for marker in (FIRST_TEXT, ATTACHMENT_NAME, ATTACHMENT_TEXT, JUDGMENT_TEXT):
+        for marker in (openers[session_id], ATTACHMENT_NAME, ATTACHMENT_TEXT, JUDGMENT_TEXT):
             assert marker in foreground
         assert [message["role"] for message in title["messages"]] == ["system", "user"]
         opener = title["messages"][1]["content"]
-        assert opener and FIRST_TEXT.startswith(opener) and len(opener) <= 200
+        assert opener and openers[session_id].startswith(opener) and len(opener) <= 200
         for marker in ("typed-end-marker", ATTACHMENT_NAME, ATTACHMENT_TEXT, JUDGMENT_TEXT, MAIN_REPLY):
             assert marker not in json.dumps(title, ensure_ascii=False)
     assert compat_calls[0]["reasoning_effort"] == "high"
-    assert compat_calls[1]["reasoning_effort"] == "none"
+    assert title["reasoning_effort"] == "none"
+    assert "Local-only." not in json.dumps(compat_calls, ensure_ascii=False)

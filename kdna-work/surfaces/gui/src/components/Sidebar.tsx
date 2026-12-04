@@ -264,6 +264,7 @@ interface Props {
   onCreateKdna?: () => void;
   onNavigateKdna?: (view: KdnaNavigationView) => void;
   kdnaActiveView?: KdnaNavigationView;
+  kdnaPendingInsights?: number;
   assistantName?: string;
   assistantActive?: boolean;
   onOpenAssistant?: () => void;
@@ -304,6 +305,7 @@ interface Props {
   onOpenTasks: () => void;
   companionEdge?: CompanionEdgeCapability;
   onOpenProject?: (id: string, taskId?: string, memberId?: string) => void;
+  onOpenProjectDetails?: (id: string, coordinatorId?: string) => void;
   /** 左栏"现在打开的是谁"（Owner 22:5x）：非空 ⇒ 项目/员工行的选中态；空 ⇒ 会话行照旧。 */
   projectSelection?: { projectId?: string; memberId?: string } | null;
   tasksActive?: boolean;
@@ -1415,6 +1417,16 @@ export function Sidebar(props: Props) {
             <Icon name="sparkle" size={15} className="shrink-0" />
             <span className="flex-1 truncate">{t("kdnaSpace.pillarNotes")}</span>
           </button>
+          <button type="button"
+            className={"w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-body text-left hover:bg-paper hover:text-ink focus-visible:ring-2 focus-visible:ring-accent " +
+              (props.kdnaActiveView === "insights" ? "text-ink bg-ink/[0.055] font-medium" : "text-muted")}
+            data-testid="nav-kdna-insights"
+            aria-current={props.kdnaActiveView === "insights" ? "page" : undefined}
+            onClick={() => props.onNavigateKdna?.("insights")}>
+            <Icon name="sparkle" size={15} className="shrink-0" />
+            <span className="flex-1 truncate">{t("kdnaSpace.pillarInsights")}</span>
+            {!!props.kdnaPendingInsights && <span className="text-caption" aria-label={t("kdnaLibrary.real.soulBookCandidates",{count:props.kdnaPendingInsights})}>{props.kdnaPendingInsights}</span>}
+          </button>
         </div>
       )}
 
@@ -1483,6 +1495,7 @@ export function Sidebar(props: Props) {
           {pinnedBand()}
           <ProjectNavigation state={projects.state} view={projectView} onRefresh={projects.reload}
             onCreateProject={props.onCreateProject}
+            onDetails={props.onOpenProjectDetails}
             selected={props.projectSelection || null}
             onOpen={(id, taskId, memberId) => {
               // 点**员工行** ⇒ 进"员工界面"（Owner 20:5x 定稿）。会话绑定留待下一步，

@@ -58,6 +58,19 @@ def test_tool_clamps_max_results():
     assert fake.calls[1][1] == 1  # clamped to >=1
 
 
+def test_batch_sends_only_the_displayed_queries_and_validates_before_searching():
+    fake = FakeProvider()
+    tool = make_web_search_tool(provider=fake)
+    queries = ["writing course design", "职场写作练习", "assessment rubrics"]
+    result = tool(query=queries, max_results=99)
+    assert [search["query"] for search in result["searches"]] == queries
+    assert fake.calls == [(query, 5) for query in queries]
+    fake.calls.clear()
+    for invalid in ([], ["good", 1], ["valid", " "], ["x" * 161], queries * 3):
+        assert "error" in tool(query=invalid)
+    assert fake.calls == []
+
+
 def test_tool_reports_search_errors():
     class Boom(WebSearchProvider):
         name = "boom"

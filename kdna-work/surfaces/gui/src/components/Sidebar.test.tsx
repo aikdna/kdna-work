@@ -501,6 +501,7 @@ describe("Rail top structure", () => {
 
     // The retired 「KDNA 资产」 row must be GONE: the mode switch replaced it (D12 rev).
     expect(screen.queryByTestId("nav-kdna")).toBeNull();
+    expect(screen.queryByTestId("nav-kdna-insights")).toBeNull();
 
     const kdna = screen.getByTestId("rail-mode-kdna");
     expect(kdna.textContent).toBe("KDNA");
@@ -531,13 +532,13 @@ describe("Rail top structure", () => {
     expect(baseProps.onOpenEmployees).toHaveBeenCalled();
   });
 
-  it("KDNA mode has 3 clean primary items, hides redundant reader tab row, humanizes Whitepaper recent reads, and preserves global controls", async () => {
+  it("KDNA mode places judgment insights after notes and keeps the existing reader and global controls", async () => {
     stubFetch([{ match: "/v1/personas", method: "GET", json: PERSONAS }, { match: "/v1/settings", method: "GET", json: { nav_layout: "flat" } }]);
     const open = vi.fn();
     const create = vi.fn();
     const navigate = vi.fn();
     render(<Sidebar {...baseProps} mode="kdna" kdnaActiveView="reader" onOpenAssistant={vi.fn()} onCreateKdna={create} onNavigateKdna={navigate}
-      onOpenKdnaAsset={open} kdnaReaderTabCount={2}
+      onOpenKdnaAsset={open} kdnaReaderTabCount={2} kdnaPendingInsights={7}
       companionEdge={{ state: "ready", show_sidebar_entry: true, show_assistant_phone_tab: true, edge_mode: "sealed", notice: null }}
       kdnaRecent={[
         { path: "kdna-whitepaper-1.0.2.zh-CN.kdna", name: "kdna-whitepaper-1.0.2.zh-CN" },
@@ -553,18 +554,21 @@ describe("Rail top structure", () => {
     fireEvent.click(screen.getByRole("button", { name: "a.kdna" }));
     expect(open).toHaveBeenCalledWith("/w/a.kdna");
     // Redundant 阅读标签 (nav-kdna-open-local) and Work-only rows are GONE
-    for (const id of ["nav-kdna-open-local", "nav-super-assistant", "rail-new-task", "recent-header", "nav-goals", "nav-automations", "nav-connectors", "nav-employees", "nav-more-tools", "nav-kdna-domains", "nav-kdna-insights", "kdna-more-tools", "nav-kdna-legacy-browse"]) {
+    for (const id of ["nav-kdna-open-local", "nav-super-assistant", "rail-new-task", "recent-header", "nav-goals", "nav-automations", "nav-connectors", "nav-employees", "nav-more-tools", "nav-kdna-domains", "kdna-more-tools", "nav-kdna-legacy-browse"]) {
       expect(screen.queryByTestId(id)).toBeNull();
     }
     for (const id of ["rail-mode-work", "rail-top-phone", "rail-top-notify", "account-row", "nav-kdna-library", "nav-kdna-create", "nav-kdna-notes"]) {
       expect(screen.getByTestId(id)).toBeTruthy();
     }
-    for (const [route, id] of [["manage", "library"], ["notes", "notes"]] as const) {
+    for (const [route, id] of [["manage", "library"], ["notes", "notes"], ["insights", "insights"]] as const) {
       const entry = screen.getByTestId(`nav-kdna-${id}`);
       expect(entry.closest("details")).toBeNull();
       fireEvent.click(entry);
       expect(navigate).toHaveBeenLastCalledWith(route);
     }
+    const insights = screen.getByTestId("nav-kdna-insights");
+    expect(screen.getByTestId("nav-kdna-notes").nextElementSibling).toBe(insights);
+    expect(within(insights).getByLabelText("待确认 7 条")).toBeTruthy();
     // Hover remove button dismisses recent item cleanly
     const removeButtons = screen.getAllByTestId("kdna-recent-remove");
     expect(removeButtons).toHaveLength(2);

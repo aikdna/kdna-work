@@ -491,20 +491,6 @@ export function WorkJudgmentControl({
     close();
   };
 
-  const customChipLabel = (() => {
-    if (selectedList.length === 0) return t("workJudgment.pureModelShort");
-    if (selectedList.length === 1) {
-      const entry = pending?.asset || receipt?.asset;
-      const singleTitle =
-        (entry && "label" in entry && isProtectedEntry(entry) && entry.label?.trim()) ||
-        pending?.assetTitle ||
-        entry?.title ||
-        selectedList[0].asset_id;
-      return singleTitle;
-    }
-    return t("workJudgment.selectedCountShort", { count: selectedList.length });
-  })();
-
   const renderReadOnlyReceipt = () => {
     if (!receipt) return null;
     if (receipt.mode === "none") {
@@ -597,6 +583,29 @@ export function WorkJudgmentControl({
     <div className="wj-control" data-testid="work-judgment-control">
       {canEdit ? (
         <div className="wj-bar">
+          <div className="wj-capsule" role="group" aria-label={t("workJudgment.modeLabel")} data-testid="work-judgment-capsule">
+            <button
+              type="button"
+              className={`wj-seg${!isCustomMode ? " is-active" : ""}`}
+              data-testid="work-judgment-mode-auto"
+              aria-pressed={!isCustomMode}
+              title={t("workJudgment.modeAutoTitle")}
+              onClick={selectAuto}
+            >
+              {t("workJudgment.modeAuto")}
+            </button>
+            <button
+              type="button"
+              className={`wj-seg${isCustomMode ? " is-active" : ""}`}
+              data-testid="work-judgment-choose"
+              aria-pressed={isCustomMode}
+              aria-haspopup="dialog"
+              title={t("workJudgment.modeCustomTitle")}
+              onClick={(event) => selectCustom(event.currentTarget)}
+            >
+              {t("workJudgment.modeCustom")}
+            </button>
+          </div>
           {readItems.length > 0 && (
             <>
               <button
@@ -617,7 +626,8 @@ export function WorkJudgmentControl({
                   {readItems.length === 1
                     ? [
                         t("workJudgment.selected"),
-                        readItems[0].entry.title || readItems[0].entry.asset_id,
+                        (isProtectedEntry(readItems[0].entry) && readItems[0].entry.label?.trim()) ||
+                          readItems[0].entry.title || readItems[0].entry.asset_id,
                         readItems[0].entry.version || "",
                         singleReadFocus || "",
                       ]
@@ -632,19 +642,6 @@ export function WorkJudgmentControl({
                 </span>
               )}
             </>
-          )}
-          {isCustomMode && selectedList.length > 0 && (
-            <button
-              type="button"
-              className="wj-selection-chip has-selection"
-              data-testid="work-judgment-choose"
-              aria-haspopup="dialog"
-              title={customChipLabel}
-              onClick={(event) => openMultiPicker(event.currentTarget)}
-            >
-              <span className="truncate">{customChipLabel}</span>
-              <Icon name="chevronDown" size={11} className="shrink-0 opacity-70" />
-            </button>
           )}
           {isProtectedActive && (
             <span
@@ -662,29 +659,6 @@ export function WorkJudgmentControl({
               </span>
             </span>
           )}
-          <div className="wj-capsule" role="group" aria-label={t("workJudgment.modeLabel")} data-testid="work-judgment-capsule">
-            <button
-              type="button"
-              className={`wj-seg${!isCustomMode ? " is-active" : ""}`}
-              data-testid="work-judgment-mode-auto"
-              aria-pressed={!isCustomMode}
-              title={t("workJudgment.modeAutoTitle")}
-              onClick={selectAuto}
-            >
-              {t("workJudgment.modeAuto")}
-            </button>
-            <button
-              type="button"
-              className={`wj-seg${isCustomMode ? " is-active" : ""}`}
-              data-testid={isCustomMode && selectedList.length > 0 ? "work-judgment-mode-custom" : "work-judgment-choose"}
-              aria-pressed={isCustomMode}
-              aria-haspopup="dialog"
-              title={t("workJudgment.modeCustomTitle")}
-              onClick={(event) => selectCustom(event.currentTarget)}
-            >
-              {t("workJudgment.modeCustom")}
-            </button>
-          </div>
         </div>
       ) : (
         renderReadOnlyReceipt()

@@ -39,7 +39,7 @@ import { isModelUnavailableAssistantTask } from "./components/AssistantTaskDetai
 import { AssistantPreferences, SuperAssistantNaming, SuperAssistantView } from "./components/SuperAssistantView";
 import {
   announceInboxUnlock,
-  openAssistantConversation, isAssistantSession, isProjectEmployeeSession,
+  openAssistantConversation, knownAssistantConversation, isAssistantSession, isProjectEmployeeSession,
   finalizeAutomationRun,
   DEFAULT_PRODUCT_CAPABILITIES,
   getCapabilities,
@@ -162,7 +162,7 @@ import { CreateKdnaModal, type CreateSource } from "./components/CreateKdnaModal
 import { FolderGate } from "./components/FolderGate";
 import { Onboarding } from "./components/Onboarding";
 import { ScheduledView } from "./components/ScheduledView";
-import { RightRail, type RailViewId } from "./components/RightRail";
+import { RightRail, type RailArtifactIntent, type RailViewId } from "./components/RightRail";
 import { HudPanel } from "./components/HudPanel";
 import { ResidentHead } from "./components/ResidentHead";
 import { HudFactsProvider } from "./hudFacts";
@@ -181,7 +181,9 @@ import { InboxView } from "./components/InboxView";
 import { GoalsView } from "./components/GoalsView";
 import { EmployeeRosterView } from "./components/EmployeeRosterView";
 import { EmployeeView, type EmployeeRecordReading } from "./components/EmployeeView";
+import { ProjectMemberComposer } from "./components/ProjectMemberComposer";
 import { EmployeePanel } from "./components/EmployeePanel";
+import { ProjectHomePanel } from "./components/ProjectHomePanel";
 import { projectArtifactsOf } from "./projectArtifacts";
 import { DEFAULT_START_STRATEGY, memberOf, startableTasksOf, subjectOfProjectDetail,
          type ProjectTaskLike, type StartStrategy, type RecordTarget } from "./projectBoard";
@@ -647,7 +649,6 @@ export function App() {
   const [kdnaSoulFocusTopic, setKdnaSoulFocusTopic] = useState<{ key: number; topicId: string | null } | null>(null);
   const [kdnaReaderTabCount, setKdnaReaderTabCount] = useState(0);
   const [soulCandidateCount, setSoulCandidateCount] = useState(0);
-  const [soulCandidateDismissed, setSoulCandidateDismissed] = useState(false);
   const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
   const [chatDrawerTab, setChatDrawerTab] = useState<ChatDrawerTab>("history");
   const openChatDrawer = useCallback((tab: ChatDrawerTab = "history") => {
@@ -656,7 +657,6 @@ export function App() {
   }, []);
   const openSoulScreen = useCallback((topicId?: string | null) => {
     const resolvedTopic = typeof topicId === "string" && topicId.trim() ? topicId.trim() : null;
-    setSoulCandidateDismissed(true);
     setKdnaSoulKey((k) => k + 1);
     setKdnaSoulFocusTopic((prev) => ({ key: (prev?.key ?? 0) + 1, topicId: resolvedTopic }));
     setSurface("kdna");
@@ -668,12 +668,13 @@ export function App() {
     judgmentId?: string | null;
     title?: string;
   } | null>(null);
+  const kdnaReaderJumpId = useRef(0);
   const openCitationInReader = useCallback(
     (target: { assetId: string; version?: string; judgmentId?: string | null; title?: string }) => {
-      setKdnaReaderJump((prev) => ({
-        key: (prev?.key ?? 0) + 1,
+      setKdnaReaderJump({
+        key: ++kdnaReaderJumpId.current,
         ...target,
-      }));
+      });
       setSurface("kdna");
     },
     [],
@@ -735,6 +736,17 @@ export function App() {
   // independence is an acceptance criterion, not an implementation detail (spec §5.2). It starts
   // closed, like every other overlay in this shell, and remembers nothing between sessions.
   const [hudOpen, setHudOpen] = useState(false);
+  const [judgmentPanelSession, setJudgmentPanelSession] = useState<string | null>(null);
+  const judgmentPanelOpen = judgmentPanelSession === sessionId;
+  const judgmentPanelToggle = useRef<HTMLButtonElement>(null);
+  const judgmentPanelClose = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (judgmentPanelOpen) judgmentPanelClose.current?.focus({ preventScroll: true });
+  }, [judgmentPanelOpen, rawSurface]);
+  const closeJudgmentPanel = () => {
+    setJudgmentPanelSession(null);
+    judgmentPanelToggle.current?.focus({ preventScroll: true });
+  };
   const [assistantActionsTarget, setAssistantActionsTarget] = useState<HTMLDivElement | null>(null);
   const [recordResponseTarget, setRecordResponseTarget] = useState<HTMLDivElement | null>(null);
   useEffect(() => { if (!railHidden) setHudOpen(false); }, [railHidden]);
@@ -744,8 +756,7 @@ export function App() {
   // from the same handle, remembered per device — and the button that used to toggle it is the
   // panel's maximize instead (Codex's shape: the panel takes everything right of the sidebar).
   const [artifactPreviewOpen, setArtifactPreviewOpen] = useState(false);
-  const [projectViewOpen,setProjectViewOpen]=useState(false);
-  const wideRailView=artifactPreviewOpen||projectViewOpen;
+  const wideRailView=artifactPreviewOpen;
   const [railPreferredWidth, setRailPreferredWidth] = useState<number>(readRailWidth);
   const [previewPreferredWidth, setPreviewPreferredWidth] = useState<number | null>(() => {
     try {
@@ -850,8 +861,11 @@ export function App() {
     livePersonalContextTraceRef.current = next;
     setLivePersonalContextTrace(next);
   };
-  const [ephemeral, setEphemeral] = useState(false);
-  const [soulMuted, setSoulMuted] = useState(false);
+  const [temporarySession, setTemporarySession] = useState<string | null>(null);
+  const ephemeral = temporarySession === sessionId;
+  const [mutedSoulSession, setMutedSoulSession] = useState<string | null>(null);
+  const soulMuted = mutedSoulSession === sessionId;
+  const toggleSoulMuted = () => setMutedSoulSession(current => current === sessionId ? null : sessionId);
   const ephemeralRef = useRef(false);
   ephemeralRef.current = ephemeral;
   const soulMutedRef = useRef(false);
@@ -941,8 +955,10 @@ export function App() {
   // Deep links into the panel (D6 rev): a caller does not just un-hide the rail, it names the
   // TAB that answers its question — "what can this session touch" → 审查, "which folder does it
   // work in" → 文件. The key drives both the tab focus and the view's own expand+scroll.
-  const [sourceArtifact,setSourceArtifact]=useState<{sessionId:string;path:string;key:number;context:string}>();
+  const [sourceArtifact,setSourceArtifact]=useState<RailArtifactIntent&{context:string}>();
   const [projectPage,setProjectPage]=useState<{id:string;taskId?:string;recordSessionId?:string;title?:string;openKey?:number;judgmentIntent?:ProjectJudgmentIntent}|null>(null);
+  const projectPageSequence=useRef(0);
+  const projectPanelOrigin=useRef<HTMLElement|null>(null);
   const [employeeRecordSelection,setEmployeeRecordSelection]=useState<(RecordTarget & {key:number;account:string})|undefined>();
   const employeeRecordSequence=useRef(0);
   const focusTabContext = useRef("");
@@ -959,7 +975,16 @@ export function App() {
   const projectReadingKey=JSON.stringify([assistant.snapshot?.context||"",projectPage?.id||""]);
   if(projectPage&&!projectReadings.current.has(projectReadingKey))projectReadings.current.set(projectReadingKey,{current:{}});
   const openProjectPage=(id:string,taskId?:string,recordSessionId?:string,judgmentIntent?:ProjectJudgmentIntent)=>{
-    setProjectPage(current=>({id,taskId,recordSessionId,judgmentIntent,openKey:(current?.openKey||0)+1,title:current?.id===id?current.title:undefined}));setEmployeePanelOpen(false);focusRailTab("project");
+    if (!projectPage) projectPanelOrigin.current=document.activeElement instanceof HTMLElement?document.activeElement:null;
+    const openKey=++projectPageSequence.current;
+    setProjectPage(current=>({id,taskId,recordSessionId,judgmentIntent,openKey,title:current?.id===id?current.title:undefined}));
+    setRailOpen(false);
+  };
+  const closeProjectPage=()=>{
+    setProjectPage(null);
+    const origin = projectPanelOrigin.current;
+    const fallback = document.querySelector<HTMLButtonElement>(".main-chat [data-testid='hud-toggle']");
+    (origin?.isConnected && origin.getClientRects().length ? origin : fallback)?.focus({preventScroll:true});
   };
   const openJudgmentTarget = ({ projectId, taskId, expectedAssignee, expectedAttempt, reference }: PlannedJudgmentTarget) =>
     openProjectPage(projectId, taskId, undefined, { assignee: expectedAssignee, attempt: expectedAttempt, reference });
@@ -1223,7 +1248,8 @@ export function App() {
   const selectedEmployeeId = selectedEmployeeTask?.assignee || projectSelection?.memberId
     || employeeDetail?.members.find(member => member.role === "coordinator" || member.kind === "coordinator")?.id;
   const selectedEmployee = memberOf(employeeDetail, selectedEmployeeId);
-  const employeeWritable = !!selectedEmployee && selectedEmployee.conversation_writable !== false
+  const managedEmployee = employeeDetail?.assistant_managed === true;
+  const employeeWritable = !!selectedEmployee && !managedEmployee && selectedEmployee.conversation_writable !== false
     && !["paused", "archived"].includes(employeeDetail?.project.status || "")
     && !["paused", "ended", "archived"].includes(selectedEmployee?.status || "");
   const memberBinding=useMemberConversation(assistant.snapshot?.context||"",projectSelection?.id||"",selectedEmployeeId||"",accountReady&&rawSurface==="employee"&&!!selectedEmployee,employeeWritable);
@@ -1315,33 +1341,18 @@ export function App() {
     }).finally(()=>{if(work===previewWork.current)work.stopping=false;});
   };
 
-  // All roles keep their input in the shared central column.
-  // 员工面的**面板**（任务清单/他手上的活 → 产物 → 更多）：Owner 22:5x 定它的位置＝**内容区自己的一列**，
-  // 不占最右边那个共享显示区。可收起（收起后内容区右上角留一颗展开钮）。
-  const [employeePanelOpen, setEmployeePanelOpen] = useState(true);
+  const managedMessageScope = rawSurface === "employee" && managedEmployee && selectedEmployee
+    ? `${employeeDetail.project.id}#${selectedEmployee.id}#messages` : "";
+  const canMessageManagedMember = accountReady && employeeDetail?.project.status === "active" &&
+    selectedEmployee?.status === "active" && !selectedEmployee.archived;
+  const projectPanelSurface=useRef(rawSurface);
   useEffect(() => {
-    const width = document.querySelector(".employee-chat")?.getBoundingClientRect().width ?? 0;
-    setEmployeePanelOpen(rawSurface === "employee" && railHidden && (width === 0 || width > 800));
-  }, [rawSurface, projectSelection?.id, projectSelection?.memberId]);
-  // Preview and narrow content give priority to the transcript. A deliberate header
-  // toggle can still open the overview as a dialog; only a subsequent resize closes it.
-  useEffect(() => {
-    if (rawSurface === "employee" && !railHidden) setEmployeePanelOpen(false);
-  }, [rawSurface, railHidden]);
-  useEffect(() => {
-    if (rawSurface !== "employee" || typeof ResizeObserver === "undefined") return;
-    const column = document.querySelector(".employee-chat");
-    if (!column) return;
-    let previousWidth = -1;
-    const measure = () => {
-      const width = column.getBoundingClientRect().width;
-      if (width > 0 && width !== previousWidth && width <= 800) setEmployeePanelOpen(false);
-      previousWidth = width;
-    };
-    measure();
-    const observer = new ResizeObserver(measure); observer.observe(column);
-    return () => observer.disconnect();
-  }, [rawSurface]);
+    const leavingMember=projectPanelSurface.current==="employee"&&rawSurface!=="employee";
+    projectPanelSurface.current=rawSurface;
+    if (rawSurface==="employee") setProjectPage(current=>current?.id===projectSelection?.id ? current : null);
+    else if (rawSurface!=="session"||leavingMember) setProjectPage(null);
+  },[rawSurface,projectSelection?.id]);
+  useEffect(()=>{if(!railHidden&&rawSurface==="employee")setProjectPage(null);},[railHidden,rawSurface]);
   const projectDetailEpoch=useRef(0);
   const projectDetailOwner=JSON.stringify([assistant.snapshot?.context||"",projectSelection?.id||""]);
   const projectDetailOwnerRef=useRef(projectDetailOwner);
@@ -1401,6 +1412,17 @@ export function App() {
   const [sessionInbox, setSessionInbox] = useState<InboxItem[]>([]);
   const [inboxLoading,setInboxLoading]=useState(true);
   const [promptError, setPromptError] = useState<string | null>(null);
+  const [submittingApproval, setSubmittingApproval] = useState<PromptIdentity>();
+  const approvalReply = useRef<{ prompt: PromptIdentity; timer: number }>();
+  const clearApprovalReply = useCallback((prompt?: PromptIdentity) => {
+    const pending = approvalReply.current;
+    if (!pending || (prompt && !samePrompt(prompt, pending.prompt))) return;
+    window.clearTimeout(pending.timer);
+    approvalReply.current = undefined;
+    setSubmittingApproval(undefined);
+  }, []);
+  useEffect(() => { clearApprovalReply(); }, [sessionId, clearApprovalReply]);
+  useEffect(() => () => window.clearTimeout(approvalReply.current?.timer), []);
   const rejectedPrompt = useRef<PromptIdentity | undefined>(undefined);
   const acceptedPrompts = useRef({ sessionId, ids: new Set<string>() });
   if (acceptedPrompts.current.sessionId !== sessionId)
@@ -1418,7 +1440,7 @@ export function App() {
   const inboxLoad = useRef(0);
   const sessionEntryReadyRef = useRef(false);
   const refreshPending = useCallback(async (userInitiated=false) => {
-    if (!sessionEntryReadyRef.current) return;
+    if (!sessionEntryReadyRef.current || currentSessionId.current !== sessionId) return;
     const request = ++inboxLoad.current;
     setInboxLoading(true);
     try {
@@ -1789,9 +1811,11 @@ export function App() {
   const workJudgment = workJudgmentSession?.sessionId === sessionId && workJudgmentSession.owner === draftOwner
     ? workJudgmentSession : undefined;
   const [workReadRequest, setWorkReadRequest] = useState<{ sessionId: string; owner: string; key: number }>();
-  const openWorkJudgment = () => setWorkReadRequest(request => ({
-    sessionId, owner: draftOwner, key: (request?.key ?? 0) + 1,
-  }));
+  const openWorkJudgment = () => {
+    setHudOpen(false);
+    setJudgmentPanelSession(sessionId);
+    setWorkReadRequest(request => ({ sessionId, owner: draftOwner, key: (request?.key ?? 0) + 1 }));
+  };
   const projectAssistantSurface = rawSurface === "project-assistant";
   const projectAssistantLoginDraft=useRef<ComposerDraft|null>(null);
   const projectAssistantDraft = useRef<{owner:string;draft:{current:ComposerDraft}}>({owner:draftStorageOwner,draft:{current:{text:"",attachments:[]}}});
@@ -1864,7 +1888,11 @@ export function App() {
         accountAccess.current === access && access.ready && wallIdentity.current === verifiedDraftSubject);
       const receipt = draftReceipts.current;
       const receiptSession = employeeSlot ? employeeSessionId : sessionId;
-      if (receipt?.access === accountAccess.current && receipt.sessionId === receiptSession) {
+      if (employeeSlot && managedMessageScope && employeeDetail?.project.messages) {
+        const keys = employeeDetail.project.messages.flatMap(row =>
+          row.frm === "user" && row.to === selectedEmployee?.id && row.refs?.request_key ? [row.refs.request_key] : []);
+        composerDraft.observeReceipts(managedMessageScope, new Set(keys), true);
+      } else if (receipt?.access === accountAccess.current && receipt.sessionId === receiptSession) {
         composerDraft.observeReceipts(receiptSession, receipt.ids, receipt.ready);
       }
     }
@@ -1893,6 +1921,7 @@ export function App() {
     transcriptHistory.current={account:current.account,generation:current.generation+1,sessionId:null};
   },[]);
   const [assistantOpenError, setAssistantOpenError] = useState(false);
+  const assistantOpenRequest=useRef<number|null>(null);
   const assistantNeedsName = assistant.snapshot?.authenticated === true && !assistant.snapshot.identity;
   // D1 (owner decision 2026-09-16): the FIRST screen never asks the user to configure a
   // folder. Only a project-scoped persona gates — and that gate is about PROJECT BINDING,
@@ -1945,10 +1974,12 @@ export function App() {
   // Latched so a later reconnect never replays the splash.
   const [bootFinale, setBootFinale] = useState(false);
   const finaleStarted = useRef(false);
+  const memberReadingId = managedMessageScope || employeeSessionId;
   const reading = useConversationReading({
-    account:draftOwner, sessionId:rawSurface==="employee"?employeeSessionId:sessionId,
+    account:draftOwner, sessionId:rawSurface==="employee"?memberReadingId:sessionId,
     visible:surface==="session"&&!railMaximized&&uiReady&&!bootFinale&&!booting,
-    scrollRef,items,streaming,ready:rawSurface==="employee"?employeeHistoryReady:!activeOpeningHistory,
+    scrollRef,items:managedMessageScope ? employeeDetail?.project.messages : items,streaming,
+    ready:rawSurface==="employee" ? !!managedMessageScope || employeeHistoryReady : !activeOpeningHistory,
     explicitPosition:rawSurface==="employee"&&employeeRecordSelection?.account===draftOwner&&employeeRecordSelection?.projectId===projectSelection?.id
       &&employeeRecordSelection?.memberId===selectedEmployeeId?employeeRecordSelection?.key:undefined,
   });
@@ -1957,8 +1988,8 @@ export function App() {
   const deferEmployeeRecord=useCallback((target:RecordTarget)=>{
     const owner=employeeRecordOwner.current;
     if(!owner.active||owner.account!==draftOwner||owner.projectId!==target.projectId||owner.memberId!==target.memberId)return ()=>{};
-    return reading.deferContent(draftOwner,employeeSessionId,target.sessionId);
-  },[draftOwner,employeeSessionId,reading.deferContent]);
+    return reading.deferContent(draftOwner,memberReadingId,target.sessionId);
+  },[draftOwner,memberReadingId,reading.deferContent]);
 
   // Clamp the rendered width to available room without overwriting what the user
   // chose. Expanding the window restores that preference, including preview width.
@@ -2610,6 +2641,9 @@ export function App() {
             started: Array.isArray(d.snapshot?.messages) && d.snapshot.messages.some((message: { role: string }) => message.role === "user"),
             receipt: d.snapshot?.work_judgment,
           } : undefined);
+          if (d.session_id === sessionId && typeof d.snapshot?.temporary === "boolean") {
+            setTemporarySession(current => d.snapshot.temporary ? sessionId : current === sessionId ? null : current);
+          }
           // Only a stable connection replenishes the budget; flapping must not loop forever.
           stableTimer=setTimeout(()=>{if(active)reconnectState.current.attempts=0;},30000);
           // A first viewer (including a browser reload) must also adopt live state;
@@ -2813,6 +2847,8 @@ export function App() {
               category: d.category,
               plannedJudgment: d.planned_judgment || undefined,
               standingTarget: d.standing_target || undefined,
+              reconfirmation: d.reconfirmation === "external_source",
+              externalSources: Array.isArray(d.external_sources) ? d.external_sources : undefined,
               // 阶段 15B 交付 2c/2b: the reviewer's own reason for hesitating, and our records
               // about the files this action names. Both are optional — an action that never
               // reached the reviewer, or names no file we know, simply carries neither.
@@ -2987,8 +3023,18 @@ export function App() {
           }
           if (d.code === "prompt_response_rejected") {
             if (d.session_id === sessionId) {
-              rejectedPrompt.current = readPromptIdentity(d, d.prompt_kind, sessionId);
-              showPromptResponseError(d.message || t("notice.promptRejected"),sessionId);
+              const identity = readPromptIdentity(d, d.prompt_kind, sessionId);
+              if (identity) clearApprovalReply(identity);
+              rejectedPrompt.current = identity;
+              if (d.prompt_unavailable === true && identity) {
+                setItems(items => items.filter(item =>
+                  !isPromptItem(item) || isResolvedPrompt(item) || !samePrompt(item.prompt, identity)));
+                setSessionInbox(rows => rows.filter(row =>
+                  row.id !== identity.prompt_id || row.session_id !== identity.session_id));
+                void refreshPending();
+              } else {
+                showPromptResponseError(d.message || t("notice.promptRejected"), sessionId);
+              }
             }
             break;
           }
@@ -3006,6 +3052,7 @@ export function App() {
                           client_text_invalid: "notice.inputTextInvalid",
                           client_attachments_invalid: "notice.inputAttachmentsInvalid",
                           client_skill_invalid: "notice.inputSkillInvalid",
+                          client_temporary_mode_locked: "notice.inputTemporaryModeLocked",
                           client_turn_in_flight: "notice.inputTurnInFlight",
                           client_message_type_unknown: "notice.inputTypeUnknown",
                           ws_rate_limited: "notice.inputRateLimited",
@@ -3018,6 +3065,7 @@ export function App() {
         case "prompt_response_accepted": {
           const identity = readPromptIdentity(d, d.prompt_kind, sessionId);
           if (!identity) break;
+          clearApprovalReply(identity);
           acceptedPrompts.current.ids.add(promptKey(identity));
           inboxLoad.current++;
           const currentPlan = [...promptItemsRef.current].reverse().find((item) => item.kind === "planreq" && !item.resolved);
@@ -3242,7 +3290,17 @@ export function App() {
       if (!prompt || !socket || socket !== sessionRef.current ||
           prompt.session_id !== currentSessionId.current)
         throw new Error(t("composer.promptStale"));
+      if (samePrompt(approvalReply.current?.prompt, prompt)) return;
       respond(socket, prompt);
+      if (prompt.prompt_kind === "approval") {
+        clearApprovalReply();
+        const timer = window.setTimeout(() => {
+          clearApprovalReply(prompt);
+          void refreshPending();
+        }, MESSAGE_ACK_TIMEOUT_MS);
+        approvalReply.current = { prompt, timer };
+        setSubmittingApproval(prompt);
+      }
       // Only the exact server acknowledgement may remove the request.
     } catch (error) {
       rejectedPrompt.current = prompt;
@@ -3587,7 +3645,6 @@ export function App() {
         const nextCount = Number(d.pending_count ?? d.count ?? d.added_count ?? 0);
         if (Number.isFinite(nextCount)) {
           setSoulCandidateCount(nextCount);
-          if (nextCount > 0) setSoulCandidateDismissed(false);
         }
         window.dispatchEvent(new CustomEvent("coworker:soul-candidates-updated", { detail: msg.data }));
         return;
@@ -3701,8 +3758,22 @@ export function App() {
   };
   const openAssistant = async () => {
     const context = assistant.snapshot?.context;
+    if (rawSurface === "employee") {
+      setProjectPage(null);setAssistantTaskId(null);
+      const known=context?knownAssistantConversation(context):undefined;
+      if (known) {
+        if (known.session_id===sessionId && renderedConversation?.sid===sessionId && renderedConversation.owner===context) {
+          ++assistantNavigation.current;
+          setSurface("session");
+        } else await selectSession(known.session_id,known.workspace||"","cowork");
+        return;
+      }
+      // Show the assistant's existing loading surface while resolving the conversation.
+      setSurface("super-assistant");
+    }
     if (!context || !assistant.snapshot?.identity) { setSurface("super-assistant"); return; }
     const navigation = ++assistantNavigation.current;
+    assistantOpenRequest.current=navigation;
     setAssistantOpenError(false);
     try {
       const conversation = await openAssistantConversation(context);
@@ -3714,10 +3785,12 @@ export function App() {
     } catch {
       if (navigation !== assistantNavigation.current) return;
       setAssistantOpenError(true); setSurface("super-assistant");
+    } finally {
+      if (assistantOpenRequest.current===navigation) assistantOpenRequest.current=null;
     }
   };
   useEffect(() => {
-    if (accountReady && !sessionRestoring && surface === "super-assistant" && assistantLanding.tab === "conversation" && !assistantTaskId && !assistantOpenError && assistant.snapshot?.identity && assistant.snapshot?.context) void openAssistant();
+    if (accountReady && !sessionRestoring && surface === "super-assistant" && assistantLanding.tab === "conversation" && !assistantTaskId && !assistantOpenError && assistantOpenRequest.current===null && assistant.snapshot?.identity && assistant.snapshot?.context) void openAssistant();
     // Route entry, not a polling loop; failures remain visible for explicit retry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accountReady, sessionRestoring, surface, assistant.snapshot?.context, assistant.snapshot?.identity?.id]);
@@ -4220,8 +4293,6 @@ export function App() {
     setSurface("kdna");
   }, [kdnaScope]);
   useEffect(() => {
-    setEphemeral(false);
-    setSoulMuted(false);
     setTurnReadTrace(null);
     setTurnPersonalContextTrace(null);
   }, [sessionId, draftOwner]);
@@ -4551,6 +4622,7 @@ export function App() {
                       (socket, identity) => socket.respondDirectory(granted, path, writable, identity))} />
                 ) : !unattended && pendingApproval?.kind === "approval" ? (
                   <ApprovalCard key={promptKey(pendingApproval.prompt)} item={pendingApproval}
+                    submitting={!!pendingApproval.prompt && samePrompt(submittingApproval, pendingApproval.prompt)}
                     onChooseJudgment={target=>
                       respondToPrompt(pendingApproval.prompt,promptSession,(socket,identity)=>{
                         socket.approve("deny",identity);
@@ -4595,6 +4667,9 @@ export function App() {
                 }
                 </>
   );
+  const assistantQuestionOpen = assistantConversation && sessionEntryReady &&
+    ((!unattended && !!pendingQuestion && !pendingPlan && !pendingDirReq && !pendingApproval) ||
+      ((!pendingQuestion || unattended) && sessionInbox[0]?.kind === "question"));
   const assistantPendingCount = new Set([...sessionInbox.map(item=>item.id), ...[pendingPlan, pendingDirReq, pendingApproval, pendingQuestion].flatMap(item=>item && isPromptItem(item) && item.prompt ? [item.prompt.prompt_id] : [])]).size;
   // Role identity changes content and access, never the shared input or browsing layout.
   // 面值 → 门槛输入：**只有同一个 `objectViewOf()` 判**（渲染处只消费）。
@@ -4653,23 +4728,12 @@ export function App() {
     !assistantConversation &&
     !projectAssistantSurface &&
     !employeeSurface;
+  const canChooseTemporary = regularWorkSessionSurface && firstScreenActive && !running;
   const composerNode = (
             <Composer
               key={JSON.stringify([composerSlotKey, restoredDraftRevision])}
               draftIdentity={projectAssistantSurface?`project-assistant:${draftOwner}`:employeeSurface?employeeDraftKey:undefined}
               retainedDraft={composerDraft}
-              judgmentSlot={workJudgment && composerDraft && regularWorkSessionSurface && (
-                <WorkJudgmentControl key={sessionId} draft={composerDraft.current.judgment} receipt={workJudgment.receipt}
-                  allowProtected targetModel={composerModel}
-                  readRequest={workReadRequest?.sessionId === sessionId && workReadRequest.owner === draftOwner ? workReadRequest.key : undefined}
-                  editable={!running} onDraft={judgment => {
-                    composerDraft.current = { ...composerDraft.current, judgment };
-                  }} />
-              )}
-              ephemeral={regularWorkSessionSurface ? ephemeral : false}
-              onToggleEphemeral={regularWorkSessionSurface ? () => setEphemeral((v) => !v) : undefined}
-              soulMuted={regularWorkSessionSurface ? soulMuted : false}
-              onToggleSoulMuted={regularWorkSessionSurface ? () => setSoulMuted((v) => !v) : undefined}
               dictationOwner={projectAssistantSurface?"":dictationOwner}
               onDictationStart={()=>{if(composerDraft)voiceDrafts.current.set(dictationOwner,{draft:composerDraft,workspace:workspace||"",agent,project:employeeSurface?projectSelection:null});}}
               canReturnToDictation={owner=>owner===VOICE_TEST_OWNER || !!(voiceConversation(owner,draftOwner) && (voiceDrafts.current.has(owner)||sessions.some(row=>row.session_id===voiceConversation(owner,draftOwner))))}
@@ -4845,11 +4909,11 @@ export function App() {
       )}
       <Sidebar
         assistantName={assistant.snapshot?.identity?.name}
-        assistantActive={!kdnaMode && (surface === "super-assistant" || (surface === "session" && assistantConversation))}
+        assistantActive={!kdnaMode && (rawSurface === "super-assistant" || (rawSurface === "session" && assistantConversation))}
         onOpenAssistant={() => {
           // Reopening the assistant returns to the same conversation. Preferences
           // live in its More control, never behind a second rail click.
-          if (surface === "session" && assistantConversation) return;
+          if (rawSurface === "session" && assistantConversation) return;
           void openAssistant();
         }}
         agent={agent}
@@ -4897,6 +4961,7 @@ export function App() {
         kdnaRecent={kdnaRecent.scope === kdnaScope ? kdnaRecent.assets : []}
         kdnaActiveView={kdnaMode ? kdnaNavigationView(kdnaCurrentView) : undefined}
         kdnaReaderTabCount={kdnaReaderTabCount}
+        kdnaPendingInsights={soulCandidateCount}
         onNavigateKdna={(view) => { setKdnaAssetRequest(value => ({key:value.key+1,view,scope:kdnaScope})); setSurface("kdna"); }}
         onOpenKdnaLocalReader={() => { setKdnaAssetRequest(value => ({key:value.key+1,view:"reader",scope:kdnaScope})); setSurface("kdna"); }}
         onCreateKdna={() => { setKdnaAssetRequest(value => ({key:value.key+1,view:"create",scope:kdnaScope})); setSurface("kdna"); }}
@@ -4913,6 +4978,10 @@ export function App() {
         onOpenTasks={() => setSurface("tasks")}
         companionEdge={productCapabilities.companion_edge}
         onOpenProject={(id, taskId, memberId) => { setProjectSelection({id, taskId, memberId}); setSurface("employee"); }}
+        onOpenProjectDetails={(id,memberId)=>{
+          setProjectSelection(current=>rawSurface==="employee"&&current?.id===id?current:{id,memberId});
+          setSurface("employee");openProjectPage(id);
+        }}
         updateCenterActive={surface === "updates"}
         collapsed={navCollapsed}
         sessionActive={surface === "session"}
@@ -5352,16 +5421,16 @@ export function App() {
                   className="session-right"
                   onPointerDown={(e) => e.stopPropagation()}
                 >
-                  {employeeSurface && <button className="session-action-btn" aria-label={t("employeeView.more")} title={t("employeeView.more")} onClick={() => setSurface("employees")}><Icon name="moreHorizontal" size={18} /></button>}
-                  {employeeSurface&&subjectOfProjectDetail(employeeDetail,selectedEmployeeId)==="coordinator"&&projectSelection&&<button type="button" className="session-text-action" data-testid="project-home-open" aria-label={t("projectHome.title")} title={t("projectHome.title")} onClick={event=>{event.currentTarget.focus({preventScroll:true});openProjectPage(projectSelection.id);}}><Icon name="folder" size={18}/><span>{t("projectHome.title")}</span></button>}
                   {assistantConversation && !employeeSurface ? <div className="session-role-actions" ref={setAssistantActionsTarget} /> : <ResidentHead
-                    /* **Owner 23:0x**：员工面＝会话页那一套形状，只是"概览"换成**他的**那一栏信息
-                       （任务／产物／这些面）。所以这颗钮在员工面上开合的是 `EmployeePanel`，
-                       应用级的概览（HUD）仍由 ⌘⇧I 到达。 */
-                    hudOpen={employeeSurface ? employeePanelOpen : hudOpen}
-                    onToggleHud={() => (employeeSurface ? setEmployeePanelOpen((open) => !open) : setHudOpen((open) => !open))}
-                    openLabel={employeeSurface ? t("employeeView.panelShow") : undefined}
-                    closeLabel={employeeSurface ? t("employeeView.panelCollapse") : undefined}
+                    hudOpen={employeeSurface ? !!projectPage : hudOpen}
+                    onToggleHud={() => {
+                      if (!employeeSurface) setHudOpen(open=>!open);
+                      else if (projectPage) closeProjectPage();
+                      else if (projectSelection) openProjectPage(projectSelection.id);
+                    }}
+                    openLabel={employeeSurface ? t("employeeView.projectPanelOpen") : undefined}
+                    closeLabel={employeeSurface ? t("employeeView.projectPanelClose") : undefined}
+                    controls={employeeSurface && projectPage ? "project-home-panel" : undefined}
                   />}
                   {/* D18 kept: the conversation's own controls (search / history / panel) stay tied
                       to a conversation that has history. Mirrors the strip's own cluster too: a
@@ -5375,7 +5444,36 @@ export function App() {
                   data-testid="session-actions"
                   onPointerDown={(e) => e.stopPropagation()}
                 >
-                  {(hasHistory || activeOpeningHistory) && (
+                  {canChooseTemporary && (
+                    <button type="button" className="session-action-btn session-text-action"
+                      data-testid="session-temporary-toggle" aria-pressed={ephemeral}
+                      aria-label={t("composer.ephemeralToggle")}
+                      title={t("composer.ephemeralTitle")}
+                      onClick={() => { setTemporarySession(ephemeral ? null : sessionId); setMutedSoulSession(null); }}>
+                      <Icon name="clock" size={15} />
+                      <span>{t("composer.ephemeralToggle")}</span>
+                    </button>
+                  )}
+                  {regularWorkSessionSurface && ephemeral && !canChooseTemporary && (
+                    <span className="session-temporary-status" title={t("composer.ephemeralTitle")}
+                      data-testid="session-temporary-status">
+                      <Icon name="clock" size={14} />
+                      <span>{t("composer.ephemeralStatus")}</span>
+                    </span>
+                  )}
+                  {regularWorkSessionSurface && (
+                    <button type="button" className="session-action-btn session-text-action" ref={judgmentPanelToggle}
+                      data-testid="work-judgment-panel-toggle" aria-controls="session-judgment-panel"
+                      aria-label={t("workJudgment.panelTitle")} title={t("workJudgment.panelTitle")}
+                      aria-expanded={judgmentPanelOpen && !railMaximized} onClick={() => {
+                        if (judgmentPanelOpen) closeJudgmentPanel();
+                        else { setHudOpen(false); setJudgmentPanelSession(sessionId); }
+                      }}>
+                      <Icon name="diamond" size={15} />
+                      <span>{t("workJudgment.panelTitle")}</span>
+                    </button>
+                  )}
+                  {!employeeSurface && (hasHistory || activeOpeningHistory) && (
                   <button
                     className="session-action-btn"
                     data-testid="session-action-search"
@@ -5396,7 +5494,7 @@ export function App() {
                   {/* 历史 (step 12 / D22): this conversation's turns. The button exists only when
                       there IS a turn — a conversation that has only produced prompts, or none at
                       all, gets no button rather than one that opens an empty shell. */}
-                  {turnIndex.length > 0 && (
+                  {!employeeSurface && turnIndex.length > 0 && (
                     <button
                       className="session-action-btn"
                       data-testid="session-action-history"
@@ -5415,7 +5513,7 @@ export function App() {
                   {/* WF-42 后半: the local preview this session is serving. Like the history button
                       above, the door appears only when there is something behind it — a session
                       that never started a preview gets no button instead of an empty frame. */}
-                  {preview?.running && preview.url && (
+                  {!employeeSurface && preview?.running && preview.url && (
                     <button
                       className="session-action-btn"
                       data-testid="session-action-preview"
@@ -5430,7 +5528,7 @@ export function App() {
                       <Icon name="file" size={18} />
                     </button>
                   )}
-                  {hasBrowserActivity && (
+                  {!employeeSurface && hasBrowserActivity && (
                     <button
                       className="session-action-btn"
                       data-testid="session-action-browser"
@@ -5441,7 +5539,7 @@ export function App() {
                       <Icon name="globe" size={18} />
                     </button>
                   )}
-                  <button
+                  {!employeeSurface && <button
                     className="session-action-btn"
                     data-testid="session-action-drawer"
                     aria-label={t("chatDrawer.drawerBtnLabel")}
@@ -5450,7 +5548,7 @@ export function App() {
                     onClick={() => openChatDrawer("history")}
                   >
                     <Icon name="book" size={18} />
-                  </button>
+                  </button>}
                   {(
                     <button
                       className="session-action-btn"
@@ -5458,7 +5556,7 @@ export function App() {
                       aria-label={t("shell.togglePanel")}
                       title={t("shell.togglePanel")}
                       aria-pressed={!railHidden}
-                      onClick={event=>{event.currentTarget.focus({preventScroll:true});setRailOpen(railHidden);}}
+                      onClick={event=>{event.currentTarget.focus({preventScroll:true});if (railHidden) setProjectPage(null);setRailOpen(railHidden);}}
                     >
                       <Icon name="sidebarRight" size={18} />
                     </button>
@@ -5469,7 +5567,7 @@ export function App() {
                       most was the empty one. One door, every state: the card it opens is still a
                       FLOATING overlay (`.hud-panel` is absolute), so opening it changes no layout,
                       and ⌘⇧I still does the same thing from every state. */}
-                  {historyOpen && turnIndex.length > 0 && (
+                  {!employeeSurface && historyOpen && turnIndex.length > 0 && (
                     <TurnHistoryMenu
                       turns={turnIndex}
                       sessionId={sessionId}
@@ -5560,11 +5658,26 @@ export function App() {
                   key={employeeDraftKey}
                   detail={employeeDetail}
                   memberId={selectedEmployeeId || ""}
-                  hasConversation={!!employeeSessionId}
+                  assistantName={assistant.snapshot?.identity?.name}
+                  onContactAssistant={() => void openAssistant()}
+                  onOpenMember={id => setProjectSelection({id:employeeDetail.project.id, memberId:id})}
                   showHeader={false}
-                  onRenameHint={() => setSurface("employees")}
+                  conversation={employeeHistoryReady ? {sessionId:employeeSessionId,items,render:(part,tail)=>(
+                      <ArtifactOpenContext.Provider value={path=>{
+                        if(employeeAccess.current.sessionId!==employeeSessionId)return;
+                        setSourceArtifact({sessionId:employeeSessionId,path,key:Date.now(),context:railContextKey});setRailOpen(true);
+                      }}>
+                        <Transcript items={part} running={tail && employeeSessionReady && running} onRetry={tail&&employeeSessionReady?retry:undefined} sessionId={sessionId}
+                          onApprove={(decision) => respondToPrompt(pendingApproval?.kind === "approval" ? pendingApproval.prompt : undefined,
+                            promptSession, (socket, identity) => socket.approve(decision, identity))}
+                          onRemember={employeeSessionReady?statement => savePersonalMemory(statement, sessionId):undefined}
+                          onQuote={text => prefillComposer(quotePrefill(text))} lastTurnMs={tail?lastTurnMs:undefined}
+                          streamingText={tail&&liveStreamMode === "quiet" ? streaming : undefined} />
+                      </ArtifactOpenContext.Provider>
+                  )} : undefined}
                   recordSelection={employeeRecordSelection?.account===draftOwner&&(!employeeSessionId||employeeSessionId===sessionId)?employeeRecordSelection:undefined}
                   recordReadings={employeeReadingRows}
+                  onRecordToggle={reading.holdPosition}
                   onRecordLoading={deferEmployeeRecord}
                   onRecordPositioned={receipt=>{
                     const owner=employeeRecordOwner.current;
@@ -5580,31 +5693,22 @@ export function App() {
                   responseTarget={recordResponseTarget}
                 >
                   {startWorkError?.projectId===projectSelection?.id&&<p role="alert">{startWorkError?.text}</p>}
-                  {memberBinding.status!=="ready" && <div className="employee-stream-status" role={memberBinding.status==="failed"?"alert":"status"}>
-                    <p>{memberBinding.status==="readonly"?t("employeeView.conversationReadOnly"):memberBinding.error||t("employeeView.conversationConnecting")}</p>
+                  {!managedEmployee && memberBinding.status!=="ready" && <div className="employee-stream-status" role={memberBinding.status==="failed"?"alert":"status"}>
+                    <p>{memberBinding.status === "readonly"
+                      ? t("employeeView.conversationReadOnly")
+                      : memberBinding.error || t("employeeView.conversationConnecting")}</p>
                     {memberBinding.status==="failed"&&<button className="assistant-text-button" onClick={memberBinding.retry}>{t("common.retry")}</button>}
                   </div>}
                   {!employeeSessionId ? null
                     : !employeeHistoryReady ? <div className="employee-stream-status" role={employeeHistory?.status === "failed" ? "alert" : "status"}>
                       <p>{t(employeeHistory?.status === "failed" ? "employeeView.loadFailed" : "employeeView.loading")}</p>
                       {employeeHistory?.status === "failed" && <button className="assistant-text-button" onClick={() => void selectSession(employeeSessionId, employeeDetail.project.workspace || "", "", true)}>{t("common.retry")}</button>}
-                    </div> : <div data-testid="employee-conversation" data-session-id={employeeSessionId}>
-                      <ArtifactOpenContext.Provider value={path=>{
-                        if(employeeAccess.current.sessionId!==employeeSessionId)return;
-                        setSourceArtifact({sessionId:employeeSessionId,path,key:Date.now(),context:railContextKey});setRailOpen(true);
-                      }}><Transcript items={items} running={employeeSessionReady && running} onRetry={employeeSessionReady?retry:undefined} sessionId={sessionId}
-                        onApprove={(decision) => respondToPrompt(pendingApproval?.kind === "approval" ? pendingApproval.prompt : undefined,
-                          promptSession, (socket, identity) => socket.approve(decision, identity))}
-                        onRemember={employeeSessionReady?statement => savePersonalMemory(statement, sessionId):undefined}
-                        onQuote={text => prefillComposer(quotePrefill(text))} lastTurnMs={lastTurnMs}
-                        flashItem={flashItem} onOpenJudgment={() => focusRailTab("kdna")}
-                        onOpenBrowser={() => focusRailTab("browser")}
-                        streamingText={liveStreamMode === "quiet" ? streaming : undefined} />
+                    </div> : <>
                       <AssistantActivity items={items} todo={todo} running={running} pending={assistantPending}
                         compacting={compacting} streaming={!!streaming} subagents={subagentsRunning} startedAt={turnStartedAt}
-                        onRespond={focusResponses} /></ArtifactOpenContext.Provider>
+                        onRespond={focusResponses} />
                       {streaming && liveStreamMode === "answer" && <div className="transcript"><div className="bubble-assistant"><Markdown text={streaming} /><span className="stream-cursor">▍</span></div></div>}
-                    </div>}
+                    </>}
                 </EmployeeView>
               ) : activeOpeningHistory ? (
                 <div className="employee-stream-status" role={activeOpeningHistory.status === "failed" ? "alert" : "status"}>
@@ -5662,6 +5766,7 @@ export function App() {
                     onApprove={(decision) => respondToPrompt(pendingApproval?.kind === "approval" ? pendingApproval.prompt : undefined,
                       promptSession, (socket, identity) => socket.approve(decision, identity))}
                     running={running}
+                    activity={assistantConversation ? { pending: assistantPending, compacting, streaming: !!streaming } : undefined}
                     onRetry={retry}
                     sessionId={sessionId}
                     replyArtifacts={!!replyArtifactSession}
@@ -5683,9 +5788,6 @@ export function App() {
                     onQuote={(text) => prefillComposer(quotePrefill(text))}
                     // …and the finished turn's duration rides the last answer's identity row.
                     lastTurnMs={lastTurnMs}
-                    // D7 ①: the per-turn judgment the answer's own turn actually carried.
-                    // Its door is the existing 判断 view — the same tab the header chip and
-                    // the panel's section already open; no second standing control appears.
                     // Step 12 (D22): …and the bubble the history popover just jumped to.
                     flashItem={flashItem}
                     liveReadTrace={liveReadTrace}
@@ -5693,11 +5795,18 @@ export function App() {
                     onOpenCitation={openCitationInReader}
                     onOpenSoulTopic={(topicId) => openSoulScreen(topicId)}
                     soulMuted={regularWorkSessionSurface ? soulMuted : false}
-                    onToggleSoulMuted={regularWorkSessionSurface ? () => setSoulMuted((v) => !v) : undefined}
-                    onOpenJudgment={assetId => {
-                      if (assetId && workJudgment?.receipt?.selection?.asset_id === assetId) openWorkJudgment();
-                      else if (assetId) openCitationInReader({ assetId });
-                      else focusRailTab("kdna");
+                    onToggleSoulMuted={regularWorkSessionSurface ? toggleSoulMuted : undefined}
+                    onOpenJudgment={judgment => {
+                      if (judgment.asset_id) {
+                        openCitationInReader({
+                          assetId: judgment.asset_id,
+                          version: judgment.version ?? undefined,
+                          judgmentId: judgment.judgment_ids?.find(id => id !== "*"),
+                          title: judgment.title,
+                        });
+                      } else {
+                        focusRailTab("kdna");
+                      }
                     }}
                     onCorrectJudgment={assistantConversation ? undefined : ({ kdna, text, turnIndex: answerTurnIndex }) => {
                       const activeSel = workJudgment?.receipt?.selection;
@@ -5722,10 +5831,12 @@ export function App() {
                     streamingText={liveStreamMode === "quiet" ? streaming : undefined}
                   />
                   )}
-                  {assistantConversation&&<AssistantProjectUpdates key={assistant.snapshot?.context} connected={connected} onOpen={(id,taskId)=>{setProjectSelection({id,taskId});setSurface("employee");}}/>}
-                  {assistantConversation&&<AssistantActivity items={items} todo={todo} running={running} pending={assistantPending}
-                    compacting={compacting} streaming={!!streaming} subagents={subagentsRunning} startedAt={turnStartedAt}
-                    onRespond={focusResponses}/>}
+                  {assistantConversation && <AssistantProjectUpdates key={assistant.snapshot?.context} connected={connected}
+                    onOpen={(id, taskId) => { setProjectSelection({id, taskId}); setSurface("employee"); }}
+                    onOpenFile={(attemptId, path) => {
+                      setSourceArtifact({sessionId:attemptId, path, key:Date.now(), context:railContextKey});
+                      setRailOpen(true);
+                    }} />}
                   {/* Live thinking (reasoning models): a quiet collapsed block that streams the
                       trace for anyone who expands it; folds into the answer's disclosure when
                       the message finalizes. */}
@@ -5759,7 +5870,7 @@ export function App() {
             {/* Scrolled up while the transcript is still growing → offer the way back down.
                 Zero-height strip keeps the pill floating over the scroll area, above the
                 composer, without reserving layout space. */}
-            {!following && (running || !!streaming) && (
+            {!following && (running || !!streaming || !!managedMessageScope) && (
               <div className="relative h-0 z-10">
                 <button
                   className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-line bg-panel shadow-md text-[12px] text-muted hover:text-ink cursor-pointer whitespace-nowrap"
@@ -5818,7 +5929,18 @@ export function App() {
               {hasCurrentResponse && <div className="conversation-current-responses" data-session-id={sessionId}>{responseSlot}</div>}
               <div ref={setRecordResponseTarget} className="conversation-record-responses" data-testid="conversation-record-responses" />
             </section>
-            <div className="composer-dock" data-testid="composer-dock-full">{composerNode}</div>
+            {assistantQuestionOpen && running && <div className="assistant-question-actions">
+              <button type="button" className="assistant-text-button" onClick={() => void interrupt()}
+                disabled={stoppingSessionId === sessionId || stoppingSessionId === "__all__"}>{t("composer.stop")}</button>
+            </div>}
+            <div className="composer-dock" data-testid="composer-dock-full" hidden={assistantQuestionOpen}>
+              {employeeSurface && managedEmployee && selectedEmployee && composerDraft instanceof WorkTextDraft
+                ? <ProjectMemberComposer key={JSON.stringify([employeeDraftKey, restoredDraftRevision])}
+                    projectId={employeeDetail.project.id} memberId={selectedEmployee.id} name={employeeTitle}
+                    writable={canMessageManagedMember} draft={composerDraft} onRefresh={refreshRailBoard}
+                    onSendStart={followLatest}/>
+                : composerNode}
+            </div>
             </div>{/* /main-column: shared transcript and input column */}
             {assistantConversation && !employeeSurface && <AssistantSessionPanel
               visible={!kdnaMode && !railMaximized} actionsTarget={assistantActionsTarget}
@@ -5848,7 +5970,7 @@ export function App() {
           onOpenMemorySettings={() => openSettings("memory")}
           onOpenKdnaLibrary={() => { setKdnaLibraryKey((k) => k + 1); setSurface("kdna"); }}
           onOpenInbox={(id,taskId)=>{setInboxFocusId(id);setInboxReturnTaskId(taskId || null);setSurface("inbox");}}/>} />}
-        {hudOpen && !activeOpeningHistory && !assistantConversation && !employeeSurface && (
+        {hudOpen && !judgmentPanelOpen && !activeOpeningHistory && !assistantConversation && !employeeSurface && (
           <HudPanel
             visible={!kdnaMode && !railMaximized}
             onClose={() => setHudOpen(false)}
@@ -5867,63 +5989,103 @@ export function App() {
           />
         )}
 
-            {/* 员工面自己的面板（Owner 22:5x）：贴在内容列的右边缘，可收起；
-                它**不占**最右边那个共享显示区——面板里的门点开时才把那个面交给共享显示区。 */}
-            {employeeSurface && (
-              /* 面板属于**这个面**（不是"必须选中了某个人"）：载荷还没到、或这个项目暂时没有成员时，
-                 它照样在（看板/更多门照样可达）——**能力不因缺人而消失**。 */
-              (
-                <EmployeePanel
-                  visible={employeePanelOpen && !railMaximized && !kdnaMode}
-                  key={`${projectSelection?.id || ""}:${selectedEmployeeId || ""}`}
-                  onClose={() => setEmployeePanelOpen(false)}
-                  detail={employeeDetail}
-                  subject={subjectOfProjectDetail(employeeDetail, selectedEmployeeId)}
-                  memberId={selectedEmployeeId}
-                  awaitingCount={employeeSessionReady ? sessionInbox.length : 0}
-                  onOpenResponses={() => {
-                    const origin={...employeeRecordOwner.current};
-                    setEmployeePanelOpen(false);
-                    requestAnimationFrame(() => {
-                      const current=employeeRecordOwner.current;
-                      if(!current.active||current.account!==origin.account||current.projectId!==origin.projectId||current.memberId!==origin.memberId)return;
-                      focusResponses();
-                    });
+            {regularWorkSessionSurface && (
+              <aside id="session-judgment-panel" className="session-judgment-panel"
+                hidden={!judgmentPanelOpen || railMaximized} aria-labelledby="session-judgment-title"
+                onKeyDown={event => {
+                  if (event.key !== "Escape" || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
+                  event.preventDefault(); event.stopPropagation(); closeJudgmentPanel();
+                }}>
+                <header>
+                  <h2 id="session-judgment-title">{t("workJudgment.panelTitle")}</h2>
+                  <button type="button" className="session-action-btn" ref={judgmentPanelClose}
+                    aria-label={t("common.close")} onClick={closeJudgmentPanel}>×</button>
+                </header>
+                <div className="session-judgment-content">
+                  {(!workJudgment || (running && !workJudgment.receipt)) && (
+                    <p className="session-judgment-status" role="status">{t("workJudgment.panelLoading")}</p>
+                  )}
+                  {workJudgment && composerDraft && (
+                    <WorkJudgmentControl key={sessionId} draft={composerDraft.current.judgment} receipt={workJudgment.receipt}
+                      allowProtected targetModel={composerModel}
+                      readRequest={workReadRequest?.sessionId === sessionId && workReadRequest.owner === draftOwner ? workReadRequest.key : undefined}
+                      editable={!running} onDraft={judgment => {
+                        composerDraft.current = { ...composerDraft.current, judgment };
+                      }} />
+                  )}
+                  {ephemeral && (
+                    <div className="session-judgment-temporary">
+                      <p>{t(soulMuted ? "composer.ephemeralBannerMuted" : "composer.ephemeralBanner")}</p>
+                      <button type="button" className="btn" data-testid="ephemeral-soul-mute-toggle"
+                        onClick={toggleSoulMuted}>
+                        {t(soulMuted ? "composer.ephemeralSoulRestore" : "composer.ephemeralSoulMute")}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </aside>
+            )}
+
+            {projectPage && !railMaximized && !kdnaMode && (
+              <ProjectHomePanel onClose={closeProjectPage}>
+                <ProjectDetailView
+                  selection={projectPage}
+                  onBack={closeProjectPage}
+                  floating
+                  backLabel={t("employeeView.projectPanelClose")}
+                  onComposeFeedback={composeFeedback}
+                  feedbackContextKey={assistant.snapshot?.context||""}
+                  readingState={projectReadings.current.get(projectReadingKey)}
+                  onTitle={title=>setProjectPage(current=>current?.id===projectPage.id&&current.title!==title?{...current,title}:current)}
+                  onMember={memberId=>{
+                    setProjectSelection({id:projectPage.id,memberId});
+                    setSurface("employee");setProjectPage(null);
                   }}
-                  onOpenFace={tab=>{if(tab==="project"&&projectSelection)openProjectPage(projectSelection.id);else focusRailTab(tab);}}
-                  onOpenTask={(taskId) => {if(projectSelection)openProjectPage(projectSelection.id,taskId);}}
-                  /* 名单里点一个人 ⇒ **切到那个人的界面**（Owner 23:4x：点一下就是"查看"）。 */
-                  onOpenMember={(id) => setProjectSelection((prev) => prev ? { id: prev.id, memberId: id } : prev)}
-                  /* **D-17（Owner 2026-09-27 07:0x 裁）**：负责人面板的**加人／改名／删除**走 W3 那三条
-                     既有路由（软删归档／有活在跑 4xx＋原因／部分更新）。**成功就重读项目详情**（既有刷新路径）；
-                     **失败把后端那句话原样交回面板显示**（D-16：用户发起的动作不许"点了没反应"）。 */
-                  onAddMember={async (name, roleId) => {
-                    const projectId = projectSelection?.id;
-                    if (!projectId) return { ok: false, error: "" };
-                    const result = await addProjectMember(projectId, { name, role_id: roleId });
-                    if (result.ok) await refreshRailBoard();
-                    return { ok: result.ok, error: result.error };
+                  onOpenRecord={target=>{
+                    if(target.projectId!==projectPage.id)return;
+                    reading.holdPosition();
+                    setEmployeeRecordSelection({...target,key:++employeeRecordSequence.current,account:draftOwner});
+                    setProjectSelection({id:target.projectId,memberId:target.memberId});
+                    setRailMaximized(false);setSurface("employee");setProjectPage(null);
                   }}
-                  onRenameMember={async (memberId, name) => {
-                    const projectId = projectSelection?.id;
-                    if (!projectId) return { ok: false, error: "" };
-                    const result = await updateProjectMember(projectId, memberId, { name });
-                    if (result.ok) await refreshRailBoard();
-                    return { ok: result.ok, error: result.error };
+                  onViewArtifact={(source,path,record,taskTitle,protectedSource,backLabel)=>{
+                    const context=railContextKey;
+                    const onRevise=record&&employeeSessionReady&&projectSelection?.id===projectPage.id ? ()=>{
+                      if(!employeeAccess.current.ready||railContext.current!==context)return;
+                      prefillComposer(t("projectHome.modifyPrompt",{project:projectPage.title||projectPage.id,
+                        task:taskTitle||record.task_id,id:record.id,source,path,sha:record.sha256}));
+                    } : undefined;
+                    setSourceArtifact({sessionId:source,path,key:Date.now(),context,registered:true,protectedSource,
+                      provenance:record?.sha256,onRevise,returnTo:{label:backLabel,open:()=>{
+                        if(railContext.current!==context)return;
+                        setSourceArtifact(undefined);openProjectPage(projectPage.id);
+                      }}});
+                    setProjectPage(null);focusRailTab("artifacts");
                   }}
-                  onRemoveMember={async (memberId) => {
-                    const projectId = projectSelection?.id;
-                    if (!projectId) return { ok: false, error: "" };
-                    const result = await removeProjectMember(projectId, memberId);
-                    if (result.ok) await refreshRailBoard();
-                    // **B③（第 17 回合）**：把后端**同一个响应**里的"未完成的活改判为未指派"一起交回面板
-                    // （W3 语义：不许静默丢）；**第 18 回合**起面板把它**写在屏上**（归属那句），
-                    // `agent`（被移出的那个人）也一并交回——归属要说清"是谁的活变成了无主"。
-                    return { ok: result.ok, error: result.error, agent: result.agent,
-                             unassigned_tasks: result.unassigned_tasks };
-                  }}
+                  teamControls={employeeDetail?.project.id===projectPage.id&&subjectOfProjectDetail(employeeDetail,selectedEmployeeId)==="coordinator" && (
+                    <EmployeePanel teamOnly detail={employeeDetail} subject="coordinator" memberId={selectedEmployeeId}
+                      onOpenFace={tab=>{if(tab!=="project")focusRailTab(tab);}}
+                      onOpenTask={id=>openProjectPage(projectPage.id,id)}
+                      onOpenMember={memberId=>{setProjectSelection({id:projectPage.id,memberId});setProjectPage(null);}}
+                      onAddMember={async (name, roleId) => {
+                        const result=await addProjectMember(projectPage.id,{name,role_id:roleId});
+                        if(result.ok)await refreshRailBoard();
+                        return result;
+                      }}
+                      onRenameMember={async (memberId, name) => {
+                        const result=await updateProjectMember(projectPage.id,memberId,{name});
+                        if(result.ok)await refreshRailBoard();
+                        return result;
+                      }}
+                      onRemoveMember={async memberId => {
+                        const result=await removeProjectMember(projectPage.id,memberId);
+                        if(result.ok)await refreshRailBoard();
+                        return result;
+                      }}
+                    />
+                  )}
                 />
-              )
+              </ProjectHomePanel>
             )}
             </div>
             {/* 立项弹窗（定稿 §四／§9.2）：名字／目标／人／角色／判据 ＋ 只创建(默认)／创建并运行。 */}
@@ -5947,36 +6109,8 @@ export function App() {
               onHide: () => { previewDismissed.current = true; },
               onStop: stopPreview,
             } : undefined}
-            /* 「项目」这一面（Owner 23:2x）：项目详情**显示在这个显示区里**，不另开一整页。 */
             artifactIntent={sourceArtifact?.context===railContextKey?sourceArtifact:undefined}
-            projectTitle={projectPage?.title||projectPage?.id}
-            onProjectViewChange={setProjectViewOpen}
-            projectFace={projectPage ? (
-              <ProjectDetailView
-                onBack={() => setRailOpen(false)}
-                selection={projectPage}
-                onComposeFeedback={composeFeedback}
-                feedbackContextKey={assistant.snapshot?.context||""}
-                onOpenInbox={()=>setSurface("inbox")}
-                readingState={projectReadings.current.get(projectReadingKey)}
-                onTitle={title=>setProjectPage(current=>current?.id===projectPage.id&&current.title!==title?{...current,title}:current)}
-                onMember={memberId=>{setProjectSelection({id:projectPage.id,memberId});setSurface("employee");}}
-                onOpenRecord={target=>{
-                  if(target.projectId!==projectPage.id)return;
-                  reading.holdPosition();
-                  setEmployeeRecordSelection({...target,key:++employeeRecordSequence.current,account:draftOwner});
-                  setProjectSelection({id:target.projectId,memberId:target.memberId});
-                  setRailMaximized(false);
-                  setSurface("employee");
-                }}
-                onComposeArtifact={employeeSurface&&projectSelection?.id===projectPage.id&&employeeSessionReady?(record,source,taskTitle)=>{
-                  prefillComposer(t("projectHome.modifyPrompt",{project:projectPage.title||projectPage.id,task:taskTitle,id:record.id,source,path:record.path,sha:record.sha256}));
-                }:undefined}
-              />
-            ) : undefined}
-            /* **Owner 22:5x（结构更正）**：这是**所有面共享的显示区**（成果／文件／判断／计划／终端／
-               浏览器／审查）——它不随"这是员工面"换形，也不承载员工的任务/产物面板（那些在
-               `EmployeePanel`＝内容区自己的一列里）。它自己的开关与宽度由用户记着。 */
+            contentOnly={employeeSurface}
             hostsArtifacts={surface === "session"}
             onArtifactOutcome={(outcome) => { if (railContext.current === railContextKey && railSessionReady) reportArtifactOutcome(outcome); }}
             contextKey={railContextKey}
@@ -5993,13 +6127,12 @@ export function App() {
             planHistory={railSessionReady ? planHistory : []}
             running={railSessionReady && running}
             onPreviewChange={(open) => { if (railContext.current === railContextKey) onArtifactPreview(open); }}
-            showArtifacts={agent === "cowork"}
+            showArtifacts={employeeSurface || agent === "cowork"}
             personaId={agent}
             projectScoped={isProjectScoped(personaOf(agent))}
             workspace={employeeSurface ? employeeDetail?.project.workspace || undefined : workspace || undefined}
-            focusTab={focusTab?.tab === "project" || focusTab?.context === railContextKey ? focusTab : undefined}
+            focusTab={focusTab?.context === railContextKey ? focusTab : undefined}
             onFocusTabConsumed={key => setFocusTab(current => current?.key === key ? undefined : current)}
-            projectViewVisible={projectViewOpen}
             spaceLocked={employeeSurface || !!activeOpeningHistory || items.length > 0}
             onOpenIntegrations={() => setSurface("integrations")}
             model={model}
@@ -6016,7 +6149,7 @@ export function App() {
             onOpenWorkJudgment={openWorkJudgment}
             ephemeral={regularWorkSessionSurface ? ephemeral : false}
             soulMuted={regularWorkSessionSurface ? soulMuted : false}
-            onToggleSoulMuted={regularWorkSessionSurface ? () => setSoulMuted((v) => !v) : undefined}
+            onToggleSoulMuted={regularWorkSessionSurface ? toggleSoulMuted : undefined}
             personalContextTrace={railSessionReady ? (livePersonalContextTrace ?? latestTraceFromItems.personalContextTrace) : null}
             readTrace={railSessionReady ? (liveReadTrace ?? latestTraceFromItems.readTrace) : null}
             onOpenCitation={openCitationInReader}
@@ -6122,9 +6255,8 @@ export function App() {
         onAttachJudgment={() => {
           setPaletteOpen(false);
           if (rawSurface !== "session") setSurface("session");
-          const chooseBtn = document.querySelector<HTMLButtonElement>('[data-testid="work-judgment-choose"]');
-          if (chooseBtn) chooseBtn.click();
-          else focusRailTab("kdna");
+          setHudOpen(false);
+          setJudgmentPanelSession(sessionId);
         }}
         workspacePath={workspace || undefined}
         onOpenWorkspace={() => {
@@ -6187,7 +6319,6 @@ export function App() {
             window.dispatchEvent(new CustomEvent("coworker:notes-updated"));
             if ((res.soul_candidates_added || 0) > 0) {
               setSoulCandidateCount((c) => Math.max(c, res.soul_candidates_added || 0));
-              setSoulCandidateDismissed(false);
               window.dispatchEvent(new CustomEvent("coworker:soul-candidates-updated"));
             }
             return { ok: true };
@@ -6237,36 +6368,7 @@ export function App() {
         onRenameSession={renameConversation}
         onDeleteSession={deleteConversation}
         onOpenNotes={openNotesScreen}
-        onOpenSoul={() => openSoulScreen()}
       />
-      {soulCandidateCount > 0 && !soulCandidateDismissed && !kdnaMode && accountReady && (
-        <div
-          className="soul-candidate-pill-bar"
-          role="status"
-          data-testid="soul-candidate-pill"
-        >
-          <Icon name="sparkle" size={14} className="text-accent shrink-0" />
-          <span>{t("soulBanner.candidatePillText", { count: soulCandidateCount })}</span>
-          <button
-            type="button"
-            className="soul-candidate-pill-action"
-            data-testid="soul-candidate-pill-open"
-            onClick={() => openSoulScreen()}
-          >
-            {t("soulBanner.candidatePillReview")}
-          </button>
-          <button
-            type="button"
-            className="soul-candidate-pill-dismiss"
-            data-testid="soul-candidate-pill-dismiss"
-            aria-label={t("soulBanner.candidatePillDismiss")}
-            title={t("soulBanner.candidatePillDismiss")}
-            onClick={() => setSoulCandidateDismissed(true)}
-          >
-            <Icon name="x" size={13} />
-          </button>
-        </div>
-      )}
       {feedbackSheet && (
         <FeedbackToJudgmentSheet
           open
@@ -6356,7 +6458,8 @@ function resolvePrompt(item: Item, identity: PromptIdentity, resolution: unknown
   if (!isPromptItem(item) || !samePrompt(item.prompt, identity) || isResolvedPrompt(item)) return item;
   if (item.kind === "approval") {
     const decisions: Record<string, ApprovalDecision> = { allow: "once", once: "once", always: "always_tool",
-      always_tool: "always_tool", always_command: "always_command", always_task: "always_task", deny: "deny" };
+      always_tool: "always_tool", always_command: "always_command", always_task: "always_task",
+      project_scope: "project_scope", deny: "deny" };
     const decision = typeof resolution === "string" && Object.prototype.hasOwnProperty.call(decisions, resolution) ? decisions[resolution] : undefined;
     return decision ? { ...item, resolved: decision } : item; // Unknown is never rendered as approved.
   }

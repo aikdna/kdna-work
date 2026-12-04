@@ -668,7 +668,7 @@ body {
 /* A reply has no repeated identity label. This optional line only carries real turn context;
    copy/quote actions remain visible below the answer. */
 .msg-context { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; }
-.msg-when { font-size: var(--text-micro); color: var(--faint); }
+.msg-when { font-size: var(--text-micro); color: var(--muted); }
 /* Per-turn judgment attribution (step 6 / D7 ①). It sits in the context line because it
    qualifies the turn, not the session — quiet at rest (it is a lookup line, not a headline),
    but it is a real button: the name is the door into the session's 判断 view. */
@@ -928,6 +928,17 @@ body {
 .approval-btns { display: flex; gap: 8px; margin-top: 13px; flex-wrap: wrap; align-items: center; }
 .approval-btns .spacer { flex: 1; }
 .approval .resolved { margin-top: 10px; font-size: 12.5px; color: var(--muted); }
+.approval-decision { border-color: var(--line); border-radius: 16px; padding: 15px 18px; }
+.approval-scope-description { color: var(--ink); font-size: var(--text-body); line-height: 1.65; }
+.approval-project-scope, .approval-queries { margin-top: 10px; min-width: 0; }
+.approval-queries p, .approval-disclosure { color: var(--muted); font-size: var(--text-caption); }
+.approval-queries ul, .approval-disclosure ul { margin: 7px 0 0; padding-inline-start: 20px; list-style: disc; }
+.approval-queries li, .approval-plan-text, .approval-disclosure li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-disclosure { margin-top: 8px; }
+.approval-disclosure summary { width: fit-content; padding-block: 4px; cursor: pointer; color: var(--accent); }
+.approval-plan-text { margin-top: 8px; font-size: var(--text-caption); line-height: 1.7; }
+.approval-project-buttons { border-top: 1px solid var(--line); padding-top: 10px; }
+.approval-btns[aria-busy="true"] { opacity: .7; }
 button.btn { font: inherit; font-size: var(--text-caption); padding: 7px 12px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); cursor: pointer; transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
 button.btn.icon-only { display: inline-flex; align-items: center; justify-content: center; padding: 7px 9px; flex: none; color: var(--muted); }
 button.btn.icon-only:hover { color: var(--ink); }
@@ -987,6 +998,14 @@ button.btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(-
    (更多 / 模型 / 发送). The two readouts that used to stand in that row (the token meter and
    the mic) now live behind 更多. */
 .composer textarea { font-size: 15.5px; line-height: 1.5; }
+.work-composer textarea {
+  min-height: 54px;
+  padding: 12px 16px 6px;
+}
+.work-composer textarea::placeholder { color: var(--muted); }
+.work-composer .composer-row { padding: 4px 10px 8px; }
+.work-composer .composer-setting-trigger { min-height: 28px; }
+.work-composer .composer-stop-control { padding: 0; }
 .composer-more-menu {
   position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 40; width: 268px;
   padding: 6px; border: 1px solid var(--line); border-radius: 12px;
@@ -1034,23 +1053,8 @@ button.btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(-
    paint outside its own dropdown. The gate's ceiling stop is the assertion that failed. */
 .composer-wrap[data-cw="label"] .composer-row .pill,
 .composer-wrap[data-cw="icon"] .composer-row .pill { max-width: min(180px, 100%); }
-/* First-screen context is the input card's bottom layer. The shared textarea sizing remains
-   unchanged; settings and their menus stay in normal flow without clipping the popovers. */
 .main-chat.first-screen .composer-wrap { padding-top: var(--space-5); }
 .main-chat.first-screen .composer { max-width: 720px; border-radius: 18px; }
-.composer-ephemeral-banner {
-  width: 100%; max-width: 48rem; margin-inline: auto; box-sizing: border-box;
-}
-.main-chat.first-screen .composer-ephemeral-banner { max-width: 720px; }
-.composer-strip {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
-  margin: 0; padding: 7px 10px 8px;
-  border-top: 1px solid color-mix(in srgb, var(--ink) 6%, transparent); border-radius: 0 0 18px 18px;
-  background: color-mix(in srgb, var(--paper) 28%, transparent);
-}
-.composer-strip > * { min-width: 0; max-width: 100%; }
-.composer-strip .composer-setting-trigger { max-width: min(240px, 100%); }
-.composer-strip [data-testid="work-judgment-control"] { margin: 0 0 0 auto; max-width: 100%; }
 
 /* Auto / Custom Judgment Capsule & Multi-Select Picker */
 .wj-control { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: 100%; }
@@ -1070,15 +1074,6 @@ button.btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(-
   background: var(--panel); color: var(--ink);
   box-shadow: 0 1px 2px rgba(0, 0, 0, .14), inset 0 0 0 1px var(--line-strong);
 }
-.wj-selection-chip {
-  display: inline-flex; align-items: center; gap: 4px; max-width: 180px;
-  padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line);
-  background: transparent; color: var(--muted); font: inherit;
-  font-size: var(--text-caption); line-height: 1.3; cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
-}
-.wj-selection-chip:hover { border-color: var(--line-strong); color: var(--ink); background: var(--paper); }
-.wj-selection-chip.has-selection { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--ink); }
 .wj-receipt-pill {
   display: inline-flex; align-items: center; gap: 5px; max-width: 260px;
   padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line);
@@ -2566,6 +2561,7 @@ html[data-theme="dark"] :not(.connector-badge) > .connector-icon[data-dark-mark]
 .stepgroup { min-width: 0; }
 .stepgroup-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 3px 0; list-style: none; cursor: pointer; font-size: 12.5px; line-height: 1.6; color: var(--muted); }
 .stepgroup-head:hover { color: var(--ink); }
+.stepgroup-assistant .stepgroup-head { min-height: 28px; }
 .stepgroup-head:focus-visible, .operation-details-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
 .stepgroup-chevron { flex: none; transition: transform .15s ease; }
 .stepgroup-chevron.open { transform: rotate(90deg); }
@@ -3520,6 +3516,14 @@ html[data-theme="dark"] .kdna-space-primary { background: var(--accent-fill); bo
 }
 .composer-dock-row > .assistant-text-button:hover { border-color:var(--line-strong); color:var(--ink); }
 .composer-dock { flex: none; min-width:0; }
+.composer-dock[hidden] { display: none; }
+.composer.project-member-composer textarea {
+  display: block;
+  min-height: 56px;
+  overflow-y: auto;
+  padding: 12px 16px 4px;
+}
+.assistant-question-actions { flex: none; display: flex; justify-content: flex-end; padding: 0 24px 8px; }
 .conversation-response-dock {
   /* **930 反向例（Owner 原生窗口）**：原来这里的外框上限 320 与里面 `.approval-prev` 的
      `max-height:42vh` **内层大于外层** ⇒ 任何 >5 行的预览一展开，卡片就比回应区高，回应区开始
@@ -3586,6 +3590,8 @@ html[data-theme="dark"] .kdna-space-primary { background: var(--accent-fill); bo
 .conversation-response-dock .approval,
 .conversation-response-dock .dirreq-card,
 .conversation-response-dock .inbox-item-card { min-width:0; max-width:100%; }
+.conversation-response-dock .approval-decision,
+.conversation-response-dock .inbox-question-card { max-width: 760px; margin-inline: auto; }
 .conversation-response-dock .approval-btns,
 .conversation-response-dock .dirreq-actions,
 .conversation-response-dock .response-actions {
@@ -3633,6 +3639,63 @@ html[data-theme="dark"] .kdna-space-primary { background: var(--accent-fill); bo
    这一**行**；这一层是那一行里的**左格**，它自己仍然是一**列**（记录流／跳到底部／计划行／通知）。
    没有它，计划行与记录流会各自成为那一行里的一个 flex item ⇒ 计划行被压成一根竖条、记录流被挤窄。 */
 .main-column { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.session-actions .session-text-action,
+.session-temporary-status {
+  display: inline-flex; align-items: center; gap: 5px; padding-inline: 7px;
+  height: 28px; width: auto; min-width: 28px; flex: none; white-space: nowrap;
+  color: var(--muted); font-size: var(--text-caption);
+}
+.session-actions .session-text-action > svg { display: block; flex: none; }
+.session-actions .session-text-action[aria-pressed="true"],
+.session-actions .session-text-action[aria-expanded="true"] {
+  background: var(--accent-soft); color: var(--accent);
+}
+.session-judgment-panel {
+  flex: 0 0 clamp(148px, 32%, 300px);
+  align-self: flex-start;
+  min-width: 0;
+  max-height: calc(100% - 16px);
+  margin: 8px 12px 8px 0;
+  display: flex; flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: var(--shadow-2);
+  overflow: hidden;
+}
+.session-judgment-panel[hidden] { display: none; }
+.session-judgment-panel > header {
+  display: flex; align-items: center; justify-content: space-between;
+  flex: none; padding: 8px 10px 8px 14px;
+}
+.session-judgment-panel h2 { margin: 0; font-size: var(--text-body); font-weight: 600; }
+.session-judgment-content { overflow: auto; min-height: 0; padding: 0 14px 14px; }
+.session-judgment-content .wj-bar {
+  flex-direction: column; align-items: flex-start; gap: 10px;
+}
+.session-judgment-status, .session-judgment-temporary { color: var(--muted); font-size: var(--text-caption); }
+.session-judgment-temporary { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 12px; }
+.session-judgment-temporary p { margin: 0 0 8px; }
+.main-chat.first-screen:has(.session-judgment-panel:not([hidden])) > .main-chat-body {
+  flex: 1 1 auto; min-height: 0; margin-block: 0;
+}
+.main-chat.first-screen:has(.session-judgment-panel:not([hidden])) .main-column { justify-content: center; }
+@container conversation (max-width: 480px) {
+  .main-chat-body:has(> .session-judgment-panel:not([hidden])) { flex-direction: column; }
+  .session-judgment-panel {
+    order: -1; flex: 0 0 auto; align-self: stretch; margin: 4px 12px 8px; max-height: 30dvh;
+  }
+}
+@container conversation (max-width: 310px) {
+  .session-actions .session-text-action { width: 28px; padding: 0; justify-content: center; }
+  .session-actions .session-text-action > span, .session-temporary-status > span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .work-composer .composer-row { gap: 2px; padding-inline: 6px; }
+  .work-composer .composer-row-left, .work-composer .composer-row-right { gap: 2px; }
+  .work-composer .composer-setting-trigger { padding-inline: 4px; }
+  .work-composer .composer-setting-trigger > svg:last-child { display: none; }
+  .work-composer .composer-ctx-btn { display: none; }
+}
 .employee-panel {
   flex: 0 0 var(--employee-panel-w); min-width: 0; display: flex; flex-direction: column;
   /* Owner 23:1x：**身份卡与面板之间不要那道竖线**——它们是一屏里的两块，不是两栏（底色也已不同）。 */
@@ -3717,8 +3780,53 @@ html[data-theme="dark"] .kdna-space-primary { background: var(--accent-fill); bo
   .promote-row input, .promote-row select { flex:0 0 auto; width:100%; }
 }
 
-.employee-work-records {margin:0 0 16px;padding:12px 0;border-bottom:1px solid var(--line);min-width:0;}
-.employee-work-record-row {display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:8px 0;min-width:0;}
+.project-member-timeline {
+  width:min(100%, 800px); min-width:0; margin:0 auto; padding:var(--space-3) 0;
+  display:flex; flex-direction:column; gap:var(--space-5); list-style:none;
+}
+.project-member-event { align-self:start; min-width:0; width:fit-content; max-width:90%; }
+.project-member-event[data-direction="incoming"] { align-self:end; }
+.project-member-event[data-direction="work"] { width:100%; max-width:100%; }
+.project-member-status { width:min(100%, 800px); margin:var(--space-4) auto; color:var(--muted); font-size:var(--text-body); }
+.project-event-meta {
+  display:flex; align-items:baseline; flex-wrap:wrap; gap:var(--space-1) var(--space-2);
+  color:var(--muted); font-size:var(--text-caption); overflow-wrap:anywhere;
+}
+.project-member-event[data-direction="incoming"] .project-event-meta { justify-content:end; }
+.project-event-person { padding:0; min-height:24px; color:var(--muted); text-align:start; }
+.project-event-person:hover, .project-event-person:focus-visible { color:var(--ink); text-decoration:underline; }
+.project-event-time { font-variant-numeric:tabular-nums; }
+.kdna-judgment-insights { width:100%; min-width:0; }
+.kdna-insights-guide { color:var(--muted); margin:var(--space-4) 0; }
+.kdna-insight-proposals { margin:0; padding:0; list-style:none; }
+.kdna-insight-proposals > li { border-bottom:1px solid var(--line); }
+.kdna-judgment-insights .soul-insight-review, .soul-insight-review .soul-screen-scroll { height:auto; overflow:visible; }
+.kdna-judgment-insights .soul-insight-review .soul-screen { min-height:0; padding-inline:0; }
+.project-event-message { margin-top:var(--space-1); color:var(--ink); font-size:var(--text-body); overflow-wrap:anywhere; }
+.project-member-event[data-direction="incoming"] .project-event-message {
+  padding:var(--space-2) var(--space-3); border-radius:var(--radius-card);
+  background:color-mix(in srgb, var(--accent) 15%, var(--panel));
+}
+.project-member-event[data-direction="system"] .project-event-message { color:var(--muted); font-size:var(--text-caption); }
+.project-event-message p:first-child { margin-top:0; }
+.project-event-message p:last-child { margin-bottom:0; }
+.project-event-message summary { min-height:24px; cursor:pointer; color:var(--muted); font-size:var(--text-caption); }
+.project-event-preview { color:var(--ink); font-size:var(--text-body); margin-inline-end:var(--space-2); }
+.project-event-message details[open] > summary .project-event-preview { display:none; }
+.project-role-state { color:var(--muted); font-size:var(--text-caption); }
+.project-role-state[data-state="running"] { color:var(--accent); }
+.employee-work-record-summary {
+  display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-1) var(--space-2); padding:var(--space-2) 0;
+  min-height:36px; color:var(--ink); cursor:pointer; list-style:none; font-size:var(--text-caption);
+}
+.employee-work-record-summary::-webkit-details-marker { display:none; }
+.employee-work-record-summary::before { content:"›"; color:var(--muted); }
+.employee-work-record-details[open] > .employee-work-record-summary::before { content:"⌄"; }
+.employee-work-record-name { flex:1 1 12ch; font-size:var(--text-body); font-weight:500; overflow-wrap:anywhere; }
+.employee-work-record-details + .employee-work-record-details { border-top:1px solid var(--line); }
+.project-record-tools { display:flex; justify-content:flex-end; gap:var(--space-2); }
+.project-member-event .transcript { padding:var(--space-2) 0; gap:var(--space-2); }
+.project-member-event .stepgroup-body { margin:0; }
 
 /* Shared conversation slots: auxiliary content cannot resize the right viewer. */
 .main-chat-body > .hud-panel { position:relative; inset:auto; flex:0 0 320px; width:320px; max-width:100%; max-height:none; border-radius:0; box-shadow:none; }

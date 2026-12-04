@@ -100,7 +100,9 @@ it("folds superseded historical drafts and filters stale owner-delivery items ou
  // activeProjectNeedsOf strips superseded owner-delivery noise while preserving active pending & other needs
  expect(activeProjectNeedsOf(data).map(item=>item.id)).toEqual(["a-new","t-err"]);
 
- render(<ProjectHomeContent data={data} section="overview" onTask={()=>{}} onArtifact={()=>{}} onTogglePause={()=>{}} onDecision={()=>{}} busy={false}/>);
+ const openArtifact=vi.fn();
+ const shared={data,onTask:()=>{},onArtifact:openArtifact,onTogglePause:()=>{},onDecision:()=>{},busy:false};
+ const {rerender}=render(<ProjectHomeContent {...shared} section="overview"/>);
  expect(screen.getByTestId("owner-delivery-a-new")).toBeTruthy();
  expect(screen.queryByTestId("owner-delivery-a-old")).toBeNull();
  expect(screen.getByTestId("owner-deliveries-superseded-toggle").textContent).toContain("已折叠 1 份被替代稿件");
@@ -108,4 +110,16 @@ it("folds superseded historical drafts and filters stale owner-delivery items ou
  const chipBtn=within(screen.getByTestId("delivery-evidence-chips-a-new")).getByRole("button",{name:"E1"});
  fireEvent.click(chipBtn);
  expect(screen.getByTestId("delivery-evidence-detail-a-new").textContent).toContain(sha2.slice(0,16));
+
+ rerender(<ProjectHomeContent {...shared} section="artifacts" onNavigate={()=>{}}/>);
+ const draft=within(screen.getByTestId("owner-delivery-a-new"));
+ const evidence=draft.getByText("复核依据 · 1 项").closest("details")!;
+ expect(evidence.open).toBe(false);
+ expect(screen.getAllByText("读书会通知.md",{exact:true})).toHaveLength(1);
+ fireEvent.click(draft.getByText("复核依据 · 1 项"));
+ expect(evidence.open).toBe(true);
+ fireEvent.click(draft.getByRole("button",{name:"E1 读取交付稿「读书会通知.md」"}));
+ expect(draft.getByTestId("delivery-evidence-detail-a-new").textContent).toContain(sha2.slice(0,16));
+ fireEvent.click(draft.getByRole("button",{name:"查看稿件"}));
+ expect(openArtifact).toHaveBeenCalledWith(data.project.artifacts[1]);
 });

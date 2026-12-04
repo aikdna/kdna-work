@@ -48,15 +48,14 @@ _DEEPSEEK_OFFICIAL_ENDPOINTS = frozenset(
         "https://api.deepseek.com/v1",
     }
 )
-_DEEPSEEK_REPLAY_MODELS = frozenset(
+_DEEPSEEK_THINKING_MODE_MODELS = frozenset(
     {
         "deepseek-flash",
         "deepseek-v4-flash",
         "deepseek-v4-pro",
-        "deepseek-reasoner",
-        "deepseek-r1",
     }
 )
+_DEEPSEEK_REPLAY_MODELS = _DEEPSEEK_THINKING_MODE_MODELS | {"deepseek-reasoner", "deepseek-r1"}
 _KIMI_OFFICIAL_ENDPOINTS = frozenset(
     {
         "https://api.moonshot.ai",
@@ -132,6 +131,12 @@ def is_deepseek_replay_model(model: str, endpoint: Optional[str] = None) -> bool
     bare = strip_provider_prefix(model)
     norm_ep = str(endpoint or "").rstrip("/")
     return bare in _DEEPSEEK_REPLAY_MODELS and norm_ep in _DEEPSEEK_OFFICIAL_ENDPOINTS
+
+
+def supports_deepseek_thinking_mode(model: str, endpoint: Optional[str] = None) -> bool:
+    """Whether the official endpoint accepts the explicit thinking mode control."""
+    return (strip_provider_prefix(model) in _DEEPSEEK_THINKING_MODE_MODELS
+            and str(endpoint or "").rstrip("/") in _DEEPSEEK_OFFICIAL_ENDPOINTS)
 
 
 def is_kimi_replay_model(model: str, endpoint: Optional[str] = None) -> bool:

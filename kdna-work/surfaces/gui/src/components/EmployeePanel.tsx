@@ -30,9 +30,10 @@ import type { RailViewId } from "./RightRail";
  */
 
 export function EmployeePanel({ detail, subject, memberId, awaitingCount = 0, onOpenResponses, onOpenFace, onOpenTask, onOpenMember,
-                              onAddMember, onRenameMember, onRemoveMember, onClose, visible = true }: {
+                              onAddMember, onRenameMember, onRemoveMember, onClose, visible = true, teamOnly = false }: {
   onClose?: () => void;
   visible?: boolean;
+  teamOnly?: boolean;
   detail?: ProjectDetailLike;
   subject: "coordinator" | "employee";
   memberId?: string;
@@ -41,7 +42,7 @@ export function EmployeePanel({ detail, subject, memberId, awaitingCount = 0, on
   /** 回到中央当前交流的待回应区；不切到另一个会话或右侧视图。 */
   onOpenResponses?: () => void;
   /** 点一扇门 ⇒ **交给右边的共享显示区**（App 会开右栏并聚焦那一面）。 */
-  onOpenFace: (id: RailViewId) => void;
+  onOpenFace: (id: RailViewId | "project") => void;
   onOpenTask: (taskId: string) => void;
   /** 点名单里的某个人 ⇒ 切到**那个人的界面**（只在负责人这一面出现）。 */
   onOpenMember?: (memberId: string) => void;
@@ -134,43 +135,7 @@ export function EmployeePanel({ detail, subject, memberId, awaitingCount = 0, on
     // 与**是谁**一起留在这一屏上（同一个响应里的既有事实，不另查一次）。
     if (result.ok) { setRemovedUnassigned(result.unassigned_tasks || []); setRemovedWho(result.agent?.name || ""); }
   };
-  return (
-    <aside hidden={!visible} ref={panelRef} tabIndex={-1} role={narrow ? "dialog" : undefined} aria-modal={narrow && visible ? true : undefined} className="employee-panel" data-testid="employee-panel" aria-label={t("employeeView.panelTitle")}>
-      {narrow && <>
-        <button type="button" className="employee-summary-backdrop" tabIndex={-1}
-          aria-label={t("common.close")} onClick={() => onClose?.()} />
-        <div className="employee-sheet-heading"><strong>{t("employeeView.summary")}</strong>
-          <button type="button" aria-label={t("common.close")} onClick={() => onClose?.()}><Icon name="x" size={16}/></button>
-        </div>
-      </>}
-      {/* **这块面板不自己带抬头**（Owner 23:2x："还出现重复的它的面板"）：开合它的那颗钮
-          在上面的控件簇里（会话页的"概览"就是那么用的）。再挂一行标题＋一颗收起钮，
-          等于同一个东西在两处各说一遍。 */}
-      <div className="employee-panel-cards" data-testid="employee-panel-cards">
-        {/* **项目详情＝负责人的第一条**（Owner 23:2x：只有项目负责人这一面才有；普通项目员工不显示），
-            点它 ⇒ 详情显示在**最右边那个显示区里**（不另开一整页、也不吊在面板底部）。 */}
-        {subject === "coordinator" && (
-          <button className="employee-panel-row" data-testid="rail-door-project" onClick={event=>{event.currentTarget.focus({preventScroll:true});onOpenFace("project");}}>
-            <Icon name="sliders" size={14} className="rail-door-icon" />
-            <span className="rail-door-name">{t("projectHome.title")}</span>
-            <Icon name="chevronRight" size={12} className="rail-door-icon" />
-          </button>
-        )}
-        {subject==="coordinator"&&detail?.project?.goal&&<p className="rail-muted employee-project-goal">{detail.project.goal}</p>}
-        {subject==="coordinator"&&(!!pendingDrafts.length||!!otherDecisions.length)&&<section className="rail-card">
-          <h3 className="rail-card-title">{t("projectHome.decisions")}</h3>
-          {pendingDrafts.map(row=><button type="button" className="rail-task-row" key={row.artifact_id}
-            onClick={event=>{event.currentTarget.focus({preventScroll:true});onOpenTask(row.task_id);}}>
-            <span className="rail-task-title">{row.name} · {t(...ownerDeliveryVersion(row))}</span>
-            <span className="rail-task-status">{[row.author_name,row.review.reviewer_name,t(`projectDelivery.check.${row.review.status}`)].filter(Boolean).join(" · ")}</span>
-          </button>)}
-          {otherDecisions.map(item=><p className="rail-muted" key={`${item.kind}:${item.id}`}>{item.text}</p>)}
-        </section>}
-        {/* **负责人的第二张卡＝项目员工**（Owner 23:4x）：一行一个人，点名字切到他的界面。
-            **D-17（Owner 2026-09-27 07:0x 裁）：加人／改名／删除——可以加**（"整个项目还是要给真人一定的
-            控制权"）。三条都走 **W3 已有的后端路由**，语义照旧（删除＝**软删归档**；有活在跑 ⇒ 4xx＋原因；
-            删后写明未完成归属；修改＝**部分更新**）；文案**全部复用既有词条**（零新字面）。 */}
-        {subject === "coordinator" && (
+  const teamManagement = subject === "coordinator" && (
           <details className="employee-team-controls"><summary>{t("projectHome.overviewControls")}</summary><section className="rail-card" data-testid="employee-panel-card-members"
                    /* **B③（第 17 回合）**：软删**成功后**那条"未完成的活改判为未指派"的读数——
                       挂在**既有**的名单卡上（**不新增元素、不新增文案**；可见那一行等 Owner 批）。
@@ -338,7 +303,45 @@ export function EmployeePanel({ detail, subject, memberId, awaitingCount = 0, on
             {memberError && <p role="alert" className="rail-muted" data-testid="member-write-error"
                                data-member-action={memberErrorAction || undefined}>{memberError}</p>}
           </section></details>
+        );
+  if (teamOnly) return teamManagement;
+  return (
+    <aside hidden={!visible} ref={panelRef} tabIndex={-1} role={narrow ? "dialog" : undefined} aria-modal={narrow && visible ? true : undefined} className="employee-panel" data-testid="employee-panel" aria-label={t("employeeView.panelTitle")}>
+      {narrow && <>
+        <button type="button" className="employee-summary-backdrop" tabIndex={-1}
+          aria-label={t("common.close")} onClick={() => onClose?.()} />
+        <div className="employee-sheet-heading"><strong>{t("employeeView.summary")}</strong>
+          <button type="button" aria-label={t("common.close")} onClick={() => onClose?.()}><Icon name="x" size={16}/></button>
+        </div>
+      </>}
+      {/* **这块面板不自己带抬头**（Owner 23:2x："还出现重复的它的面板"）：开合它的那颗钮
+          在上面的控件簇里（会话页的"概览"就是那么用的）。再挂一行标题＋一颗收起钮，
+          等于同一个东西在两处各说一遍。 */}
+      <div className="employee-panel-cards" data-testid="employee-panel-cards">
+        {/* **项目详情＝负责人的第一条**（Owner 23:2x：只有项目负责人这一面才有；普通项目员工不显示），
+            点它 ⇒ 详情显示在**最右边那个显示区里**（不另开一整页、也不吊在面板底部）。 */}
+        {subject === "coordinator" && (
+          <button className="employee-panel-row" data-testid="rail-door-project" onClick={event=>{event.currentTarget.focus({preventScroll:true});onOpenFace("project");}}>
+            <Icon name="sliders" size={14} className="rail-door-icon" />
+            <span className="rail-door-name">{t("projectHome.title")}</span>
+            <Icon name="chevronRight" size={12} className="rail-door-icon" />
+          </button>
         )}
+        {subject==="coordinator"&&detail?.project?.goal&&<p className="rail-muted employee-project-goal">{detail.project.goal}</p>}
+        {subject==="coordinator"&&(!!pendingDrafts.length||!!otherDecisions.length)&&<section className="rail-card">
+          <h3 className="rail-card-title">{t("projectHome.decisions")}</h3>
+          {pendingDrafts.map(row=><button type="button" className="rail-task-row" key={row.artifact_id}
+            onClick={event=>{event.currentTarget.focus({preventScroll:true});onOpenTask(row.task_id);}}>
+            <span className="rail-task-title">{row.name} · {t(...ownerDeliveryVersion(row))}</span>
+            <span className="rail-task-status">{[row.author_name,row.review.reviewer_name,t(`projectDelivery.check.${row.review.status}`)].filter(Boolean).join(" · ")}</span>
+          </button>)}
+          {otherDecisions.map(item=><p className="rail-muted" key={`${item.kind}:${item.id}`}>{item.text}</p>)}
+        </section>}
+        {/* **负责人的第二张卡＝项目员工**（Owner 23:4x）：一行一个人，点名字切到他的界面。
+            **D-17（Owner 2026-09-27 07:0x 裁）：加人／改名／删除——可以加**（"整个项目还是要给真人一定的
+            控制权"）。三条都走 **W3 已有的后端路由**，语义照旧（删除＝**软删归档**；有活在跑 ⇒ 4xx＋原因；
+            删后写明未完成归属；修改＝**部分更新**）；文案**全部复用既有词条**（零新字面）。 */}
+        {teamManagement}
         {cards.map((card) => (
           <section key={card} className="rail-card" data-testid={`employee-panel-card-${card}`}
                    /* 负责人显示项目登记数；员工显示本人登记数。 */

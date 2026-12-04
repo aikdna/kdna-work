@@ -93,6 +93,10 @@ export class WorkTextDraft {
     this.persist();
   }
 
+  pendingId(sessionId: string) {
+    return this.submission?.sessionId === sessionId ? this.submission.id : undefined;
+  }
+
   observeReceipts(sessionId: string, ids: ReadonlySet<string>, ready: boolean) {
     if ((!this.waiting && !this.submission) || !this.canUseStorage()) return;
     const waiting = this.waiting;

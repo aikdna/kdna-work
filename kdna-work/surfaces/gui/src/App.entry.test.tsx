@@ -451,6 +451,7 @@ it("keeps the exact Reader draft through Cancel and replaces it only after a con
     session_id: socket.id, mode: "interactive", work_judgment_available: true,
     snapshot: { messages: [], running: false }, accepted_client_message_ids: [],
   } }));
+  fireEvent.click(screen.getByTestId("work-judgment-panel-toggle"));
   const change = screen.getByTestId("work-judgment-choose");
   vi.spyOn(change, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList);
   const summary = () => screen.getByTestId("work-judgment-read").textContent;
@@ -2551,11 +2552,6 @@ describe("PPT feedback preparation through the actual App/Sidebar/project panel/
     });
     await enter(); await ready();
     fireEvent.click(await screen.findByRole("button",{name:"Course feedback · Project details"}));
-    // ④ 落点＝新面（既有会话面），不是旧的任务详情页
-    expect(screen.queryByTestId("project-detail")).toBeNull();
-    // ⑤ 旧任务详情表**降级**进右栏「更多」卡（能力不丢、入口仍可达）⇒ 从这一面进详情。
-    // 这一面的右栏主形状就是卡列表（无需再收标签页），「更多」卡里那扇门即旧表入口。
-    fireEvent.click(await screen.findByTestId("rail-door-project"));
     expect(await screen.findByTestId("project-detail")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button",{name:"Artwork feedback"}));
     await screen.findByText(entry.text);
@@ -2591,9 +2587,9 @@ describe("PPT feedback preparation through the actual App/Sidebar/project panel/
     fireEvent.click(screen.getByRole("button", { name: "Prepare revision in a new task" }));
     if (action === "close") {
       fireEvent.click(screen.getByRole("button", { name: "Close" }));
-      // 详情现在住在右边那个显示区里（Owner 23:2x）⇒ 标题也在那一面里找（页面标题也叫这个项目名）。
-      expect(within(screen.getByTestId("rail-view-project")).getByRole("heading",{name:"Course feedback"})).toBeTruthy();
-      fireEvent.click(screen.getByRole("button",{name:"Back to work"}));
+      const project=screen.getByTestId("project-home-panel");
+      expect(within(project).getByRole("heading",{name:"Course feedback"})).toBeTruthy();
+      fireEvent.click(within(project).getByRole("button",{name:"Close project home"}));
     }
     else fireEvent.keyDown(window, { key: "n", metaKey: true });
     await act(async () => {});
@@ -2865,7 +2861,7 @@ describe("员工与普通会话共用中间内容列的输入框", () => {
     await act(async () => socket.callbacks.onEvent({ type: "ready", data: { session_id: sid, mode: "interactive", work_judgment_available: true, snapshot: { messages, running: false }, accepted_client_message_ids: [] } }));
     expect(screen.queryByTestId("assistant-connection-status")).toBeNull();
     expect(screen.queryByTestId("work-judgment-control")).toBeNull();
-    expect(screen.queryByTestId("composer-ephemeral-toggle")).toBeNull();
+    expect(screen.queryByTestId("session-temporary-toggle")).toBeNull();
     await act(async()=>socket.callbacks.onClose({code:1006}));
     const error=await screen.findByTestId("assistant-connection-status");
     expect(error.closest(".main-scroll")).toBeNull();expect(error.parentElement).toBe(dock.parentElement);
@@ -2915,9 +2911,13 @@ describe("员工与普通会话共用中间内容列的输入框", () => {
         },
       }),
     );
-    // Regular Work New Task keeps both Auto/Custom and Ephemeral controls, without any checking banner.
-    expect(screen.getByTestId("work-judgment-control")).toBeTruthy();
-    expect(screen.getByTestId("composer-ephemeral-toggle")).toBeTruthy();
+    const judgment = screen.getByTestId("work-judgment-panel-toggle");
+    expect(judgment.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByTestId("session-temporary-toggle")).toBeTruthy();
+    expect(within(screen.getByTestId("composer-dock-full")).queryByTestId("work-judgment-control")).toBeNull();
+    fireEvent.click(judgment);
+    expect(judgment.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("complementary", { name: "Judgment" })).toBeTruthy();
     expect(screen.queryByTestId("permission-mode-status")).toBeNull();
 
     // Switch to Super Assistant welcome screen.
@@ -2945,7 +2945,7 @@ describe("员工与普通会话共用中间内容列的输入框", () => {
     );
     expect(screen.getByTestId("assistant-welcome")).toBeTruthy();
     expect(screen.queryByTestId("work-judgment-control")).toBeNull();
-    expect(screen.queryByTestId("composer-ephemeral-toggle")).toBeNull();
+    expect(screen.queryByTestId("session-temporary-toggle")).toBeNull();
     expect(screen.queryByTestId("ephemeral-banner")).toBeNull();
     expect(screen.queryByTestId("assistant-connection-status")).toBeNull();
     expect(screen.queryByTestId("permission-mode-status")).toBeNull();
@@ -2957,6 +2957,38 @@ describe("员工与普通会话共用中间内容列的输入框", () => {
     expect(api.send).toHaveBeenCalledOnce();
     expect(api.send.mock.calls[0][5]).toBe("auto");
     expect(api.send.mock.calls[0][7]).toBeUndefined();
+  });
+
+  it("sets temporary mode before the first send and displays a fixed status for the conversation", async () => {
+    await enter();
+    await ready();
+    fireEvent.click(screen.getByTestId("session-temporary-toggle"));
+    expect(screen.getByTestId("session-temporary-toggle").getAttribute("aria-pressed")).toBe("true");
+    const dock = within(screen.getByTestId("composer-dock-full"));
+    fireEvent.change(dock.getByRole("textbox"), { target: { value: "Draft for this temporary conversation" } });
+    api.send.mockImplementationOnce(() => { throw new Error("Connection closed before sending"); });
+    fireEvent.click(dock.getByRole("button", { name: "Send" }));
+    expect(screen.getByTestId("session-temporary-toggle").getAttribute("aria-pressed")).toBe("true");
+    expect(dock.getByRole("textbox")).toHaveProperty("value", "Draft for this temporary conversation");
+    fireEvent.click(dock.getByRole("button", { name: "Send" }));
+    expect(api.send).toHaveBeenCalledTimes(2);
+    expect(api.send.mock.calls[1][7]).toEqual({ ephemeral: true });
+    expect(screen.queryByTestId("session-temporary-toggle")).toBeNull();
+    expect(screen.getByTestId("session-temporary-status").textContent).toBe("Temporary chat");
+
+    const socket = lastItem(api.sockets)!;
+    await act(async () => socket.callbacks.onEvent({
+      type: "ready",
+      data: {
+        session_id: socket.id, mode: "interactive", accepted_client_message_ids: [],
+        snapshot: {
+          messages: [{ role: "user", content: "Draft for this temporary conversation" }],
+          running: false, temporary: true,
+        },
+      },
+    }));
+    expect(screen.getByTestId("session-temporary-status").textContent).toBe("Temporary chat");
+    expect(screen.queryByTestId("session-temporary-toggle")).toBeNull();
   });
 
 });
@@ -2979,32 +3011,14 @@ describe("点项目 ⇒ 首屏＝负责人会话那一条流（不是旧任务�
     await enter(); await ready();
     fireEvent.click(await screen.findByRole("button", { name: "Course · Project details" }));
   }
-  it("首屏不是旧表；员工的面板在**内容区**（不在共享右栏）；旧表只在面板「更多」卡里、仍可达", async () => {
+  it("opens one project home beside the member conversation and preserves its task actions", async () => {
     await openProject();
-    // ① **首屏不是旧任务详情表**（执行／转派／执行报告／已登记文件 那一页不在首屏）
-    expect(screen.queryByTestId("project-detail")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
-    // 根级锚点：这一面就是"员工界面／对象视图"（普通会话恒 "0"）
     expect(document.querySelector('[data-object-view="1"]')).toBeTruthy();
-    // ③ **Owner 22:5x**：员工的任务/产物面板在**内容区自己那一列**（在 `.main-chat-body` 里），
-    //    不是最右边那个所有面共享的显示区。
-    const panelEl = await screen.findByTestId("employee-panel");
-    expect(panelEl.closest(".main-chat-body")).toBeTruthy();
-    // Owner 23:4x：负责人那一面给的是**项目员工名单**（不是任务清单）。
-    expect(screen.getByTestId("employee-panel-card-members")).toBeTruthy();
-    expect(screen.getByTestId("employee-panel-card-artifacts")).toBeTruthy();
-    // **V run95（2026-09-27）**：负责人面现在**有**「任务」卡——它里面就是看板（改前那条 `toBeNull()`
-    // 把"看板不可达"当成了正确行为）。见 `railCards.panelCardsOf` 与上面那条同主题断言。
-    expect(within(screen.getByTestId("employee-panel-card-tasks")).getByTestId("project-board")).toBeTruthy();
-    expect(screen.queryByTestId("employee-panel-card-more")).toBeNull();    // 「更多」归统一显示区
-    // ④ 共享右栏**恒为基线形状**（它不随"这是员工面"换形）：没有卡列表
-    expect(screen.queryByTestId("rail-cards")).toBeNull();
-    // ② 项目详情＝负责人面板的第一条（Owner 23:2x）；点它 ⇒ **详情显示在最右边那个显示区里**
-    fireEvent.click(screen.getByTestId("rail-door-project"));
-    const face = await screen.findByTestId("rail-view-project");
-    expect(within(face).getByTestId("project-detail")).toBeTruthy();
-    expect(within(face).getByRole("button", { name: "Artwork feedback" })).toBeTruthy();   // 旧的项目页本体
-    // 进到那一件活上：执行／转派／执行报告／已登记文件这些**能力本体**都还在（降级不删）
+    const face = await screen.findByTestId("project-home-panel");
+    expect(face.closest(".main-chat-body")).toBeTruthy();
+    expect(screen.queryByTestId("rail-tab-project")).toBeNull();
+    expect(screen.queryByTestId("session-action-history")).toBeNull();
+    expect(await within(face).findByRole("button", { name: "Artwork feedback" })).toBeTruthy();
     fireEvent.click(within(face).getByRole("button", { name: /Deck/ }));
     expect(await within(face).findByRole("button", { name: "Run" })).toBeTruthy();
     expect(within(face).getByRole("button", { name: "Hand over" })).toBeTruthy();
@@ -3796,20 +3810,20 @@ describe("项目级开工（Q2＝甲）：并运行 ⇒ 全队开工 ＋ 依赖�
     await waitFor(() => expect(api.continueProject).toHaveBeenCalledWith("pw1", "t1"));
     // **只有第一件**被派（t2／t3 被顺序挡着 ⇒ 一件都不许硬派）。
     expect(api.continueProject.mock.calls.map((call) => call[1])).toEqual(["t1"]);
-    // 屏上如实标注"在等谁"：点开他那一面 ⇒ 面板「他手上的活」里，被挡着的那件写「等待〈前件〉完成」，
-    // 不是笼统的"待开始"（同一个推导点 `projectBoard.blockedByOf`，与看板同源）。
     const waiting = (task: string) => i18n.t("employeeView.waitingOn", { task });
-    fireEvent.click(await screen.findByTestId("panel-member-a2"));
-    const row = await screen.findByTestId("own-task-t2");
-    expect(row.textContent).toContain("讲稿撰写");
-    expect(row.textContent).toContain(waiting("体系设计"));            // 他这件在等「体系设计」
-    expect(row.textContent).not.toContain(i18n.t("projectNav.queued"));  // 不再笼统写"待开始"
-    expect(row.querySelector("[data-waiting-on]")?.getAttribute("data-waiting-on")).toBe("t1");
-    // 依赖摘要由辅助面板承接；尚未执行的任务不能冒充中央会话里的工作记录。
-    expect(screen.getByTestId("employee-surface").getAttribute("data-activity")).toBe("waiting");
-    expect(screen.queryByTestId("employee-surface-idle")).toBeNull();
-    expect(screen.queryByTestId("employee-surface-waiting")).toBeNull();
-    expect(screen.getByTestId("employee-surface").textContent).not.toContain("讲稿撰写");
+    await screen.findByTestId("employee-surface");
+    fireEvent.click(screen.getByTestId("hud-toggle"));
+    const home=await screen.findByTestId("project-home-panel");
+    fireEvent.click(await within(home).findByRole("button",{name:i18n.t("projectHome.team")}));
+    fireEvent.click(within(home).getByRole("button",{name:"课程设计师"}));
+    await waitFor(()=>expect(screen.getByTestId("employee-surface").getAttribute("data-activity")).toBe("waiting"));
+    fireEvent.click(screen.getByTestId("hud-toggle"));
+    const project=await screen.findByTestId("project-home-panel");
+    fireEvent.click(await within(project).findByRole("button",{name:i18n.t("projectHome.panel_plan")}));
+    const row=within(project).getByRole("button",{name:/^讲稿撰写/});
+    expect(row.textContent).toContain(waiting("体系设计"));
+    expect(row.textContent).not.toContain(i18n.t("projectNav.running"));
+    expect(screen.queryByTestId("employee-work-record-t2")).toBeNull();
     expect(api.continueProject.mock.calls).toHaveLength(1);   // 只派了第一件
   });
 
@@ -3868,16 +3882,17 @@ describe("第 20 回合：项目一侧有写入 ⇒ 这一屏的载荷跟着重�
     await enter(); await ready();
     fireEvent.click(await screen.findByTestId("project-employee-line"));   // 点他 ⇒ 他那一面
     await screen.findByTestId("employee-surface");
-    // **改前那一刻**：服务端还没开动 ⇒ 身份卡 ＋ 面板那行「待开始」（这两条都是改前的"红"）。
     expect(screen.getByRole("textbox")).toBeTruthy();
-    expect(screen.getByTestId("own-task-t1").textContent).toContain(i18n.t("projectNav.queued"));
-    live = true;                                                            // 服务端：这件活真的开动了
-    await announce(PROJECTS_CHANGED);                                       // 后端广播（`data_changed{scope:"projects"}`）
-    // **改后**：这一屏重读 ⇒ 身份卡让位给他的流，面板那行读的是真实状态。
-    await waitFor(() => expect(screen.queryByTestId("employee-surface-idle")).toBeNull());
-    expect(screen.getByTestId("employee-surface").getAttribute("data-activity")).toBe("running");
-    await waitFor(() => expect(screen.getByTestId("own-task-t1").textContent).toContain(i18n.t("projectNav.running")));
-    expect(screen.getByTestId("own-task-t1").textContent).not.toContain(i18n.t("projectNav.queued"));
+    fireEvent.click(screen.getByTestId("hud-toggle"));
+    const project=await screen.findByTestId("project-home-panel");
+    fireEvent.click(await within(project).findByRole("button",{name:i18n.t("projectHome.panel_plan")}));
+    const task=within(project).getByRole("button",{name:/讲稿撰写/});
+    expect(task.textContent).toContain(i18n.t("projectNav.queued"));
+    live=true;
+    await announce(PROJECTS_CHANGED);
+    await waitFor(()=>expect(screen.getByTestId("employee-surface").getAttribute("data-activity")).toBe("running"));
+    await waitFor(()=>expect(task.textContent).toContain(i18n.t("projectNav.running")));
+    expect(task.textContent).not.toContain(i18n.t("projectNav.queued"));
   });
 });
 
@@ -3915,7 +3930,7 @@ describe("P0：内容列回到一列（计划行随列宽，不再自成竖条�
   it("普通会话零差异：`.main-chat-body` 只有一个布局子节点（这一列），面板那一格不存在", async () => {
     await readyWithPlan();
     const body = document.querySelector(".main-chat-body")!;
-    expect(body.children.length).toBe(1);
+    expect(body.querySelectorAll(":scope > :not([hidden])").length).toBe(1);
     expect(body.firstElementChild!.classList.contains("main-column")).toBe(true);
     expect(document.querySelector(".main-chat-body > .employee-panel")).toBeNull();
     expect(document.querySelector(".main-chat-body > .employee-panel-open")).toBeNull();
@@ -4294,9 +4309,9 @@ describe("employee conversation ownership and visible work", () => {
     await announce(PROJECTS_CHANGED);
     fireEvent.click(screen.getAllByTestId("project-owner-line").find(row=>!row.textContent?.includes("Other lead"))!);
     await waitFor(()=>expect(api.sockets[api.sockets.length-1]?.id).toBe("p-ui#a1#conversation"));await ready();
-    const panel=screen.getByTestId("employee-panel");
-    if(panel.hidden)fireEvent.click(screen.getByRole("button",{name:i18n.t("employeeView.panelShow")}));
-    await waitFor(()=>expect(panel.hidden).toBe(false));
+    fireEvent.click(screen.getByTestId("hud-toggle"));
+    const panel=await screen.findByTestId("project-home-panel");
+    fireEvent.click(await within(panel).findByRole("button",{name:i18n.t("projectHome.settings")}));
     fireEvent.click(within(panel).getByText(i18n.t("projectHome.overviewControls")));
     fireEvent.click(within(panel).getByTestId("member-add-open"));
     fireEvent.change(screen.getByTestId("member-add-name"),{target:{value:"A new editor"}});
@@ -4321,7 +4336,7 @@ describe("employee conversation ownership and visible work", () => {
     expect(api.send).not.toHaveBeenCalled();
   });
 
-  it("keeps the explicitly opened project home on A while the central conversation moves to project B",async()=>{
+  it("closes a different project’s panel when the member changes and restores its reading position on return",async()=>{
     await setupEmployee();const originalFetch=globalThis.fetch;
     const otherMembers=[{id:"b1",name:"Other lead",role:"coordinator",kind:"coordinator",conversation_session_id:"p-other#b1#conversation"}];
     const other={id:"p-other",title:"Other project",workspace:"/other",status:"active",coordinator_agent_id:"b1",members:otherMembers,tasks:{},needs_you:[]};
@@ -4333,17 +4348,20 @@ describe("employee conversation ownership and visible work", () => {
     });
     await announce(PROJECTS_CHANGED);
     fireEvent.click(screen.getAllByTestId("project-owner-line").find(row=>row.textContent?.includes("Lead"))!);
-    await screen.findByTestId("project-home-open");await ready();
+    await screen.findByTestId("hud-toggle");await ready();
     fireEvent.change(screen.getByRole("textbox"),{target:{value:"A 项目草稿"}});
-    fireEvent.click(screen.getByTestId("project-home-open"));
+    fireEvent.click(screen.getByTestId("hud-toggle"));
     await screen.findByRole("heading",{name:"Meeting preparation"});
     fireEvent.click(screen.getByRole("button",{name:"Team"}));
     fireEvent.click(screen.getAllByTestId("project-owner-line").find(row=>row.textContent?.includes("Other lead"))!);
     await waitFor(()=>expect(screen.getByTestId("session-title").textContent).toBe("Other lead"));
-    expect(screen.getByRole("heading",{name:"Meeting preparation"})).toBeTruthy();
-    expect(screen.getByTestId("rail-tab-project").textContent).toContain("Meeting preparation");
-    expect(screen.getByTestId("project-home-team")).toBeTruthy();
+    expect(screen.queryByTestId("project-home-panel")).toBeNull();
+    expect(screen.queryByTestId("rail-tab-project")).toBeNull();
     expect(screen.getByRole("textbox")).toHaveProperty("value","");
+    fireEvent.click(screen.getAllByTestId("project-owner-line").find(row=>!row.textContent?.includes("Other lead"))!);
+    await waitFor(()=>expect(screen.getByTestId("session-title").textContent).toBe("Lead"));
+    fireEvent.click(screen.getByTestId("hud-toggle"));
+    expect(await screen.findByTestId("project-home-team")).toBeTruthy();
   });
 
   it("shows the employee's restored work and keeps the composer in that record column", async () => {
@@ -4352,7 +4370,8 @@ describe("employee conversation ownership and visible work", () => {
     await waitFor(() => expect(transcript()).toContain("A's actual completed reply"));
 
     expect(screen.getByTestId("composer-dock-full").closest(".main-column")).toBeTruthy();
-    expect(screen.getByTestId("employee-panel").contains(screen.getByTestId("composer-dock-full"))).toBe(false);
+    fireEvent.click(screen.getByTestId("hud-toggle"));
+    expect((await screen.findByTestId("project-home-panel")).contains(screen.getByTestId("composer-dock-full"))).toBe(false);
   });
 
   it("keeps an ordered ready snapshot when the earlier HTTP history finishes later", async () => {

@@ -70,7 +70,7 @@ def test_current_instructions_and_empty_legacy_compatibility(tmp_path, instructi
     before = deepcopy(engine.messages)
     collect(engine)
     outbound = engine.provider.calls[0]
-    expected = instructions if instructions else OLD if with_history else None
+    expected = instructions if (instructions or "").strip() else OLD if with_history else None
     systems = [m["content"] for m in outbound if m["role"] == "system"]
     assert systems == ([expected] if expected is not None else [])
     assert outbound[-1]["content"] == USER

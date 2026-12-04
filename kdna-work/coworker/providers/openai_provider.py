@@ -32,6 +32,7 @@ from .hygiene import (
     is_deepseek_replay_model,
     is_kimi_replay_model,
     is_temperature_rejection_error,
+    supports_deepseek_thinking_mode,
 )
 
 
@@ -317,7 +318,7 @@ class OpenAIProvider(ProviderClient):
         # The bounded compaction summary needs final text, without changing the
         # user's main-call preferences. DeepSeek enables thinking by default.
         # Honor explicit controls and SDK extra-body routing overrides as-is.
-        if (tools is None and self._deepseek_replay(model)
+        if (tools is None and supports_deepseek_thinking_mode(model, self._endpoint())
                 and _usage.current_scope().purpose == _usage.PURPOSE_COMPACTION
                 and not kwargs.get("stream") and "reasoning_effort" not in kwargs):
             extra_body = kwargs.get("extra_body")

@@ -9,6 +9,7 @@ import {
   type KdnaWorkspaceRequest,
 } from "./KdnaWorkspace";
 import { SoulKdnaScreen } from "./SoulKdnaScreen";
+import { KdnaJudgmentInsights } from "./KdnaJudgmentInsights";
 import { KdnaNotesView, type NotesStudioSeedPayload } from "./KdnaNotesView";
 import { claimKdnaDialog, isTauri } from "../tauri";
 import { readDroppedKdnaFiles } from "../openFile";
@@ -83,7 +84,7 @@ export function KdnaPanel({
 }) {
   const { t } = useTranslation();
   const [workspaceView, setWorkspaceView] = useState("manage");
-  const [panelOverlay, setPanelOverlay] = useState<"none" | "soul" | "notes">("none");
+  const [panelOverlay, setPanelOverlay] = useState<"none" | "soul" | "notes" | "insights">("none");
   const [notesEmpty, setNotesEmpty] = useState(true);
   const [studioSeed, setStudioSeed] = useState<CreationStudioSeed | null>(null);
   const [forwardedRequest, setForwardedRequest] = useState<KdnaWorkspaceRequest | undefined>(undefined);
@@ -97,8 +98,8 @@ export function KdnaPanel({
   const localFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const effectiveReportedView =
-    panelOverlay === "notes"
-      ? "notes"
+    panelOverlay === "notes" || panelOverlay === "insights"
+      ? panelOverlay
       : panelOverlay === "soul"
         ? "manage"
         : workspaceView;
@@ -114,8 +115,8 @@ export function KdnaPanel({
     handledAssetReqKey.current = assetRequest.key;
     onAssetRequestHandled?.(assetRequest.key);
     readerReturnTargetRef.current = "library";
-    if (assetRequest.view === "notes" && !assetRequest.path) {
-      setPanelOverlay("notes");
+    if ((assetRequest.view === "notes" || assetRequest.view === "insights") && !assetRequest.path) {
+      setPanelOverlay(assetRequest.view);
     } else {
       setPanelOverlay("none");
       setForwardedRequest({ ...assetRequest, key: ++workspaceReqSeqRef.current });
@@ -373,6 +374,9 @@ export function KdnaPanel({
           onEmptyChange={setNotesEmpty}
         />
       )}
+
+      {panelOverlay === "insights" && <KdnaJudgmentInsights active={active} onSoulStatusChanged={onSoulStatusChanged}
+        onOpenInStudio={seed=>{setStudioSeed(seed);setPanelOverlay("none");}}/>}
 
       <div hidden={panelOverlay !== "none"}>
         <KdnaWorkspace

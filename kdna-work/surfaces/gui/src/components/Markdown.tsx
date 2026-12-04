@@ -1,5 +1,5 @@
-import {createContext,useContext} from "react";
-import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+import {createContext,useContext,useMemo} from "react";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useTranslation } from "react-i18next";
 import type { ArtifactReplyReference } from "../types";
@@ -73,9 +73,22 @@ export function ArtifactChip({ path, title, onOpen, artifactReply }: {
 // Assistant messages rendered as GitHub-flavored markdown (headings, lists, tables, code,
 // links). Links open externally — never navigate the app shell — except artifact: links,
 // which open the session's artifact viewer.
-export function Markdown({ text, onOpenArtifact, artifactReply }: {
+export function Markdown({ text, onOpenArtifact, artifactReply, formattingOnly = false }: {
   text: string; onOpenArtifact?: (path:string) => void; artifactReply?: ArtifactReplyReference;
+  formattingOnly?: boolean;
 }) {
+  const components = useMemo<Components>(() => ({
+    ...(formattingOnly && { img: ({ alt }) => alt || null }),
+    a: ({ node: _node, href, children, ...props }) => {
+      if (formattingOnly) return <>{children}</>;
+      const path = artifactPathFromHref(href);
+      if (path !== undefined) {
+        const title = Array.isArray(children) ? children.join("") : String(children ?? "");
+        return <ArtifactChip path={path} title={title} onOpen={onOpenArtifact} artifactReply={artifactReply} />;
+      }
+      return <a href={href} {...props} target="_blank" rel="noreferrer">{children}</a>;
+    },
+  }), [formattingOnly, onOpenArtifact, artifactReply]);
   return (
     <div className="md">
       <ReactMarkdown
@@ -83,21 +96,7 @@ export function Markdown({ text, onOpenArtifact, artifactReply }: {
         // artifact: is ours — keep it through the sanitizer (everything else gets the default
         // http/https/mailto policy).
         urlTransform={markdownUrl}
-        components={{
-          a: ({ node: _n, href, children, ...props }) => {
-            const path = artifactPathFromHref(href);
-            if (path !== undefined) {
-              const title = Array.isArray(children) ? children.join("") : String(children ?? "");
-              return <ArtifactChip path={path} title={title}
-                onOpen={onOpenArtifact} artifactReply={artifactReply} />;
-            }
-            return (
-              <a href={href} {...props} target="_blank" rel="noreferrer">
-                {children}
-              </a>
-            );
-          },
-        }}
+        components={components}
       >
         {text}
       </ReactMarkdown>

@@ -21,6 +21,9 @@ from .providers import (
     get_search_provider,
 )
 
+_MAX_BATCH_QUERIES = 8
+_MAX_BATCH_QUERY_CHARS = 160
+
 _SCHEMA = {
     "type": "function",
     "function": {
@@ -33,10 +36,17 @@ _SCHEMA = {
         "parameters": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "The search query."},
+                "query": {
+                    "description": "One query or one batch of related public search queries. Each query is sent as shown.",
+                    "anyOf": [
+                        {"type": "string"},
+                        {"type": "array", "minItems": 1, "maxItems": _MAX_BATCH_QUERIES,
+                         "items": {"type": "string", "minLength": 1, "maxLength": _MAX_BATCH_QUERY_CHARS}},
+                    ],
+                },
                 "max_results": {
                     "type": "integer",
-                    "description": "How many results to return (default 5, max 10).",
+                    "description": "Results per query (default 5, max 10 for a single query or 5 for a batch).",
                 },
             },
             "required": ["query"],
@@ -127,18 +137,12 @@ def make_web_search_tool(
 ) -> Callable[..., Any]:
     """Build the `web_search` tool. `provider` overrides resolution (used by tests)."""
 
-    def web_search(query: str, max_results: int = 5) -> dict[str, Any]:
-        try:
-            p = provider or resolve_provider(secrets)
-        except ValueError as exc:
-            return {"error": _scrub_secret_text(str(exc), _known_search_secrets(None))}
+    def search_one(p: WebSearchProvider, query: str, limit: int) -> dict[str, Any]:
         known_secrets = _known_search_secrets(p)
-        n = max_results if isinstance(max_results, int) else 5
-        clamped = max(1, min(n, 10))
         search_with_meta = getattr(p, "search_with_meta", None)
         try:
             if callable(search_with_meta):
-                results, meta = search_with_meta(query, max_results=clamped)
+                results, meta = search_with_meta(query, max_results=limit)
                 actual = str(meta.get("provider") or p.name)
                 out: dict[str, Any] = {
                     "provider": actual,
@@ -154,7 +158,7 @@ def make_web_search_tool(
                     out["fallback_used"] = True
                     out["fallback_errors"] = fb_errors
                 return out
-            results = p.search(query, max_results=clamped)
+            results = p.search(query, max_results=limit)
         except Exception as exc:  # network / library / quota
             err_out: dict[str, Any] = {
                 "error": _scrub_secret_text(
@@ -167,6 +171,29 @@ def make_web_search_tool(
                 err_out["fallback_errors"] = _scrub_fallback_errors(fb, known_secrets)
             return err_out
         return {"provider": p.name, "results": [r.to_dict() for r in results]}
+
+    def web_search(query: str | list[str], max_results: int = 5) -> dict[str, Any]:
+        batch = isinstance(query, list)
+        if batch and (
+            not 1 <= len(query) <= _MAX_BATCH_QUERIES
+            or any(not isinstance(term, str) or not term.strip() or len(term) > _MAX_BATCH_QUERY_CHARS
+                   for term in query)
+        ):
+            return {"error": "Provide 1 to 8 search queries, each between 1 and 160 characters."}
+        if not batch and not isinstance(query, str):
+            return {"error": "Provide a search query or a list of search queries."}
+        try:
+            p = provider or resolve_provider(secrets)
+        except ValueError as exc:
+            return {"error": _scrub_secret_text(str(exc), _known_search_secrets(None))}
+        n = max_results if isinstance(max_results, int) else 5
+        if isinstance(query, str):
+            return search_one(p, query, max(1, min(n, 10)))
+        searches = [{"query": term, **search_one(p, term, max(1, min(n, 5)))} for term in query]
+        result: dict[str, Any] = {"searches": searches}
+        if all("error" in search for search in searches):
+            result["error"] = "All searches in this batch failed."
+        return result
 
     web_search.__name__ = "web_search"
     web_search.__doc__ = _SCHEMA["function"]["description"]
