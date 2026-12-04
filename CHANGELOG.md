@@ -7,8 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.2] - 2026-12-02
 
-Initial public open-source release of **KDNA Work** (`aikdna/kdna-work`) under
-the Apache License, Version 2.0.
+The **KDNA Work** desktop source became public under Apache-2.0. The public
+repository provides [source setup](README.md#run-from-source). Signed binary
+downloads will appear on [GitHub Releases](https://github.com/aikdna/kdna-work/releases).
 
 ### Added
 - **Local-First Optional Login**: Skip sign-in directly from the Welcome screen
