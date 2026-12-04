@@ -1,217 +1,173 @@
-import { test, expect, openKdnaPreviewTab } from "./fixtures";
-import {assertSubpageChrome} from "./subpage-contract";
+import { test, expect, mockCompanionReady } from "./fixtures";
+import { assertSubpageChrome } from "./subpage-contract";
+import { installRealLibraryMock } from "./real-library-mock";
 import type { Page } from "@playwright/test";
 
-// Each run owns its Playwright artifacts. The September evidence remains frozen.
-const ASSET = {path:"/ws/content-review.kdna",name:"内容审核判断.kdna",relative:"content-review.kdna",size_bytes:2400};
-async function setup(page: Page, opts = { assets: [ASSET], failed: false }, theme = "dark") {
-  await page.addInitScript(theme => { localStorage.setItem("openwork-language","zh"); localStorage.setItem("openwork-theme",theme); },theme);
-  const calls: string[] = [];
-  await page.route("**/v1/kdna/**", async route => {
-    const key = new URL(route.request().url()).pathname;
-    calls.push(`${route.request().method()} ${key}`);
-    if (key.endsWith("/assets") && opts.failed) return route.fulfill({status:503,json:{error:"unavailable"}});
-    const data: Record<string, unknown> = {
-      "/v1/kdna/status":{workspace:"/ws",cli:{kdna:{available:true}}},
-      "/v1/kdna/assets":{assets:opts.assets},
-      "/v1/kdna/lineage":{ok:true,title:"内容审核判断",summary:"发布前审视观点、证据与读者处境，帮助判断哪些内容值得保留、哪些地方还需要说明。",version:"1.0.0",creator:{name:"示例作者"}},
-    };
-    await route.fulfill({json:data[key] ?? {ok:false}});
-  });
-  await page.route("**/v1/library/**", route => route.fulfill({json:{ok:true,assets:[],facet_data:{},to_clean:[]}}));
-  await page.goto("/");
-  return calls;
-}
+const sample = {
+  asset_id:"asset:reading-room-fixture", version:"1.0.0", title:"Reading room rules",
+  judgments:[{id:"judgment:due",question:"When is a loan due?",statement:"A loan due on a closed day may be returned on the next open day."}],
+};
+const library = (page:Page) => page.getByTestId("kdna-real-library-section");
+const row = (page:Page,title = sample.title) => library(page).getByTestId("kdna-real-asset-row").filter({hasText:title});
+const reader = (page:Page) => page.getByTestId("kdna-real-reader");
 
-const files = (page: Page) => page.getByTestId("kdna-file-collection");
-async function openFiles(page: Page) {
-  await page.getByTestId("kdna-home-library").click();
-  await openKdnaPreviewTab(page);
-  await page.getByTestId("kdna-library-view").getByRole("button", {name:"浏览本机 KDNA",exact:true}).click();
-  await expect(files(page)).toBeVisible();
-  await assertSubpageChrome(page, "Real file collection retains the shared page chrome", "required");
-}
-
-for (const theme of ["dark", "light"]) test(`welcome, rail order and manager examples fit wide and narrow (${theme})`, async ({ page }, info) => {
+async function setup(page:Page, theme = "dark") {
   await page.setViewportSize({width:1168,height:810});
-  await setup(page,{assets:[],failed:false},theme);
+  await page.addInitScript(value => {
+    localStorage.setItem("openwork-language","zh");
+    localStorage.setItem("openwork-theme",value);
+  },theme);
+  await mockCompanionReady(page);
+  return installRealLibraryMock(page);
+}
+
+async function enterLibrary(page:Page) {
   await page.getByTestId("rail-mode-kdna").click();
-  await expect(page.getByTestId("kdna-welcome")).toBeVisible();
-  await expect(page.getByTestId("kdna-welcome").getByRole("textbox")).toHaveCount(0);
-  await expect(page.getByTestId("kdna-home-library")).toBeVisible();
-  await expect(page.getByTestId("kdna-home-create")).toBeVisible();
-  for (const id of ["nav-goals","nav-automations","nav-connectors","nav-employees","nav-more-tools"]) await expect(page.getByTestId(id)).toHaveCount(0);
-  await expect(page.getByTestId("kdna-more-tools")).not.toHaveAttribute("open", "");
-  for (const id of ["nav-super-assistant","nav-kdna-domains","nav-kdna-insights"]) await expect(page.getByTestId(id)).toBeVisible();
-  const create = await page.getByTestId("nav-kdna-create").boundingBox();
-  const library = await page.getByTestId("nav-kdna-library").boundingBox();
-  const recent = await page.getByTestId("kdna-navigation").getByText("最近",{exact:true}).boundingBox();
-  const account = await page.getByTestId("account-row").boundingBox();
-  expect(create!.y).toBeLessThan(library!.y);
-  expect(library!.y).toBeLessThan(recent!.y);
-  expect(account!.y + account!.height).toBeGreaterThan(770);
-  await page.screenshot({path:info.outputPath(`welcome-${theme}.png`),animations:"disabled"});
-  await openFiles(page);
-  await expect(files(page).getByRole("searchbox")).toHaveCount(0);
-  await expect(files(page).getByRole("button",{name:"筛选",exact:true})).toHaveCount(0);
-  await page.screenshot({path:info.outputPath(`files-empty-${theme}.png`),animations:"disabled"});
-  await files(page).getByTestId("kdna-toggle-examples").click();
-  await expect(files(page).getByTestId("kdna-asset-row")).toHaveCount(5);
-  await assertSubpageChrome(page, `File examples ${theme}`, "required");
-  const phone = await page.getByTestId("rail-top-phone").boundingBox();
-  const refresh = page.getByRole("button", {name:"刷新",exact:true});
-  const action = await refresh.boundingBox();
-  expect(Math.abs(action!.y + action!.height / 2 - phone!.y - phone!.height / 2)).toBeLessThanOrEqual(1);
-  expect(action!.y).toBeLessThan(48);
-  await page.locator(".page-scroll:visible").evaluate(el => { el.scrollTop = 300; });
-  expect((await refresh.boundingBox())!.y).toBe(action!.y);
-  await page.locator(".page-scroll:visible").evaluate(el => { el.scrollTop = 0; });
-  await page.screenshot({path:info.outputPath(`management-${theme}.png`),animations:"disabled"});
-  await page.setViewportSize({width:740,height:810});
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await assertSubpageChrome(page, `File examples narrow ${theme}`, "required");
-  await page.screenshot({path:info.outputPath(`management-narrow-${theme}.png`),animations:"disabled"});
+  await expect(library(page)).toBeVisible();
+}
+
+async function readJudgment(page:Page, question:string, statement:string) {
+  await reader(page).getByTestId("kdna-reader-entry-judgment").click();
+  await reader(page).getByRole("option",{name:new RegExp(question.replace(/[？?]/g,""))}).click();
+  await expect(reader(page)).toContainText(statement);
+}
+
+for (const theme of ["dark","light"]) test(`Judgment Library, its sidebar and empty state fit wide and narrow windows (${theme})`, async ({page},info) => {
+  await setup(page,theme);
+  await page.goto("/");
+  await enterLibrary(page);
+  const sidebar = page.locator(".sidebar");
+  await expect(sidebar.getByTestId("nav-kdna-library")).toHaveAttribute("aria-current","page");
+  for (const id of ["nav-kdna-create","nav-kdna-notes","nav-kdna-insights","rail-top-phone"]) {
+    await expect(sidebar.getByTestId(id)).toBeVisible();
+  }
+  for (const id of ["nav-goals","nav-automations","nav-connectors","nav-employees","nav-super-assistant"]) {
+    await expect(sidebar.getByTestId(id)).toHaveCount(0);
+  }
+  await expect(library(page).getByTestId("kdna-real-empty")).toBeVisible();
+  await expect(library(page).getByTestId("kdna-library-hero-shelf")).toBeVisible();
+  await expect(page.getByTestId("kdna-journey")).toHaveCount(0);
+  for (const width of [1168,740]) {
+    await page.setViewportSize({width,height:810});
+    await assertSubpageChrome(page,`Judgment Library ${theme} ${width}`,"absent","library");
+    const controls = library(page).locator(".kdna-real-actions button");
+    await expect(controls).toHaveCount(2);
+    for (const control of await controls.all()) {
+      await expect(control).toBeInViewport();
+      await control.click({trial:true});
+    }
+    await page.screenshot({path:info.outputPath(`library-${theme}-${width}.png`),animations:"disabled"});
+  }
   await page.getByTestId("nav-kdna-create").click();
   await expect(page.getByTestId("kdna-creation")).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.keyboard.press("Meta+b");
   await expect(page.locator(".app")).toHaveClass(/nav-collapsed/);
-  await expect(page.locator(".nav-reveal-btn")).toBeVisible();
 });
 
-test("real asset detail, search, recent and both drafts survive mode changes without integration writes", async ({page}, info) => {
-  await page.setViewportSize({width:1168,height:810});
-  const calls = await setup(page);
-  const composer = page.getByTestId("composer-wrap").getByRole("textbox");
-  await composer.fill("保留这份还未发送的工作草稿");
-  await page.getByTestId("rail-mode-kdna").click();
-  await openFiles(page);
-  await expect(files(page).getByTestId("kdna-asset-row")).toHaveCount(1);
-  await files(page).getByRole("searchbox").fill("找不到");
-  await expect(files(page).getByTestId("kdna-asset-row")).toHaveCount(0);
-  await files(page).getByRole("searchbox").fill("审核");
-  await files(page).getByTestId("kdna-asset-row").getByRole("button").first().click();
-  await page.getByTestId("kdna-asset-overview").locator(".kdna-file-information > summary").click();
-  await expect(page.getByTestId("kdna-asset-overview").getByText("示例作者",{exact:true})).toBeVisible();
-  await expect(page.getByTestId("kdna-asset-overview")).toContainText("待识别");
-  await assertSubpageChrome(page, "Real file overview", "required");
-  await page.screenshot({path:info.outputPath("asset-detail.png"),animations:"disabled"});
+test("search, registered reading and unsent Work and creation input survive navigation", async ({page}) => {
+  const model = await setup(page);
+  model.put(sample);
+  await page.goto("/");
+  const work = page.getByTestId("composer-wrap").getByRole("textbox");
+  await work.fill("保留这份还未发送的工作草稿");
+  await enterLibrary(page);
+  const query = library(page).getByTestId("kdna-library-search");
+  await query.fill("找不到");
+  await expect(library(page).getByTestId("kdna-library-no-matches")).toBeVisible();
+  await query.fill("reading room");
+  await row(page).click();
+  await readJudgment(page,sample.judgments[0].question,sample.judgments[0].statement);
+  await page.getByTestId("nav-kdna-create").click();
+  await page.getByTestId("kdna-start-interview").click();
+  const opening = page.getByTestId("kdna-entry-opening-input");
+  await opening.fill("保留尚未提交的创作方向");
   await page.getByTestId("rail-mode-work").click();
-  await expect(composer).toHaveValue("保留这份还未发送的工作草稿");
-  await page.getByTestId("rail-mode-kdna").click();
-  await expect(page.getByTestId("kdna-asset-overview")).toContainText("内容审核判断");
-  await page.getByRole("button",{name:"返回文件列表"}).click();
-  await expect(files(page).getByRole("searchbox")).toHaveValue("审核");
-  await page.getByTestId("nav-kdna-create").click();
-  await page.getByTestId("kdna-start-personal").click();
-  const creationComposer = page.getByTestId("kdna-intent-composer");
-  const intent = creationComposer.getByRole("textbox");
-  await intent.fill("整理什么时候必须保留解释的判断标准");
-  await page.getByTestId("kdna-manage").click();
-  await page.getByTestId("rail-mode-work").click();
-  await expect(composer).toHaveValue("保留这份还未发送的工作草稿");
+  await expect(work).toHaveValue("保留这份还未发送的工作草稿");
   await page.getByTestId("rail-mode-kdna").click();
   await page.getByTestId("nav-kdna-create").click();
-  await page.getByTestId("kdna-start-personal").click();
-  await expect(intent).toHaveValue("整理什么时候必须保留解释的判断标准");
-  await creationComposer.getByRole("button", {name:"发送",exact:true}).click();
-  const studio = page.locator('[data-testid="kdna-studio"]:visible');
-  await expect(studio.getByTestId("kdna-pending-research")).toBeVisible();
-  await expect(studio).toContainText("整理什么时候必须保留解释的判断标准");
-  await expect(studio.getByTestId("kdna-current-issue")).toHaveCount(0);
-  await assertSubpageChrome(page, "A retained creation stays pending without a model", "required");
-  await page.screenshot({path:info.outputPath("creation.png"),animations:"disabled"});
-  await page.getByTestId("kdna-manage").click();
-  await page.getByTestId("kdna-library-filter-draft").click();
-  await page.getByRole("button", {name:"阅读 整理什么时候必须保留解释的判断标准",exact:true}).click();
-  await expect(studio.getByTestId("kdna-pending-research")).toBeVisible();
-  await expect(studio).toContainText("整理什么时候必须保留解释的判断标准");
-  await page.getByTestId("kdna-navigation").getByRole("button",{name:"内容审核判断",exact:true}).click();
-  await expect(page.getByTestId("kdna-asset-overview")).toBeVisible();
-  expect(calls.filter(k => ! ["GET /v1/kdna/assets","GET /v1/kdna/status","POST /v1/kdna/lineage","GET /v1/kdna/activation","GET /v1/kdna/subagents","GET /v1/kdna/domains"].includes(k))).toEqual([]);
-  await expect(page.locator(".kdna-workspace-host .page-drag-strip")).toHaveCount(1);
+  if (!(await opening.isVisible())) await page.getByTestId("kdna-start-interview").click();
+  await expect(opening).toHaveValue("保留尚未提交的创作方向");
+  const recent = page.getByTestId("kdna-navigation").getByRole("button",{name:sample.title,exact:true});
+  await recent.click();
+  await expect(reader(page)).toBeVisible();
+  expect(model.rawReads).toContainEqual({asset_id:sample.asset_id,version:sample.version});
 });
 
-test("location and access are independent; fictitious examples never enter Recent or authorize", async ({page}) => {
-  const calls = await setup(page);
-  await page.getByTestId("rail-mode-kdna").click();
-  await openFiles(page);
-  await files(page).getByTestId("kdna-toggle-examples").click();
-  await files(page).getByRole("button",{name:"筛选",exact:true}).click();
-  await files(page).getByLabel("访问方式",{exact:true}).selectOption("public");
-  await expect(files(page).getByTestId("kdna-asset-row")).toHaveCount(2);
-  await files(page).getByRole("button",{name:"远程授权"}).click();
-  await expect(files(page).getByTestId("kdna-asset-row")).toHaveCount(1);
-  await files(page).getByLabel("访问方式",{exact:true}).selectOption("all");
-  await files(page).getByLabel("领域",{exact:true}).selectOption("design");
-  await expect(files(page).getByTestId("kdna-asset-row")).toHaveCount(1);
-  await files(page).getByTestId("kdna-asset-row").getByRole("button").first().click();
-  await expect(page.getByTestId("kdna-detail")).toContainText("界面示例");
-  await expect(page.getByTestId("kdna-navigation")).toContainText("打开的 KDNA 会出现在这里");
-  await expect(page.locator('input[type="password"]')).toHaveCount(0);
-  await page.getByRole("button", {name:"返回文件列表",exact:true}).click();
-  await files(page).getByTestId("kdna-toggle-examples").click();
-  await expect(files(page).getByTestId("kdna-design-notice")).toHaveCount(0);
-  await expect(files(page).getByTestId("kdna-asset-row")).toHaveCount(1);
-  await files(page).getByRole("button",{name:"筛选",exact:true}).click();
-  await files(page).getByRole("button",{name:"远程授权"}).click();
-  await expect(page.getByTestId("kdna-manager-empty")).toContainText("尚未连接远程服务");
-  expect(calls.filter(k => ! ["GET /v1/kdna/assets","GET /v1/kdna/status","GET /v1/kdna/activation","GET /v1/kdna/subagents","GET /v1/kdna/domains"].includes(k))).toEqual([]);
+test("encrypted and open assets stay distinct and catalogue examples do not enter Recent on sight", async ({page}) => {
+  const model = await setup(page);
+  model.put(sample);
+  model.put({...sample,asset_id:"asset:work:encrypted",title:"合成加密资产",label:"合成加密资产",
+    source:"work-protected",protected:true,requires_decryption:true,visibility:"hidden"});
+  await page.goto("/");
+  await enterLibrary(page);
+  await expect(library(page).getByTestId("kdna-real-asset-row")).toHaveCount(2);
+  await library(page).getByTestId("kdna-library-filter-encrypted").click();
+  await expect(row(page,"合成加密资产")).toBeVisible();
+  await expect(row(page)).toHaveCount(0);
+  await expect(page.getByTestId("kdna-navigation").getByRole("button",{name:"合成加密资产",exact:true})).toHaveCount(0);
+  await row(page,"合成加密资产").click();
+  await expect(reader(page).getByTestId("kdna-personal-unlock")).toBeVisible();
+  expect(model.rawReads).toHaveLength(0);
 });
 
-test("failed and partial reads are not an empty library; retry recovers", async ({page}) => {
-  const opts = {assets:[ASSET],failed:true};
-  await setup(page,opts);
-  await page.getByTestId("rail-mode-kdna").click();
-  await openFiles(page);
-  await expect(page.getByTestId("kdna-collection-error")).toBeVisible();
-  await expect(page.getByTestId("kdna-manager-empty")).toHaveCount(0);
-  opts.failed=false;
-  await page.route("**/v1/library/**",route => route.fulfill({status:503,json:{error:"unavailable"}}));
-  await page.getByTestId("kdna-collection-error-retry").click();
-  await expect(files(page).getByTestId("kdna-asset-row")).toHaveCount(1);
-  await expect(page.getByTestId("kdna-collection-error")).toContainText("已登记资产");
-  await files(page).getByRole("button",{name:"筛选",exact:true}).click();
-  await files(page).getByLabel("领域",{exact:true}).selectOption("research");
-  await files(page).getByRole("button",{name:/^筛选/}).click();
-  await expect(files(page).getByTestId("kdna-asset-row")).toHaveCount(0);
-  await files(page).getByRole("button",{name:"清除筛选",exact:true}).click();
-  await expect(files(page).getByTestId("kdna-asset-row")).toHaveCount(1);
+test("failed registry and document reads are visible and recover at the same coordinate", async ({page}) => {
+  const model = await setup(page);
+  model.put(sample);
+  let registryUnavailable = true;
+  let readUnavailable = true;
+  await page.route(/\/v1\/library\/assets(?:\?.*)?$/, route => registryUnavailable
+    ? route.fulfill({status:503,json:{ok:false,error:"synthetic unavailable"}}) : route.fallback());
+  await page.route("**/v1/library/assets/*/*/raw-bytes", route => readUnavailable
+    ? route.fulfill({status:503,json:{ok:false,code:"KDNA_READ_UNAVAILABLE"}}) : route.fallback());
+  await page.goto("/");
+  await enterLibrary(page);
+  await expect(library(page).getByTestId("kdna-real-unreadable")).toBeVisible();
+  await expect(library(page).getByTestId("kdna-real-empty")).toHaveCount(0);
+  registryUnavailable = false;
+  await library(page).getByTestId("kdna-real-refresh").click();
+  await row(page).click();
+  await expect(reader(page).getByTestId("kdna-reader-error")).toBeVisible();
+  readUnavailable = false;
+  await reader(page).getByTestId("kdna-reader-retry").click();
+  await readJudgment(page,sample.judgments[0].question,sample.judgments[0].statement);
 });
 
-test("account transition clears current asset, creation input and Recent", async ({page}) => {
-  await setup(page);
-  await page.getByTestId("rail-mode-kdna").click();
-  await openFiles(page);
-  await files(page).getByTestId("kdna-asset-row").getByRole("button").first().click();
-  await expect(page.getByTestId("kdna-navigation")).toContainText("内容审核判断");
+test("account transition clears previous reading, recent titles and unsent creation input", async ({page}) => {
+  const model = await setup(page);
+  model.put(sample);
+  await page.goto("/");
+  await enterLibrary(page);
+  await row(page).click();
+  await expect(reader(page)).toBeVisible();
   await page.getByTestId("nav-kdna-create").click();
-  await page.getByTestId("kdna-start-personal").click();
-  await page.getByTestId("kdna-intent-composer").getByRole("textbox").fill("账户甲的创作意图");
+  await page.getByTestId("kdna-start-interview").click();
+  await page.getByTestId("kdna-entry-opening-input").fill("账户甲的创作意图");
   await page.evaluate(() => window.dispatchEvent(new Event("coworker:wall-changed")));
-  await page.getByTestId("rail-mode-kdna").click();
-  await expect(page.getByTestId("kdna-welcome")).toBeVisible();
-  await expect(page.getByTestId("kdna-navigation")).not.toContainText("内容审核判断");
+  await expect(page.getByTestId("app-root")).not.toHaveAttribute("aria-busy","true");
+  await enterLibrary(page);
+  await expect(page.getByTestId("kdna-navigation")).not.toContainText(sample.title);
   await page.getByTestId("nav-kdna-create").click();
-  await page.getByTestId("kdna-start-personal").click();
-  await expect(page.getByTestId("kdna-intent-composer").getByRole("textbox")).toHaveValue("");
-  await expect(page.getByTestId("kdna-asset-overview")).toHaveCount(0);
+  await page.getByTestId("kdna-start-interview").click();
+  await expect(page.getByTestId("kdna-entry-opening-input")).toHaveValue("");
+  await expect(reader(page)).toHaveCount(0);
 });
 
-test("registered assets page locally, open by catalog identity and reopen without treating IDs as paths", async ({page}) => {
-  const calls = await setup(page,{assets:[],failed:false});
-  await page.route("**/v1/library/**",route => route.fulfill({json:{ok:true,assets:Array.from({length:31},(_,i) => ({asset_id:`asset-${i}`,version:"1.0.0",title:`登记判断 ${i}`,summary:"合成登记记录",domain:"research"}))}}));
-  await page.getByTestId("rail-mode-kdna").click();
-  await openFiles(page);
-  await expect(files(page).getByTestId("kdna-asset-row")).toHaveCount(30);
-  await files(page).getByRole("button",{name:"下一页",exact:true}).click();
-  await expect(files(page).getByTestId("kdna-asset-row")).toHaveCount(1);
-  await files(page).getByTestId("kdna-asset-row").getByRole("button").first().click();
-  await expect(page.getByRole("heading", {name:"登记判断 30",level:1,exact:true})).toBeVisible();
-  await assertSubpageChrome(page,"Registered asset keeps its identity in the title bar","required");
+test("registered versions filter and reopen by exact asset coordinates", async ({page}) => {
+  const model = await setup(page);
+  for (let i = 0; i < 31; i++) model.put({...sample,asset_id:`asset:work:registered-${i}`,title:`登记判断 ${i}`});
+  model.put({...sample,asset_id:"asset:work:registered-30",title:"登记判断 30",version:"1.0.1"});
+  await page.goto("/");
+  await enterLibrary(page);
+  await library(page).getByTestId("kdna-library-search").fill("登记判断 30");
+  await expect(library(page).getByTestId("kdna-real-asset-row")).toHaveCount(1);
+  await library(page).getByTestId("kdna-real-version-select").selectOption("1.0.0");
+  await row(page,"登记判断 30").click();
+  await readJudgment(page,sample.judgments[0].question,sample.judgments[0].statement);
+  // The recent title comes from the bytes. The exact registry coordinate is kept separately.
+  const assetReaderTitle = sample.title;
   await page.getByTestId("nav-kdna-create").click();
-  await page.getByTestId("kdna-navigation").getByRole("button",{name:"登记判断 30",exact:true}).click();
-  await expect(page.getByRole("heading", {name:"登记判断 30",level:1,exact:true})).toBeVisible();
-  await assertSubpageChrome(page,"Registered asset keeps its identity in the title bar","required");
-  expect(calls.filter(k => k.startsWith("POST"))).toEqual([]);
+  await page.getByTestId("kdna-navigation").getByRole("button",{name:assetReaderTitle,exact:true}).click();
+  await expect(reader(page)).toBeVisible();
+  expect(model.rawReads).toContainEqual({asset_id:"asset:work:registered-30",version:"1.0.0"});
+  expect(model.rawReads.every(read => read.asset_id === "asset:work:registered-30" && read.version === "1.0.0")).toBe(true);
 });

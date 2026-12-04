@@ -1,14 +1,12 @@
-import {test, expect, openKdnaPreviewTab} from "./fixtures";
+import {test, expect} from "./fixtures";
 import type {Page, TestInfo} from "@playwright/test";
-import {installRealLibraryMock} from "./real-library-mock";
-
-test.use({firstKdnaVisit:true});
-
 const previewPrefix = "kdnawork:kdna-exploration-preview:";
 const identity = {id:"sa-" + "d".repeat(32),name:"探索验收助手",created_at:1,updated_at:1};
 const principle = "给第一次接触课程的新手解释时，先举一个具体例子，再给定义。";
 const journey = (page: Page) => page.getByTestId("kdna-journey");
-const studio = (page: Page) => page.locator('[data-testid="kdna-studio"]:visible');
+const library = (page: Page) => page.getByTestId("kdna-real-library-section");
+const explore = (page: Page) => page.getByTestId("kdna-journey-resume");
+const preview = (page: Page) => page.getByTestId("kdna-personal-preview");
 
 async function setup(page: Page, account = false, theme: "dark" | "light" = "dark") {
   await page.setViewportSize({width:1200,height:810});
@@ -39,6 +37,9 @@ async function setup(page: Page, account = false, theme: "dark" | "light" = "dar
   });
   await page.goto("/");
   await page.getByTestId("rail-mode-kdna").click();
+  await expect(library(page)).toBeVisible();
+  await expect(journey(page)).toHaveCount(0);
+  await explore(page).click();
   await atStep(page, 1);
   return writes;
 }
@@ -74,7 +75,7 @@ async function finishFromSlider(page: Page) {
   await choose(page, 7, "hurry");
   await journey(page).getByTestId("journey-input-principle").fill(principle);
   await journey(page).getByTestId("journey-next").click();
-  await atStep(page, 9);
+  await expect(journey(page)).toHaveAttribute("data-step", "9");
 }
 
 test("the nine-page journey opens a gift directly from explicit answers", async ({page}) => {
@@ -95,7 +96,9 @@ test("the nine-page journey opens a gift directly from explicit answers", async 
   await expect(directions).toContainText("时间紧时，先给推荐方案与关键理由");
   await directions.locator("summary").click();
   await expect(directions).toContainText("引导第 4 步 · 明确选择先比较 3 个方向");
-  await expect(page.getByTestId("kdna-navigation").getByRole("button").first()).toHaveAttribute("data-testid", "kdna-personal-preview");
+  await expect(reader.getByTestId("kdna-library-use")).toHaveCount(0);
+  await page.getByTestId("kdna-preview-back").click();
+  await expect(preview(page)).toBeFocused();
   expect(writes).toEqual([]);
 });
 
@@ -141,14 +144,17 @@ test("anonymous users can postpone, switch modes and resume their actual choices
   await page.getByTestId("rail-mode-work").click();
   await expect(journey(page)).toHaveCount(0);
   await page.getByTestId("rail-mode-kdna").click();
+  await expect(library(page)).toBeVisible();
+  await expect(journey(page)).toHaveCount(0);
+  await explore(page).click();
   await atStep(page, 2);
   await expect(journey(page).getByTestId("journey-choice-evidence")).toHaveAttribute("aria-pressed", "true");
   await journey(page).getByTestId("journey-later").click();
   await expect(journey(page)).toHaveCount(0);
-  await expect(page.getByTestId("rail-mode-kdna")).toBeFocused();
+  await expect(explore(page)).toBeFocused();
   await page.getByTestId("rail-mode-work").click();
   await page.getByTestId("rail-mode-kdna").click();
-  await expect(page.getByTestId("kdna-welcome")).toBeVisible();
+  await expect(library(page)).toBeVisible();
   await page.getByTestId("kdna-journey-resume").click();
   await atStep(page, 2);
   await expect(journey(page).getByTestId("journey-choice-evidence")).toHaveAttribute("aria-pressed", "true");
@@ -169,7 +175,7 @@ test("a valid account resumes its saved progress after reload without seeded pre
   await journey(page).getByTestId("journey-choice-other").click();
   await journey(page).getByTestId("journey-input-ownPresentation").fill("先看一页小样，再讨论需要保留的结构。");
   await journey(page).getByTestId("journey-later").click();
-  await expect(page.getByTestId("rail-mode-kdna")).toBeFocused();
+  await expect(explore(page)).toBeFocused();
   await page.reload();
   await page.getByTestId("rail-mode-kdna").click();
   await page.getByTestId("kdna-journey-resume").click();
@@ -181,115 +187,67 @@ test("a valid account resumes its saved progress after reload without seeded pre
   expect(await page.evaluate(prefix => Object.keys(localStorage).filter(key => key.startsWith(prefix)), previewPrefix)).toEqual([previewPrefix + identity.id]);
 });
 
-test("a gift can be revised into a separate real asset without replacing its first preview version", async ({page}) => {
+test("revising exploration keeps the original preview readable and creates no formal asset", async ({page}) => {
   const writes = await setup(page, true);
-  const mocked = await installRealLibraryMock(page);
   await firstThree(page);
   await finishFromSlider(page);
   await expect(journey(page)).toContainText("这份预览已保存在本机的当前账号中");
-  const firstTitle = await journey(page).getByRole("heading", {level:2}).innerText();
   await journey(page).getByTestId("journey-open-gift").click();
   const reader = page.getByTestId("kdna-reader-view");
   const documentId = await reader.getAttribute("data-document-id");
-  const firstIssue = await reader.getByTestId("kdna-library-issue").first().innerText();
   await reader.getByRole("button", {name:"继续修改",exact:true}).click();
-  await studio(page).getByTestId("kdna-edit-issue").click();
-  const editor = studio(page).getByTestId("kdna-issue-editor");
   const revised = "给新手设计课程时，先呈现一个可操作的小练习，再解释设计依据。";
-  await editor.getByLabel("你怎么看，或倾向怎么做", {exact:true}).fill(revised);
-  await editor.getByRole("button", {name:"保留修改",exact:true}).click();
-  await page.getByTestId("kdna-save-open").click();
-  const save = studio(page).getByTestId("kdna-save-panel");
-  await save.getByLabel("作品名称", {exact:true}).fill("我的课堂判断");
-  if (!await save.getByLabel("版本", {exact:true}).isVisible()) await save.locator(".kdna-studio-save-options > summary").click();
-  await save.getByLabel("版本", {exact:true}).fill("1.0");
-  await save.getByLabel("版本说明", {exact:true}).fill("把第一条判断细化为具体课程场景。");
-  await save.getByTestId("kdna-save-confirm").click();
-  await expect(save.getByTestId("kdna-real-save-receipt")).toBeVisible();
-  await expect(save.getByTestId("kdna-real-save-version")).toHaveText("1.0.0");
-  await save.getByTestId("kdna-read-saved").click();
-  const realReader = page.getByTestId("kdna-real-reader");
-  await expect(realReader).toBeVisible();
-  await realReader.getByTestId("kdna-real-catalog-row").first().click();
-  await expect(realReader.getByTestId("kdna-real-result")).toContainText(revised);
+  for (let step = 1; step < 8; step++) {
+    await atStep(page, step);
+    await journey(page).getByTestId("journey-next").click();
+  }
+  await journey(page).getByTestId("journey-input-principle").fill(revised);
+  await journey(page).getByTestId("journey-next").click();
+  await journey(page).getByTestId("journey-open-gift").click();
+  await expect(reader).toHaveAttribute("data-version", "0.2");
+  await expect(reader).toContainText(revised);
+  await expect(reader).not.toContainText(principle);
 
-  // The journey preview's first version is untouched in the sidebar.
-  const firstEntry = page.getByTestId("kdna-navigation").getByRole("button").first();
-  await expect(firstEntry).toHaveAttribute("data-testid", "kdna-personal-preview");
-  await expect(firstEntry).toContainText(firstTitle);
-  await firstEntry.click();
-  await expect(reader).toHaveAttribute("data-document-id", documentId!);
-  await expect(reader).toHaveAttribute("data-version", "0.1");
-  await expect(reader.getByTestId("kdna-library-issue").first()).toHaveText(firstIssue, {useInnerText:true});
-  await expect(reader).not.toContainText(revised);
-
-  // The separate real asset survives a cold reload and remains readable.
   await page.reload();
   await page.getByTestId("rail-mode-kdna").click();
-  await expect(journey(page)).toHaveCount(0);
-  await expect(page.getByTestId("kdna-personal-preview")).toContainText(firstTitle);
-  await page.getByTestId("kdna-home-library").click();
-  const row = page.getByTestId("kdna-real-asset-row").filter({hasText:"我的课堂判断"});
-  await expect(row).toBeVisible();
-  await row.click();
-  await expect(page.getByTestId("kdna-real-reader")).toBeVisible();
-  await page.getByTestId("kdna-real-catalog-row").first().click();
-  await expect(page.getByTestId("kdna-real-result")).toContainText(revised);
-  expect(mocked.creates).toEqual([{asset_id:expect.any(String), title:"我的课堂判断", version:"1.0"}]);
+  await expect(library(page)).toBeVisible();
+  await preview(page).click();
+  await expect(reader).toHaveAttribute("data-document-id", documentId!);
+  await expect(reader).toHaveAttribute("data-version", "0.2");
+  await reader.getByRole("tab").last().click();
+  await reader.getByRole("button", {name:/0[.]1/}).click();
+  await expect(reader).toHaveAttribute("data-version", "0.1");
+  await expect(reader).toContainText(principle);
+  await expect(reader).not.toContainText(revised);
   expect(writes).toEqual([]);
 });
 
-test("hiding the personal foundation preserves its content and can be reversed after reload", async ({page}) => {
+test("a preview hidden from the old sidebar remains readable without changing its record", async ({page}) => {
   const writes = await setup(page, true);
   await firstThree(page);
   await finishFromSlider(page);
-  const title = await journey(page).getByRole("heading", {level:2}).innerText();
-  const key = previewPrefix + identity.id;
-  const original = await page.evaluate(storageKey => JSON.parse(localStorage.getItem(storageKey)!).state, key);
   await journey(page).getByTestId("journey-later").click();
-  await expect(page.getByTestId("rail-mode-kdna")).toBeFocused();
-  await expect(page.getByTestId("kdna-personal-preview")).toContainText(title);
-  await page.getByTestId("kdna-personal-preview").focus();
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("kdna-personal-more")).toBeFocused();
-  await page.keyboard.press("Enter");
-  await page.getByRole("menuitem", {name:"从侧栏移除",exact:true}).click();
-  await expect(page.getByTestId("kdna-personal-preview")).toHaveCount(0);
-  await expect(page.getByTestId("kdna-personal-more")).toHaveCount(0);
-  await page.getByTestId("kdna-home-library").click();
-  await openKdnaPreviewTab(page);
-  const personal = page.locator(`[data-testid="kdna-asset-row"][data-document-id="${original.documentId}"]`);
-  await expect(personal).toHaveCount(1);
-  await expect(personal).toHaveAttribute("data-version", "0.1");
-  await expect(personal.getByText("个人基础", {exact:true})).toBeVisible();
-  await expect(personal.getByTestId("kdna-personal-restore")).toHaveText("显示在侧栏");
-  const hidden = await page.evaluate(storageKey => JSON.parse(localStorage.getItem(storageKey)!).state, key);
-  expect(hidden.sidebarHidden).toBe(true);
-  expect(hidden.documentId).toBe(original.documentId);
-  expect(hidden.documents).toEqual(original.documents);
+  await expect(preview(page)).toBeFocused();
+  const key = previewPrefix + identity.id;
+  const original = await page.evaluate(storageKey => {
+    const record = JSON.parse(localStorage.getItem(storageKey)!);
+    record.state.sidebarHidden = true;
+    const value = JSON.stringify(record);
+    localStorage.setItem(storageKey, value);
+    return value;
+  }, key);
 
   await page.reload();
   await page.getByTestId("rail-mode-kdna").click();
-  await expect(page.getByTestId("kdna-personal-preview")).toHaveCount(0);
+  await expect(library(page)).toBeVisible();
   await expect(journey(page)).toHaveCount(0);
-  await page.getByTestId("kdna-home-library").click();
-  await openKdnaPreviewTab(page);
-  await expect(personal).toHaveAttribute("data-version", "0.1");
-  await expect(personal.getByText("个人基础", {exact:true})).toBeVisible();
-  await personal.getByTestId("kdna-personal-restore").click();
-  const firstEntry = page.getByTestId("kdna-navigation").getByRole("button").first();
-  await expect(firstEntry).toHaveAttribute("data-testid", "kdna-personal-preview");
-  await expect(firstEntry).toContainText(title);
-  const restored = await page.evaluate(storageKey => JSON.parse(localStorage.getItem(storageKey)!).state, key);
-  expect(restored.sidebarHidden ?? false).toBe(false);
-  expect(restored.documentId).toBe(original.documentId);
-  expect(restored.documents).toEqual(original.documents);
-  await firstEntry.click();
+  await preview(page).click();
   const reader = page.getByTestId("kdna-reader-view");
-  await expect(reader).toHaveAttribute("data-document-id", original.documentId);
+  await expect(reader).toHaveAttribute("data-document-id", JSON.parse(original).state.documentId);
   await expect(reader).toHaveAttribute("data-version", "0.1");
   await expect(reader.getByTestId("kdna-library-issue")).toHaveCount(6);
   await expect(reader).toContainText(principle);
+  expect(await page.evaluate(storageKey => localStorage.getItem(storageKey), key)).toBe(original);
   expect(writes).toEqual([]);
 });
 
@@ -334,9 +292,8 @@ for (const view of [
     await finishFromSlider(page);
     await journey(page).locator(".kdna-journey-gift").scrollIntoViewIfNeeded();
     await capture(page, info, `journey-${view.name}-gift`);
-    await expect(page.getByTestId("kdna-navigation").getByRole("button").first()).toHaveAttribute("data-testid", "kdna-personal-preview");
     await journey(page).getByTestId("journey-later").click();
     await expect(journey(page)).toHaveCount(0);
-    await expect(page.getByTestId("rail-mode-kdna")).toBeFocused();
+    await expect(preview(page)).toBeFocused();
   });
 }

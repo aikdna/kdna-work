@@ -1,8 +1,8 @@
 import {expect, type Page} from "@playwright/test";
 
 /** Observable invariants for actual subpage routes. Aesthetics and state truth still need review. */
-export async function inspectSubpageChrome(page: Page, expectedBack: "required" | "absent" = "absent"): Promise<string[]> {
-  return page.evaluate(expectedBack => {
+export async function inspectSubpageChrome(page: Page, expectedBack: "required" | "absent" = "absent", titlePlacement: "header" | "library" = "header"): Promise<string[]> {
+  return page.evaluate(({expectedBack,titlePlacement}) => {
     const issues: string[] = [];
     const visible = (e: Element) => {
       const r = e.getBoundingClientRect(), s = getComputedStyle(e);
@@ -16,14 +16,16 @@ export async function inspectSubpageChrome(page: Page, expectedBack: "required" 
     const header = headers[0], h = header.getBoundingClientRect(), s = shell.getBoundingClientRect();
     if (Math.abs(h.top - s.top) > 1 || Math.abs(h.height - 48) > 1) issues.push("UI_HEADER_AXIS");
     const titles = all(".page-title", shell);
-    if (titles.length !== 1) issues.push(`UI_TITLE_COUNT:${titles.length}`);
+    const expectedTitleCount = titlePlacement === "header" ? 1 : 0;
+    if (titles.length !== expectedTitleCount) issues.push(`UI_TITLE_COUNT:${titles.length}`);
+    if (titlePlacement === "library" && all(".kdna-real-header h1", shell).length !== 1) issues.push("UI_LIBRARY_TITLE");
     for (const title of titles) {
       const r = title.getBoundingClientRect();
       if (!header.contains(title) || r.top < h.top || r.bottom > h.bottom) issues.push("UI_TITLE_LOCATION");
     }
     // Markdown reports and viewed documents own their content headings. Application
     // page titles still belong in the strip (and are checked above even inside Markdown).
-    if (all(".page-scroll h1", shell).some(title => !title.closest(".md"))) issues.push("UI_BODY_PAGE_TITLE");
+    if (all(".page-scroll h1", shell).some(title => !title.closest(".md") && !(titlePlacement === "library" && title.closest(".kdna-real-header")))) issues.push("UI_BODY_PAGE_TITLE");
     if (all(".page-scroll .kdna-space-home, .page-scroll .kdna-detail-back", shell).length) issues.push("UI_LEGACY_BODY_BACK");
     const backs = all(".page-back", shell);
     if (backs.length !== (expectedBack === "required" ? 1 : 0)) issues.push(`UI_BACK_COUNT:${backs.length}`);
@@ -48,9 +50,9 @@ export async function inspectSubpageChrome(page: Page, expectedBack: "required" 
     }
     if (document.documentElement.scrollWidth > innerWidth + 1) issues.push("UI_DOCUMENT_OVERFLOW");
     return [...new Set(issues)];
-  }, expectedBack);
+  }, {expectedBack,titlePlacement});
 }
 
-export async function assertSubpageChrome(page: Page, context: string, expectedBack: "required" | "absent" = "absent") {
-  await expect.poll(() => inspectSubpageChrome(page, expectedBack), {message: context, timeout: 5000}).toEqual([]);
+export async function assertSubpageChrome(page: Page, context: string, expectedBack: "required" | "absent" = "absent", titlePlacement: "header" | "library" = "header") {
+  await expect.poll(() => inspectSubpageChrome(page, expectedBack, titlePlacement), {message: context, timeout: 5000}).toEqual([]);
 }

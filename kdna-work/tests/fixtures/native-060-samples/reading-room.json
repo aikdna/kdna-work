@@ -1,0 +1,49 @@
+{
+  "format": "kdna.draft/1",
+  "asset": {
+    "id": "reading-room-fixture",
+    "type": "domain",
+    "title": "Reading room rules",
+    "summary": "Synthetic reading-room procedures for the browser regression.",
+    "language": "en",
+    "version": "1.0.0",
+    "keywords": [
+      "reading-room"
+    ]
+  },
+  "scope": "Public fixtures for a fictional reading room.",
+  "actors": [
+    {
+      "id": "author",
+      "name": "Fixture author",
+      "kind": "person"
+    }
+  ],
+  "highest_question": "How should a reading room handle loan returns?",
+  "boundaries": "Applies to the fictional reading room only.",
+  "sections": [
+    {
+      "id": "sec:loans",
+      "title": "Loans",
+      "judgments": [
+        "judgment:due",
+        "judgment:renew"
+      ]
+    }
+  ],
+  "judgments": [
+    {
+      "id": "judgment:due",
+      "focus": "When is a loan due?",
+      "statement": "A loan due on a closed day may be returned on the next open day.",
+      "applies_when": "A scheduled due day is closed.",
+      "boundaries": "This does not change holds on reference-only items."
+    },
+    {
+      "id": "judgment:renew",
+      "focus": "When can a loan be renewed?",
+      "statement": "Renew a loan once if nobody else has reserved the same item.",
+      "applies_when": "An eligible circulating item has no active hold."
+    }
+  ]
+}

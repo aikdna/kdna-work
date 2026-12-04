@@ -13,3 +13,22 @@ catalogs, attachment digests, and rendering limits.
 | `kdna-human-writing-system-1.0.1.zh-CN.kdna` | `6ef9948f399bfde2abafc52f2f18321ac6fe54fde0ee3286c70c32cd1e1724d7` | Apache-2.0 | [Writing System 1.0.1](https://github.com/aikdna/kdna-assets/releases/tag/kdna-human-writing-system-1.0.1) |
 | `kdna-code-review-system-1.0.2.zh-CN.kdna` | `5e58f86d65b1878d7a8470588f9fab5d3e76422c37f4964a95e23e5d9ea7353c` | Apache-2.0 | [Code Review System 1.0.2](https://github.com/aikdna/kdna-assets/releases/tag/kdna-code-review-system-1.0.2) |
 | `kdna-whitepaper-1.0.2.zh-CN.kdna` *(canonical copy in `coworker/data/samples/`)* | `e344944a53f8d4bb2ca40a8d42bcd3c104e3067bfa92dce99e327cbc5aed40aa` | CC-BY-4.0 | [KDNA Whitepaper 1.0.2](https://github.com/aikdna/kdna-assets/releases/tag/kdna-whitepaper-1.0.2) |
+
+## Synthetic reading-room fixtures
+
+The browser regression uses the fictional reading room in both versions to verify
+that Work can reopen the original and the revision by their exact coordinates.
+The JSON drafts accompany the compiled test files.
+
+| Fixture | SHA-256 |
+| --- | --- |
+| `reading-room.kdna` | `29b4f2799b4da4b20da55426ef21af4205d55a22c791c01cc4ed128ed53c3966` |
+| `reading-room-revision.kdna` | `be2eab4a1ba6da7d236e33bfafce73bf206b0aeb28370bfd1b251a21ae6d20` |
+
+Run each command against an unused output path with the KDNA CLI version pinned
+by Work.
+
+```sh
+kdna create --draft reading-room.json --output reading-room-check.kdna --allow-create
+kdna create --draft reading-room-revision.json --output reading-room-revision-check.kdna --allow-create
+```
