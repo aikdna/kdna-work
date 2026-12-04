@@ -108,8 +108,14 @@ check(
     and "_revision.revise_from_draft(" in kdna_src,
 )
 check(
-    "C1: kdna_native.py has zero legacy 0.43.2 fallback baggage",
-    "LEGACY_CLI_VERSION" not in native_src and '"0.43.2"' not in native_src,
+    "C1: older CLI compatibility requires an explicit source binding",
+    "LEGACY_CLI_VERSION" not in native_src
+    and native_src.count("_EXPLICIT_CLI_COMPANIONS.get(") == 1
+    and re.search(
+        r'elif source == "env" and isinstance\(cli_version, str\):\s+'
+        r"companions = _EXPLICIT_CLI_COMPANIONS.get\(cli_version\)",
+        native_src,
+    ) is not None,
 )
 legacy_json_count = (
     len(list(LEGACY_PACKS_DIR.glob("*.json"))) if LEGACY_PACKS_DIR.is_dir() else 0

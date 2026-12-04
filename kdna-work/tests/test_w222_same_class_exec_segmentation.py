@@ -178,6 +178,8 @@ def test_the_exclusion_lists_were_not_relaxed():
 
 def _engine(tmp_path, monkeypatch, *, flag, approver, steps, session="s-w222"):
     monkeypatch.setenv("COWORKER_STATE_DIR", str(tmp_path / "global"))
+    # Keep the approval comparison independent of the host Docker mount.
+    monkeypatch.setenv("KDNWORK_EXECUTOR_BACKEND", "local")
     monkeypatch.setenv("KDNWORK_WALL_VAULT", "file")
     monkeypatch.setenv("KDNWORK_WALL_VAULT_FILE", str(tmp_path / "vault.json"))
     ws = tmp_path / "ws"
