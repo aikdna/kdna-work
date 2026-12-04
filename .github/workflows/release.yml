@@ -4,8 +4,8 @@
 # manifests directly to this repository's GitHub Releases (github.com/aikdna/kdna-work/releases).
 #
 # Triggers:
-#   - tag push `v*`    -> builds installers, creates a DRAFT GitHub Release on aikdna/kdna-work
-#                         (review, then publish manually).
+#   - tag push `v*`    -> builds installers and creates a draft GitHub Release.
+#                         The first macOS release (`v0.1.2`) is packaged manually.
 #   - workflow_dispatch -> builds and uploads workflow artifacts only (no GitHub Release).
 #
 # Signing, notarization, updater signing, and optional R2 mirror credentials are scoped
@@ -15,7 +15,7 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "!v0.1.2"]
   workflow_dispatch:
 
 permissions:

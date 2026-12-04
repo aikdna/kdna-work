@@ -49,23 +49,25 @@ COWORKER_STATE_DIR="$PWD/.build/local-state" npm --prefix kdna-work/surfaces/gui
 
 ### 安装包状态
 
-公开仓目前提供源码。macOS 安装包的目标平台为 Apple Silicon，要求 macOS 13.5 或更新版本。上架后，将 DMG 中的 KDNA Work 拖进「应用程序」。在访达右键点击应用并选择「显示包内容」，可在 `Contents/Resources` 查阅许可和署名。 [GitHub Releases](https://github.com/aikdna/kdna-work/releases)
+可按上面的步骤从源码运行，也可到发行页查看适用于 macOS 13.5 或更新版本的 Apple Silicon 签名公证安装包。打开 DMG 后，将 KDNA Work 拖进「应用程序」。在访达右键点击已安装的应用并选择「显示包内容」，可在 `Contents/Resources` 查阅许可和署名。 [GitHub Releases](https://github.com/aikdna/kdna-work/releases)
 
 ## 为什么做 KDNA Work
 
 KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 
 1. **可溯源的判断驱动执行**：挂载开放便携的 [`.kdna`](https://github.com/aikdna/kdna) 判断文件来约束交付标准，并让你清楚看见**哪一条专业取舍具体改变了哪句话、哪项建议或哪个数值**。初次使用也无需先有 `.kdna`——从一句要求和一个本地文件夹即可直接开工。
-2. **本地优先、可选登录、自带模型**：采用轻量 **Tauri v2（Rust）** 桌面壳 + 本地 **Python FastAPI** 运行时。欢迎页可直接**跳过登录**在本机独立使用，无后台云端心跳（Zero Heartbeat）。接入你自己的 **OpenAI、Anthropic、Google Gemini、DeepSeek、Kimi、Qwen、MiniMax、Mistral、xAI、Together、Fireworks、OpenRouter** API Key，或直连本机 **Ollama**。*（当前版本不附带免费 LLM 额度，也不售卖 token。）*
-3. **交付可改可复开的真实成品**：直接读写 **Word（`.docx`）**、**Excel（`.xlsx`，保留原公式与版式）**、代码与项目目录；内置分级审批阶梯、动作级命令绑定、不可绕过硬底线、Git worktree 任务隔离，以及冷重开草稿与历史文件回溯。
+2. **本地优先，免账号，自带模型**。会话、设置和工作文件保存在本机。可以接入自带的模型服务，或使用本机 **Ollama**。调用已连接的在线服务时会使用网络。
+3. **交付可改可复开的成品**。直接读写 **Word（`.docx`）**、**Excel（`.xlsx`，保留原公式与版式）**、PowerPoint（`.pptx`）、代码与项目目录，并使用逐轮检查点、分级审批、命令限制、可选容器和 Git worktree 隔离。
 
 ---
 
 ## 核心能力一览
 
-- **通用桌面执行引擎**：本地文件与终端工具、Word/Excel 原位定点编辑、联网研究、人机协同共享浏览器（`docs/shared-browser-session-1.md`）、定时/事件驱动例行任务（Routine），以及 25+ 本地凭据连接器与任意 [MCP](https://modelcontextprotocol.io/) 工具接入。
-- **内置 `.kdna` 创作工作台与阅读器**：在工作区内直接完成资料提取、访谈补齐、结构校验与 `.kdna` 打包，并通过随仓开源的 `kdna-reader-core` 直接浏览 3D 双螺旋拓扑及本地口令解锁。
-- **纵深安全边界**：仅监听本机回环地址并校验单次启动令牌、严格 Host/Origin 校验、沙盒化产物预览流、不可绕过硬底线（`coworker/risk.py`）、可选 Docker/Podman 容器隔离，以及任务级 Git worktree 隔离（`docs/task-worktree-isolation-1.md`）。
+- **判断库和创作工坊**。打开、创作、核对和修订容器格式为 `0.6.0` 的 `.kdna` 文件，选读具体判断、适用条件和出处，也可从判断库进入可选探索与本地预览。在「判断洞察」确认候选个人判断。
+- **项目协作**。超级助手与项目负责人启动项目，由负责人向专员和复核成员派单。成员会话显示收发消息和可展开的执行过程。项目面板汇集团队分工、进展和成果。
+- **本地工具和检查点**。处理文件、运行获准的命令并安排定时任务，通过逐轮检查点回看或撤销工作区变更。 [操作风险规则](kdna-work/coworker/risk.py) · [任务工作树隔离](docs/task-worktree-isolation-1.md)
+- **桌面运行时和 MCP**。桌面版随附 KDNA Core `0.37.13`、Read `0.13.7` 和 CLI `0.47.2`。可选的 KDNA MCP `0.8.7` 独立安装，由操作者指定允许读取的资产。 [MCP 配置](docs/CONFIGURATION.md#4-mcp-servers-mcpjson)
+- **开源发行版**。随附的 `product.json` 禁用云账号。可选的产品配置和开放的 Companion Edge 协议支持独立部署。 [Companion Edge 协议](docs/protocols/companion-edge.md)
 
 ---
 

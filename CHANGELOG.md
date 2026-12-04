@@ -5,27 +5,28 @@ All notable changes to KDNA Work will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.2] - 2026-12-02
+## [0.1.2]
 
-The **KDNA Work** desktop source became public under Apache-2.0. The public
-repository provides [source setup](README.md#run-from-source). Signed binary
-downloads will appear on [GitHub Releases](https://github.com/aikdna/kdna-work/releases).
+The **KDNA Work** desktop source became public under Apache-2.0 on December 2,
+2026. The repository provides [source setup](README.md#run-from-source). Check
+[GitHub Releases](https://github.com/aikdna/kdna-work/releases) for the signed
+manual installer for Apple Silicon on macOS 13.5 or later.
 
 ### Added
-- **Local-First Optional Login**: Skip sign-in directly from the Welcome screen
-  to use full local workstation features with BYO-LLM API keys or local Ollama;
-  optional `KDNA ID` sign-in enables cross-device permissions, mobile pairing
-  (`aikdna` Beta), and remote work dispatch.
-- **Judgment-Driven Execution (`.kdna`)**: Bundled `@aikdna/kdna-cli@0.46.0` +
-  Python Core `[argon2]` + embedded pure-ESM `kdna-reader-core` viewer + 95
-  starter Apache-2.0 library assets.
+- **Local use without an account**. Use your own model provider or local Ollama.
+  The open-source distribution disables cloud identity.
+- **Judgment-driven execution**. The desktop runtime includes KDNA Core
+  `0.37.13`, Read `0.13.7`, and CLI `0.47.2`. File-bound KDNA MCP `0.8.7` is
+  [available separately](docs/CONFIGURATION.md#4-mcp-servers-mcpjson).
+- **Judgment Library and project conversations**. The Library opens by default
+  and provides optional exploration and local preview. Project conversations
+  keep messages, assignments, and expandable execution details in order.
 - **Workspace Production & Safety**: Native Office document creation/editing
   (Word, Excel, PowerPoint, PDF), per-turn workspace diff & rewind checkpoints,
   git worktree isolation, approval ladder, POSIX hard kill switch, and local
   BrowserPane (CDP).
-- **Wave E Workstation Capabilities**: Sleep-time memory consolidation with
-  confirmation cards, dual-model routing, turn cost meter, capability gateway,
-  and LAN/relay mobile pairing panel.
+- **Local assistant**. Track plans, memory, and recent work. Review judgment
+  candidates in KDNA Insights.
 - **Global EN/ZH Parity**: Automatic OS locale detection with top-level EN/ZH
   toggle and bilingual macOS tray menu.
 - **Public Security & CI Hardening**: Strict Tauri CSP, unconditional artifact
