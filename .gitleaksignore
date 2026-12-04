@@ -1,0 +1,4 @@
+# Initial import: two copies of the same minisign verification key and one decoder comment.
+4620b90187847530364ab8f97f2d2b6d26d17212:docs/updater-pubkey.txt:generic-api-key:11
+4620b90187847530364ab8f97f2d2b6d26d17212:kdna-work/surfaces/gui/src-tauri/tauri.conf.json:generic-api-key:72
+4620b90187847530364ab8f97f2d2b6d26d17212:kdna-work/surfaces/gui/src/kdna-reader-core/kdna-envelope-aead.mjs:generic-api-key:25

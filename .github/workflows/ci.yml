@@ -72,7 +72,9 @@ jobs:
 
       - name: Install locked native runtime for asset tests
         working-directory: kdna-work/packaging/native-runtime
-        run: npm ci --no-audit --no-fund
+        run: |
+          npm ci --no-audit --no-fund
+          printf 'COWORKER_KDNA_CLI_JS=%s/node_modules/@aikdna/kdna-cli/src/cli.js\n' "$PWD" >> "$GITHUB_ENV"
 
       - name: Lint & contract gates
         run: make lint
@@ -112,6 +114,7 @@ jobs:
           # + goal-cascade interruption via its stubbed runtime contract.
           env -i PATH="$PATH" HOME="$e2e_dir/home" TMPDIR="$e2e_dir/tmp" LANG="${LANG:-en_US.UTF-8}" CI=true \
             DOCKER_HOST=unix:///nonexistent \
+            COWORKER_KDNA_CLI_JS="$COWORKER_KDNA_CLI_JS" \
             COWORKER_STATE_DIR="$e2e_dir/state" COWORKER_LIBRARY_DIR="$e2e_dir/library" \
             KDNWORK_WALL_VAULT=file KDNWORK_WALL_VAULT_FILE="$e2e_dir/state/wall-session.json" \
             make e2e
@@ -147,7 +150,9 @@ jobs:
 
       - name: Install locked native runtime for asset tests
         working-directory: kdna-work/packaging/native-runtime
-        run: npm ci --no-audit --no-fund
+        run: |
+          npm ci --no-audit --no-fund
+          printf 'COWORKER_KDNA_CLI_JS=%s/node_modules/@aikdna/kdna-cli/src/cli.js\n' "$PWD" >> "$GITHUB_ENV"
 
       - name: Run backend pytest shard ${{ matrix.shard }}/4
         env:

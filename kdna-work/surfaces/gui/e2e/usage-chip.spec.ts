@@ -22,7 +22,7 @@ test("usage appears under 更多 after a turn, and opens the breakdown", async (
   await page.keyboard.press("Escape");
   await page.mouse.click(10, 10);
 
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("hello");
   await box.press("Enter");
   await expect(page.getByText("Echo: hello", { exact: false }).first()).toBeVisible({
@@ -66,7 +66,7 @@ test("usage appears under 更多 after a turn, and opens the breakdown", async (
 test("usage resets on a new session", async ({ page }) => {
   await page.goto("/");
   await page.getByText("Draft the launch note").first().click();
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("hello");
   await box.press("Enter");
   await openMore(page);
@@ -82,7 +82,7 @@ test("usage resets on a new session", async ({ page }) => {
 test("Settings toggle turns the context bar on; default is the session total", async ({ page }) => {
   await page.goto("/");
   await page.getByText("Draft the launch note").first().click();
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("hello");
   await box.press("Enter");
   await openMore(page);
@@ -108,8 +108,8 @@ test("Settings toggle turns the context bar on; default is the session total", a
   // title states how full the window is.
   await page.goto("/");
   await page.getByText("Draft the launch note").first().click();
-  await page.getByPlaceholder(/Turn these materials/).fill("hello");
-  await page.getByPlaceholder(/Turn these materials/).press("Enter");
+  await page.getByTestId("composer-wrap").getByRole("textbox").fill("hello");
+  await page.getByTestId("composer-wrap").getByRole("textbox").press("Enter");
   await openMore(page);
   const bar = usageRow(page);
   await expect(bar).toContainText("10k", { timeout: 10_000 });

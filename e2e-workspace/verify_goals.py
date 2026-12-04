@@ -50,7 +50,7 @@ sys.path.insert(0, str(ROOT / "kdna-work"))
 
 from coworker.goals.core import GoalStore, validate_contract, TRANSITIONS  # noqa: E402
 from coworker.goals.tools import goal_tools  # noqa: E402
-from coworker.tools import kdna_packs  # noqa: E402
+from coworker.tools.kdna_authoring import create_from_draft  # noqa: E402
 from coworker.tools.kdna_library import KdnaLibrary  # noqa: E402
 
 WS = _TMP / "ws"
@@ -58,15 +58,12 @@ WS.mkdir(parents=True, exist_ok=True)
 
 
 def install_code_review_pack(lib: KdnaLibrary) -> str:
-    """Put the code-review official pack in the library so the seventh-element
-    recommend hook has something real to recommend."""
-    pack = kdna_packs.load_pack("code-review")
-    out = str(_TMP / "code-review.kdna")
-    built = kdna_packs.build_pack_asset(pack, out)
-    assert built.get("ok"), built
-    installed = lib.install(out, source="official-pack")
+    """Install the checked-in native code-review sample for the recommendation flow."""
+    samples = ROOT / "kdna-work/tests/fixtures/native-060-samples"
+    sample = samples / "kdna-code-review-system-1.0.2.zh-CN.kdna"
+    installed = lib.install(str(sample), source="official-pack")
     assert installed.get("ok"), installed
-    return pack["pack"]["asset_id"]
+    return installed["entry"]["asset_id"]
 
 
 def main() -> int:
@@ -538,10 +535,22 @@ def main() -> int:
 
     # ensure work-priority is in the library (the auto-recommend offers it
     # when present — it governs the loop, not the goal domain)
-    wp_pack = kdna_packs.load_pack("work-priority")
-    wp_out = str(_TMP / "wp.kdna")
-    assert kdna_packs.build_pack_asset(wp_pack, wp_out).get("ok")
-    assert lib.install(wp_out, source="official-pack").get("ok")
+    priority = create_from_draft(
+        {
+            "id": "work-priority",
+            "title": "工作优先级判断",
+            "version": "1.0.0",
+            "issues": [{
+                "id": "priority:focus",
+                "question": "多项任务并行时先推进哪一项？",
+                "judgment": "优先完成阻塞验收的关键任务。",
+            }],
+        },
+        language="zh",
+        asset_id="kdna:pack:work-priority",
+        library=lib,
+    )
+    assert priority.get("ok"), priority
 
     # tool path: create_goal → auto-recommend already fired inside the tool
     r = client.post("/v1/kdna/goals", json={

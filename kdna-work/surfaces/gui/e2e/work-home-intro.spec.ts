@@ -1,4 +1,4 @@
-import {test, expect} from "./fixtures";
+import {test, expect, openWorkTool } from "./fixtures";
 import {assertSubpageChrome} from "./subpage-contract";
 
 test("the main new-task entry can bind a judgment without replacing its text or attachments", async ({page}) => {
@@ -85,7 +85,7 @@ for (const theme of ["light", "dark"] as const) test(`Work home introductions pr
   await page.goto("/");
   const field=page.locator('.main-chat [data-testid="composer-wrap"] textarea');
   await field.fill("保留这个尚未发送的工作计划");
-  await page.getByTestId("nav-goals").click();
+  await openWorkTool(page, "nav-goals");
   await page.getByTestId("goals-open-work").click();
   await expect(field).toHaveValue("保留这个尚未发送的工作计划");
   for(const size of [{name:"wide",width:1200,height:810},{name:"narrow",width:740,height:680}]) {
@@ -103,7 +103,7 @@ for (const theme of ["light", "dark"] as const) test(`Work home introductions pr
   await expect(page.getByTestId("employee-create")).toBeHidden();
   await page.getByTestId("employee-create-open").click();
   await expect(page.getByTestId("employee-create")).toBeVisible();
-  await page.getByTestId("nav-automations").click();
+  await openWorkTool(page, "nav-automations");
   const templates=page.getByTestId("automation-templates");
   await expect(templates).not.toHaveAttribute("open","");
   await templates.locator("summary").click();

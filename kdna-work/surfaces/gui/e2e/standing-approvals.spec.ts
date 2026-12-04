@@ -1,4 +1,4 @@
-import { test, expect } from "./fixtures";
+import { test, expect, openWorkTool } from "./fixtures";
 
 // Standing scoped approvals (UX-DECISIONS §25): the creation consent card renders the agent's
 // proposed permission set (reads = disclosure, writes = grants); a recurring run's approval card
@@ -7,15 +7,14 @@ import { test, expect } from "./fixtures";
 
 async function openTaskDetail(page: import("@playwright/test").Page) {
   await page.goto("/");
-  await page.getByTestId("account-row").click();
-  await page.getByTestId("account-menu").getByRole("button", { name: "Automations", exact: true }).click();
+  await openWorkTool(page, "nav-automations");
   await page.getByText("Daily AI News").first().click();
   await expect(page.getByRole("button", { name: /Run now/ })).toBeVisible();
 }
 
 test("creation consent card renders writes as grants and reads as disclosure", async ({ page }) => {
   await page.goto("/");
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await expect(box).toBeVisible();
 
   await box.fill("please create an automation for the weekly digest");
@@ -46,7 +45,7 @@ test("a run session's approval card offers Allow every time and sends always_tas
   await expect(page.getByText(/Echo: .*Fetch the latest AI news/)).toBeVisible();
 
   // An eligible gated write inside the run (the event carries the pinnable target).
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("post the digest");
   await page.getByRole("button", { name: "Send" }).click();
 
@@ -64,7 +63,7 @@ test("a plain session never offers Allow every time, even for an eligible call",
   page,
 }) => {
   await page.goto("/");
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await expect(box).toBeVisible();
 
   await box.fill("post the digest");

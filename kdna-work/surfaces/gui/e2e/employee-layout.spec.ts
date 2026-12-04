@@ -39,9 +39,9 @@ test('employee and coordinator keep conversation primary across previews and nar
   });
   await page.goto('/');
   await page.locator('[data-testid="project-employee-line"][data-member-id="editor"]').click();
-  const panel = page.getByTestId('employee-panel');
+  const panel = page.getByTestId('project-home-panel');
   await expect(page.getByTestId('employee-conversation')).toContainText('已读取材料');
-  await expect(panel).toBeVisible();
+  await expect(panel).toBeHidden();
   await expect(page.locator('.main-chat h1')).toHaveCount(1);
   await expect(page.getByTestId('employee-view').locator('h1')).toHaveCount(0);
   await page.screenshot({animations:"disabled",path:path.join(capture,'employee-wide-dark.png')});
@@ -50,7 +50,8 @@ test('employee and coordinator keep conversation primary across previews and nar
   await page.setViewportSize({width:1000,height:680});
   await expect(panel).toBeHidden();
   await page.getByTestId('hud-toggle').click();
-  await expect(panel).toHaveAttribute('aria-modal','true');
+  await expect(panel).toBeVisible();
+  await expect(page.getByTestId('employee-conversation')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
   await expect(page.getByTestId('hud-toggle')).toBeFocused();
@@ -136,8 +137,12 @@ test('employee and coordinator keep conversation primary across previews and nar
   await page.screenshot({animations:"disabled",path:path.join(capture,'employee-preview-resized-restored-light.png')});
   await page.getByRole('button',{name:'返回工作文件',exact:true}).click();
   await expect(dock.locator('textarea')).toHaveValue(/未提交的反馈/);
-  await openRailView(page,'browser');
-  await expect(page.getByTestId('browser-address')).toBeVisible();
+  await page.getByTestId('rail-add-view').click();
+  await expect(page.getByTestId('rail-add-menu').getByRole('menuitem')).toHaveCount(2);
+  await expect(page.getByTestId('rail-add-browser')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await openRailView(page,'artifacts');
+  await expect(page.locator('.artifact-list')).toBeVisible();
   await expect(handle).toBeVisible();
   await handle.press('Home');
   await expect.poll(async()=>Math.abs((await page.locator('.right-rail').boundingBox())!.width-Number(await handle.getAttribute('aria-valuemin')))).toBeLessThanOrEqual(2);
@@ -148,18 +153,14 @@ test('employee and coordinator keep conversation primary across previews and nar
   await page.getByTestId('project-navigation').getByRole('button',{name:'项目负责人',exact:true}).click();
   await expect(page.getByTestId('employee-surface')).toHaveAttribute('data-member-id','lead');
   await expect(page.locator('.main-chat h1')).toHaveText('项目负责人');
-  // The wide person-switch effect opens this overview after the new heading renders.
-  // Wait for that state before testing manual toggles; reading false and then clicking
-  // raced the effect and closed the panel that had just opened.
-  await expect(panel).toBeVisible();
+  await expect(panel).toBeHidden();
   const overviewToggle = page.getByTestId('hud-toggle');
   await overviewToggle.click();
-  await expect(panel).toBeHidden();
-  await overviewToggle.click();
   await expect(panel).toBeVisible();
-  await expect(page.getByTestId('rail-door-artifacts-count')).toHaveText('1');
   await page.screenshot({animations:"disabled",path:path.join(capture,'coordinator-overview-light.png')});
-  await page.getByTestId('rail-door-artifacts').click();
+  await page.getByTestId('session-action-panel').click();
+  await expect(panel).toBeHidden();
+  await openRailView(page,'artifacts');
   await expect(page.locator('.artifact-list')).toContainText(file);
   await expect(page.locator('.artifact-list')).not.toContainText('原始会议记录');
   await page.getByTestId('artifact-row').click();

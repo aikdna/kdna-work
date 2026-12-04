@@ -52,7 +52,7 @@ test("facts subtitle: gone in every state; the model stays a live picker in the 
 
   // First turn → the head appears (D18 keeps it off an empty conversation) but stays one line;
   // the picker remains actionable (§17 rev 2026-07-22: mid-session model switching shipped).
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("hello");
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText(/Echo: hello/)).toBeVisible();

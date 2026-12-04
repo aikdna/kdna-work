@@ -2,12 +2,11 @@
 // allow-list ("you" chip), status line, 3-tab animated how-it-works carousel
 // (no "Listen to a channel" — deferred by owner call), collapse persisted locally.
 import { expect } from "@playwright/test";
-import { test } from "./fixtures";
+import { test, openWorkTool } from "./fixtures";
 
 async function openSlackPage(page) {
   await page.goto("/");
-  await page.getByTestId("account-row").click();
-  await page.getByTestId("account-menu").getByRole("button", { name: "Connectors", exact: true }).click();
+  await openWorkTool(page, "nav-connectors");
   await page.getByTestId("connector-slack").click();
 }
 

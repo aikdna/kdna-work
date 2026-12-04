@@ -167,8 +167,19 @@ test('a running attempt keeps its exact approval beside the composer when the wo
   const allow=page.getByTestId('project-work-responses').getByRole('button',{name:'批准',exact:true});
   await expect(allow).toBeVisible();
   expect(await allow.evaluate(el=>!!el.closest('.main-scroll'))).toBe(false);
-  await page.getByTestId(`employee-work-record-${taskId}`).click();
+  const summary=page.getByTestId(`employee-work-record-${taskId}`);
   await expect(recordOf(page,attemptA)).toBeHidden();
+  await summary.click();
+  await expect(recordOf(page,attemptA)).toBeVisible();
+  await summary.click();
+  await expect(recordOf(page,attemptA)).toBeHidden();
+  await page.getByTestId('hud-toggle').click();
+  await expect.poll(()=>page.evaluate(()=>{
+    const panel=document.querySelector('#project-home-panel')?.getBoundingClientRect();
+    const dock=document.querySelector('#conversation-responses')?.getBoundingClientRect();
+    return !!panel&&!!dock&&dock.width>0&&dock.right<panel.left;
+  })).toBe(true);
+  await page.getByTestId('project-panel-close').click();
   // **930 续**：记录卡自己就是视口（卡头钉卡顶、动作行钉卡底）。同一条回应区里还挂着当前
   // 回应卡时，回应区本身会滚动，要把记录这一条先滚进可视范围才够得着。旧断言之所以直接成立，
   // 是因为动作行**飘到回应区底部盖住了卡里的正文**（实测：记录卡 433..580，动作行 480..524
@@ -229,6 +240,7 @@ test('980: running work remains in the middle through report refresh without cha
   const fixture=await setupRecords(page,'running');
   try {
     await enterMember(page,'editor-a');
+    await page.locator(`.main-chat details[data-session-id="${attemptA}"] > summary`).click();
     const record=recordOf(page,attemptA),input=inputOf(page);
     await expect(record.getByText(progressA,{exact:true})).toBeVisible();
     await expect(page.getByTestId('employee-surface')).toHaveAttribute('data-activity','running');
@@ -280,21 +292,15 @@ test('1440: a handed-off task opens its original employee record in the middle w
   await inputOf(page).fill(draftA);
   await enterMember(page,'editor-b');
   await inputOf(page).fill(draftB);
+  await page.locator(`.main-chat details[data-session-id="${attemptB}"] > summary`).click();
   await expect(recordOf(page,attemptB).getByText(progressB,{exact:true})).toBeVisible();
-  // Both project-home doors belong to the coordinator. Open that existing UI door first,
-  // then return to B with the independent project viewer still open; do not invent a B door.
-  await page.getByTestId('project-owner-line').filter({hasText:'资料负责人'}).click();
-  await expect(page.getByTestId('employee-surface')).toHaveAttribute('data-member-id','lead');
-  if(!await page.getByTestId('employee-panel').isVisible()) await page.getByTestId('hud-toggle').click();
-  await page.getByTestId('employee-panel').getByTestId('rail-door-project').click();
-  await enterMember(page,'editor-b');
-  await expect(inputOf(page)).toHaveValue(draftB);
-  const rail=page.locator('.right-rail');
-  await rail.getByRole('navigation',{name:'项目主页',exact:true}).getByRole('button',{name:'计划进展',exact:true}).click();
-  await rail.locator('.project-task-entry').filter({hasText:taskTitle}).click();
-  await expect(rail.locator('.project-task-heading')).toContainText('小周');
-  await rail.locator('summary').filter({hasText:/^执行记录$/}).click();
-  const originalAttempt=rail.locator('.project-attempt').filter({hasText:'第 1 次执行'});
+  await page.getByTestId('hud-toggle').click();
+  const projectPanel=page.getByTestId('project-home-panel');
+  await projectPanel.getByRole('navigation',{name:'项目主页',exact:true}).getByRole('button',{name:'计划进展',exact:true}).click();
+  await projectPanel.locator('.project-task-entry').filter({hasText:taskTitle}).click();
+  await expect(projectPanel.locator('.project-task-heading')).toContainText('小周');
+  await projectPanel.locator('summary').filter({hasText:/^执行记录$/}).click();
+  const originalAttempt=projectPanel.locator('.project-attempt').filter({hasText:'第 1 次执行'});
   await expect(originalAttempt).toContainText('待验收');
   fixture.delayConversationA();
   await originalAttempt.getByRole('button',{name:'查看工作记录',exact:true}).click();
@@ -332,17 +338,12 @@ test('1440: a handed-off task opens its original employee record in the middle w
   await expect(recordOf(page,attemptB)).toHaveCount(0);
   await expect(page.locator('.main-chat').getByText(progressB,{exact:true})).toHaveCount(0);
   await expect(page.getByTestId('employee-surface')).toHaveAttribute('data-activity','idle');
-  await expect(rail.locator('.transcript')).toHaveCount(0);
-  await expect(rail.getByTestId('project-work-record')).toHaveCount(0);
-  await expect(rail.locator('.project-task-heading')).toContainText('小周');
-  await expect(page.getByTestId('rail-tab-project')).toContainText(projectTitle);
-  // Keep the actual navigation result in the screenshot; do not repair its scroll position.
+  await expect(projectPanel).toBeHidden();
+  await expect(page.getByTestId('rail-tab-project')).toHaveCount(0);
   await expect(summary).toBeInViewport({ratio:1});
   await expect(recordOf(page,attemptA).getByText(finishedA,{exact:true})).toBeInViewport({ratio:1});
-  await expectVisibleSplit(page);
-  // The shared subpage checker applies to this actual right-side ProjectDetail PageShell only.
-  await assertSubpageChrome(page,'employee-original-record-with-project-home','required');
   await page.screenshot({animations:'disabled',path:path.join(capture,'employee-original-record-project-1440-light.png')});
+  const rail=page.locator('.right-rail');
   await recordOf(page,attemptA).getByTestId('artifact-chip').click();
   await expect(rail.getByRole('heading',{name:'小林原执行文件',exact:true})).toBeVisible();
   await expect(rail.getByText('日期来自小林交接前的那次执行。',{exact:true})).toBeVisible();
@@ -395,6 +396,7 @@ test('returning to an employee waits for expanded attempt history before restori
   });
   try {
     await enterMember(page,'editor-a');
+    await page.locator(`.main-chat details[data-session-id="${attemptA}"] > summary`).click();
     await expect(recordOf(page,attemptA)).toContainText(lastParagraph);
     const reading=page.locator('.main-chat .main-scroll');
     await reading.evaluate(el=>{el.scrollTop=1800;el.dispatchEvent(new Event('scroll'));});
@@ -440,9 +442,12 @@ test('a real upward wheel while an expanded attempt first-loads keeps the employ
     height:el.scrollHeight,viewport:el.clientHeight}));
   try {
     await enterMember(page,'editor-a');
+    await page.locator(`.main-chat details[data-session-id="${attemptA}"] > summary`).click();
     await expect(recordOf(page,attemptA)).toContainText('已经显示的工作历史第 55 段。');
     await expect(page.getByTestId('employee-conversation')).toContainText('这里是已加载的简短持续交流。');
     await expect.poll(()=>measure().then(x=>x.height/x.viewport)).toBeGreaterThan(3);
+    await reading.hover();
+    await page.mouse.wheel(0,10000);
     await expect.poll(()=>measure().then(x=>x.gap)).toBeLessThan(2);
     const before=await measure();
     const details=page.locator(`.main-chat details[data-session-id="${slowAttempt}"]`);
@@ -801,12 +806,9 @@ test('transport reconnect re-reads the interrupted attempt and retires only its 
   await expect(attemptAllow).toBeVisible();
   await expect(memberResponses.getByText(memberFile,{exact:true})).toBeVisible();
   await expect(memberAllow).toBeVisible();
-  // Open the existing coordinator project door, then return to the original author.
-  await page.getByTestId('project-owner-line').filter({hasText:'资料负责人'}).click();
-  if(!await page.getByTestId('employee-panel').isVisible())await page.getByTestId('hud-toggle').click();
-  await page.getByTestId('employee-panel').getByTestId('rail-door-project').click();await enterMember(page,'editor-a');
+  await page.getByTestId('hud-toggle').click();
   const detail=page.getByTestId('project-detail');
-  await detail.getByRole('navigation',{name:'项目主页',exact:true}).getByRole('button',{name:'计划进展',exact:true}).click();
+  await page.getByTestId('project-home-panel').getByRole('navigation',{name:'项目主页',exact:true}).getByRole('button',{name:'计划进展',exact:true}).click();
   await detail.locator('.project-task-entry').filter({hasText:taskTitle}).click();
   await expect(detail.locator('.project-task-heading')).toContainText('进行中');
   const before=connections;closed=true;fixture.interrupt();await closeEvents();

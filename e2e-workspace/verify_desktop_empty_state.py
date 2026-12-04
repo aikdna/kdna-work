@@ -68,10 +68,10 @@ def main() -> int:
         client = TestClient(create_app(manager))
         assert manager.default_workspace is None, "desktop must start workspace-less"
 
-        # 1. fail-closed
+        # 1. A new desktop shows an empty activation state without adopting a folder.
         d = client.get("/v1/kdna/activation").json()
-        assert d.get("error") == "no workspace configured", d
-        print("✓ no workspace -> kdna routes fail closed")
+        assert d == {"ok": True, "workspace": None, "active": None, "assets": []}, d
+        print("✓ activation is empty before opening a workspace")
 
         # 2. establish the workspace through the GUI's endpoint (runtime setter)
         opened = client.post("/v1/workspaces/open", json={"path": str(ws)}).json()

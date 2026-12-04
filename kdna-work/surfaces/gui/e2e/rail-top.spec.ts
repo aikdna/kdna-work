@@ -39,7 +39,7 @@ test("the primary action is a nav row, not the retired accent button", async ({ 
   // The row still starts a session, and still offers "start as a specific persona" behind ▾.
   await expect(page.getByLabel("Start with a specific persona")).toBeVisible();
   await newTask.click();
-  await expect(page.getByPlaceholder(/Turn these materials/)).toBeVisible();
+  await expect(page.getByTestId("composer-wrap").getByRole("textbox")).toBeVisible();
 });
 
 test("the rail carries the KDNA | WORK mode switch, and the connectors row opens the existing panel", async ({ page }) => {

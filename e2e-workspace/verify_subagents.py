@@ -79,7 +79,6 @@ from coworker.subagents.core import (  # noqa: E402
     SubagentStore,
 )
 from coworker.subagents.runner import SubagentRunner  # noqa: E402
-from coworker.tools import kdna_packs  # noqa: E402
 from coworker.tools.kdna_library import KdnaLibrary  # noqa: E402
 
 WS = _TMP / "ws"
@@ -108,20 +107,22 @@ def _tool(name, args, call_id="c1"):
     )
 
 
-def install_packs(lib):
+def install_review_samples(lib):
+    samples = ROOT / "kdna-work/tests/fixtures/native-060-samples"
     ids = {}
-    for name in ("code-review", "content-review"):
-        pack = kdna_packs.load_pack(name)
-        out = str(_TMP / f"{name}.kdna")
-        assert kdna_packs.build_pack_asset(pack, out).get("ok")
-        assert lib.install(out, source="official-pack").get("ok")
-        ids[name] = pack["pack"]["asset_id"]
+    for name, filename in (
+        ("code-review", "kdna-code-review-system-1.0.2.zh-CN.kdna"),
+        ("content-review", "kdna-human-writing-system-1.0.1.zh-CN.kdna"),
+    ):
+        installed = lib.install(str(samples / filename), source="official-pack")
+        assert installed.get("ok"), installed
+        ids[name] = installed["entry"]["asset_id"]
     return ids
 
 
 def main() -> int:
     lib = KdnaLibrary(root=_TMP / "library")
-    ids = install_packs(lib)
+    ids = install_review_samples(lib)
     code_id, content_id = ids["code-review"], ids["content-review"]
 
     # the SAME target both reviewers judge

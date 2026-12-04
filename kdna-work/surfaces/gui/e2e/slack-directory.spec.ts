@@ -2,12 +2,11 @@
 // park→approve-only flow) and resolve channel NAMES to ids in the channel picker.
 // Both are reads on scopes every install already granted — no consent bump.
 import { expect } from "@playwright/test";
-import { openRailView, test } from "./fixtures";
+import { openRailView, test, openWorkTool } from "./fixtures";
 
 async function openSlackPage(page) {
   await page.goto("/");
-  await page.getByTestId("account-row").click();
-  await page.getByTestId("account-menu").getByRole("button", { name: "Connectors", exact: true }).click();
+  await openWorkTool(page, "nav-connectors");
   await page.getByTestId("connector-slack").click();
 }
 

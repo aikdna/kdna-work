@@ -22,7 +22,7 @@ for (const view of [{width:1280,height:820,theme:'light'},{width:760,height:760,
     });
     await page.goto('/');
     await page.getByText('Draft the launch note',{exact:true}).first().click();
-    const input=page.getByPlaceholder(/Turn these materials/);
+    const input=page.getByTestId("composer-wrap").getByRole("textbox");
     await input.fill('Check the notes and keep the original draft.');
     await input.press('Enter');
     await expect(page.getByTestId('turn-narration')).toHaveText('I will check the source notes before updating the draft.');

@@ -6,7 +6,8 @@ support?" — used by `make e2e` and readable by CI.
 
 Checks (each non-fatal alone; the aggregate exit code decides):
   1. Python Core: importable, version >= MIN_CORE_VERSION.
-  2. JS CLI: if present on PATH, version >= MIN_CLI_VERSION.
+  2. JS CLI: use the explicit pinned entry when provided, then an optional PATH
+     CLI. Require version >= MIN_CLI_VERSION for either one.
      Absence is NOT a failure (Python Core covers the core operations);
      an *outdated* CLI is, because it would silently produce
      pre-CBOR assets that the Python Core cannot read (see
@@ -17,6 +18,7 @@ Exit 0 = compatible. Exit 1 = at least one hard requirement unmet.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -69,15 +71,23 @@ def check_core() -> bool:
 
 def check_cli() -> bool:
     print("── JS CLI ──")
-    binary = shutil.which("kdna")
-    if binary is None:
-        print("  · kdna CLI not on PATH — OK (bundled native runtime handles 0.6.0 operations;")
-        print("    install globally with `npm install -g @aikdna/kdna-cli@0.47.1` if desired)")
-        return True
+    script = os.environ.get("COWORKER_KDNA_CLI_JS")
+    if script:
+        node = os.environ.get("COWORKER_KDNA_NODE") or shutil.which("node")
+        if not node:
+            print("  ✗ configured KDNA CLI needs Node.js")
+            return False
+        argv = [node, script, "--version"]
+    else:
+        binary = shutil.which("kdna")
+        if binary is None:
+            print("  · kdna CLI not on PATH — OK (bundled native runtime handles 0.6.0 operations)")
+            return True
+        argv = [binary, "--version"]
 
     try:
         proc = subprocess.run(
-            [binary, "--version"], capture_output=True, text=True, timeout=30
+            argv, capture_output=True, text=True, timeout=30, check=True
         )
     except Exception as exc:  # noqa: BLE001
         print(f"  ⚠ 'kdna --version' failed ({exc}) — treating as incompatible")

@@ -9,12 +9,11 @@
 // workspace list, disconnect, and manual Socket-Mode tests stay: they exercise
 // local capability with pre-connected fixture state.
 import { expect } from "@playwright/test";
-import { test } from "./fixtures";
+import { test, openWorkTool } from "./fixtures";
 
 async function openSlackPage(page) {
   await page.goto("/");
-  await page.getByTestId("account-row").click();
-  await page.getByTestId("account-menu").getByRole("button", { name: "Connectors", exact: true }).click();
+  await openWorkTool(page, "nav-connectors");
   await page.getByTestId("connector-slack").click();
 }
 

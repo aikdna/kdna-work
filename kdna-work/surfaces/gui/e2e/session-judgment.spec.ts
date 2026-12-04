@@ -7,7 +7,7 @@
 // it otherwise, exactly like the real server. That gives both cases in ONE conversation:
 //   · the judging turn's answer wears the chip (name + version, a real button);
 //   · the quiet turn's answer wears nothing — no "无判断" placeholder, no inherited claim;
-//   · the chip opens the session's existing 判断 view.
+//   · the chip opens the judgment version from that turn.
 import { expect } from "@playwright/test";
 import { test } from "./fixtures";
 import fs from "node:fs";
@@ -27,7 +27,7 @@ test("the answer states the judgment ITS turn carried — and the quiet turn sta
   await page.goto("/");
   await page.getByText("Draft the launch note").first().click();
 
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("hello with a judgment");
   await box.press("Enter");
 
@@ -61,26 +61,29 @@ test("the answer states the judgment ITS turn carried — and the quiet turn sta
   await shot(page, "quiet-turn.png");
 });
 
-test("the chip is the door into the session's 判断 view — no second standing control", async ({
+test("an older turn never opens a different version of its judgment asset", async ({
   page,
 }) => {
+  await page.route("**/v1/library/assets?*", route => route.fulfill({ json: {
+    ok: true,
+    assets: [{
+      asset_id: "kdna:example:content-review",
+      title: "契约评审私规",
+      version: "2.0.0",
+      path: "/ws/review-newer.kdna",
+    }],
+  } }));
   await page.goto("/");
   await page.getByText("Draft the launch note").first().click();
 
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("hello with a judgment");
   await box.press("Enter");
 
   const chip = page.getByTestId("assistant-answer").last().getByTestId("message-kdna");
   await expect(chip).toBeVisible({ timeout: 10_000 });
-  // The panel starts closed (D6 rev) — the click is what opens it.
-  await expect(page.locator(".right-rail")).toHaveCount(0);
   await chip.click();
-
-  await expect(page.locator(".right-rail")).toBeVisible();
-  const tab = page.getByTestId("rail-tab-kdna");
-  await expect(tab).toBeVisible();
-  await expect(tab).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("kdna-reader-jump-unavailable")).toBeVisible();
   await shot(page, "judgment-door.png");
 });
 
@@ -148,7 +151,7 @@ for (const mode of ["declared", "silent", "broken"] as const) {
     await page.goto("/");
     await page.getByText("Draft the launch note").first().click();
 
-    const box = page.getByPlaceholder(/Turn these materials/);
+    const box = page.getByTestId("composer-wrap").getByRole("textbox");
     await box.fill("hello with a judgment");
     await box.press("Enter");
 
@@ -197,7 +200,7 @@ test("a turn that carried no judgment shows no attribution and no declared scope
   await page.goto("/");
   await page.getByText("Draft the launch note").first().click();
 
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("hello with a judgment");
   await box.press("Enter");
   await expect(page.getByTestId("assistant-answer").last().getByTestId("message-kdna")).toBeVisible({ timeout: 10_000 });
@@ -224,7 +227,7 @@ test.describe("owner screenshots: the conversation page wears the judgment (both
       await page.goto("/");
       await page.getByText("Draft the launch note").first().click();
 
-      const box = page.getByPlaceholder(/Turn these materials/);
+      const box = page.getByTestId("composer-wrap").getByRole("textbox");
       await box.fill("把这三份材料整理成一份可继续编辑的培训筹备说明 with a judgment");
       await box.press("Enter");
       const judged = page.getByTestId("assistant-answer").last();
@@ -238,7 +241,7 @@ test.describe("owner screenshots: the conversation page wears the judgment (both
       await shot(page, `judgment-${theme}-2-quiet-turn.png`);
 
       await page.getByTestId("assistant-answer").nth(0).getByTestId("message-kdna").click();
-      await expect(page.getByTestId("rail-tab-kdna")).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByTestId("kdna-manager")).toBeVisible();
       await shot(page, `judgment-${theme}-3-door.png`);
     });
   }
@@ -256,7 +259,7 @@ test.describe("owner screenshots: the scope the asset declares about itself (bot
       await page.goto("/");
       await page.getByText("Draft the launch note").first().click();
 
-      const box = page.getByPlaceholder(/Turn these materials/);
+      const box = page.getByTestId("composer-wrap").getByRole("textbox");
       await box.fill("按这份判断审一下合同 with a judgment");
       await box.press("Enter");
       const answer = page.getByTestId("assistant-answer").last();
@@ -296,7 +299,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.goto("/");
     await page.getByText("Draft the launch note").first().click();
 
-    const box = page.getByPlaceholder(/Turn these materials/);
+    const box = page.getByTestId("composer-wrap").getByRole("textbox");
     await box.fill("hello with a judgment");
     await box.press("Enter");
 
@@ -317,7 +320,10 @@ for (const theme of ["light", "dark"] as const) {
       const axe = (window as any).axe;
       const r = await axe.run(document, { resultTypes: ["violations"] });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      return r.violations.map((v: any) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length }));
+      return r.violations.map((v: any) => ({
+        id: v.id, impact: v.impact,
+        nodes: v.nodes.map((node: any) => ({ target: node.target, summary: node.failureSummary })),
+      }));
     });
     const p0 = result.filter((v: { impact: string }) => v.impact === "critical" || v.impact === "serious");
     expect(p0, `P0 violations over the revealed panel: ${JSON.stringify(p0)}`).toEqual([]);

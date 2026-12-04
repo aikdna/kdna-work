@@ -1,4 +1,4 @@
-import { test, expect } from "./fixtures";
+import { test, expect, openWorkTool } from "./fixtures";
 
 // Automation runs open as live sessions — which used to look like any other chat with no way
 // back (owner report, 2026-07-04). Guards: the run-session banner (task title + automation
@@ -7,8 +7,7 @@ test("scheduled run session shows the run banner; Back returns to the task detai
   page,
 }) => {
   await page.goto("/");
-  await page.getByTestId("account-row").click();
-  await page.getByTestId("account-menu").getByRole("button", { name: "Automations", exact: true }).click();
+  await openWorkTool(page, "nav-automations");
 
   // Task list → detail (runs list).
   await page.getByText("Daily AI News").first().click();

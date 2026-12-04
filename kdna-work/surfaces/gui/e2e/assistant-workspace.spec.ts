@@ -1,8 +1,119 @@
-import {test,expect} from './fixtures';
-import type {Page} from '@playwright/test';
+import {test,expect,sendAppEvent, openWorkTool } from './fixtures';
+import type {Page,WebSocketRoute} from '@playwright/test';
 import {assertSubpageChrome} from './subpage-contract';
 import path from 'node:path';
 const out=process.env.KDNA_ASSISTANT_CAPTURE || 'test-results/assistant-workspace';
+
+async function openAssistantSection(page: Page, section: 'plans' | 'memories' | 'responses') {
+  const item = page.getByTestId(`assistant-nav-${section}`);
+  if (!await item.isVisible()) {
+    const back = page.getByTestId('assistant-card-back');
+    if (await back.isVisible()) {
+      await back.click();
+    } else {
+      await page.getByTestId('assistant-card-toggle').click();
+    }
+  }
+  await item.click();
+}
+
+test('project work updates the same disclosure, confirms scope, and opens a saved file after interruption', async ({page}) => {
+  await page.setViewportSize({width:1280,height:830});
+  await page.addInitScript(() => {
+    localStorage.setItem('openwork-language','zh');
+    localStorage.setItem('openwork-theme','dark');
+  });
+  const identity={id:'sa-'+'e'.repeat(32),name:'研发助手',created_at:1,updated_at:1};
+  const sid='assistant-course-test';
+  const project='p123456789abc';
+  const attempt=project+'#j-writer#lesson#first';
+  const file='课程大纲.md';
+  let updates: object[]=[];
+  let socket: WebSocketRoute | undefined;
+  const sent: Record<string,unknown>[]=[];
+  await page.route('**/v1/super-assistant',route=>route.fulfill({json:{ok:true,authenticated:true,identity,context:'course-test',capabilities:{conversation:true}}}));
+  await page.route('**/v1/super-assistant/conversation',route=>route.fulfill({json:{ok:true,session_id:sid,workspace:''}}));
+  await page.route('**/v1/super-assistant/project-updates',route=>route.fulfill({json:{updates}}));
+  await page.route(`**/v1/sessions/${sid}/messages`,route=>route.fulfill({json:{messages:[{role:'user',content:'帮我建一个写作课程研发项目'}]}}));
+  await page.route(`**/v1/sessions/${encodeURIComponent(attempt)}/artifacts`,route=>route.fulfill({json:{artifacts:[{path:file,name:file,kind:'text',size:70,modified_at:1}]}}));
+  await page.route(`**/v1/sessions/${encodeURIComponent(attempt)}/artifacts/read?**`,route=>route.fulfill({json:{ok:true,path:file,kind:'markdown',content:'# 可继续使用的课程大纲'}}));
+  await page.routeWebSocket(/\/ws\/session\//, ws => {
+    if (!new URL(ws.url()).pathname.endsWith('/'+sid)) return;
+    socket=ws;
+    ws.onMessage(raw=>sent.push(JSON.parse(String(raw))));
+    ws.send(JSON.stringify({type:'ready',data:{mode:'interactive'}}));
+  });
+  await page.goto('/');
+  await page.getByTestId('nav-super-assistant').click();
+  await expect(page.getByText('帮我建一个写作课程研发项目',{exact:true})).toBeVisible();
+  await expect.poll(()=>!!socket).toBe(true);
+  const emit=(type:string,data:object={})=>socket!.send(JSON.stringify({type,data}));
+  const search={tool_call_id:'find',name:'search_tools',arguments:{query:'课程研发'}};
+  emit('turn_start');
+  emit('tool_proposed',search);
+  emit('tool_started',search);
+  const activity=page.getByTestId('assistant-turn-activity');
+  const summary=activity.locator('summary');
+  await expect(summary).toContainText('查找工具');
+  await expect(activity).not.toHaveAttribute('open','');
+  await summary.evaluate(node=>{node.dataset.testActivityAnchor='same';});
+  emit('tool_finished',{...search,status:'ok',result_preview:'找到课程研发工具'});
+  emit('assistant_message',{text:'我会准备项目目标和交付要求。'});
+  const question={prompt_id:'audience',prompt_kind:'question',session_id:sid};
+  emit('question_requested',{...question,question:'课程面向谁？',options:['职场新人'],allow_text:false});
+  await expect(summary).toContainText('需要你补充');
+  await expect(summary).toHaveAttribute('data-test-activity-anchor','same');
+  await expect(page.getByTestId('composer-dock-full')).toBeHidden();
+  await page.getByRole('button',{name:'职场新人',exact:true}).click();
+  await expect.poll(()=>sent.filter(frame=>frame.type==='question_response').length).toBe(1);
+  emit('prompt_response_accepted',{...question,resolution:'职场新人'});
+
+  const launch={prompt_id:'launch',prompt_kind:'approval',session_id:sid};
+  const delegation={tool_call_id:'delegate',name:'delegate_project_task',arguments:{
+    title:'写作课程研发',instructions:'课程计划。\n'.repeat(64)+'最后一条验收要求。',
+    role_title:'课程研发',independent_review:true,execution_policy:'project-local-trusted',
+  }};
+  emit('tool_proposed',delegation);
+  emit('permission_required',{...delegation,...launch,reason:'new project scope needs your approval'});
+  const consent=page.getByTestId('approval-project-scope');
+  await expect(consent).toBeVisible();
+  await expect(page.getByTestId('composer-dock-full')).toBeVisible();
+  await expect(summary).toContainText('等待你确认启动项目');
+  await expect(activity).toHaveCount(1);
+  await expect(page.locator('.approval-plan-text')).toBeHidden();
+  await page.screenshot({path:path.join(out,'project-approval-dark.png')});
+  await page.setViewportSize({width:850,height:550});
+  await page.locator('.approval-disclosure > summary').click();
+  await expect(page.locator('.approval-plan-text')).toContainText('最后一条验收要求');
+  await expect(consent).toBeInViewport();
+  await consent.click();
+  await expect(consent).toBeDisabled();
+  await expect.poll(()=>sent.filter(frame=>frame.prompt_id==='launch').length).toBe(1);
+  expect(sent.find(frame=>frame.prompt_id==='launch')).toMatchObject({decision:'project_scope'});
+  emit('prompt_response_accepted',{...launch,resolution:'project_scope'});
+  emit('tool_started',delegation);
+  emit('tool_finished',{...delegation,status:'ok'});
+  emit('turn_done');
+  await expect(consent).toHaveCount(0);
+  await expect(summary).toContainText('工作过程');
+  await expect(summary).toHaveAttribute('data-test-activity-anchor','same');
+  await summary.focus();
+  await summary.press('Enter');
+  await expect(activity.locator('.operation-row')).toHaveCount(3);
+  await expect(activity.locator('.operation-row').first()).toContainText('查找工具');
+  await expect(activity.locator('.operation-row').last()).toContainText('已批准');
+  await page.setViewportSize({width:1280,height:830});
+  await page.screenshot({path:path.join(out,'project-work-expanded.png')});
+
+  updates=[{id:project,project_id:project,task_id:'lesson',attempt_id:attempt,title:'写作课程研发',
+    state:'interrupted',phase:'implementation',summary:'技术详情',review_status:null,accepted:false,waiting_for:[],
+    failed_reason:'isolated execution backend unavailable: fixture details'}];
+  await sendAppEvent(page,{type:'data_changed',data:{scope:'projects'}});
+  await expect(page.getByTestId('project-failure-reason')).toContainText('隔离执行环境不可用');
+  await page.getByText('查看已保存的工作文件',{exact:true}).click();
+  await page.getByRole('button',{name:file,exact:true}).click();
+  await expect(page.getByText('可继续使用的课程大纲',{exact:true})).toBeVisible();
+});
 
 // This is a conversation, not a PageShell subpage. Preserve the same strength of
 // title/axis/control/hit-target/overflow checks on the shared session header and
@@ -20,7 +131,7 @@ async function assertAssistantConversationChrome(page:Page,context:string,auxili
   if(Math.abs(header.top-rect.top)>1||Math.abs(header.height-48)>1||Math.abs(header.right-rect.right)>1)issues.push('CHAT_HEADER_AXIS');
   const titles=all('[data-testid="session-title"]',head);if(titles.length!==1)issues.push(`CHAT_TITLE_COUNT:${titles.length}`);
   for(const title of titles){const r=title.getBoundingClientRect();if(!title.textContent?.trim()||r.top<header.top||r.bottom>header.bottom||r.left<header.left||r.right>header.right)issues.push('CHAT_TITLE_LOCATION');}
-  const roles=all('.assistant-top-action');if(roles.length!==4)issues.push(`CHAT_ROLE_ACTIONS:${roles.length}`);
+  const roles=all('.assistant-top-action');if(roles.length!==2)issues.push(`CHAT_ROLE_ACTIONS:${roles.length}`);
   for(const action of roles)if(!head.contains(action))issues.push('CHAT_ROLE_ACTION_LOCATION');
   if(all('[data-testid="session-action-panel"]',head).length!==1)issues.push('CHAT_BROWSER_DOOR');
   const dialogs=all('.assistant-session-panel[role="dialog"]');if(dialogs.length!==(modal?1:0))issues.push('CHAT_AUXILIARY_MODAL');
@@ -96,42 +207,42 @@ test('continuous assistant, editable records, responses and compact navigation',
  await page.route('**/v1/super-assistant/sessions',r=>r.fulfill({json:{sessions:[session]}}));
  await page.route('**/v1/sessions/assistant-continuous/messages',r=>r.fulfill({json:{messages:[{role:'user',content:'这周我想准备一场课程分享。'},{role:'assistant',content:'好，我们接着准备。先把想讲清楚的那个问题定下来，再安排内容。\n\n```text\n'+('待检查的长文件路径与完整命令_'.repeat(24))+'\n```'}]}}));
  await page.goto('/');await page.getByTestId('nav-super-assistant').click();
- await expect(page.getByTestId('assistant-tab-plans')).toHaveAttribute('aria-label','日程/计划 1');
- await expect(page.locator('.assistant-session-panel')).toBeHidden();await expect(page.locator('.assistant-top-action')).toHaveCount(4);await expect(page.getByTestId('assistant-rail')).toHaveCount(0);await expect(page.getByTestId('session-action-panel')).toBeVisible();await assertAssistantConversationChrome(page,'assistant-conversation');
+ await expect(page.locator('.assistant-session-panel')).toBeHidden();await expect(page.locator('.assistant-top-action')).toHaveCount(2);await expect(page.getByTestId('assistant-rail')).toHaveCount(0);await expect(page.getByTestId('session-action-panel')).toBeVisible();await assertAssistantConversationChrome(page,'assistant-conversation');
  await expect(page.getByText('这周我想准备一场课程分享。',{exact:true})).toBeVisible();
  await page.screenshot({path:path.join(out,'wide-dark.png')});
  await expect(page.getByTestId('composer-wrap').getByTestId('permission-menu')).toHaveCount(0);
  await expect(page.getByTestId('composer-wrap').locator('.dd')).toHaveCount(0);
- await page.getByTestId('assistant-tab-plans').click();
+ await page.getByTestId('assistant-card-toggle').click();
+ await expect(page.getByTestId('assistant-nav-plans').locator('.assistant-card-nav-count')).toHaveText('1');
+ await openAssistantSection(page, 'plans');
  const conversation=await page.locator('.main-chat .main-column').boundingBox();const floating=await page.locator('.assistant-session-panel').boundingBox();
  expect(conversation!.width).toBeGreaterThan(400);expect(conversation!.x+conversation!.width).toBeLessThanOrEqual(floating!.x);
  const message=await page.getByText('好，我们接着准备。先把想讲清楚的那个问题定下来，再安排内容。',{exact:true}).boundingBox();expect(message!.x+message!.width).toBeLessThanOrEqual(floating!.x);const code=await page.locator('.main-chat .main-column pre').boundingBox();expect(code!.x+code!.width).toBeLessThanOrEqual(floating!.x);const input=await page.locator('.main-chat .main-column .composer').boundingBox();expect(input!.x+input!.width).toBeLessThanOrEqual(floating!.x);await page.screenshot({path:path.join(out,'plans-floating.png')});
  await page.getByRole('button',{name:/准备周五的课程分享/}).click();await page.getByRole('button',{name:'编辑',exact:true}).click();
  await page.getByLabel('名称',{exact:true}).fill('周五分享：先讲清楚问题');await page.getByRole('button',{name:'保存',exact:true}).click();await expect(page.getByRole('alert')).toContainText('未能保存');
- await page.getByTestId('assistant-more').click();await expect(page.getByText('高级设置',{exact:true})).toBeVisible();await page.locator('.assistant-panel-heading').getByRole('button',{name:'关闭',exact:true}).click();await expect(page.locator('.assistant-session-panel')).toBeHidden();await expect(page.getByTestId('assistant-more')).toBeFocused();
- await page.getByTestId('assistant-tab-plans').click();await expect(page.getByLabel('名称',{exact:true})).toHaveValue('周五分享：先讲清楚问题');await page.getByRole('button',{name:'保存',exact:true}).click();await expect(page.getByRole('heading',{name:'周五分享：先讲清楚问题'})).toBeVisible();
+ await page.getByTestId('assistant-more').click();await expect(page.getByRole('heading',{name:'模型与权限',exact:true})).toBeVisible();await page.locator('.assistant-panel-heading').getByRole('button',{name:'关闭',exact:true}).click();await expect(page.locator('.assistant-session-panel')).toBeHidden();await expect(page.getByTestId('assistant-more')).toBeFocused();
+ await openAssistantSection(page, 'plans');await expect(page.getByLabel('名称',{exact:true})).toHaveValue('周五分享：先讲清楚问题');await page.getByRole('button',{name:'保存',exact:true}).click();await expect(page.getByRole('heading',{name:'周五分享：先讲清楚问题'})).toBeVisible();
  await page.screenshot({path:path.join(out,'plan-detail.png')});
  await page.getByRole('button',{name:'返回列表',exact:true}).click();await page.getByRole('button',{name:'已结束',exact:true}).click();await expect(page.getByText('确认分享主题',{exact:true})).toBeVisible();
- await page.getByTestId('assistant-tab-memories').click();await page.getByRole('button',{name:/给方案时明确推荐一个/}).click();await page.getByRole('button',{name:'编辑',exact:true}).click();
+ await openAssistantSection(page, 'memories');await page.getByRole('button',{name:/给方案时明确推荐一个/}).click();await page.getByRole('button',{name:'编辑',exact:true}).click();
  await page.getByLabel('记住的内容').fill('对外正式，对内直接自然。');await page.getByRole('button',{name:'保存',exact:true}).click();await expect(page.getByText('对外正式，对内直接自然。',{exact:true})).toBeVisible();
  await page.screenshot({path:path.join(out,'memory-detail.png')});await page.getByRole('button',{name:'删除',exact:true}).click();await page.getByRole('button',{name:'删除',exact:true}).click();await expect(page.getByText('从一条值得记住的事开始',{exact:true})).toBeVisible();
- await page.getByTestId('assistant-tab-responses').click();await expect(page.getByText('暂时没有需要你回应的事')).toBeVisible();
+ await openAssistantSection(page, 'responses');await expect(page.getByText('暂时没有需要你回应的事')).toBeVisible();
  const composer=page.getByTestId('composer-wrap').locator('textarea');await composer.fill('保留这段未发送的想法');
  await page.getByTestId('nav-super-assistant').click();await expect(composer).toHaveValue('保留这段未发送的想法');expect(opens).toBe(1);
  await page.getByTestId('composer-wrap').locator('input[type=file]').setInputFiles({name:'draft.txt',mimeType:'text/plain',buffer:Buffer.from('保留附件')});await expect(page.getByText('draft.txt',{exact:true})).toBeVisible();
- await page.getByTestId('nav-employees').click();await expect(page.locator('.assistant-session-panel')).toBeHidden();await expect(page.getByTestId('assistant-tab-plans')).toBeHidden();failOpen=true;await page.getByTestId('nav-super-assistant').click();await expect(page.getByTestId('assistant-entry-state')).toBeVisible();await expect(page.getByRole('tab',{name:'历史',exact:true})).toHaveCount(0);await page.getByRole('button',{name:'重试',exact:true}).click();
+ await openWorkTool(page, 'nav-employees');await expect(page.locator('.assistant-session-panel')).toBeHidden();await expect(page.getByTestId('assistant-card-toggle')).toBeHidden();failOpen=true;await page.getByTestId('nav-super-assistant').click();await expect(page.getByTestId('assistant-entry-state')).toBeVisible();await expect(page.getByRole('tab',{name:'历史',exact:true})).toHaveCount(0);await page.getByRole('button',{name:'重试',exact:true}).click();
  await expect(composer).toHaveValue('保留这段未发送的想法');await expect(page.getByText('draft.txt',{exact:true})).toBeVisible();expect(opens).toBe(3);
  await page.getByTestId('assistant-microphone').click();await expect(page.getByText('当前浏览器不支持录音。可使用桌面应用中已配置的语音输入。')).toBeVisible();
- await page.getByTestId('assistant-more').click();await expect(page.getByRole('heading',{name:'模型与权限',exact:true})).toBeVisible();await page.locator('.assistant-session-settings .dd > button').click();await expect(page.locator('.assistant-session-settings .dd-menu')).toBeVisible();await page.keyboard.press('Escape');await expect(page.locator('.assistant-session-settings .dd-menu')).toHaveCount(0);await expect(page.locator('.assistant-session-panel')).toBeVisible();await page.getByTestId('permission-menu').click();await expect(page.getByTestId('mode-menu')).toBeVisible();await page.keyboard.press('Escape');await expect(page.getByTestId('mode-menu')).toHaveCount(0);await expect(page.getByTestId('permission-menu')).toBeFocused();await page.getByTestId('permission-menu').click();await page.screenshot({path:path.join(out,'settings-permissions.png')});await page.getByTestId('mode-menu').getByRole('button',{name:/每步先问我/}).click();await page.screenshot({path:path.join(out,'settings-floating.png')});await page.locator('.assistant-preferences summary').filter({hasText:'手机联系'}).click();
- await page.locator('.assistant-preferences summary').filter({hasText:'任务使用的模型'}).click();await page.getByRole('button',{name:'配置模型',exact:true}).click();
- await expect(page.getByTestId('settings-tab-models')).toBeVisible();await page.getByRole('button',{name:'返回手机联系'}).click();
- await expect(page.locator('.assistant-preferences summary').filter({hasText:'手机联系'})).toBeVisible();await expect(page.locator('.assistant-tabs')).toHaveCount(0);
+ await page.getByTestId('assistant-more').click();await expect(page.getByRole('heading',{name:'模型与权限',exact:true})).toBeVisible();await page.locator('.assistant-session-settings .dd > button').click();await expect(page.locator('.assistant-session-settings .dd-menu')).toBeVisible();await page.keyboard.press('Escape');await expect(page.locator('.assistant-session-settings .dd-menu')).toHaveCount(0);await expect(page.locator('.assistant-session-panel')).toBeVisible();await page.getByTestId('permission-menu').click();await expect(page.getByTestId('mode-menu')).toBeVisible();await page.keyboard.press('Escape');await expect(page.getByTestId('mode-menu')).toHaveCount(0);await expect(page.getByTestId('permission-menu')).toBeFocused();await page.getByTestId('permission-menu').click();await page.screenshot({path:path.join(out,'settings-permissions.png')});await page.getByTestId('mode-menu').getByRole('button',{name:/每步先问我/}).click();await page.screenshot({path:path.join(out,'settings-floating.png')});
+ await expect(page.getByRole('heading',{name:'模型与权限',exact:true})).toBeVisible();
+ await expect(page.locator('.assistant-tabs')).toHaveCount(0);
  await page.locator('.assistant-panel-heading').getByRole('button',{name:'关闭',exact:true}).click();await expect(composer).toHaveValue('保留这段未发送的想法');
- await page.getByTestId('assistant-tab-plans').click();await page.getByTestId('rail-mode-kdna').click();await expect(page.getByTestId('kdna-empty')).toBeVisible();await page.keyboard.press('Escape');await expect(page.getByTestId('rail-mode-kdna')).toBeFocused();await page.getByTestId('rail-mode-work').click();await expect(composer).toHaveValue('保留这段未发送的想法');await assertAssistantConversationChrome(page,'assistant-mode-return');await page.getByTestId('assistant-tab-plans').click();
+ await openAssistantSection(page, 'plans');await page.getByTestId('rail-mode-kdna').click();await expect(page.getByTestId('nav-kdna-library')).toBeVisible();await page.keyboard.press('Escape');await expect(page.getByTestId('rail-mode-kdna')).toBeFocused();await page.getByTestId('rail-mode-work').click();await expect(composer).toHaveValue('保留这段未发送的想法');await assertAssistantConversationChrome(page,'assistant-mode-return');
  await page.setViewportSize({width:740,height:740});await expect(composer).toBeVisible();await assertAssistantConversationChrome(page,'assistant-narrow');await page.screenshot({path:path.join(out,'narrow-conversation.png')});
- await page.getByTestId('assistant-tab-plans').click();await expect(page.locator('.assistant-session-panel')).toBeVisible();await expect(composer).toBeVisible();await assertAssistantConversationChrome(page,'assistant-narrow-panel',true);await expect(page.locator('.assistant-session-panel')).toHaveAttribute('role','dialog');await expect(page.locator('.assistant-session-panel')).toHaveAttribute('aria-modal','true');expect(await page.locator('.main-chat .main-column').evaluate(el=>(el as HTMLElement).inert)).toBe(true);await expect.poll(()=>page.locator('.assistant-session-panel').evaluate(el=>el.contains(document.activeElement))).toBe(true);await page.keyboard.press('Shift+Tab');await expect.poll(()=>page.locator('.assistant-session-panel').evaluate(el=>el.contains(document.activeElement))).toBe(true);await page.screenshot({path:path.join(out,'narrow-panel.png')});
- await page.keyboard.press('Escape');await expect(page.locator('.assistant-session-panel')).toBeHidden();await expect(page.getByTestId('assistant-tab-plans')).toBeFocused();expect(await page.locator('.main-chat .main-column').evaluate(el=>(el as HTMLElement).inert)).toBe(false);await expect(composer).toBeEditable();await expect(composer).toHaveValue('保留这段未发送的想法');
- await page.setViewportSize({width:1360,height:860});await page.evaluate(()=>document.documentElement.setAttribute('data-theme','light'));await page.getByTestId('assistant-tab-plans').click();await page.getByRole('button',{name:'当前与接下来',exact:true}).click();await page.screenshot({path:path.join(out,'wide-light.png')});
+ await openAssistantSection(page, 'plans');await expect(page.locator('.assistant-session-panel')).toBeVisible();await expect(composer).toBeVisible();await assertAssistantConversationChrome(page,'assistant-narrow-panel',true);await expect(page.locator('.assistant-session-panel')).toHaveAttribute('role','dialog');await expect(page.locator('.assistant-session-panel')).toHaveAttribute('aria-modal','true');expect(await page.locator('.main-chat .main-column').evaluate(el=>(el as HTMLElement).inert)).toBe(true);await expect.poll(()=>page.locator('.assistant-session-panel').evaluate(el=>el.contains(document.activeElement))).toBe(true);await page.keyboard.press('Shift+Tab');await expect.poll(()=>page.locator('.assistant-session-panel').evaluate(el=>el.contains(document.activeElement))).toBe(true);await page.screenshot({path:path.join(out,'narrow-panel.png')});
+ await page.keyboard.press('Escape');await expect(page.locator('.assistant-session-panel')).toBeHidden();await expect(page.getByTestId('assistant-card-toggle')).toBeFocused();expect(await page.locator('.main-chat .main-column').evaluate(el=>(el as HTMLElement).inert)).toBe(false);await expect(composer).toBeEditable();await expect(composer).toHaveValue('保留这段未发送的想法');
+ await page.setViewportSize({width:1360,height:860});await page.evaluate(()=>document.documentElement.setAttribute('data-theme','light'));await openAssistantSection(page, 'plans');await page.getByRole('button',{name:'当前与接下来',exact:true}).click();await page.screenshot({path:path.join(out,'wide-light.png')});
 });
 
 test('owned project attention uses the existing panel and project navigation refreshes',async({page})=>{
@@ -152,14 +263,19 @@ test('owned project attention uses the existing panel and project navigation ref
  await page.route('**/v1/inbox?**',r=>{const u=new URL(r.request().url());return r.fulfill({json:{items:pending&&present&&u.searchParams.get('session_id')===session.session_id&&u.searchParams.get('include_owned_projects')==='true'?[item]:[]}});});
  await page.route('**/v1/inbox/worker-approval/resolve',r=>{resolutions.push(r.request().postDataJSON());if(reject){reject=false;return r.fulfill({status:409,json:{ok:false,error:'执行状态已变化，请重试'}});}pending=false;return r.fulfill({json:{ok:true}});});
  await page.goto('/');await page.getByTestId('nav-super-assistant').click();
- await page.getByTestId('assistant-tab-responses').click();await expect(page.getByText('暂时没有需要你回应的事')).toBeVisible();
+ await openAssistantSection(page, 'responses');await expect(page.getByText('暂时没有需要你回应的事')).toBeVisible();
+ await page.locator('.assistant-panel-heading').getByRole('button',{name:'关闭',exact:true}).click();
  const before=projectReads;present=true;await sendAppEvent(page,{type:'data_changed',data:{scope:'projects'}});await sendAppEvent(page,{type:'data_changed',data:{scope:'inbox'}});
  // 左栏项目行**只列人**（负责人 ＋ 员工），任务标题不占一层 ⇒ 这条断言看项目行本身。
  await expect(page.getByTestId('project-navigation').getByRole('button',{name:'讲稿项目',exact:true})).toBeVisible();expect(projectReads).toBeGreaterThan(before);
- await expect(page.getByTestId('assistant-tab-responses')).toHaveAttribute('aria-label','待回应 1');
- await expect(page.getByTestId('conversation-response-dock').getByText('lesson.md',{exact:true})).toBeVisible();await expect(page.getByText('讲稿项目 · 编辑',{exact:true})).toBeVisible();await expect(page.getByTestId('conversation-response-dock').getByText('旧说明：保留原始材料',{exact:true})).toBeVisible();await page.screenshot({path:path.join(out,'owned-project-pending.png')});await page.setViewportSize({width:740,height:740});await page.evaluate(()=>document.documentElement.setAttribute('data-theme','light'));await expect(page.locator('.assistant-session-panel')).toBeHidden();await page.getByTestId('assistant-tab-responses').click();await expect(page.locator('.assistant-session-panel')).toBeHidden();await expect(page.getByTestId('conversation-response-dock')).toBeFocused();await assertAssistantConversationChrome(page,'owned-project-attention-narrow',false);await page.screenshot({path:path.join(out,'owned-project-pending-narrow-light.png')});await page.getByTestId('conversation-response-dock').getByRole('button',{name:'允许一次',exact:true}).scrollIntoViewIfNeeded();await expect(page.getByTestId('conversation-response-dock').getByRole('button',{name:'允许一次',exact:true})).toBeInViewport();await page.screenshot({path:path.join(out,'owned-project-pending-narrow-action.png')});
+ await expect(page.getByTestId('assistant-card-toggle').locator('.assistant-top-count')).toHaveText('1');
+ await expect(page.getByTestId('conversation-response-dock').getByText('lesson.md',{exact:true})).toBeVisible();await expect(page.getByText('讲稿项目 · 编辑',{exact:true})).toBeVisible();await expect(page.getByTestId('conversation-response-dock').getByText('旧说明：保留原始材料',{exact:true})).toBeVisible();await page.screenshot({path:path.join(out,'owned-project-pending.png')});await page.setViewportSize({width:740,height:740});await page.evaluate(()=>document.documentElement.setAttribute('data-theme','light'));await expect(page.locator('.assistant-session-panel')).toBeHidden();await openAssistantSection(page, 'responses');await expect(page.locator('.assistant-session-panel')).toBeHidden();await expect(page.getByTestId('conversation-response-dock')).toBeFocused();await assertAssistantConversationChrome(page,'owned-project-attention-narrow',false);await page.screenshot({path:path.join(out,'owned-project-pending-narrow-light.png')});await page.getByTestId('conversation-response-dock').getByRole('button',{name:'允许一次',exact:true}).scrollIntoViewIfNeeded();await expect(page.getByTestId('conversation-response-dock').getByRole('button',{name:'允许一次',exact:true})).toBeInViewport();await page.screenshot({path:path.join(out,'owned-project-pending-narrow-action.png')});
  const panel=page.getByTestId('conversation-response-dock');await panel.getByRole('button',{name:'允许一次',exact:true}).click();await expect(page.getByTestId('prompt-response-error')).toContainText('执行状态已变化');await expect(page.getByTestId('conversation-response-dock').getByText('lesson.md',{exact:true})).toBeVisible();await page.setViewportSize({width:1280,height:720});await page.evaluate(()=>document.documentElement.setAttribute('data-theme','dark'));
- await panel.getByRole('button',{name:'允许一次',exact:true}).click();await expect(panel).toBeHidden();await page.getByTestId('assistant-tab-responses').click();await expect(page.getByText('暂时没有需要你回应的事')).toBeVisible();expect(resolutions).toEqual([{resolution:'allow'},{resolution:'allow'}]);
- await page.getByTestId('project-navigation').getByRole('button',{name:'讲稿项目 · 项目详情',exact:true}).click();await page.getByTestId('rail-door-project').click();await expect(page.getByTestId('project-detail')).toBeVisible();await expect(page.getByTestId('project-detail').getByText('核对讲稿',{exact:true})).toBeVisible();await assertSubpageChrome(page,'assistant-owned-project','required');await expect(page.getByTestId('project-feedback-'+project.id)).toHaveCount(0);expect(workerSessionRequests).toEqual([]);
+ await panel.getByRole('button',{name:'允许一次',exact:true}).click();await expect(panel).toBeHidden();await openAssistantSection(page, 'responses');await expect(page.getByText('暂时没有需要你回应的事')).toBeVisible();expect(resolutions).toEqual([{resolution:'allow'},{resolution:'allow'}]);
+ await page.getByTestId('project-navigation').getByRole('button',{name:'讲稿项目 · 项目详情',exact:true}).click();await expect(page.getByTestId('project-detail')).toBeVisible();await expect(page.getByTestId('project-detail').getByText('核对讲稿',{exact:true})).toBeVisible();await assertSubpageChrome(page,'assistant-owned-project','absent');await expect(page.getByTestId('project-feedback-'+project.id)).toHaveCount(0);expect(workerSessionRequests).toEqual([]);
  await page.screenshot({path:path.join(out,'owned-project-detail.png')});
+ await expect(page.getByTestId('session-action-history')).toHaveCount(0);
+ await page.getByTestId('nav-super-assistant').click();
+ await expect(page.getByTestId('super-assistant-page')).toContainText('已委派，重要动作仍请你确认。');
+ await expect(page.getByTestId('project-home-panel')).toBeHidden();
 });

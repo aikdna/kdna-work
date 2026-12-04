@@ -15,7 +15,7 @@ for (const kind of ["approval", "question", "directory", "plan"] as const) {
       ws.onMessage((raw) => frames.push(JSON.parse(String(raw))));
     });
     await page.goto("/");
-    await expect(page.getByPlaceholder(/Turn these materials/)).toBeVisible();
+    await expect(page.getByTestId("composer-wrap").getByRole("textbox")).toBeVisible();
     const identity = { prompt_id: `exact-${kind}`, prompt_kind: kind, session_id: sid };
     const event = { approval: "permission_required", question: "question_requested",
       directory: "directory_requested", plan: "plan_proposed" }[kind];
@@ -93,7 +93,7 @@ test("new question resets local input; missing identity cannot authorize; REST r
     ws.onMessage((raw) => frames.push(JSON.parse(String(raw))));
   });
   await page.goto("/");
-  await expect(page.getByPlaceholder(/Turn these materials/)).toBeVisible();
+  await expect(page.getByTestId("composer-wrap").getByRole("textbox")).toBeVisible();
   const emit = (id?: string) => socket!.send(JSON.stringify({ type: "question_requested", data: {
     ...(id ? { prompt_id: id } : {}), prompt_kind: "question", session_id: sid,
     question: "Specific question", allow_text: true, options: [],
@@ -128,7 +128,7 @@ test("an accepted identity arriving before its prompt cannot become actionable l
     ws.onMessage((raw) => frames.push(raw));
   });
   await page.goto("/");
-  await expect(page.getByPlaceholder(/Turn these materials/)).toBeVisible();
+  await expect(page.getByTestId("composer-wrap").getByRole("textbox")).toBeVisible();
   for (const kind of ["approval", "question"] as const) {
     const identity = { prompt_id: `answered-${kind}`, session_id: sid, prompt_kind: kind };
     socket!.send(JSON.stringify({ type: "prompt_response_accepted", data: { ...identity, resolution: "deny" } }));

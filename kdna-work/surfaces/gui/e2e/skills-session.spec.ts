@@ -9,7 +9,7 @@ test("skills-session: new skill offered in '/', disabled one absent", async ({ p
   await page.getByText("Draft the launch note").first().click();
 
   // The seeded menu: both enabled skills offered on "/".
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("/");
   await expect(page.getByTestId("skill-popup")).toBeVisible();
   await expect(page.getByText("/weekly-report")).toBeVisible();

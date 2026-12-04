@@ -1,10 +1,10 @@
-import {test, expect} from "./fixtures";
+import {test, expect, openWorkTool } from "./fixtures";
 import {assertSubpageChrome, inspectSubpageChrome} from "./subpage-contract";
 
 test.beforeEach(async ({page}) => {
   await page.setViewportSize({width: 1200, height: 810});
   await page.goto("/");
-  await page.getByTestId("nav-employees").click();
+  await openWorkTool(page, "nav-employees");
   await assertSubpageChrome(page, "Unmodified employee page is the passing control");
 });
 
@@ -72,7 +72,7 @@ test("header stays fixed while content scrolls", async ({page}) => {
 
 // Route expectations must not be inferred from the already-broken DOM.
 test("requires the detail return control and rejects the old unclassified body return", async ({page}) => {
-  await page.getByTestId("nav-automations").click();
+  await openWorkTool(page, "nav-automations");
   await page.getByTestId("scheduled-task-1").click();
   await assertSubpageChrome(page, "Detail passing control", "required");
   await page.locator(".page-content").evaluate(e => {

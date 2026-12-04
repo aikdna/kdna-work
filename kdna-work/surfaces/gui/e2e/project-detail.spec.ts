@@ -99,14 +99,14 @@ test('project reports and retained files open in the exact attempt without a wor
  await page.route('**/v1/sessions/*/artifacts/stream?**',r=>r.fulfill({contentType:'text/plain',body:'合成下载文件'}));
  await page.goto('/');
  await page.getByTestId('project-navigation').getByRole('button',{name:'周六读书会 · 项目详情',exact:true}).click();
- await page.getByTestId('rail-door-project').click();
+
  await page.getByTestId('project-detail').getByRole('button',{name:new RegExp(task.title)}).click();
  await expect(page.getByRole('heading',{name:'执行报告',exact:true})).toBeVisible();await assertSubpageChrome(page,'project-task','required');
  await expect(page.getByTestId('project-detail').getByText(goal,{exact:true})).toBeHidden();await expect(page.getByText('在跑',{exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'执行',exact:true})).toHaveCount(0);
  await page.screenshot({animations:"disabled",path:path.join(out,'report-dark.png')});
- await page.getByTestId('artifact-chip').click();await expect(page.getByText('周六下午，我们一起读一本书。欢迎第一次参加的朋友。',{exact:true})).toBeVisible();await assertSubpageChrome(page,'project-file','required');
- await expect(page.getByRole('button',{name:'打开原件',exact:true})).toHaveCount(0);await expect(page.locator('.right-rail').getByTestId('project-detail')).toBeVisible();
- const download=page.waitForEvent('download');await page.getByRole('button',{name:'下载原件',exact:true}).click();await download;
+ await page.getByTestId('artifact-chip').click();await expect(page.getByText('周六下午，我们一起读一本书。欢迎第一次参加的朋友。',{exact:true})).toBeVisible();await expect(page.locator('.right-rail .artifact-viewer')).toBeVisible();
+ await expect(page.getByRole('button',{name:'打开原件',exact:true})).toHaveCount(0);await expect(page.getByTestId('project-home-panel')).toBeHidden();
+ const download=page.waitForEvent('download');await page.getByTestId('preview-file-actions').click();await page.getByRole('menuitem',{name:'下载原件',exact:true}).click();await download;
  expect(reads).toEqual([{sid,path:'content/活动介绍.txt',context:'synthetic-project-context'}]);expect(posts).toEqual([]);expect(workerChats).toEqual([]);
  await page.screenshot({animations:"disabled",path:path.join(out,'file-dark.png')});
  await page.getByRole('button',{name:'返回执行报告',exact:true}).click();await page.getByRole('button',{name:'editor.md 准备读书会活动介绍 · 林溪',exact:true}).click();await expect(page.getByRole('heading',{name:'本次执行报告',exact:true})).toBeVisible();await page.getByTestId('artifact-chip').click();await expect(page.getByText('周六下午，我们一起读一本书。欢迎第一次参加的朋友。',{exact:true})).toBeVisible();
@@ -144,7 +144,7 @@ test('interrupted task retry uses an app confirmation bound to the observed atte
  try{
   await page.goto('/');
   await page.getByTestId('project-navigation').getByRole('button',{name:`${project.title} · 项目详情`,exact:true}).click();
-  await page.getByTestId('rail-door-project').click();
+
   await page.getByTestId('project-detail').getByRole('button',{name:new RegExp(task.title)}).click();
   await assertSubpageChrome(page,'interrupted-task-wide','required');
   const trigger=page.getByTestId('project-detail').getByRole('button',{name:'已检查并重试',exact:true});
@@ -249,7 +249,7 @@ test('task supplements keep current feedback separate from the selected source v
  });
  await page.goto('/');
  await page.getByTestId('project-navigation').getByRole('button',{name:`${project.title} · 项目详情`,exact:true}).click();
- await page.getByTestId('rail-door-project').click();
+
  const home=page.getByTestId('project-detail');
  const openTask=async(title:string)=>{await home.getByRole('button',{name:new RegExp(title)}).click();await expect(home.getByRole('heading',{name:title,exact:true})).toBeVisible();};
  await openTask(revision.title);
@@ -274,7 +274,7 @@ test('task supplements keep current feedback separate from the selected source v
  await page.keyboard.press('Enter');await expect(coordinates).toHaveJSProperty('open',false);
  await home.getByTestId('project-followup-origin').getByRole('button',{name:'预算旧版.md',exact:true}).click();
  await expect(page.getByRole('heading',{name:'已选旧版预算',exact:true})).toBeVisible();
- await assertSubpageChrome(page,'supplements-selected-file','required');
+ await expect(page.locator('.right-rail .artifact-viewer')).toBeVisible();
  expect(reads).toEqual([{sid:oldSid,path:oldFile.path,context:'synthetic-source-display-context'}]);
  await page.getByRole('button',{name:'返回执行报告',exact:true}).click();
  await expect(home.getByRole('heading',{name:revision.title,exact:true})).toBeVisible();
@@ -290,7 +290,9 @@ test('task supplements keep current feedback separate from the selected source v
  await expect(current).toContainText('不能据此判断有无补充');await expect(current.locator('blockquote')).toHaveCount(0);
  await expect(home.getByText(hiddenQuote,{exact:true})).toHaveCount(0);await expect(current).not.toContainText('列表为空');
  await expect(source).toHaveCount(0);await assertSubpageChrome(page,'supplements-unreadable','required');
- await page.getByRole('button',{name:'返回项目',exact:true}).click();await openTask(legacy.title);
+ await page.getByRole('button',{name:'返回项目',exact:true}).click();
+ await home.getByRole('button',{name:'查看全部任务',exact:true}).click();
+ await openTask(legacy.title);
  await expect(current).toHaveCount(0);await expect(source).toHaveCount(0);
  await expect(home.getByText('完整任务说明',{exact:true}).locator('..')).toHaveJSProperty('open',false);
  await expect(home.getByText('本轮反馈（完整任务说明）',{exact:true})).toHaveCount(0);

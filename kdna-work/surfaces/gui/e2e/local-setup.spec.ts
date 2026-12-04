@@ -24,6 +24,40 @@ test("onboarding offers the local-run branch", async ({ page }) => {
   await expect(entry).toContainText("Run locally");
 });
 
+test("the workspace card contains long folder text and keeps Change usable", async ({ page }) => {
+  const folder = `/private/tmp/work-rehearsal/${"旧项目与新材料".repeat(8)}/${"a".repeat(92)}`;
+  await page.addInitScript(() => localStorage.setItem("openwork-language", "zh"));
+  await page.route("**/v1/local-setup/status", route => route.fulfill({ json: {
+    ok: true, binary: true, server_alive: true, models: [{ name: "test-model", recommended: true }],
+  } }));
+  await page.route("**/v1/workspaces/pick", route => route.fulfill({ json: { ok: true, path: folder } }));
+  await page.goto("/");
+  await expect(page.getByTestId("account-row")).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("coworker:open-onboarding")));
+  await page.getByTestId("ob-local-run").click();
+  await page.getByTestId("ob-local-model-test-model").click();
+  await page.getByTestId("ob-local-use").click();
+  const card = page.getByTestId("ob-pick-folder");
+  await card.click();
+  await expect(card.locator(".ob-workspace-path")).toHaveAttribute("title", folder);
+  for (const width of [900, 640, 360]) {
+    await page.setViewportSize({ width, height: 680 });
+    const fits = await card.evaluate(button => {
+      const bounds = button.getBoundingClientRect();
+      const body = button.querySelector(".ob-choice-body")!;
+      const action = button.querySelector(".ob-list-row-meta")!;
+      return bounds.right <= innerWidth &&
+        body.getBoundingClientRect().right < action.getBoundingClientRect().left &&
+        [...body.children].every(child => child.scrollWidth <= child.clientWidth + 1) &&
+        action.getBoundingClientRect().right < bounds.right;
+    });
+    expect(fits, `workspace card at ${width}px`).toBe(true);
+    await card.click();
+    await expect(card.locator(".ob-workspace-path")).toHaveAttribute("title", folder);
+  }
+  await expect(page.getByTestId("ob-start")).toBeEnabled();
+});
+
 test("local-run journey: pull → digest pin → activate → judgment working", async ({ page }) => {
   await openOnboarding(page);
   await page.getByTestId("ob-local-run").click();

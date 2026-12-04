@@ -13,6 +13,15 @@ export async function sendAppEvent(page: Page, obj: unknown): Promise<void> {
   ws.send(JSON.stringify(obj));
 }
 
+export async function openWorkTool(page: Page, target: string): Promise<void> {
+  const more = page.getByTestId("nav-more-tools");
+  await more.waitFor({ state: "visible" });
+  if (!(await more.evaluate(element => (element as HTMLDetailsElement).open))) {
+    await page.getByTestId("nav-more-tools-summary").click();
+  }
+  await more.getByTestId(target).click();
+}
+
 /**
  * Open the session side panel on a given view (D6 rev, 2026-09-16).
  *
@@ -391,6 +400,7 @@ const EMPLOYEE_OPS = {
   name: "Ops Desk",
   persona: "ops",
   role: "Operate and investigate",
+  role_title: "Operate and investigate",
   icon: "wrench",
   source: "explicit",
   enabled: true,
@@ -1785,6 +1795,22 @@ export async function mockApi(page: import("@playwright/test").Page) {
       if (Array.isArray(b.hidden_fields))
         hubspotState.hidden_fields = b.hidden_fields.map((f: string) => f.trim().toLowerCase());
       return json({ ok: true, hidden_fields: [...hubspotState.hidden_fields] });
+    }
+    if (p.endsWith("/v1/connectors/notion/connect") && m === "POST") {
+      const fields = req.postDataJSON().fields || {};
+      if (!fields.access_token) return json({ ok: false, error: "Integration secret required" });
+      const next = NOTION_NEXT[notionState.accounts.length];
+      if (!next) return json({ ok: false, error: "No additional fixture workspace" });
+      notionState.accounts.push({ ...next, default: notionState.accounts.length === 0, managed: false });
+      return json({ ok: true });
+    }
+    if (p.endsWith("/v1/connectors/hubspot/connect") && m === "POST") {
+      const fields = req.postDataJSON().fields || {};
+      if (!fields.token) return json({ ok: false, error: "Private app token required" });
+      const next = HUBSPOT_NEXT[hubspotState.portals.length];
+      if (!next) return json({ ok: false, error: "No additional fixture portal" });
+      hubspotState.portals.push({ ...next, default: hubspotState.portals.length === 0, managed: false, access: "read" });
+      return json({ ok: true });
     }
     if (p.endsWith("/v1/connectors"))
       return json({

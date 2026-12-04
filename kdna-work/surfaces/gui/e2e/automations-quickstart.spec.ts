@@ -1,15 +1,12 @@
-// The Automations quickstart (UX-DECISIONS §29): ONE template system — the former onboarding
-// recipe (role templates, connect rows, lazy cloud sign-in, §25 consent) merged into the page's
-// "Start from a template" grid. Cards carry §27's connector-dot vocabulary; picking one expands
-// the configure card. The `ob-*` testids moved here with the machinery.
+// Automation templates configure missing connections through the same local
+// connector dialog as the Connectors page.
 import { expect } from "@playwright/test";
-import { test } from "./fixtures";
+import { test, openWorkTool } from "./fixtures";
 
 async function openAutomations(page) {
   await page.goto("/");
-  await page.getByTestId("account-row").click();
-  await page.getByTestId("account-menu").getByRole("button", { name: "Automations", exact: true }).click();
-  await expect(page.getByText("Recurring tasks kdna work runs on a schedule.")).toBeVisible();
+  await openWorkTool(page, "nav-automations");
+  await expect(page.getByTestId("work-home-intro-automations")).toBeVisible();
 }
 
 // The fixtures seed one task, so the quickstart isn't on the bare list — surface it via the
@@ -21,7 +18,7 @@ async function openQuickstart(page) {
   await expect(page.getByText("Start from a template")).toBeVisible();
 }
 
-test("role recipe: connect rows, lazy single sign-in, channel by name, consent mints the grant", async ({
+test("role recipe connects HubSpot locally and saves the grant for the selected channel", async ({
   page,
 }) => {
   await openQuickstart(page);
@@ -38,11 +35,11 @@ test("role recipe: connect rows, lazy single sign-in, channel by name, consent m
   await expect(page.getByTestId("ob-create")).toBeDisabled();
   await expect(page.getByTestId("ob-create-hint")).toContainText("Connect HubSpot");
 
-  // Connect HubSpot while signed out → the ONE cloud pane appears; signing in finishes the
-  // pending connect without another click.
   await page.getByTestId("ob-connect-hubspot").click();
-  await expect(page.getByTestId("ob-cloudpane")).toBeVisible();
-  await page.getByTestId("ob-cloud-signin").click();
+  const dialog = page.getByRole("dialog", { name: "Connect HubSpot" });
+  await dialog.getByTestId("conn-field-hubspot-token").fill("fixture-only-hubspot-token");
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(page.getByTestId("ob-recipe")).toBeVisible({ timeout: 15_000 });
 
   // Connected but no channel → the gate names the missing piece (tester catch 2026-07-12).
@@ -62,39 +59,20 @@ test("role recipe: connect rows, lazy single sign-in, channel by name, consent m
   await expect(page.getByTestId("task-grants")).toContainText("send_message");
 });
 
-test("connect narrates itself: Opening browser → waiting strip → Cancel restores the button", async ({
+test("dismissing connector setup leaves the recipe and its connection requirement intact", async ({
   page,
 }) => {
   await openQuickstart(page);
-  // Sign in out-of-band so Connect goes straight to the broker flow (no cloud pane).
-  await page.evaluate(() => fetch("/v1/cloud/login", { method: "POST" }));
-
-  // Hold the connect POST open (§30's 4–5 s of dead air) and never flip the fixture's
-  // connected state — the waiting strip owns the gap until the user acts.
-  let release: (() => void) | undefined;
-  const held = new Promise<void>((r) => (release = r));
-  await page.route(/\/v1\/connectors\/hubspot\/connect-managed$/, async (route) => {
-    await held;
-    await route.fulfill({ json: { ok: true } });
-  });
-
   await page.getByTestId("qs-template-pipeline").click();
-  // The mount refresh must land the signed-in status before Connect is clicked, or the
-  // click would open the sign-in pane instead of the broker flow.
-  await page.waitForResponse(/\/v1\/cloud\/status/);
-  await page.getByTestId("ob-connect-hubspot").click();
-  await expect(page.getByText("Opening browser…")).toBeVisible();
-
-  release!();
-  await expect(page.getByText("Waiting for HubSpot…")).toBeVisible();
-  await expect(page.getByTestId("ob-connect-wait")).toContainText(
-    "Finish connecting HubSpot in your browser",
-  );
-
-  // Cancel clears only the LOCAL waiting state — the Connect button returns.
-  await page.getByTestId("ob-connect-cancel").click();
-  await expect(page.getByTestId("ob-connect-wait")).toHaveCount(0);
-  await expect(page.getByTestId("ob-connect-hubspot")).toBeVisible();
+  const connect = page.getByTestId("ob-connect-hubspot");
+  await connect.click();
+  const dialog = page.getByRole("dialog", { name: "Connect HubSpot" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(connect).toBeFocused();
+  await expect(page.getByTestId("ob-create")).toBeDisabled();
+  await expect(page.getByTestId("ob-create-hint")).toContainText("Connect HubSpot");
 });
 
 test("read-only recipe (Morning brief) carries disclosure, not a grant", async ({ page }) => {

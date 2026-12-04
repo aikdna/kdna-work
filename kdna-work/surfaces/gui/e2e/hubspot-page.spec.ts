@@ -7,19 +7,18 @@
 // portal connect, which requires the not-yet-deployed account system. The
 // manual private-app pane test stays: it exercises local capability signed out.
 import { expect } from "@playwright/test";
-import { test } from "./fixtures";
+import { test, openWorkTool } from "./fixtures";
 
 async function openConnectors(page) {
   await page.goto("/");
-  await page.getByTestId("account-row").click();
-  await page.getByTestId("account-menu").getByRole("button", { name: "Connectors", exact: true }).click();
+  await openWorkTool(page, "nav-connectors");
 }
 
 test("manual pane offers the private-app token (no duplicated one-click)", async ({
   page,
 }) => {
   await openConnectors(page);
-  await page.getByTestId("connector-hubspot").getByRole("button", { name: "Connect" }).click();
+  await page.getByRole("button", { name: "Connect HubSpot", exact: true }).click();
   const modal = page.getByTestId("add-connection-modal");
   await modal.getByTestId("modal-pane-manual").click();
   await expect(modal.getByPlaceholder("pat-…")).toBeVisible();
