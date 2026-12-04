@@ -83,62 +83,50 @@ echo "  ✓ KDNA Python Core 0.6.0 安装完成（in-process 容器解析，无�
 # ─── 3. Node.js ────────────────────────────────────────────────────────────────
 echo ""
 echo "▶ [3/5] 检查 Node.js..."
+NODE_READY=0
 if command -v node &>/dev/null; then
   NODE_VER=$(node --version)
-  echo "  ✓ Node $NODE_VER"
-else
-  echo "  ⚠ 未找到 Node.js。GUI 与原生 KDNA 0.6.0 运行时需要 Node 22+："
-  echo "    macOS:  brew install node"
-  echo "    通用:   https://nodejs.org/"
-  echo "  （跳过后端不受影响，GUI 与原生 CLI 稍后手动安装）"
+  if [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 22 ] && command -v npm &>/dev/null; then
+    NODE_READY=1
+    echo "  ✓ Node $NODE_VER"
+  fi
+fi
+if [ "$NODE_READY" -eq 0 ]; then
+  echo "  ⚠ 图形界面与原生 KDNA 运行时需要 Node.js 22 或更新版本以及 npm。"
+  echo "    安装后重新运行 make setup：https://nodejs.org/"
 fi
 
 # ─── 4. 前端依赖 ───────────────────────────────────────────────────────────────
 echo ""
 echo "▶ [4/5] 安装前端依赖..."
-if command -v npm &>/dev/null; then
-  cd "$ROOT/kdna-work/surfaces/gui"
-  npm ci --silent
+if [ "$NODE_READY" -eq 1 ]; then
+  npm --prefix "$ROOT/kdna-work/surfaces/gui" ci --silent
   echo "  ✓ 前端依赖安装完成"
-  cd "$ROOT"
 else
-  echo "  ⚠ npm 不可用，跳过前端依赖安装"
+  echo "  已跳过前端依赖安装"
 fi
 
-# ─── 5. KDNA CLI（可选，Python Core 已覆盖核心操作）─────────────────────────────
+# ─── 5. 使用仓库锁定的本地 KDNA CLI ─────────────────────────────────────────────
 echo ""
-echo "▶ [5/5] 检查 KDNA CLI（可选）..."
+echo "▶ [5/5] 安装本地 KDNA CLI..."
 
-# Minimum supported kdna CLI version. Keep in sync with
+# Keep the release pin in sync with
 # kdna-work/packaging/native-runtime/package.json,
 # kdna-work/coworker/tools/kdna_native.py, and
 # e2e-workspace/verify_toolchain.py (MIN_CLI_VERSION).
 MIN_CLI_VERSION="0.47.2"
-
-# Compare two dotted versions: returns 0 if $1 >= $2.
-version_gte() {
-  [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]
-}
-
-if command -v kdna &>/dev/null; then
-  CLI_VER_RAW=$(kdna --version 2>&1 | head -n1)
-  CLI_VER=$(echo "$CLI_VER_RAW" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)
-  if [ -z "$CLI_VER" ]; then
-    echo "  ⚠ kdna CLI 已安装但无法解析版本（'$CLI_VER_RAW'）。"
-    echo "    建议升级到 ≥ $MIN_CLI_VERSION: npm install -g @aikdna/kdna-cli@${MIN_CLI_VERSION}"
-  elif version_gte "$CLI_VER" "$MIN_CLI_VERSION"; then
-    echo "  ✓ kdna CLI ${CLI_VER}（≥ ${MIN_CLI_VERSION}，原生 0.6.0 创作/阅读/校验/保护可用）"
-  else
-    echo "  ✗ kdna CLI ${CLI_VER} 低于最低支持版本 ${MIN_CLI_VERSION}。"
-    echo "    请升级至 Container 0.6.0 / kdna.draft/1 兼容版本："
-    echo "    npm install -g @aikdna/kdna-cli@${MIN_CLI_VERSION}"
+if [ "$NODE_READY" -eq 1 ]; then
+  NATIVE="$ROOT/kdna-work/packaging/native-runtime"
+  npm --prefix "$NATIVE" ci --silent
+  CLI_JS="$NATIVE/node_modules/@aikdna/kdna-cli/src/cli.js"
+  CLI_VER=$(node "$CLI_JS" --version)
+  if [ "$CLI_VER" != "$MIN_CLI_VERSION" ]; then
+    echo "  ✗ 本地 KDNA CLI 与仓库发行坐标不一致，预期 $MIN_CLI_VERSION。" >&2
+    exit 1
   fi
-elif command -v npx &>/dev/null; then
-  echo "  ⚠ kdna 未全局安装。原生 0.6.0 创作/阅读/校验建议安装："
-  echo "    npm install -g @aikdna/kdna-cli@${MIN_CLI_VERSION}"
+  echo "  ✓ 已安装本地 KDNA CLI $CLI_VER"
 else
-  echo "  ⚠ kdna CLI 和 npx 均不可用。原生 0.6.0 CLI 需要 Node.js 22+："
-  echo "    npm install -g @aikdna/kdna-cli@${MIN_CLI_VERSION}"
+  echo "  已跳过原生 KDNA CLI 安装"
 fi
 
 # ─── 完成 ──────────────────────────────────────────────────────────────────────
@@ -147,6 +135,9 @@ echo "════════════════════════�
 echo "✅ 环境配置完成！"
 echo ""
 echo "启动后端:"
+if [ "$NODE_READY" -eq 1 ]; then
+  printf '  export COWORKER_KDNA_CLI_JS="%s"\n' "$CLI_JS"
+fi
 echo "  $VENV/bin/kdna-work-server --cwd ~/your-project --port 8765"
 echo ""
 echo "启动 GUI（需要 Node + Rust）:"

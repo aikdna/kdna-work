@@ -24,7 +24,6 @@ These commands use a shell on macOS or Linux. Install Git, Make, Python 3.12, an
 git clone https://github.com/aikdna/kdna-work.git
 cd kdna-work
 make setup
-npm ci --prefix kdna-work/packaging/native-runtime
 
 mkdir -p .build/workspace
 export COWORKER_STATE_DIR="$PWD/.build/local-state"

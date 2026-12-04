@@ -24,7 +24,6 @@ KDNA Work 源于吴恩达（Andrew Ng）团队以 MIT 开源的 OpenWorker `0.1.
 git clone https://github.com/aikdna/kdna-work.git
 cd kdna-work
 make setup
-npm ci --prefix kdna-work/packaging/native-runtime
 
 mkdir -p .build/workspace
 export COWORKER_STATE_DIR="$PWD/.build/local-state"
