@@ -1,72 +1,63 @@
 <div align="center">
   <img src="brand/svg-sources/kdnawork-logo-full.svg" width="84" height="84" alt="KDNA Work" />
   <h1>KDNA Work</h1>
-  <p><strong>开源、本地优先的桌面 AI 工作站 —— 基于 <code>.kdna</code> 判断文件驱动，自带模型、免登录即用。</strong></p>
+  <p><strong>本地优先的 AI 桌面工作台，用于处理文件和推进项目。</strong></p>
+  <p>接入自己的模型，打开本地文件夹即可开始任务。需要沿用作者的标准时，授权挂入可携带的 <code>.kdna</code>。Work 会带入相关判断、适用条件和边界，并保留回看原文的入口。</p>
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
     <a href="https://github.com/aikdna/kdna"><img src="https://img.shields.io/badge/.kdna%20Container-0.6.0-1f6feb.svg" alt=".kdna Container 0.6.0" /></a>
-    <a href="https://github.com/aikdna/kdna-work/releases"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon-black.svg" alt="macOS Apple Silicon" /></a>
-    <a href="https://github.com/aikdna/kdna-work/actions/workflows/ci.yml"><img src="https://github.com/aikdna/kdna-work/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="#从源码运行"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon-black.svg" alt="macOS Apple Silicon 源码上手" /></a>
+    <a href="https://github.com/aikdna/kdna-work/actions/workflows/ci.yml"><img src="https://github.com/aikdna/kdna-work/actions/workflows/ci.yml/badge.svg?branch=main" alt="main 分支 CI" /></a>
   </p>
   <p>
-    <a href="README.md">English</a> · <strong>简体中文</strong> · <a href="https://aikdna.cn">中文官网</a> · <a href="ARCHITECTURE.md">系统架构</a> · <a href="OPEN_CORE.md">开源边界</a> · <a href="docs/CONFIGURATION.md">配置文档</a>
+    <a href="#从源码运行">从源码运行</a> · <a href="README.md">English</a> · <a href="https://aikdna.cn">中文官网</a> · <a href="ARCHITECTURE.md">系统架构</a> · <a href="CONTRIBUTING.md">贡献指南</a>
   </p>
 </div>
 
----
+KDNA Work 源于吴恩达（Andrew Ng）团队以 MIT 开源的 OpenWorker `0.1.7`。独立分叉后的 120 天里，私有开发主线累计纳入 2,153 次提交。以 2026 年 12 月 2 日公开的源码为准，忽略空白变化后，核心源码中 **82.1%** 的行相对冻结上游为新增或改写，**17.9%** 保留了上游文本。这段开发把 `.kdna` 判断文件的精确选读与溯源、项目协作和成果回溯带进桌面工作流程。感谢 OpenWorker 和 aisuite 的贡献。 [分叉沿革与复算规则](docs/source-history.md) · [上游出处](UPSTREAM.md) · [第三方声明](NOTICE)
 
-<!--
-  首发 60 秒演示视频占位（16:9 静音循环 MP4 / 高帧率 GIF）：
-  0:00-0:15：冷启动 -> 点击「跳过登录 / 本地开始」-> 拖入含真实财务 Excel 与说明的文件夹。
-  0:15-0:35：挂载 `.kdna` 判断文件 -> 直观查看哪一条专业判断改变了哪一句话或哪项数值。
-  0:35-0:50：交付保公式/保版式的 Word 与 Excel -> 指着一处定点修改 -> 次日冷重开原项目续办。
-  0:50-1:00：同一份 `.kdna` 在 KDNA Reader / CLI / 手机端 `aikdna`（内测中）无缝互通。
--->
-> **60 秒实战演示** *（随首个正式公证公开发行版上传至 [GitHub Releases](https://github.com/aikdna/kdna-work/releases)）*
+## 从源码运行
 
----
-
-## 为什么做 KDNA Work
-
-大多数桌面 AI 工具只是聊天套壳：换一轮对话就忘掉你的专业标准，产出还得自己复制粘贴回文档。**KDNA Work** 围绕三件事重新设计桌面执行：
-
-1. **可溯源的判断驱动执行**：挂载开放便携的 [`.kdna`](https://github.com/aikdna/kdna) 判断文件来约束交付标准，并让你清楚看见**哪一条专业取舍具体改变了哪句话、哪项建议或哪个数值**。初次使用也无需先有 `.kdna`——从一句要求和一个本地文件夹即可直接开工。
-2. **本地优先、可选登录、自带模型**：采用轻量 **Tauri v2（Rust）** 桌面壳 + 本地 **Python FastAPI** 运行时。欢迎页可直接**跳过登录**在本机独立使用，无后台云端心跳（Zero Heartbeat）。接入你自己的 **OpenAI、Anthropic、Google Gemini、DeepSeek、Kimi、Qwen、MiniMax、Mistral、xAI、Together、Fireworks、OpenRouter** API Key，或直连本机 **Ollama**。*（当前版本不附带免费 LLM 额度，也不售卖 token。）*
-3. **交付可改可复开的真实成品**：直接读写 **Word（`.docx`）**、**Excel（`.xlsx`，保留原公式与版式）**、代码与项目目录；内置分级审批阶梯、动作级命令绑定、不可绕过硬底线、Git worktree 任务隔离，以及冷重开草稿与历史文件回溯。
-
----
-
-## 30 秒快速上手
-
-### 方式一：下载 macOS 安装包（Apple Silicon，免登录即用）
-
-1. 前往 **[GitHub Releases](https://github.com/aikdna/kdna-work/releases/latest)** 下载签发公证的 macOS `.dmg`。
-2. 拖入 `应用程序（Applications）` 并打开。
-3. 在欢迎页点击**跳过登录 / 本地开始**（无需注册账号）。
-4. 在**设置**中填入你的模型 API Key（或选择本机 **Ollama**），拖入文件夹即可开始真实工作。
-
-### 方式二：从源码运行
-
-环境要求：**Python 3.10–3.13**、**Node.js 20+**，以及 **Rust**（经 [rustup](https://rustup.rs/) 安装，用于启动原生 Tauri v2 桌面窗口）。
+以下命令适用于 macOS 或 Linux 的终端。安装 Git、Make、Python 3.12 和包含 npm 的 Node.js 22。配置脚本也支持 Python 3.11 和 3.13。构建原生桌面版还需要 Rust 稳定版和相应平台的 Tauri 依赖。 [各平台依赖](CONTRIBUTING.md#prerequisites)
 
 ```bash
 git clone https://github.com/aikdna/kdna-work.git
 cd kdna-work
-
-# 1. 一键初始化 Python 虚拟环境、依赖与工具链检查
 make setup
+npm ci --prefix kdna-work/packaging/native-runtime
 
-# 2. 启动本地 FastAPI 侧车服务（默认 http://127.0.0.1:8765）
-make server
-
-# 3. 另开终端启动 Tauri v2 桌面壳（或浏览器模式）
-cd kdna-work/surfaces/gui
-npm install
-npm run tauri dev      # 原生 Tauri v2 桌面窗口
-# npm run dev          # 或纯浏览器 Vite 界面（无需 Rust）
+mkdir -p .build/workspace
+export COWORKER_STATE_DIR="$PWD/.build/local-state"
+export COWORKER_LIBRARY_DIR="$PWD/.build/library"
+export COWORKER_KDNA_CLI_JS="$PWD/kdna-work/packaging/native-runtime/node_modules/@aikdna/kdna-cli/src/cli.js"
+.venv/bin/kdna-work-server --host 127.0.0.1 --port 8765 --cwd "$PWD/.build/workspace"
 ```
 
-详细配置项（`config.toml`、本地 Ollama、环境变量 `KDNWORK_AUTH_MODE` / `COWORKER_STATE_DIR` 等）见 [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md)。
+在仓库目录另开终端，启动浏览器界面。
+
+```bash
+COWORKER_STATE_DIR="$PWD/.build/local-state" npm --prefix kdna-work/surfaces/gui run dev
+```
+
+打开 Vite 提示的本地地址，完成首次设置后连接本机 Ollama 或自带的模型服务。 [模型配置](docs/CONFIGURATION.md)
+
+### 跑一个代码审查示例
+
+从公开《代码审查》判断系统选读两条判断，回看出处。同一个修复，在测试证据齐备或缺失时会得到怎样的结论？示例附带免 API Key 的本地复现。 [查看复现步骤](docs/examples/code-review/README.md#简体中文)
+
+[![在 KDNA Work 里复开 Markdown 审查记录，会话中保留本轮判断出处](docs/examples/code-review/reopened-work-file.png)](docs/examples/code-review/README.md#简体中文)
+
+### 安装包状态
+
+公开仓目前提供源码。macOS 安装包的目标平台为 Apple Silicon，要求 macOS 13.5 或更新版本。上架后，将 DMG 中的 KDNA Work 拖进「应用程序」。在访达右键点击应用并选择「显示包内容」，可在 `Contents/Resources` 查阅许可和署名。 [GitHub Releases](https://github.com/aikdna/kdna-work/releases)
+
+## 为什么做 KDNA Work
+
+KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
+
+1. **可溯源的判断驱动执行**：挂载开放便携的 [`.kdna`](https://github.com/aikdna/kdna) 判断文件来约束交付标准，并让你清楚看见**哪一条专业取舍具体改变了哪句话、哪项建议或哪个数值**。初次使用也无需先有 `.kdna`——从一句要求和一个本地文件夹即可直接开工。
+2. **本地优先、可选登录、自带模型**：采用轻量 **Tauri v2（Rust）** 桌面壳 + 本地 **Python FastAPI** 运行时。欢迎页可直接**跳过登录**在本机独立使用，无后台云端心跳（Zero Heartbeat）。接入你自己的 **OpenAI、Anthropic、Google Gemini、DeepSeek、Kimi、Qwen、MiniMax、Mistral、xAI、Together、Fireworks、OpenRouter** API Key，或直连本机 **Ollama**。*（当前版本不附带免费 LLM 额度，也不售卖 token。）*
+3. **交付可改可复开的真实成品**：直接读写 **Word（`.docx`）**、**Excel（`.xlsx`，保留原公式与版式）**、代码与项目目录；内置分级审批阶梯、动作级命令绑定、不可绕过硬底线、Git worktree 任务隔离，以及冷重开草稿与历史文件回溯。
 
 ---
 
@@ -83,9 +74,8 @@ npm run tauri dev      # 原生 Tauri v2 桌面窗口
 | 产品 | 仓库 / 获取渠道 | 许可 | 账号与模型边界 | 适用场景 |
 | :--- | :--- | :--- | :--- | :--- |
 | **协议、CLI、Skills 与 MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | 永久免账号（100% 本地） | 开发者、CI 流水线及 Claude Code / Cursor / Codex 等 Agent 创作与加载 `.kdna` |
-| **KDNA Reader** | [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) | 免费 macOS 二进制 | 本地阅读零登录；可选 `KDNA ID` 开启多标签页对照 | `6.5 MB` 极速零配置 `.kdna` 阅读与 3D 双螺旋检视 |
+| **KDNA Reader** | [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) | 免费 macOS 二进制 | 本地阅读零登录 | 原生 `.kdna` 阅读与 3D 双螺旋检视 |
 | **KDNA Work** *（本仓）* | [`aikdna/kdna-work`](https://github.com/aikdna/kdna-work) | **Apache-2.0** | **自带模型** · 单机可跳过登录；跨设备与权限能力使用 `KDNA ID` | 全开源本地桌面 AI 工作站：真实文件交付、`.kdna` 创作与内嵌阅读 |
-| **`aikdna` 手机端（iOS）** | *内部 TestFlight 测试中* | 商业闭源 | 本机阅读免费；跨设备配对使用 `KDNA ID` | 随手语音/文字记录、移动端 `.kdna` 创作，以及远程指挥桌面端 KDNA Work |
 
 ---
 

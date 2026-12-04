@@ -8,8 +8,8 @@ KDNA Work is maintained by the **AIKDNA** core team alongside our open `.kdna` p
 
 | Tier | Platforms | Support Level | Distribution |
 | :--- | :--- | :--- | :--- |
-| **Tier 1 — Official Maintainer Support** | **macOS Apple Silicon (`arm64`)** | Maintainer-tested, automated CI, Apple Developer ID signed & notarized installers, priority bug triage | [GitHub Releases](https://github.com/aikdna/kdna-work/releases) (DMG + minisign update feed) |
-| **Tier 2 — Community-Supported Source Builds** | **macOS Intel (`x86_64`) · Linux · Windows** | Buildable from source; community bug reports and clean PRs are welcome, but no maintainer SLA or official signed binaries while Tier-1 macOS and `aikdna` Mobile ship | Build from source (`README.md`) |
+| **Primary desktop target** | **macOS Apple Silicon (`arm64`), 13.5 or later** | Maintainer testing and priority bug triage | [Run from source](README.md#run-from-source). Signed installers will appear on [GitHub Releases](https://github.com/aikdna/kdna-work/releases). |
+| **Community source builds** | **macOS Intel (`x86_64`), Linux, and Windows** | Community bug reports and build fixes are welcome | [Source setup](README.md#run-from-source) |
 
 ---
 
