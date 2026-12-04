@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { conversationVoiceOwner } from "../dictationDraft";
 // §37 voice input — the composer's side of the contract, driven through a mocked
 // __TAURI__ global (the mic is native-only; the browser build renders no mic at all).
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Composer } from "./Composer";
 import { initI18n } from "../i18n";
@@ -28,7 +28,7 @@ const RECORDING = { ...READY, recording: true, owner:OWNER,phase:"recording" };
 const FINISHED={...READY,owner:OWNER,phase:"ready"};
 let nativeStatus: any;
 
-let invoke: ReturnType<typeof vi.fn>;
+let invoke: Mock<(command: string, args?: Record<string, unknown>) => Promise<unknown>>;
 
 const props = (extra: Partial<Parameters<typeof Composer>[0]> = {}) => ({
   sessionId:"A",

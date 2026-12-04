@@ -3,7 +3,7 @@ name = "kdna-work-desktop"
 version = "0.1.2"
 description = "kdna work — judgment-asset desktop workspace"
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.94"
 
 [lib]
 name = "kdna_work_desktop_lib"
@@ -16,10 +16,10 @@ tauri-build = { version = "2", features = [] }
 # Signature ground-truth for the A1 updater e2e: the EXACT crates the updater
 # uses at runtime (`minisign-verify`) so tests/updater_signature.rs proves the
 # verify/tamper/wrong-key contract against the real verification code path.
-minisign-verify = "0.2"
+minisign-verify = "0.3"
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2.12", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
@@ -27,7 +27,7 @@ tauri-plugin-global-shortcut = "2"
 # Self-controlled auto-update (A1): polls OUR GitHub Releases feed, verifies the
 # minisign signature with the pubkey baked into tauri.conf.json. `url` feeds the
 # per-channel endpoint; `tokio` powers the deferred startup check.
-tauri-plugin-updater = "2"
+tauri-plugin-updater = "2.14.1"
 url = "2"
 tokio = { version = "1", features = ["time"] }
 serde = { version = "1", features = ["derive"] }
