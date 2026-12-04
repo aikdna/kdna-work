@@ -686,8 +686,10 @@ describe("KdnaEmbeddedReader", () => {
 
     // 1. Default Asset -> Specimen v0.3.7 WebGL Atlas mounts cleanly (no redundant focus bar, pure-CSS fullscreen icon)
     const specimenStage = await screen.findByTestId("kdna-reader-specimen-stage");
-    expect(specimenStage.querySelector("[data-specimen-stage]")).toBeTruthy();
-    expect(specimenStage.querySelector("#specimenHelixCanvas")).toBeTruthy();
+    await waitFor(() => {
+      expect(specimenStage.querySelector("[data-specimen-stage]")).toBeTruthy();
+      expect(specimenStage.querySelector("#specimenHelixCanvas")).toBeTruthy();
+    });
     expect(screen.queryByTestId("kdna-specimen-focus-bar")).toBeNull();
     expect(specimenStage.querySelector(".specimen-fs-icon.is-expand")).toBeTruthy();
     expect(specimenStage.querySelector("svg")).toBeNull();
