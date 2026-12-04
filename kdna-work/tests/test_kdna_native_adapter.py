@@ -127,15 +127,13 @@ def _channel(channel: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_resolve_exact_trio(tmp_path, monkeypatch):
-    cli_js, _, _ = _fake_install(
-        tmp_path, monkeypatch, cli_version="0.47.1", core_version="0.37.12", read_version="0.13.6"
-    )
+    cli_js, _, _ = _fake_install(tmp_path, monkeypatch)
     binding = kdna_native.resolve_cli()
     assert binding["js"] == str(cli_js)
     assert (binding["cli_version"], binding["core_version"], binding["read_version"]) == (
-        "0.47.1",
-        "0.37.12",
-        "0.13.6",
+        "0.47.2",
+        "0.37.13",
+        "0.13.7",
     )
     assert binding["max_judgment_ids"] is None
 
@@ -157,22 +155,26 @@ def test_resolve_checks_the_nested_companion_loaded_by_node(tmp_path, monkeypatc
     assert result["detail"]["path"] == str(nested_manifest)
 
 
-def test_resolve_rejects_retired_legacy_cli_versions(tmp_path, monkeypatch):
-    for old_cli, old_core, old_read in (
-        ("0.43.2", "0.37.9", "0.13.3"),
-        ("0.46.0", "0.37.11", "0.13.5"),
-    ):
-        _fake_install(
-            tmp_path / old_cli,
-            monkeypatch,
-            cli_version=old_cli,
-            core_version=old_core,
-            read_version=old_read,
-        )
-        result = kdna_native.status()
-        assert result["ok"] is False
-        assert result["error"] == "KDNA_CLI_VERSION_MISMATCH"
-        assert result["detail"]["expected"] == "0.47.1"
+@pytest.mark.parametrize(
+    "cli,core,read,max_ids",
+    [
+        ("0.43.2", "0.37.9", "0.13.3", 1),
+        ("0.46.0", "0.37.11", "0.13.5", None),
+        ("0.47.1", "0.37.12", "0.13.6", None),
+    ],
+)
+def test_previous_cli_versions_require_an_explicit_binding(tmp_path, monkeypatch, cli, core, read, max_ids):
+    cli_js, _, _ = _fake_install(tmp_path, monkeypatch, cli_version=cli, core_version=core, read_version=read)
+    binding = kdna_native.resolve_cli()
+    assert binding["cli_version"] == cli
+    assert binding["max_judgment_ids"] == max_ids
+
+    monkeypatch.delenv(kdna_native.ENV_CLI_JS)
+    monkeypatch.setattr(kdna_native, "DEFAULT_CLI_JS", cli_js)
+    result = kdna_native.status()
+    assert result["ok"] is False
+    assert result["error"] == "KDNA_CLI_VERSION_MISMATCH"
+    assert result["detail"]["expected"] == "0.47.2"
 
 
 def test_read_passes_multiple_judgment_flags(tmp_path, monkeypatch):

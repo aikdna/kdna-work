@@ -40,14 +40,18 @@ from typing import Any, Optional
 CLI_PACKAGE = "@aikdna/kdna-cli"
 CORE_PACKAGE = "@aikdna/kdna-core"
 READ_PACKAGE = "@aikdna/kdna-read"
-CLI_VERSION = "0.47.1"
-CORE_VERSION = "0.37.12"
-READ_VERSION = "0.13.6"
+CLI_VERSION = "0.47.2"
+CORE_VERSION = "0.37.13"
+READ_VERSION = "0.13.7"
 
 # The third value is the limit for one-shot exact reads. The pinned CLI sends
 # a catalog-ordered selection through Read; its disclosure budget still applies.
-_SUPPORTED_CLI_COMPANIONS = {
-    CLI_VERSION: (CORE_VERSION, READ_VERSION, None),
+_PINNED_CLI_COMPANIONS = (CORE_VERSION, READ_VERSION, None)
+# Older installations remain usable only through an explicit source binding.
+_EXPLICIT_CLI_COMPANIONS = {
+    "0.47.1": ("0.37.12", "0.13.6", None),
+    "0.46.0": ("0.37.11", "0.13.5", None),
+    "0.43.2": ("0.37.9", "0.13.3", 1),
 }
 
 ENV_CLI_JS = "COWORKER_KDNA_CLI_JS"
@@ -223,9 +227,11 @@ def resolve_cli() -> dict[str, Any]:
     cli_dir = cli_js.parent.parent
     cli_path, cli_manifest = _package_json(cli_dir, CLI_PACKAGE, CLI_PACKAGE)
     cli_version = cli_manifest.get("version")
-    companions = (
-        _SUPPORTED_CLI_COMPANIONS.get(cli_version) if isinstance(cli_version, str) else None
-    )
+    companions = None
+    if cli_version == CLI_VERSION:
+        companions = _PINNED_CLI_COMPANIONS
+    elif source == "env" and isinstance(cli_version, str):
+        companions = _EXPLICIT_CLI_COMPANIONS.get(cli_version)
     if companions is None:
         raise KdnaNativeError(
             "KDNA_CLI_VERSION_MISMATCH",

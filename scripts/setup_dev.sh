@@ -98,7 +98,7 @@ echo ""
 echo "▶ [4/5] 安装前端依赖..."
 if command -v npm &>/dev/null; then
   cd "$ROOT/kdna-work/surfaces/gui"
-  npm install --silent
+  npm ci --silent
   echo "  ✓ 前端依赖安装完成"
   cd "$ROOT"
 else
@@ -113,7 +113,7 @@ echo "▶ [5/5] 检查 KDNA CLI（可选）..."
 # kdna-work/packaging/native-runtime/package.json,
 # kdna-work/coworker/tools/kdna_native.py, and
 # e2e-workspace/verify_toolchain.py (MIN_CLI_VERSION).
-MIN_CLI_VERSION="0.47.1"
+MIN_CLI_VERSION="0.47.2"
 
 # Compare two dotted versions: returns 0 if $1 >= $2.
 version_gte() {
