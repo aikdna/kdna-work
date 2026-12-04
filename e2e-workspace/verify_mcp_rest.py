@@ -1,32 +1,20 @@
-"""REST-level verification of the Phase 8 KDNA MCP bridge endpoints.
+"""Verify REST readiness, consent, and registration for the workspace MCP bridge."""
 
-These endpoints make the Host side *complete and honest* for the official
-three-tool workspace server. The server is now published to npm, so the happy
-path is a *real, consent-gated install* — we assert the bridge installs only
-when a consent file exists and never fabricates a connection or consent file.
-
-Non-destructive: ``COWORKER_STATE_DIR`` is pointed at a temp dir, so any global
-MCP write is isolated from the user's real ``~/.config/coworker`` store.
-"""
+import json
 import os
 import stat
 import sys
 import tempfile
 from pathlib import Path
-
-os.environ["COWORKER_API_TOKEN"] = ""  # disable auth for testing
-# Isolate any global MCP config write so the test never touches the user's
-# real ~/.config/coworker store.
-_STATE_TMP = tempfile.mkdtemp(prefix="kdna-mcp-state-")
-os.environ["COWORKER_STATE_DIR"] = _STATE_TMP
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kdna-work"))
 
 from fastapi.testclient import TestClient  # noqa: E402
+
+from coworker import kdna_mcp  # noqa: E402
 from coworker.server.app import create_app  # noqa: E402
 from coworker.server.manager import SessionManager  # noqa: E402
-
-WS = str(Path(__file__).resolve().parents[1] / "e2e-workspace")
 
 
 def check(cond: bool, label: str) -> None:
@@ -35,98 +23,127 @@ def check(cond: bool, label: str) -> None:
         raise SystemExit(f"FAILED: {label}")
 
 
-def main() -> int:
-    manager = SessionManager(workspace=WS)
-    app = create_app(manager)
-    client = TestClient(app)
+def write_stdio_fixture(path: Path, tool_names: tuple[str, ...]) -> None:
+    """Advertise only the supplied tools through the real stdio discovery path."""
+    tools = [
+        {"name": name, "description": "Synthetic conformance fixture", "inputSchema": {"type": "object"}}
+        for name in tool_names
+    ]
+    path.write_text(
+        "const tools = " + json.dumps(tools) + ";\n" + """
+import { createInterface } from "node:readline";
+const input = createInterface({ input: process.stdin });
+input.on("line", line => {
+  const request = JSON.parse(line);
+  if (request.id === undefined) return;
+  const reply = { jsonrpc: "2.0", id: request.id };
+  if (request.method === "initialize") {
+    reply.result = {
+      protocolVersion: request.params.protocolVersion,
+      capabilities: { tools: {} },
+      serverInfo: { name: "conformance-fixture", version: "0.0.0" },
+    };
+  } else if (request.method === "tools/list") {
+    reply.result = { tools };
+  } else {
+    reply.error = { code: -32601, message: "Method unavailable" };
+  }
+  process.stdout.write(JSON.stringify(reply) + "\\n");
+});
+""",
+        encoding="utf-8",
+    )
 
-    print("KDNA MCP bridge — REST verification")
-    print("=" * 55)
 
-    # 1. Readiness probe: structured, honest, never claims a fake connection.
-    r = client.get("/v1/kdna/mcp/readiness")
-    check(r.status_code == 200, "GET /v1/kdna/mcp/readiness → 200")
-    d = r.json()
-    check("installable" in d and "checks" in d, "readiness has installable + checks")
-    checks = d["checks"]
-    check("node_runtime" in checks, "checks include node_runtime")
-    check("server_available" in checks, "checks include server_available")
-    check("kdna_cli" in checks, "checks include kdna_cli")
-    check("workspace_root" in checks, "checks include workspace_root")
-    check(checks["workspace_root"]["ok"] is True, "workspace_root validates")
-    # The three-tool server is now published to npm → installable when a
-    # consent file is present (honest, never fabricated).
-    installable = d["installable"]
-    print(f"    installable={installable} "
-          f"(registry={d.get('registry_version')}, cli={d.get('cli_version')})")
+def verify(client: TestClient, workspace: Path, state: Path) -> None:
+    readiness = client.get("/v1/kdna/mcp/readiness")
+    check(readiness.status_code == 200, "readiness returns HTTP 200")
+    report = readiness.json()
+    checks = report["checks"]
+    check({"node_runtime", "server_available", "kdna_cli", "workspace_root"} <= checks.keys(),
+          "readiness reports the entry, runtime, CLI, and workspace")
+    check(checks["workspace_root"]["ok"] is True, "workspace root is accepted")
+    check(report["registry_version"] == kdna_mcp.ASSET_MCP_VERSION, "published version is reported")
+    check(report["installable"] is False and checks["server_available"]["ok"] is False,
+          "a published file server does not enable the workspace bridge")
 
-    # 2. Host-dir prep: creates mode-0700 dir, returns consent path, does NOT
-    #    fabricate the consent file.
-    private_host = Path(_STATE_TMP) / "kdna-host"
-    private_host.mkdir(mode=0o700)
-    with tempfile.TemporaryDirectory(dir=private_host) as tmp:
-        host_base = Path(tmp) / "instance"
-        r = client.post("/v1/kdna/mcp/host-dir", json={"base": str(host_base)})
-        check(r.status_code == 200, "POST /v1/kdna/mcp/host-dir → 200")
-        hd = r.json()
-        check(Path(hd["host_dir"]) == host_base.resolve(), "prepared directory is the requested private path")
-        check(Path(hd["host_dir"]).is_dir(), "host dir created")
-        mode = stat.S_IMODE(os.stat(hd["host_dir"]).st_mode)
-        check(mode == 0o700, f"host dir mode is 0700 (got {oct(mode)})")
-        check(hd["consent_exists"] is False, "consent file NOT fabricated")
-        check("host-consent" in hd["note"], "note points at the CLI broker")
-        print(f"    host_dir={hd['host_dir']} consent={hd['consent_file']}")
+    host_base = state / "kdna-host" / "instance"
+    host = client.post("/v1/kdna/mcp/host-dir", json={"base": str(host_base)})
+    check(host.status_code == 200, "host preparation returns HTTP 200")
+    prepared = host.json()
+    check(Path(prepared["host_dir"]) == host_base.resolve(), "the requested host directory was prepared")
+    check(stat.S_IMODE(host_base.stat().st_mode) == 0o700, "host directory is mode 0700")
+    consent = Path(prepared["consent_file"])
+    check(not prepared["consent_exists"] and not consent.exists(), "host preparation creates no consent file")
+    check("host-consent" in prepared["note"], "host preparation points to the CLI broker")
 
-        # 3. Install succeeds when the server is installable AND a consent file
-        #    exists (produced by the CLI broker, simulated here). This is the
-        #    real happy path now that the server is published to npm.
-        consent = Path(hd["consent_file"])
-        consent.write_text("{}", encoding="utf-8")  # simulate broker output
-        r = client.post("/v1/kdna/mcp/install", json={
-            "workspace_root": WS,
+    def install() -> dict:
+        response = client.post("/v1/kdna/mcp/install", json={
+            "workspace_root": str(workspace),
             "consent_file": str(consent),
         })
-        d = r.json()
-        if installable:
-            check(d.get("ok") is True, "install succeeds with consent (server published)")
-            check("config" in d, "install returns the registered config")
-            print("    install succeeded with a valid consent file")
-        else:
-            # Offline / registry unreachable → honest refusal, still named.
-            check(d.get("ok") is False, "install refused while not installable")
-            check("not installable" in d.get("error", ""), "refusal names the reason")
-            print("    install refused (registry unreachable) — honest")
+        check(response.status_code == 200, "install reports its result")
+        return response.json()
 
-    # 4. Install refused when consent file is absent (never handcrafted).
-    #    Force the installable gate open via a fake server bin to reach the
-    #    consent check — proves the consent guard is independent of readiness.
-    with tempfile.TemporaryDirectory(dir=private_host) as tmp:
-        fake_bin = Path(tmp) / "kdna-mcp.mjs"
-        fake_bin.write_text("// stub", encoding="utf-8")
-        os.environ["KDNA_MCP_SERVER_BIN"] = str(fake_bin)
-        try:
-            r = client.post("/v1/kdna/mcp/install", json={
-                "workspace_root": WS,
-                "consent_file": str(Path(tmp) / "does-not-exist.json"),
-            })
-            d = r.json()
-            check(d.get("ok") is False, "install refused without consent file")
-            check("host-consent" in d.get("error", ""), "refusal cites the CLI broker")
-            print("    install correctly refused (no handcrafted consent)")
-        finally:
-            del os.environ["KDNA_MCP_SERVER_BIN"]
+    def configured() -> bool:
+        response = client.get("/v1/kdna/mcp/status")
+        check(response.status_code == 200, "status returns HTTP 200")
+        status = response.json()
+        check(status["server_name"] == kdna_mcp.DEFAULT_SERVER_NAME, "status reports the expected server name")
+        return status["configured"]
 
-    # 5. Status endpoint: reports configured/connection state without connecting.
-    r = client.get("/v1/kdna/mcp/status")
-    check(r.status_code == 200, "GET /v1/kdna/mcp/status → 200")
-    s = r.json()
-    check("configured" in s and "server_name" in s, "status has configured + server_name")
-    check(s["server_name"] == "kdna", "server_name is 'kdna'")
-    print(f"    configured={s['configured']}")
+    # A consent file does not authorize a different server contract.
+    consent.write_text("{}", encoding="utf-8")
+    refusal = install()
+    reason = checks["server_available"]["detail"]
+    check(refusal["ok"] is False and refusal["error"] == reason,
+          "the installation refusal matches the readiness reason")
+    check("file-bound MCP template" in reason and kdna_mcp.ASSET_MCP_VERSION in reason,
+          "the refusal directs the operator to the pinned file-server setup")
+    check(not configured(), "the registry-only path writes no MCP entry")
 
-    print("\nALL MCP BRIDGE REST TESTS PASSED ✅")
-    return 0
+    entry = state / "workspace-fixture.mjs"
+    write_stdio_fixture(entry, kdna_mcp.ASSET_READ_TOOLS)
+    os.environ[kdna_mcp.ENV_SERVER_BIN] = str(entry)
+    refusal = install()
+    check(refusal["ok"] is False and "workspace bridge tools" in refusal["error"],
+          "the workspace route rejects a local server advertising file tools")
+    check(not configured(), "the tool mismatch writes no MCP entry")
+
+    write_stdio_fixture(entry, kdna_mcp.KDNA_MCP_TOOLS)
+    consent.unlink()
+    refusal = install()
+    check(refusal["ok"] is False and "host-consent" in refusal["error"],
+          "a compatible local entry still requires broker consent")
+    check(Path(refusal["expected_consent_file"]) == consent.resolve(), "the refusal identifies the consent path")
+    check(not configured(), "missing consent writes no MCP entry")
+
+    consent.write_text("{}", encoding="utf-8")
+    result = install()
+    check(result["ok"] is True, "the compatible local entry can be installed with consent")
+    config = result["config"]
+    check(config["args"] == [str(entry)] and config["requires_approval"] is True,
+          "registration keeps the explicit entry and the approval requirement")
+    check(config["include_tools"] == list(kdna_mcp.KDNA_MCP_TOOLS), "registration allows only the workspace tools")
+    check(config["env"]["KDNA_MCP_WORKSPACE_ROOT"] == str(workspace), "registration binds the selected workspace")
+    check(configured(), "the installed server is reported by status")
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="kdna-mcp-rest-") as directory:
+        root = Path(directory).resolve()
+        state, workspace = root / "state", root / "workspace"
+        state.mkdir(mode=0o700)
+        workspace.mkdir(mode=0o700)
+        with patch.dict(os.environ, {"COWORKER_API_TOKEN": "", "COWORKER_STATE_DIR": str(state)}):
+            os.environ.pop(kdna_mcp.ENV_SERVER_BIN, None)
+            app = create_app(SessionManager(workspace=workspace))
+            # Registry state is informational. Keep this test independent of npm availability.
+            with patch.object(kdna_mcp, "_npm_registry_version", return_value=kdna_mcp.ASSET_MCP_VERSION):
+                with TestClient(app) as client:
+                    verify(client, workspace, state)
+    print("ALL MCP BRIDGE REST TESTS PASSED")
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
