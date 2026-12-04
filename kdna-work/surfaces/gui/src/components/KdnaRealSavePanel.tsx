@@ -130,7 +130,8 @@ export function KdnaRealSavePanel({
   onSavePersonal,
   onReadReal,
   onClose,
-  resetKey = 0,
+  visible = true,
+  onRefreshDiff,
 }: {
   session?: StudioSession;
   studioDraft?: StudioDraftSession;
@@ -142,7 +143,8 @@ export function KdnaRealSavePanel({
   onSavePersonal?: (doc: StudioDocument) => void;
   onReadReal: (entry: LibraryAssetEntry) => void;
   onClose: () => void;
-  resetKey?: number;
+  visible?: boolean;
+  onRefreshDiff?: () => void;
 }) {
   const { t } = useTranslation();
   const isStudioMode = Boolean(studioDraft && onPublishStudio);
@@ -206,7 +208,18 @@ export function KdnaRealSavePanel({
 
   useEffect(() => {
     setActiveDiff(diffSummary);
-  }, [diffSummary]);
+    if (isStudioRevision) setDiffConfirmed(false);
+  }, [diffSummary, isStudioRevision]);
+
+  useEffect(() => {
+    if (!visible) {
+      setProtectPassword("");
+      setProtectConfirm("");
+      setRealSaved((current) => current?.receipt.recovery_code
+        ? { ...current, receipt: { ...current.receipt, recovery_code: undefined } }
+        : current);
+    }
+  }, [visible]);
 
   const savedView: SavedView | null =
     realSaved ??
@@ -267,7 +280,7 @@ export function KdnaRealSavePanel({
         : null,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resetKey, sessionKey]);
+  }, [sessionKey]);
 
   const errorFor = (result: { code?: string; error?: string; entry?: LibraryAssetEntry }): string => {
     switch (result.code) {
@@ -440,7 +453,7 @@ export function KdnaRealSavePanel({
       setSaveError(t("kdnaStudio.validation"));
       return;
     }
-    if (isStudioRevision && activeDiff && !diffConfirmed) {
+    if (isStudioRevision && (!activeDiff || !diffConfirmed)) {
       setSaveError(t("kdnaStudio.diffConfirmRequired"));
       return;
     }
@@ -712,7 +725,7 @@ export function KdnaRealSavePanel({
   const reviseFormId = `kdna-revise-form-${sessionKey}`;
 
   return (
-    <section className="kdna-studio-side-panel kdna-save-panel-shell" data-testid="kdna-save-panel">
+    <section className="kdna-studio-side-panel kdna-save-panel-shell" hidden={!visible} data-testid="kdna-save-panel">
       <div className="kdna-studio-panel-heading">
         <h2>
           {t(
@@ -1009,6 +1022,12 @@ export function KdnaRealSavePanel({
               </p>
             )}
             {activeDiff && <DiffSummaryCard diffSummary={activeDiff} />}
+            {isStudioRevision && !activeDiff && onRefreshDiff && (
+              <p className="kdna-studio-save-boundary" role="status">
+                {t("kdnaStudio.diffConfirmRequired")}{" "}
+                <button type="button" className="kdna-studio-secondary" onClick={onRefreshDiff}>{t("common.retry")}</button>
+              </p>
+            )}
 
             <form
               id={formId}
@@ -1155,7 +1174,7 @@ export function KdnaRealSavePanel({
               form={formId}
               className="kdna-studio-primary"
               data-testid="kdna-save-confirm"
-              disabled={saving}
+              disabled={saving || (isStudioRevision && (!activeDiff || !diffConfirmed))}
             >
               {saving
                 ? t("kdnaStudio.realSaving")

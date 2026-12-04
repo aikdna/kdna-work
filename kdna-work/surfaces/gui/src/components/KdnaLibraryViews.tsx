@@ -181,14 +181,17 @@ export function KdnaLibraryView({ documents, onOpen, onCreate, onOpenFiles, pers
 }
 
 /** Reading and bounded selection of frontend content; no adoption, model or file API calls. */
-export function KdnaReaderView({ document, documents, onRevise, selection, onSelectionChange }: {
+export function KdnaReaderView({ document, documents, onRevise, selection, onSelectionChange, previewOnly, onSavePersonal }: {
   document: StudioDocument;
   documents: StudioDocument[];
   onRevise: (document: StudioDocument) => void;
   selection?: string[];
   onSelectionChange?: (selection: string[]) => void;
+  previewOnly?: boolean;
+  onSavePersonal?: (document: StudioDocument) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const journeyUi = getJourneyUi(i18n.language);
   const instanceId = useId();
   const [tab, setTab] = useState<ReaderTab>("read");
   const [previewVersion, setPreviewVersion] = useState<string | null>(null);
@@ -290,11 +293,16 @@ export function KdnaReaderView({ document, documents, onRevise, selection, onSel
       <p className="kdna-library-reader-summary">{reading.summary}</p>
       <div className="kdna-library-reader-actions">
         <button type="button" className="kdna-library-button" onClick={() => onRevise(reading)}><Icon name="chat" size={16} />{t(reading.relation === "collected" ? "kdnaLibrary.derive" : "kdnaLibrary.revise")}</button>
-        <button ref={useButtonRef} type="button" className="kdna-library-button" data-testid="kdna-library-use"
-          aria-expanded={selectionOpen} aria-controls={`${instanceId}-selection`} onClick={() => selectionOpen ? closeSelection() : openSelection()}><Icon name="plus" size={16} />{t("kdnaLibrary.use")}</button>
+        {!previewOnly && <button ref={useButtonRef} type="button" className="kdna-library-button" data-testid="kdna-library-use"
+          aria-expanded={selectionOpen} aria-controls={`${instanceId}-selection`} onClick={() => selectionOpen ? closeSelection() : openSelection()}><Icon name="plus" size={16} />{t("kdnaLibrary.use")}</button>}
+        {onSavePersonal && reading.issues.length > 0 && (
+          <button type="button" className="kdna-library-button" onClick={() => onSavePersonal(reading)}>
+            {reading.personalSave ? journeyUi.revisePersonal : journeyUi.savePersonal}
+          </button>
+        )}
       </div>
       {reading.relation === "collected" && <p className="kdna-library-derivation-note">{t("kdnaLibrary.deriveNote")}</p>}
-      <p className="kdna-library-reader-notice">{t("kdnaLibrary.readerDemoNote")}</p>
+      <p className="kdna-library-reader-notice">{previewOnly ? journeyUi.previewBadge : t("kdnaLibrary.readerDemoNote")}</p>
       {(!!retainedDocuments.length || retainedUnavailable) && <div className="kdna-library-retained" role="status">
         <div><strong>{t("kdnaLibrary.retained", { count: retainedDocuments.length })}</strong><span>{t(retainedUnavailable ? "kdnaLibrary.selectionUnavailable" : "kdnaLibrary.retainedNote")}</span></div>
         <button type="button" className="kdna-library-text-button" onClick={clearRetained}>{t("kdnaLibrary.clearSelection")}</button>

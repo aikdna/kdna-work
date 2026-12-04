@@ -40,6 +40,7 @@ export function KdnaPanel({
   onAssetOpened,
   onViewChange,
   onReaderTabCountChange,
+  journey,
   openCreateKey = 0,
   openLibraryKey = 0,
   openSampleKey = 0,
@@ -311,12 +312,15 @@ export function KdnaPanel({
 
   const isReaderView = panelOverlay === "none" && workspaceView === "reader";
   const isSoulView = panelOverlay === "soul";
+  const isJourneyView = panelOverlay === "none" && workspaceView === "journey";
+  const isPreviewView = panelOverlay === "none" && workspaceView === "journey-preview";
   const isStudioView = panelOverlay === "none" && workspaceView === "studio";
   const isCenteredView =
     (panelOverlay === "none" && (workspaceView === "create" || workspaceView === "create-input")) ||
     (panelOverlay === "notes" && notesEmpty);
   const showLibraryTrail =
-    panelOverlay === "notes" || (panelOverlay === "none" && workspaceView !== "manage" && !isReaderView);
+    panelOverlay === "notes" ||
+    (panelOverlay === "none" && workspaceView !== "manage" && !isReaderView && !isJourneyView && !isPreviewView);
 
   return (
     <PageShell
@@ -329,6 +333,8 @@ export function KdnaPanel({
           ? " kdna-studio-shell"
           : isReaderView || isSoulView
             ? " kdna-reader-shell"
+            : isJourneyView
+              ? " kdna-journey-shell"
             : ""
       }`}
       trail={
@@ -390,6 +396,7 @@ export function KdnaPanel({
           onReaderJumpHandled={onReaderJumpHandled}
           onAssetOpened={onAssetOpened}
           ownerId={ownerId}
+          journey={journey}
           onStartTask={onStartTask}
           onRerunTask={onRerunTask}
           initialSeed={studioSeed ?? initialSeed ?? null}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "./Icon";
 import { Spinner } from "./AutomationQuickstart";
@@ -243,6 +243,7 @@ export function KdnaRealLibrarySection({
   ownerId = "",
   refreshKey = 0,
   title,
+  previewEntry,
   onOpen,
   onOpenExternal,
   onCreate,
@@ -256,6 +257,7 @@ export function KdnaRealLibrarySection({
   ownerId?: string;
   refreshKey?: number;
   title?: string;
+  previewEntry?: ReactNode;
   onOpen: (entry: LibraryAssetEntry) => void;
   onOpenExternal?: (descriptor: ReaderSourceDescriptor) => void;
   onCreate?: () => void;
@@ -816,7 +818,7 @@ export function KdnaRealLibrarySection({
       {/* Minimal Header: Title + Single Unified Primary Action (+ subtle icon-only refresh) */}
       <div className="kdna-real-header">
         <div>
-          <h2>{title || t("kdnaLibrary.real.libraryTitle")}</h2>
+          <h1>{title || t("kdnaLibrary.real.libraryTitle")}</h1>
           <p className="kdna-real-hint">{t("kdnaLibrary.real.librarySubtitle")}</p>
         </div>
         <div className="kdna-real-actions">
@@ -850,6 +852,8 @@ export function KdnaRealLibrarySection({
           </button>
         </div>
       </div>
+
+      {previewEntry}
 
       {/* Top Featured Shelf: Soul KDNA + Built-in Bilingual Whitepaper 1.0.2 (Zero internal jargon) */}
       <div

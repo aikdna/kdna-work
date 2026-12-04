@@ -140,6 +140,7 @@ import { ThinkingBlock, Transcript } from "./components/Transcript";
 import { Composer, type ComposerDraft } from "./components/Composer";
 import { setComposerTextDraftOwner, WorkTextDraft } from "./composerTextDraft";
 import { WorkJudgmentControl } from "./components/WorkJudgmentControl";
+import { useKdnaJourneyPreview } from "./components/KdnaJourneyPreview";
 import { taskJudgmentErrorKey } from "./components/TaskJudgmentPicker";
 import { Markdown,ArtifactOpenContext } from "./components/Markdown";
 import { SearchModal } from "./components/SearchModal";
@@ -4254,6 +4255,12 @@ export function App() {
       (rawSurface !== "employee" || employeeHistoryReady),
   });
   const kdnaScope = JSON.stringify([draftOwner, wallCheckEpoch, workspace || ""]);
+  const kdnaJourney = useKdnaJourneyPreview({
+    ownerId: assistant.snapshot?.authenticated ? assistant.snapshot.identity?.id || null : null,
+    runtimeScope: kdnaScope,
+    ready: !!assistant.snapshot && !assistant.loading && !assistant.pending,
+    workspace: workspace ? baseName(workspace) : "",
+  });
   const handleKdnaAssetOpened = useCallback(
     (asset: { path: string; name: string }) => {
       setKdnaRecent((value) => ({
@@ -5075,6 +5082,7 @@ export function App() {
       )}
       {(kdnaVisited || kdnaMode) && <div className="kdna-workspace-host" hidden={!kdnaMode}>
         <KdnaPanel key={kdnaScope} active={kdnaMode} onViewChange={setKdnaCurrentView}
+          journey={kdnaJourney}
           ownerId={assistant.snapshot?.authenticated ? assistant.snapshot.identity?.id || "" : ""}
           assetRequest={kdnaAssetRequest.scope === kdnaScope ? kdnaAssetRequest : undefined}
           onAssetRequestHandled={handleKdnaAssetRequestHandled}

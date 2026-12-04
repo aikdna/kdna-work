@@ -7,6 +7,6 @@ export function kdnaNavigationView(view: string): KdnaNavigationView | undefined
   if (view === "studio" || view === "create-input" || view === "create") return "create";
   if (view === "real-detail" || view === "reader") return "reader";
   if (view === "notes" || view === "insights") return view;
-  if (view === "manage" || view === "home" || view === "personal-save") return "manage";
+  if (view === "manage" || view === "home" || view === "personal-save" || view === "journey" || view === "journey-preview") return "manage";
   return undefined;
 }

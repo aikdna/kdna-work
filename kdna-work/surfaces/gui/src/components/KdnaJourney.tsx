@@ -28,16 +28,14 @@ export function KdnaJourney({ controller, onClose, onOpen, onSavePersonal }: {
   controller: JourneyPreviewController; onClose: () => void; onOpen: (document: StudioDocument, edit: boolean) => void;
   onSavePersonal?: (document: StudioDocument) => void;
 }) {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const copy = getJourneyCopy(i18n.language);
   const ui = getJourneyUi(i18n.language);
   const { state, update } = controller;
   const step = Math.min(8, Math.max(0, state.step));
   const answers = state.answers;
-  const panel = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
-  const entryFocus = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
   const source = copy.steps[step];
   const candidate = useMemo(() => buildJourneyDocument(answers, i18n.language, {
     id: state.documentId || "journey-preview", version: "0.1", updated: "",
@@ -54,13 +52,17 @@ export function KdnaJourney({ controller, onClose, onOpen, onSavePersonal }: {
   const later = () => {
     update(previous => ({ ...previous, status: previous.status === "complete" ? "complete" : "deferred" }));
     onClose();
-    requestAnimationFrame(() => { if (entryFocus.current?.isConnected) entryFocus.current.focus(); });
   };
   const next = () => {
     if (step < 7) { update(previous => ({ ...previous, status: "progress", step: previous.step + 1 })); return; }
     const id = state.documentId || "personal-" + crypto.randomUUID();
-    const document = buildJourneyDocument(answers, i18n.language, { id, version: "0.1", updated: new Date().toISOString() });
-    update(previous => ({ ...previous, status: "complete", step: 8, documentId: id, documents: [document] }));
+    const revisions = state.documents.map((document) => Number(/^0\.(\d{1,6})$/.exec(document.version)?.[1] || 0));
+    const version = `0.${Math.max(0, ...revisions) + 1}`;
+    const document = buildJourneyDocument(answers, i18n.language, { id, version, updated: new Date().toISOString() });
+    update(previous => ({
+      ...previous, status: "complete", step: 8, documentId: id,
+      documents: [document, ...previous.documents],
+    }), { preserveOnFailure: state.documents.length > 0 });
   };
   const valid = [
     Boolean(answers.scope && (answers.scope !== "other" || answers.customScope.trim())),
@@ -82,7 +84,7 @@ export function KdnaJourney({ controller, onClose, onOpen, onSavePersonal }: {
     </label>;
 
   return <div className={"kdna-journey" + (step === 8 ? " is-gift" : "")} role="region" aria-labelledby="kdna-journey-heading"
-    ref={panel} onKeyDown={keydown} data-testid="kdna-journey" data-step={step + 1}>
+    onKeyDown={keydown} data-testid="kdna-journey" data-step={step + 1}>
     <header className="kdna-journey-header">
       <div className="kdna-journey-identity"><span className="kdna-journey-file-mark" aria-hidden="true" style={{maskImage:`url("${fileMark}")`,WebkitMaskImage:`url("${fileMark}")`}}/><span>{ui.identity}</span><small>{ui.previewBadge}</small></div>
       <button type="button" className="kdna-journey-quiet" onClick={later} data-testid="journey-later">{step === 8 ? ui.giftHome : ui.later}<Icon name="x" size={16}/></button>
@@ -127,7 +129,7 @@ export function KdnaJourney({ controller, onClose, onOpen, onSavePersonal }: {
           <LineIllustration name="portable-judgment" className="kdna-journey-illustration"/>
         </div>
         <div className="kdna-journey-gift"><div className="kdna-journey-gift-mark"><span className="kdna-journey-file-mark" aria-hidden="true" style={{maskImage:`url("${fileMark}")`,WebkitMaskImage:`url("${fileMark}")`}}/></div>
-          <p className="kdna-journey-gift-version">{ui.previewVersion}</p><h2>{gift.title}</h2>
+          <p className="kdna-journey-gift-version">{t("kdnaLibrary.version", { version: gift.version })}</p><h2>{gift.title}</h2>
           <p className="kdna-journey-gift-scope">{gift.domain}</p>
           <div className="kdna-journey-gift-excerpt">{gift.issues.slice(0, 3).map(issue => <p key={issue.id}>{issue.judgment}</p>)}</div>
           <div className="kdna-journey-gift-meta"><span>{gift.issues.length} {ui.giftCount}</span><span>{gift.personalSave ? `${ui.personalSaved} · v${gift.personalSave.version}` : ui.previewBadge}</span></div>
@@ -136,13 +138,14 @@ export function KdnaJourney({ controller, onClose, onOpen, onSavePersonal }: {
     </div>
     <footer className="kdna-journey-footer">
       {step < 8 ? <><div className="kdna-journey-progress" aria-label={ui.stepLabel}><span>{String(step + 1).padStart(2, "0")}<i>/ 09</i></span><div aria-hidden="true">{Array.from({ length: 9 }, (_, index) => <span className={index <= step ? "is-current" : ""} key={index}/>)}</div></div>
+        {controller.storageError === "save" && <span className="kdna-journey-storage" role="status">{ui.saveError}</span>}
         <div className="kdna-journey-footer-actions">{step > 0 && <button type="button" className="kdna-journey-quiet" onClick={() => update(previous => ({ ...previous, step: previous.step - 1 }))}><Icon name="arrowLeft" size={15}/>{ui.back}</button>}
           <button type="button" className="kdna-journey-quiet kdna-journey-skip" onClick={next}>{ui.skip}</button>
           <button type="button" className="kdna-journey-primary" disabled={!valid} onClick={next} data-testid="journey-next">{step === 7 ? ui.reveal : ui.next}<Icon name="chevronRight" size={16}/></button>
         </div></> : <><div className="kdna-journey-storage"><span>{controller.storageError ? ui.saveError : gift.personalSave ? `${ui.personalSaved} · v${gift.personalSave.version}` : controller.persistence === "account" ? ui.giftAccount : ui.giftWindow}</span><small>{ui.integration}</small></div>
         <div className="kdna-journey-footer-actions"><button type="button" className="kdna-journey-quiet" onClick={() => onOpen(gift, true)}><Icon name="pencil" size={16}/>{ui.giftEdit}</button>
           <button type="button" className="kdna-journey-quiet" onClick={() => onOpen(gift, false)} data-testid="journey-open-gift">{ui.giftOpen}<Icon name="chevronRight" size={16}/></button>
-          {onSavePersonal && <button type="button" className="kdna-journey-primary" onClick={() => onSavePersonal(gift)} data-testid="journey-save-personal">{gift.personalSave ? ui.revisePersonal : ui.savePersonal}<Icon name="chevronRight" size={16}/></button>}</div></>}
+          {onSavePersonal && gift.issues.length > 0 && <button type="button" className="kdna-journey-primary" onClick={() => onSavePersonal(gift)} data-testid="journey-save-personal">{gift.personalSave ? ui.revisePersonal : ui.savePersonal}<Icon name="chevronRight" size={16}/></button>}</div></>}
     </footer>
   </div>;
 }

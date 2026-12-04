@@ -143,7 +143,7 @@ export function KdnaStudio({
   const [mobilePane, setMobilePane] = useState<"conversation" | "draft" | "preview">("conversation");
   const [rightTab, setRightTab] = useState<RightTab>("draft");
   const [overlay, setOverlay] = useState<SideOverlay>("none");
-  const [saveResetKey, setSaveResetKey] = useState(0);
+  const [savePanelStarted, setSavePanelStarted] = useState(false);
 
   // Co-authoring conversation state
   const [composerText, setComposerText] = useState("");
@@ -195,7 +195,8 @@ export function KdnaStudio({
 
   // Live 3D & Reader Preview state
   const [previewState, setPreviewState] = useState<LivePreviewState>({ status: "idle" });
-  const [cachedDiffSummary, setCachedDiffSummary] = useState<StudioDiffSummary | null>(null);
+  const [cachedDiff, setCachedDiff] = useState<{ session: StudioDraftSession; summary: StudioDiffSummary } | null>(null);
+  const cachedDiffSummary = cachedDiff?.session === session ? cachedDiff.summary : null;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -291,14 +292,15 @@ export function KdnaStudio({
 
   const loadLivePreview = useCallback(async () => {
     const seq = ++previewSeqRef.current;
-    const activeCount = sessionRef.current.judgments.filter((j) => j.adoption !== "set_aside").length;
+    const source = sessionRef.current;
+    const activeCount = source.judgments.filter((j) => j.adoption !== "set_aside").length;
     if (activeCount === 0) {
       setPreviewState({ status: "idle" });
       return;
     }
     setPreviewState({ status: "loading" });
-    const res = await previewStudioKdna(sessionRef.current.draft_id);
-    if (seq !== previewSeqRef.current) return;
+    const res = await previewStudioKdna(source.draft_id);
+    if (seq !== previewSeqRef.current || source !== sessionRef.current) return;
     if (!res.ok || !res.bytes_b64) {
       setPreviewState({
         status: "error",
@@ -308,7 +310,7 @@ export function KdnaStudio({
       return;
     }
     const bytes = decodeBase64Bytes(res.bytes_b64);
-    if (res.diff_summary) setCachedDiffSummary(res.diff_summary);
+    setCachedDiff(res.diff_summary ? { session: source, summary: res.diff_summary } : null);
     setPreviewState({
       status: "ready",
       bytes,
@@ -329,16 +331,15 @@ export function KdnaStudio({
 
   const openOverlay = (next: SideOverlay) => {
     setOverlay(next);
+    if (next === "save") setSavePanelStarted(true);
     if (next === "save" && isRevisionSession && !cachedDiffSummary) {
-      void previewStudioKdna(session.draft_id).then((res) => {
-        if (res.ok && res.diff_summary) setCachedDiffSummary(res.diff_summary);
-      });
+      void loadLivePreview();
     }
     if (next !== "none") setMobilePane("draft");
   };
 
   const closeOverlay = () => {
-    if (overlay === "save") setSaveResetKey((k) => k + 1);
+    if (overlay === "save") setSavePanelStarted(false);
     setOverlay("none");
   };
 
@@ -1125,16 +1126,18 @@ export function KdnaStudio({
           data-testid="kdna-candidate"
         >
           {/* Publish / Revision Slide-over */}
-          {overlay === "save" ? (
+          {savePanelStarted && (
             <KdnaRealSavePanel
               studioDraft={session}
               diffSummary={cachedDiffSummary}
+              onRefreshDiff={loadLivePreview}
               onPublishStudio={handlePublish}
               onReadReal={onReadReal}
               onClose={closeOverlay}
-              resetKey={saveResetKey}
+              visible={active && overlay === "save"}
             />
-          ) : overlay === "materials" ? (
+          )}
+          {overlay === "save" ? null : overlay === "materials" ? (
             /* Materials & Provenance Slide-over */
             <section className="kdna-studio-side-panel kdna-materials-drawer hairline-scroll" data-testid="kdna-materials">
               <div className="kdna-studio-panel-heading">

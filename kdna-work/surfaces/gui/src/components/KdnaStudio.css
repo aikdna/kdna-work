@@ -390,3 +390,5 @@
   .kdna-studio-starts > button,
   .kdna-studio-choices label { transition: none; }
 }
+
+.kdna-save-panel-shell[hidden] { display: none; }

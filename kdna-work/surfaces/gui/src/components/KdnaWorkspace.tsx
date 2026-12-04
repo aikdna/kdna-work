@@ -7,6 +7,10 @@ import { Icon } from "./Icon";
 import { LineIllustration } from "./LineIllustration";
 import type { KdnaNavigationView } from "./KdnaNavigationModel";
 import { KdnaStudio } from "./KdnaStudio";
+import { KdnaJourney } from "./KdnaJourney";
+import { KdnaReaderView } from "./KdnaLibraryViews";
+import type { JourneyPreviewController } from "./KdnaJourneyPreview";
+import { getJourneyUi } from "../locales/kdnaJourneyUi";
 import { KdnaRealLibrarySection } from "./KdnaRealLibrary";
 import {
   KDNA_CLOSE_RECENT_EVENT,
@@ -90,6 +94,8 @@ export type KdnaReaderJumpRequest = {
 
 type View =
   | "manage"
+  | "journey"
+  | "journey-preview"
   | "create"
   | "create-input"
   | "studio"
@@ -99,7 +105,6 @@ type View =
 
 type PersonalDraft = {
   document: StudioDocument;
-  origin: "studio";
   existing?: PersonalSaveReceipt;
   existingEntry?: LibraryAssetEntry;
   returnView: View;
@@ -159,6 +164,7 @@ export interface KdnaWorkspaceProps {
   openLibraryKey?: number;
   onAssetOpened?: (asset: { path: string; name: string }) => void;
   ownerId?: string;
+  journey?: JourneyPreviewController;
   onStartTask?: (asset: { path: string; name: string }, options?: StartTaskJudgmentOptions) => void;
   onRerunTask?: (payload: AssetTaskRerunPayload) => void;
   /** Pre-seeded Creation Studio launch payload from Notes, Library, or Feedback sheet. */
@@ -184,6 +190,7 @@ export function KdnaWorkspace({
   onViewChange,
   onReaderTabCountChange,
   ownerId = "",
+  journey,
   onStartTask,
   onRerunTask,
   initialSeed = null,
@@ -193,8 +200,15 @@ export function KdnaWorkspace({
   onAllReaderTabsClosed,
 }: KdnaWorkspaceProps) {
   const { t, i18n } = useTranslation();
+  const journeyUi = getJourneyUi(i18n.language);
   const [view, setView] = useState<View>("manage");
+  const [previewVersion, setPreviewVersion] = useState<string | null>(null);
   const [startingPath, setStartingPath] = useState<CreationStartingPath>("interview");
+  const previewDocuments = journey?.ready ? journey.state.documents : [];
+  const latestPreview = previewDocuments[0];
+  const selectedPreview = previewVersion === null
+    ? latestPreview
+    : previewDocuments.find((document) => document.version === previewVersion);
 
   // Persisted Creation Studio drafts (backed by /v1/kdna/studio/sessions)
   const [draftSummaries, setDraftSummaries] = useState<StudioDraftSummary[]>([]);
@@ -237,6 +251,8 @@ export function KdnaWorkspace({
   const [noteInput, setNoteInput] = useState("");
 
   const entryFileInputRef = useRef<HTMLInputElement | null>(null);
+  const exploreButton = useRef<HTMLButtonElement>(null);
+  const previewButton = useRef<HTMLButtonElement>(null);
   const serial = useRef(0);
   const consumedSeedRef = useRef<CreationStudioSeed | null>(null);
 
@@ -358,6 +374,12 @@ export function KdnaWorkspace({
             : view;
     onViewChange?.(reported);
   }, [view, onViewChange]);
+
+  useEffect(() => {
+    if ((view === "journey" && (!active || !journey?.ready)) || (view === "journey-preview" && !selectedPreview)) {
+      setView("manage");
+    }
+  }, [active, view, journey?.ready, selectedPreview]);
 
   const tabRecentPath = useCallback((tab: ReaderTabItem): string => {
     if (tab.descriptor.kind === "library-public" || tab.descriptor.kind === "library-protected") {
@@ -1073,7 +1095,6 @@ export function KdnaWorkspace({
     setPersonalLinkError("");
     setPersonalDraft({
       document: cloneDocument(document),
-      origin: "studio",
       existing: existing || document.personalSave,
       existingEntry,
       returnView: view,
@@ -1087,16 +1108,42 @@ export function KdnaWorkspace({
     setView(target?.returnView || "manage");
   };
 
-  const personalSaved = (_receipt: PersonalSaveReceipt) => {
+  const personalSaved = (receipt: PersonalSaveReceipt) => {
     setPersonalLinkError("");
+    if (personalDraft?.returnView === "journey" || personalDraft?.returnView === "journey-preview") {
+      const { id, version } = personalDraft.document;
+      const linked = journey?.update((previous) => ({
+        ...previous,
+        documents: previous.documents.map((document) => document.id === id && document.version === version
+          ? { ...document, personalSave: receipt }
+          : document),
+      }), { preserveOnFailure: true });
+      if (!linked) setPersonalLinkError(journeyUi.linkSaveFailed);
+    }
     setPersonalStateKey((key) => key + 1);
     setLibraryRefreshKey((key) => key + 1);
   };
 
+  const showPreview = (document: StudioDocument) => {
+    setPreviewVersion(document.version);
+    setView("journey-preview");
+  };
+
+  const editPreview = () => {
+    journey?.update((previous) => ({ ...previous, status: "progress", step: 0 }));
+    setView("journey");
+  };
+
+  const closePreview = () => {
+    setView("manage");
+    requestAnimationFrame(() => (previewButton.current || exploreButton.current)?.focus());
+  };
+
   const reviseFromReader = (ctx: ReaderRevisionContext) => {
     if (ctx.libraryEntry && protectedEntry(ctx.libraryEntry)) {
+      const entry = ctx.libraryEntry;
       const doc = buildStudioDocFromReader(ctx);
-      openPersonalSave(doc, undefined, ctx.libraryEntry);
+      openPersonalSave(doc, { asset_id: entry.asset_id, version: entry.version, label: entry.label }, entry);
       return;
     }
     void launchSeed({
@@ -1211,14 +1258,13 @@ export function KdnaWorkspace({
   const handleEntryDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setEntryDragOver(false);
-    if (event.dataTransfer?.files?.length) {
-      setEntryFiles((prev) => [...prev, ...Array.from(event.dataTransfer.files)]);
-    }
+    const droppedFiles = Array.from(event.dataTransfer.files);
+    if (droppedFiles.length) setEntryFiles((previous) => [...previous, ...droppedFiles]);
   };
 
   return (
     <div className="kdna-space kdna-studio-space" data-testid="kdna-space">
-      <div className="kdna-workspace-content">
+      <div className="kdna-workspace-content" hidden={view === "journey"}>
         {personalLinkError && (
           <p role="status" className="kdna-personal-error" data-testid="kdna-personal-link-error">
             {personalLinkError}
@@ -1227,7 +1273,8 @@ export function KdnaWorkspace({
         {active && view === "personal-save" && (
           <PageBack label={t("kdnaPersonal.cancel")} onClick={closePersonalSave} testId="kdna-personal-back" />
         )}
-        {active && view !== "manage" && view !== "real-detail" && view !== "personal-save" && (
+        {active && view !== "manage" && view !== "real-detail" && view !== "personal-save" &&
+          view !== "journey" && view !== "journey-preview" && (
           <>
             <PageBack
               label={t(
@@ -1264,6 +1311,32 @@ export function KdnaWorkspace({
             onOpen={openLibraryEntryInReader}
             onOpenExternal={(descriptor) => openDescriptorsInReader([descriptor])}
             onCreate={() => setView("create")}
+            previewEntry={journey?.ready && (
+              journey.storageError === "read" ? (
+                <p className="kdna-journey-entry" role="status" data-testid="kdna-journey-unreadable">{journeyUi.readError}</p>
+              ) : (
+                <div className="kdna-journey-entry">
+                  <div>
+                    <strong>{latestPreview?.title || journeyUi.previewTitle}</strong>
+                    <p>{journey.storageError === "save" ? journeyUi.saveError : latestPreview ? journeyUi.previewBadge : journeyUi.journeyHint}</p>
+                  </div>
+                  <div className="kdna-journey-entry-actions">
+                    {latestPreview && (
+                      <button type="button" className="btn" ref={previewButton} data-testid="kdna-personal-preview"
+                        onClick={() => showPreview(latestPreview)}>
+                        {journeyUi.viewPreview}
+                      </button>
+                    )}
+                    {journey.state.status !== "complete" && (
+                      <button type="button" className="btn" ref={exploreButton} data-testid="kdna-journey-resume"
+                        onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setView("journey"); }}>
+                        {journey.state.status === "new" ? journeyUi.startJourney : journeyUi.continueJourney}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )
+            )}
             onOpenSoul={onOpenSoul}
             onCreateSoul={() => {
               if (onOpenSoul) onOpenSoul();
@@ -1662,11 +1735,10 @@ export function KdnaWorkspace({
                         multiple
                         accept=".md,.txt,.pdf,.docx,.xlsx,.pptx"
                         hidden
-                        onChange={(e) => {
-                          if (e.target.files?.length) {
-                            setEntryFiles((prev) => [...prev, ...Array.from(e.target.files!)]);
-                          }
-                          e.target.value = "";
+                        onChange={(event) => {
+                          const selectedFiles = Array.from(event.currentTarget.files ?? []);
+                          event.currentTarget.value = "";
+                          if (selectedFiles.length) setEntryFiles((previous) => [...previous, ...selectedFiles]);
                         }}
                       />
                       <Icon name="folder" size={20} />
@@ -1824,6 +1896,7 @@ export function KdnaWorkspace({
         {activeStudioSession && (
           <div className="kdna-studio-retained" hidden={view !== "studio"}>
             <KdnaStudio
+              key={activeStudioSession.draft_id}
               active={active && view === "studio"}
               session={activeStudioSession}
               onSessionChange={(next) => {
@@ -1941,12 +2014,23 @@ export function KdnaWorkspace({
               existingEntry={personalDraft.existingEntry}
               language={i18n.language}
               ownerId={ownerId}
-              defaultLabel=""
+              defaultLabel={personalDraft.returnView === "journey" || personalDraft.returnView === "journey-preview"
+                ? journeyUi.personal
+                : ""}
               onClose={closePersonalSave}
               onSaved={personalSaved}
               onOpenReader={openPersonalReader}
               onStateChanged={() => setPersonalStateKey((key) => key + 1)}
             />
+          </section>
+        )}
+
+        {view === "journey-preview" && selectedPreview && (
+          <section className="kdna-studio-library">
+            {active && <PageBack label={t("kdnaStudio.backLibrary")} onClick={closePreview} testId="kdna-preview-back" />}
+            <PageTitle>{selectedPreview.title}</PageTitle>
+            <KdnaReaderView document={selectedPreview} documents={previewDocuments} onRevise={editPreview}
+              previewOnly onSavePersonal={(document) => openPersonalSave(document)} />
           </section>
         )}
 
@@ -1974,6 +2058,11 @@ export function KdnaWorkspace({
           </section>
         )}
       </div>
+      {active && view === "journey" && journey?.ready && (
+        <KdnaJourney controller={journey} onClose={closePreview}
+          onOpen={(document, edit) => edit ? editPreview() : showPreview(document)}
+          onSavePersonal={(document) => openPersonalSave(document)} />
+      )}
     </div>
   );
 }
