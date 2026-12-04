@@ -144,7 +144,7 @@
     "surfaces/gui/e2e/interrupt-partial.spec.ts": "d7969ae96d9c7b5da3c0c26b356bc20ec9690b071a1f36270582f7e081f0d1e0",
     "surfaces/gui/e2e/mcp-connectors.spec.ts": "ccb12a576d69e6bdb903fe9ae6cddd3dcba677b0a72541deed6e0fcd628aa334",
     "surfaces/gui/e2e/mcp-oauth.spec.ts": "d76ce9abdca4fe71f36150a2966b463948ae8da461a59a16f6b2c27b2580dcc6",
-    "surfaces/gui/e2e/model-switch.spec.ts": "2ae80e52393ad86d5197599669f793d807273e8235a01cb4adcbc253a5b0203a",
+    "surfaces/gui/e2e/model-switch.spec.ts": "8f9d86e3ca364bf7b01ec1542e18b3df74a9415b7cf5f387aeaf1bfbdafbd6af",
     "surfaces/gui/e2e/nav-collapse.spec.ts": "291d65dfdf5b5b6b21986a630519b098e47b906d02b2416385cc4b4c590c3ddb",
     "surfaces/gui/e2e/onboarding.spec.ts": "b434b9db9a54e52d62745be4a42c3ee83358b90f6d3fae79bb453096e65f0609",
     "surfaces/gui/e2e/persona-surfacing.spec.ts": "31a7c5ec157572b2b4f2b26dd77c3ae3cb044b0d1baf5cf2b5e47ada7332d9d5",

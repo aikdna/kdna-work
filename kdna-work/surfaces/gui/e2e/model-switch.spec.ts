@@ -15,13 +15,13 @@ for (const width of [1120, 620]) {
     await composer.getByRole("button", { name: "Claude Opus 4.8" }).click();
     const menu = composer.getByRole("menu");
     await expect(menu).toHaveAttribute("role", "menu");
-    await expect(menu.getByTestId("model-manage-providers")).toBeInViewport();
+    await expect(composer.getByTestId("model-manage-providers")).toBeInViewport();
     if (process.env.UI_SHOTS_DIR) await page.screenshot({ path: `${process.env.UI_SHOTS_DIR}/model-menu-${width}.png` });
     await menu.getByRole("menuitem", { name: "GPT-5.5" }).click();
     const model = composer.getByRole("button", { name: "GPT-5.5" });
     await expect(model).toBeVisible();
     await model.click();
-    await menu.getByTestId("model-manage-providers").click();
+    await composer.getByTestId("model-manage-providers").click();
     const info = page.getByText(/task text, attachments and selected judgment content/);
     await expect(info).toContainText("use the selected model’s service");
     await expect(info).toBeInViewport();

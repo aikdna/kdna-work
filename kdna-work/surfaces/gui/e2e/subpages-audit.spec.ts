@@ -75,6 +75,7 @@ async function mockAssistantHistory(page:Page, sessionId:string) {
 async function enterAssistantAudit(page:Page) {
  await page.setViewportSize({width:1760,height:810});
  await page.getByTestId('nav-super-assistant').click();
+ await expect(page.getByTestId('app-root')).toHaveAttribute('data-session','synthetic-assistant');
  const chat = page.getByTestId('super-assistant-page');
  await expect(chat).toContainText('合成验收结果');
  await expect(chat.getByTestId('assistant-card-toggle')).toBeVisible();
@@ -232,7 +233,7 @@ test('nested routes, populated states and safe return controls',async({page})=>{
  await page.getByRole('button',{name:'撤销授权',exact:true}).click();await shot('phone-revoke-confirm');await page.getByRole('button',{name:'取消',exact:true}).click();
  await page.getByRole('radio',{name:/合成测试手机/}).click();await page.locator('summary').filter({hasText:'从电脑发起任务'}).click();await page.locator('.assistant-preferences').getByRole('textbox').fill('保留草稿不发送');await shot('phone-draft');
  await page.locator('.phone-task summary').click();await page.locator('.phone-task-body').scrollIntoViewIfNeeded();await shot('phone-result');
- await page.locator('summary').filter({hasText:'高级设置'}).click();await shot('assistant-capabilities');
+ await page.locator('summary').filter({hasText:'判断与记忆上下文'}).click();await shot('assistant-capabilities');
  await page.getByTestId('rail-mode-kdna').click();await shot('kdna-manager-empty');await page.evaluate(()=>document.documentElement.setAttribute('data-theme','light'));await shot('kdna-manager-light');await page.evaluate(()=>document.documentElement.setAttribute('data-theme','dark'));
  await page.getByTestId('nav-kdna-create').click();
  await page.getByTestId('kdna-start-interview').click();

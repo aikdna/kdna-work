@@ -353,10 +353,13 @@ export function AssistantWorkspace({
   const effectiveWorkspaceName=folderBasename(effectiveWorkspacePath);
   const machineHostname=status?.machine?.hostname || t("superAssistant.local");
   const machineMeta=[status?.machine?.os, status?.machine?.arch].filter(Boolean).join(" · ");
-  const totalMemories=status ? Math.max(counts.memories, status.counts.assistant_memories) + status.counts.local_memories : counts.memories;
-  const totalPlans=!loading && !error ? counts.plans : (status?.counts.active_plans ?? counts.plans);
-  const totalPending=Math.max(responseCount, status?.counts.pending_inbox ?? 0);
-  const recentActivity:SuperAssistantActivityItem[]=(status?.recent_activity || []).slice(0, 4);
+  const reportedCounts = status?.counts;
+  const totalMemories = Math.max(counts.memories, reportedCounts?.assistant_memories ?? 0)
+    + (reportedCounts?.local_memories ?? 0);
+  const totalPlans = !loading && !error ? counts.plans : (reportedCounts?.active_plans ?? counts.plans);
+  const totalPending = Math.max(responseCount, reportedCounts?.pending_inbox ?? 0);
+  const recentActivity: SuperAssistantActivityItem[] =
+    Array.isArray(status?.recent_activity) ? status.recent_activity.slice(0, 4) : [];
 
   const openCardSubpanel=(target:CardView)=>{
     if(target==="responses"&&responsesInDock){
