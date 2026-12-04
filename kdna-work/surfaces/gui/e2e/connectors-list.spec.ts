@@ -3,12 +3,11 @@
 // (breadcrumb back), available connectors get a Connect pill → add-connection modal
 // with One click | Manual pills for multi-mode connectors.
 import { expect } from "@playwright/test";
-import { test } from "./fixtures";
+import { test, openWorkTool } from "./fixtures";
 
 async function openConnectors(page) {
   await page.goto("/");
-  await page.getByTestId("account-row").click();
-  await page.getByTestId("account-menu").getByRole("button", { name: "Connectors", exact: true }).click();
+  await openWorkTool(page, "nav-connectors");
 }
 
 test("connected connectors come first with status + health chip", async ({ page }) => {
@@ -20,7 +19,7 @@ test("connected connectors come first with status + health chip", async ({ page 
   await expect(slack).toContainText("Sign-in needed");
   // available section renders the not-connected connectors with a Connect pill
   await expect(
-    page.getByTestId("connector-telegram").getByRole("button", { name: "Connect" }),
+    page.getByRole("button", { name: "Connect Telegram", exact: true }),
   ).toBeVisible();
 });
 
@@ -32,25 +31,22 @@ test("row navigates to the detail subpage; breadcrumb returns", async ({ page })
   await expect(page.getByTestId("connector-slack")).toContainText("2 workspaces · relay");
 });
 
-test("generic detail page: tools + two-way blocks + disconnect for telegram-alikes", async ({
+test("the built-in Browser detail does not offer disconnect", async ({
   page,
 }) => {
   await openConnectors(page);
   // Browser is keyless-connected → generic page, no Disconnect for auth=none
   await page.getByTestId("connector-browser").click();
-  await expect(page.getByRole("heading", { name: "Browser" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Browser", level: 2 })).toBeVisible();
   await expect(page.getByRole("button", { name: "Disconnect" })).toHaveCount(0);
   await page.getByTestId("connectors-breadcrumb").click();
 });
 
-test("Connect on a multi-mode connector opens the modal with One click | Manual pills", async ({
+test("the Telegram connect button opens its manual setup dialog", async ({
   page,
 }) => {
   await openConnectors(page);
-  // make slack disconnected for this test: disconnect both workspaces via its page is
-  // heavy — instead assert the modal via the detail page's Add workspace in the slack spec;
-  // here we verify the generic modal path with telegram (single-mode → ConnectSetup pane).
-  await page.getByTestId("connector-telegram").getByRole("button", { name: "Connect" }).click();
+  await page.getByRole("button", { name: "Connect Telegram", exact: true }).click();
   const modal = page.getByTestId("add-connection-modal");
   await expect(modal).toBeVisible();
   await expect(modal.locator("input")).not.toHaveCount(0); // manual fields rendered

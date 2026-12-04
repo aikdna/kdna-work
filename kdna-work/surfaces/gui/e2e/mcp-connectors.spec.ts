@@ -3,12 +3,11 @@
 // cloud sign-in — and agents get only the PINNED tool subset, surfaced on the
 // connector detail page like any other curated tool set.
 import { expect } from "@playwright/test";
-import { test } from "./fixtures";
+import { test, openWorkTool } from "./fixtures";
 
 async function openConnectors(page) {
   await page.goto("/");
-  await page.getByTestId("account-row").click();
-  await page.getByTestId("account-menu").getByRole("button", { name: "Connectors", exact: true }).click();
+  await openWorkTool(page, "nav-connectors");
 }
 
 test("monday: one-click MCP connect without cloud sign-in; card flips connected", async ({
@@ -17,10 +16,7 @@ test("monday: one-click MCP connect without cloud sign-in; card flips connected"
   await openConnectors(page);
 
   // Signed OUT (fixtures default) — the MCP one-click needs no kdna work account.
-  await page
-    .getByTestId("connector-monday")
-    .getByRole("button", { name: "Connect" })
-    .click();
+  await page.getByRole("button", { name: "Connect monday.com", exact: true }).click();
   const modal = page.getByTestId("add-connection-modal");
   await expect(modal).toBeVisible();
   // Single-mode: no One click | Manual pills, no cloud sign-in gate — just the button.
@@ -43,10 +39,7 @@ test("jira: two modes — MCP one-click pane plus the manual token form", async 
   await openConnectors(page);
   // jira sits past the available-list fold.
   await page.getByRole("button", { name: "show all" }).click();
-  await page
-    .getByTestId("connector-jira")
-    .getByRole("button", { name: "Connect" })
-    .click();
+  await page.getByRole("button", { name: "Connect Jira", exact: true }).click();
   const modal = page.getByTestId("add-connection-modal");
 
   // One click pane is the MCP flow (no cloud sign-in gate).

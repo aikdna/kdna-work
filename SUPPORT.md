@@ -8,7 +8,7 @@ KDNA Work is maintained by the **AIKDNA** core team alongside our open `.kdna` p
 
 | Tier | Platforms | Support Level | Distribution |
 | :--- | :--- | :--- | :--- |
-| **Primary desktop target** | **macOS Apple Silicon (`arm64`), 13.5 or later** | Maintainer testing and priority bug triage | [Run from source](README.md#run-from-source). Signed installers will appear on [GitHub Releases](https://github.com/aikdna/kdna-work/releases). |
+| **Primary desktop target** | **macOS Apple Silicon (`arm64`), 13.5 or later** | Maintainer testing and priority bug triage | [Run from source](README.md#run-from-source) or check for a signed, notarized installer on [GitHub Releases](https://github.com/aikdna/kdna-work/releases). |
 | **Community source builds** | **macOS Intel (`x86_64`), Linux, and Windows** | Community bug reports and build fixes are welcome | [Source setup](README.md#run-from-source) |
 
 ---

@@ -5,6 +5,9 @@
   margin: 0 auto;
   padding: clamp(10px, 3vh, 30px) 0 24px;
 }
+.page-shell-centered .kdna-page-home {
+  padding-block: 0;
+}
 .kdna-page-intro {
   container: kdna-page-intro / inline-size;
   width: 100%;

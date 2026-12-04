@@ -37,11 +37,82 @@ def _telegram_api_base() -> str:
     return (os.environ.get("TELEGRAM_API_URL") or "https://api.telegram.org/bot").rstrip("/")
 
 
-def _send_telegram(
-    token: str, chat_id: str, text: str, thread_id: Optional[str] = None
+def _resolve_telegram_auth(
+    token: str, proxy_url: Optional[str] = None
+) -> tuple[str, Optional[str]]:
+    """Unpack either a plain bot token or a JSON ``{"bot_token", "proxy_url"}`` bundle."""
+    raw = str(token or "").strip()
+    eff_proxy = str(proxy_url or "").strip() or None
+    if raw.startswith("{"):
+        try:
+            creds = json.loads(raw)
+        except ValueError:
+            creds = None
+        if isinstance(creds, dict) and creds.get("bot_token"):
+            raw = str(creds["bot_token"]).strip()
+            if not eff_proxy and creds.get("proxy_url"):
+                eff_proxy = str(creds["proxy_url"]).strip() or None
+    return raw, eff_proxy
+
+
+def _telegram_post_json(
+    token: str,
+    method: str,
+    payload: dict,
+    *,
+    proxy_url: Optional[str] = None,
+    timeout: float = _TIMEOUT,
 ) -> SendResult:
     import httpx
 
+    from .telegram_poll import scrub_telegram_secrets
+
+    bot_token, eff_proxy = _resolve_telegram_auth(token, proxy_url)
+    url = f"{_telegram_api_base()}{bot_token}/{method}"
+    resp = None
+    try:
+        if eff_proxy:
+            with httpx.Client(proxy=eff_proxy, timeout=timeout) as client:
+                resp = client.post(url, json=payload)
+        else:
+            resp = httpx.post(url, json=payload, timeout=timeout)
+        data = resp.json()
+    except Exception as exc:  # network / decode
+        # Keep the wire facts: a JSON decode error means something ELSE answered (a proxy or a
+        # captive portal), which the channel surface names instead of echoing it (第二单).
+        return SendResult(
+            False,
+            error=scrub_telegram_secrets(
+                f"{type(exc).__name__}: {exc}", token=bot_token
+            ),
+            status=getattr(resp, "status_code", None) if resp is not None else None,
+            kind="not_json" if isinstance(exc, ValueError) else "transport",
+        )
+    if isinstance(data, dict) and data.get("ok"):
+        result = data.get("result")
+        mid = str(result.get("message_id")) if isinstance(result, dict) and result.get("message_id") is not None else None
+        return SendResult(True, message_id=mid)
+    desc = (
+        str(data.get("description") or f"telegram {method} failed")
+        if isinstance(data, dict)
+        else f"telegram {method} failed"
+    )
+    return SendResult(
+        False,
+        error=scrub_telegram_secrets(desc, token=bot_token),
+        status=getattr(resp, "status_code", None),
+        code=str(data.get("error_code") or "") if isinstance(data, dict) else "",
+    )
+
+
+def _send_telegram(
+    token: str,
+    chat_id: str,
+    text: str,
+    thread_id: Optional[str] = None,
+    *,
+    proxy_url: Optional[str] = None,
+) -> SendResult:
     payload: dict = {"chat_id": chat_id, "text": text}
     # Telegram's General forum topic is thread_id "1", which sendMessage rejects → omit it.
     if thread_id and thread_id != "1":
@@ -49,31 +120,45 @@ def _send_telegram(
             payload["message_thread_id"] = int(thread_id)
         except ValueError:
             pass
-    try:
-        resp = httpx.post(
-            f"{_telegram_api_base()}{token}/sendMessage",
-            json=payload,
-            timeout=_TIMEOUT,
-        )
-        data = resp.json()
-    except Exception as exc:  # network / decode
-        # Keep the wire facts: a JSON decode error means something ELSE answered (a proxy or a
-        # captive portal), which the channel surface names instead of echoing it (第二单).
-        return SendResult(
-            False,
-            error=f"{type(exc).__name__}: {exc}",
-            status=getattr(resp, "status_code", None) if resp is not None else None,
-            kind="not_json" if isinstance(exc, ValueError) else "transport",
-        )
-    if data.get("ok"):
-        return SendResult(
-            True, message_id=str(data.get("result", {}).get("message_id"))
-        )
-    return SendResult(
-        False,
-        error=data.get("description") or "telegram send failed",
-        status=resp.status_code,
-        code=str(data.get("error_code") or ""),
+    return _telegram_post_json(
+        token, "sendMessage", payload, proxy_url=proxy_url
+    )
+
+
+def _telegram_inline_keyboard(buttons) -> list[list[dict]]:
+    """Lay out buttons into Telegram inline_keyboard rows (up to 2 per row)."""
+    items = [
+        {
+            "text": str(b.label)[:64],
+            "callback_data": str(b.value),
+        }
+        for b in (buttons or ())
+    ]
+    if not items:
+        return []
+    return [items[i : i + 2] for i in range(0, len(items), 2)]
+
+
+def _send_telegram_interactive(
+    token: str,
+    chat_id: str,
+    text: str,
+    buttons,
+    thread_id: Optional[str] = None,
+    *,
+    proxy_url: Optional[str] = None,
+) -> SendResult:
+    payload: dict = {"chat_id": chat_id, "text": text}
+    if thread_id and thread_id != "1":
+        try:
+            payload["message_thread_id"] = int(thread_id)
+        except ValueError:
+            pass
+    rows = _telegram_inline_keyboard(buttons)
+    if rows:
+        payload["reply_markup"] = {"inline_keyboard": rows}
+    return _telegram_post_json(
+        token, "sendMessage", payload, proxy_url=proxy_url
     )
 
 
@@ -288,6 +373,111 @@ def _send_feishu(
     )
 
 
+def _feishu_interactive_card(text: str, buttons, *, title: str = "KDNA Work 审批请求") -> dict:
+    """Build a Feishu interactive card carrying body, reply instruction, and action buttons."""
+    elements: list[dict] = [
+        {
+            "tag": "markdown",
+            "content": text,
+        }
+    ]
+    if buttons:
+        actions: list[dict] = []
+        for idx, btn in enumerate(buttons):
+            label = str(btn.label)[:40]
+            btn_type = "primary" if idx == 0 else ("danger" if "拒绝" in label or "deny" in label.lower() else "default")
+            actions.append(
+                {
+                    "tag": "button",
+                    "text": {"tag": "plain_text", "content": label},
+                    "type": btn_type,
+                    "value": {"ocw_value": str(btn.value)},
+                }
+            )
+        elements.append({"tag": "action", "actions": actions})
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": {
+            "template": "blue",
+            "title": {"tag": "plain_text", "content": title[:80]},
+        },
+        "elements": elements,
+    }
+
+
+def _send_feishu_interactive(
+    token: str,
+    chat_id: str,
+    text: str,
+    buttons,
+    thread_id: Optional[str] = None,
+    *,
+    title: str = "KDNA Work 审批请求",
+) -> SendResult:
+    """Send an interactive card to Feishu/Lark (falling back cleanly to text if rejected)."""
+    import httpx
+
+    from .feishu import scrub_feishu_secrets
+
+    tat, base, app_secret, auth_err = _resolve_feishu_auth(token)
+    if auth_err is not None or not tat:
+        return auth_err or SendResult(False, error="missing Feishu credentials")
+
+    headers = {"Authorization": f"Bearer {tat}"}
+    card_content = json.dumps(
+        _feishu_interactive_card(text, buttons, title=title), ensure_ascii=False
+    )
+    resp = None
+    try:
+        if thread_id and str(thread_id).startswith("om_"):
+            resp = httpx.post(
+                f"{base}/open-apis/im/v1/messages/{thread_id}/reply",
+                headers=headers,
+                json={
+                    "msg_type": "interactive",
+                    "content": card_content,
+                    "reply_in_thread": True,
+                },
+                timeout=_TIMEOUT,
+            )
+        else:
+            resp = httpx.post(
+                f"{base}/open-apis/im/v1/messages",
+                params={"receive_id_type": _feishu_receive_id_type(chat_id)},
+                headers=headers,
+                json={
+                    "receive_id": chat_id,
+                    "msg_type": "interactive",
+                    "content": card_content,
+                },
+                timeout=_TIMEOUT,
+            )
+        data = resp.json()
+    except Exception as exc:
+        return SendResult(
+            False,
+            error=scrub_feishu_secrets(
+                f"{type(exc).__name__}: {exc}", app_secret=app_secret, token=tat
+            ),
+            status=getattr(resp, "status_code", None) if resp is not None else None,
+            kind="not_json" if isinstance(exc, ValueError) else "transport",
+        )
+    if isinstance(data, dict) and data.get("code") == 0:
+        msg_id = str((data.get("data") or {}).get("message_id") or "")
+        return SendResult(True, message_id=msg_id)
+    err_msg = (
+        str(data.get("msg") or "feishu card send failed")
+        if isinstance(data, dict)
+        else "feishu card send failed"
+    )
+    return SendResult(
+        False,
+        error=scrub_feishu_secrets(err_msg, app_secret=app_secret, token=tat),
+        status=getattr(resp, "status_code", None),
+        code=str(data.get("code") or "") if isinstance(data, dict) else "",
+    )
+
+
 DEFAULT_SENDERS: dict[str, Sender] = {
     "telegram": _send_telegram,
     "slack": _send_slack,
@@ -485,7 +675,78 @@ def _send_feishu_file(
     )
 
 
+def _send_telegram_file(
+    token: str,
+    chat_id: str,
+    thread_id: Optional[str],
+    filename: str,
+    data: bytes,
+    title: Optional[str] = None,
+    comment: Optional[str] = None,
+    *,
+    proxy_url: Optional[str] = None,
+) -> SendResult:
+    """Upload a document/image to Telegram via ``sendDocument`` (pure-httpx)."""
+    import httpx
+
+    from .telegram_poll import scrub_telegram_secrets
+
+    bot_token, eff_proxy = _resolve_telegram_auth(token, proxy_url)
+    url = f"{_telegram_api_base()}{bot_token}/sendDocument"
+    form: dict[str, str] = {"chat_id": str(chat_id)}
+    if thread_id and thread_id != "1":
+        try:
+            form["message_thread_id"] = str(int(thread_id))
+        except ValueError:
+            pass
+    caption = (comment or "").strip() or ((title or "").strip() if title and title != filename else "")
+    if caption:
+        form["caption"] = caption[:1024]
+    resp = None
+    try:
+        upload_timeout = max(_TIMEOUT, 120.0)
+        if eff_proxy:
+            with httpx.Client(proxy=eff_proxy, timeout=upload_timeout) as client:
+                resp = client.post(
+                    url,
+                    data=form,
+                    files={"document": (filename, data)},
+                )
+        else:
+            resp = httpx.post(
+                url,
+                data=form,
+                files={"document": (filename, data)},
+                timeout=upload_timeout,
+            )
+        out = resp.json()
+    except Exception as exc:
+        return SendResult(
+            False,
+            error=scrub_telegram_secrets(
+                f"{type(exc).__name__}: {exc}", token=bot_token
+            ),
+            status=getattr(resp, "status_code", None) if resp is not None else None,
+            kind="not_json" if isinstance(exc, ValueError) else "transport",
+        )
+    if isinstance(out, dict) and out.get("ok"):
+        msg_id = str((out.get("result") or {}).get("message_id") or "")
+        return SendResult(True, message_id=msg_id)
+    desc = (
+        str(out.get("description") or "telegram file send failed")
+        if isinstance(out, dict)
+        else "telegram file send failed"
+    )
+    return SendResult(
+        False,
+        error=scrub_telegram_secrets(desc, token=bot_token),
+        status=getattr(resp, "status_code", None),
+        code=str(out.get("error_code") or "") if isinstance(out, dict) else "",
+    )
+
+
 DEFAULT_FILE_SENDERS: dict[str, FileSender] = {
     "slack": _send_slack_file,
     "feishu": _send_feishu_file,
+    "telegram": _send_telegram_file,
 }

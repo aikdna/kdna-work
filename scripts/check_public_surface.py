@@ -126,6 +126,8 @@ for _cat, _hashes in FORBIDDEN_HASH_CATEGORIES.items():
     for _digest in _hashes:
         HASH_TO_CATEGORY.setdefault(_digest, _cat)
 
+BANNED_REPO_PATHS = {"brand/system/validation.md"}
+
 BANNED_EXACT_FILENAMES = {
     "agents.md",
     "worklog.md",
@@ -302,6 +304,9 @@ def extract_candidate_tokens_bytes(raw: bytes) -> set[str]:
 
 def check_filename(rel_path: str) -> list[str]:
     findings: list[str] = []
+    member_path = rel_path.rsplit("!/", 1)[-1].lower().removeprefix("./")
+    if member_path in BANNED_REPO_PATHS:
+        findings.append(f"{rel_path}:0: [banned_path] forbidden internal review record")
     name_low = Path(rel_path).name.lower()
     if name_low in BANNED_EXACT_FILENAMES or any(
         name_low.startswith(pref) for pref in BANNED_FILENAME_PREFIXES

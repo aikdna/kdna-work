@@ -1,15 +1,16 @@
-import { test, expect } from "./fixtures";
+import { test, expect, openWorkTool } from "./fixtures";
 
 // 阶段 1 ② employee roster — the GUI read surface. Four things this spec refuses to let drift:
-//   1. the rail row is a direct WORK-mode door (and KDNA mode hides it, like 新任务/最近);
+//   1. More tools opens the roster in Work mode, and KDNA mode hides the entry;
 //   2. a list row says name + role + the PINNED model (钉住 ≠ a generic "model:" line);
 //   3. the detail shows the routine's newest failure from stored fields, links the pending item
 //      into the ONE Inbox queue (highlighted, not copied), and lists the declared channels;
 //   4. nothing on the surface writes an employee — creating one is still the CLI's job.
 
-test("the rail's employee row opens the roster and is a WORK-mode door only", async ({ page }) => {
+test("More tools opens the roster from Work mode", async ({ page }) => {
   await page.goto("/");
   const row = page.getByTestId("nav-employees");
+  await openWorkTool(page, "nav-employees");
   await expect(row).toBeVisible();
   await expect(row).toContainText("Employees");
 
@@ -19,9 +20,7 @@ test("the rail's employee row opens the roster and is a WORK-mode door only", as
   await expect(page.getByTestId("nav-more-tools")).toHaveCount(0);
   await expect(page.getByTestId("rail-top-notify")).toBeVisible();
   await page.getByTestId("rail-mode-work").click();
-  await expect(page.getByTestId("nav-employees")).toBeVisible();
-
-  await row.click();
+  await openWorkTool(page, "nav-employees");
   await expect(page.getByTestId("employee-roster-list")).toBeVisible();
 });
 
@@ -29,7 +28,7 @@ test("a row says name + role + the pinned model, and the detail carries the fact
   page,
 }) => {
   await page.goto("/");
-  await page.getByTestId("nav-employees").click();
+  await openWorkTool(page, "nav-employees");
 
   const ops = page.getByTestId("employee-row-ops-desk");
   await expect(ops).toBeVisible();
@@ -54,7 +53,7 @@ test("a row says name + role + the pinned model, and the detail carries the fact
 
 test("a pending decision links into the Inbox and lands ON that item", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("nav-employees").click();
+  await openWorkTool(page, "nav-employees");
   await page.getByTestId("employee-row-ops-desk").click();
   await page.getByTestId("employee-attention-open-inb-approval-1").click();
 
@@ -67,7 +66,7 @@ test("a pending decision links into the Inbox and lands ON that item", async ({ 
 
 test("the surface offers no employee write control", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("nav-employees").click();
+  await openWorkTool(page, "nav-employees");
   await expect(page.getByTestId("employee-roster-list")).toBeVisible();
   await page.getByTestId("employee-row-ops-desk").click();
   await expect(page.getByTestId("employee-detail")).toBeVisible();
@@ -81,7 +80,7 @@ test("the surface offers no employee write control", async ({ page }) => {
   await expect(page.getByTestId("employee-roster-refresh")).toBeVisible();
 });
 
-test("an empty roster says so and names the CLI command instead of inventing a row", async ({
+test("an empty roster explains its state and offers employee setup", async ({
   page,
 }) => {
   await page.route("**/v1/employees**", (route) =>
@@ -92,12 +91,14 @@ test("an empty roster says so and names the CLI command instead of inventing a r
     }),
   );
   await page.goto("/");
-  await page.getByTestId("nav-employees").click();
+  await openWorkTool(page, "nav-employees");
   const empty = page.getByTestId("employee-roster-empty");
   await expect(empty).toBeVisible();
-  await expect(empty).toContainText("No employees yet");
-  await expect(empty).toContainText("python -m coworker.employees create");
+  await expect(empty).toContainText("No specialized employees yet");
+  await expect(page.getByTestId("employee-create")).toBeHidden();
   await expect(page.getByTestId("employee-roster-list")).toHaveCount(0);
+  await page.getByTestId("employee-create-open").click();
+  await expect(page.getByTestId("employee-create-name")).toBeFocused();
 });
 
 test("an unreachable roster endpoint reads as an error, never as an empty roster", async ({
@@ -111,7 +112,7 @@ test("an unreachable roster endpoint reads as an error, never as an empty roster
     }),
   );
   await page.goto("/");
-  await page.getByTestId("nav-employees").click();
+  await openWorkTool(page, "nav-employees");
   await expect(page.getByTestId("employee-roster-error")).toBeVisible();
   await expect(page.getByTestId("employee-roster-empty")).toHaveCount(0);
 });

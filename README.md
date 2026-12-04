@@ -24,7 +24,6 @@ These commands use a shell on macOS or Linux. Install Git, Make, Python 3.12, an
 git clone https://github.com/aikdna/kdna-work.git
 cd kdna-work
 make setup
-npm ci --prefix kdna-work/packaging/native-runtime
 
 mkdir -p .build/workspace
 export COWORKER_STATE_DIR="$PWD/.build/local-state"
@@ -49,7 +48,7 @@ Pick two judgments from the public Code Review System and trace their sources. T
 
 ### Installer status
 
-The public repository currently distributes source. The macOS installer targets Apple Silicon and macOS 13.5 or later. When it is published, drag KDNA Work from the DMG to Applications. For installer attribution, Control-click the app in Finder, choose **Show Package Contents**, and open `Contents/Resources`. [GitHub Releases](https://github.com/aikdna/kdna-work/releases)
+Use the source setup above or check for a signed, notarized DMG for Apple Silicon on macOS 13.5 or later. To install from the DMG, drag KDNA Work to Applications. For licenses and notices, Control-click the installed app in Finder, choose **Show Package Contents**, and open `Contents/Resources`. [GitHub Releases](https://github.com/aikdna/kdna-work/releases)
 
 ## Why KDNA Work Exists
 
@@ -63,12 +62,11 @@ KDNA Work keeps model-assisted tasks, local files, and project conversations in 
 
 ## Capabilities at a Glance
 
-- **`.kdna` Judgment Assets & Built-in 3D Reader**: Author, extract, interview, validate, revise, and pack Container `0.6.0` `.kdna` files (`kdna.draft/1`) alongside the bundled bilingual *KDNA Whitepaper* (`1.0.2`). Inspect any `.kdna` asset — including interactive 3D double-helix topology and local AEAD passphrase unlock — via the embedded open-source `kdna-reader-core`.
-- **Terminal-Sovereign Soul KDNA**: Build and curate your personal judgment system locally from explicit, user-approved insights — **zero silent auto-sync**, explicit diff-merge review before applying changes, clickable turn attribution linking back to source conversations, and one-click inspection in the 3D Reader.
-- **Zero-Public-IP Two-Way Chat Channels**: Talk to your local workstation from **Feishu / Lark** (official WebSocket long connection), **Telegram** (pure-`httpx` Apache-2.0 long-polling), and **Slack** (Socket Mode) without exposing ports or webhooks, gated by **8-character DM pairing codes** and per-channel DM/Soul policies.
-- **Super Assistant**: Local-first (`local:default`) persistent personal assistant tracking active plans, structured memories, and recent activity across sessions — with zero cloud dependency and safe opt-in migration.
-- **Turn Checkpoints, Undo & Resilient Routing**: Snapshot-backed turn checkpoints let you inspect and safely undo workspace changes, while optional `fallback_model` routing provides single-hop failover on transient network, timeout, `429`, or `5xx` provider errors.
-- **VS Code-Style `product.json` Overlay & Open Companion Edge (`sealed/1`)**: Clean separation between the pure Apache-2.0 OSS build (`kdna-work/product.json` with `cloudIdentity.enabled: false` and `companionEdge.mode: "developer_only"`) and optional self-hosted or commercial overlays (`KDNWORK_PRODUCT_JSON`). Self-hosters and companion builders can implement the open **RFC 9180 HPKE `sealed/1`** Companion Edge Protocol ([`docs/protocols/companion-edge.md`](docs/protocols/companion-edge.md)) over LAN or their own WebSocket relay.
+- **Judgment Library and Creation Studio**. Open, create, review, and revise Container `0.6.0` `.kdna` files. Read the selected judgment with its conditions and source, or open the optional exploration and local preview from the Library. Review candidate personal judgments under KDNA Insights.
+- **Project collaboration**. The Super Assistant starts a project with its lead. The lead assigns work to specialists and reviewers. Member conversations show incoming messages, replies, and expandable work steps. The project panel shows assignments, progress, and deliverables.
+- **Local tools and checkpoints**. Work with files, run approved commands, schedule tasks, and inspect or undo workspace changes at turn checkpoints. [Action risk rules](kdna-work/coworker/risk.py) · [Task worktree isolation](docs/task-worktree-isolation-1.md)
+- **Desktop runtime and MCP**. The desktop build includes KDNA Core `0.37.13`, Read `0.13.7`, and CLI `0.47.2`. The optional KDNA MCP `0.8.7` server is installed separately and reads assets explicitly bound by the operator. [MCP setup](docs/CONFIGURATION.md#4-mcp-servers-mcpjson)
+- **Open-source distribution**. The bundled `product.json` disables cloud identity. Optional product overlays and the open Companion Edge protocol support separately configured deployments. [Companion Edge protocol](docs/protocols/companion-edge.md)
 
 ---
 

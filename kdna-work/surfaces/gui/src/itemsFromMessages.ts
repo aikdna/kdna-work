@@ -7,7 +7,7 @@
 
 import type { ConversationMessage } from "./api";
 import { tr } from "./i18n";
-import { artifactPathsOf, artifactReplyIdOf, linkedArtifactWritesOf, type Attachment, type Item, type TurnKdna } from "./types";
+import { artifactPathsOf, artifactReplyIdOf, linkedArtifactWritesOf, type Attachment, type Item, type PersonalContextTrace, type ReadTrace, type ReadTraceAsset, type TurnKdna } from "./types";
 
 /**
  * Normalize a compact per-turn `kdna` attribution payload from either live `turn_start`
@@ -63,6 +63,100 @@ export function normalizeTurnKdna(raw: unknown): TurnKdna | undefined {
     ...(typeof adoptedCount === "number" ? { adopted_count: adoptedCount } : {}),
     ...(typeof rawK.applied === "boolean" ? { applied: rawK.applied } : {}),
   };
+}
+
+export function normalizePersonalContextTrace(raw: unknown): PersonalContextTrace | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const memoryIds = Array.isArray(obj.memory_ids)
+    ? obj.memory_ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+    : [];
+  const memoryCount = typeof obj.memory_count === "number" && Number.isFinite(obj.memory_count)
+    ? obj.memory_count
+    : memoryIds.length;
+  const rawSoulTopics = Array.isArray(obj.soul_topics) ? obj.soul_topics : [];
+  const soulTopics = rawSoulTopics
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+    .map((entry) => {
+      const topicId = typeof entry.topic_id === "string"
+        ? entry.topic_id.trim()
+        : typeof entry.id === "string"
+          ? entry.id.trim()
+          : "";
+      const title = typeof entry.title === "string"
+        ? entry.title.trim()
+        : typeof entry.question === "string"
+          ? entry.question.trim()
+          : "";
+      const judgmentCount = typeof entry.judgment_count === "number" && Number.isFinite(entry.judgment_count)
+        ? entry.judgment_count
+        : undefined;
+      const summary = typeof entry.summary === "string" && entry.summary.trim()
+        ? entry.summary.trim()
+        : undefined;
+      if (!topicId && !title) return null;
+      return {
+        topic_id: topicId || title,
+        title: title || topicId,
+        ...(judgmentCount !== undefined ? { judgment_count: judgmentCount } : {}),
+        ...(summary ? { summary } : {}),
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+  const soulTopicCount = typeof obj.soul_topic_count === "number" && Number.isFinite(obj.soul_topic_count)
+    ? obj.soul_topic_count
+    : soulTopics.length;
+  const soulActive = Boolean(obj.soul_active) || soulTopics.length > 0 || soulTopicCount > 0;
+  const ephemeral = Boolean(obj.ephemeral);
+  if (!memoryCount && !soulActive && !ephemeral) return undefined;
+  return {
+    memory_count: memoryCount,
+    memory_ids: memoryIds,
+    soul_active: soulActive,
+    soul_topic_count: soulTopicCount,
+    ...(soulTopics.length > 0 ? { soul_topics: soulTopics } : {}),
+    ephemeral,
+  };
+}
+
+export function normalizeReadTrace(raw: unknown): ReadTrace | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const mode = typeof obj.mode === "string" && obj.mode.trim() ? obj.mode.trim() : "auto";
+  const rawAssets = Array.isArray(obj.assets) ? obj.assets : [];
+  const assets: ReadTraceAsset[] = [];
+  for (const item of rawAssets) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const row = item as Record<string, unknown>;
+    const assetId = typeof row.asset_id === "string" ? row.asset_id.trim() : "";
+    const assetVersion = typeof row.asset_version === "string" ? row.asset_version.trim() : "";
+    const title = typeof row.title === "string" && row.title.trim() ? row.title.trim() : assetId;
+    if (!assetId && !title) continue;
+    const readIds = Array.isArray(row.read_judgment_ids)
+      ? row.read_judgment_ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+      : [];
+    const citedIds = Array.isArray(row.cited_judgment_ids)
+      ? row.cited_judgment_ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+      : [];
+    assets.push({
+      asset_id: assetId,
+      asset_version: assetVersion,
+      ...(typeof row.file_sha256 === "string" && row.file_sha256 ? { file_sha256: row.file_sha256 } : {}),
+      title,
+      read_judgment_ids: readIds,
+      cited_judgment_ids: citedIds,
+      unverified_citation_count:
+        typeof row.unverified_citation_count === "number" && Number.isFinite(row.unverified_citation_count)
+          ? row.unverified_citation_count
+          : 0,
+      truncated_total:
+        typeof row.truncated_total === "number" && Number.isFinite(row.truncated_total)
+          ? row.truncated_total
+          : 0,
+    });
+  }
+  if (!assets.length && mode === "none") return undefined;
+  return { mode, assets };
 }
 
 // Localized "model switched" notice: rebuilt client-side from the model id so the
@@ -122,6 +216,8 @@ export function itemsFromMessages(
       const replyId = artifactReplyIdOf(m.artifact_reply_id);
       const linkedWrites = replyId ? linkedArtifactWritesOf(m.artifact_linked_writes) : [];
       const kdna = normalizeTurnKdna(m.kdna);
+      const readTrace = normalizeReadTrace(m.read_trace);
+      const personalContextTrace = normalizePersonalContextTrace(m.personal_context_trace);
       if (m.content || m.reasoning)
         items.push({
           kind: "assistant",
@@ -129,6 +225,8 @@ export function itemsFromMessages(
           ...(typeof m.ts === "number" ? { ts: m.ts } : {}),
           ...(m.reasoning ? { reasoning: m.reasoning } : {}),
           ...(kdna ? { kdna } : {}),
+          ...(readTrace ? { readTrace } : {}),
+          ...(personalContextTrace ? { personalContextTrace } : {}),
           ...(replyId ? { artifactReplyId: replyId } : {}),
           ...(linkedWrites.length ? { artifactLinkedWrites: linkedWrites } : {}),
         });

@@ -137,8 +137,9 @@ def test_the_phone_is_a_registered_adapter_of_the_one_transport_layer(tmp_path):
     manager = _manager(tmp_path)
     adapter = manager.inbox_transport._adapters["mobile"]
     assert isinstance(adapter, MobileTransport) and adapter.channel == "mobile"
-    assert set(manager.inbox_transport._adapters) == {"slack", "mobile"}
-    assert_transport_only(adapter)  # it holds a sender, not an authority
+    assert set(manager.inbox_transport._adapters) == {"slack", "feishu", "telegram", "mobile"}
+    for transport in manager.inbox_transport._adapters.values():
+        assert_transport_only(transport)  # every adapter holds a sender, not an authority
 
 
 def test_the_phone_and_slack_carry_the_same_pending_item(tmp_path):

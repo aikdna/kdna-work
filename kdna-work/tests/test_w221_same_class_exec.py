@@ -160,6 +160,9 @@ def test_the_negative_is_not_vacuous_some_commands_do_qualify():
 
 def _engine(tmp_path, monkeypatch, *, flag, approver, steps, session="s-w221"):
     monkeypatch.setenv("COWORKER_STATE_DIR", str(tmp_path / "global"))
+    # Both runs compare approval behavior on the same executor. Host Docker
+    # availability can otherwise introduce workspace-specific fallback rows.
+    monkeypatch.setenv("KDNWORK_EXECUTOR_BACKEND", "local")
     monkeypatch.setenv("KDNWORK_WALL_VAULT", "file")
     monkeypatch.setenv("KDNWORK_WALL_VAULT_FILE", str(tmp_path / "vault.json"))
     ws = tmp_path / "ws"
@@ -318,4 +321,4 @@ def test_the_tool_pool_is_untouched(tmp_path, monkeypatch):
 
     mgr, engine = _engine(tmp_path, monkeypatch, flag=False,
                           approver=ScriptedApprover(), steps=_turns())
-    assert len(engine.registry.schemas()) == 97
+    assert len(engine.registry.schemas()) == 100

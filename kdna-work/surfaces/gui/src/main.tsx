@@ -7,6 +7,7 @@ import { initI18n } from "./i18n";
 import { platformOS } from "./tauri";
 import "./tailwind.css";
 import "./styles.css";
+import "./styles/primitives.css";
 
 /** Narrative surfaces mount on this hash only, so the app at "/" (and the
  *  hermetic e2e suite that visits "/") is unchanged. */

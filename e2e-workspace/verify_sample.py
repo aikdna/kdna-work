@@ -12,7 +12,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kdna-work"))
+PLATFORM = Path(__file__).resolve().parents[1] / "kdna-work"
+SAMPLE = PLATFORM / "coworker/data/samples/kdna-whitepaper-1.0.2.zh-CN.kdna"
+sys.path.insert(0, str(PLATFORM))
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -42,13 +44,13 @@ def main() -> int:
     # 1. sample metadata is available and reflects from the real asset
     r = client.get("/v1/kdna/sample").json()
     assert r["ok"] and r["available"], f"sample not available: {r}"
-    assert r["name"] == "judgment.kdna", r["name"]
-    assert r["size_bytes"] > 0
+    assert r["name"] == SAMPLE.name, r["name"]
+    assert r["size_bytes"] == SAMPLE.stat().st_size
     info = r["info"]
     assert info and info["ok"], f"sample lineage failed: {info}"
-    assert info["title"] == "Content Review Judgment", info.get("title")
-    assert info["version"] == "1.0.0"
-    assert info["creator"]["name"] == "KDNA Demo"
+    assert info["title"] == "KDNA白皮书", info.get("title")
+    assert info["version"] == "1.0.2"
+    assert info["asset_id"] == "asset:kdna-whitepaper"
     print(f"  ✓ GET /v1/kdna/sample → {info['title']} v{info['version']} ({r['size_bytes']} B)")
     checks += 1
 
@@ -56,8 +58,8 @@ def main() -> int:
     r = client.post("/v1/kdna/sample/install").json()
     assert r["ok"] and not r["already_present"], f"install failed: {r}"
     installed = Path(r["path"])
-    assert installed.is_file(), f"installed file missing: {installed}"
-    assert installed.parent.name == "kdna-samples"
+    assert installed == Path(ws) / "kdna-samples" / SAMPLE.name
+    assert installed.read_bytes() == SAMPLE.read_bytes()
     print(f"  ✓ POST /v1/kdna/sample/install → {installed.relative_to(ws)}")
     checks += 1
 
@@ -71,7 +73,7 @@ def main() -> int:
     r = client.get("/v1/kdna/assets").json()
     assert "assets" in r, r
     names = [a["name"] for a in r["assets"]]
-    assert "judgment.kdna" in names, f"installed asset not scanned: {names}"
+    assert SAMPLE.name in names, f"installed asset not scanned: {names}"
     print(f"  ✓ asset scan finds installed sample: {names}")
     checks += 1
 

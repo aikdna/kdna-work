@@ -384,3 +384,19 @@
   line-height: var(--lh-caption);
   color: var(--muted);
 }
+
+.companion-edge-dev-disclosure > summary {
+  list-style: none;
+}
+
+.companion-edge-dev-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.companion-edge-dev-chevron {
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+.companion-edge-dev-disclosure[open] .companion-edge-dev-chevron {
+  transform: rotate(180deg);
+}

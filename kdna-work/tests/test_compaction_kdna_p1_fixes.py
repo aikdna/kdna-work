@@ -333,7 +333,8 @@ def test_human_projection_includes_concise_bilingual_citation_honesty_boundary(m
 def test_real_kdna_human_writing_system_keeps_43kb_projection_with_honesty_boundary(
     tmp_path, official_060_samples,
 ):
-    """Real offline 0.46.0 CLI projection stays ~43 KB (< +500 B) and includes honesty guard."""
+    """Real offline CLI projection stays compact (<= 48 KB with 4-tier precedence contract
+    and expanded Container 0.6.0 human notes) and includes honesty guard."""
     kdna_src = official_060_samples / "kdna-human-writing-system-1.0.1.zh-CN.kdna"
     assert kdna_src.is_file()
 
@@ -356,7 +357,7 @@ def test_real_kdna_human_writing_system_keeps_43kb_projection_with_honesty_bound
     block = prepared["block"]
     block_bytes = len(block.encode("utf-8"))
     assert binding["hashes"].get("format") == HUMAN_BLOCK_FORMAT
-    assert 43_000 <= block_bytes <= 44_500
+    assert 43_000 <= block_bytes <= 48_000
     assert "仅见目录、未加载正文（未作为本轮依据）" in block
     assert "NEVER mix catalog-only titles/IDs" in block
     assert block.endswith(CITATION_BOUNDARY_FOOTER + "\n</task-judgment-context>")

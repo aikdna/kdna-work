@@ -47,28 +47,30 @@ export function CalendarDetail({ c, cloud, slack: _slack, onChanged }: DetailPro
             )}
           </div>
         </div>
-        <button
-          className={PILL_ACCENT + (c.managed_paused ? " opacity-50" : "")}
-          data-testid="add-account-btn"
-          onClick={addAccount}
-          disabled={busy || !cloud?.signed_in || c.managed_paused}
-          title={
-            c.managed_paused
-              ? t("connDetail.oneClickSoonTitle")
-              : cloud?.signed_in
-                ? ""
-                : t("connDetail.signInCloudFirst")
-          }
-        >
-          {c.managed_paused ? t("connDetail.addAccountSoon") : busy ? t("conn.checkBrowser") : t("connDetail.addAccount")}
-        </button>
+        {cloud !== null && (
+          <button
+            className={PILL_ACCENT + (c.managed_paused ? " opacity-50" : "")}
+            data-testid="add-account-btn"
+            onClick={addAccount}
+            disabled={busy || !cloud.signed_in || c.managed_paused}
+            title={
+              c.managed_paused
+                ? t("connDetail.oneClickSoonTitle")
+                : cloud.signed_in
+                  ? ""
+                  : t("connDetail.signInCloudFirst")
+            }
+          >
+            {c.managed_paused ? t("connDetail.addAccountSoon") : busy ? t("conn.checkBrowser") : t("connDetail.addAccount")}
+          </button>
+        )}
       </div>
 
       {!c.connected && (
         <div className={GRP}>
           <div className={ROW + " text-[12.5px] text-muted"}>
             {t("connDetail.gcalNotConn")}
-            {cloud?.signed_in ? "" : t("connDetail.requiresCloud")}
+            {cloud && !cloud.signed_in ? t("connDetail.requiresCloud") : ""}
           </div>
         </div>
       )}

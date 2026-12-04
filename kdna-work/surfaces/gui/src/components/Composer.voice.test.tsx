@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { conversationVoiceOwner } from "../dictationDraft";
 // §37 voice input — the composer's side of the contract, driven through a mocked
 // __TAURI__ global (the mic is native-only; the browser build renders no mic at all).
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Composer } from "./Composer";
 import { initI18n } from "../i18n";
@@ -28,7 +28,7 @@ const RECORDING = { ...READY, recording: true, owner:OWNER,phase:"recording" };
 const FINISHED={...READY,owner:OWNER,phase:"ready"};
 let nativeStatus: any;
 
-let invoke: ReturnType<typeof vi.fn>;
+let invoke: Mock<(command: string, args?: Record<string, unknown>) => Promise<unknown>>;
 
 const props = (extra: Partial<Parameters<typeof Composer>[0]> = {}) => ({
   sessionId:"A",
@@ -62,16 +62,10 @@ afterEach(() => {
 });
 
 describe("Composer voice input (§37)", () => {
-  // Step 5 (D16): starting a recording moved behind the composer's 更多 button (the owner's read
-  // was that a standing mic beside Send is clutter). Stopping stays inline — a live recording must
-  // never be behind a menu.
-  const openMore = () => fireEvent.click(screen.getByTestId("composer-more"));
-
   it("renders no mic at all outside the desktop app", () => {
     delete (globalThis as any).__TAURI__;
     render(<Composer {...props()} />);
-    openMore();
-    expect(screen.queryByTestId("composer-more-voice")).toBeNull();
+    expect(screen.queryByTestId("composer-voice-btn")).toBeNull();
     expect(screen.queryByLabelText(/dictation|Voice Input/)).toBeNull();
   });
 
@@ -82,7 +76,6 @@ describe("Composer voice input (§37)", () => {
     const onConfigureVoiceInput = vi.fn();
     render(<Composer {...props({ onConfigureVoiceInput })} />);
 
-    openMore();
     const mic = await screen.findByLabelText("在设置中配置语音输入");
     expect(mic.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(mic);
@@ -93,7 +86,6 @@ describe("Composer voice input (§37)", () => {
   it("ready → record shows the waveform and protects Send; stop inserts an editable draft", async () => {
     render(<Composer {...props()} />);
 
-    openMore();
     fireEvent.click(await screen.findByLabelText("开始语音输入"));
     const stop = await screen.findByLabelText("停止语音输入");
     expect(document.querySelector(".voice-wave-bars")).toBeTruthy();
@@ -104,8 +96,6 @@ describe("Composer voice input (§37)", () => {
     const box = screen.getByRole<HTMLTextAreaElement>("textbox");
     await waitFor(()=>expect(box.value).toBe("hello from the mic")); // a DRAFT — nothing auto-sent
     expect(document.querySelector(".voice-wave-bars")).toBeNull();
-    // …and the door is a menu item again, not a standing button.
-    openMore();
     await screen.findByLabelText("开始语音输入");
   });
 
@@ -117,10 +107,8 @@ describe("Composer voice input (§37)", () => {
     });
     render(<Composer {...props()} />);
 
-    openMore();
     fireEvent.click(await screen.findByLabelText("开始语音输入"));
     expect((await screen.findByRole("alert")).textContent).toContain("No microphone is available.");
-    openMore();
     expect(screen.getByLabelText("开始语音输入").hasAttribute("disabled")).toBe(false);
   });
 });
@@ -146,8 +134,7 @@ describe("voice result handoff",()=>{
     render(<Composer {...props({sessionId:"B"})}/>);
     await screen.findByTestId("dictation-other-owner");
     fireEvent.keyDown(window,{key:"Escape"});
-    fireEvent.click(screen.getByTestId("composer-more"));
-    expect(screen.getByTestId("composer-more-voice").hasAttribute("disabled")).toBe(true);
+    expect(screen.getByTestId("composer-voice-btn").hasAttribute("disabled")).toBe(true);
     expect(invoke.mock.calls.some(([cmd])=>["start_dictation","stop_dictation","cancel_dictation"].includes(cmd))).toBe(false);
   });
   it("does not claim an ownerless legacy recording",async()=>{

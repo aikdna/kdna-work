@@ -23,8 +23,6 @@ import { GmailDetail } from "./GmailDetail";
 import { HubSpotDetail } from "./HubSpotDetail";
 import { SlackDetail } from "./SlackDetail";
 import { GRP } from "./ui";
-import { LineIllustration } from "../LineIllustration";
-import { getWorkHomeUi } from "../../locales/workHomeUi";
 import "../WorkHome.css";
 
 // Connectors surface = LIST ⇄ per-connector DETAIL SUBPAGE (UX-DECISIONS §21). The
@@ -57,8 +55,7 @@ const DETAIL_PAGES: Record<string, (p: DetailProps) => JSX.Element> = {
 };
 
 export function ConnectorsSection() {
-  const { t, i18n } = useTranslation();
-  const ui = getWorkHomeUi(i18n.resolvedLanguage || i18n.language).connectors;
+  const { t } = useTranslation();
   const [detail, setDetail] = useState<string | null>(null);
   const [connectors, setConnectors] = useState<Connector[]>([]);
   const [state, setState] = useState<"loading"|"ready"|"error">("loading");
@@ -114,16 +111,8 @@ export function ConnectorsSection() {
     );
   }
 
-  const showIntroduction = state === "ready" && !connectors.some(c => c.connected && c.auth !== "none");
   return (<>
     <PageTitle>{t("shell.connectors")}</PageTitle><PageRefresh label={t("common.refresh")} onClick={refresh} disabled={state === "loading"}/>
-    <div className={showIntroduction ? "kdna-page-home" : undefined}>
-      <header className={`kdna-page-intro work-home-introduction ${showIntroduction ? "kdna-page-intro--center" : "kdna-page-intro--compact"}`} data-testid="work-home-intro-connectors">
-        {showIntroduction && <LineIllustration name="connected-tools" className="kdna-page-intro-illustration" />}
-        <h2 className="kdna-page-intro-title">{ui.heading}</h2>
-        <p className="kdna-page-intro-description">{ui.description}</p>
-      </header>
-    </div>
     {state !== "ready" && <AsyncNote kind={state} onRetry={state === "error" ? refresh : undefined}/> }
     {(state === "ready" || connectors.length > 0) && <ConnectorsList
       connectors={connectors}
@@ -153,8 +142,8 @@ function GenericDetail({
       <div className="flex items-center gap-3.5 mb-5">
         <ConnectorBadge connector={c} size={44} title={c.title} />
         <div className="min-w-0 flex-1">
-          <h2 className="text-[20px] font-semibold tracking-tight leading-tight">{c.title}</h2>
-          <div className="text-[12.5px] text-muted flex items-center gap-1.5">
+          <h2 className="text-title font-semibold tracking-tight leading-tight">{c.title}</h2>
+          <div className="text-caption text-muted flex items-center gap-1.5">
             <span className={"w-2 h-2 rounded-full " + (inboundInactive ? "bg-muted" : "bg-ok")} />
             {c.account || (c.auth === "none" ? t("conn.builtIn") : t("conn.connectedShort"))}
           </div>
@@ -164,7 +153,7 @@ function GenericDetail({
         </div>
         {c.auth !== "none" && (
           <button
-            className="text-[12.5px] text-danger/80 hover:text-danger shrink-0"
+            className="text-caption text-danger/80 hover:text-danger shrink-0"
             onClick={async () => {
               await disconnectConnector(c.name);
               onChanged();

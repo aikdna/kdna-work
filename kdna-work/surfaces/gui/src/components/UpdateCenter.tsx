@@ -88,12 +88,12 @@ export function UpdateCenter() {
   const sourceUnavailable = result?.status === "unavailable" || (result === null && channel?.feed_url === null);
 
   return (
-    <PageShell testId="update-center">
+    <PageShell centered width="max-w-2xl" testId="update-center">
       <PanelHead title={t("updates.centerTitle")} sub={t("updates.centerSub")} />
 
       {/* What this window can even ask. Stated first, because it decides how to read everything
           below it — and because the browser dev shell genuinely has no updater. */}
-      <div className={CARD + " p-4 mb-4"} data-testid="update-channel-card">
+      <div className={CARD + " p-5 mb-4"} data-testid="update-channel-card">
         {!channelKnown ? (
           <div className="text-caption text-muted">{t("common.loading")}</div>
         ) : channel ? (
@@ -122,7 +122,7 @@ export function UpdateCenter() {
         )}
       </div>
 
-      <div className={CARD + " p-4"}>
+      <div className={CARD + " p-5"}>
         <div className="flex flex-wrap items-center gap-2">
           <button
             className={BTN_BORDERED}

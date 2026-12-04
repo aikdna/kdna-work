@@ -69,7 +69,7 @@ test("the header sits at the content column's left edge; the top strip keeps no 
 
   // The facts line only exists once the session has history (unchanged rule); drive one turn so
   // the model fact is really on screen and can be checked where it now lives.
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("hello head");
   await box.press("Enter");
   await expect(page.getByText(/Echo: hello head/)).toBeVisible({ timeout: 10_000 });
@@ -126,7 +126,7 @@ test("the answer starts without an identity label, with measured timing and visi
 }) => {
   await page.goto("/");
   await page.getByText("Draft the launch note").first().click();
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("hello head");
   await box.press("Enter");
 
@@ -157,7 +157,7 @@ test("the answer starts without an identity label, with measured timing and visi
 test("引用 hands the message back to the input box — nothing is sent", async ({ page }) => {
   await page.goto("/");
   await page.getByText("Draft the launch note").first().click();
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("hello quote");
   await box.press("Enter");
 
@@ -194,14 +194,14 @@ test("an empty conversation shows nothing at the top right; history appears with
   await expect(page.locator('[aria-label="Hide side panel"]')).toHaveCount(0);
 
   await page.getByText("Draft the launch note").first().click();
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("hello history");
   await box.press("Enter");
   await expect(page.getByText(/Echo: hello history/)).toBeVisible({ timeout: 10_000 });
 
-  // Session actions contain the three navigation controls; overview has its own header slot.
-  const actions = page.getByTestId("session-actions");
-  await expect(actions.getByRole("button")).toHaveCount(3);
+  // Continuing a conversation keeps these actions in their own header slots.
+  await expect(page.getByTestId("session-temporary-toggle")).toHaveCount(0);
+  await expect(page.getByTestId("work-judgment-panel-toggle")).toBeVisible();
   await expect(page.getByTestId("session-action-search")).toBeVisible();
   await expect(page.getByTestId("session-action-history")).toBeVisible();
   await expect(page.getByTestId("session-action-panel")).toBeVisible();
@@ -224,7 +224,7 @@ test("历史 lists this conversation's turns and really jumps to the one clicked
   await page.setViewportSize({ width: 1200, height: 700 });
   await page.goto("/");
   await page.getByText("Draft the launch note").first().click();
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   for (const n of [1, 2, 3, 4, 5]) {
     await box.fill(`hello turn ${n}`);
     await box.press("Enter");
@@ -260,7 +260,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.context().addInitScript((t) => localStorage.setItem("openwork-theme", t), theme);
     await page.goto("/");
     await page.getByText("Draft the launch note").first().click();
-    const box = page.getByPlaceholder(/Turn these materials/);
+    const box = page.getByTestId("composer-wrap").getByRole("textbox");
     await box.fill("hello a11y history");
     await box.press("Enter");
     await expect(page.getByText(/Echo: hello a11y history/)).toBeVisible({ timeout: 10_000 });
@@ -275,7 +275,7 @@ for (const theme of ["light", "dark"] as const) {
       const axe = (window as any).axe;
       const r = await axe.run(document, { resultTypes: ["violations"] });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      return r.violations.map((v: any) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length }));
+      return r.violations.map((v: any) => ({ id: v.id, impact: v.impact, nodes: v.nodes.map((node: any) => node.target) }));
     });
     const p0 = result.filter((v: { impact: string }) => v.impact === "critical" || v.impact === "serious");
     expect(p0, `P0 violations over the history popover: ${JSON.stringify(p0)}`).toEqual([]);
@@ -292,7 +292,7 @@ test("the panel's width is dragged and remembered; the strip's button maximizes 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
   await page.getByText("Draft the launch note").first().click();
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("hello panel");
   await box.press("Enter");
   await expect(page.getByText(/Echo: hello panel/)).toBeVisible({ timeout: 10_000 });

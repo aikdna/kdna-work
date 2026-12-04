@@ -50,12 +50,19 @@ if getattr(_sys, "frozen", False):
     _SAMPLE_DIR = Path(_sys._MEIPASS) / "coworker" / "data" / "samples"  # type: ignore[attr-defined]
 else:
     _SAMPLE_DIR = Path(__file__).resolve().parent.parent / "data" / "samples"
-_SAMPLE_NAME = "judgment.kdna"
+_SAMPLE_NAME = "kdna-whitepaper-1.0.2.zh-CN.kdna"
+_SAMPLE_NAME_EN = "kdna-whitepaper-1.0.2.en.kdna"
 
 
-def sample_source_path() -> Optional[Path]:
-    """The bundled first-run sample asset path (None when not bundled)."""
-    src = _SAMPLE_DIR / _SAMPLE_NAME
+def sample_source_path(lang: str = "zh-CN") -> Optional[Path]:
+    """The bundled built-in starter sample asset path (bilingual KDNA Whitepaper 1.0.2)."""
+    from .library_routes import find_bundled_encyclopedia_file
+
+    _, found = find_bundled_encyclopedia_file(lang or "zh-CN")
+    if found is not None and found.is_file():
+        return found
+    filename = _SAMPLE_NAME_EN if str(lang or "").strip().lower() == "en" else _SAMPLE_NAME
+    src = _SAMPLE_DIR / filename
     return src if src.is_file() else None
 
 
@@ -213,9 +220,9 @@ def _resolve_contained_path(
     )
 
 
-def install_sample_to(workspace: str) -> dict[str, Any]:
-    """Copy the bundled sample into ``<workspace>/kdna-samples`` (idempotent)."""
-    src = sample_source_path()
+def install_sample_to(workspace: str, *, lang: str = "zh-CN") -> dict[str, Any]:
+    """Copy the bundled bilingual Whitepaper 1.0.2 into ``<workspace>/kdna-samples`` (idempotent)."""
+    src = sample_source_path(lang)
     if src is None:
         return {"ok": False, "error": "sample asset not bundled"}
     try:
@@ -223,7 +230,7 @@ def install_sample_to(workspace: str) -> dict[str, Any]:
     except (ValueError, OSError) as exc:
         return {"ok": False, "error": "KDNA_PATH_INVALID", "message": str(exc)}
     dest_dir = ws_root / "kdna-samples"
-    dest = dest_dir / _SAMPLE_NAME
+    dest = dest_dir / src.name
     if dest_dir.is_symlink() or dest.is_symlink():
         return {
             "ok": False,
@@ -372,31 +379,49 @@ def register_kdna_routes(app, manager) -> None:
         return _core.lineage(abs_asset, workspace=ws)
 
     # ------------------------------------------------------------------ #
-    # GET /v1/kdna/sample — metadata for the bundled first-run sample
+    # GET /v1/kdna/sample — metadata for the bundled bilingual Whitepaper 1.0.2
     # ------------------------------------------------------------------ #
     @app.get("/v1/kdna/sample")
-    def kdna_sample() -> dict[str, Any]:
-        src = sample_source_path()
+    def kdna_sample(lang: str = "zh-CN") -> dict[str, Any]:
+        import hashlib
+        from ..tools.kdna_library import _native_manifest
+
+        src = sample_source_path(lang)
         if src is None:
             return {"ok": False, "available": False, "error": "sample asset not bundled"}
-        info = _core.lineage(str(src))
+        raw = src.read_bytes()
+        sha = "sha256:" + hashlib.sha256(raw).hexdigest()
+        manifest = _native_manifest(src)
         return {
             "ok": True,
             "available": True,
-            "name": _SAMPLE_NAME,
-            "size_bytes": src.stat().st_size,
-            "info": info if info.get("ok") else None,
+            "name": src.name,
+            "asset_id": manifest.get("asset_id") or "asset:kdna-whitepaper",
+            "version": manifest.get("version") or "1.0.2",
+            "title": manifest.get("title") or ("KDNA Whitepaper" if lang == "en" else "KDNA 白皮书"),
+            "language": "en" if str(lang or "").strip().lower() == "en" else "zh-CN",
+            "format_version": manifest.get("format_version") or "0.6.0",
+            "sha256": sha,
+            "size_bytes": len(raw),
+            "info": {
+                "ok": True,
+                "asset_id": manifest.get("asset_id") or "asset:kdna-whitepaper",
+                "version": manifest.get("version") or "1.0.2",
+                "title": manifest.get("title") or "",
+                "summary": manifest.get("summary") or "",
+                "license": manifest.get("license"),
+            },
         }
 
     # ------------------------------------------------------------------ #
     # POST /v1/kdna/sample/install — copy the bundled sample into workspace
     # ------------------------------------------------------------------ #
     @app.post("/v1/kdna/sample/install")
-    def kdna_sample_install() -> Any:
+    def kdna_sample_install(lang: str = "zh-CN") -> Any:
         ws = _ws()
         if not ws:
             return {"ok": False, "error": "no workspace configured"}
-        res = install_sample_to(ws)
+        res = install_sample_to(ws, lang=lang)
         if not res.get("ok") and res.get("error") in (
             "KDNA_PATH_INVALID",
             "KDNA_PATH_SYMLINK_FORBIDDEN",
@@ -471,7 +496,7 @@ def register_kdna_routes(app, manager) -> None:
     def kdna_activation_status() -> dict[str, Any]:
         store = _activation()
         if store is None:
-            return {"ok": False, "error": "no workspace configured"}
+            return {"ok": True, "workspace": None, "active": None, "assets": []}
         return store.status()
 
     # ------------------------------------------------------------------ #
@@ -614,17 +639,20 @@ def register_kdna_routes(app, manager) -> None:
     #   is always marked ai_generated and never auto-creates. Degrades to a
     #   template scaffold (honestly labelled) when no LLM is configured.
     # ------------------------------------------------------------------ #
+    def _configured_complete() -> tuple[Any, str]:
+        """Return (complete_fn, model) only when a real non-empty model and
+        callable provider_complete are configured on manager; otherwise (None, '')."""
+        raw_model = getattr(manager, "model", "")
+        model = raw_model.strip() if isinstance(raw_model, str) else ""
+        complete = getattr(manager, "provider_complete", None)
+        if not model or not callable(complete):
+            return None, ""
+        return complete, model
+
     @app.post("/v1/kdna/create/draft")
     def kdna_create_draft(body: dict[str, Any]) -> dict[str, Any]:
         intent = body.get("intent", "")
-        # Reuse the manager's provider (routes by model prefix, reads secrets).
-        # provider_complete raises AttributeError on the MagicMock test double /
-        # any manager without a real provider, so probe defensively and let
-        # generate_draft degrade to a template when no provider is usable.
-        complete = getattr(manager, "provider_complete", None)
-        model = getattr(manager, "model", "") or ""
-        if not callable(complete):
-            complete = None
+        complete, model = _configured_complete()
         return _draft.generate_draft(intent, complete=complete, model=model)
 
     # POST /v1/kdna/create/extract — Wave 7.4 material -> candidate judgments.
@@ -634,10 +662,7 @@ def register_kdna_routes(app, manager) -> None:
     #   not fabricated candidates.
     @app.post("/v1/kdna/create/extract")
     def kdna_create_extract(body: dict[str, Any]) -> dict[str, Any]:
-        complete = getattr(manager, "provider_complete", None)
-        model = getattr(manager, "model", "") or ""
-        if not callable(complete):
-            complete = None
+        complete, model = _configured_complete()
         return _extract.extract_candidates(
             str(body.get("intent", "")),
             body.get("materials"),
@@ -654,10 +679,7 @@ def register_kdna_routes(app, manager) -> None:
 
     @app.post("/v1/kdna/interview/start")
     def kdna_interview_start(body: dict[str, Any]) -> dict[str, Any]:
-        complete = getattr(manager, "provider_complete", None)
-        model = getattr(manager, "model", "") or ""
-        if not callable(complete):
-            complete = None
+        complete, model = _configured_complete()
         materials = body.get("materials") or []
         titles = [str(m.get("title", "")) for m in materials if isinstance(m, dict)]
         return _interview.start_interview(
@@ -671,10 +693,7 @@ def register_kdna_routes(app, manager) -> None:
 
     @app.post("/v1/kdna/interview/answer")
     def kdna_interview_answer(body: dict[str, Any]) -> dict[str, Any]:
-        complete = getattr(manager, "provider_complete", None)
-        model = getattr(manager, "model", "") or ""
-        if not callable(complete):
-            complete = None
+        complete, model = _configured_complete()
         return _interview.answer_interview(
             _interview_store,
             str(body.get("session_id", "")),
@@ -796,12 +815,8 @@ def register_kdna_routes(app, manager) -> None:
             str(body.get("query", "")), limit=int(body.get("limit") or 15)
         )
 
-    # ── KDNA MCP bridge (Phase 8) ────────────────────────────────────────────
-    # Host-side completeness for the official three-tool workspace server. The
-    # server is a Development Preview (not npm-installable yet) and the consent
-    # document must come from the official CLI `host-consent` broker — so these
-    # endpoints prepare/verify the Host side honestly rather than fabricate a
-    # connection. See coworker/kdna_mcp.py for the normative constraints.
+    # The local workspace bridge uses a consent document from the host-consent broker.
+    # The file-bound MCP server uses the generic MCP configuration.
 
     def _default_host_dir() -> Path:
         return state_dir() / "kdna-host"
@@ -855,7 +870,7 @@ def register_kdna_routes(app, manager) -> None:
             )
 
     @app.post("/v1/kdna/mcp/install")
-    def kdna_mcp_install(body: dict[str, Any]) -> Any:
+    async def kdna_mcp_install(body: dict[str, Any]) -> Any:
         """Build + register the kdna MCP server entry in the global MCP store.
 
         Explicit and user-driven (never auto-copied). Refuses unless the consent
@@ -916,7 +931,7 @@ def register_kdna_routes(app, manager) -> None:
         if not readiness["installable"]:
             return {
                 "ok": False,
-                "error": "the official three-tool MCP server is not installable yet",
+                "error": readiness["checks"]["server_available"]["detail"],
                 "readiness": readiness,
             }
 
@@ -934,10 +949,12 @@ def register_kdna_routes(app, manager) -> None:
                 "expected_consent_file": str(Path(consent_file).expanduser().resolve()),
             }
 
-        server_bin = body.get("server_bin") or readiness.get("server_bin")
+        server_bin = readiness.get("server_bin")
+        if body.get("server_bin") not in (None, "", server_bin):
+            return {"ok": False, "error": "Set the local workspace entry with KDNA_MCP_SERVER_BIN."}
         use_npx = bool(body.get("use_npx", readiness.get("use_npx", False)))
         try:
-            config = _mcp.install(
+            config = await _mcp.install(
                 workspace_root=workspace_root,
                 server_bin=server_bin,
                 consent_file=consent_file,
@@ -968,7 +985,7 @@ def register_kdna_routes(app, manager) -> None:
 
     @app.post("/v1/kdna/mcp/verify")
     async def kdna_mcp_verify(body: dict[str, Any]) -> dict[str, Any]:
-        """Connect the configured kdna server and assert the exact three-tool boundary."""
+        """Verify the exposed tools for the configured KDNA MCP connection."""
         name = body.get("server_name", _mcp.DEFAULT_SERVER_NAME)
         result = await manager.mcp_tools(name)
         if not result.get("ok"):

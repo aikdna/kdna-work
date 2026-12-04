@@ -3,9 +3,10 @@
 // facts replacing the locked-model pill and the topbar About-persona button), and the model
 // picker's fresh-session-only placement.
 import { expect } from "@playwright/test";
-import { test } from "./fixtures";
+import { test, mockCompanionReady } from "./fixtures";
 
 test("top-left cluster renders only while the sidebar is collapsed", async ({ page }) => {
+  await mockCompanionReady(page);
   await page.goto("/");
 
   // Expanded sidebar owns those actions — no duplicate cluster.
@@ -52,7 +53,7 @@ test("facts subtitle: gone in every state; the model stays a live picker in the 
 
   // First turn → the head appears (D18 keeps it off an empty conversation) but stays one line;
   // the picker remains actionable (§17 rev 2026-07-22: mid-session model switching shipped).
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("hello");
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText(/Echo: hello/)).toBeVisible();

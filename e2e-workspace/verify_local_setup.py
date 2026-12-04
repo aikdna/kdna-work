@@ -30,7 +30,8 @@ from unittest.mock import patch
 
 os.environ["COWORKER_API_TOKEN"] = ""  # disable auth for testing
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kdna-work"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "kdna-work"))
 
 PINNED_QWEN = (
     "sha256:81fb60c7daa80fc1123380b98970b320ae233409f0f71a72ed7b9b0d62f40490"
@@ -239,7 +240,10 @@ def main() -> int:
             assert d["ok"], d
             assert d["model"] == "ollama:qwen3.5:4b"
             assert manager.model == "ollama:qwen3.5:4b"
-            assert Path(d["asset"]).is_file() and d["asset"].endswith("kdna-samples/judgment.kdna")
+            sample = ROOT / "kdna-work/coworker/data/samples/kdna-whitepaper-1.0.2.zh-CN.kdna"
+            installed = Path(d["asset"])
+            assert installed == ws / "kdna-samples" / sample.name
+            assert installed.read_bytes() == sample.read_bytes()
             assert d["activation"]["state"] == "active"
             receipt = json.loads((ws / ".coworker/local-setup-receipt.json").read_text())
             assert receipt["model"] == "qwen3.5:4b" and receipt["digest_match"] is True

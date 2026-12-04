@@ -2,6 +2,7 @@ import { VOICE_TEST_OWNER } from "../dictationDraft";
 import { useEffect, useRef, useState } from "react";
 import {
   clearBrowserRun,
+  DEFAULT_PRODUCT_CAPABILITIES,
   getBrowserRun,
   getSettings,
   getTrustedWorkspaces,
@@ -14,6 +15,7 @@ import {
   setSessionsPeek,
   setWorkspaceTrusted,
   type BrowserRunStatus,
+  type CompanionEdgeCapability,
   type CompactionSettings,
   type ModelSettings,
   type PdfSettings,
@@ -33,12 +35,15 @@ import {
   markDictationTestPassed,
   pickFolder,
   setAutostart,
+  setDictationLanguage,
+  setDictationModel,
   setKeepAwake,
   startDictation,
   stopDictation,
   verifyDictationModel,
   type DictationDownloadProgress,
   type DictationStatus,
+  type VoiceLanguage,
 } from "../tauri";
 import { useThemePref } from "../theme";
 import { useTranslation } from "react-i18next";
@@ -65,6 +70,7 @@ import { WorkspaceSafeToggle } from "./WorkspaceSafeToggle";
 import { RecoverySection } from "./RecoverySection";
 import { GrowthSection } from "./GrowthSection";
 import { MemoryPreferencesView } from "./MemoryPreferencesView";
+import { ReaderViewStyleSettings } from "./KdnaEmbeddedReader";
 import { PageShell, PageBack } from "./PageShell";
 import { AsyncNote } from "./AsyncState";
 
@@ -146,6 +152,8 @@ export function SettingsView({
   onCreateSkill,
   onOpenKdnaLibrary,
   returnAction,
+  companionEdge = DEFAULT_PRODUCT_CAPABILITIES.companion_edge,
+  cloudIdentityEnabled = DEFAULT_PRODUCT_CAPABILITIES.cloud_identity.enabled,
 }: {
   initialTab?: SetTab;
   returnAction?: { label: string; onReturn: () => void };
@@ -155,6 +163,8 @@ export function SettingsView({
   onCreateSkill?: (description: string) => void;
   /** Jump to the KDNA judgment asset library from the Preferences & Memory boundary card. */
   onOpenKdnaLibrary?: () => void;
+  companionEdge?: CompanionEdgeCapability;
+  cloudIdentityEnabled?: boolean;
 }) {
   const { t: tr } = useTranslation();
   // Account is always discoverable. The backend status owns availability;
@@ -168,6 +178,7 @@ export function SettingsView({
       ? initialTab
       : "appearance";
   const [tab, setTab] = useState<SetTab>(wanted);
+  const [devCompanionOpen, setDevCompanionOpen] = useState(false);
 
   return (
     <PageShell
@@ -232,14 +243,84 @@ export function SettingsView({
           <PanelHead title={tr("shell.settingsChannels")} sub={tr("shell.channelsSub")} />
           <ChannelsSection />
           <div className="mt-6">
-            <MobilePairingPanel onOpenAccountSettings={() => setTab("account")} />
+            {companionEdge.state === "ready" ? (
+              <MobilePairingPanel
+                onOpenAccountSettings={cloudIdentityEnabled ? () => setTab("account") : undefined}
+                cloudIdentityEnabled={cloudIdentityEnabled}
+                edgeModeHint={companionEdge.edge_mode}
+              />
+            ) : companionEdge.state === "sign_in_required" ? (
+              <div className={CARD + " p-4"} data-testid="companion-edge-signin-card" role="note">
+                <div className="flex items-start justify-between gap-4 flex-wrap">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-body font-semibold text-ink">
+                      {tr("mobilePairing.signInGuidanceTitle")}
+                    </h2>
+                    <p className={FIELD_HELP}>
+                      {companionEdge.notice || tr("mobilePairing.signInGuidanceDesc")}
+                    </p>
+                  </div>
+                  {cloudIdentityEnabled && (
+                    <button
+                      type="button"
+                      className={BTN_ACCENT}
+                      data-testid="companion-edge-signin-btn"
+                      onClick={() => setTab("account")}
+                    >
+                      {tr("mobilePairing.signInCardAction")}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : companionEdge.state === "unavailable" ? (
+              <div className={CARD + " p-4"} data-testid="companion-edge-unavailable-card" role="note">
+                <h2 className="text-body font-semibold text-ink">
+                  {tr("mobilePairing.unavailableTitle")}
+                </h2>
+                <p className={FIELD_HELP}>
+                  {companionEdge.notice || tr("mobilePairing.unavailableDesc")}
+                </p>
+              </div>
+            ) : (
+              <details
+                className={CARD + " p-4 companion-edge-dev-disclosure"}
+                data-testid="companion-edge-dev-disclosure"
+                onToggle={(event) => setDevCompanionOpen(event.currentTarget.open)}
+              >
+                <summary
+                  className="cursor-pointer select-none flex items-start justify-between gap-3"
+                  data-testid="companion-edge-dev-summary"
+                >
+                  <div className="min-w-0">
+                    <div className="text-body font-medium text-ink">
+                      {tr("mobilePairing.devDisclosureTitle")}
+                    </div>
+                    <p className={FIELD_HELP}>{tr("mobilePairing.devDisclosureDesc")}</p>
+                  </div>
+                  <Icon
+                    name="chevronDown"
+                    size={14}
+                    className="companion-edge-dev-chevron text-muted shrink-0 mt-1"
+                  />
+                </summary>
+                {devCompanionOpen && (
+                  <div className="mt-4">
+                    <MobilePairingPanel
+                      onOpenAccountSettings={cloudIdentityEnabled ? () => setTab("account") : undefined}
+                      cloudIdentityEnabled={cloudIdentityEnabled}
+                      edgeModeHint={companionEdge.edge_mode}
+                    />
+                  </div>
+                )}
+              </details>
+            )}
           </div>
         </section>
       ) : tab === "models" ? (
         <section>
           <PanelHead
             title={tr("shell.settingsModels")}
-            sub={tr("shell.modelsSub", { modelData: tr("models.dataRouting") })}
+            sub={tr("shell.modelsSub", { modelData: `${tr("models.dataRouting")} ${tr("models.titleRouting")}` })}
           />
           <ModelsTab />
           {/* Token savings is model-spend behavior, so it lives here (UX-021),
@@ -259,7 +340,7 @@ export function SettingsView({
       ) : (
         <section>
           <PanelHead title={tr("shell.settingsAccount")} sub={tr("shell.accountSub")} />
-          <AccountSection />
+          <AccountSection cloudIdentityEnabled={cloudIdentityEnabled} />
         </section>
       )}
     </PageShell>
@@ -275,6 +356,72 @@ const formatBytes = (bytes: number) => {
   return `${Math.round(bytes / 1024 / 1024)} MiB`;
 };
 
+const VOICE_MODEL_STORAGE_KEY = "kdna-work:voice-model";
+const VOICE_LANG_STORAGE_KEY = "kdna-work:voice-language";
+
+interface WhisperModelOption {
+  id: string;
+  labelKey: string;
+  descKey: string;
+  bytes: number;
+  multilingual: boolean;
+}
+
+// Third-party whisper.cpp upstream model filenames; multilingual ggml-base.bin is default.
+const WHISPER_MODELS: WhisperModelOption[] = [
+  {
+    id: "ggml-base.bin",
+    labelKey: "shell.voiceModelBaseLabel",
+    descKey: "shell.voiceModelBaseDesc",
+    bytes: 147_964_211,
+    multilingual: true,
+  },
+  {
+    id: "ggml-small.bin",
+    labelKey: "shell.voiceModelSmallLabel",
+    descKey: "shell.voiceModelSmallDesc",
+    bytes: 488_636_416,
+    multilingual: true,
+  },
+  {
+    id: "ggml-large-v3-turbo.bin",
+    labelKey: "shell.voiceModelTurboLabel",
+    descKey: "shell.voiceModelTurboDesc",
+    bytes: 1_620_000_000,
+    multilingual: true,
+  },
+  {
+    id: "ggml-base.en.bin",
+    labelKey: "shell.voiceModelBaseEnLabel",
+    descKey: "shell.voiceModelBaseEnDesc",
+    bytes: 147_964_211,
+    multilingual: false,
+  },
+];
+
+const VOICE_LANGUAGES: { value: VoiceLanguage; labelKey: string }[] = [
+  { value: "auto", labelKey: "shell.voiceLangAuto" },
+  { value: "zh", labelKey: "shell.voiceLangZh" },
+  { value: "en", labelKey: "shell.voiceLangEn" },
+];
+
+function readStoredVoiceModel(): string {
+  try {
+    const raw = localStorage.getItem(VOICE_MODEL_STORAGE_KEY);
+    if (raw === "ggml-large-v3-turbo") return "ggml-large-v3-turbo.bin";
+    if (raw && WHISPER_MODELS.some((m) => m.id === raw)) return raw;
+  } catch { /* ignore unavailable storage */ }
+  return "ggml-base.bin";
+}
+
+function readStoredVoiceLang(): VoiceLanguage {
+  try {
+    const raw = localStorage.getItem(VOICE_LANG_STORAGE_KEY);
+    if (raw === "auto" || raw === "zh" || raw === "en") return raw;
+  } catch { /* ignore unavailable storage */ }
+  return "auto";
+}
+
 function VoiceInputSection() {
   const { t } = useTranslation();
   const [status, setStatus] = useState<DictationStatus | null>(null);
@@ -282,12 +429,43 @@ function VoiceInputSection() {
   const [phase, setPhase] = useState<"idle" | "downloading" | "verifying" | "testing" | "transcribing">("idle");
   const [error, setError] = useState<string | null>(null);
   const [testTranscript, setTestTranscript] = useState("");
+  const [selectedModel, setSelectedModel] = useState<string>(readStoredVoiceModel);
+  const [voiceLang, setVoiceLang] = useState<VoiceLanguage>(readStoredVoiceLang);
   const desktop = isTauri();
 
   const publish = (next: DictationStatus) => {
     setStatus(next);
+    const reportedId = next.model_id || next.model_name;
+    if (reportedId && WHISPER_MODELS.some((m) => m.id === reportedId)) {
+      setSelectedModel(reportedId);
+    }
+    if (next.language === "auto" || next.language === "zh" || next.language === "en") {
+      setVoiceLang(next.language);
+    }
     window.dispatchEvent(new CustomEvent("coworker:voice-input-changed", { detail: next }));
   };
+
+  const handleModelChange = async (modelId: string) => {
+    setSelectedModel(modelId);
+    setError(null);
+    try { localStorage.setItem(VOICE_MODEL_STORAGE_KEY, modelId); } catch { /* ignore */ }
+    const updated = await setDictationModel(modelId);
+    if (updated) publish(updated);
+  };
+
+  const handleLanguageChange = async (lang: VoiceLanguage) => {
+    setVoiceLang(lang);
+    setError(null);
+    try { localStorage.setItem(VOICE_LANG_STORAGE_KEY, lang); } catch { /* ignore */ }
+    const updated = await setDictationLanguage(lang);
+    if (updated) publish(updated);
+  };
+
+  const activeModelDef = WHISPER_MODELS.find((m) => m.id === selectedModel) || WHISPER_MODELS[0];
+  const reportedModelEntry = status?.available_models?.find(
+    (entry) => entry.id === activeModelDef.id || entry.file_name === activeModelDef.id,
+  );
+  const activeModelBytes = reportedModelEntry?.bytes || status?.model_bytes || activeModelDef.bytes;
 
   useEffect(() => {
     if (!desktop) return;
@@ -323,7 +501,7 @@ function VoiceInputSection() {
 
   const download = async () => {
     setError(null);
-    setProgress({ downloaded_bytes: 0, total_bytes: status?.model_bytes || 0 });
+    setProgress({ downloaded_bytes: 0, total_bytes: status?.model_bytes || activeModelDef.bytes });
     setPhase("downloading");
     try {
       publish(await downloadDictationModel());
@@ -407,7 +585,7 @@ function VoiceInputSection() {
   };
 
   const downloading = phase === "downloading" || !!status?.download_in_progress;
-  const progressTotal = progress?.total_bytes || status?.model_bytes || 1;
+  const progressTotal = progress?.total_bytes || status?.model_bytes || activeModelDef.bytes || 1;
   const progressPercent = Math.min(100, Math.round(((progress?.downloaded_bytes || 0) / progressTotal) * 100));
   const ready = !!status?.supported && !!status?.model_verified && !!status?.test_passed;
 
@@ -419,10 +597,15 @@ function VoiceInputSection() {
       />
 
       {!desktop ? (
-        <div className={CARD + " p-4 text-body text-muted"}>{t("shell.voiceDesktopOnly")}</div>
+        <div className={CARD + " py-10 px-6 flex flex-col items-center text-center gap-3"}>
+          <span className="page-empty-stage-icon" aria-hidden="true">
+            <Icon name="mic" size={20} />
+          </span>
+          <p className="text-body text-muted max-w-md">{t("shell.voiceDesktopOnly")}</p>
+        </div>
       ) : (
         <div className="space-y-4">
-          <div className="rounded-tokmd border border-green-200 bg-green-50/70 px-4 py-3 text-caption text-green-800">
+          <div className="rounded-tokmd border border-okLine bg-okSoft px-4 py-3 text-caption text-ok">
             <span className="font-medium">{t("shell.voicePrivate")}</span> {t("shell.voicePrivateHelp")}
           </div>
 
@@ -432,10 +615,10 @@ function VoiceInputSection() {
               <div className="min-w-0 flex-1">
                 <div className="text-body font-medium">{t("shell.voiceThisDevice")}</div>
                 <div className="text-caption text-muted mt-1">{status?.device_summary || t("shell.voiceChecking")}</div>
-                {status?.compatibility_reason && <div className="text-caption text-red-600 mt-t2">{status.compatibility_reason}</div>}
+                {status?.compatibility_reason && <div className="text-caption text-danger mt-t2">{status.compatibility_reason}</div>}
               </div>
               {status && (
-                <span className={"text-caption px-2 py-1 rounded-pill " + (status.supported ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600")}>
+                <span className={"text-caption px-2 py-1 rounded-pill " + (status.supported ? "bg-okSoft text-ok border border-okLine" : "bg-dangerSoft text-danger")}>
                   {status.supported ? t("shell.voiceCompatible") : t("shell.voiceUnsupported")}
                 </span>
               )}
@@ -448,22 +631,26 @@ function VoiceInputSection() {
             </div>
           </div>
 
-          <div className={CARD}>
+          <div className={CARD} data-testid="voice-model-card">
             <div className="p-4 flex items-center gap-3">
               <div className="w-9 h-9 rounded-tok bg-accentSoft text-accent grid place-items-center font-semibold">W</div>
               <div className="min-w-0 flex-1">
-                <div className="text-body font-medium">Whisper Base · English</div>
+                <div className="text-body font-medium" data-testid="voice-active-model-title">
+                  {t(activeModelDef.labelKey)}
+                </div>
                 <div className="text-caption text-muted mt-t1">
                   {status?.model_verified
-                    ? t("shell.voiceModelInstalled", { size: formatBytes(status.model_bytes) })
-                    : t("shell.voiceModelLocal", { size: formatBytes(status?.model_bytes || 147_964_211) })}
+                    ? t("shell.voiceModelInstalled", { size: formatBytes(activeModelBytes) })
+                    : t("shell.voiceModelLocal", { size: formatBytes(activeModelBytes) })}
+                  {" · "}
+                  <span className="font-mono text-micro text-faint">{t("shell.voiceActiveModelChip", { model: activeModelDef.id })}</span>
                 </div>
               </div>
               {status?.model_verified ? (
                 <>
-                  <span className="text-caption px-2 py-1 rounded-pill bg-green-50 text-green-700">{t("shell.voiceVerified")}</span>
+                  <span className="text-caption px-2 py-1 rounded-pill bg-okSoft text-ok border border-okLine">{t("shell.voiceVerified")}</span>
                   <button className={BTN_BORDERED} onClick={() => void repair()}>{t("shell.voiceRepair")}</button>
-                  <button className="text-caption text-red-600 px-2 py-2" onClick={() => void remove()}>{t("shell.delete")}</button>
+                  <button className="text-caption text-danger px-2 py-2" onClick={() => void remove()}>{t("shell.delete")}</button>
                 </>
               ) : downloading ? (
                 <button className={BTN_BORDERED} onClick={() => void cancelDownload()}>{t("common.cancel")}</button>
@@ -473,6 +660,65 @@ function VoiceInputSection() {
                 <button className={BTN_ACCENT} disabled={!status?.supported} onClick={() => void download()}>{t("shell.voiceDownload")}</button>
               )}
             </div>
+
+            <div className="border-t border-line px-4 py-3 space-y-3 bg-paper/40">
+              <div>
+                <label htmlFor="voice-model-select" className={FIELD_LABEL + " block mb-1.5"}>
+                  {t("shell.voiceModelSection")}
+                </label>
+                <select
+                  id="voice-model-select"
+                  className="w-full px-3 py-2 rounded-tok border border-line bg-panel text-body text-ink outline-none focus:border-accent"
+                  aria-label={t("shell.voiceModelSelectAria")}
+                  data-testid="voice-model-selector"
+                  disabled={downloading || occupied}
+                  value={selectedModel}
+                  onChange={(e) => void handleModelChange(e.target.value)}
+                >
+                  {WHISPER_MODELS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {t(m.labelKey)} ({m.id})
+                    </option>
+                  ))}
+                </select>
+                <p className={FIELD_HELP + " mb-0"}>{t(activeModelDef.descKey)}</p>
+                {!activeModelDef.multilingual && (
+                  <p
+                    className="mt-2 rounded-tok bg-warnSoft text-warnInk px-3 py-2 text-caption mb-0"
+                    role="status"
+                    data-testid="voice-en-only-warning"
+                  >
+                    {t("shell.voiceEnglishOnlyWarning")}
+                  </p>
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-line">
+                <div className={FIELD_LABEL}>{t("shell.voiceLanguageLabel")}</div>
+                <div
+                  className="seg mt-t2"
+                  role="group"
+                  aria-label={t("shell.voiceLanguageLabel")}
+                  data-testid="voice-language-selector"
+                >
+                  {VOICE_LANGUAGES.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={voiceLang === opt.value ? "active" : ""}
+                      aria-pressed={voiceLang === opt.value}
+                      data-testid={`voice-lang-${opt.value}`}
+                      disabled={occupied}
+                      onClick={() => void handleLanguageChange(opt.value)}
+                    >
+                      {t(opt.labelKey)}
+                    </button>
+                  ))}
+                </div>
+                <div className={FIELD_HELP}>{t("shell.voiceLanguageHelp")}</div>
+              </div>
+            </div>
+
             {downloading && (
               <div className="border-t border-line px-4 py-3">
                 <div className="h-t2 rounded-pill bg-line overflow-hidden"><div className="h-full bg-accent transition-all" style={{ width: `${progressPercent}%` }} /></div>
@@ -483,14 +729,14 @@ function VoiceInputSection() {
 
           <div className={CARD}>
             <div className="p-4 flex items-center gap-3">
-              <Icon name="mic" size={18} className={ready ? "text-green-600" : "text-muted"} />
+              <Icon name="mic" size={18} className={ready ? "text-ok" : "text-muted"} />
               <div className="min-w-0 flex-1">
                 <div className="text-body font-medium">{t("shell.voiceMicTest")}</div>
                 <div className="text-caption text-muted mt-t1">
                   {ready ? t("shell.voiceMicReady") : t("shell.voiceMicPrompt")}
                 </div>
               </div>
-              {ready && <span className="text-caption px-2 py-1 rounded-pill bg-green-50 text-green-700">{t("shell.voiceReady")}</span>}
+              {ready && <span className="text-caption px-2 py-1 rounded-pill bg-okSoft text-ok border border-okLine">{t("shell.voiceReady")}</span>}
               <button className={BTN_BORDERED} disabled={!status?.supported || !status?.model_verified || phase === "transcribing" || nativeBusy || foreignRecording} onClick={() => void toggleTest()}>
                 {ownRecording ? t("shell.voiceStopCheck") : phase === "transcribing" ? t("shell.voiceTranscribing") : ready ? t("shell.voiceTestAgain") : t("shell.voiceTestMic")}
               </button>
@@ -500,7 +746,7 @@ function VoiceInputSection() {
           </div>
 
           {foreignRecording && <div role="status" className="text-caption text-muted">{t("shell.voiceInUse")}</div>}
-          {error && <div role="alert" className="rounded-tok border border-red-200 bg-red-50 px-3 py-t3 text-caption text-red-700">{error}</div>}
+          {error && <div role="alert" className="rounded-tok border border-danger/30 bg-dangerSoft px-3 py-t3 text-caption text-danger">{error}</div>}
         </div>
       )}
     </section>
@@ -618,6 +864,12 @@ function AppearanceSection() {
           ))}
         </div>
         <div className={FIELD_HELP}>{t("shell.themeHelp")}</div>
+      </div>
+
+      <div className={CARD + " p-4 mb-4"} data-testid="settings-reader-view-style">
+        <div className={FIELD_LABEL}>{t("shell.readerViewStyle")}</div>
+        <div className={FIELD_HELP + " mb-3"}>{t("shell.readerViewStyleHelp")}</div>
+        <ReaderViewStyleSettings hideHeading />
       </div>
 
       <div className={CARD + " p-4 mb-4"}>

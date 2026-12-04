@@ -150,11 +150,11 @@ Lucide 的完整许可同时保留 ISC 与其中 Feather 派生图标的 MIT 文
 
 ## 8. 交付入口、重建与检查
 
-以下文件均已产出，可从 [gallery.html](gallery.html) 进入完整视觉参考：
+以下文件提供视觉参考。运行本节的构建命令生成本地图册。
 
 | 已交付入口 | 内容与当前边界 |
 |---|---|
-| [gallery.html](gallery.html) | 汇集 48 幅插画、94 个 Lucide 图标、12 类文件 tile 与 KDNA 紧凑变体，提供浅深主题、分类、搜索和素材查看 |
+| `gallery.html`（生成） | 汇集 48 幅插画、94 个 Lucide 图标、12 类文件图标与 KDNA 紧凑变体 |
 | [visual-dna.json](visual-dna.json) | 记录设计系统、表达风格与效果边界，产品值注明来源，传播角色单独定义 |
 | [tokens.json](tokens.json) / [tokens.css](tokens.css) | 登记的产品变量精确投影与传播起点；不覆盖产品样式源 |
 | [templates.html](templates.html) / [template-spec.json](template-spec.json) | 网站首屏、文章头图、方形传播、竖版海报、视频封面共五幅；附实际原始画幅、字号、行高、插画框与安全检查框 |

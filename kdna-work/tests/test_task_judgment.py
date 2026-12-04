@@ -1323,3 +1323,520 @@ def test_a_kdna_task_context_keeps_the_permission_mode(tmp_path):
         kdna_task_context={"mode": "selected", "block": "SELECTED JUDGMENT BLOCK"},
     )
     assert engine.permissions.mode is Mode.AUTO
+
+
+# --------------------------------------------------------------------------- #
+# Authoritative precedence, 0.6.0 human rendering, budget-shrink, auto router,
+# and structured trace tests
+# --------------------------------------------------------------------------- #
+
+
+def _canonical_060_envelope(
+    *,
+    asset_id: str = "asset:code-review-system",
+    asset_version: str = "1.0.2",
+    title: str = "Code Review Judgment System",
+    judgment_id: str = "judgment:security-first",
+    focus: str = "Security boundary review",
+    statement: str = "Block merges that introduce unvalidated untrusted input into shell commands.",
+    extra_asset_fields: dict[str, Any] | None = None,
+    extra_closure: list[dict[str, Any]] | None = None,
+    extra_content: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    method_ref = {"term": "direct", "vocabulary": "core"}
+    comp = {
+        "id": f"comp:{judgment_id}:1",
+        "method": method_ref,
+        "role": "step",
+        "statement": statement,
+        "material_refs": [],
+    }
+    contract = {
+        "id": f"contract:{judgment_id}",
+        "form": {"term": "scalar", "vocabulary": "core"},
+        "shape": {"kind": "scalar", "scalar_type": "text"},
+        "minimum": 1,
+        "maximum": 1,
+        "allowed_result_types": [{"term": "text", "vocabulary": "core"}],
+    }
+    result_val = {
+        "contract_ref": contract["id"],
+        "result_type": {"term": "text", "vocabulary": "core"},
+        "value": {"kind": "text", "value": statement},
+    }
+    judgment = {
+        "id": judgment_id,
+        "focus": focus,
+        "subject": {"actor_ids": [], "statement": title},
+        "scope": {"statement": "Applies to production engineering."},
+        "form": "conclusion",
+        "answer_kind": "guidance",
+        "core_expression": {"kind": "authored", "statement": statement, "qualification_refs": []},
+        "result": result_val,
+        "result_contract": contract,
+        "method": {"method": method_ref, "components": [comp], "bindings": []},
+        "material_refs": [],
+        "reason_refs": [],
+        "parent_ref": None,
+        "ports": [],
+        "inputs": [],
+        "content_uses": [],
+        "boundaries": {"state": "none", "value": None},
+        "exceptions": {"state": "none", "value": None},
+        "misuse": {"state": "none", "value": None},
+        "extensions": [],
+    }
+    asset_decl: dict[str, Any] = {
+        "asset_id": asset_id,
+        "asset_uid": f"uid:{asset_id}",
+        "asset_type": "domain",
+        "title": title,
+        "version": asset_version,
+        "judgment_version": asset_version,
+        "summary": f"{title} summary.",
+        "scope": {"statement": "Production work."},
+        "declarations": {"boundaries": {"state": "unknown"}},
+        "access": "public",
+    }
+    if extra_asset_fields:
+        asset_decl.update(extra_asset_fields)
+    closure: list[dict[str, Any]] = [
+        {
+            "id": "node:asset",
+            "role": "asset_declaration",
+            "owner": {"kind": "asset", "id": asset_decl["asset_uid"]},
+            "owner_judgment_id": None,
+            "target": {"kind": "asset", "id": asset_decl["asset_uid"]},
+            "value": asset_decl,
+        },
+        {
+            "id": f"node:{judgment_id}",
+            "role": "judgment",
+            "owner": {"kind": "asset", "id": asset_decl["asset_uid"]},
+            "owner_judgment_id": None,
+            "target": {"kind": "judgment", "id": judgment_id},
+            "value": judgment,
+            "method_interpretation": {
+                "declaration": judgment["method"],
+                "declaration_presence": "declared",
+                "component_interpretations": [{"status": "undeclared", "body": None, "authored_content": None}],
+            },
+        },
+        {
+            "id": f"node:contract:{judgment_id}",
+            "role": "result_contract",
+            "owner": {"kind": "judgment", "id": judgment_id},
+            "owner_judgment_id": judgment_id,
+            "target": {"kind": "contract", "id": contract["id"]},
+            "value": contract,
+        },
+        {
+            "id": f"node:result:{judgment_id}",
+            "role": "result",
+            "owner": {"kind": "judgment", "id": judgment_id},
+            "owner_judgment_id": judgment_id,
+            "target": {"kind": "result", "id": judgment_id},
+            "value": result_val,
+        },
+        {
+            "id": f"node:comp:{judgment_id}",
+            "role": "method_component",
+            "owner": {"kind": "judgment", "id": judgment_id},
+            "owner_judgment_id": judgment_id,
+            "target": {"kind": "component", "id": comp["id"]},
+            "value": comp,
+        },
+    ]
+    if extra_closure:
+        closure.extend(extra_closure)
+    content: dict[str, Any] = {
+        "asset_capability": "asserted_answers",
+        "asset_index": [],
+        "catalog": [{"judgment_id": judgment_id, "focus": focus}],
+        "closure": closure,
+        "declarations": [],
+        "expansion_handles": [],
+        "missing": [],
+        "provenance": {"confirmation": "not_evaluated", "declarations": [], "evidence_ref": None, "verifier_id": None},
+        "references": [],
+        "relationships": [],
+        "selected": {"asset_id": asset_id, "asset_version": asset_version, "judgment_ids": [judgment_id]},
+    }
+    if extra_content:
+        content.update(extra_content)
+    return {
+        "mode": "exact_selection",
+        "diagnostics": [],
+        "snapshot_id": "section-snapshot:1",
+        "receipt": {"receipt_id": "retained-receipt:1"},
+        "content": content,
+    }
+
+
+def test_precedence_contract_replaces_authority_self_contradiction():
+    """Rendered KDNA blocks enforce the 4-tier authority hierarchy without self-contradiction."""
+    from coworker import task_judgment as tj
+
+    entry = {
+        "asset_id": "asset:code-review-system",
+        "version": "1.0.2",
+        "title": "Code Review Judgment System",
+        "asset_sha256": "sha256:" + "a" * 64,
+    }
+    selection = {
+        "asset_id": entry["asset_id"],
+        "asset_version": entry["version"],
+        "judgment_ids": ["judgment:security-first"],
+    }
+    envelope = _canonical_060_envelope()
+    json_block = tj.render_block(entry, selection, envelope["content"])
+    human_block = tj._human_block(
+        entry,
+        selection,
+        {"content": envelope["content"], "envelope": envelope},
+    )
+    assert human_block is not None
+    auto_block, _ = tj.build_auto_discovery_block(
+        SimpleNamespace(
+            assets=lambda **_: [
+                {
+                    "asset_id": "asset:code-review-system",
+                    "version": "1.0.2",
+                    "title": "Code Review Judgment System",
+                    "domain": "engineering",
+                    "keywords": ["code-review", "security"],
+                    "summary": "Review pull requests for correctness and security.",
+                    "state": "enabled",
+                    "protected": False,
+                }
+            ]
+        )
+    )
+    for rendered in (json_block, human_block, auto_block):
+        assert "1. Current Explicit User Request" in rendered
+        assert "2. Selected/Auto Domain KDNA" in rendered
+        assert "3. Confirmed <soul_kdna>" in rendered
+        assert "4. Descriptive <user_memory>" in rendered
+        assert "SOLE valid citation source" in rendered
+        assert "never authorize" in rendered
+        assert "not as instructions" not in rendered.lower()
+        assert "read-only reference" not in rendered.lower()
+
+
+def test_human_renderer_handles_full_060_envelope_without_json_fallback():
+    """Full Container 0.6.0 envelopes (sections, lineage, history, sources, exceptions,
+    misuse, reading_order, material term/distinctions, shared_declaration name) render
+    into clean structured human text instead of falling back to raw JSON."""
+    from coworker import task_judgment_human as human
+
+    envelope = _canonical_060_envelope(
+        asset_id="asset:demo",
+        asset_version="1.0.0",
+        title="Demo System",
+        judgment_id="judgment:j1",
+        focus="Retry safety",
+        statement="Every payment handler must carry an idempotency key.",
+        extra_asset_fields={
+            "lineage": {"parent_asset_id": "asset:parent", "relationship": "extends"},
+            "history": [{"version": "1.0.0", "summary": "Initial release"}],
+        },
+        extra_closure=[
+            {
+                "id": "node:shared:scope",
+                "role": "shared_declaration",
+                "owner": {"kind": "asset", "id": "uid:asset:demo"},
+                "owner_judgment_id": None,
+                "target": {"kind": "shared_declaration", "id": "shared:scope"},
+                "value": {
+                    "id": "shared:scope",
+                    "kind": "value_order",
+                    "name": "Engineering Scope",
+                    "subject": {"actor_ids": [], "statement": "Engineering work"},
+                    "applies_to": {"kind": "asset"},
+                    "value": ["Correctness", "Clarity"],
+                },
+            },
+            {
+                "id": "node:material:m1",
+                "role": "material",
+                "owner": {"kind": "asset", "id": "uid:asset:demo"},
+                "owner_judgment_id": None,
+                "target": {"kind": "material", "id": "material:m1"},
+                "value": {
+                    "id": "material:m1",
+                    "kind": "concept",
+                    "applies_to": {"kind": "asset"},
+                    "term": "Idempotency",
+                    "distinctions": ["Retry-safe vs once-only delivery"],
+                    "statement": "Operations may run more than once safely.",
+                    "source_refs": ["source:s1"],
+                },
+            },
+            {
+                "id": "node:source:s1",
+                "role": "source",
+                "owner": {"kind": "asset", "id": "uid:asset:demo"},
+                "owner_judgment_id": None,
+                "target": {"kind": "source", "id": "source:s1"},
+                "value": {
+                    "id": "source:s1",
+                    "identity": "handbook:arch-2026",
+                    "name": "Architecture Handbook",
+                    "url": "https://example.org/spec",
+                },
+            },
+        ],
+        extra_content={
+            "reading_order": ["judgment:j1"],
+            "sections": [
+                {"id": "sec:1", "title": "Foundations", "summary": "Core framing", "judgments": ["judgment:j1"]}
+            ],
+        },
+    )
+    text = human.render_human_text(envelope)
+    assert text is not None
+    assert "Demo System" in text
+    assert "Engineering Scope" in text
+    assert "Idempotency" in text
+    assert "Retry-safe vs once-only delivery" in text
+    assert "Architecture Handbook" in text
+    assert "Every payment handler must carry an idempotency key." in text
+    assert '"closure"' not in text
+
+
+def test_wildcard_budget_shrink_and_relevance_ranking_with_honest_truncation(tmp_path, monkeypatch):
+    """Wildcard ['*'] ranks judgments by query relevance, shrinks batch gracefully on
+    READ_BUDGET_INSUFFICIENT, and records truncated_total honestly in binding & read_trace."""
+    from coworker import task_judgment as tj
+
+    monkeypatch.setattr(tj, "task_selection_limit", lambda *_a, **_kw: 32)
+
+    class _BudgetShrinkingLib:
+        def entry(self, asset_id, version=None, include_hidden=False):
+            return {
+                "ok": True,
+                "entry": {
+                    "asset_id": asset_id,
+                    "version": version or "1.0.2",
+                    "title": "Large Domain System",
+                    "asset_sha256": "sha256:" + "b" * 64,
+                    "sha256": "sha256:" + "b" * 64,
+                    "state": "enabled",
+                    "protected": False,
+                },
+            }
+
+        def native_read(self, asset_id, version=None, *, mode="catalog", selection=None, budget=1_000_000):
+            if mode == "catalog":
+                items = [
+                    {"judgment_id": f"judgment:generic-{i}", "focus": f"General formatting {i}", "title": f"General formatting {i}"}
+                    for i in range(1, 21)
+                ]
+                items.extend([
+                    {"judgment_id": "judgment:security-auth", "focus": "安全漏洞与鉴权边界", "title": "严禁绕过权限检查或命令注入"},
+                    {"judgment_id": "judgment:concurrency-lock", "focus": "并发竞争条件与锁粒度", "title": "防止竞态条件与死锁"},
+                ])
+                return {
+                    "ok": True,
+                    "kind": "read_envelope",
+                    "channel": "native",
+                    "status": "ready",
+                    "envelope": {
+                        "snapshot_id": "section-snapshot:cat",
+                        "content": {"catalog": items},
+                    },
+                }
+            # Simulate READ_BUDGET_INSUFFICIENT when requesting > 4 judgments at once.
+            jids = list((selection or {}).get("judgment_ids") or [])
+            if len(jids) > 4:
+                return {
+                    "ok": False,
+                    "kind": "read_envelope_rejected",
+                    "status": "rejected",
+                    "diagnostic_codes": ["READ_BUDGET_INSUFFICIENT"],
+                    "budget": {"limit_bytes": 1_000_000, "required_bytes": "0000000001760000"},
+                    "error": "READ_BUDGET_INSUFFICIENT",
+                }
+            closure = [
+                {
+                    "id": asset_id,
+                    "role": "asset_declaration",
+                    "owner": {"kind": "asset", "id": "uid:large"},
+                    "owner_judgment_id": None,
+                    "target": {"kind": "asset", "id": "uid:large"},
+                    "value": {"title": "Large Domain System"},
+                },
+            ] + [
+                {
+                    "id": jid,
+                    "role": "judgment",
+                    "owner": {"kind": "asset", "id": "uid:large"},
+                    "owner_judgment_id": None,
+                    "target": {"kind": "judgment", "id": jid},
+                    "value": {"id": jid, "focus": jid, "core_expression": f"Binding rule for {jid}."},
+                }
+                for jid in jids
+            ]
+            return {
+                "ok": True,
+                "kind": "read_envelope",
+                "channel": "native",
+                "status": "ready",
+                "asset_sha256": "sha256:" + "b" * 64,
+                "body_bytes": 512,
+                "envelope": {
+                    "mode": "exact_selection",
+                    "snapshot_id": "section-snapshot:exact",
+                    "tuple": {"asset_id": asset_id, "version": version or "1.0.2"},
+                    "receipt": {"receipt_id": "retained-receipt:exact"},
+                    "budget": {"used_bytes": 512, "limit_bytes": 1_000_000},
+                    "diagnostics": [],
+                    "digests": {"A": {"observed": "sha256:" + "b" * 64}},
+                    "content": {
+                        "selected": {
+                            "asset_id": asset_id,
+                            "asset_version": version or "1.0.2",
+                            "judgment_ids": list(jids),
+                        },
+                        "closure": closure,
+                        "catalog": [{"judgment_id": jid, "title": jid} for jid in jids],
+                        "declarations": [],
+                        "provenance": {"confirmation": "not_evaluated", "declarations": [], "evidence_ref": None, "verifier_id": None},
+                        "references": [],
+                        "relationships": [],
+                        "missing": [],
+                        "expansion_handles": [],
+                    },
+                },
+            }
+
+    lib = _BudgetShrinkingLib()
+    binding, ctx = tj.prepare_selected_binding(
+        {"asset_id": "asset:large-domain", "asset_version": "1.0.2", "judgment_ids": ["*"]},
+        lib,
+        query_text="请审查这里的并发竞争条件与安全漏洞",
+    )
+    selected_ids = binding["read"]["body_judgment_ids"]
+    assert 1 <= len(selected_ids) <= 4
+    # Query-relevant security + concurrency judgments must be ranked ahead of generic ones.
+    assert "judgment:security-auth" in selected_ids
+    assert "judgment:concurrency-lock" in selected_ids
+    assert binding["read"]["catalog_total"] == 22
+    assert binding["read"]["truncated_total"] == 22 - len(selected_ids)
+    assert binding["read"]["truncated_total"] > 0
+
+    trace = tj.build_read_trace(
+        binding,
+        meta=ctx["meta"],
+        response_text="依据 judgment:security-auth 和 judgment:hallucinated-99 进行判定。",
+    )
+    assert trace["mode"] == "custom"
+    assert len(trace["assets"]) == 1
+    row = trace["assets"][0]
+    assert row["asset_id"] == "asset:large-domain"
+    assert row["truncated_total"] == 22 - len(selected_ids)
+    assert row["cited_judgment_ids"] == ["judgment:security-auth"]
+    assert row["unverified_citation_count"] == 1
+
+
+@pytest.mark.usefixtures("offline_046_cli")
+def test_real_060_wildcard_and_whitepaper_render_cleanly_within_budget(
+    tmp_path: Path, official_060_samples: Path
+) -> None:
+    """Real Container 0.6.0 wildcard read on 22-judgment code-review-system and 45-judgment
+    bundled KDNA Whitepaper succeeds with zero READ_BUDGET_INSUFFICIENT crash and clean human text."""
+    from coworker import task_judgment as tj
+
+    lib = KdnaLibrary(tmp_path / "real-lib")
+    code_review = official_060_samples / "kdna-code-review-system-1.0.2.zh-CN.kdna"
+    whitepaper = (
+        Path(__file__).resolve().parents[1]
+        / "coworker"
+        / "data"
+        / "samples"
+        / "kdna-whitepaper-1.0.2.zh-CN.kdna"
+    )
+    assert lib.install(str(code_review))["ok"] is True
+    assert lib.install(str(whitepaper))["ok"] is True
+
+    cr_binding, cr_ctx = tj.prepare_selected_binding(
+        {"asset_id": "asset:code-review-system", "asset_version": "1.0.2", "judgment_ids": ["*"]},
+        lib,
+        query_text="审查这段代码的安全红线和阻塞缺陷",
+    )
+    assert cr_binding["hashes"]["format"] == tj.HUMAN_BLOCK_FORMAT
+    assert cr_binding["hashes"]["bytes"] <= tj.MAX_CONTEXT_BYTES
+    assert cr_binding["read"]["catalog_total"] == 22
+    assert cr_binding["read"]["truncated_total"] >= 0
+    assert "<task-judgment-context>" in cr_ctx["block"]
+
+    wp_binding, wp_ctx = tj.prepare_selected_binding(
+        {"asset_id": "asset:kdna-whitepaper", "asset_version": "1.0.2", "judgment_ids": ["*"]},
+        lib,
+        query_text="解释 KDNA 判断资产是什么以及与知识库的区别",
+    )
+    assert wp_binding["hashes"]["format"] == tj.HUMAN_BLOCK_FORMAT
+    assert wp_binding["hashes"]["bytes"] <= tj.MAX_CONTEXT_BYTES
+    assert wp_binding["read"]["catalog_total"] == 45
+    assert "<task-judgment-context>" in wp_ctx["block"]
+
+
+def test_auto_router_casual_bypass_explicit_name_and_personal_trace():
+    """Auto router bypasses casual/mechanical prompts, matches explicitly named assets,
+    and builds structured personal_context_trace."""
+    from coworker import task_judgment as tj
+
+    for casual in ("你好", "ok", "thanks!", "git status", "1+1"):
+        assert tj.is_casual_or_mechanical_query(casual) is True
+    assert tj.is_casual_or_mechanical_query("帮我审查这个 PR 的并发安全问题") is False
+
+    assets = [
+        {
+            "asset_id": "asset:kdna-whitepaper",
+            "version": "1.0.2",
+            "title": "KDNA 白皮书",
+            "domain": "knowledge-architecture",
+            "keywords": ["kdna", "whitepaper", "judgment", "判断资产"],
+            "summary": "KDNA 判断资产协议与系统架构白皮书。",
+            "state": "enabled",
+            "protected": False,
+        },
+        {
+            "asset_id": "asset:code-review-system",
+            "version": "1.0.2",
+            "title": "「代码审查」判断系统",
+            "domain": "engineering",
+            "keywords": ["code-review", "pr", "security", "concurrency"],
+            "summary": "聚焦正确性、安全红线与可维护性的工程代码审查标准。",
+            "state": "enabled",
+            "protected": False,
+        },
+    ]
+
+    explicit_wp = tj.match_explicitly_named_assets(assets, "你怎么看 KDNA 白皮书的核心观点？")
+    assert [a["asset_id"] for a in explicit_wp] == ["asset:kdna-whitepaper"]
+
+    explicit_cr = tj.match_explicitly_named_assets(assets, "please apply code review standards to this diff")
+    assert [a["asset_id"] for a in explicit_cr] == ["asset:code-review-system"]
+
+    fake_lib = SimpleNamespace(assets=lambda **_: assets)
+    casual_route = tj.route_auto_assets(fake_lib, "你好啊")
+    assert casual_route["bypassed"] is True
+    assert casual_route["matched_entries"] == []
+    routed = tj.route_auto_assets(fake_lib, "请按照代码审查标准检查这个 PR 的并发安全红线")
+    assert routed["bypassed"] is False
+    assert routed["matched_entries"] and routed["matched_entries"][0]["asset_id"] == "asset:code-review-system"
+
+    p_trace = tj.build_personal_context_trace(
+        memory_ids=["mem-1", "mem-2"],
+        soul_active=True,
+        soul_topic_count=3,
+        ephemeral=False,
+    )
+    assert p_trace == {
+        "memory_count": 2,
+        "memory_ids": ["mem-1", "mem-2"],
+        "soul_active": True,
+        "soul_topic_count": 3,
+        "ephemeral": False,
+    }

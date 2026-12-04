@@ -98,6 +98,8 @@ def test_office_document_schema_compact_and_search_tools_never_spills(tmp_path: 
         "read_docx",
         "replace_docx_text",
         "read_xlsx",
+        "read_pptx",
+        "read_pdf",
     }
     spec_desc = params["spec"]["description"]
     for token in (

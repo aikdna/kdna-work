@@ -1,4 +1,4 @@
-import { test, expect } from "./fixtures";
+import { test, expect, mockCompanionReady, openWorkTool } from "./fixtures";
 
 // Rail top (owner direction 2026-09-16, step 3).
 //
@@ -10,6 +10,7 @@ import { test, expect } from "./fixtures";
 // EXISTING connectors panel.
 
 test("mode capsule is the identity; phone and notifications stay in the top tools", async ({ page }) => {
+  await mockCompanionReady(page);
   await page.goto("/");
   await expect(page.getByTestId("rail-brand")).toHaveCount(0);
   await expect(page.getByTestId("nav-tasks")).toHaveCount(0);
@@ -39,7 +40,7 @@ test("the primary action is a nav row, not the retired accent button", async ({ 
   // The row still starts a session, and still offers "start as a specific persona" behind ▾.
   await expect(page.getByLabel("Start with a specific persona")).toBeVisible();
   await newTask.click();
-  await expect(page.getByPlaceholder(/Turn these materials/)).toBeVisible();
+  await expect(page.getByTestId("composer-wrap").getByRole("textbox")).toBeVisible();
 });
 
 test("the rail carries the KDNA | WORK mode switch, and the connectors row opens the existing panel", async ({ page }) => {
@@ -62,7 +63,7 @@ test("the rail carries the KDNA | WORK mode switch, and the connectors row opens
   expect(order.brand).toBeLessThan(order.sw);
   expect(order.sw).toBeLessThan(order.row);
 
-  await page.getByTestId("nav-connectors").click();
+  await openWorkTool(page, "nav-connectors");
   // The EXISTING connectors surface: the same one the account menu opens, with both of its tabs.
   await expect(page.getByRole("navigation", { name: "Connectors" })).toBeVisible();
   await expect(page.getByText("MCP servers", { exact: true })).toBeVisible();

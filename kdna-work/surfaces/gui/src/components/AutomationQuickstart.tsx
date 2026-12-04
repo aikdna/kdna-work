@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  connectManaged,
   getConnectors,
   getRecentChannels,
   type Connector,
@@ -10,13 +9,10 @@ import {
 import { ConnectorBadge } from "../connectors/ConnectorIcon";
 import { ChannelPicker } from "./SubscriptionsChip";
 import { SelectMenu } from "./SelectMenu";
+import { AddConnectionModal } from "./connectors/AddConnectionModal";
 
-// The Automations quickstart (UX-DECISIONS §29): ONE template system. The former onboarding
-// recipe step (§24's role recipes) merged into the page's "Start from a template" grid — every
-// card carries §27's connector-dot vocabulary (brand = connected, grayscale = needs connecting);
-// picking a card expands the configure card below the grid: connect rows (with the lazy cloud
-// sign-in pane), channel-by-name, day × time, and the §25 consent line for write recipes.
-// The `ob-*` testids moved here with the machinery.
+// Templates reuse the same connector setup as the Connectors page and offer a
+// standing grant for recipes that post to a selected channel.
 
 // "When" = day choice × free time (owner call 2026-07-11); the cron assembles from the two.
 // Labels resolve from auto.cadence.* at render time (i18n).
@@ -163,12 +159,7 @@ export function AutomationQuickstart({
   const picked = TEMPLATES.find((t) => t.key === pickedKey) || null;
 
   const [connectors, setConnectors] = useState<Connector[]>([]);
-  const [pendingConn, setPendingConn] = useState<string | null>(null);
-  // §30 connect states: "opening" while the broker POST is in flight (the browser hasn't
-  // appeared yet), "waiting" once it has — the handoff strip explains the out-of-band finish.
-  const [connFlow, setConnFlow] = useState<{ name: string; phase: "opening" | "waiting" } | null>(
-    null,
-  );
+  const [connecting, setConnecting] = useState<Connector | null>(null);
   const [recent, setRecent] = useState<RecentChannel[]>([]);
   const [repo, setRepo] = useState("");
   const [channel, setChannel] = useState("");
@@ -180,8 +171,7 @@ export function AutomationQuickstart({
   const refresh = () => {
     getConnectors().then(setConnectors).catch(() => {});
   };
-  // Connector state drives the card dots, so load once up front; poll only while a template
-  // is being configured (connects and the cloud sign-in land out-of-band).
+  // Poll connector state while a recipe is open so out-of-band changes also show up.
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   useEffect(() => {
     refresh();
@@ -208,12 +198,6 @@ export function AutomationQuickstart({
   const channelLabel = channelName ? `#${channelName}` : channel;
   const channelWorkspace = pickedInfo?.workspace;
 
-  // The poll flipping a row to ✓ is what ends its waiting state.
-  useEffect(() => {
-    if (connFlow && connState(connFlow.name)?.connected) setConnFlow(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connectors]);
-
   // §30: the configure card scrolls into view on pick — it expands below the fold on
   // three-row grids and otherwise appears "nowhere".
   const cfgRef = useRef<HTMLDivElement | null>(null);
@@ -226,20 +210,6 @@ export function AutomationQuickstart({
     setDay(t.day);
     setTime(t.time);
     setConsent(true);
-    setConnFlow(null);
-  };
-
-  const startConnect = async (name: string) => {
-    setPendingConn(null);
-    setConnFlow({ name, phase: "opening" });
-    const res = await connectManaged(name).catch(() => ({ ok: false }));
-    if (!res.ok) {
-      setConnFlow(null);
-      setPendingConn(name);
-      return;
-    }
-    setConnFlow((f) => (f?.name === name ? { name, phase: "waiting" } : f));
-    refresh();
   };
 
   const create = () => {
@@ -264,13 +234,13 @@ export function AutomationQuickstart({
       ? t("auto.gateChannel")
       : "";
 
-  const label = "block text-[12px] text-muted mt-3 mb-1";
+  const label = "block text-caption text-muted mt-3 mb-1";
   const input =
-    "w-full px-3 py-2 rounded-lg border border-line bg-panel text-[13.5px] outline-none focus:border-accent";
+    "w-full px-3 py-2 rounded-lg border border-line bg-panel text-body outline-none focus:border-accent";
 
   return (
     <div className="automation-quickstart mb-4">
-      <div className="text-[11px] uppercase tracking-[0.05em] text-faint mb-2.5">
+      <div className="text-micro uppercase tracking-[0.05em] text-faint mb-2.5">
         {t("auto.fromTemplate")}
       </div>
       {/* Equal-height cards (owner ask 2026-07-12): 1fr rows + h-full — <button> grid items
@@ -281,15 +251,15 @@ export function AutomationQuickstart({
             key={tpl.key}
             data-testid={`qs-template-${tpl.key}`}
             className={
-              "h-full text-left rounded-tokcard border bg-panel p-4 flex flex-col gap-1.5 " +
+              "h-full text-left rounded-tokcard border bg-panel p-4 flex flex-col gap-1.5 transition-colors " +
               (pickedKey === tpl.key
                 ? "border-accent ring-2 ring-accentSoft"
                 : "border-line hover:border-lineStrong")
             }
             onClick={() => pick(tpl)}
           >
-            <span className="text-[13.5px] font-semibold">{t(tpl.titleKey)}</span>
-            <span className="text-[12px] text-muted leading-relaxed flex-1">{t(tpl.blurbKey)}</span>
+            <span className="text-body font-medium text-ink">{t(tpl.titleKey)}</span>
+            <span className="text-caption text-muted leading-relaxed flex-1">{t(tpl.blurbKey)}</span>
             <span className="flex items-center gap-1.5 mt-1">
               {tpl.conns.map((c) => {
                 const cs = connState(c.name);
@@ -308,7 +278,7 @@ export function AutomationQuickstart({
                   </span>
                 );
               })}
-              <span className="text-[11px] text-faint ml-0.5">
+              <span className="text-micro text-faint ml-0.5">
                 {tpl.conns.length === 0 ? t("auto.noConnsCadence", { cadence: t(`auto.cadence.${tpl.day}`) }) : t(`auto.cadence.${tpl.day}`)}
               </span>
             </span>
@@ -324,82 +294,51 @@ export function AutomationQuickstart({
         >
           {/* §30: the card names its template — without this it starts abruptly after the grid. */}
           <div className="flex items-baseline gap-2 pb-2.5 mb-1 border-b border-line">
-            <span className="text-[11px] uppercase tracking-[0.05em] text-accent font-semibold">
+            <span className="text-micro uppercase tracking-[0.05em] text-accent font-semibold">
               {t("auto.qsSetup")}
             </span>
-            <span className="text-[14px] font-semibold">{t(picked.titleKey)}</span>
-            <span className="ml-auto text-[12px] text-faint max-sm:hidden">
+            <span className="text-body font-semibold">{t(picked.titleKey)}</span>
+            <span className="ml-auto text-caption text-faint max-sm:hidden">
               {picked.conns.length ? t("auto.cfgFull") : t("auto.cfgShort")} ·{" "}
               {t(`auto.cadence.${picked.day}`)}
             </span>
           </div>
           {picked.conns.map(({ name, whyKey }) => {
             const c = connState(name);
-            const flow = connFlow?.name === name ? connFlow : null;
             return (
               <div key={name} className="border-b border-line last:border-b-0">
                 <div className="flex items-center gap-3 py-2.5">
                   {c && <ConnectorBadge connector={c} size={26} title={c.title} />}
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[13.5px] font-medium">{c?.title || name}</span>
+                    <span className="block text-body font-medium">{c?.title || name}</span>
                     <span className="block text-caption text-faint">{t(whyKey)}</span>
                   </span>
                   {c?.connected ? (
-                    <span className="text-[12.5px] text-ok">{t("auto.qsConnected")}</span>
-                  ) : flow ? (
-                    <span className="inline-flex items-center gap-2 text-[12px] text-muted">
-                      <Spinner />
-                      {flow.phase === "opening"
-                        ? t("auto.qsOpeningBrowser")
-                        : t("auto.qsWaitingFor", { name: c?.title || name })}
-                    </span>
-                  ) : (
+                    <span className="text-caption text-ok">{t("auto.qsConnected")}</span>
+                  ) : c ? (
                     <button
-                      className="px-3.5 py-1 rounded-full border border-line text-[12.5px] hover:bg-paper"
-                      onClick={() => startConnect(name)}
+                      className="px-3.5 py-1 rounded-full border border-line text-caption hover:bg-paper"
+                      onClick={(event) => {
+                        event.currentTarget.focus({ preventScroll: true });
+                        setConnecting(c);
+                      }}
                       data-testid={`ob-connect-${name}`}
                     >
                       {t("conn.connect")}
                     </button>
-                  )}
+                  ) : null}
                 </div>
-                {/* §30 handoff strip: the flow finishes out-of-band in the browser — say so,
-                    and let Cancel clear the LOCAL state (the browser tab is the user's). */}
-                {flow?.phase === "waiting" && (
-                  <div
-                    className="flex items-start gap-2 bg-accentSoft/50 rounded-lg px-3 py-2 mb-2.5 text-[12px] text-muted"
-                    data-testid="ob-connect-wait"
-                  >
-                    <span>↗</span>
-                    <span className="flex-1 min-w-0">
-                      <b className="text-ink font-medium">
-                        {t("auto.qsFinish", { name: c?.title || name })}
-                      </b>{" "}
-                      {t("auto.qsFinishSub")}
-                    </span>
-                    <button
-                      className="text-faint underline hover:text-muted shrink-0"
-                      onClick={() => setConnFlow(null)}
-                      data-testid="ob-connect-cancel"
-                    >
-                      {t("common.cancel")}
-                    </button>
-                  </div>
-                )}
               </div>
             );
           })}
 
-          {pendingConn && (
-            <div
-              className="bg-accentSoft/50 rounded-xl px-4 py-3 mt-3 text-[12.5px] text-muted"
-              data-testid="ob-cloudpane"
-            >
-              <span className="block text-[13px] text-ink font-medium">
-                {t("shell.accountPending")}
-              </span>
-              {t("shell.accountPendingBlurb")}
-            </div>
+          {connecting && (
+            <AddConnectionModal
+              c={connecting}
+              cloud={null}
+              onChanged={refresh}
+              onClose={() => setConnecting(null)}
+            />
           )}
 
           {allConnected && (
@@ -429,7 +368,7 @@ export function AutomationQuickstart({
                       }
                     />
                   </div>
-                  <p className="text-[11px] text-warnInk mt-1">
+                  <p className="text-micro text-warnInk mt-1">
                     {t("auto.botMemberHint")}
                   </p>
                 </>
@@ -445,7 +384,7 @@ export function AutomationQuickstart({
                   />
                 </div>
                 <input
-                  className="w-28 px-3 py-2 rounded-lg border border-line bg-panel text-[13.5px] outline-none focus:border-accent"
+                  className="w-28 px-3 py-2 rounded-lg border border-line bg-panel text-body outline-none focus:border-accent"
                   type="time"
                   aria-label={t("auto.time")}
                   value={time}
@@ -467,7 +406,7 @@ export function AutomationQuickstart({
                 </>
               )}
               {picked.consent ? (
-                <label className="flex items-start gap-2.5 mt-3.5 text-[12.5px] text-muted select-none">
+                <label className="flex items-start gap-2.5 mt-3.5 text-caption text-muted select-none">
                   <input
                     type="checkbox"
                     className="mt-0.5"
@@ -485,7 +424,7 @@ export function AutomationQuickstart({
                   </span>
                 </label>
               ) : picked.conns.length > 0 ? (
-                <p className="text-[12.5px] text-muted mt-3">
+                <p className="text-caption text-muted mt-3">
                   {t("auto.qsReadOnlyPre")}<b className="text-ink">{t("auto.qsReadOnlyBold")}</b>{t("auto.qsReadOnlyPost")}
                 </p>
               ) : null}
@@ -494,7 +433,7 @@ export function AutomationQuickstart({
 
           <div className="flex items-center gap-3 mt-4">
             <button
-              className="text-[12.5px] text-faint hover:text-muted"
+              className="text-caption text-faint hover:text-muted"
               onClick={() => setPickedKey(null)}
             >
               {t("common.cancel")}
@@ -506,10 +445,7 @@ export function AutomationQuickstart({
               </span>
             )}
             <button
-              className={
-                (gateHint ? "" : "ml-auto ") +
-                "px-5 py-2 rounded-full bg-ink text-panel text-[13px] disabled:opacity-40"
-              }
+              className={(gateHint ? "" : "ml-auto ") + "work-home-cta"}
               disabled={busy || !allConnected || (picked.needsChannel && !channel)}
               onClick={create}
               data-testid="ob-create"

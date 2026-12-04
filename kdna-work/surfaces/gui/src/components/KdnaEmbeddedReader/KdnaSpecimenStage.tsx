@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import {
   mountSpecimenView,
@@ -11,12 +11,15 @@ import {
   type WholeView,
 } from "../../kdna-reader-core";
 import { sanitizeReaderHtml } from "./sanitizeReaderHtml";
+import { useReaderViewStyle } from "./ReaderViewStyleSettings";
 
 /**
- * Thin React shell over `kdna-reader-core`'s pure Canvas 2D 3D double-helix
- * / prism / astrolabe specimen renderer. Supports progressive profile
- * hydration, theme/language sync, locus focus tracking, and direct handoff to
- * either full judgment reading or Work's "Start task with this judgment".
+ * Thin React shell over `kdna-reader-core`'s v0.3.7 WebGL 8-style Atlas engine
+ * (with Canvas 2D fallback). Supports unified seamless backdrop, 3-axis scrub
+ * (barcode + dual-curve waveform + 4 vertical gene bands), fixed-anchor left
+ * telemetry focus card, in-app fullscreen (`Esc` exits fullscreen first),
+ * progressive off-main-thread profile hydration, live theme + viewStyle sync,
+ * and direct handoff to Judgment reading via `onOpenJudgment`.
  */
 export function KdnaSpecimenStage({
   asset,
@@ -24,32 +27,30 @@ export function KdnaSpecimenStage({
   cachedJudgments,
   session,
   theme,
+  viewStyle,
   language,
   onInspectJudgment,
-  onStartTaskWithJudgment,
+  onFocusedJudgmentChange,
 }: {
   asset: AssetView;
   whole: WholeView | null;
   cachedJudgments: Map<string, JudgmentView>;
   session: ReadSession<unknown> | null;
   theme: string;
+  viewStyle?: string;
   language: ReaderLanguage;
   onInspectJudgment: (judgmentId: string) => void;
-  onStartTaskWithJudgment?: (judgmentId: string, question: string) => void;
+  onFocusedJudgmentChange?: (judgmentId: string | null) => void;
 }) {
   const { t } = useTranslation();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<SpecimenController | null>(null);
-  const [focusedId, setFocusedId] = useState<string | null>(asset.catalog?.[0]?.id ?? null);
+  const { activeViewStyle } = useReaderViewStyle();
+  const effectiveViewStyle = viewStyle || activeViewStyle;
 
-  const focusedEntry = useMemo(
-    () => (focusedId ? asset.catalog.find((row) => row.id === focusedId) ?? null : null),
-    [asset.catalog, focusedId],
-  );
-
-  // Keep latest callbacks accessible without remounting the Canvas loop.
-  const callbacksRef = useRef({ onInspectJudgment, session });
-  callbacksRef.current = { onInspectJudgment, session };
+  // Keep latest callbacks accessible without remounting the WebGL/Canvas loop.
+  const callbacksRef = useRef({ onInspectJudgment, onFocusedJudgmentChange, session });
+  callbacksRef.current = { onInspectJudgment, onFocusedJudgmentChange, session };
 
   useEffect(() => {
     const host = hostRef.current;
@@ -73,7 +74,7 @@ export function KdnaSpecimenStage({
         },
         {
           onInspectJudgment: (judgmentId: string) => {
-            setFocusedId(judgmentId);
+            callbacksRef.current.onFocusedJudgmentChange?.(judgmentId);
             const currentSession = callbacksRef.current.session;
             if (!currentSession) return;
             void currentSession
@@ -88,6 +89,9 @@ export function KdnaSpecimenStage({
               })
               .catch(() => {});
           },
+          onOpenJudgment: (judgmentId: string) => {
+            callbacksRef.current.onInspectJudgment(judgmentId);
+          },
         },
       );
     } catch {
@@ -95,26 +99,21 @@ export function KdnaSpecimenStage({
     }
     controllerRef.current = controller;
 
-    // Track focused locus from specimen barcode / canvas clicks so the Work
-    // quick-action bar reflects the exact node the user clicked on the helix.
-    const syncActiveLocus = () => {
-      const activeBar = host.querySelector<HTMLElement>(".specimen-vbar.is-active");
-      const idx = activeBar ? Number(activeBar.dataset.specimenIdx) : 0;
-      if (idx > 0 && idx <= asset.catalog.length) {
-        setFocusedId(asset.catalog[idx - 1].id);
+    // Capture-phase Esc handler ensures exiting 3D Atlas fullscreen always takes
+    // precedence over outer Work chrome / modal Escape listeners.
+    const onCaptureKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (typeof document !== "undefined" && document.documentElement?.dataset?.specimenFs === "true") {
+        event.preventDefault();
+        event.stopPropagation();
+        controllerRef.current?.setFullscreen?.(false, { restoreFocus: true });
       }
     };
-    const onDoubleClick = (event: MouseEvent) => {
-      const bar = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-specimen-idx]");
-      const idx = bar ? Number(bar.dataset.specimenIdx) : 0;
-      if (idx > 0 && idx <= asset.catalog.length) {
-        callbacksRef.current.onInspectJudgment(asset.catalog[idx - 1].id);
-      }
-    };
-    host.addEventListener("click", syncActiveLocus, { signal: abort.signal });
-    host.addEventListener("dblclick", onDoubleClick, { signal: abort.signal });
+    if (typeof window !== "undefined") {
+      window.addEventListener("keydown", onCaptureKeyDown, { capture: true, signal: abort.signal });
+    }
 
-    // Progressive off-main-thread hydration of undecoded specimen profiles.
+    // Progressive off-main-thread hydration of undecoded specimen profiles (including lead statements).
     const currentSession = callbacksRef.current.session;
     if (controller && currentSession && typeof currentSession.readSpecimenProfiles === "function") {
       const queue = controller.hydrationQueue();
@@ -153,7 +152,7 @@ export function KdnaSpecimenStage({
     };
   }, [asset, language]);
 
-  // Push fresh whole / judgment cache updates into the live canvas without resetting rotation.
+  // Push fresh whole / judgment cache updates into the live WebGL stage without resetting rotation.
   useEffect(() => {
     controllerRef.current?.updateSnapshot({
       asset,
@@ -162,43 +161,19 @@ export function KdnaSpecimenStage({
     });
   }, [asset, whole, cachedJudgments]);
 
-  // Sync light/dark theme changes immediately into the Canvas palette.
+  // Sync both light/dark theme and L1-L4/D1-D4 viewStyle changes immediately into the Atlas.
   useEffect(() => {
     controllerRef.current?.updateTheme();
-  }, [theme]);
+  }, [theme, effectiveViewStyle]);
 
   return (
-    <section className="kdna-specimen-shell" data-testid="kdna-reader-specimen-stage" aria-label={t("kdnaReader.specimenHeading")}>
+    <section
+      className="kdna-specimen-shell"
+      data-testid="kdna-reader-specimen-stage"
+      data-view-style-active={effectiveViewStyle}
+      aria-label={t("kdnaReader.specimenHeading")}
+    >
       <div ref={hostRef} data-testid="kdna-reader-specimen-host" />
-      {focusedEntry && (
-        <div className="kdna-specimen-focus-bar" data-testid="kdna-specimen-focus-bar">
-          <div>
-            <span className="kdna-reader-pill is-accent">{t("kdnaReader.specimenSelectedLabel")}</span>{" "}
-            <strong>{focusedEntry.question}</strong>
-            <p className="reading-note">{t("kdnaReader.specimenHint")}</p>
-          </div>
-          <div className="kdna-reader-workbar-actions">
-            <button
-              type="button"
-              className="kdna-reader-btn"
-              data-testid="kdna-specimen-open-judgment"
-              onClick={() => onInspectJudgment(focusedEntry.id)}
-            >
-              {t("kdnaReader.specimenInspect")}
-            </button>
-            {onStartTaskWithJudgment && (
-              <button
-                type="button"
-                className="kdna-reader-btn is-primary"
-                data-testid="kdna-specimen-start-task"
-                onClick={() => onStartTaskWithJudgment(focusedEntry.id, focusedEntry.question)}
-              >
-                {t("kdnaReader.specimenStartTask")}
-              </button>
-            )}
-          </div>
-        </div>
-      )}
     </section>
   );
 }

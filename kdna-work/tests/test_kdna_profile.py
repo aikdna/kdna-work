@@ -18,13 +18,7 @@ from pathlib import Path
 from coworker.tools import kdna_core
 from coworker.tools.kdna_activation import KdnaActivationStore
 
-SAMPLE = (
-    Path(__file__).resolve().parents[1]
-    / "coworker"
-    / "data"
-    / "samples"
-    / "judgment.kdna"
-)
+SAMPLE = Path(__file__).resolve().parents[2] / "e2e-workspace" / "judgment.kdna"
 
 
 def test_switch_currently_resolves_to_compact():

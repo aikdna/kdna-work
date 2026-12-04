@@ -146,7 +146,7 @@ function assetEntryBody(row,{headingLevel=5,inDirectory=false,sourceLabels=null}
     return inDirectory?body+entryDirectoryMeta(entry,'material',sourceLabels):body;
   }
   if(entry.data&&kind==='shared_declaration'){
-    const reading=entry.kind==='value_order'?`<ol class="reading-bullets">${entry.statements.map(text=>`<li>${E(text)}</li>`).join('')}</ol>`:entry.kind==='role'?Object.entries({actsAs:t('承担的角色'),doesNotActAs:t('不承担的角色'),responsibility:t('责任说明')}).map(([key,label])=>`<h${headingLevel}>${label}</h${headingLevel}>${globalReading(entry.role[key])}`).join(''):entry.statements.map(para).join('');
+    const reading=entry.kind==='value_order'?`<ol class="reading-bullets reading-priority-list">${entry.statements.map(text=>`<li>${E(text)}</li>`).join('')}</ol>`:entry.kind==='role'?`<div class="reading-role-grid">${Object.entries({actsAs:t('承担的角色'),doesNotActAs:t('不承担的角色'),responsibility:t('责任说明')}).map(([key,lbl])=>`<div class="reading-role-card" data-role-part="${E(key)}"><h${headingLevel}>${lbl}</h${headingLevel}>${globalReading(entry.role[key])}</div>`).join('')}</div>`:entry.statements.map(para).join('');
     return inDirectory?reading+entryDirectoryMeta(entry,'shared_declaration',sourceLabels):reading;
   }
   if(row.body)return expansionReadView(row.body,t('读取内容'),{titleShown:title});
@@ -197,7 +197,7 @@ function globalRestriction(row,kind){
   const localExceptions=(row.authorizedExceptions||[]).filter(exception=>exception.scope?.kind!=='asset');
   if(localExceptions.length)reading+=`<details class="reading-disclosure" data-state-key="asset:boundary-exceptions:${E(row.id)}"><summary>${t('这条限制允许的局部例外')}</summary>${localExceptions.map(exception=>currentTree(exception.content)).join('')}</details>`;
   const summaryLabel=kind==='exceptions'?t('查看例外声明与适用范围'):kind==='misuse'?t('查看提醒声明与适用范围'):t('查看限制声明与适用范围');
-  return `<article class="reading-current-entry">${reading}<details class="reading-disclosure" data-state-key="asset:restriction:${E(row.id)}"><summary>${E(summaryLabel)}</summary>${currentTree(row.content)}</details></article>`;
+  return `<article class="reading-current-entry reading-guard-card" data-guard-kind="${E(kind)}">${reading}<details class="reading-disclosure" data-state-key="asset:restriction:${E(row.id)}"><summary>${E(summaryLabel)}</summary>${currentTree(row.content)}</details></article>`;
 }
 const uniqueCurrentRows=rows=>[...new Map(rows.filter(row=>typeof row?.id==='string').map(row=>[row.id,row])).values()];
 function globalReading(declaration){
@@ -268,59 +268,67 @@ function currentPage(page,asset,whole){
   const d=asset.declarations;
   if(!whole)return `<div class="asset-view-panel reading-page" id="assetViewPanel" role="tabpanel" aria-labelledby="page-${E(page)}"><div class="reading-document">${empty(t('本页材料尚未读取成功。请重新打开文件后再试。'))}</div></div>`;
   let html='';
-  const fileSection=(id,title,body)=>section(id,title,`<div class="file-section-content">${body}</div>`,'file-dossier-section');
+  let secNum=0;
+  const editorialSection=(id,title,content,{cls='',count=null}={})=>{
+    secNum+=1;
+    const numStr=String(secNum).padStart(2,'0');
+    return `<section class="reading-section reading-editorial-section ${cls}" id="reading-${id}"><header class="reading-section-rail"><span class="reading-section-num" aria-hidden="true">${numStr}</span><h3>${E(title)}</h3>${count!=null?`<span class="reading-section-count">${E(String(count))}</span>`:''}</header><div class="reading-section-body">${content}</div></section>`;
+  };
+  const fileSection=(id,title,body)=>editorialSection(id,title,`<div class="file-section-content">${body}</div>`,{cls:'file-dossier-section'});
   if(page==='kernel'){
     const purpose=asset.data?.assetDeclaration?.kernel?.purpose;
     const purposeText=purpose?.kind==='authored'?purpose.statement:null;
-    html+=section('foundations',t('共同的问题'),globalReading(d.highestQuestion)+(typeof purposeText==='string'&&purposeText!==asset.summary?`<h4>${t('共同用途')}</h4>${para(purposeText)}`:''));
+    const heroBody=`<div class="reading-hero-question">${globalReading(d.highestQuestion)}</div>`+(typeof purposeText==='string'&&purposeText!==asset.summary?`<div class="reading-hero-purpose"><h4>${t('共同用途')}</h4>${para(purposeText)}</div>`:'');
+    html+=editorialSection('foundations',t('共同的问题'),heroBody,{cls:'reading-section-hero'});
     const shared=uniqueCurrentRows(whole.sharedDeclarations||[]),globalShared=shared.filter(row=>entryScope(row)?.kind==='asset'&&loadedEntry(row).kind!=='role');
-    if(globalShared.length)html+=section('shared',t('共同认识与取舍'),globalShared.map((row,index)=>assetEntry(row,'shared_declaration',{index,total:globalShared.length})).join(''));
+    if(globalShared.length)html+=editorialSection('shared',t('共同认识与取舍'),`<div class="reading-card-grid">${globalShared.map((row,index)=>assetEntry(row,'shared_declaration',{index,total:globalShared.length})).join('')}</div>`,{count:globalShared.length});
     const unreadShared=shared.filter(row=>!loadedEntry(row).data);
-    if(unreadShared.length)html+=section('shared-index',t('共享声明'),para(t('展开后可查看声明正文、主体及适用范围。'))+unreadShared.map((row,index)=>assetEntry(row,'shared_declaration',{collapsed:true,index,total:unreadShared.length})).join(''));
-    if(d.cohesion&&d.cohesion.state!=='absent')html+=section('cohesion',t('组合说明'),globalReading(d.cohesion));
+    if(unreadShared.length)html+=editorialSection('shared-index',t('共享声明'),para(t('展开后可查看声明正文、主体及适用范围。'))+unreadShared.map((row,index)=>assetEntry(row,'shared_declaration',{collapsed:true,index,total:unreadShared.length})).join(''),{count:unreadShared.length});
+    if(d.cohesion&&d.cohesion.state!=='absent')html+=editorialSection('cohesion',t('组合说明'),globalReading(d.cohesion));
     // Unclaimed or multiply-used materials are not automatically global.
     const materialRows=uniqueCurrentRows([...(whole.materialEntries||[]),...(whole.materials||[]),...(whole.assetMaterials||[]),...(whole.definitions||[])]);
     const globalMaterials=materialRows.filter(row=>entryScope(row)?.kind==='asset');
     const foundations=globalMaterials.filter(row=>['foundation','premise'].includes(loadedEntry(row).kind));
-    if(foundations.length)html+=section('basis',t('共同基础'),foundations.map((row,index)=>assetEntry(row,'material',{index,total:foundations.length})).join(''));
+    if(foundations.length)html+=editorialSection('basis',t('共同基础'),`<div class="reading-card-grid">${foundations.map((row,index)=>assetEntry(row,'material',{index,total:foundations.length})).join('')}</div>`,{count:foundations.length});
     const definitions=globalMaterials.filter(row=>loadedEntry(row).kind==='definition');
-    if(definitions.length)html+=section('concepts',t('关键概念'),definitions.map((row,index)=>assetEntry(row,'material',{index,total:definitions.length})).join(''));
+    if(definitions.length)html+=editorialSection('concepts',t('关键概念'),`<div class="reading-card-grid">${definitions.map((row,index)=>assetEntry(row,'material',{index,total:definitions.length})).join('')}</div>`,{count:definitions.length});
     const known=new Set(globalMaterials.map(row=>JSON.stringify(row.target||{kind:'material',id:row.id})));
     const foundationEntries=(whole.foundationEntries||[]).filter(row=>!known.has(JSON.stringify(row.target)));
-    if(foundationEntries.length)html+=section('basis-index',t('内核引用的基础'),foundationEntries.map((row,index)=>assetEntry(row,'material',{index,total:foundationEntries.length})).join(''));
-    if(materialRows.some(row=>!loadedEntry(row).data))html+=getLanguage()==='en'?`<p class="reading-note">Further unexpanded materials and their scopes can be viewed in the <a href="#page=file" data-page="file">${t('文件的材料目录')}</a>.</p>`:`<p class="reading-note">${t('另有尚未展开的材料，其定义及适用范围可在')}<a href="#page=file" data-page="file">${t('文件的材料目录')}</a>${t('中查看')}。</p>`;
+    if(foundationEntries.length)html+=editorialSection('basis-index',t('内核引用的基础'),`<div class="reading-card-grid">${foundationEntries.map((row,index)=>assetEntry(row,'material',{index,total:foundationEntries.length})).join('')}</div>`,{count:foundationEntries.length});
+    if(materialRows.some(row=>!loadedEntry(row).data))html+=getLanguage()==='en'?`<p class="reading-note reading-editorial-note">Further unexpanded materials and their scopes can be viewed in the <a href="#page=file" data-page="file">${t('文件的材料目录')}</a>.</p>`:`<p class="reading-note reading-editorial-note">${t('另有尚未展开的材料，其定义及适用范围可在')}<a href="#page=file" data-page="file">${t('文件的材料目录')}</a>${t('中查看')}。</p>`;
     const dependencies=uniqueCurrentRows(whole.dependencies||[]),relations=uniqueCurrentRows(whole.relations||[]);
     if(dependencies.length){
       const groups=[['required',t('必要依赖'),dependencies.filter(row=>row.data?.required===true)],['optional',t('按需依赖'),dependencies.filter(row=>row.data?.required===false)],['unspecified',t('本次读取未提供依赖性质'),dependencies.filter(row=>typeof row.data?.required!=='boolean')]];
-      html+=section('dependencies',t('议题之间的依赖'),`<details class="reading-disclosure" data-state-key="asset:dependencies" data-asset-dependencies><summary>${t('查看全部')} ${uiCount(dependencies.length)}</summary>${groups.filter(([, ,rows])=>rows.length).map(([kind,title,rows])=>`<section class="reading-dependency-group" data-dependency-kind="${kind}"><h4>${title} · ${uiCount(rows.length)}</h4>${rows.map(row=>currentDependency(row,asset)).join('')}</section>`).join('')}</details>`);
+      html+=editorialSection('dependencies',t('议题之间的依赖'),`<details class="reading-disclosure" data-state-key="asset:dependencies" data-asset-dependencies><summary>${t('查看全部')} ${uiCount(dependencies.length)}</summary>${groups.filter(([, ,rows])=>rows.length).map(([kind,title,rows])=>`<section class="reading-dependency-group" data-dependency-kind="${kind}"><h4>${title} · ${uiCount(rows.length)}</h4>${rows.map(row=>currentDependency(row,asset)).join('')}</section>`).join('')}</details>`,{count:dependencies.length});
     }
-    if(relations.length)html+=section('relations',t('议题关系'),`<details class="reading-disclosure" data-state-key="asset:relations"><summary>${t('议题关系')} · ${uiCount(relations.length)}</summary>${relations.map(row=>relationCardView(row,asset)).join('')}</details>`);
+    if(relations.length)html+=editorialSection('relations',t('议题关系'),`<details class="reading-disclosure" data-state-key="asset:relations"><summary>${t('议题关系')} · ${uiCount(relations.length)}</summary><div class="reading-relations-grid">${relations.map(row=>relationCardView(row,asset)).join('')}</div></details>`,{count:relations.length});
   }else if(page==='boundary'){
     const restrictions=whole.restrictions||d;
     const notes=[],limits=[['boundaries',t('全局限制')],['exceptions',t('全局例外')],['misuse',t('全局误用提醒')]].map(([key,title])=>{
       const declaration=restrictions[key];if(!declaration)return '';
-      if(declaration.items?.length)return `<h4>${title}</h4>${declaration.items.map(row=>globalRestriction(row,key)).join('')}`;
-      if(declaration.state==='provided'&&declaration.content)return `<h4>${title}</h4>${globalReading(declaration)}`;
+      if(declaration.items?.length)return `<div class="reading-guard-group" data-guard-kind="${E(key)}"><h4>${title}</h4><div class="reading-guard-list">${declaration.items.map(row=>globalRestriction(row,key)).join('')}</div></div>`;
+      if(declaration.state==='provided'&&declaration.content)return `<div class="reading-guard-group" data-guard-kind="${E(key)}"><h4>${title}</h4><div class="reading-guard-card" data-guard-kind="${E(key)}">${globalReading(declaration)}</div></div>`;
       const note=declarationNote(declaration,title);if(note)notes.push(note);return '';
     }).join('');
-    html+=section('scope',t('整份作品的适用范围'),globalReading(d.scope)+(notes.length?`<p class="reading-note">${E(notes.join(getLanguage()==='en'?' ':''))}</p>`:'')+`<p class="reading-note">${E(sentence(t('使用具体判断时，请查看它自身的条件与边界')))}</p>`);
-    if(limits)html+=section('responsibilities',t('整份作品的限制'),limits);
+    html+=editorialSection('scope',t('整份作品的适用范围'),`<div class="reading-scope-panel">${globalReading(d.scope)}</div>`+(notes.length?`<p class="reading-note">${E(notes.join(getLanguage()==='en'?' ':''))}</p>`:'')+`<p class="reading-note">${E(sentence(t('使用具体判断时，请查看它自身的条件与边界')))}</p>`);
+    if(limits)html+=editorialSection('responsibilities',t('整份作品的限制'),limits);
     const roles=(whole.sharedDeclarations||[]).filter(row=>entryScope(row)?.kind==='asset'&&loadedEntry(row).kind==='role');
-    if(roles.length)html+=section('roles',t('角色与责任'),roles.map((row,index)=>assetEntry(row,'shared_declaration',{index,total:roles.length,hideTitle:roles.length===1})).join(''));
+    if(roles.length)html+=editorialSection('roles',t('角色与责任'),roles.map((row,index)=>assetEntry(row,'shared_declaration',{index,total:roles.length,hideTitle:roles.length===1})).join(''));
     const unreadRoles=(whole.sharedDeclarations||[]).filter(row=>{
       const entry=loadedEntry(row);
       if(entry.data)return false;
       const declaredKind=entry.kind||row.kind||row.indexData?.kind;
       return !declaredKind||declaredKind==='role';
     });
-    if(unreadRoles.length)html+=section('role-index',t('共享声明中的角色与适用范围'),unreadRoles.map((row,index)=>assetEntry(row,'shared_declaration',{collapsed:true,index,total:unreadRoles.length})).join(''));
-    if(asset.contentRisk?.state==='provided')html+=section('risk',t('作者声明的内容风险'),para(t(asset.contentRisk.label)));
+    if(unreadRoles.length)html+=editorialSection('role-index',t('共享声明中的角色与适用范围'),unreadRoles.map((row,index)=>assetEntry(row,'shared_declaration',{collapsed:true,index,total:unreadRoles.length})).join(''),{count:unreadRoles.length});
+    if(asset.contentRisk?.state==='provided')html+=editorialSection('risk',t('作者声明的内容风险'),`<div class="reading-guard-card" data-guard-kind="misuse">${para(t(asset.contentRisk.label))}</div>`);
   }else if(page==='experience'){
     const examples=whole.examples||[];
     const observedCount=examples.filter(row=>exampleKindOf(row)==='observed').length;
     const illustrativeCount=examples.filter(row=>exampleKindOf(row)==='illustrative').length;
     const filterBar=observedCount>0&&illustrativeCount>0?`<div class="reading-example-filters" role="group" aria-label="${E(t('筛选示例类别'))}" data-example-filters><button type="button" class="reading-filter-pill is-active" data-example-filter="all" aria-pressed="true">${E(t('全部'))} <span class="reading-filter-count">${examples.length}</span></button><button type="button" class="reading-filter-pill" data-example-filter="observed" aria-pressed="false">${E(t('真实观察'))} <span class="reading-filter-count">${observedCount}</span></button><button type="button" class="reading-filter-pill" data-example-filter="illustrative" aria-pressed="false">${E(t('说明性情境'))} <span class="reading-filter-count">${illustrativeCount}</span></button></div><p class="reading-note" data-example-filter-empty hidden>${E(t('当前筛选下没有示例。'))}</p>`:'';
-    html+=section('cases',t('具体示例'),`${filterBar}${examples.map(row=>currentExpansion(row,'example')).join('')||empty(t('本次读取没有提供示例。'))}`,'reading-cases');
+    const cardsHtml=examples.length?`<div class="reading-card-grid reading-example-grid">${examples.map(row=>currentExpansion(row,'example')).join('')}</div>`:empty(t('本次读取没有提供示例。'));
+    html+=editorialSection('cases',t('具体示例'),`${filterBar}${cardsHtml}`,{cls:'reading-cases',count:examples.length});
   }else if(page==='file'){
     const sources=uniqueCurrentRows([...(whole.sources||[]),...(whole.assetSources||[])]),uses=uniqueCurrentRows([...(whole.sourceUses||[]),...(whole.assetSourceUses||[])]);
     const sourceLabels=new Map(sources.map((src,idx)=>{

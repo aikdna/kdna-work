@@ -133,6 +133,8 @@ interface Props {
   pendingPrompt?: number;
   onSendWhilePending?: (text: string, attachments?: Attachment[], skill?: string) => void|boolean|Promise<boolean>;
   acceptedSubmission?:UserSubmission;
+  /** Keep draft text visible in the textarea until acceptedSubmission arrives (used by modal-like forms without a transcript). */
+  retainTextUntilAccepted?: boolean;
   // Feeds the "/" force-run popup (SKILLS-SPEC §4.1 #3): the popup lists this session's
   // effective skill menu. Absent (e.g. tests without sessions) → the popup never opens.
   sessionId?: string;
@@ -147,7 +149,6 @@ interface Props {
   unattended?: boolean;
   onUnattendedChange?: (on: boolean) => void;
   approvalSlot?: ReactNode;
-  judgmentSlot?: ReactNode;
   // App binds each request to a conversation and consumes it after application;
   // a remounted composer must not replay a previous quote over a retained draft.
   prefill?: { sessionId?: string; text: string; attachments?: Attachment[]; nonce: number };
@@ -167,11 +168,7 @@ interface Props {
   // Settings toggle (default off): true shows the fill bar instead of the session total.
   contextBar?: boolean;
   // ── First screen (owner UI direction 2026-09-16: D2–D4) ──────────────────────────────
-  // App supplies these only while the conversation is EMPTY (the first screen), which is the
-  // screen the owner settled: the box, and the light strip of 空间/权限 under it (step 8/D18).
-  // They are presentation for state App already owns — the 权限 picker is the same permission
-  // mode as the in-box chip, never a second source of truth. The 任务 | KDNA segment control is
-  // NOT here: step 8 moved it up into `SessionIntro`, above the starter chips.
+  // The welcome screen supplies the default working folder before the conversation has a space.
   firstScreen?: {
     // 空间 as the user should read it: the default space, or the chosen folder's name.
     spaceLabel: string;
@@ -197,7 +194,13 @@ export function Composer(props: Props) {
   const textRef=useRef(text);textRef.current=text;
   const [sending,setSending]=useState(false),[sendError,setSendError]=useState(false);
   const submissionTicket=useRef(0),submitting=useRef(false);
-  useEffect(()=>()=>{submissionTicket.current++;submitting.current=false;},[]);
+  const inFlightDraftRef = useRef<{
+    ticket: number;
+    text: string;
+    attachments: Attachment[];
+    skill: SessionSkillRow | null;
+  } | null>(null);
+  useEffect(()=>()=>{submissionTicket.current++;submitting.current=false;inFlightDraftRef.current=null;},[]);
   const [voiceHint,setVoiceHint]=useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>(props.retainedDraft?.current.attachments || []);
   // Step 14 (D26): the row's degradation step, measured off the card itself. It starts at "full"
@@ -255,16 +258,12 @@ export function Composer(props: Props) {
   };
   const [dragging, setDragging] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
-  // Step 5 (D16): one quiet 更多 door for the two readouts that used to stand in the row —
-  // the token meter and the mic. Neither is gone; they no longer occupy the row.
-  const [moreOpen, setMoreOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
-  const moreTrigger=useRef<HTMLButtonElement>(null),attachTrigger=useRef<HTMLButtonElement>(null),usageTrigger=useRef<HTMLButtonElement>(null);
-  const moreRoom=useComposerMenuRoom(moreOpen,moreTrigger,268,"right"),attachRoom=useComposerMenuRoom(attachMenuOpen,attachTrigger,180);
-  const closeMore=()=>{setMoreOpen(false);setUsageOpen(false);moreTrigger.current?.focus();};
+  const attachTrigger=useRef<HTMLButtonElement>(null),usageTrigger=useRef<HTMLButtonElement>(null);
+  const attachRoom=useComposerMenuRoom(attachMenuOpen,attachTrigger,180);
   const closeAttachments=()=>{setAttachMenuOpen(false);attachTrigger.current?.focus();};
-  const dismissMoreLayer=()=>{if(usageOpen){setUsageOpen(false);usageTrigger.current?.focus();}else closeMore();};
-  useComposerMenuEscape(moreOpen,moreTrigger,dismissMoreLayer);
+  const closeUsage=()=>{setUsageOpen(false);usageTrigger.current?.focus();};
+  useComposerMenuEscape(usageOpen,usageTrigger,closeUsage);
   useComposerMenuEscape(attachMenuOpen,attachTrigger,closeAttachments);
   const [dictation, setDictation] = useState<DictationStatus | null>(null);
   // Stable sentinel: "transcribing" | "mic" (never a display string), so the
@@ -340,7 +339,7 @@ export function Composer(props: Props) {
   const draftContext = useRef<string|null>(null);
   useLayoutEffect(() => {
     invalidateReads();
-    submissionTicket.current++;submitting.current=false;setSending(false);setSendError(false);
+    submissionTicket.current++;submitting.current=false;inFlightDraftRef.current=null;setSending(false);setSendError(false);
     const previous=draftContext.current;
     if(previous!==draftIdentity){
       draftContext.current=draftIdentity;
@@ -597,6 +596,18 @@ export function Composer(props: Props) {
   const [grantsOpen,setGrantsOpen]=useState(false);
   const modeErrorRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (props.modeError) modeErrorRef.current?.focus({ preventScroll: true }); }, [props.modeError]);
+  const modeCheckingNow =
+    props.modeStatusVisible !== false &&
+    !props.modeError &&
+    !props.modePending &&
+    props.modeReady === false;
+  const [modeCheckingSlow, setModeCheckingSlow] = useState(false);
+  useEffect(() => {
+    setModeCheckingSlow(false);
+    if (!modeCheckingNow) return;
+    const timer = window.setTimeout(() => setModeCheckingSlow(true), 2500);
+    return () => window.clearTimeout(timer);
+  }, [modeCheckingNow, props.sessionId]);
 
   const submit = () => {
     // While the "/" popup is open the draft is a query, not a message — never send it.
@@ -629,19 +640,66 @@ export function Composer(props: Props) {
       props.onConnectModel?.();
       return;
     }
-    const originalText=text,originalAttachments=JSON.stringify(attachments),ticket=++submissionTicket.current;
-    const finish=(accepted:boolean)=>{
-      if(ticket!==submissionTicket.current)return;
-      submitting.current=false;setSending(false);setSendError(!accepted);
-      if(accepted&&textRef.current===originalText&&JSON.stringify(attachmentsRef.current)===originalAttachments){
-        invalidateReads();setText("");replaceAttachments([]);setAttachIssues([]);setPendingSkill(null);
+    const originalText = text;
+    const originalAttachmentsList = [...attachments];
+    const originalAttachments = JSON.stringify(attachments);
+    const originalSkill = pendingSkill;
+    const ticket = ++submissionTicket.current;
+    const immediateClear = !props.retainTextUntilAccepted;
+    const finish = (accepted: boolean) => {
+      if (ticket !== submissionTicket.current) return;
+      const backup = inFlightDraftRef.current?.ticket === ticket ? inFlightDraftRef.current : null;
+      if (backup) inFlightDraftRef.current = null;
+      submitting.current = false;
+      setSending(false);
+      setSendError(!accepted);
+      if (accepted) {
+        if (
+          textRef.current === originalText &&
+          JSON.stringify(attachmentsRef.current) === originalAttachments
+        ) {
+          invalidateReads();
+          setText("");
+          replaceAttachments([]);
+          setAttachIssues([]);
+          setPendingSkill(null);
+        }
+      } else if (backup && textRef.current === "" && attachmentsRef.current.length === 0) {
+        // Restore unsent draft only if the user hasn't started typing a new message.
+        setText(backup.text);
+        replaceAttachments(backup.attachments);
+        setPendingSkill(backup.skill);
       }
     };
-    try{
-      const result=props.onSend(t,attachments,skill);setSendError(false);
-      if(result&&typeof result==="object"&&"then" in result){submitting.current=true;setSending(true);void result.then(value=>finish(value!==false),()=>finish(false));}
-      else finish(result!==false);
-    }catch{finish(false);}
+    try {
+      const result = props.onSend(t, attachments, skill);
+      setSendError(false);
+      if (result && typeof result === "object" && "then" in result) {
+        submitting.current = true;
+        setSending(true);
+        if (immediateClear) {
+          inFlightDraftRef.current = {
+            ticket,
+            text: originalText,
+            attachments: originalAttachmentsList,
+            skill: originalSkill,
+          };
+          invalidateReads();
+          setText("");
+          replaceAttachments([]);
+          setAttachIssues([]);
+          setPendingSkill(null);
+        }
+        void result.then(
+          (value) => finish(value !== false),
+          () => finish(false),
+        );
+      } else {
+        finish(result !== false);
+      }
+    } catch {
+      finish(false);
+    }
   };
 
   const onKey = (e: React.KeyboardEvent) => {
@@ -713,12 +771,30 @@ export function Composer(props: Props) {
   };
 
   const modelsLoaded = !!(props.models && props.models.length);
-  const modelOptions: Option[] = Array.from(
+  const uniqueModels = Array.from(
     new Set([props.model, ...(props.models || [])].filter(Boolean)),
-  ).map((m) => ({
-    value: m,
-    label: props.modelLabels?.[m] || shortModel(m),
-  }));
+  );
+  const providerTagOf = (id: string, raw?: string): string => {
+    const dot = raw?.match(/\s*·\s*([^·]+)$/);
+    if (dot) return dot[1].trim();
+    const colon = id.indexOf(":");
+    return colon > 0 ? id.slice(0, colon) : "";
+  };
+  const distinctProviders = new Set(
+    uniqueModels.map((m) => providerTagOf(m, props.modelLabels?.[m])).filter(Boolean),
+  );
+  const stripProviderLabel = (id: string, raw?: string): string => {
+    const base = (raw || shortModel(id)).replace(/\s*·\s*[^·]+$/, "").trim();
+    return base.replace(/^(?:ollama|anthropic|openai|google|deepseek|openrouter|groq|mistral|xai|kimi|qwen|minimax|zai|bedrock|vertex):/i, "");
+  };
+  const modelOptions: Option[] = uniqueModels.map((m) => {
+    const provider = providerTagOf(m, props.modelLabels?.[m]);
+    return {
+      value: m,
+      label: stripProviderLabel(m, props.modelLabels?.[m]),
+      description: distinctProviders.size > 1 && provider ? provider : undefined,
+    };
+  });
 
   const iconBtn =
     "w-7 h-7 grid place-items-center rounded-md text-muted hover:text-ink hover:bg-paper shrink-0";
@@ -732,12 +808,8 @@ export function Composer(props: Props) {
       ? { label: props.firstScreen.spaceLabel, repo: false, onPick: props.firstScreen.onPickSpace }
       : null;
 
-  // 空间 and 权限 — one control each throughout the session. On the first screen they share
-  // the composer's bottom layer; in a conversation they stay in the action row's left group.
-  // 权限 belongs to every workspace-bearing surface; Chat has neither.
-  // Step 14 (D26): the SAME two controls, at the degradation step the row has room for. The
-  // first-screen strip keeps the full form (it is its own row and may wrap); only the row inside
-  // the box steps down.
+  // Workspace and permission share the same toolbar at every stage of a Work conversation.
+  // Their labels shorten together when the conversation column narrows.
   const spacePermissions = (compact: ComposerWidth) => (
     <>
       {spacePick && (spacePick.onPick ? (
@@ -783,7 +855,6 @@ export function Composer(props: Props) {
   // A pinned /skill is sendable content on its own (tester catch 2026-07-26: the arrow
   // stayed grey after picking a skill, reading as "stuck").
   const hasContent = text.trim().length > 0 || attachments.length > 0 || !!pendingSkill;
-
   // The Dropdown renders inline, including when this whole control is portaled into
   // assistant preferences. Only this fieldset remounts when access changes, closing
   // an already-open model menu without remounting the composer or its draft.
@@ -791,7 +862,7 @@ export function Composer(props: Props) {
     disabled={props.configurationDisabled} className="m-0 min-w-0 border-0 p-0">
     {needsModel ? <button className="pill model-warn chip" onClick={()=>props.onConnectModel?.()} title={t("composer.connectModel")} aria-label={t("composer.noModelAria")}><span className="pill-label">{t("composer.noModel")}</span></button>
       : modelsLoaded ? <Dropdown value={props.model} placeholder={t("composer.chooseModel")} options={modelOptions} onChange={props.onModelChange} align="right"
-          hint={`${t("models.dataRouting")} ${t("models.titleRouting")}`} />
+          footerAction={props.onConnectModel ? { label: t("composer.manageModels"), onClick: props.onConnectModel, testId: "model-manage-providers" } : undefined} />
       : <button className="pill chip text-faint" disabled data-testid="models-loading">{t("composer.modelsLoading")}</button>}
   </fieldset>;
 
@@ -817,17 +888,35 @@ export function Composer(props: Props) {
           keeps only the box. */}
       {props.approvalSlot}
 
-      {props.modeStatusVisible !== false && (props.modePending || props.modeError || props.modeReady === false) && (
+      {props.modeStatusVisible !== false && (props.modePending || props.modeError || modeCheckingSlow) && (
         <div className="max-w-3xl mx-auto mb-2 px-1 text-caption" data-testid="permission-mode-status"
           ref={modeErrorRef} tabIndex={-1} role={props.modeError ? "alert" : "status"} aria-live="polite">
           <span>{props.modeError || t(props.modePending ? "composer.modeWait" : "composer.modeChecking")}</span>
-          {props.onModeReconnect && <button className="btn ml-2" type="button" onClick={props.onModeReconnect}>
+          {props.modeError && props.onModeReconnect && <button className="btn ml-2" type="button" onClick={props.onModeReconnect}>
             {t("composer.modeReconnect")}
           </button>}
         </div>
       )}
 
-      {sendError&&<p role="alert" className="text-caption text-muted px-3 pb-2" data-testid="message-send-error">{t("composer.sendUnconfirmed")}</p>}
+      {sendError && (
+        <div
+          role="alert"
+          className="composer-ephemeral-banner mb-1.5 flex items-center justify-between gap-2 px-3 py-1 text-caption text-muted"
+          data-testid="message-send-error"
+        >
+          <span>{t("composer.sendUnconfirmed")}</span>
+          {props.connected && !props.running && hasContent && (
+            <button
+              type="button"
+              className="text-caption font-medium text-accent hover:underline shrink-0"
+              data-testid="message-send-retry"
+              onClick={submit}
+            >
+              {t("common.retry")}
+            </button>
+          )}
+        </div>
+      )}
       {dictationError && (
         <div className="max-w-3xl mx-auto mb-2 px-1 text-caption text-red-600" role="alert">
           {dictationError}
@@ -881,7 +970,8 @@ export function Composer(props: Props) {
           // Step 15 (D28): `rounded-2xl` (16px) → 18px, the radius measured off the reference
           // card's top-left corner arc. See `.composer textarea` in styles.css for the rest of
           // the body-parity work.
-          "composer max-w-3xl mx-auto rounded-[18px] border border-line bg-panel shadow-sm" +
+          "composer max-w-3xl mx-auto rounded-[18px]" +
+          (props.minimal ? "" : " work-composer") +
           (dragging ? " dragging" : "")
         }
         onDragOver={(e) => {
@@ -958,7 +1048,7 @@ export function Composer(props: Props) {
                 className={iconBtn + (attachMenuOpen ? " bg-paper text-ink" : "")}
                 title={t("composer.attach")}
                 aria-label={t("composer.attach")}
-                onClick={event => {event.currentTarget.focus({preventScroll:true});setAttachMenuOpen((v) => !v);setMoreOpen(false);setUsageOpen(false);}}
+                onClick={event => {event.currentTarget.focus({preventScroll:true});setAttachMenuOpen((v) => !v);setUsageOpen(false);}}
               >
                 <Icon name="plus" size={17} />
               </button>
@@ -1011,85 +1101,80 @@ export function Composer(props: Props) {
               </div>
             ) : (
               <>
-                {/* Step 8 (D18): on the FIRST screen these two move down into the light strip
-                    under the box (WorkBuddy's shape), so the box's own row carries only what
-                    goes in (＋) and what happens next (模型 / 发送). In a conversation they stay
-                    exactly where step 5 put them. One control either way — never two. */}
-                {!props.minimal && !props.firstScreen && spacePermissions(composerWidth)}
-              </>
-            )}
-
-            {(dictationBusy === "transcribing" || (ownVoice && dictation?.phase === "transcribing")) && <span className="text-caption text-accent">{t("composer.transcribing")}</span>}
-          </div>
-
-          <span className="ml-auto" />
-
-          <div className="composer-row-right flex items-center gap-1.5 min-w-0">
-            {props.prominentVoice && !ownRecording && <button className={iconBtn} data-testid="assistant-microphone" disabled={!!dictationBusy || nativeBusy || foreignVoice}
-              aria-label={t("composer.voiceInput")} title={t(isTauri() ? "composer.startDictation" : "assistantDesk.voiceNative")}
-              onClick={()=>{if(isTauri())void toggleDictation();else setVoiceHint(v=>!v);}}><Icon name="mic" size={16}/></button>}
-            {/* 更多 (D16): usage + voice, one click away, zero row space when unused. */}
-            {!props.minimal && !ownRecording && (
-              <div className="relative" onKeyDownCapture={event=>{
-                if(!moreOpen||event.key!=="Escape")return;event.preventDefault();event.stopPropagation();
-                dismissMoreLayer();
-              }} onBlur={event=>{if(event.relatedTarget&&!event.currentTarget.contains(event.relatedTarget as Node)){setMoreOpen(false);setUsageOpen(false);}}}>
-                <button ref={moreTrigger}
-                  className={iconBtn + (moreOpen ? " bg-paper text-ink" : "")}
-                  title={t("composer.moreHint")}
-                  aria-label={t("composer.more")}
-                  aria-haspopup="menu"
-                  aria-expanded={moreOpen}
-                  data-testid="composer-more"
-                  onClick={event => {event.currentTarget.focus({preventScroll:true});setMoreOpen((v) => !v);setUsageOpen(false);setAttachMenuOpen(false);}}
-                >
-                  <Icon name="moreHorizontal" size={16} />
-                </button>
-                {moreOpen && (
-                  <>
-                    <div className="fixed inset-0 z-30" data-testid="composer-more-backdrop" onClick={closeMore} />
-                    <div className="composer-more-menu" style={moreRoom} role="menu" data-testid="composer-more-menu">
-                      {isTauri() && !props.prominentVoice && (
-                        <button
-                          role="menuitem"
-                          className="composer-more-item"
-                          data-testid="composer-more-voice"
-                          disabled={!!dictationBusy || nativeBusy || foreignVoice}
-                          title={
-                            (dictationBusy === "transcribing" ? t("composer.transcribing")
-                              : dictationBusy === "mic" ? t("composer.startingMic")
-                                : "") ||
-                            (voiceReady ? t("composer.startDictation") : t("composer.configureVoice"))
-                          }
-                          aria-label={voiceReady ? t("composer.ariaStartDictation") : t("composer.configureVoice")}
-                          aria-disabled={!voiceReady}
-                          onClick={() => { setMoreOpen(false); void toggleDictation(); }}
-                        >
-                          <Icon name="mic" size={14} />
-                          <span>{t("composer.voiceInput")}</span>
-                          {!voiceReady && <span className="ml-auto text-caption text-faint">{t("composer.configureVoice")}</span>}
-                        </button>
-                      )}
-                      {props.usage && totalTokens(props.usage) > 0 && (
+                {!props.minimal && spacePermissions(composerWidth === "full" ? "label" : composerWidth)}
+                {!props.minimal && !props.firstScreen && props.usage && totalTokens(props.usage) > 0 && (() => {
+                  const total = totalTokens(props.usage);
+                  const pct = props.contextWindow
+                    ? Math.min(100, Math.round((props.usage.context / props.contextWindow) * 100))
+                    : null;
+                  const ringR = 5.2;
+                  const ringC = 2 * Math.PI * ringR;
+                  const ringOffset = ringC * (1 - (pct ?? 0) / 100);
+                  const pctText = pct !== null ? `${pct}%` : formatTokens(total);
+                  return (
+                    <div
+                      className="relative"
+                      onKeyDownCapture={(event) => {
+                        if (usageOpen && event.key === "Escape") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          closeUsage();
+                        }
+                      }}
+                      onBlur={(event) => {
+                        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) {
+                          setUsageOpen(false);
+                        }
+                      }}
+                    >
+                      <button
+                        ref={usageTrigger}
+                        type="button"
+                        className="composer-ctx-btn"
+                        data-testid="usage-chip"
+                        data-turn-cost-limit={
+                          props.usage.turn_cost_limit_usd != null
+                            ? String(props.usage.turn_cost_limit_usd)
+                            : undefined
+                        }
+                        aria-haspopup="dialog"
+                        aria-expanded={usageOpen}
+                        aria-label={pct !== null ? t("composer.contextLabel", { pct }) : t("composer.tokenUsage")}
+                        title={pct !== null ? t("composer.contextLabel", { pct }) : t("composer.totalTokensCount", { count: formatTokens(total) })}
+                        onClick={(event) => {
+                          event.currentTarget.focus({ preventScroll: true });
+                          setUsageOpen((v) => !v);
+                          setAttachMenuOpen(false);
+                        }}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 14 14" className="composer-ctx-ring" aria-hidden="true">
+                          <circle cx="7" cy="7" r={ringR} fill="none" stroke="var(--line-strong)" strokeWidth="1.6" />
+                          {pct !== null && pct > 0 && (
+                            <circle
+                              cx="7"
+                              cy="7"
+                              r={ringR}
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.6"
+                              strokeLinecap="round"
+                              strokeDasharray={ringC}
+                              strokeDashoffset={ringOffset}
+                            />
+                          )}
+                        </svg>
+                        <span className="sr-only">{pctText}</span>
+                      </button>
+                      {usageOpen && (
                         <>
-                          <button ref={usageTrigger}
-                            role="menuitem"
-                            className="composer-more-item"
-                            data-testid="usage-chip"
-                            aria-haspopup="menu"
-                            aria-expanded={usageOpen}
-                            aria-label={t("composer.tokenUsage")}
-                            title={
-                              props.contextWindow
-                                ? `Context window ${Math.min(100, Math.round((props.usage.context / props.contextWindow) * 100))}% full · ${formatTokens(totalTokens(props.usage))} tokens this session`
-                                : `Token usage this session: ${formatTokens(totalTokens(props.usage))}`
-                            }
-                            onClick={() => setUsageOpen((v) => !v)}
-                          >
-                            <span>{t("composer.usageAndContext")}</span>
-                            <span className="ml-auto tabular-nums text-muted">{formatTokens(totalTokens(props.usage))}</span>
-                          </button>
-                          {usageOpen && (
+                          <div className="fixed inset-0 z-30" data-testid="usage-popover-backdrop" onClick={closeUsage} />
+                          <div className="composer-ctx-popover" data-testid="usage-popover" role="dialog" aria-label={t("composer.usageAndContext")}>
+                            {pct !== null && (
+                              <div className="composer-ctx-popover-head">
+                                <span>{t("composer.contextLabel", { pct })}</span>
+                                <span className="text-faint font-normal tabular-nums">{formatTokens(total)}</span>
+                              </div>
+                            )}
                             <UsageDetails
                               usage={props.usage}
                               contextWindow={props.contextWindow}
@@ -1097,19 +1182,49 @@ export function Composer(props: Props) {
                               model={props.model}
                               modelLabels={props.modelLabels}
                             />
-                          )}
+                          </div>
                         </>
                       )}
                     </div>
-                  </>
-                )}
-              </div>
+                  );
+                })()}
+              </>
             )}
 
-            {/* model — a quiet chip, now for the session's whole life (§17 rev 2026-07-22:
-                mid-session switching shipped, so the picker stays actionable; the header's
-                subtitle still states the current model). */}
+            {(dictationBusy === "transcribing" || (ownVoice && dictation?.phase === "transcribing")) && <span className="text-caption text-accent">{t("composer.transcribing")}</span>}
+          </div>
+
+          <div className="composer-row-right ml-auto flex items-center gap-1.5 min-w-0">
+            {props.prominentVoice && !ownRecording && <button className={iconBtn} data-testid="assistant-microphone" disabled={!!dictationBusy || nativeBusy || foreignVoice}
+              aria-label={t("composer.voiceInput")} title={t(isTauri() ? "composer.startDictation" : "assistantDesk.voiceNative")}
+              onClick={()=>{if(isTauri())void toggleDictation();else setVoiceHint(v=>!v);}}><Icon name="mic" size={16}/></button>}
+
+            {/* model — clean model name only; dropdown includes 1-click jump to Model Settings. */}
             {!props.minimal && !ownRecording && !needsModel && modelControl}
+
+            {/* Direct microphone icon in composer bottom bar: starts recording when ready,
+                or navigates cleanly to Voice Input settings when not configured yet. */}
+            {isTauri() && !props.minimal && !props.prominentVoice && !ownRecording && (
+              <button
+                type="button"
+                className={iconBtn + (!voiceReady ? " opacity-70" : "")}
+                data-testid="composer-voice-btn"
+                disabled={!!dictationBusy || nativeBusy || foreignVoice}
+                title={
+                  (dictationBusy === "transcribing"
+                    ? t("composer.transcribing")
+                    : dictationBusy === "mic"
+                      ? t("composer.startingMic")
+                      : "") ||
+                  (voiceReady ? t("composer.startDictation") : t("composer.configureVoice"))
+                }
+                aria-label={voiceReady ? t("composer.ariaStartDictation") : t("composer.configureVoice")}
+                aria-disabled={!voiceReady}
+                onClick={() => void toggleDictation()}
+              >
+                <Icon name="mic" size={16} />
+              </button>
+            )}
 
           {/* mic — only while a recording is live (stop must never be behind a menu). Starting
               one is the 更多 item above (D16: the mic no longer stands in the row). */}
@@ -1159,16 +1274,14 @@ export function Composer(props: Props) {
                 // exact square, centred shape. Out-of-band kill switch remains clickable even
                 // when `!props.connected && props.running` because HTTP `/v1/sessions/{id}/stop`
                 // bypasses WebSocket backpressure or disconnect.
-                className={(props.minimal ? "w-7 h-7 rounded-full grid place-items-center shrink-0 " : "") + "btn danger"}
+                className="composer-stop-control w-7 h-7 rounded-full grid place-items-center shrink-0 btn danger"
                 data-testid="composer-stop"
                 onClick={props.onInterrupt}
                 aria-busy={props.stopping || undefined}
                 title={t("composer.stopTitle")}
                 aria-label={props.stopping ? t("composer.stopping") : t("composer.stop")}
               >
-                {props.minimal
-                  ? <Icon name="stop" size={16}/>
-                  : <>⏹ {props.stopping ? t("composer.stopping") : t("composer.stop")}</>}
+                <Icon name="stop" size={16} />
               </button>
             </>
           ) : (
@@ -1191,16 +1304,7 @@ export function Composer(props: Props) {
           )}
           </div>
         </div>
-        {/* First-screen settings belong to the same input card. Keep their own quiet layer
-            below the writing actions, without a detached bar or duplicate controls. */}
-        {props.firstScreen && (
-          <div className="composer-strip" data-testid="composer-strip">
-            {spacePermissions("full")}
-            {props.judgmentSlot}
-          </div>
-        )}
       </div>
-      {!props.firstScreen && props.judgmentSlot}
       <span className="sr-only" role="status" aria-live="polite">
         {ownRecording
           ? t("composer.listening", { time: recordingTime })
@@ -1238,7 +1342,9 @@ function UsageDetails({
     ? Math.min(100, Math.round((usage.context / contextWindow) * 100))
     : null;
   const labelFor = (id: string) =>
-    id === "unknown" ? t("composer.unknownModel") : modelLabels?.[id] || shortModel(id);
+    id === "unknown"
+      ? t("composer.unknownModel")
+      : (modelLabels?.[id] || shortModel(id)).replace(/\s*·\s*[^·]+$/, "").trim();
   // One field per line, session-summed (owner ask 2026-07-28). Values are cumulative
   // across the whole session, never just the last turn; "Input" is the fresh
   // (uncached) share — the cached share sits in the cache rows at its own price.
@@ -1249,37 +1355,45 @@ function UsageDetails({
     </div>
   );
   return (
-    <div className="composer-usage" role="group" data-testid="usage-popover">
+    <div className="composer-usage" role="group">
       {/* The bar is the context-window fill; pairing it with the session TOTAL read as
           "total is N% of the window", which it never was. */}
       {pct !== null && contextBar === true ? (
         <div className="mb-2.5">
           <div className="text-micro uppercase tracking-[0.06em] text-faint font-semibold mb-1">
-            Context window
+            {t("composer.contextWindowHeading")}
           </div>
           <div className="h-1.5 rounded-full bg-line overflow-hidden">
             <div className="h-full bg-accent transition-all" style={{ width: `${pct}%` }} />
           </div>
           <div className="mt-1 text-caption text-muted tabular-nums">
-            {formatTokens(usage.context)} of {formatTokens(contextWindow as number)} · {pct}%
+            {t("composer.contextOfTotal", {
+              used: formatTokens(usage.context),
+              total: formatTokens(contextWindow as number),
+              pct,
+            })}
           </div>
         </div>
       ) : contextWindow ? (
         <div className="mb-2.5">
           <div className="text-micro uppercase tracking-[0.06em] text-faint font-semibold mb-1">
-            Context window
+            {t("composer.contextWindowHeading")}
           </div>
           <div className="text-caption text-muted tabular-nums">
-            {formatTokens(usage.context)} of {formatTokens(contextWindow)} · {pct}%
+            {t("composer.contextOfTotal", {
+              used: formatTokens(usage.context),
+              total: formatTokens(contextWindow),
+              pct: pct ?? 0,
+            })}
           </div>
         </div>
       ) : usage.context > 0 ? (
         <div className="mb-2.5 text-caption text-muted tabular-nums">
-          In context now: {formatTokens(usage.context)} tokens
+          {t("composer.inContextNow", { tokens: formatTokens(usage.context) })}
         </div>
       ) : null}
       <div className="text-micro uppercase tracking-[0.06em] text-faint font-semibold mb-1">
-        Session totals
+        {t("composer.sessionTotalsHeading")}
       </div>
       <div className="flex flex-col gap-1.5">
         {Object.entries(usage.byModel).map(([id, u]) => (
@@ -1287,33 +1401,31 @@ function UsageDetails({
             <div className="text-caption text-ink font-medium truncate" title={id}>
               {labelFor(id)}
             </div>
-            {/* Every row is a session sum. With a cache split, the input rows are the three
-                BILLING CLASSES of input (each priced differently) and read as components:
-                uncached + cache reads + cache writes = total. Without one (Ollama, compat
-                vendors), plain "Input" says it all. */}
             <div className="mt-0.5 flex flex-col gap-0.5">
               {u.cache_read + u.cache_write > 0 ? (
                 <>
-                  {stat("Uncached input", u.input)}
-                  {stat("Cache reads", u.cache_read)}
-                  {stat("Cache writes", u.cache_write)}
-                  {stat("Total input", u.input + u.cache_read + u.cache_write)}
+                  {stat(t("composer.uncachedInput"), u.input)}
+                  {stat(t("composer.cacheReads"), u.cache_read)}
+                  {stat(t("composer.cacheWrites"), u.cache_write)}
+                  {stat(t("composer.totalInput"), u.input + u.cache_read + u.cache_write)}
                 </>
               ) : (
-                stat("Input", u.input)
+                stat(t("composer.plainInput"), u.input)
               )}
-              {stat("Output", u.output)}
+              {stat(t("composer.plainOutput"), u.output)}
             </div>
           </div>
         ))}
       </div>
       <div className="mt-2 pt-2 border-t border-line flex items-baseline justify-between text-caption">
         <span className="text-faint">{t("composer.total")}</span>
-        <span className="text-ink tabular-nums">{formatTokens(total)} tokens</span>
+        <span className="text-ink tabular-nums">
+          {t("composer.totalTokensCount", { count: formatTokens(total) })}
+        </span>
       </div>
       {model && !modelLabels?.[model] && contextWindow === undefined && (
         <div className="mt-1 text-micro text-faint leading-snug">
-          Context meter unavailable for custom models.
+          {t("composer.customModelNoMeter")}
         </div>
       )}
     </div>

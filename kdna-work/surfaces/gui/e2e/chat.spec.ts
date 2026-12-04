@@ -9,7 +9,7 @@ test("send → user bubble → streamed echo reply renders", async ({ page }) =>
 
   // Boot resumes the most recent session ("Draft the launch note") and connects; the composer is
   // live once the fake agent's `ready` lands.
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await expect(box).toBeVisible();
 
   await box.fill("hello agent");
@@ -33,7 +33,7 @@ test("send → user bubble → streamed echo reply renders", async ({ page }) =>
 
 test("approval: tool request suspends the turn; Allow once resumes it", async ({ page }) => {
   await page.goto("/");
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await expect(box).toBeVisible();
 
   await box.fill("please run a tool");
@@ -49,7 +49,7 @@ test("approval: tool request suspends the turn; Allow once resumes it", async ({
 
 test("approval: Deny skips the tool and the agent says so", async ({ page }) => {
   await page.goto("/");
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await expect(box).toBeVisible();
 
   await box.fill("please run a tool");
@@ -62,7 +62,7 @@ test("approval: Deny skips the tool and the agent says so", async ({ page }) => 
 
 test("long user pastes clamp with a more…/less… toggle", async ({ page }) => {
   await page.goto("/");
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await expect(box).toBeVisible();
 
   const tail = "END-OF-PASTE-MARKER";

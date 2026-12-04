@@ -1,13 +1,9 @@
 import {test, expect} from "./fixtures";
 import type {Page} from "@playwright/test";
-import {installRealLibraryMock} from "./real-library-mock";
-
-test.use({firstKdnaVisit:true});
-
 const identity = {id:"sa-" + "e".repeat(32),name:"保存验收助手",created_at:1,updated_at:1};
 const previewKey = "kdnawork:kdna-exploration-preview:" + identity.id;
 const journey = (page: Page) => page.getByTestId("kdna-journey");
-const studio = (page: Page) => page.locator('[data-testid="kdna-studio"]:visible');
+const previewButton = (page: Page) => page.getByTestId("kdna-personal-preview");
 
 async function setup(page: Page, badRecord?: string) {
   await page.setViewportSize({width:1200,height:810});
@@ -31,9 +27,11 @@ async function setup(page: Page, badRecord?: string) {
   await page.route("**/v1/library/**", route => route.fulfill({json:{ok:true,assets:[],facet_data:{},to_clean:[]}}));
   await page.goto("/");
   await page.getByTestId("rail-mode-kdna").click();
+  await expect(page.getByTestId("kdna-real-library-section")).toBeVisible();
 }
 
 async function createGift(page: Page) {
+  await page.getByTestId("kdna-journey-resume").click();
   const choices = ["writing", "evidence", "sample", null, "comparison", "example", "hurry"];
   for (const [index, choice] of choices.entries()) {
     await expect(journey(page)).toHaveAttribute("data-step", String(index + 1));
@@ -51,71 +49,62 @@ async function createGift(page: Page) {
 test("a malformed account preview remains untouched and is not treated as a first visit", async ({page}) => {
   const malformed = '{"schema":1,"ownerId":"unfinished-synthetic-record"';
   await setup(page, malformed);
-  const home = page.getByTestId("kdna-welcome");
-  await expect(home.getByRole("status")).toHaveText("已有预览暂时无法读取，原记录没有被覆盖。");
+  const message = page.getByTestId("kdna-journey-unreadable");
+  await expect(message).toHaveText("已有预览暂时无法读取，原记录没有被覆盖。");
   await expect(journey(page)).toHaveCount(0);
   await expect(page.getByTestId("kdna-journey-resume")).toHaveCount(0);
   await expect(page.getByTestId("kdna-personal-preview")).toHaveCount(0);
   expect(await page.evaluate(key => localStorage.getItem(key), previewKey)).toBe(malformed);
   await page.getByTestId("rail-mode-work").click();
   await page.getByTestId("rail-mode-kdna").click();
-  await expect(home.getByRole("status")).toHaveText("已有预览暂时无法读取，原记录没有被覆盖。");
+  await expect(message).toHaveText("已有预览暂时无法读取，原记录没有被覆盖。");
   await expect(journey(page)).toHaveCount(0);
   expect(await page.evaluate(key => localStorage.getItem(key), previewKey)).toBe(malformed);
 });
 
-test("a failed Studio save preserves the gift and retries the same real coordinate after the backend recovers", async ({page}) => {
+test("a failed encrypted save preserves the local preview and retries the same asset coordinate", async ({page}) => {
   await setup(page);
-  const mocked = await installRealLibraryMock(page);
+  const creates: Array<{ asset_id: string; label: string; draft: { version: string } }> = [];
+  await page.route("**/v1/library/protected-create", async route => {
+    const request = route.request().postDataJSON();
+    creates.push(request);
+    if (creates.length === 1) {
+      await route.fulfill({json:{ok:false,code:"KDNA_CLI_UNAVAILABLE"}});
+      return;
+    }
+    await route.fulfill({json:{
+      ok:true,asset_id:request.asset_id,version:request.draft.version,recovery_code:"ABCD-EFGH-IJKL-MNOP",
+      slots:[{index:1,slot:"recovery"}],
+    }});
+  });
+  await page.route("**/v1/library/protected-read", route => route.fulfill({json:{ok:true}}));
   await createGift(page);
-  const firstTitle = await journey(page).getByRole("heading", {level:2}).innerText();
   const initialRecord = await page.evaluate(key => localStorage.getItem(key), previewKey);
   expect(initialRecord).not.toBeNull();
-  await journey(page).getByTestId("journey-open-gift").click();
-  const reader = page.getByTestId("kdna-reader-view");
-  await reader.getByRole("button", {name:"继续修改",exact:true}).click();
-  await studio(page).getByTestId("kdna-edit-issue").click();
-  const revised = "为新手准备课程时，第一版先给一个能动手的小练习，再说明依据。";
-  const editor = studio(page).getByTestId("kdna-issue-editor");
-  await editor.getByLabel("你怎么看，或倾向怎么做", {exact:true}).fill(revised);
-  await editor.getByRole("button", {name:"保留修改",exact:true}).click();
-  await page.getByTestId("kdna-save-open").click();
-  const save = studio(page).getByTestId("kdna-save-panel");
+  await journey(page).getByTestId("journey-save-personal").click();
+  const panel = page.getByTestId("kdna-personal-save-panel");
   const title = "我的课堂判断 · 保存重试";
-  await save.getByLabel("作品名称", {exact:true}).fill(title);
-  if (!await save.getByLabel("版本", {exact:true}).isVisible()) await save.locator(".kdna-studio-save-options > summary").click();
-  await save.getByLabel("版本", {exact:true}).fill("1.0");
-  await save.getByLabel("版本说明", {exact:true}).fill("补充适用于新手课程的第一版要求。");
-
-  mocked.setFail(true);
-  await save.getByTestId("kdna-save-confirm").click();
-  await expect(save.getByRole("alert")).toHaveText("原生 CLI 不可用或版本不符，未生成文件。草稿仍保留。");
-  await expect(save.getByTestId("kdna-read-saved")).toHaveCount(0);
-  await expect(save.getByLabel("作品名称", {exact:true})).toHaveValue(title);
-  await expect(save.getByLabel("版本", {exact:true})).toHaveValue("1.0");
-  await expect(page.getByTestId("kdna-personal-preview")).toContainText(firstTitle);
+  await panel.getByTestId("kdna-personal-label").fill(title);
+  await panel.getByTestId("kdna-personal-submit").click();
+  await expect(panel.getByRole("alert")).toHaveAttribute("data-code", "KDNA_CLI_UNAVAILABLE");
+  await expect(panel.getByTestId("kdna-personal-save-receipt")).toHaveCount(0);
+  await expect(panel.getByTestId("kdna-personal-label")).toHaveValue(title);
   expect(await page.evaluate(key => localStorage.getItem(key), previewKey)).toBe(initialRecord);
-  expect(mocked.creates).toHaveLength(1);
-  expect(mocked.assets).toHaveLength(0);
+  expect(creates).toHaveLength(1);
 
-  // No field changes: the retry must keep the same real coordinate, not reserve a second asset.
-  mocked.setFail(false);
-  await save.getByTestId("kdna-save-confirm").click();
-  await expect(save.getByTestId("kdna-real-save-receipt")).toBeVisible();
-  await expect(save.getByTestId("kdna-real-save-version")).toHaveText("1.0.0");
-  expect(mocked.creates).toHaveLength(2);
-  expect(mocked.creates[1].asset_id).toBe(mocked.creates[0].asset_id);
-  expect(mocked.assets).toHaveLength(1);
-  expect(mocked.creates.every(call => call.title === title && call.version === "1.0")).toBe(true);
-
-  await save.getByTestId("kdna-read-saved").click();
-  const realReader = page.getByTestId("kdna-real-reader");
-  await expect(realReader).toBeVisible();
-  await realReader.getByTestId("kdna-real-catalog-row").first().click();
-  await expect(realReader.getByTestId("kdna-real-result")).toContainText(revised);
-  await page.getByTestId("kdna-real-back").click();
-  await page.getByTestId("kdna-personal-preview").click();
-  await expect(reader).toHaveAttribute("data-version", "0.1");
-  await expect(reader.getByTestId("kdna-library-issue").first()).not.toContainText(revised);
-  expect(await page.evaluate(key => localStorage.getItem(key), previewKey)).toBe(initialRecord);
+  await panel.getByTestId("kdna-personal-submit").click();
+  await expect(page.getByTestId("kdna-recovery-verify")).toHaveAttribute("data-state", "ok");
+  await page.getByTestId("kdna-recovery-saved").check();
+  await page.getByTestId("kdna-recovery-confirm").click();
+  await expect(panel.getByTestId("kdna-personal-save-receipt")).toBeVisible();
+  expect(creates).toHaveLength(2);
+  expect(creates[1]).toEqual(creates[0]);
+  await panel.getByTestId("kdna-personal-close").click();
+  await journey(page).getByTestId("journey-later").click();
+  await previewButton(page).click();
+  await expect(page.getByTestId("kdna-reader-view")).toHaveAttribute("data-version", "0.1");
+  const current = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), previewKey);
+  const { personalSave, ...preview } = current.state.documents[0];
+  expect(preview).toEqual(JSON.parse(initialRecord!).state.documents[0]);
+  expect(personalSave).toMatchObject({asset_id:creates[0].asset_id,version:creates[0].draft.version});
 });

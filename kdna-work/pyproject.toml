@@ -82,7 +82,13 @@ where = ["."]
 include = ["coworker*"]
 
 [tool.setuptools.package-data]
-coworker = ["personas/builtin/*.md", "offline-session-pins.json", "tools/kdna_protection_host.js"]
+coworker = [
+    "personas/builtin/*.md",
+    "offline-session-pins.json",
+    "tools/kdna_protection_host.js",
+    "tools/package.json",
+    "data/**",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

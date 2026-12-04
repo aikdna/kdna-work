@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "./Icon";
+import { createNote } from "../api/soulMemoryNotes";
 import "./QuickCaptureModal.css";
 
-export type QuickCaptureMode = "task" | "preference";
+export type QuickCaptureMode = "note" | "task" | "memory" | "preference";
+
+type CanonicalCaptureTab = "note" | "task" | "memory";
 
 export type QuickCaptureSubmitResult = void | {
   ok?: boolean;
@@ -18,7 +21,11 @@ export interface QuickCaptureModalProps {
   onClose: () => void;
   onSubmitTask: (text: string) => QuickCaptureSubmitResult | Promise<QuickCaptureSubmitResult>;
   onSavePreference: (text: string) => QuickCaptureSubmitResult | Promise<QuickCaptureSubmitResult>;
-  /** Initial capture mode when opened (defaults to "task"). */
+  /** Optional fragmented note capture handler (defaults to POST /v1/notes + Soul extraction). */
+  onSaveNote?: (text: string) => QuickCaptureSubmitResult | Promise<QuickCaptureSubmitResult>;
+  /** Optional unified memory capture handler (falls back to onSavePreference). */
+  onSaveMemory?: (text: string) => QuickCaptureSubmitResult | Promise<QuickCaptureSubmitResult>;
+  /** Initial capture mode when opened (defaults to "note"). */
   initialMode?: QuickCaptureMode;
   /** Optional active workspace label shown as subtle context. */
   workspaceLabel?: string;
@@ -35,8 +42,17 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(", ");
 
+const TAB_ORDER: CanonicalCaptureTab[] = ["note", "task", "memory"];
+
+function toCanonicalTab(mode: QuickCaptureMode): CanonicalCaptureTab {
+  if (mode === "task") return "task";
+  if (mode === "memory" || mode === "preference") return "memory";
+  return "note";
+}
+
 /**
- * Global shortcut + desktop tray event listener (`⌘⇧Space` / `Ctrl+Shift+Space` and `coworker:quick-ask`).
+ * Global shortcut + desktop tray/Tauri native event listener
+ * (`⌘⇧Space` / `Ctrl+Shift+Space` and `coworker:quick-ask`).
  * Ignores active IME composition so CJK input is never interrupted.
  */
 export function useQuickCaptureShortcut(onOpen: () => void, enabled = true) {
@@ -52,9 +68,29 @@ export function useQuickCaptureShortcut(onOpen: () => void, enabled = true) {
     const onCustomEvent = () => onOpen();
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("coworker:quick-ask", onCustomEvent);
+
+    let disposed = false;
+    let unlistenTauri: (() => void) | null = null;
+    const tauriListen = (globalThis as Record<string, unknown>).__TAURI__ as
+      | { event?: { listen?: (event: string, cb: () => void) => Promise<() => void> } }
+      | undefined;
+    if (tauriListen?.event?.listen) {
+      void tauriListen.event
+        .listen("coworker:quick-ask", () => {
+          if (!disposed) onOpen();
+        })
+        .then((fn) => {
+          if (disposed) fn();
+          else unlistenTauri = fn;
+        })
+        .catch(() => {});
+    }
+
     return () => {
+      disposed = true;
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("coworker:quick-ask", onCustomEvent);
+      if (unlistenTauri) unlistenTauri();
     };
   }, [enabled, onOpen]);
 }
@@ -71,7 +107,9 @@ export function QuickCaptureModal({
   onClose,
   onSubmitTask,
   onSavePreference,
-  initialMode = "task",
+  onSaveNote,
+  onSaveMemory,
+  initialMode = "note",
   workspaceLabel,
   t: tProp,
 }: QuickCaptureModalProps) {
@@ -96,7 +134,7 @@ export function QuickCaptureModal({
     [i18n, i18nT, isEn, tProp],
   );
 
-  const [mode, setMode] = useState<QuickCaptureMode>(initialMode);
+  const [mode, setMode] = useState<CanonicalCaptureTab>(() => toCanonicalTab(initialMode));
   const [text, setText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -119,7 +157,7 @@ export function QuickCaptureModal({
     if (!open) return;
     previousFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setMode(initialMode);
+    setMode(toCanonicalTab(initialMode));
     setText("");
     setError("");
     setSubmitting(false);
@@ -144,13 +182,30 @@ export function QuickCaptureModal({
     );
   };
 
-  const runAction = async (targetMode: QuickCaptureMode) => {
+  const defaultNoteCapture = async (trimmed: string): Promise<QuickCaptureSubmitResult> => {
+    const res = await createNote({ text: trimmed, domain_id: null, origin: "quick_capture" });
+    if (res.ok) {
+      window.dispatchEvent(new CustomEvent("coworker:notes-updated"));
+      if ((res.soul_candidates_added || 0) > 0) {
+        window.dispatchEvent(new CustomEvent("coworker:soul-candidates-updated"));
+      }
+      return { ok: true };
+    }
+    return { ok: false, error: res.error };
+  };
+
+  const runAction = async (targetMode: CanonicalCaptureTab) => {
     const trimmed = text.trim();
     if (!trimmed || submitting) return;
     setSubmitting(true);
     setError("");
     try {
-      const handler = targetMode === "preference" ? onSavePreference : onSubmitTask;
+      const handler =
+        targetMode === "note"
+          ? onSaveNote ?? defaultNoteCapture
+          : targetMode === "memory"
+            ? onSaveMemory ?? onSavePreference
+            : onSubmitTask;
       const res = await handler(trimmed);
       if (!aliveRef.current) return;
       if (res && typeof res === "object" && res.ok === false) {
@@ -181,7 +236,7 @@ export function QuickCaptureModal({
     }
   };
 
-  const selectMode = (next: QuickCaptureMode) => {
+  const selectMode = (next: CanonicalCaptureTab) => {
     setMode(next);
     setError("");
     inputRef.current?.focus();
@@ -222,16 +277,16 @@ export function QuickCaptureModal({
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key !== "Enter") return;
 
-    // ⌘+Enter / Ctrl+Enter always captures as a long-term preference immediately.
+    // ⌘+Enter / Ctrl+Enter always saves immediately to long-term memory.
     if (event.metaKey || event.ctrlKey) {
       event.preventDefault();
-      void runAction("preference");
+      void runAction("memory");
       return;
     }
     // Shift+Enter inserts a newline.
     if (event.shiftKey) return;
 
-    // Plain Enter executes the active mode (defaults to "task").
+    // Plain Enter executes the active mode (defaults to "note").
     event.preventDefault();
     void runAction(mode);
   };
@@ -239,41 +294,62 @@ export function QuickCaptureModal({
   const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
       event.preventDefault();
-      selectMode(mode === "task" ? "preference" : "task");
+      const idx = TAB_ORDER.indexOf(mode);
+      const delta = event.key === "ArrowRight" ? 1 : -1;
+      const next = TAB_ORDER[(idx + delta + TAB_ORDER.length) % TAB_ORDER.length];
+      selectMode(next);
     }
   };
 
   const titleText = copy("quickCapture.title", "快速提问与捕获", "Quick ask & capture");
+  const noteTabLabel = copy("quickCapture.modeNote", "碎片记录", "Fragmented note");
   const taskTabLabel = copy("quickCapture.modeTask", "交给助手执行", "Run with assistant");
-  const prefTabLabel = copy("quickCapture.modePreference", "记为一条偏好", "Save as preference");
+  const memoryTabLabel = copy("quickCapture.modeMemory", "记为长期记忆", "Save to memory");
+
   const placeholderText =
-    mode === "task"
+    mode === "note"
       ? copy(
-          "quickCapture.taskPlaceholder",
-          "输入要交给助手处理的任务或问题…",
-          "Ask the assistant or describe a task to run…",
+          "quickCapture.notePlaceholder",
+          "随手记下一闪而过的判断、原则或工作观察…",
+          "Capture a quick judgment, principle, or working observation…",
         )
-      : copy(
-          "quickCapture.preferencePlaceholder",
-          "输入希望助手长期记住的习惯或偏好，例如「回复先给结论」…",
-          "Write a preference to remember, e.g. lead with conclusions…",
-        );
+      : mode === "task"
+        ? copy(
+            "quickCapture.taskPlaceholder",
+            "输入要交给助手处理的任务或问题…",
+            "Ask the assistant or describe a task to run…",
+          )
+        : copy(
+            "quickCapture.memoryPlaceholder",
+            "输入希望助手长期记住的习惯、偏好或背景信息…",
+            "Write a preference, project detail, or fact to remember…",
+          );
+
   const helperText =
-    mode === "task"
+    mode === "note"
       ? copy(
-          "quickCapture.taskHelper",
-          "按 Enter 立即交给助手执行；按 ⌘+Enter 可直接存为长期偏好。",
-          "Press Enter to send to the assistant, or ⌘+Enter to save as a preference.",
+          "quickCapture.noteHelper",
+          "按 Enter 立即存入碎片记录（默认待归类，并自动倾听潜在灵魂洞察）；按 ⌘+Enter 可记为记忆。",
+          "Press Enter to capture into Fragmented Notes (unfiled by default, with background Soul discovery), or ⌘+Enter to save to memory.",
         )
-      : copy(
-          "quickCapture.preferenceHelper",
-          "按 Enter 或 ⌘+Enter 立即记为长期偏好，不打断当前页面。",
-          "Press Enter or ⌘+Enter to save this preference without leaving your current page.",
-        );
+      : mode === "task"
+        ? copy(
+            "quickCapture.taskHelper",
+            "按 Enter 立即交给助手执行；按 ⌘+Enter 可直接存为长期记忆。",
+            "Press Enter to send to the assistant, or ⌘+Enter to save to memory.",
+          )
+        : copy(
+            "quickCapture.memoryHelper",
+            "按 Enter 立即记入长期记忆（身份、偏好、项目或事实），不打断当前工作。",
+            "Press Enter to store this in long-term memory without leaving your current page.",
+          );
+
   const submitLabel =
-    mode === "task"
-      ? copy("quickCapture.submitTask", "交给助手执行", "Send to assistant")
-      : copy("quickCapture.submitPreference", "记为偏好", "Save preference");
+    mode === "note"
+      ? copy("quickCapture.submitNote", "存入碎片记录", "Save note")
+      : mode === "task"
+        ? copy("quickCapture.submitTask", "交给助手执行", "Send to assistant")
+        : copy("quickCapture.submitMemory", "存入记忆", "Save memory");
 
   return (
     <div className="qcap-root" data-testid="quick-capture-root">
@@ -333,6 +409,17 @@ export function QuickCaptureModal({
             <button
               type="button"
               role="tab"
+              aria-selected={mode === "note"}
+              className={`qcap-tab${mode === "note" ? " is-active" : ""}`}
+              data-testid="quick-capture-mode-note"
+              onClick={() => selectMode("note")}
+              onKeyDown={handleTabKeyDown}
+            >
+              <span>{noteTabLabel}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={mode === "task"}
               className={`qcap-tab${mode === "task" ? " is-active" : ""}`}
               data-testid="quick-capture-mode-task"
@@ -344,13 +431,13 @@ export function QuickCaptureModal({
             <button
               type="button"
               role="tab"
-              aria-selected={mode === "preference"}
-              className={`qcap-tab${mode === "preference" ? " is-active" : ""}`}
-              data-testid="quick-capture-mode-preference"
-              onClick={() => selectMode("preference")}
+              aria-selected={mode === "memory"}
+              className={`qcap-tab${mode === "memory" ? " is-active" : ""}`}
+              data-testid="quick-capture-mode-memory"
+              onClick={() => selectMode("memory")}
               onKeyDown={handleTabKeyDown}
             >
-              <span>{prefTabLabel}</span>
+              <span>{memoryTabLabel}</span>
             </button>
           </div>
         </div>
@@ -385,11 +472,17 @@ export function QuickCaptureModal({
           <span className="qcap-hints">
             <span className="qcap-hint">
               <kbd className="qcap-kbd">↵</kbd>
-              <span>{copy("quickCapture.hintTask", "执行", "Run")}</span>
+              <span>
+                {mode === "note"
+                  ? copy("quickCapture.hintNote", "记录灵感", "Save note")
+                  : mode === "task"
+                    ? copy("quickCapture.hintTask", "执行", "Run")
+                    : copy("quickCapture.hintMemory", "存入记忆", "Save memory")}
+              </span>
             </span>
             <span className="qcap-hint">
               <kbd className="qcap-kbd">⌘↵</kbd>
-              <span>{copy("quickCapture.hintPreference", "记为偏好", "Save preference")}</span>
+              <span>{copy("quickCapture.hintMemory", "存入记忆", "Save memory")}</span>
             </span>
             <span className="qcap-hint">
               <kbd className="qcap-kbd">Esc</kbd>

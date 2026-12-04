@@ -1,11 +1,3 @@
-# KDNA Work — updater signing public key (minisign)
-#
-# Public half of the auto-update signing keypair. The SECRET half lives ONLY in
-# the release operator's private secret store and is injected via the
-# TAURI_SIGNING_PRIVATE_KEY env var at release-build time — never in this repo.
-#
-# The value below is the base64-wrapped minisign public key that
-# `tauri.conf.json` `plugins.updater.pubkey` (and `e2e-workspace/verify_updater.py`) consume.
-#
-# key ID (from the wrapped header): 87914A6E3F02B403
-dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg3OTE0QTZFM0YwMkI0MDMKUldRRHRBSS9ia3FSaHdjWktwZVpYQ1dKZjVRaXZvNVZFNVJneWV6U0IzUzZQelZkZGI4d0dnVisK
+# KDNA Work updater public key
+# Use the final line as plugins.updater.pubkey in tauri.conf.json.
+dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXkgQkJDOTA2OEMyMzY2ODQ0OApSV1JJaEdZampBYkp1MFJwK0RyTWgyZUpseVJpaDFLNnN3YnBRTkNMSG84azhvd2R2cWJGMldOcw==

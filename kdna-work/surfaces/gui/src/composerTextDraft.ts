@@ -55,6 +55,16 @@ export class WorkTextDraft {
     const edited = next.text !== this.value.text || next.attachments !== this.value.attachments;
     this.value = next;
     if (!edited) return;
+    // Instant-clear on send empties the live textarea while keeping the in-flight submission
+    // persisted in localStorage until the server confirms receipt (or a newer edit replaces it).
+    if (
+      this.submission &&
+      next.pendingSubmissionId === this.submission.id &&
+      next.text === "" &&
+      next.attachments.length === 0
+    ) {
+      return;
+    }
     this.waiting = undefined;
     this.submission = undefined;
     this.restoredSubmission = false;
@@ -81,6 +91,10 @@ export class WorkTextDraft {
     this.submission = { sessionId, id };
     this.restoredSubmission = false;
     this.persist();
+  }
+
+  pendingId(sessionId: string) {
+    return this.submission?.sessionId === sessionId ? this.submission.id : undefined;
   }
 
   observeReceipts(sessionId: string, ids: ReadonlySet<string>, ready: boolean) {

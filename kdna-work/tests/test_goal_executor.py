@@ -50,21 +50,19 @@ VERIFY = f"{sys.executable} -c \"import sys; sys.path.insert(0,'src'); from calc
 
 
 @pytest.fixture()
-def env(tmp_path):
-    from coworker.tools import kdna_packs
+def env(tmp_path, offline_046_cli, official_060_samples):
     from coworker.tools.kdna_library import KdnaLibrary
 
     ws = tmp_path / "ws"
     ws.mkdir()
     store = GoalStore(ws)
 
-    # a real judgment library so dispatches can bind judgment compliance
+    # a real Container 0.6.0 judgment library so dispatches can bind judgment compliance
     lib = KdnaLibrary(root=tmp_path / "library")
-    pack = kdna_packs.load_pack("code-review")
-    built = str(tmp_path / "code-review.kdna")
-    assert kdna_packs.build_pack_asset(pack, built).get("ok")
-    assert lib.install(built, source="official-pack").get("ok")
-    pack_asset_id = pack["pack"]["asset_id"]
+    sample = official_060_samples / "kdna-code-review-system-1.0.2.zh-CN.kdna"
+    installed = lib.install(str(sample), source="official-exemplar", validator="native")
+    assert installed.get("ok"), installed
+    pack_asset_id = installed["entry"]["asset_id"]
 
     def make(budget=None, verify_command=VERIFY):
         r = store.create(

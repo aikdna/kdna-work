@@ -1,19 +1,28 @@
 {
-  "_comment": "KDNA MCP server entry for OpenWorker/kdna work. Merge the 'kdna' block into the mcpServers map of ~/.config/coworker/mcp.json (global) or <workspace>/.coworker/mcp.json (trusted workspace). Replace the three PLACEHOLDER values. Per the KDNA MCP README: configure ONE host, test it, then configure another — do not auto-copy everywhere.",
+  "_comment": "Add this entry to the operator-controlled Host configuration at <state-dir>/mcp.json, outside the agent's writable workspace. Replace the absolute path with your selected .kdna file. Keep --allow-read only when you authorize its reading. Requires Node.js >=22.",
   "mcpServers": {
     "kdna": {
       "type": "stdio",
-      "command": "node",
-      "args": ["/ABSOLUTE/PATH/TO/kdna-skills/mcp-server/bin/kdna-mcp.mjs"],
+      "command": "npx",
+      "args": [
+        "-y",
+        "@aikdna/kdna-mcp-server@0.8.7",
+        "--asset",
+        "/ABSOLUTE/PATH/TO/asset.kdna",
+        "--allow-read"
+      ],
       "env": {
-        "KDNA_MCP_WORKSPACE_ROOT": "/ABSOLUTE/PATH/TO/one/project",
-        "KDNA_MCP_HOST_ID": "kdna-work",
-        "KDNA_MCP_HOST_PROCESSING_CONSENT_FILE": "/ABSOLUTE/PRIVATE/HOST/processing-consent.json"
+        "KDNA_MCP_HOST_ID": "kdna-work"
       },
       "include_tools": [
-        "kdna.workspace-status",
-        "kdna.workspace-resolve",
-        "kdna.workspace-load"
+        "kdna.binding-status",
+        "kdna.inspect",
+        "kdna.catalog",
+        "kdna.catalog_all",
+        "kdna.read",
+        "kdna.expand",
+        "kdna.audit",
+        "kdna.cancel"
       ],
       "requires_approval": true,
       "enabled": true

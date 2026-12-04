@@ -8,10 +8,12 @@ async function controlledSession(page: Page, ready = true) {
     const entry = { socket, sid: new URL(socket.url()).pathname.split("/").pop()!, frames: [] as Record<string, unknown>[] };
     sockets.push(entry);
     socket.onMessage((raw) => entry.frames.push(JSON.parse(String(raw))));
-    if (ready) socket.send(JSON.stringify({ type: "ready", data: { session_id: entry.sid, mode: "interactive" } }));
+    if (ready) socket.send(JSON.stringify({ type: "ready", data: {
+      session_id: entry.sid, mode: "interactive", snapshot: { messages: [], running: false },
+    } }));
   });
   await page.goto("/");
-  await expect(page.getByPlaceholder(/Turn these materials/)).toBeVisible();
+  await expect(page.getByTestId("composer-wrap").getByRole("textbox")).toBeVisible();
   await expect.poll(() => sockets.length).toBe(1);
   return sockets;
 }
@@ -28,7 +30,7 @@ test("waits for the exact mode confirmation; Enter preserves the draft until con
   const request = entry.frames[0];
   expect(request).toMatchObject({ type: "set_mode", mode: "auto", request_id: expect.any(String) });
   await expect(page.getByRole("button", { name: "Mode", exact: true })).toHaveText(/Ask me before each step/);
-  const draft = page.getByPlaceholder(/Turn these materials/);
+  const draft = page.getByTestId("composer-wrap").getByRole("textbox");
   await draft.fill("keep this task");
   await draft.press("Enter");
   await expect(draft).toHaveValue("keep this task");
@@ -48,7 +50,7 @@ test("waits for the exact mode confirmation; Enter preserves the draft until con
 
 test("busy rejection keeps the effective mode and keyboard draft; retry gets a new request id", async ({ page }) => {
   const [entry] = await controlledSession(page);
-  const draft = page.getByPlaceholder(/Turn these materials/);
+  const draft = page.getByTestId("composer-wrap").getByRole("textbox");
   await draft.fill("do not discard");
   await choose(page, "Full access");
   await expect.poll(() => entry.frames.length).toBe(1);
@@ -81,30 +83,32 @@ test("other-viewer mode broadcasts synchronize, but foreign sessions and invalid
 
 test("disconnect clears the pending request; explicit reconnect checks state without replaying it", async ({ page }) => {
   const entries = await controlledSession(page);
-  await page.getByPlaceholder(/Turn these materials/).fill("survive disconnect");
+  await page.getByTestId("composer-wrap").getByRole("textbox").fill("survive disconnect");
   await choose(page, "Full access");
   await expect.poll(() => entries[0].frames.length).toBe(1);
   entries[0].socket.close();
-  await expect(page.getByTestId("permission-mode-status")).toContainText("Disconnected");
+  await expect(page.getByTestId("permission-mode-status")).toContainText(/your draft is kept/i);
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
-  await page.getByRole("button", { name: "Reconnect and check", exact: true }).click();
-  await expect.poll(() => entries.length).toBe(2);
+  await page.getByRole("button", { name: "Reconnect", exact: true }).click();
+  await expect.poll(() => entries.length).toBeGreaterThanOrEqual(2);
   await expect(page.getByTestId("permission-mode-status")).toHaveCount(0);
-  expect(entries[1].frames).toEqual([]);
-  await expect(page.getByPlaceholder(/Turn these materials/)).toHaveValue("survive disconnect");
+  expect(entries.slice(1).flatMap((entry) => entry.frames)).toEqual([]);
+  await expect(page.getByTestId("composer-wrap").getByRole("textbox")).toHaveValue("survive disconnect");
   await expect(page.getByRole("button", { name: "Mode", exact: true })).toHaveText(/Ask me before each step/);
 });
 
 test("before ready a selection cannot be queued or a task sent", async ({ page }) => {
   const [entry] = await controlledSession(page, false);
   await choose(page, "Full access");
-  await expect(page.getByTestId("permission-mode-status")).toContainText("unconfirmed");
-  const draft = page.getByPlaceholder(/Turn these materials/);
+  await expect(page.getByTestId("permission-mode-status")).toContainText(/your draft is kept/i);
+  const draft = page.getByTestId("composer-wrap").getByRole("textbox");
   await draft.fill("wait for initial mode");
   await draft.press("Enter");
   expect(entry.frames).toHaveLength(0);
   await expect(draft).toHaveValue("wait for initial mode");
-  entry.socket.send(JSON.stringify({ type: "ready", data: { session_id: entry.sid, mode: "interactive" } }));
+  entry.socket.send(JSON.stringify({ type: "ready", data: {
+    session_id: entry.sid, mode: "interactive", snapshot: { messages: [], running: false },
+  } }));
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
   await expect(page.getByTestId("permission-mode-status")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Mode", exact: true })).toHaveText(/Ask me before each step/);

@@ -298,8 +298,8 @@ describe("live session cost limits", () => {
     } }));
     expect(limitRequests()).toEqual([limitsPath(first.id), limitsPath(first.id)]);
     await act(async () => oldResponse.resolve(response(99)));
-    fireEvent.click(await screen.findByTestId("turn-cost-meter-trigger"));
-    expect((screen.getByTestId("turn-cost-limit-turn-input") as HTMLInputElement).value).toBe("2.5");
+    const chip = await screen.findByTestId("usage-chip");
+    await waitFor(() => expect(chip.getAttribute("data-turn-cost-limit")).toBe("2.5"));
   });
 });
 
@@ -451,11 +451,14 @@ it("keeps the exact Reader draft through Cancel and replaces it only after a con
     session_id: socket.id, mode: "interactive", work_judgment_available: true,
     snapshot: { messages: [], running: false }, accepted_client_message_ids: [],
   } }));
+  fireEvent.click(screen.getByTestId("work-judgment-panel-toggle"));
   const change = screen.getByTestId("work-judgment-choose");
   vi.spyOn(change, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList);
   const summary = () => screen.getByTestId("work-judgment-read").textContent;
   const open = async () => {
     fireEvent.click(change);
+    const outer = within(screen.getByRole("dialog", { name: "Select judgment assets" }));
+    fireEvent.click(await outer.findByTestId(`work-multi-fine-${current.asset_id}@${current.version}`));
     const modal = within(screen.getByRole("dialog", { name: "Choose judgments" }));
     expect((await modal.findByTestId(`work-select-judgment-${original.judgment_id}`) as HTMLInputElement).checked).toBe(true);
     expect(modal.getByTestId(`work-select-asset-${current.asset_id}@${current.version}`).getAttribute("aria-pressed")).toBe("true");
@@ -493,35 +496,27 @@ it("keeps the exact Reader draft through Cancel and replaces it only after a con
 });
 
 describe("retained KDNA management entry", () => {
-  it("lets an already active cold-start account manage its real asset, then clears that entry at the account wall", async () => {
+  it("opens the 3-layer Active Context rail and Judgment Asset Library cleanly without legacy activation writes, then resets at the account wall", async () => {
     api.realSidebar = true; api.realRail = true; api.realKdnaPanel = true;
     localStorage.setItem("coworker:rail-open:v1", "1");
     api.health.mockResolvedValue({ ...health, default_workspace: "/ws" });
-    const assetPath = "/ws/kdna-samples/judgment.kdna";
-    const record = { path: assetPath, name: "Persisted judgment", asset_id: "kdna:example:content-review", version: "1.0.0",
-      state: "active", profile: "default", activated_at: "2026-10-08T01:00:00Z", plan_summary: {}, capsule_summary: {} };
     const writes = vi.fn();
     vi.stubGlobal("fetch", async (url: RequestInfo | URL) => {
       const path = new URL(String(url), "http://test").pathname;
       if (/\/v1\/kdna\/(?:sample\/install|inspect|validate|plan-load|load|activate|deactivate|activation\/state)$/.test(path)) writes(path);
-      const data = path === "/v1/kdna/activation" ? { workspace: "/ws", active: assetPath, active_record: record, assets: [record] }
-        : path === "/v1/kdna/assets" ? { assets: [{ path: assetPath, name: "judgment.kdna", relative: "kdna-samples/judgment.kdna", size_bytes: 6531 }] }
-        : path === "/v1/kdna/status" ? { workspace: "/ws", cli: { kdna: { available: true, command: ["kdna"] } } }
-        : path === "/v1/kdna/lineage" ? { ok: true, title: record.name, summary: "A real persisted asset" }
+      const data = path === "/v1/library/status" ? { ok: true, root: "/ws/.kdna", index_health: "ok", schema_version: 2, asset_count: 0, assets_dir: "/ws/.kdna/assets" }
+        : path === "/v1/library/assets" || path === "/v1/library/personal/assets" ? { ok: true, assets: [] }
         : path === "/v1/super-assistant" ? { ok: true, authenticated: false, context: "local" }
-        : path === "/v1/projects" ? { ok: true, projects: [], team: [], residents: [] } : {};
+        : path === "/v1/projects" ? { ok: true, projects: [], team: [], residents: [] } : { ok: true };
       return { ok: true, json: async () => data } as Response;
     });
     await enter(); await ready();
     fireEvent.click(screen.getByTestId("rail-add-view"));
     fireEvent.click(screen.getByTestId("rail-add-kdna"));
-    const active = await screen.findByTestId("rail-kdna-active");
-    expect(screen.queryByTestId("rail-kdna-create")).toBeNull();
-    fireEvent.click(within(active).getByRole("button", { name: i18n.t("railKdna.manage") }));
-    const asset = await screen.findByText("judgment.kdna");
-    expect(asset.closest("[hidden]")).toBeNull();
-    fireEvent.click(asset);
-    expect((await screen.findByRole("button", { name: i18n.t("panel.deactivate") })).closest("[hidden]")).toBeNull();
+    const panel = await screen.findByTestId("active-context-panel");
+    fireEvent.click(within(panel).getByTestId("rail-kdna-pick"));
+    const library = await screen.findByTestId("kdna-real-library-section");
+    expect(library.closest("[hidden]")).toBeNull();
     expect(writes).not.toHaveBeenCalled();
 
     api.wall.mockResolvedValue({ enabled: true, signed_in: false });
@@ -1289,41 +1284,54 @@ describe("authoritative reconnect recovery",()=>{
   // the 2026-09-25 receipt contract (no `accepted_client_message_ids`, no `user_message_accepted`)
   // behind a GUI that requires it, so the receipt never came. A turn that starts with this
   // window's own echo IS the delivery proof a pre-receipt backend ever offered.
-  it("clears the receipt and the draft on a legacy backend's turn echo (no receipt contract)",async()=>{
+  it("clears the composer immediately and settles on a legacy backend's turn echo (no receipt contract)",async()=>{
     api.observeTranscript=true;await enter();
     const socket=api.sockets[api.sockets.length-1]!;
     await act(async()=>socket.callbacks.onEvent({type:"ready",data:{session_id:socket.id,mode:"interactive",snapshot:{messages:[],running:false}}}));
     fireEvent.change(screen.getByRole("textbox"),{target:{value:"整理这批报销材料"}});
     fireEvent.click(screen.getByRole("button",{name:"Send"}));
     const id=api.send.mock.calls[0][4];expect(typeof id).toBe("string");
-    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("整理这批报销材料");
+    // Input clears immediately on send (backup held in memory for failure recovery only).
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
     await act(async()=>socket.callbacks.onEvent({type:"turn_start",data:{input:"整理这批报销材料"}}));
     const rows=JSON.parse(screen.getByTestId("observed-transcript").textContent||"[]");
     expect(rows.filter((row:any)=>row.kind==="user").map((row:any)=>row.delivery)).toEqual([undefined]);
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
     expect(screen.queryByTestId("message-send-error")).toBeNull();
   });
-  it("keeps a legacy backend's message unconfirmed until a turn really starts (positive control)",async()=>{
+  it("avoids premature unconfirmed status during grace window and restores draft after >=8s timeout on legacy backend",async()=>{
     api.observeTranscript=true;await enter();
     const socket=api.sockets[api.sockets.length-1]!;
     await act(async()=>socket.callbacks.onEvent({type:"ready",data:{session_id:socket.id,mode:"interactive",snapshot:{messages:[],running:false}}}));
+    vi.useFakeTimers();
     fireEvent.change(screen.getByRole("textbox"),{target:{value:"这批材料没有送到"}});
     fireEvent.click(screen.getByRole("button",{name:"Send"}));expect(api.send).toHaveBeenCalledTimes(1);
     await act(async()=>socket.callbacks.onEvent({type:"turn_start",data:{input:"另一个窗口发的另一件事"}}));
-    const rows=JSON.parse(screen.getByTestId("observed-transcript").textContent||"[]");
-    // The unrelated turn is its own row; the message this window sent stays unconfirmed.
-    expect(rows.find((row:any)=>row.text==="另一个窗口发的另一件事")?.delivery).toBeUndefined();
-    expect(rows.find((row:any)=>row.text==="这批材料没有送到")?.delivery).toBe("unconfirmed");
+    const inFlightRows=JSON.parse(screen.getByTestId("observed-transcript").textContent||"[]");
+    // During normal in-flight window (<8s), no premature "unconfirmed" warning and input is already cleared.
+    expect(inFlightRows.find((row:any)=>row.text==="另一个窗口发的另一件事")?.delivery).toBeUndefined();
+    expect(inFlightRows.find((row:any)=>row.text==="这批材料没有送到")?.delivery).toBe("sending");
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    // After >=8s timeout without ack, mark unconfirmed and restore unsent draft to composer.
+    await act(async()=>{await vi.advanceTimersByTimeAsync(8000);});
+    const timedOutRows=JSON.parse(screen.getByTestId("observed-transcript").textContent||"[]");
+    expect(timedOutRows.find((row:any)=>row.text==="这批材料没有送到")?.delivery).toBe("unconfirmed");
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("这批材料没有送到");
     expect(api.send).toHaveBeenCalledTimes(1);
   });
-  it("still waits for the durable receipt when the backend publishes the receipt set",async()=>{
+  it("stays quiet while awaiting durable receipt, restores on >=8s timeout, and clears on late acceptance",async()=>{
     api.observeTranscript=true;await enter();await ready();
+    vi.useFakeTimers();
     fireEvent.change(screen.getByRole("textbox"),{target:{value:"按回执判定"}});
     fireEvent.click(screen.getByRole("button",{name:"Send"}));const id=api.send.mock.calls[0][4];
     await act(async()=>api.sockets[api.sockets.length-1]!.callbacks.onEvent({type:"turn_start",data:{input:"按回执判定"}}));
-    const rows=JSON.parse(screen.getByTestId("observed-transcript").textContent||"[]");
-    expect(rows.filter((row:any)=>row.kind==="user").map((row:any)=>row.delivery)).toEqual(["unconfirmed"]);
+    const inFlight=JSON.parse(screen.getByTestId("observed-transcript").textContent||"[]");
+    expect(inFlight.filter((row:any)=>row.kind==="user").map((row:any)=>row.delivery)).toEqual(["sending"]);
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    // After 8s with no user_message_accepted, surfaces unconfirmed and restores draft.
+    await act(async()=>{await vi.advanceTimersByTimeAsync(8000);});
+    const timedOut=JSON.parse(screen.getByTestId("observed-transcript").textContent||"[]");
+    expect(timedOut.filter((row:any)=>row.kind==="user").map((row:any)=>row.delivery)).toEqual(["unconfirmed"]);
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("按回执判定");
     await act(async()=>api.sockets[api.sockets.length-1]!.callbacks.onEvent({type:"user_message_accepted",data:{session_id:api.sockets[api.sockets.length-1]!.id,client_message_id:id}}));
     const settled=JSON.parse(screen.getByTestId("observed-transcript").textContent||"[]");
@@ -1591,6 +1599,7 @@ describe("session entry sequencing", () => {
     await screen.findByRole("dialog", { name: "setup" }, { timeout: 3000 });
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(api.inbox).not.toHaveBeenCalled();
+    api.settings.mockResolvedValue({ ...settings, onboarded: true });
     fireEvent.click(screen.getByRole("button", { name: "skip setup" }));
     // Skipping setup must not stack a second entry dialog: the Cowork first screen is the app.
     await waitFor(() => expect(api.sockets).toHaveLength(1));
@@ -1729,11 +1738,12 @@ describe("session entry sequencing", () => {
     await act(async () => pending.reject(new Error("obsolete inbox failure")));
     expect(screen.queryByTestId("prompt-response-error")).toBeNull();
     api.inbox.mockResolvedValue([]); fireEvent.click(screen.getByRole("button", { name: "skip setup" }));
-    expect(screen.getByRole("textbox")).toBe(box); expect(box.value).toBe("retained draft");
+    const restoredBox = screen.getByRole("textbox") as HTMLTextAreaElement;
+    expect(restoredBox.value).toBe("retained draft");
     expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
     await act(async () => oldSocket.callbacks.onEvent({ type: "mode_changed", data: { session_id: oldSocket.id, mode: "auto" } }));
     expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
-    await ready("INVALID"); fireEvent.keyDown(box, { key: "Enter" }); expect(api.send).not.toHaveBeenCalled();
+    await ready("INVALID"); fireEvent.keyDown(restoredBox, { key: "Enter" }); expect(api.send).not.toHaveBeenCalled();
     await ready(); expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false);
   });
   it("a refused permission-mode change keeps the product's words, never String(error)", async () => {
@@ -2216,8 +2226,7 @@ describe("choosing a workspace for a new task", () => {
     fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [attachment] } });
     await screen.findByText(attachment.name);
     fireEvent.click(screen.getByTestId("work-judgment-choose"));
-    fireEvent.click(screen.getByTestId("work-select-mode-selected"));
-    fireEvent.click(await screen.findByTestId(`work-select-asset-${asset.asset_id}@${asset.version}`));
+    fireEvent.click(await screen.findByTestId(`work-multi-fine-${asset.asset_id}@${asset.version}`));
     fireEvent.click(await screen.findByTestId(`work-select-judgment-${judgment.judgment_id}`));
     fireEvent.click(screen.getByTestId("work-judgment-confirm"));
 
@@ -2265,8 +2274,7 @@ describe("choosing a workspace for a new task", () => {
     fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [attachment] } });
     await screen.findByText(attachment.name);
     fireEvent.click(screen.getByTestId("work-judgment-choose"));
-    fireEvent.click(screen.getByTestId("work-select-mode-selected"));
-    fireEvent.click(await screen.findByTestId(`work-select-asset-${asset.asset_id}@${asset.version}`));
+    fireEvent.click(await screen.findByTestId(`work-multi-fine-${asset.asset_id}@${asset.version}`));
     fireEvent.click(await screen.findByTestId(`work-select-judgment-${judgment.judgment_id}`));
     fireEvent.click(screen.getByTestId("work-judgment-confirm"));
 
@@ -2544,11 +2552,6 @@ describe("PPT feedback preparation through the actual App/Sidebar/project panel/
     });
     await enter(); await ready();
     fireEvent.click(await screen.findByRole("button",{name:"Course feedback · Project details"}));
-    // ④ 落点＝新面（既有会话面），不是旧的任务详情页
-    expect(screen.queryByTestId("project-detail")).toBeNull();
-    // ⑤ 旧任务详情表**降级**进右栏「更多」卡（能力不丢、入口仍可达）⇒ 从这一面进详情。
-    // 这一面的右栏主形状就是卡列表（无需再收标签页），「更多」卡里那扇门即旧表入口。
-    fireEvent.click(await screen.findByTestId("rail-door-project"));
     expect(await screen.findByTestId("project-detail")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button",{name:"Artwork feedback"}));
     await screen.findByText(entry.text);
@@ -2584,9 +2587,9 @@ describe("PPT feedback preparation through the actual App/Sidebar/project panel/
     fireEvent.click(screen.getByRole("button", { name: "Prepare revision in a new task" }));
     if (action === "close") {
       fireEvent.click(screen.getByRole("button", { name: "Close" }));
-      // 详情现在住在右边那个显示区里（Owner 23:2x）⇒ 标题也在那一面里找（页面标题也叫这个项目名）。
-      expect(within(screen.getByTestId("rail-view-project")).getByRole("heading",{name:"Course feedback"})).toBeTruthy();
-      fireEvent.click(screen.getByRole("button",{name:"Back to work"}));
+      const project=screen.getByTestId("project-home-panel");
+      expect(within(project).getByRole("heading",{name:"Course feedback"})).toBeTruthy();
+      fireEvent.click(within(project).getByRole("button",{name:"Close project home"}));
     }
     else fireEvent.keyDown(window, { key: "n", metaKey: true });
     await act(async () => {});
@@ -2848,22 +2851,144 @@ describe("员工与普通会话共用中间内容列的输入框", () => {
     await waitFor(()=>expect(api.sockets[api.sockets.length-1]?.id).toBe(sid));
     await waitFor(()=>expect(screen.getByTestId("observed-transcript").textContent).toContain("Readable assistant history before ready"));
     const dock=screen.getByTestId("composer-dock-full"),box=within(dock).getByRole("textbox");
-    const checking=await screen.findByTestId("assistant-connection-status");
-    expect(checking.closest(".main-scroll")).toBeNull();expect(checking.parentElement).toBe(dock.parentElement);
-    expect(checking.nextElementSibling).toBe(screen.getByTestId("conversation-response-dock"));
-    expect(screen.getByTestId("conversation-response-dock").nextElementSibling).toBe(dock);
+    // Super Assistant never displays the spurious "正在核对此会话当前生效的权限模式…" banner
+    // while connecting, while remaining fail-closed until `ready` confirms the session.
+    expect(screen.queryByTestId("assistant-connection-status")).toBeNull();
+    expect(screen.queryByText(i18n.t("composer.modeChecking"))).toBeNull();
     fireEvent.change(box,{target:{value:"Keep assistant reconnect draft"}});fireEvent.keyDown(box,{key:"Enter"});
     expect(api.send).not.toHaveBeenCalled();expect(within(dock).getByRole("button",{name:"Send"})).toHaveProperty("disabled",true);
     const socket=lastItem(api.sockets)!;
-    await act(async () => socket.callbacks.onEvent({ type: "ready", data: { session_id: sid, mode: "interactive", snapshot: { messages, running: false }, accepted_client_message_ids: [] } }));
+    await act(async () => socket.callbacks.onEvent({ type: "ready", data: { session_id: sid, mode: "interactive", work_judgment_available: true, snapshot: { messages, running: false }, accepted_client_message_ids: [] } }));
     expect(screen.queryByTestId("assistant-connection-status")).toBeNull();
+    expect(screen.queryByTestId("work-judgment-control")).toBeNull();
+    expect(screen.queryByTestId("session-temporary-toggle")).toBeNull();
     await act(async()=>socket.callbacks.onClose({code:1006}));
     const error=await screen.findByTestId("assistant-connection-status");
-    expect(error.closest(".main-scroll")).toBeNull();expect(error.textContent).toContain(i18n.t("composer.reconnecting"));
+    expect(error.closest(".main-scroll")).toBeNull();expect(error.parentElement).toBe(dock.parentElement);
+    expect(error.nextElementSibling).toBe(screen.getByTestId("conversation-response-dock"));
+    expect(screen.getByTestId("conversation-response-dock").nextElementSibling).toBe(dock);
+    expect(error.textContent).toContain(i18n.t("composer.reconnecting"));
     expect(screen.getByTestId("observed-transcript").textContent).toContain("Readable assistant history before ready");
     await waitFor(()=>expect(lastItem(api.sockets)).not.toBe(socket),{timeout:2_000});
     expect(lastItem(api.sockets)?.id).toBe(sid);await ready();
     expect(screen.queryByTestId("assistant-connection-status")).toBeNull();expect(box).toHaveProperty("value","Keep assistant reconnect draft");expect(api.send).not.toHaveBeenCalled();
+  });
+
+  it("keeps Super Assistant welcome pure (no mode-check banner, no Auto/Custom, no Ephemeral) and preserves Work task controls", async () => {
+    api.realSidebar = true;
+    const sid = "assistant-welcome-pure";
+    api.messages.mockResolvedValue([]);
+    vi.stubGlobal("fetch", async (url: RequestInfo | URL) => {
+      const path = new URL(String(url), "http://test").pathname;
+      if (path === "/v1/super-assistant") {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            authenticated: true,
+            context: "pure-account",
+            identity: { id: "sa-" + "c".repeat(32), name: "小王", created_at: 1, updated_at: 1 },
+          }),
+        } as Response;
+      }
+      if (path === "/v1/super-assistant/conversation") {
+        api.assistantSession = sid;
+        return { ok: true, json: async () => ({ ok: true, session_id: sid, workspace: "/pure/assistant" }) } as Response;
+      }
+      throw new Error("unexpected fetch: " + path);
+    });
+    await enter();
+    const regularSocket = lastItem(api.sockets)!;
+    await act(async () =>
+      regularSocket.callbacks.onEvent({
+        type: "ready",
+        data: {
+          session_id: regularSocket.id,
+          mode: "interactive",
+          work_judgment_available: true,
+          snapshot: { messages: [], running: false },
+          accepted_client_message_ids: [],
+        },
+      }),
+    );
+    const judgment = screen.getByTestId("work-judgment-panel-toggle");
+    expect(judgment.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByTestId("session-temporary-toggle")).toBeTruthy();
+    expect(within(screen.getByTestId("composer-dock-full")).queryByTestId("work-judgment-control")).toBeNull();
+    fireEvent.click(judgment);
+    expect(judgment.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("complementary", { name: "Judgment" })).toBeTruthy();
+    expect(screen.queryByTestId("permission-mode-status")).toBeNull();
+
+    // Switch to Super Assistant welcome screen.
+    const entry = await screen.findByTestId("nav-super-assistant");
+    await waitFor(() => expect(entry.textContent).toContain("小王"));
+    fireEvent.click(entry);
+    await waitFor(() => expect(lastItem(api.sockets)?.id).toBe(sid));
+    // Even if `ready` takes > 1s, Super Assistant welcome never shows permission-mode checking.
+    expect(screen.queryByTestId("assistant-connection-status")).toBeNull();
+    expect(screen.queryByTestId("permission-mode-status")).toBeNull();
+    expect(screen.queryByText(i18n.t("composer.modeChecking"))).toBeNull();
+
+    const assistantSocket = lastItem(api.sockets)!;
+    await act(async () =>
+      assistantSocket.callbacks.onEvent({
+        type: "ready",
+        data: {
+          session_id: sid,
+          mode: "interactive",
+          work_judgment_available: true,
+          snapshot: { messages: [], running: false },
+          accepted_client_message_ids: [],
+        },
+      }),
+    );
+    expect(screen.getByTestId("assistant-welcome")).toBeTruthy();
+    expect(screen.queryByTestId("work-judgment-control")).toBeNull();
+    expect(screen.queryByTestId("session-temporary-toggle")).toBeNull();
+    expect(screen.queryByTestId("ephemeral-banner")).toBeNull();
+    expect(screen.queryByTestId("assistant-connection-status")).toBeNull();
+    expect(screen.queryByTestId("permission-mode-status")).toBeNull();
+
+    // Sending a turn in Super Assistant uses automatic background discovery ("auto") and never sends ephemeral.
+    const input = within(screen.getByTestId("composer-dock-full")).getByRole("textbox");
+    fireEvent.change(input, { target: { value: "帮我整理今天待办" } });
+    fireEvent.click(within(screen.getByTestId("composer-dock-full")).getByRole("button", { name: "Send" }));
+    expect(api.send).toHaveBeenCalledOnce();
+    expect(api.send.mock.calls[0][5]).toBe("auto");
+    expect(api.send.mock.calls[0][7]).toBeUndefined();
+  });
+
+  it("sets temporary mode before the first send and displays a fixed status for the conversation", async () => {
+    await enter();
+    await ready();
+    fireEvent.click(screen.getByTestId("session-temporary-toggle"));
+    expect(screen.getByTestId("session-temporary-toggle").getAttribute("aria-pressed")).toBe("true");
+    const dock = within(screen.getByTestId("composer-dock-full"));
+    fireEvent.change(dock.getByRole("textbox"), { target: { value: "Draft for this temporary conversation" } });
+    api.send.mockImplementationOnce(() => { throw new Error("Connection closed before sending"); });
+    fireEvent.click(dock.getByRole("button", { name: "Send" }));
+    expect(screen.getByTestId("session-temporary-toggle").getAttribute("aria-pressed")).toBe("true");
+    expect(dock.getByRole("textbox")).toHaveProperty("value", "Draft for this temporary conversation");
+    fireEvent.click(dock.getByRole("button", { name: "Send" }));
+    expect(api.send).toHaveBeenCalledTimes(2);
+    expect(api.send.mock.calls[1][7]).toEqual({ ephemeral: true });
+    expect(screen.queryByTestId("session-temporary-toggle")).toBeNull();
+    expect(screen.getByTestId("session-temporary-status").textContent).toBe("Temporary chat");
+
+    const socket = lastItem(api.sockets)!;
+    await act(async () => socket.callbacks.onEvent({
+      type: "ready",
+      data: {
+        session_id: socket.id, mode: "interactive", accepted_client_message_ids: [],
+        snapshot: {
+          messages: [{ role: "user", content: "Draft for this temporary conversation" }],
+          running: false, temporary: true,
+        },
+      },
+    }));
+    expect(screen.getByTestId("session-temporary-status").textContent).toBe("Temporary chat");
+    expect(screen.queryByTestId("session-temporary-toggle")).toBeNull();
   });
 
 });
@@ -2886,32 +3011,14 @@ describe("点项目 ⇒ 首屏＝负责人会话那一条流（不是旧任务�
     await enter(); await ready();
     fireEvent.click(await screen.findByRole("button", { name: "Course · Project details" }));
   }
-  it("首屏不是旧表；员工的面板在**内容区**（不在共享右栏）；旧表只在面板「更多」卡里、仍可达", async () => {
+  it("opens one project home beside the member conversation and preserves its task actions", async () => {
     await openProject();
-    // ① **首屏不是旧任务详情表**（执行／转派／执行报告／已登记文件 那一页不在首屏）
-    expect(screen.queryByTestId("project-detail")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
-    // 根级锚点：这一面就是"员工界面／对象视图"（普通会话恒 "0"）
     expect(document.querySelector('[data-object-view="1"]')).toBeTruthy();
-    // ③ **Owner 22:5x**：员工的任务/产物面板在**内容区自己那一列**（在 `.main-chat-body` 里），
-    //    不是最右边那个所有面共享的显示区。
-    const panelEl = await screen.findByTestId("employee-panel");
-    expect(panelEl.closest(".main-chat-body")).toBeTruthy();
-    // Owner 23:4x：负责人那一面给的是**项目员工名单**（不是任务清单）。
-    expect(screen.getByTestId("employee-panel-card-members")).toBeTruthy();
-    expect(screen.getByTestId("employee-panel-card-artifacts")).toBeTruthy();
-    // **V run95（2026-09-27）**：负责人面现在**有**「任务」卡——它里面就是看板（改前那条 `toBeNull()`
-    // 把"看板不可达"当成了正确行为）。见 `railCards.panelCardsOf` 与上面那条同主题断言。
-    expect(within(screen.getByTestId("employee-panel-card-tasks")).getByTestId("project-board")).toBeTruthy();
-    expect(screen.queryByTestId("employee-panel-card-more")).toBeNull();    // 「更多」归统一显示区
-    // ④ 共享右栏**恒为基线形状**（它不随"这是员工面"换形）：没有卡列表
-    expect(screen.queryByTestId("rail-cards")).toBeNull();
-    // ② 项目详情＝负责人面板的第一条（Owner 23:2x）；点它 ⇒ **详情显示在最右边那个显示区里**
-    fireEvent.click(screen.getByTestId("rail-door-project"));
-    const face = await screen.findByTestId("rail-view-project");
-    expect(within(face).getByTestId("project-detail")).toBeTruthy();
-    expect(within(face).getByRole("button", { name: "Artwork feedback" })).toBeTruthy();   // 旧的项目页本体
-    // 进到那一件活上：执行／转派／执行报告／已登记文件这些**能力本体**都还在（降级不删）
+    const face = await screen.findByTestId("project-home-panel");
+    expect(face.closest(".main-chat-body")).toBeTruthy();
+    expect(screen.queryByTestId("rail-tab-project")).toBeNull();
+    expect(screen.queryByTestId("session-action-history")).toBeNull();
+    expect(await within(face).findByRole("button", { name: "Artwork feedback" })).toBeTruthy();
     fireEvent.click(within(face).getByRole("button", { name: /Deck/ }));
     expect(await within(face).findByRole("button", { name: "Run" })).toBeTruthy();
     expect(within(face).getByRole("button", { name: "Hand over" })).toBeTruthy();
@@ -3703,20 +3810,20 @@ describe("项目级开工（Q2＝甲）：并运行 ⇒ 全队开工 ＋ 依赖�
     await waitFor(() => expect(api.continueProject).toHaveBeenCalledWith("pw1", "t1"));
     // **只有第一件**被派（t2／t3 被顺序挡着 ⇒ 一件都不许硬派）。
     expect(api.continueProject.mock.calls.map((call) => call[1])).toEqual(["t1"]);
-    // 屏上如实标注"在等谁"：点开他那一面 ⇒ 面板「他手上的活」里，被挡着的那件写「等待〈前件〉完成」，
-    // 不是笼统的"待开始"（同一个推导点 `projectBoard.blockedByOf`，与看板同源）。
     const waiting = (task: string) => i18n.t("employeeView.waitingOn", { task });
-    fireEvent.click(await screen.findByTestId("panel-member-a2"));
-    const row = await screen.findByTestId("own-task-t2");
-    expect(row.textContent).toContain("讲稿撰写");
-    expect(row.textContent).toContain(waiting("体系设计"));            // 他这件在等「体系设计」
-    expect(row.textContent).not.toContain(i18n.t("projectNav.queued"));  // 不再笼统写"待开始"
-    expect(row.querySelector("[data-waiting-on]")?.getAttribute("data-waiting-on")).toBe("t1");
-    // 依赖摘要由辅助面板承接；尚未执行的任务不能冒充中央会话里的工作记录。
-    expect(screen.getByTestId("employee-surface").getAttribute("data-activity")).toBe("waiting");
-    expect(screen.queryByTestId("employee-surface-idle")).toBeNull();
-    expect(screen.queryByTestId("employee-surface-waiting")).toBeNull();
-    expect(screen.getByTestId("employee-surface").textContent).not.toContain("讲稿撰写");
+    await screen.findByTestId("employee-surface");
+    fireEvent.click(screen.getByTestId("hud-toggle"));
+    const home=await screen.findByTestId("project-home-panel");
+    fireEvent.click(await within(home).findByRole("button",{name:i18n.t("projectHome.team")}));
+    fireEvent.click(within(home).getByRole("button",{name:"课程设计师"}));
+    await waitFor(()=>expect(screen.getByTestId("employee-surface").getAttribute("data-activity")).toBe("waiting"));
+    fireEvent.click(screen.getByTestId("hud-toggle"));
+    const project=await screen.findByTestId("project-home-panel");
+    fireEvent.click(await within(project).findByRole("button",{name:i18n.t("projectHome.panel_plan")}));
+    const row=within(project).getByRole("button",{name:/^讲稿撰写/});
+    expect(row.textContent).toContain(waiting("体系设计"));
+    expect(row.textContent).not.toContain(i18n.t("projectNav.running"));
+    expect(screen.queryByTestId("employee-work-record-t2")).toBeNull();
     expect(api.continueProject.mock.calls).toHaveLength(1);   // 只派了第一件
   });
 
@@ -3775,16 +3882,17 @@ describe("第 20 回合：项目一侧有写入 ⇒ 这一屏的载荷跟着重�
     await enter(); await ready();
     fireEvent.click(await screen.findByTestId("project-employee-line"));   // 点他 ⇒ 他那一面
     await screen.findByTestId("employee-surface");
-    // **改前那一刻**：服务端还没开动 ⇒ 身份卡 ＋ 面板那行「待开始」（这两条都是改前的"红"）。
     expect(screen.getByRole("textbox")).toBeTruthy();
-    expect(screen.getByTestId("own-task-t1").textContent).toContain(i18n.t("projectNav.queued"));
-    live = true;                                                            // 服务端：这件活真的开动了
-    await announce(PROJECTS_CHANGED);                                       // 后端广播（`data_changed{scope:"projects"}`）
-    // **改后**：这一屏重读 ⇒ 身份卡让位给他的流，面板那行读的是真实状态。
-    await waitFor(() => expect(screen.queryByTestId("employee-surface-idle")).toBeNull());
-    expect(screen.getByTestId("employee-surface").getAttribute("data-activity")).toBe("running");
-    await waitFor(() => expect(screen.getByTestId("own-task-t1").textContent).toContain(i18n.t("projectNav.running")));
-    expect(screen.getByTestId("own-task-t1").textContent).not.toContain(i18n.t("projectNav.queued"));
+    fireEvent.click(screen.getByTestId("hud-toggle"));
+    const project=await screen.findByTestId("project-home-panel");
+    fireEvent.click(await within(project).findByRole("button",{name:i18n.t("projectHome.panel_plan")}));
+    const task=within(project).getByRole("button",{name:/讲稿撰写/});
+    expect(task.textContent).toContain(i18n.t("projectNav.queued"));
+    live=true;
+    await announce(PROJECTS_CHANGED);
+    await waitFor(()=>expect(screen.getByTestId("employee-surface").getAttribute("data-activity")).toBe("running"));
+    await waitFor(()=>expect(task.textContent).toContain(i18n.t("projectNav.running")));
+    expect(task.textContent).not.toContain(i18n.t("projectNav.queued"));
   });
 });
 
@@ -3822,7 +3930,7 @@ describe("P0：内容列回到一列（计划行随列宽，不再自成竖条�
   it("普通会话零差异：`.main-chat-body` 只有一个布局子节点（这一列），面板那一格不存在", async () => {
     await readyWithPlan();
     const body = document.querySelector(".main-chat-body")!;
-    expect(body.children.length).toBe(1);
+    expect(body.querySelectorAll(":scope > :not([hidden])").length).toBe(1);
     expect(body.firstElementChild!.classList.contains("main-column")).toBe(true);
     expect(document.querySelector(".main-chat-body > .employee-panel")).toBeNull();
     expect(document.querySelector(".main-chat-body > .employee-panel-open")).toBeNull();
@@ -4201,9 +4309,9 @@ describe("employee conversation ownership and visible work", () => {
     await announce(PROJECTS_CHANGED);
     fireEvent.click(screen.getAllByTestId("project-owner-line").find(row=>!row.textContent?.includes("Other lead"))!);
     await waitFor(()=>expect(api.sockets[api.sockets.length-1]?.id).toBe("p-ui#a1#conversation"));await ready();
-    const panel=screen.getByTestId("employee-panel");
-    if(panel.hidden)fireEvent.click(screen.getByRole("button",{name:i18n.t("employeeView.panelShow")}));
-    await waitFor(()=>expect(panel.hidden).toBe(false));
+    fireEvent.click(screen.getByTestId("hud-toggle"));
+    const panel=await screen.findByTestId("project-home-panel");
+    fireEvent.click(await within(panel).findByRole("button",{name:i18n.t("projectHome.settings")}));
     fireEvent.click(within(panel).getByText(i18n.t("projectHome.overviewControls")));
     fireEvent.click(within(panel).getByTestId("member-add-open"));
     fireEvent.change(screen.getByTestId("member-add-name"),{target:{value:"A new editor"}});
@@ -4228,7 +4336,7 @@ describe("employee conversation ownership and visible work", () => {
     expect(api.send).not.toHaveBeenCalled();
   });
 
-  it("keeps the explicitly opened project home on A while the central conversation moves to project B",async()=>{
+  it("closes a different project’s panel when the member changes and restores its reading position on return",async()=>{
     await setupEmployee();const originalFetch=globalThis.fetch;
     const otherMembers=[{id:"b1",name:"Other lead",role:"coordinator",kind:"coordinator",conversation_session_id:"p-other#b1#conversation"}];
     const other={id:"p-other",title:"Other project",workspace:"/other",status:"active",coordinator_agent_id:"b1",members:otherMembers,tasks:{},needs_you:[]};
@@ -4240,17 +4348,20 @@ describe("employee conversation ownership and visible work", () => {
     });
     await announce(PROJECTS_CHANGED);
     fireEvent.click(screen.getAllByTestId("project-owner-line").find(row=>row.textContent?.includes("Lead"))!);
-    await screen.findByTestId("project-home-open");await ready();
+    await screen.findByTestId("hud-toggle");await ready();
     fireEvent.change(screen.getByRole("textbox"),{target:{value:"A 项目草稿"}});
-    fireEvent.click(screen.getByTestId("project-home-open"));
+    fireEvent.click(screen.getByTestId("hud-toggle"));
     await screen.findByRole("heading",{name:"Meeting preparation"});
     fireEvent.click(screen.getByRole("button",{name:"Team"}));
     fireEvent.click(screen.getAllByTestId("project-owner-line").find(row=>row.textContent?.includes("Other lead"))!);
     await waitFor(()=>expect(screen.getByTestId("session-title").textContent).toBe("Other lead"));
-    expect(screen.getByRole("heading",{name:"Meeting preparation"})).toBeTruthy();
-    expect(screen.getByTestId("rail-tab-project").textContent).toContain("Meeting preparation");
-    expect(screen.getByTestId("project-home-team")).toBeTruthy();
+    expect(screen.queryByTestId("project-home-panel")).toBeNull();
+    expect(screen.queryByTestId("rail-tab-project")).toBeNull();
     expect(screen.getByRole("textbox")).toHaveProperty("value","");
+    fireEvent.click(screen.getAllByTestId("project-owner-line").find(row=>!row.textContent?.includes("Other lead"))!);
+    await waitFor(()=>expect(screen.getByTestId("session-title").textContent).toBe("Lead"));
+    fireEvent.click(screen.getByTestId("hud-toggle"));
+    expect(await screen.findByTestId("project-home-team")).toBeTruthy();
   });
 
   it("shows the employee's restored work and keeps the composer in that record column", async () => {
@@ -4259,7 +4370,8 @@ describe("employee conversation ownership and visible work", () => {
     await waitFor(() => expect(transcript()).toContain("A's actual completed reply"));
 
     expect(screen.getByTestId("composer-dock-full").closest(".main-column")).toBeTruthy();
-    expect(screen.getByTestId("employee-panel").contains(screen.getByTestId("composer-dock-full"))).toBe(false);
+    fireEvent.click(screen.getByTestId("hud-toggle"));
+    expect((await screen.findByTestId("project-home-panel")).contains(screen.getByTestId("composer-dock-full"))).toBe(false);
   });
 
   it("keeps an ordered ready snapshot when the earlier HTTP history finishes later", async () => {
@@ -4309,7 +4421,8 @@ describe("employee conversation ownership and visible work", () => {
   });
 
   it("revokes a ready employee binding when that same member disappears, while retaining their draft",async()=>{
-    const model=await setupEmployee();await selectEmployee("a2");await ready();
+    const model=await setupEmployee();await selectEmployee("a2");
+    await waitFor(()=>expect(api.sockets[api.sockets.length-1]?.id).toBe(A));await ready();
     const socket=api.sockets[api.sockets.length-1]!;
     expect(socket.id).toBe(A);expect(screen.getByRole("button",{name:"Send"})).toHaveProperty("disabled",false);
     fireEvent.change(screen.getByRole("textbox"),{target:{value:"Keep A object draft"}});
@@ -4342,7 +4455,7 @@ describe("employee conversation ownership and visible work", () => {
     await waitFor(()=>expect(api.sockets[api.sockets.length - 1]?.id).toBe(A));await ready();
     expect(screen.getByRole("textbox")).toHaveProperty("value","First message");
     fireEvent.click(screen.getByRole("button",{name:"Send"}));expect(api.send).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("textbox")).toHaveProperty("value","First message");
+    expect(screen.getByRole("textbox")).toHaveProperty("value","");
     const socket=api.sockets[api.sockets.length - 1]!;await act(async()=>socket.callbacks.onEvent({type:"user_message_accepted",data:{session_id:A,client_message_id:api.send.mock.calls[0][4]}}));
     expect(screen.getByRole("textbox")).toHaveProperty("value","");
   });
@@ -4368,6 +4481,7 @@ describe("employee conversation ownership and visible work", () => {
 
     fireEvent.change(within(screen.getByTestId("composer-dock-full")).getByRole("textbox"), {target:{value:"B's existing draft"}});
     await selectEmployee("a2");
+    await waitFor(() => expect(api.sockets[api.sockets.length - 1]?.id).toBe(A));
     const socket = api.sockets[api.sockets.length - 1]!;
     await act(async () => socket.callbacks.onEvent({type:"ready",data:{session_id:A,mode:"interactive",snapshot:{messages,running:false}}}));
     fireEvent.click(await screen.findByTestId("bubble-quote"));
@@ -4389,6 +4503,7 @@ describe("employee conversation ownership and visible work", () => {
     const messages = [{role:"assistant",content:"A's quotable finding"}];
     api.messages.mockImplementation(async id => id === A ? messages : []);
     await setupEmployee(); api.realTranscript = true; await selectEmployee("a2");
+    await waitFor(() => expect(api.sockets[api.sockets.length - 1]?.id).toBe(A));
     const socket = api.sockets[api.sockets.length - 1]!;
     await act(async () => socket.callbacks.onEvent({type:"ready",data:{session_id:A,mode:"interactive",snapshot:{messages,running:false}}}));
     fireEvent.click(await screen.findByTestId("bubble-quote"));
@@ -4410,6 +4525,7 @@ describe("employee conversation ownership and visible work", () => {
     const old = deferred<any[]>();
     api.messages.mockImplementation(id => id === A ? old.promise : Promise.resolve([]));
     await setupEmployee(A, bSession); await selectEmployee("a2");
+    await waitFor(() => expect(api.sockets[api.sockets.length - 1]?.id).toBe(A));
     const socket = api.sockets[api.sockets.length - 1]!;
     api.inbox.mockImplementation(async id => id === A ? [{id:"a-question",session_id:A,kind:"question",title:"A needs a decision",body:"",state:"pending",resolution:null,inbox:"default",created_at:"",resolved_at:null,allow_text:true,data:{}}] : []);
     await act(async () => socket.callbacks.onEvent({type:"ready",data:{session_id:A,mode:"interactive",snapshot:{messages:[],running:true}}}));
@@ -5306,5 +5422,26 @@ describe("Phase 2 regressions: hard stop recovery, wallGate shortcuts, and en se
     const text = i18n.t("shell.settingsAdvancedHelp", { lng: "en" });
     expect(text).toContain("background organization");
     expect(text).not.toContain("background reflection");
+  });
+
+  it("collapsed sidebar topbar hides phone button in OSS default and keeps viewport-clamped notification bell menu", async () => {
+    api.realSidebar = true;
+    await enter();
+    await ready();
+
+    // Collapse the sidebar via ⌘B
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", metaKey: true, cancelable: true }));
+    });
+    const cluster = await screen.findByTestId("topbar-cluster");
+    // OSS default (companion_edge.show_sidebar_entry === false): zero phone icon in collapsed header.
+    expect(within(cluster).queryByTestId("topbar-phone")).toBeNull();
+    // Notification bell stays reachable and opens viewport-clamped menu (left >= 10px).
+    const bell = within(cluster).getByTestId("topbar-notify");
+    fireEvent.click(bell);
+    const menu = await screen.findByTestId("notify-menu");
+    expect(parseInt(menu.style.left, 10)).toBeGreaterThanOrEqual(10);
+    expect(within(menu).getByTestId("notify-menu-inbox")).toBeTruthy();
+    expect(within(menu).getByTestId("notify-menu-updates")).toBeTruthy();
   });
 });

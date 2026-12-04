@@ -65,7 +65,7 @@ def test_explicit_off_on_both_layers_is_byte_identical_and_pool_stays_94(tmp_pat
     assert engine.tool_spill_root is None
     # **同批迁移（第 209 件）**：池由 95 → 96（＋ `find_symbol`）⇒ 两层都显式关时回到 **95**
     # （老行为那一臂 = 今天基线 − `read_tool_output`）。**只改数字，不放宽任何断言**。
-    assert len(engine.registry.schemas()) == 96
+    assert len(engine.registry.schemas()) == 99
     assert engine.registry.get("read_tool_output") is None
 
     message = _msg(engine, LONG)
@@ -83,14 +83,14 @@ def test_the_new_default_is_on_and_pool_is_95(tmp_path):
     engine = manager.get_engine("s-w110", agent="cowork", workspace=str(ws))
 
     assert engine.tool_spill_root is not None                 # **默认开**
-    assert len(engine.registry.schemas()) == 97               # 94 ＋ read_tool_output ＋ find_symbol ＋ office_document
+    assert len(engine.registry.schemas()) == 100              # **一件不删**
 
 
 def test_switch_is_wired_through_config(tmp_path):
     _manager, engine = _engine(tmp_path, spill=True)
     assert engine.tool_spill_root is not None
     assert engine.registry.get("read_tool_output") is not None      # 开了才注册这一件
-    assert len(engine.registry.schemas()) == 97                     # 94 ＋ 取回那一件 ＋ find_symbol ＋ office_document
+    assert len(engine.registry.schemas()) == 100                    # **一件不删**
 
 
 # ── 机制：超阈值 ⇒ 定位符＋取回指引（**不带正文**）／没超 ⇒ 原样 ─────────────────

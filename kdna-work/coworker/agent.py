@@ -59,7 +59,7 @@ from .tools import ToolRegistry
 from .tools.ask import ask_user_tool
 from .tools.clock import current_time_tool
 from .tools.directories import list_directories_tool, request_directory_tool
-from .tools.kdna import kdna_tools
+from .tools.kdna import kdna_library_tools, kdna_tools
 from .tools.kdna_notes import kdna_notes_tools
 from .tools.plan import propose_plan_tool
 from .tools.subagent import explorer_tools
@@ -406,6 +406,7 @@ def build_engine(
     # legacy active capsule (mode "none" means explicit no-injection). The block is
     # appended verbatim after the injection-budget assembly, so it is never truncated.
     kdna_task_context: Optional[dict[str, Any]] = None,
+    kdna_library: Optional[Any] = None,
     session_id: Optional[str] = None,
     audit_sink: Optional[Any] = None,
     # Durable checkpoint hook: called after an "executing" marker is written for a
@@ -612,6 +613,20 @@ def build_engine(
     # writes (pack/unpack/studio) are approval-gated via their ToolMetadata.
     if ws is not None:
         registry.register_all(kdna_tools(workspace=str(ws)))
+        if not local_attended_only:
+            from .tools.kdna_library import KdnaLibrary as _KdnaLibrary
+
+            _shared_lib = kdna_library
+            registry.register_all(
+                kdna_library_tools(
+                    lambda: (
+                        _shared_lib()
+                        if callable(_shared_lib)
+                        else (_shared_lib if _shared_lib is not None else _KdnaLibrary())
+                    ),
+                    engine_resolver=lambda: engine,
+                )
+            )
         # Note sources (Obsidian vault / Feishu docs): read-only judgment raw
         # material for the creation flow (materials -> interview -> confirm).
         registry.register_all(kdna_notes_tools())
@@ -827,7 +842,7 @@ def build_engine(
         # PermissionEngine and made every bound task fail on its first save.
         kdna_mode = kdna_task_context.get("mode")
         task_block = kdna_task_context.get("block")
-        if kdna_mode not in ("selected", "none"):
+        if kdna_mode not in ("selected", "none", "auto"):
             raise ValueError("kdna_task_context_mode_invalid")
         if kdna_mode == "selected" and not (isinstance(task_block, str) and task_block):
             raise ValueError("kdna_task_context_block_missing")
@@ -1117,8 +1132,8 @@ def build_engine(
         # **第 203 件**：项目级检查（**默认关** ⇒ 逐字回今天）。
         edit_diagnostics_project_check=bool(
             getattr(config, "edit_diagnostics_project_check", False)),
-        # **W40（第 104 回合）**：稳定前缀（工具表按名字字母序）——**默认关**。
-        stable_prefix=bool(getattr(config, "stable_prefix", False)),
+        # **W40**：稳定前缀（工具表按名字字母序）——默认开以提高 prompt-cache 命中率。
+        stable_prefix=bool(getattr(config, "stable_prefix", True)),
         # **W33 补半件（第 109 回合）**：截断层（2,000 行／50KB）——**默认关**。
         truncate_layer=bool(getattr(config, "truncate_layer", False)),
         # **W42（第 108 回合）**：编辑可靠性（读后写／外部改动／同路径串行）——**默认关**。

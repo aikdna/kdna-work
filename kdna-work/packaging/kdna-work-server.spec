@@ -8,9 +8,10 @@ actual Python import is ~0.5s). The wrinkles handled here:
   - aisuite is a regular pip dependency (git-pinned in pyproject.toml); collect coworker +
     aisuite submodules from the venv.
   - uvicorn loads its protocol/lifespan impls dynamically → collect_all.
-  - certifi's CA bundle must ship for TLS (OpenAI, web search, Telegram/Slack).
-  - messaging extras (slack_bolt, telegram) are optional; the macOS invitation
-    profile retains Slack support and excludes the Telegram listener SDK.
+  - certifi's CA bundle must ship for TLS (OpenAI, web search, Feishu/Telegram/Slack).
+  - Telegram two-way long-polling uses our pure-`httpx` `coworker.connectors.telegram_poll`
+    module (Apache-2.0 clean, bundled in every build including macOS DMGs); the LGPL
+    `telegram` (`python-telegram-bot`) site-package is permanently excluded below.
 
 Cross-platform: paths are derived from this spec's own location (SPECPATH), never hardcoded,
 so the same spec builds native binaries on macOS, Windows, and Linux. On Windows PyInstaller
@@ -48,22 +49,16 @@ if INVITATION and sys.platform != "darwin":
     raise SystemExit("The invitation package profile is for macOS")
 
 hiddenimports = []
-datas = [("../coworker/offline-session-pins.json", "coworker")]
+datas = [
+    ("../coworker/offline-session-pins.json", "coworker"),
+    ("../product.json", "."),
+]
 binaries = []
 
-# kdna work first-run sample asset (coworker/data/samples/judgment.kdna): the
-# welcome screen's one-click load reads it via _SAMPLE_DIR, which resolves
-# inside _MEIPASS when frozen — it must be bundled or the sample is "不可用".
+# Bundled Container 0.6.0 sample assets (e.g., bilingual KDNA Whitepaper 1.0.2
+# under coworker/data/samples): resolved inside _MEIPASS when frozen so offline
+# first-run encyclopedia reading works without network access.
 datas += [("../coworker/data/samples", "coworker/data/samples")]
-
-# B3 official vertical judgment packs (coworker/data/packs/*.json): kdna_packs
-# resolves _PACK_DIR inside _MEIPASS when frozen — bundle them or pack install
-# is "不可用" in the desktop build.
-datas += [("../coworker/data/packs", "coworker/data/packs")]
-
-# C3 full judgment library (coworker/data/library/*.json): the content layer,
-# loaded by the same kdna_packs loaders — bundle it with the packs.
-datas += [("../coworker/data/library", "coworker/data/library")]
 
 # F4 protected judgment host (coworker/tools/kdna_protection_host.js): the
 # backend runs it as the only protected read/create/revise path. Bundle it or
@@ -178,10 +173,12 @@ for pkg in ("boto3", "botocore"):
     except Exception:
         pass
 
-# LGPL-3.0-only `telegram` (`python-telegram-bot`) is permanently excluded from
-# all PyInstaller bundles so official binaries stay Apache-2.0 / MIT / BSD clean.
-# Users who want Telegram inbound polling install the optional `messaging` extra
-# in a source checkout (`pip install -e ".[messaging]"`).
+# LGPL-3.0-only `telegram` (`python-telegram-bot`) site-package is permanently
+# excluded from all PyInstaller bundles so official binaries stay Apache-2.0 / MIT /
+# BSD clean. Two-way Telegram long-polling runs natively via our own pure-`httpx`
+# `coworker.connectors.telegram_poll` module (collected above with `coworker`), so
+# official DMG builds support Telegram two-way messaging out of the box with zero
+# LGPL dependencies.
 messaging_packages = ("slack_bolt",)
 for pkg in messaging_packages:
     try:
@@ -200,7 +197,7 @@ if sys.platform == "darwin":
 
 a = Analysis(
     [os.path.join(PACKAGING, "server_entry.py")],
-    pathex=[ROOT],
+    pathex=[ROOT, os.path.join(os.path.dirname(ROOT), "vendor", "kdna-python-sdk")],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,

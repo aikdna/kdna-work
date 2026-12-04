@@ -544,6 +544,14 @@ export function KdnaPersonalSavePanel({
           </>
         )}
         {failure}
+        <p
+          className="kdna-offline-password-warning"
+          role="note"
+          data-testid="kdna-offline-password-warning"
+        >
+          <Icon name="shield" size={13} />
+          <span>{t("kdnaPersonal.offlinePasswordWarning")}</span>
+        </p>
         <button type="submit" className="kdna-personal-primary" disabled={busy || !versionValid || (!revising && !labelValid) || (revising && (!code.trim() || !versionNewer))} data-testid={revising ? "kdna-personal-revise-submit" : "kdna-personal-submit"}>
           {busy ? t(revising ? "kdnaPersonal.revising" : "kdnaPersonal.saving") : t(revising ? "kdnaPersonal.reviseButton" : "kdnaPersonal.saveButton")}<Icon name="chevronRight" size={15} />
         </button>

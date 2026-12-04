@@ -1,0 +1,653 @@
+"""Modular FastAPI routes for the KDNA Creation & Revision Studio.
+
+Mount once in ``coworker.server.app.create_app``::
+
+    from .creation_studio_routes import register_creation_studio_routes
+    register_creation_studio_routes(app, manager)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
+
+from ..kdna_creation_studio import (
+    ADOPTION_STATES,
+    DRAFT_ANSWER_KINDS,
+    EPISTEMIC_MODES,
+    CreationAgent,
+    CreationStudioStore,
+    _normalize_exceptions_arg,
+    authorize_research,
+    compile_preview_kdna,
+    create_studio_session,
+    delete_material,
+    format_work_session_transcript,
+    ingest_material,
+    publish_session,
+    update_studio_judgment,
+    verify_quotes,
+)
+from ..secrets import state_dir as default_state_dir
+from ..tools.kdna_library import KdnaLibrary
+
+
+def _status_for_code(code: Optional[str]) -> int:
+    if not code:
+        return 400
+    if code.endswith("_NOT_FOUND"):
+        return 404
+    if code.endswith("_FORBIDDEN") or code.endswith("_NOT_AUTHORIZED"):
+        return 403
+    if code.endswith("_COLLISION") or code.endswith("_CONFLICT"):
+        return 409
+    return 400
+
+
+def _text(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def register_creation_studio_routes(
+    app: FastAPI,
+    manager: Any = None,
+    *,
+    library_provider: Optional[Callable[[], KdnaLibrary]] = None,
+    state_dir_override: Optional[str | Path] = None,
+    complete_provider: Optional[Callable[[], tuple[Any, str]]] = None,
+    fetch_tool: Optional[Callable[..., Any]] = None,
+    search_tool: Optional[Callable[..., Any]] = None,
+) -> None:
+    """Attach Creation & Revision Studio REST endpoints onto ``app``."""
+
+    _cache: dict[str, Any] = {}
+
+    def _resolve_state_dir() -> Path:
+        if state_dir_override is not None:
+            return Path(state_dir_override).expanduser()
+        manager_dir = getattr(manager, "data_dir", None)
+        if manager_dir:
+            return Path(manager_dir).expanduser()
+        return default_state_dir()
+
+    def _resolve_store() -> CreationStudioStore:
+        root = _resolve_state_dir()
+        cached = _cache.get("store")
+        if cached is None or cached.state_dir != root:
+            cached = CreationStudioStore(root)
+            _cache["store"] = cached
+        return cached
+
+    def _resolve_library() -> KdnaLibrary:
+        if callable(library_provider):
+            return library_provider()
+        if manager is not None and callable(getattr(manager, "kdna_library", None)):
+            return manager.kdna_library()
+        lib = _cache.get("library")
+        if lib is None:
+            lib = KdnaLibrary()
+            _cache["library"] = lib
+        return lib
+
+    def _configured_complete() -> tuple[Any, str]:
+        if callable(complete_provider):
+            return complete_provider()
+        if manager is None:
+            return None, ""
+        if hasattr(manager, "provider") and getattr(manager, "provider", None) is None:
+            return None, ""
+        raw_model = getattr(manager, "model", "")
+        model = raw_model.strip() if isinstance(raw_model, str) else ""
+        complete = getattr(manager, "provider_complete", None)
+        if not model or not callable(complete):
+            return None, ""
+        return complete, model
+
+    def _emit_ws_event(event_type: str, data: dict[str, Any]) -> None:
+        """Thread-safe fire-and-forget Studio event push over ``/ws/events``."""
+        if manager is None:
+            return
+        broadcast = getattr(manager, "broadcast_event", None)
+        if not callable(broadcast):
+            return
+        payload = {"type": event_type, "data": dict(data)}
+        loop = getattr(manager, "_event_loop", None)
+        if loop is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(lambda: loop.create_task(broadcast(payload)))
+                return
+            except RuntimeError:
+                pass
+        try:
+            running = asyncio.get_running_loop()
+            running.create_task(broadcast(payload))
+        except RuntimeError:
+            pass
+
+    def _notify_library_changed(detail: dict[str, Any]) -> None:
+        if manager is not None and callable(getattr(manager, "notify_library_changed", None)):
+            try:
+                manager.notify_library_changed(detail)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _load_work_conversation(session_id: str) -> Optional[dict[str, str]]:
+        if manager is None:
+            return None
+        store = getattr(manager, "session_store", None) or getattr(manager, "store", None)
+        loaded_record = None
+        if store is not None and callable(getattr(store, "load", None)):
+            try:
+                loaded_record = store.load(session_id)
+            except Exception:  # noqa: BLE001
+                loaded_record = None
+        engines = getattr(manager, "_engines", None)
+        if isinstance(engines, dict) and session_id in engines:
+            engine = engines.get(session_id)
+            live_msgs = getattr(engine, "messages", None)
+            if isinstance(live_msgs, list) and live_msgs:
+                title = (
+                    getattr(loaded_record, "title", None)
+                    or (loaded_record.get("title") if isinstance(loaded_record, dict) else None)
+                    or f"Work session {session_id}"
+                )
+                live = format_work_session_transcript(
+                    {"session_id": session_id, "title": title, "messages": live_msgs}
+                )
+                if live is not None:
+                    return live
+        if loaded_record is not None:
+            return format_work_session_transcript(loaded_record)
+        return None
+
+    def _result_response(result: dict[str, Any]) -> Any:
+        if result.get("ok") is True:
+            return result
+        return JSONResponse(result, status_code=_status_for_code(result.get("code")))
+
+    def _broadcast_draft_updated(session: dict[str, Any]) -> None:
+        judgments = session.get("judgments") or []
+        adopted_count = sum(1 for j in judgments if isinstance(j, dict) and j.get("adoption") in ("personal", "research"))
+        _emit_ws_event(
+            "studio_draft_updated",
+            {
+                "draft_id": session.get("draft_id"),
+                "updated_at": session.get("updated_at"),
+                "judgment_count": len(judgments),
+                "adopted_count": adopted_count,
+                "title": session.get("title") or "",
+            },
+        )
+
+    # ------------------------------------------------------------------ #
+    # Sessions CRUD
+    # ------------------------------------------------------------------ #
+
+    @app.get("/v1/kdna/studio/sessions")
+    def studio_list_sessions() -> dict[str, Any]:
+        return {"ok": True, "sessions": _resolve_store().list_sessions()}
+
+    @app.post("/v1/kdna/studio/sessions")
+    def studio_create_session(body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        starting_path = str(body.get("starting_path") or body.get("startingPath") or "interview")
+        epistemic_mode = body.get("epistemic_mode") or body.get("epistemicMode")
+        domain = body.get("domain") or body.get("domainName")
+        opening_text = body.get("opening_text") or body.get("openingText")
+        source_asset_id = body.get("source_asset_id") or body.get("sourceAssetId")
+        source_asset_version = body.get("source_asset_version") or body.get("sourceAssetVersion")
+        revision_mode = str(body.get("revision_mode") or body.get("revisionMode") or "revise")
+        source_passphrase = body.get("source_passphrase") or body.get("sourcePassphrase")
+        note_items = body.get("note_items") if body.get("note_items") is not None else body.get("noteItems")
+        session_ids = body.get("session_ids") if body.get("session_ids") is not None else body.get("sessionIds")
+
+        result = create_studio_session(
+            _resolve_store(),
+            starting_path=starting_path,
+            epistemic_mode=epistemic_mode,
+            title=body.get("title"),
+            summary=body.get("summary"),
+            domain=domain,
+            language=str(body.get("language") or "zh"),
+            creator=body.get("creator"),
+            opening_text=opening_text,
+            source_asset_id=source_asset_id,
+            source_asset_version=source_asset_version,
+            revision_mode=revision_mode,
+            source_passphrase=source_passphrase,
+            note_items=note_items if isinstance(note_items, list) else None,
+            session_ids=session_ids if isinstance(session_ids, list) else None,
+            conversation_loader=_load_work_conversation,
+            library=_resolve_library(),
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.get("/v1/kdna/studio/sessions/{draft_id}")
+    def studio_get_session(draft_id: str) -> Any:
+        session = _resolve_store().get_session(draft_id)
+        if session is None:
+            return JSONResponse(
+                {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"},
+                status_code=404,
+            )
+        return {"ok": True, "session": session}
+
+    @app.patch("/v1/kdna/studio/sessions/{draft_id}")
+    def studio_patch_session(draft_id: str, body: dict[str, Any]) -> Any:
+        body = body or {}
+        store = _resolve_store()
+        session = store.get_session(draft_id)
+        if session is None:
+            return JSONResponse(
+                {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"},
+                status_code=404,
+            )
+        if "epistemic_mode" in body and body["epistemic_mode"] is not None:
+            mode = _text(body["epistemic_mode"])
+            if mode not in EPISTEMIC_MODES:
+                return JSONResponse(
+                    {
+                        "ok": False,
+                        "code": "KDNA_STUDIO_INVALID_MODE",
+                        "error": f"epistemic_mode must be one of {EPISTEMIC_MODES}",
+                    },
+                    status_code=400,
+                )
+            session["epistemic_mode"] = mode
+        for key in ("title", "summary", "domain", "language"):
+            if key in body and body[key] is not None:
+                session[key] = _text(body[key])
+        for list_key in ("keywords", "worldview", "value_order"):
+            if list_key in body and isinstance(body[list_key], list):
+                session[list_key] = [str(x).strip() for x in body[list_key] if isinstance(x, str) and x.strip()]
+        if "creator" in body and body["creator"] is not None:
+            raw_c = body["creator"]
+            if isinstance(raw_c, str) and raw_c.strip():
+                session["creator"] = {"id": "author", "name": raw_c.strip()[:120], "kind": "person"}
+            elif isinstance(raw_c, dict):
+                session["creator"] = {
+                    "id": _text(raw_c.get("id")) or "author",
+                    "name": _text(raw_c.get("name")) or (session.get("creator") or {}).get("name") or "Author",
+                    "kind": _text(raw_c.get("kind")) or "person",
+                }
+        if "revision_mode" in body and isinstance(session.get("source_asset"), dict):
+            rm = _text(body["revision_mode"])
+            if rm in ("revise", "derive"):
+                session["source_asset"]["mode"] = rm
+                if rm == "derive":
+                    for j in session.get("judgments") or []:
+                        if isinstance(j, dict):
+                            j["untouched_from_source"] = False
+        saved = store.save_session(session)
+        _broadcast_draft_updated(saved)
+        return {"ok": True, "session": saved}
+
+    @app.delete("/v1/kdna/studio/sessions/{draft_id}")
+    def studio_delete_session(draft_id: str) -> Any:
+        deleted = _resolve_store().delete_session(draft_id)
+        if not deleted:
+            return JSONResponse(
+                {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"},
+                status_code=404,
+            )
+        return {"ok": True, "deleted": True, "draft_id": draft_id}
+
+    # ------------------------------------------------------------------ #
+    # Multi-Format Material Ingestion (JSON OR Multipart)
+    # ------------------------------------------------------------------ #
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/materials")
+    async def studio_add_materials(draft_id: str, request: Request) -> Any:
+        content_type = (request.headers.get("content-type") or "").lower()
+        secrets = getattr(manager, "secrets", None) if manager is not None else None
+
+        if "multipart/form-data" in content_type:
+            form = await request.form()
+            ownership = _text(form.get("ownership")) or None
+            origin = _text(form.get("origin")) or "file"
+            title = _text(form.get("title")) or None
+            uploaded: list[tuple[str, bytes]] = []
+            for field_name in ("file", "files"):
+                for item in form.getlist(field_name):
+                    if hasattr(item, "read"):
+                        fname = getattr(item, "filename", None) or "upload.txt"
+                        raw = await item.read()
+                        uploaded.append((str(fname), bytes(raw)))
+            pasted = _text(form.get("text") or form.get("content")) or None
+            result = await asyncio.to_thread(
+                ingest_material,
+                _resolve_store(),
+                draft_id,
+                ownership=ownership,
+                origin=origin,
+                title=title,
+                text=pasted,
+                uploaded_files=uploaded or None,
+                fetch_tool=fetch_tool,
+                secrets=secrets,
+            )
+        else:
+            try:
+                body = await request.json()
+            except Exception:  # noqa: BLE001
+                body = {}
+            if not isinstance(body, dict):
+                body = {}
+            urls = body.get("urls")
+            if urls is None and _text(body.get("url")):
+                urls = [_text(body.get("url"))]
+            notes_payload = body.get("notes") if body.get("notes") is not None else body.get("note_items")
+            if notes_payload is None:
+                notes_payload = body.get("noteItems")
+            local_paths = body.get("local_paths")
+            if local_paths is None and _text(body.get("path")):
+                local_paths = [_text(body.get("path"))]
+            raw_origin = _text(body.get("origin")) or None
+            if raw_origin == "notes":
+                raw_origin = "record"
+            elif raw_origin == "local_paths":
+                raw_origin = "file"
+            result = await asyncio.to_thread(
+                ingest_material,
+                _resolve_store(),
+                draft_id,
+                ownership=_text(body.get("ownership")) or None,
+                origin=raw_origin,
+                title=_text(body.get("title")) or None,
+                text=body.get("text") if isinstance(body.get("text"), str) else body.get("content"),
+                local_paths=local_paths if isinstance(local_paths, list) else None,
+                obsidian=body.get("obsidian") if isinstance(body.get("obsidian"), dict) else None,
+                feishu=body.get("feishu") if isinstance(body.get("feishu"), dict) else None,
+                notes=notes_payload if isinstance(notes_payload, list) else None,
+                urls=urls if isinstance(urls, list) else None,
+                fetch_tool=fetch_tool,
+                secrets=secrets,
+            )
+
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.delete("/v1/kdna/studio/sessions/{draft_id}/materials/{material_id}")
+    def studio_delete_material(draft_id: str, material_id: str) -> Any:
+        result = delete_material(_resolve_store(), draft_id, material_id)
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    # ------------------------------------------------------------------ #
+    # Research Authorization Gate (K05 Scope-Only)
+    # ------------------------------------------------------------------ #
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/authorize-research")
+    def studio_authorize_research(draft_id: str, body: dict[str, Any]) -> Any:
+        body = body or {}
+        secrets = getattr(manager, "secrets", None) if manager is not None else None
+        result = authorize_research(
+            _resolve_store(),
+            draft_id,
+            approved=body.get("approved") is True,
+            scope_summary=str(body.get("scope_summary") or ""),
+            urls=body.get("urls") if isinstance(body.get("urls"), list) else None,
+            queries=body.get("queries") if isinstance(body.get("queries"), list) else None,
+            fetch_now=bool(body.get("fetch_now", True)),
+            fetch_tool=fetch_tool,
+            search_tool=search_tool,
+            secrets=secrets,
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    # ------------------------------------------------------------------ #
+    # Bounded 5-Tool CreationAgent Turn (with /ws/events streaming)
+    # ------------------------------------------------------------------ #
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/turn")
+    def studio_turn(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        complete, model = _configured_complete()
+        secrets = getattr(manager, "secrets", None) if manager is not None else None
+        agent = CreationAgent(
+            _resolve_store(),
+            complete=complete,
+            model=model,
+            emit_event=_emit_ws_event,
+            fetch_tool=fetch_tool,
+            search_tool=search_tool,
+            secrets=secrets,
+        )
+        result = agent.run_turn(
+            draft_id,
+            message=body.get("message"),
+            answer_card=body.get("answer_card") if isinstance(body.get("answer_card"), dict) else None,
+            focused_judgment_id=body.get("focused_judgment_id") or body.get("focusedJudgmentId"),
+        )
+        if result.get("ok") is False and result.get("code") == "KDNA_STUDIO_SESSION_NOT_FOUND":
+            return JSONResponse(result, status_code=404)
+        # Note: no_llm_configured returns HTTP 200 with ok=False & updated persisted session.
+        return result
+
+    # ------------------------------------------------------------------ #
+    # Judgment Cards Review / Edit / Manual Add / Remove
+    # ------------------------------------------------------------------ #
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/judgments")
+    def studio_add_judgment(draft_id: str, body: dict[str, Any]) -> Any:
+        body = body or {}
+        store = _resolve_store()
+        session = store.get_session(draft_id)
+        if session is None:
+            return JSONResponse(
+                {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"},
+                status_code=404,
+            )
+        focus = _text(body.get("focus") or body.get("question"))
+        statement = _text(body.get("statement") or body.get("judgment"))
+        if not focus or not statement:
+            return JSONResponse(
+                {"ok": False, "code": "KDNA_STUDIO_JUDGMENT_FIELDS_REQUIRED", "error": "focus and statement are required"},
+                status_code=400,
+            )
+        existing_ids = {str(j.get("id")) for j in (session.get("judgments") or []) if isinstance(j, dict)}
+        jid = _text(body.get("id")) or f"j:{len(existing_ids) + 1}"
+        while jid in existing_ids:
+            jid = f"j:{uuid.uuid4().hex[:6]}"
+        form = _text(body.get("form")) or "conclusion"
+        if form not in ("conclusion", "rule"):
+            form = "conclusion"
+        ak = _text(body.get("answer_kind")) or ("guidance" if form == "rule" else "preference")
+        if ak not in DRAFT_ANSWER_KINDS:
+            ak = "other"
+        adoption = _text(body.get("adoption")) or "personal"
+        if adoption not in ADOPTION_STATES:
+            adoption = "pending"
+        quotes, qv = verify_quotes(body.get("quotes") or [], session)
+        judgment = {
+            "id": jid,
+            "focus": focus,
+            "statement": statement,
+            "form": form,
+            "answer_kind": ak,
+            "method": body.get("method") or "other",
+            "reasons": [str(x).strip() for x in (body.get("reasons") or []) if isinstance(x, str) and x.strip()],
+            "applies_when": _text(body.get("applies_when") or body.get("conditions")) or session.get("summary") or focus,
+            "boundaries": _text(body.get("boundaries")),
+            "exceptions": _normalize_exceptions_arg(body.get("exceptions")),
+            "misuse": [str(x).strip() for x in (body.get("misuse") or []) if isinstance(x, str) and x.strip()],
+            "source_refs": [str(x).strip() for x in (body.get("source_refs") or []) if isinstance(x, str) and x.strip()],
+            "quotes": quotes,
+            "quote_verified": qv,
+            "adoption": adoption,
+            "origin": "user_edited",
+            "untouched_from_source": False,
+        }
+        session.setdefault("judgments", []).append(judgment)
+        saved = store.save_session(session)
+        _broadcast_draft_updated(saved)
+        return {"ok": True, "judgment": judgment, "session": saved}
+
+    @app.patch("/v1/kdna/studio/sessions/{draft_id}/judgments/{judgment_id}")
+    def studio_patch_judgment(draft_id: str, judgment_id: str, body: dict[str, Any]) -> Any:
+        result = update_studio_judgment(_resolve_store(), draft_id, judgment_id, body or {})
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.delete("/v1/kdna/studio/sessions/{draft_id}/judgments/{judgment_id}")
+    def studio_delete_judgment(draft_id: str, judgment_id: str) -> Any:
+        store = _resolve_store()
+        session = store.get_session(draft_id)
+        if session is None:
+            return JSONResponse(
+                {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"},
+                status_code=404,
+            )
+        before = len(session.get("judgments") or [])
+        session["judgments"] = [j for j in (session.get("judgments") or []) if j.get("id") != judgment_id]
+        if len(session["judgments"]) == before:
+            return JSONResponse(
+                {"ok": False, "code": "KDNA_STUDIO_JUDGMENT_NOT_FOUND", "error": f"judgment '{judgment_id}' not found"},
+                status_code=404,
+            )
+        saved = store.save_session(session)
+        _broadcast_draft_updated(saved)
+        return {"ok": True, "deleted": True, "judgment_id": judgment_id, "session": saved}
+
+    # ------------------------------------------------------------------ #
+    # Live Container 0.6.0 Preview & Publish
+    # ------------------------------------------------------------------ #
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/preview-kdna")
+    async def studio_preview_kdna(
+        draft_id: str,
+        request: Request,
+        raw: bool = False,
+    ) -> Any:
+        body: dict[str, Any] = {}
+        try:
+            raw_body = await request.body()
+            if raw_body.strip():
+                parsed = json.loads(raw_body.decode("utf-8"))
+                if isinstance(parsed, dict):
+                    body = parsed
+        except Exception:  # noqa: BLE001
+            body = {}
+        result = await asyncio.to_thread(
+            compile_preview_kdna,
+            _resolve_store(),
+            draft_id,
+            library=_resolve_library(),
+            source_passphrase=body.get("source_passphrase") or body.get("sourcePassphrase"),
+        )
+        if not result.get("ok"):
+            safe = {k: v for k, v in result.items() if k != "bytes"}
+            return JSONResponse(safe, status_code=_status_for_code(result.get("code")))
+
+        accept = (request.headers.get("accept") or "").lower()
+        if raw or "application/octet-stream" in accept:
+            return Response(
+                content=result["bytes"],
+                media_type="application/octet-stream",
+                headers={
+                    "Content-Disposition": f'inline; filename="{result["filename"]}"',
+                    "X-KDNA-Asset-Id": str(result.get("asset_id") or ""),
+                    "X-KDNA-Asset-Version": str(result.get("version") or ""),
+                    "X-KDNA-Sha256": str(result.get("sha256") or ""),
+                },
+            )
+        payload = {k: v for k, v in result.items() if k != "bytes"}
+        return payload
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/publish")
+    def studio_publish(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        store = _resolve_store()
+        if any(body.get(k) for k in ("title", "domain", "summary")):
+            sess = store.get_session(draft_id)
+            if sess is not None:
+                if _text(body.get("title")):
+                    sess["title"] = _text(body.get("title"))
+                if _text(body.get("domain")):
+                    sess["domain"] = _text(body.get("domain"))
+                if _text(body.get("summary")):
+                    sess["summary"] = _text(body.get("summary"))
+                store.save_session(sess)
+        result = publish_session(
+            store,
+            draft_id,
+            library=_resolve_library(),
+            protect_password=body.get("protect_password") or body.get("protectPassword"),
+            confirm_diff=bool(body.get("confirm_diff", body.get("confirmDiff", False))),
+            source_passphrase=body.get("source_passphrase") or body.get("sourcePassphrase"),
+            revision_note=body.get("revision_note") or body.get("revisionNote") or body.get("note"),
+            version_override=_text(body.get("version")) or None,
+            on_library_changed=_notify_library_changed,
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    # ------------------------------------------------------------------ #
+    # Distill From Completed Work Sessions -> Studio Session
+    # ------------------------------------------------------------------ #
+
+    @app.post("/v1/kdna/create/from-sessions")
+    def studio_create_from_sessions(body: dict[str, Any]) -> Any:
+        body = body or {}
+        raw_ids = body.get("session_ids") if body.get("session_ids") is not None else body.get("sessionIds")
+        session_ids = [_text(s) for s in (raw_ids or []) if _text(s)]
+        if not session_ids:
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "code": "KDNA_STUDIO_SESSION_IDS_REQUIRED",
+                    "error": "session_ids must be a non-empty list of completed Work session ids",
+                },
+                status_code=400,
+            )
+
+        # Allow inline transcripts fallback for callers/tests without a full ConversationStore.
+        inline_records = body.get("records") if isinstance(body.get("records"), dict) else {}
+
+        def _loader(sid: str) -> Optional[dict[str, str]]:
+            loaded = _load_work_conversation(sid)
+            if loaded is not None:
+                return loaded
+            if sid in inline_records:
+                return format_work_session_transcript(inline_records[sid])
+            return None
+
+        result = create_studio_session(
+            _resolve_store(),
+            starting_path="work_records",
+            epistemic_mode="works",
+            title=body.get("title"),
+            summary=body.get("summary"),
+            domain=body.get("domain") or body.get("domainName"),
+            language=str(body.get("language") or "zh"),
+            session_ids=session_ids,
+            conversation_loader=_loader,
+            library=_resolve_library(),
+        )
+        if not result.get("ok"):
+            return _result_response(result)
+        session = result["session"]
+        imported = sum(1 for m in (session.get("materials") or []) if m.get("origin") == "work_session")
+        _broadcast_draft_updated(session)
+        return {
+            "ok": True,
+            "session": session,
+            "imported_sessions": imported,
+        }
+
+
+__all__ = ["register_creation_studio_routes"]

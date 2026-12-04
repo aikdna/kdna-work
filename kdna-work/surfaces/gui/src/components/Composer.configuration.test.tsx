@@ -30,19 +30,37 @@ afterEach(() => {
 });
 
 describe("Composer configuration access", () => {
-  it.each(["zh", "en"])("describes recipients in the model menu before a choice (%s)", async language => {
+  it.each(["zh", "en"])("shows clean model names without provider suffix and exposes manage-providers shortcut (%s)", async language => {
     await i18n.changeLanguage(language);
+    const onConnectModel = vi.fn();
     const base = props();
-    render(<Composer {...base} />);
-    fireEvent.click(screen.getByRole("button", { name: "Model Alpha" }));
+    render(
+      <Composer
+        {...base}
+        modelLabels={{
+          "model-a": "Model Alpha · DeepSeek",
+          "model-b": "Model Beta · DeepSeek",
+        }}
+        onConnectModel={onConnectModel}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: "Model Alpha" });
+    expect(trigger.textContent).not.toContain("DeepSeek");
+    fireEvent.click(trigger);
     const menu = screen.getByRole("menu");
-    const note = document.getElementById(menu.getAttribute("aria-describedby") || "");
-    expect(note?.textContent).toContain(language === "zh" ? "附件和所选判断内容" : "attachments and selected judgment content");
-    expect(note?.textContent).toContain(language === "zh" ? "自动标题沿用所选模型的服务" : "Automatic titles use the selected model’s service");
+    // No bloated 4-line privacy hint wall inside the model picker.
+    expect(menu.getAttribute("aria-describedby")).toBeNull();
+    const manageBtn = screen.getByTestId("model-manage-providers");
+    expect(manageBtn.textContent).toContain(language === "zh" ? "配置模型服务" : "Manage model providers");
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Model Beta" }));
     expect(base.onModelChange).toHaveBeenCalledWith("model-b");
     expect(base.onSend).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox")).toHaveProperty("value", "Keep my draft");
+    // Footer shortcut jumps to model settings without sending the draft.
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByTestId("model-manage-providers"));
+    expect(onConnectModel).toHaveBeenCalledTimes(1);
+    expect(base.onSend).not.toHaveBeenCalled();
   });
 
   it.each([false, true])("dismisses its model menu with unfocused Escape without changing configuration (portaled=%s)", minimal => {
@@ -60,14 +78,15 @@ describe("Composer configuration access", () => {
     expect(screen.getByRole("textbox")).toHaveProperty("value", "Keep my draft");
   });
 
-  it.each(["more", "permission", "space", "attachment"])("keeps model and %s menus exclusive on focusless clicks", sibling => {
+  it.each(["usage", "permission", "space", "attachment"])("keeps model and %s menus exclusive on focusless clicks", sibling => {
     const base = props(), onPick = vi.fn(async () => null);
-    render(<Composer {...base} space={{ label: "Project", onPick }} />);
+    const usage = { context: 3840, byModel: { "model-a": { input: 3000, output: 840, cache_read: 0, cache_write: 0 } } };
+    render(<Composer {...base} space={{ label: "Project", onPick }} usage={usage} contextWindow={128000} />);
     const model = screen.getByRole("button", { name: "Model Alpha" });
     const other = sibling === "attachment" ? screen.getByRole("button", { name: i18n.t("composer.attach") })
-      : screen.getByTestId(sibling === "more" ? "composer-more" : sibling === "space" ? "space-menu" : "permission-menu");
+      : screen.getByTestId(sibling === "usage" ? "usage-chip" : sibling === "space" ? "space-menu" : "permission-menu");
     const popup = () => sibling === "attachment" ? screen.queryByTestId("composer-attach-backdrop")
-      : screen.queryByTestId(sibling === "more" ? "composer-more-menu" : sibling === "space" ? "space-popover" : "mode-menu");
+      : screen.queryByTestId(sibling === "usage" ? "usage-popover" : sibling === "space" ? "space-popover" : "mode-menu");
 
     fireEvent.click(model);
     fireEvent.click(other);

@@ -8,6 +8,7 @@ const ACTIONS = {
   updatePlan: "Update plan", proposePlan: "Propose plan", delegateTask: "Delegate subtask",
   checkTask: "Check subtask", stopTask: "Stop subtask", loadSkill: "Read skill",
   askUser: "Ask you", browsePage: "Browse page", sendMessage: "Send message", other: "Use tool",
+  readProjectConversation: "Read project conversation", sendProjectMessage: "Send project message",
   openPage: "Open page", clickControl: "Click control", fillInput: "Enter text", selectOption: "Select option",
   uploadFile: "Upload file", waitPage: "Wait for page", capturePage: "Capture page", closePage: "Close page",
   listSkills: "List skills", searchTools: "Find tool",
@@ -24,9 +25,12 @@ const TOOL_ACTIONS: Record<string, ToolActionCategory> = {
   run_shell: "runCommand", shell_task_output: "checkCommand", shell_task_kill: "stopCommand",
   list_files: "listFiles", list_directory: "listFiles", read_file: "readFile", read_file_lines: "readFile",
   write_file: "writeFile", replace_in_file: "editFiles", apply_patch: "editFiles", apply_unified_diff: "editFiles",
-  grep: "searchFiles", web_search: "searchWeb", web_fetch: "readWebPage",
+  grep: "searchFiles", web_search: "searchWeb", web_fetch: "readWebPage", research: "searchWeb",
   todo_write: "updatePlan", propose_plan: "proposePlan", explore: "delegateTask",
   spawn_subagent: "delegateTask", spawn_subagents: "delegateTask", list_subagents: "checkTask",
+  delegate_project_task: "delegateTask", continue_project_task: "delegateTask",
+  read_project_conversation: "readProjectConversation",
+  send_project_message: "sendProjectMessage", send_project_member_message: "sendProjectMessage",
   get_subagent: "checkTask", subagent_diff: "checkTask", cancel_subagent: "stopTask", load_skill: "loadSkill",
   list_skills: "listSkills", search_tools: "searchTools", ask_user: "askUser", send_message: "sendMessage",
   browser_open_url: "openPage", browser_read_url: "readWebPage", browser_snapshot: "browsePage",
@@ -96,7 +100,7 @@ export function toolPresentation(name: string, args: unknown, status?: string, p
     case "searchWeb": case "searchTools": object = shortText(a.query, 48); break;
     case "readWebPage": case "browsePage": case "openPage": object = webHost(a.url); break;
     case "loadSkill": object = shortText(a.name); break;
-    case "delegateTask": object = shortText(a.description) || shortText(a.task); break;
+    case "delegateTask": object = shortText(a.title) || shortText(a.description) || shortText(a.task); break;
     case "askUser": object = shortText(a.question); break;
     case "updatePlan": {
       const todos = Array.isArray(a.todos) ? a.todos : Array.isArray(a.items) ? a.items : [];

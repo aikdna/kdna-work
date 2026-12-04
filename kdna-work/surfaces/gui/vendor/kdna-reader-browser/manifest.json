@@ -4,18 +4,18 @@
   "inputs": [
     {
       "path": "src/public-read/read-source.mjs",
-      "bytes": 14078,
-      "sha256": "c6dff72e99fb1430839fbd96285e29d83824fa5563df603902ee875c2afc520b"
+      "bytes": 15343,
+      "sha256": "8e11e0e9e8f64250f48fc8e1f7c4f8ac48060dd24070e3597eedd7af56446d39"
     },
     {
       "path": "src/public-read/read-host.mjs",
-      "bytes": 7038,
-      "sha256": "70d05190389d8ae3bc0afae75297e2f28cc4ced49b425c5eb27397d8f3df67ed"
+      "bytes": 7079,
+      "sha256": "e4cf05693750a6c3048624a58d5fcd594e3c76e9dd61a2f67cff872012be26fd"
     },
     {
       "path": "src/public-read/protected-read-host.mjs",
-      "bytes": 11384,
-      "sha256": "a5fed0f66fdc61d7f4f1d57d74b6ad5cab7fe581418b5727fb41d232eee0b948"
+      "bytes": 11425,
+      "sha256": "a0264d8cd802a3bb97252a5f545dc0af50c55da0c8e8779a23f9c1a2910dd2fd"
     },
     {
       "path": "src/public-read/read-view-model.mjs",
@@ -24,8 +24,8 @@
     },
     {
       "path": "src/public-read/current-view-model.mjs",
-      "bytes": 50275,
-      "sha256": "22009ab88fba470547ab8fe9aa981b68dabae65319af370fa972547fdc334335"
+      "bytes": 51204,
+      "sha256": "a5714c097ed230d80f3568a92ac6335c40aa33bf385aa79802190fcbba10604c"
     },
     {
       "path": "src/view-model/labels.mjs",
@@ -35,17 +35,17 @@
     {
       "path": "public/package.json",
       "bytes": 1034,
-      "sha256": "39df02e7517ae5a8fe18c34232c1823b7f332b51e2170293efa930dd092c091b"
+      "sha256": "62d13867e980aa138a697f688cf9ddd2b4511110b601c39412e088c692165114"
     },
     {
       "path": "public/package-lock.json",
       "bytes": 6121,
-      "sha256": "7c336f692bec392bb7d79004ac81043f22f5a74fe2fbfc26c98db8ee9cc25440"
+      "sha256": "7119743762a56451de3c1d0fa7d34a04a0312f78092dbdb3c810f901a5ecc621"
     },
     {
       "path": "public/sdk-inputs.json",
-      "bytes": 296679,
-      "sha256": "afd7a04d738a927a1db49926e419296d46dc4ce34949b011320fa0b69b24e4a0"
+      "bytes": 264839,
+      "sha256": "283d4f959245811819c027715aed6a6cb2a5d93ecb9553cdbeef3a0ea93c4b2d"
     },
     {
       "path": "public/build.mjs",
@@ -54,8 +54,8 @@
     },
     {
       "path": "public/vite.config.mjs",
-      "bytes": 15772,
-      "sha256": "4ced97d2f71f9f7bc960f007af1ad680180626d06eaa5373dbc7bfd324548364"
+      "bytes": 758,
+      "sha256": "877d7f4342c772d70996d957fa5a71d8d4a8b6bffff1271ee6cf96202595272d"
     },
     {
       "path": "src/protection/unlock-source.mjs",
@@ -76,13 +76,13 @@
   "files": [
     {
       "path": "public-read.mjs",
-      "bytes": 2280119,
-      "sha256": "9469ea1c425d3d13faa9f44f9fde3b6a22b98e72b73de32950dd659f526abb4c"
+      "bytes": 1393237,
+      "sha256": "49a3ca25af998b5523ed6eb3a176ba6d2374eb330e0149f3d225744de6619c6f"
     },
     {
       "path": "public-read-protected.mjs",
-      "bytes": 1304858,
-      "sha256": "22ed90f7ee49b3db39177c1275c62ed96ffb3dc7ccfa3f64686470dfc42fa570"
+      "bytes": 996986,
+      "sha256": "9e63ddfd7f68af82007bea017b6c3f85773e981215f7c5839bc392992835483e"
     },
     {
       "path": "public-unlock.mjs",

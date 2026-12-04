@@ -20,7 +20,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use kdnawork_stt::{Dictation, DownloadProgress};
+use kdnawork_stt::{Dictation, DownloadProgress, WhisperModelStatus};
 use serde::Serialize;
 use tauri::{
     menu::{Menu, MenuItem},
@@ -42,13 +42,46 @@ pub mod sidecar_watch;
 pub mod terminal;
 // Safe `.kdna` cold/hot open handover queue, opaque selection_id leases, and atomic original export.
 pub mod kdna_file_io;
+// Native OS biometric/passcode authentication IPC for Soul KDNA fork export.
+pub mod os_auth;
+// macOS NSWorkspaceDidWakeNotification observer to immediately reconnect IM channels on wake.
+pub mod wake_observer;
+
+const DEFAULT_QUICK_ASK_SHORTCUT: &str = "CommandOrControl+Shift+Space";
+
+fn read_quick_ask_shortcut_pref(state: &Path) -> String {
+    if let Ok(env_val) = std::env::var("KDNAWORK_QUICK_ASK_SHORTCUT") {
+        let trimmed = env_val.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    std::fs::read_to_string(state.join("desktop.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| {
+            v.get("quick_ask_shortcut")
+                .and_then(|s| s.as_str())
+                .map(|s| s.trim().to_string())
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_QUICK_ASK_SHORTCUT.to_string())
+}
+
+fn trigger_quick_ask(app: &tauri::AppHandle) {
+    show_main(app);
+    let _ = app.emit("coworker:quick-ask", ());
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.eval("window.dispatchEvent(new CustomEvent('coworker:quick-ask'))");
+    }
+}
 
 /// The owner of the sidecar child and its restart worker.
 type ServerProcess = sidecar_watch::SidecarWatch<Child>;
 /// The active keep-awake guard while keep-awake is on (None when off). Dropping the guard
 /// releases the hold (kills `caffeinate` on macOS, clears the execution state on Windows).
 struct KeepAwake(Mutex<Option<KeepAwakeGuard>>);
-struct DesktopStateDir(PathBuf);
+pub(crate) struct DesktopStateDir(pub(crate) PathBuf);
 
 struct TrayItems {
     quick_ask: MenuItem<tauri::Wry>,
@@ -285,9 +318,15 @@ fn read_keep_awake_pref(state: &Path) -> bool {
 
 fn write_keep_awake_pref(state: &Path, enabled: bool) {
     let _ = std::fs::create_dir_all(state);
+    let mut obj = std::fs::read_to_string(state.join("desktop.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    obj.insert("keep_awake".to_string(), serde_json::Value::Bool(enabled));
     let _ = std::fs::write(
         state.join("desktop.json"),
-        serde_json::json!({ "keep_awake": enabled }).to_string(),
+        serde_json::Value::Object(obj).to_string(),
     );
 }
 
@@ -502,8 +541,12 @@ struct VoiceInputStatus {
     model_verified: bool,
     test_passed: bool,
     download_in_progress: bool,
+    model_id: &'static str,
     model_name: &'static str,
     model_bytes: u64,
+    language: String,
+    multilingual: bool,
+    available_models: Vec<WhisperModelStatus>,
     supported: bool,
     device_summary: String,
     compatibility_reason: Option<String>,
@@ -521,8 +564,12 @@ fn voice_input_status(dictation: &Dictation, ownership: &Mutex<DictationOwner>) 
         model_verified: status.model_verified,
         test_passed: status.test_passed,
         download_in_progress: status.download_in_progress,
+        model_id: status.model_id,
         model_name: status.model_name,
         model_bytes: status.model_bytes,
+        language: status.language,
+        multilingual: status.multilingual,
+        available_models: status.available_models,
         supported,
         device_summary,
         compatibility_reason,
@@ -652,17 +699,51 @@ fn cancel_dictation(state: tauri::State<Arc<Dictation>>, ownership: tauri::State
 }
 
 #[tauri::command]
+fn list_dictation_models(state: tauri::State<Arc<Dictation>>) -> Vec<WhisperModelStatus> {
+    state.available_models()
+}
+
+#[tauri::command]
+fn set_dictation_model(
+    state: tauri::State<Arc<Dictation>>,
+    ownership: tauri::State<VoiceOwner>,
+    model_id: String,
+) -> Result<VoiceInputStatus, String> {
+    let lock = ownership.lock().unwrap();
+    lock.idle()?;
+    state.set_model(&model_id)?;
+    drop(lock);
+    Ok(voice_input_status(&state, &ownership))
+}
+
+#[tauri::command]
+fn set_dictation_language(
+    state: tauri::State<Arc<Dictation>>,
+    ownership: tauri::State<VoiceOwner>,
+    language: String,
+) -> Result<VoiceInputStatus, String> {
+    state.set_language(&language)?;
+    Ok(voice_input_status(&state, &ownership))
+}
+
+#[tauri::command]
 async fn download_dictation_model(
     app: tauri::AppHandle,
     state: tauri::State<'_, Arc<Dictation>>,
     ownership: tauri::State<'_, VoiceOwner>,
+    model_id: Option<String>,
 ) -> Result<VoiceInputStatus, String> {
     let dictation = state.inner().clone();
     let ownership = ownership.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        dictation.install_default_model_with_progress(|progress: DownloadProgress| {
+        let on_progress = |progress: DownloadProgress| {
             let _ = app.emit("dictation-download-progress", progress);
-        })?;
+        };
+        if let Some(id) = model_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            dictation.install_model_with_progress(id, on_progress)?;
+        } else {
+            dictation.install_default_model_with_progress(on_progress)?;
+        }
         Ok::<VoiceInputStatus, String>(voice_input_status(&dictation, &ownership))
     })
     .await
@@ -678,11 +759,16 @@ fn cancel_dictation_model_download(state: tauri::State<Arc<Dictation>>) {
 async fn verify_dictation_model(
     state: tauri::State<'_, Arc<Dictation>>,
     ownership: tauri::State<'_, VoiceOwner>,
+    model_id: Option<String>,
 ) -> Result<VoiceInputStatus, String> {
     let dictation = state.inner().clone();
     let ownership = ownership.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        dictation.verify_default_model()?;
+        if let Some(id) = model_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            dictation.verify_model(id)?;
+        } else {
+            dictation.verify_default_model()?;
+        }
         Ok::<VoiceInputStatus, String>(voice_input_status(&dictation, &ownership))
     })
     .await
@@ -706,10 +792,18 @@ fn mark_dictation_test_passed(
 }
 
 #[tauri::command]
-fn delete_dictation_model(state: tauri::State<Arc<Dictation>>, ownership: tauri::State<VoiceOwner>) -> Result<VoiceInputStatus, String> {
+fn delete_dictation_model(
+    state: tauri::State<Arc<Dictation>>,
+    ownership: tauri::State<VoiceOwner>,
+    model_id: Option<String>,
+) -> Result<VoiceInputStatus, String> {
     let lock = ownership.lock().unwrap();
     lock.idle()?;
-    state.delete_default_model()?;
+    if let Some(id) = model_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        state.delete_model(id)?;
+    } else {
+        state.delete_default_model()?;
+    }
     drop(lock);
     Ok(voice_input_status(&state, &ownership))
 }
@@ -766,6 +860,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(DesktopStateDir(state))
+        .manage(os_auth::AuthSecret(api_token.clone()))
         .manage(kdna_file_io::KdnaFileState::default())
         // MUST be the first plugin: when a second launch happens (e.g. the user relaunches
         // while the window is closed-to-tray, or double-clicks a `.kdna` file on Windows/Linux),
@@ -799,10 +894,22 @@ pub fn run() {
         // Self-controlled auto-update (A1): the plugin provides the check/verify/
         // install machinery; the channel + feed are ours (see src/updater.rs).
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // System-wide Quick Capture hotkey (`⌘⇧Space` / `Ctrl+Shift+Space`), active even
+        // when unfocused or hidden to the system tray.
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        trigger_quick_ask(app);
+                    }
+                })
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             updater::check_for_update,
             updater::apply_update,
             updater::current_update_channel,
+            os_auth::authenticate_os_user,
             pick_folder,
             pick_file,
             get_autostart,
@@ -812,6 +919,9 @@ pub fn run() {
             set_tray_language,
             start_window_drag,
             get_dictation_status,
+            list_dictation_models,
+            set_dictation_model,
+            set_dictation_language,
             start_dictation,
             stop_dictation,
             dictation_result,
@@ -832,6 +942,11 @@ pub fn run() {
             kdna_file_io::read_claimed_kdna_bytes,
             kdna_file_io::release_kdna_selection,
             kdna_file_io::save_kdna_original,
+            kdna_file_io::list_bundled_samples,
+            kdna_file_io::select_bundled_sample,
+            kdna_file_io::list_recent_kdna_assets,
+            kdna_file_io::record_recent_kdna_asset,
+            kdna_file_io::remove_recent_kdna_asset,
         ])
         .setup(move |app| {
             let desktop_state = &app.state::<DesktopStateDir>().inner().0;
@@ -899,6 +1014,12 @@ pub fn run() {
                 sidecar_watch::RestartPolicy::default(),
             ));
 
+            // 1b. macOS sleep/wake observer: notify the local sidecar (`POST /v1/channels/wake`)
+            // when the Mac wakes so Feishu WS / Telegram long-poll / Slack Socket reconnect right away.
+            if let Some(wake_guard) = wake_observer::install(port, api_token.clone()) {
+                app.manage(wake_guard);
+            }
+
             // Restore keep-awake from the last session.
             let ka = if read_keep_awake_pref(desktop_state) {
                 start_keep_awake()
@@ -920,7 +1041,7 @@ pub fn run() {
             //    Overlay title bar (macOS): traffic lights float over the edge-to-edge UI.
             let mut builder =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    .title("kdna work")
+                    .title("KDNA Work")
                     .inner_size(1360.0, 900.0)
                     .min_inner_size(980.0, 640.0)
                     // Let the WEBVIEW receive OS file drags: Tauri's own drag-drop handler
@@ -973,19 +1094,12 @@ pub fn run() {
             // it for light/dark automatically — not the full-color app icon.
             let tray_icon = tauri::image::Image::new(include_bytes!("../icons/tray.rgba"), 44, 44);
             TrayIconBuilder::new()
-                .tooltip("kdna work")
+                .tooltip("KDNA Work")
                 .icon(tray_icon)
                 .icon_as_template(true)
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
-                    "quick-ask" => {
-                        show_main(app);
-                        if let Some(w) = app.get_webview_window("main") {
-                            let _ = w.eval(
-                                "window.dispatchEvent(new CustomEvent('coworker:quick-ask'))",
-                            );
-                        }
-                    }
+                    "quick-ask" => trigger_quick_ask(app),
                     "open" => show_main(app),
                     "settings" => {
                         show_main(app);
@@ -999,6 +1113,19 @@ pub fn run() {
                     _ => {}
                 })
                 .build(app)?;
+
+            // 3b. Register system-wide global shortcut (`CommandOrControl+Shift+Space` by default,
+            // configurable via `desktop.json` `quick_ask_shortcut` or `KDNAWORK_QUICK_ASK_SHORTCUT`).
+            // Failure to grab a taken hotkey is logged, never fatal to desktop startup.
+            {
+                use tauri_plugin_global_shortcut::GlobalShortcutExt;
+                let shortcut_spec = read_quick_ask_shortcut_pref(desktop_state);
+                if let Err(err) = app.global_shortcut().register(shortcut_spec.as_str()) {
+                    eprintln!(
+                        "[kdna-work] global shortcut {shortcut_spec:?} could not be registered: {err}"
+                    );
+                }
+            }
 
             // 4. Auto-update: check this build's channel feed a few seconds in
             //    (deferred so startup isn't slowed by the network round-trip).

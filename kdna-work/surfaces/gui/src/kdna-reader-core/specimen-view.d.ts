@@ -59,6 +59,10 @@ export function renderTopologicalHelix(
   nowSec?: number,
 ): Record<string, unknown>;
 
+export const VIEW_STYLE_PROFILES: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+
+export function buildRibbonModel(model: SpecimenModel): Record<string, unknown>;
+
 export function mountSpecimenView(
   root: HTMLElement,
   initialData: {
@@ -66,9 +70,11 @@ export function mountSpecimenView(
     snap?: unknown;
     whole?: WholeView | null;
     cachedJudgments?: Map<string, JudgmentView> | null;
-    overviewPending?: boolean;
+    deferOverview?: boolean;
+    animateArrival?: boolean;
   },
   callbacks?: {
     onInspectJudgment?: (judgmentId: string) => void;
+    onOpenJudgment?: (judgmentId: string) => void;
   },
 ): SpecimenController | null;

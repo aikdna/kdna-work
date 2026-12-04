@@ -101,16 +101,14 @@ describe("Composer first screen (D2–D4)", () => {
     expect(screen.getByRole("textbox").getAttribute("placeholder")).toContain("@ 引用材料");
     expect(screen.getByRole("textbox").getAttribute("placeholder")).toContain("/ 调用工具");
     expect(screen.queryByTestId("first-screen-hints")).toBeNull();
-    // D4, regrouped by D18: 空间 + 权限 live in the strip, and there is exactly one of each.
-    expect(screen.getByTestId("space-menu").textContent).toContain("空间：默认空间");
-    expect(screen.getByTestId("permission-menu").textContent).toContain("权限：每步先问我");
+    const row = screen.getByTestId("composer-row");
+    expect(screen.getByTestId("space-menu").textContent).toContain("默认空间");
+    expect(screen.getByTestId("permission-menu").textContent).toContain("每步先问我");
     expect(screen.getAllByTestId("permission-menu")).toHaveLength(1);
     expect(screen.getAllByTestId("space-menu")).toHaveLength(1);
-    expect(screen.getByTestId("composer-strip").contains(screen.getByTestId("space-menu"))).toBe(true);
-    expect(screen.getByTestId("composer-strip").contains(screen.getByTestId("permission-menu"))).toBe(true);
-    // …and the box's own row no longer carries either of them.
-    expect(screen.getByTestId("composer-row").contains(screen.getByTestId("space-menu"))).toBe(false);
-    expect(screen.getByTestId("composer-row").contains(screen.getByTestId("permission-menu"))).toBe(false);
+    expect(row.contains(screen.getByTestId("space-menu"))).toBe(true);
+    expect(row.contains(screen.getByTestId("permission-menu"))).toBe(true);
+    expect(screen.queryByTestId("composer-strip")).toBeNull();
     // Owner 2026-10-03: the input card has no standing AI notice underneath it.
     expect(screen.queryByTestId("composer-ai-notice")).toBeNull();
     expect(screen.queryByTestId("first-screen-footer")).toBeNull();
@@ -225,28 +223,22 @@ describe("Composer first screen (D2–D4)", () => {
     expect(screen.getByTestId("composer-row").contains(screen.getByTestId("permission-menu"))).toBe(true);
   });
 
-  it("keeps .composer as the first child of .composer-wrap when judgmentSlot is supplied", () => {
-    const slot = <div data-testid="work-judgment-control">选择判断</div>;
-    const { rerender } = render(
-      <Composer
-        {...props({
-          firstScreen: { spaceLabel: "默认空间", onPickSpace: vi.fn(async () => null) },
-          judgmentSlot: slot,
-        })}
-      />,
-    );
-    const wrap = screen.getByTestId("composer-wrap");
-    const card = wrap.querySelector(":scope > .composer");
-    expect(card).toBeTruthy();
-    expect(wrap.firstElementChild).toBe(card);
-    expect(screen.getByTestId("composer-strip").contains(screen.getByTestId("work-judgment-control"))).toBe(true);
+  it("clears textarea immediately on async send and restores draft with retry button only if ack fails", async () => {
+    let settle!: (accepted: boolean) => void;
+    const onSend = vi.fn(() => new Promise<boolean>((resolve) => { settle = resolve; }));
+    render(<Composer {...props()} onSend={onSend} />);
 
-    rerender(<Composer {...props({ workspace: "/Users/me/Projects/handbook", judgmentSlot: slot })} />);
-    const wrap2 = screen.getByTestId("composer-wrap");
-    const card2 = wrap2.querySelector(":scope > .composer");
-    expect(card2).toBeTruthy();
-    expect(wrap2.firstElementChild).toBe(card2);
-    expect(card2?.nextElementSibling).toBe(screen.getByTestId("work-judgment-control"));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "下午好" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    // Immediate clear — no stuck text in the input box during normal in-flight send.
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    expect(screen.queryByTestId("message-send-error")).toBeNull();
+
+    // Genuine failure restores the unsent draft cleanly and surfaces a retry action.
+    await act(async () => settle(false));
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("下午好");
+    expect(screen.getByTestId("message-send-error")).toBeTruthy();
+    expect(screen.getByTestId("message-send-retry")).toBeTruthy();
   });
 });
 
@@ -293,13 +285,19 @@ it('assistant composer keeps a draft through a disconnect and has no standing AI
 });
 
 describe("composer menus close without disturbing the draft",()=>{
- const usage={context:10,byModel:{test:{input:10,output:2,cache_read:0,cache_write:0}}};
- it("closes nested usage before more and returns focus to each original entry",()=>{
-  render(<Composer {...props({usage})}/>);fireEvent.change(screen.getByRole("textbox"),{target:{value:"保留这条草稿"}});
-  const more=screen.getByTestId("composer-more");more.focus();fireEvent.click(more);
-  const meter=screen.getByTestId("usage-chip");meter.focus();fireEvent.click(meter);
-  fireEvent.keyDown(meter,{key:"Escape"});expect(screen.queryByTestId("usage-popover")).toBeNull();expect(screen.getByTestId("composer-more-menu")).toBeTruthy();expect(document.activeElement).toBe(meter);
-  fireEvent.keyDown(meter,{key:"Escape"});expect(screen.queryByTestId("composer-more-menu")).toBeNull();expect(document.activeElement).toBe(more);
+ const usage={context:3840,byModel:{test:{input:3000,output:840,cache_read:0,cache_write:0}}};
+ it("shows inline context ring next to permission and closes usage popover on Escape without disturbing draft",()=>{
+  render(<Composer {...props({workspace:"/tmp/work",usage,contextWindow:128000})}/>);
+  expect(screen.queryByTestId("composer-more")).toBeNull();
+  fireEvent.change(screen.getByRole("textbox"),{target:{value:"保留这条草稿"}});
+  const meter=screen.getByTestId("usage-chip");
+  expect(meter.textContent).toContain("3%");
+  meter.focus();fireEvent.click(meter);
+  const popover=screen.getByTestId("usage-popover");
+  expect(popover.textContent).toContain("上下文 3%");
+  fireEvent.keyDown(meter,{key:"Escape"});
+  expect(screen.queryByTestId("usage-popover")).toBeNull();
+  expect(document.activeElement).toBe(meter);
   expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("保留这条草稿");
  });
  it("closes the attachment menu with Escape and restores its trigger",()=>{
@@ -315,24 +313,27 @@ describe("composer menus close without disturbing the draft",()=>{
 });
 describe("native composer menu Escape without button focus",()=>{
  const blurFocus=()=>{(document.activeElement as HTMLElement)?.blur?.();expect(document.activeElement).toBe(document.body);};
- it.each(["unconfigured","busy-owner"])("dismisses the native more menu with only a disabled voice entry (%s) from HTML content",async state=>{
+ const sampleUsage={context:3840,byModel:{test:{input:3000,output:840,cache_read:0,cache_write:0}}};
+ it.each(["unconfigured","busy-owner"])("exposes direct mic button in native mode (%s) without a hidden more menu",async state=>{
   vi.spyOn(tauri,"isTauri").mockReturnValue(true);
   vi.spyOn(tauri,"getDictationStatus").mockResolvedValue({recording:false,phase:state==="unconfigured"?"idle":"transcribing",owner:state==="unconfigured"?null:"another-owner",supported:true,model_verified:false,test_passed:false} as tauri.DictationStatus);
-  const base=props();render(<Composer {...base}/>);
+  const onConfigureVoiceInput=vi.fn();
+  const base=props({onConfigureVoiceInput});render(<Composer {...base}/>);
   fireEvent.change(screen.getByRole("textbox"),{target:{value:"保留原生草稿"}});
-  const trigger=screen.getByTestId("composer-more");fireEvent.click(trigger);
-  await waitFor(()=>expect((screen.getByTestId("composer-more-voice") as HTMLButtonElement).disabled).toBe(state==="busy-owner"));
-  expect(screen.getByTestId("composer-more-voice").getAttribute("aria-disabled")).toBe("true");
-  expect(screen.getAllByRole("menuitem")).toHaveLength(1);blurFocus();
-  fireEvent.keyDown(document.documentElement,{key:"Escape"});
-  expect(screen.queryByTestId("composer-more-menu")).toBeNull();expect(document.activeElement).toBe(trigger);
+  expect(screen.queryByTestId("composer-more")).toBeNull();
+  const mic=screen.getByTestId("composer-voice-btn") as HTMLButtonElement;
+  await waitFor(()=>expect(mic.disabled).toBe(state==="busy-owner"));
+  expect(mic.getAttribute("aria-disabled")).toBe("true");
+  if(state==="unconfigured"){
+   fireEvent.click(mic);
+   await waitFor(()=>expect(onConfigureVoiceInput).toHaveBeenCalledTimes(1));
+  }
   expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("保留原生草稿");expect(base.onSend).not.toHaveBeenCalled();
  });
- it("dismisses nested usage first even while focus remains on the document",()=>{
-  render(<Composer {...props({usage:{context:10,byModel:{test:{input:10,output:2,cache_read:0,cache_write:0}}}})}/>);
-  const more=screen.getByTestId("composer-more");fireEvent.click(more);const usage=screen.getByTestId("usage-chip");fireEvent.click(usage);blurFocus();
-  fireEvent.keyDown(document.body,{key:"Escape"});expect(screen.queryByTestId("usage-popover")).toBeNull();expect(screen.getByTestId("composer-more-menu")).toBeTruthy();expect(document.activeElement).toBe(usage);
-  fireEvent.keyDown(usage,{key:"Escape"});expect(screen.queryByTestId("composer-more-menu")).toBeNull();expect(document.activeElement).toBe(more);
+ it("dismisses inline usage popover even while focus remains on the document",()=>{
+  render(<Composer {...props({usage:sampleUsage,contextWindow:128000})}/>);
+  const usage=screen.getByTestId("usage-chip");fireEvent.click(usage);blurFocus();
+  fireEvent.keyDown(document.body,{key:"Escape"});expect(screen.queryByTestId("usage-popover")).toBeNull();expect(document.activeElement).toBe(usage);
  });
  it.each(["attachment","space","permission"] as const)("dismisses the %s menu from body without changing its selection",kind=>{
   const base=props({firstScreen:{spaceLabel:"工作目录",onPickSpace:async()=>null}});render(<Composer {...base}/>);
@@ -342,53 +343,55 @@ describe("native composer menu Escape without button focus",()=>{
   else expect(trigger.getAttribute("aria-expanded")).toBe("false");
   expect(document.activeElement).toBe(trigger);expect(base.onModeChange).not.toHaveBeenCalled();expect(base.onSend).not.toHaveBeenCalled();
  });
- it("dismisses more when a WebKit click leaves focus on the same composer's draft",()=>{
-  render(<Composer {...props()}/>);const draft=screen.getByRole("textbox");draft.focus();fireEvent.change(draft,{target:{value:"继续写"}});
-  const trigger=screen.getByTestId("composer-more");vi.spyOn(trigger,"focus").mockImplementationOnce(()=>{});
+ it("dismisses usage popover when a WebKit click leaves focus on the same composer's draft",()=>{
+  render(<Composer {...props({usage:sampleUsage,contextWindow:128000})}/>);const draft=screen.getByRole("textbox");draft.focus();fireEvent.change(draft,{target:{value:"继续写"}});
+  const trigger=screen.getByTestId("usage-chip");vi.spyOn(trigger,"focus").mockImplementationOnce(()=>{});
   fireEvent.click(trigger);expect(document.activeElement).toBe(draft);
-  fireEvent.keyDown(draft,{key:"Escape"});expect(screen.queryByTestId("composer-more-menu")).toBeNull();expect(document.activeElement).toBe(trigger);expect((draft as HTMLTextAreaElement).value).toBe("继续写");
+  fireEvent.keyDown(draft,{key:"Escape"});expect(screen.queryByTestId("usage-popover")).toBeNull();expect(document.activeElement).toBe(trigger);expect((draft as HTMLTextAreaElement).value).toBe("继续写");
  });
  it("leaves Escape to a different active dialog or inert background's owner",()=>{
-  const view=render(<Composer {...props()}/>);const trigger=screen.getByTestId("composer-more");fireEvent.click(trigger);blurFocus();
+  const view=render(<Composer {...props({usage:sampleUsage,contextWindow:128000})}/>);const trigger=screen.getByTestId("usage-chip");fireEvent.click(trigger);blurFocus();
   const dialog=document.createElement("div");dialog.setAttribute("role","dialog");dialog.setAttribute("aria-modal","true");document.body.append(dialog);
   const globalEscape=vi.fn();window.addEventListener("keydown",globalEscape);
   try{
-   fireEvent.keyDown(document.body,{key:"Escape"});expect(screen.getByTestId("composer-more-menu")).toBeTruthy();expect(globalEscape).toHaveBeenCalledTimes(1);expect(document.activeElement).toBe(document.body);
+   fireEvent.keyDown(document.body,{key:"Escape"});expect(screen.getByTestId("usage-popover")).toBeTruthy();expect(globalEscape).toHaveBeenCalledTimes(1);expect(document.activeElement).toBe(document.body);
    dialog.remove();view.container.inert=true;
-   fireEvent.keyDown(document.body,{key:"Escape"});expect(screen.getByTestId("composer-more-menu")).toBeTruthy();expect(globalEscape).toHaveBeenCalledTimes(2);
+   fireEvent.keyDown(document.body,{key:"Escape"});expect(screen.getByTestId("usage-popover")).toBeTruthy();expect(globalEscape).toHaveBeenCalledTimes(2);
   }finally{dialog.remove();view.container.inert=false;window.removeEventListener("keydown",globalEscape);}
  });
- it("opening a sibling closes more, Escape dismisses that sibling, and unmount removes the fallback",()=>{
-  const view=render(<Composer {...props({firstScreen:{spaceLabel:"工作目录",onPickSpace:async()=>null}})}/>);
-  const more=screen.getByTestId("composer-more");fireEvent.click(more);expect(document.activeElement).toBe(more);
+ it("opening a sibling closes usage popover, Escape dismisses that sibling, and unmount removes the fallback",()=>{
+  const view=render(<Composer {...props({workspace:"/tmp/work",space:{label:"工作目录",onPick:async()=>null},usage:sampleUsage,contextWindow:128000})}/>);
+  const usage=screen.getByTestId("usage-chip");fireEvent.click(usage);expect(document.activeElement).toBe(usage);
   const space=screen.getByTestId("space-menu");fireEvent.click(space);
-  expect(screen.queryByTestId("composer-more-menu")).toBeNull();expect(screen.getByTestId("space-popover")).toBeTruthy();expect(document.activeElement).toBe(space);
+  expect(screen.queryByTestId("usage-popover")).toBeNull();expect(screen.getByTestId("space-popover")).toBeTruthy();expect(document.activeElement).toBe(space);
   blurFocus();fireEvent.keyDown(document.body,{key:"Escape"});
-  expect(screen.queryByTestId("space-popover")).toBeNull();expect(screen.queryByTestId("composer-more-menu")).toBeNull();expect(document.activeElement).toBe(space);
-  fireEvent.click(more);blurFocus();
+  expect(screen.queryByTestId("space-popover")).toBeNull();expect(screen.queryByTestId("usage-popover")).toBeNull();expect(document.activeElement).toBe(space);
+  fireEvent.click(usage);blurFocus();
   view.unmount();const globalEscape=vi.fn();window.addEventListener("keydown",globalEscape);
   try{fireEvent.keyDown(document.body,{key:"Escape"});expect(globalEscape).toHaveBeenCalledTimes(1);}finally{window.removeEventListener("keydown",globalEscape);}
  });
  it("only dismisses the latest fallback layer when the sibling's focus attempt fails",()=>{
-  render(<Composer {...props({firstScreen:{spaceLabel:"工作目录",onPickSpace:async()=>null}})}/>);
-  const more=screen.getByTestId("composer-more");fireEvent.click(more);
+  render(<Composer {...props({workspace:"/tmp/work",space:{label:"工作目录",onPick:async()=>null},usage:sampleUsage,contextWindow:128000})}/>);
+  const usage=screen.getByTestId("usage-chip");fireEvent.click(usage);
   const space=screen.getByTestId("space-menu");vi.spyOn(space,"focus").mockImplementationOnce(()=>{});fireEvent.click(space);
-  expect(document.activeElement).toBe(more);expect(screen.getByTestId("composer-more-menu")).toBeTruthy();expect(screen.getByTestId("space-popover")).toBeTruthy();blurFocus();
+  expect(document.activeElement).toBe(usage);expect(screen.getByTestId("usage-popover")).toBeTruthy();expect(screen.getByTestId("space-popover")).toBeTruthy();blurFocus();
   fireEvent.keyDown(document.body,{key:"Escape"});
-  expect(screen.queryByTestId("space-popover")).toBeNull();expect(screen.getByTestId("composer-more-menu")).toBeTruthy();expect(document.activeElement).toBe(space);
-  blurFocus();fireEvent.keyDown(document.body,{key:"Escape"});expect(screen.queryByTestId("composer-more-menu")).toBeNull();expect(document.activeElement).toBe(more);
+  expect(screen.queryByTestId("space-popover")).toBeNull();expect(screen.getByTestId("usage-popover")).toBeTruthy();expect(document.activeElement).toBe(space);
+  blurFocus();fireEvent.keyDown(document.body,{key:"Escape"});expect(screen.queryByTestId("usage-popover")).toBeNull();expect(document.activeElement).toBe(usage);
  });
 });
-it("outside dismissal returns to the more entry without sending a draft",()=>{
- const base=props();render(<Composer {...base}/>);fireEvent.change(screen.getByRole("textbox"),{target:{value:"不要发送"}});
- const trigger=screen.getByTestId("composer-more");trigger.focus();fireEvent.click(trigger);fireEvent.click(screen.getByTestId("composer-more-backdrop"));
- expect(screen.queryByTestId("composer-more-menu")).toBeNull();expect(document.activeElement).toBe(trigger);expect(base.onSend).not.toHaveBeenCalled();expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("不要发送");
+it("outside dismissal closes usage popover and returns to the usage ring without sending a draft",()=>{
+ const base=props({usage:{context:3840,byModel:{test:{input:3000,output:840,cache_read:0,cache_write:0}}},contextWindow:128000});
+ render(<Composer {...base}/>);fireEvent.change(screen.getByRole("textbox"),{target:{value:"不要发送"}});
+ const trigger=screen.getByTestId("usage-chip");trigger.focus();fireEvent.click(trigger);fireEvent.click(screen.getByTestId("usage-popover-backdrop"));
+ expect(screen.queryByTestId("usage-popover")).toBeNull();expect(document.activeElement).toBe(trigger);expect(base.onSend).not.toHaveBeenCalled();expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("不要发送");
 });
 
-it("keeps project-bound workspace read-only while leaving shared permission and settings controls available", () => {
-  render(<Composer {...props({workspace:"/synthetic/project", space:{label:"project"}})}/>);
+it("keeps project-bound workspace read-only while leaving shared permission and context ring available", () => {
+  render(<Composer {...props({workspace:"/synthetic/project", space:{label:"project"}, usage:{context:3840,byModel:{test:{input:3000,output:840,cache_read:0,cache_write:0}}}, contextWindow:128000})}/>);
   expect(screen.queryByTestId("space-menu")).toBeNull();
+  expect(screen.queryByTestId("composer-more")).toBeNull();
   expect(screen.getByTitle(i18n.t("composer.spaceLabel", {space:"project"})).textContent).toContain("project");
   expect(screen.getByTestId("permission-menu")).toBeTruthy();
-  expect(screen.getByTestId("composer-more")).toBeTruthy();
+  expect(screen.getByTestId("usage-chip").textContent).toContain("3%");
 });

@@ -127,15 +127,13 @@ def _channel(channel: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_resolve_exact_trio(tmp_path, monkeypatch):
-    cli_js, _, _ = _fake_install(
-        tmp_path, monkeypatch, cli_version="0.46.0", core_version="0.37.11", read_version="0.13.5"
-    )
+    cli_js, _, _ = _fake_install(tmp_path, monkeypatch)
     binding = kdna_native.resolve_cli()
     assert binding["js"] == str(cli_js)
     assert (binding["cli_version"], binding["core_version"], binding["read_version"]) == (
-        "0.46.0",
-        "0.37.11",
-        "0.13.5",
+        "0.47.2",
+        "0.37.13",
+        "0.13.7",
     )
     assert binding["max_judgment_ids"] is None
 
@@ -157,19 +155,26 @@ def test_resolve_checks_the_nested_companion_loaded_by_node(tmp_path, monkeypatc
     assert result["detail"]["path"] == str(nested_manifest)
 
 
-def test_read_respects_legacy_single_selection(tmp_path, monkeypatch):
-    _, cli_src, scenario = _fake_install(
-        tmp_path, monkeypatch, cli_version="0.43.2", core_version="0.37.9", read_version="0.13.3"
-    )
-    scenario({"read": _channel("read_envelope", _envelope())})
-    selection = {"asset_id": "asset:test", "asset_version": "1.0.0", "judgment_ids": ["j:1", "j:2"]}
-    assert kdna_native.resolve_cli()["max_judgment_ids"] == 1
-    assert kdna_native.read("test.kdna", "exact_selection", selection=selection)["error"] == (
-        "KDNA_READ_SELECTION_LIMIT"
-    )
-    assert not (cli_src / "argv.json").exists()
-    selection["judgment_ids"] = ["j:test"]
-    assert kdna_native.read("test.kdna", "exact_selection", selection=selection)["ok"] is True
+@pytest.mark.parametrize(
+    "cli,core,read,max_ids",
+    [
+        ("0.43.2", "0.37.9", "0.13.3", 1),
+        ("0.46.0", "0.37.11", "0.13.5", None),
+        ("0.47.1", "0.37.12", "0.13.6", None),
+    ],
+)
+def test_previous_cli_versions_require_an_explicit_binding(tmp_path, monkeypatch, cli, core, read, max_ids):
+    cli_js, _, _ = _fake_install(tmp_path, monkeypatch, cli_version=cli, core_version=core, read_version=read)
+    binding = kdna_native.resolve_cli()
+    assert binding["cli_version"] == cli
+    assert binding["max_judgment_ids"] == max_ids
+
+    monkeypatch.delenv(kdna_native.ENV_CLI_JS)
+    monkeypatch.setattr(kdna_native, "DEFAULT_CLI_JS", cli_js)
+    result = kdna_native.status()
+    assert result["ok"] is False
+    assert result["error"] == "KDNA_CLI_VERSION_MISMATCH"
+    assert result["detail"]["expected"] == "0.47.2"
 
 
 def test_read_passes_multiple_judgment_flags(tmp_path, monkeypatch):
@@ -490,7 +495,7 @@ def test_real_legacy_work_asset_reads_with_both_toolchains(tmp_path, monkeypatch
 @pytest.mark.skipif(not (REAL_CLI and EXAMPLE_DIR), reason="real CLI evidence requires env")
 def test_real_catalog_and_exact_both_versions():
     binding = kdna_native.resolve_cli()
-    assert binding["cli_version"] in (kdna_native.LEGACY_CLI_VERSION, kdna_native.CLI_VERSION)
+    assert binding["cli_version"] == kdna_native.CLI_VERSION
     for version in ("1.0.0", "1.1.0"):
         catalog = kdna_native.read(str(_asset(version)), "catalog", 1_000_000)
         assert catalog["ok"] is True, catalog
@@ -603,3 +608,121 @@ def test_real_create_and_read_back(tmp_path):
     read_back = kdna_native.read(str(output), "catalog", 1_000_000)
     assert read_back["ok"] is True, read_back
     assert read_back["asset"]["asset_id"] == "asset:team-update-format"
+
+
+@pytest.mark.skipif(not REAL_CLI, reason="requires pinned @aikdna/kdna-cli@0.47.1 via COWORKER_KDNA_CLI_JS")
+def test_real_0471_full_surface_draft_compact_section_assets_diff_review_protect(tmp_path):
+    """End-to-end verification of @aikdna/kdna-cli@0.47.1 subcommands & flags."""
+    draft_a = {
+        "format": "kdna.draft/1",
+        "asset": {
+            "id": "native-surface-check",
+            "type": "domain",
+            "title": "Native surface check",
+            "summary": "Verifies 0.47.1 flags end-to-end.",
+            "language": "en",
+            "version": "0.1.0",
+            "keywords": ["testing", "protocol"],
+        },
+        "scope": "Automated verification of 0.47.1 CLI flags.",
+        "actors": [{"id": "author", "name": "Test Author", "kind": "person"}],
+        "highest_question": "Does the 0.47.1 native adapter support all modern flags?",
+        "boundaries": "Applies only to automated test fixtures.",
+        "sections": [
+            {"id": "sec:core", "title": "Core Rules", "judgments": ["j:one"]},
+        ],
+        "judgments": [
+            {
+                "id": "j:one",
+                "focus": "Compact body reading",
+                "statement": "Prefer compact body views for context-budgeted reads.",
+                "applies_when": "Reading selected judgments into an agent prompt.",
+                "boundaries": "Do not omit safety boundaries or misuse warnings.",
+                "misuse": ["Never strip boundaries when compacting."],
+                "method": {
+                    "term": "tradeoff",
+                    "roles": {
+                        "options": "Compact body JSON vs raw full IR envelope.",
+                        "factors": "Token efficiency vs mandatory safety closure.",
+                        "priority_rule": "Preserve full safety closure while dropping IR wrapper bloat.",
+                    },
+                },
+            }
+        ],
+    }
+    draft_a_path = tmp_path / "draft-a.json"
+    draft_a_path.write_text(json.dumps(draft_a), encoding="utf-8")
+
+    # validate-input & compile
+    validated_in = kdna_native.validate_input(str(draft_a_path))
+    assert validated_in["ok"] is True, validated_in
+    compiled = kdna_native.compile_draft(str(draft_a_path))
+    assert compiled["ok"] is True and isinstance(compiled["authored"], dict), compiled
+
+    # create --draft
+    kdna_a = tmp_path / "a.kdna"
+    created_a = kdna_native.create(str(draft_a_path), str(kdna_a), draft=True)
+    assert created_a["ok"] is True and kdna_a.is_file(), created_a
+
+    # validate --system
+    val_sys = kdna_native.validate(str(kdna_a), system=True)
+    assert val_sys["ok"] is True and val_sys["system"]["status"] == "clean", val_sys
+
+    # read --view body --compact (by judgment_id AND by --section)
+    compact = kdna_native.read(
+        str(kdna_a),
+        "exact_selection",
+        selection={
+            "asset_id": "asset:native-surface-check",
+            "asset_version": "0.1.0",
+            "judgment_ids": ["j:one"],
+        },
+        view="body",
+        compact=True,
+    )
+    assert compact["ok"] is True and compact["kind"] == "compact_view", compact
+    assert compact["compact"] == "kdna.read.compact/1"
+
+    by_section = kdna_native.read(
+        str(kdna_a),
+        "exact_selection",
+        section="sec:core",
+        view="body",
+        compact=True,
+    )
+    assert by_section["ok"] is True and by_section["kind"] == "compact_view", by_section
+
+    # Second version for diff & multi-asset --assets catalog
+    draft_b = json.loads(json.dumps(draft_a))
+    draft_b["asset"]["version"] = "0.2.0"
+    draft_b["judgments"][0]["statement"] = "Always prefer compact body views for prompt injection."
+    draft_b_path = tmp_path / "draft-b.json"
+    draft_b_path.write_text(json.dumps(draft_b), encoding="utf-8")
+    kdna_b = tmp_path / "b.kdna"
+    assert kdna_native.create(str(draft_b_path), str(kdna_b), draft=True)["ok"] is True
+
+    multi = kdna_native.read_assets([str(kdna_a), str(kdna_b)])
+    assert multi["ok"] is True and multi["kind"] == "multi_catalog", multi
+    assert multi["asset_count"] == 2
+
+    # diff
+    diffed = kdna_native.diff(str(kdna_a), str(kdna_b))
+    assert diffed["ok"] is True and diffed["diff"]["format"] == "kdna.diff/1", diffed
+
+    # review (json & markdown)
+    rev_json = kdna_native.review(str(kdna_a), format="json")
+    assert rev_json["ok"] is True and rev_json["review"]["format"] == "kdna.review/1", rev_json
+    rev_md = kdna_native.review(str(kdna_a), format="markdown")
+    assert rev_md["ok"] is True and "Native surface check" in rev_md["content"], rev_md
+
+    # protect -> inspect --metadata -> unprotect (passphrase via isolated env, never argv)
+    locked = tmp_path / "locked.kdna"
+    prot = kdna_native.protect(str(kdna_a), str(locked), passphrase="local-test-passphrase")
+    assert prot["ok"] is True and locked.is_file(), prot
+
+    meta = kdna_native.inspect(str(locked), metadata=True)
+    assert meta["ok"] is True and meta["status"] == "metadata_only" and meta["locked"] is True, meta
+
+    restored = tmp_path / "restored.kdna"
+    unprot = kdna_native.unprotect(str(locked), str(restored), passphrase="local-test-passphrase")
+    assert unprot["ok"] is True and restored.is_file(), unprot

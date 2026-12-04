@@ -1,10 +1,27 @@
 import { test, expect, SETTINGS, PERSONAS } from "./fixtures";
 import { assertSubpageChrome } from "./subpage-contract";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 // Remote task history keeps continuation/takeover/cancel. The phone hub stays
 // history-first; F3-2 adds one explicit "New task" entry whose panel requires a
 // real judgment selection (or an explicit "do not use judgments") before any POST.
 // There is no constant dispatch row/composer on the default surface.
+
+test.beforeEach(async ({page}) => {
+  await page.route("**/v1/capabilities", route => route.fulfill({
+    json: {
+      distribution: "official",
+      cloud_identity: { enabled: true },
+      companion_edge: {
+        state: "ready",
+        show_sidebar_entry: true,
+        show_assistant_phone_tab: true,
+        edge_mode: "sealed",
+      },
+    },
+  }));
+});
 
 test("top phone tool remains available across modes and opens remote history", async ({ page }) => {
   await page.goto("/");
@@ -22,6 +39,7 @@ test("top phone tool remains available across modes and opens remote history", a
   await expect(page.getByTestId("tasks-list")).toBeVisible();
   await page.getByTestId("rail-mode-work").click();
   await expect(page.getByTestId("rail-top-phone")).toBeVisible();
+  await page.getByTestId("nav-more-tools-summary").click();
   await expect(page.getByTestId("nav-connectors")).toBeVisible();
 
   await row.click();
@@ -286,6 +304,14 @@ test("a first task keeps its selected judgment through folder cancellation and o
 });
 
 test("task detail shows persisted evidence, survives reload and re-reads the body", async ({ page }) => {
+  const fixture = readFileSync(new URL(
+    "../../../tests/fixtures/native-060-samples/kdna-code-review-system-1.0.2.zh-CN.kdna",
+    import.meta.url,
+  ));
+  const assetId = "asset:code-review-system";
+  const assetVersion = "1.0.2";
+  const assetTitle = "「代码审查」判断系统";
+  const digest = `sha256:${createHash("sha256").update(fixture).digest("hex")}`;
   const detail = {
     task_id: "t0123456789ab", item_id: "task:t0123456789ab",
     session_id: "__task__t0123456789ab", text: "把今天的待办整理成三条",
@@ -296,13 +322,13 @@ test("task detail shows persisted evidence, survives reload and re-reads the bod
     session_workspace: "/w", session_agent: "code",
     judgment: {
       mode: "selected", legacy: false, explicit: true,
-      selection: { asset_id: "asset:work:e2e", asset_version: "1.0.0", judgment_ids: ["opening"] },
-      asset: { asset_id: "asset:work:e2e", version: "1.0.0", title: "任务判断样例",
-        state: "enabled", asset_sha256: "sha256:aaaaaaaa" },
+      selection: { asset_id: assetId, asset_version: assetVersion, judgment_ids: ["*"] },
+      asset: { asset_id: assetId, version: assetVersion, title: assetTitle,
+        state: "enabled", asset_sha256: digest },
       read: { channel: "read_envelope", status: "ready",
         snapshot_id: "section-snapshot:e2e", receipt: { receipt_id: "retained-receipt:e2e" },
         tuple: { read: "0.13.3" }, budget: { limit_bytes: 1000000 }, diagnostics: [],
-        body_bytes: 1234, asset_sha256: "sha256:aaaaaaaa" },
+        body_bytes: 1234, asset_sha256: digest },
       hashes: { content_sha256: "sha256:content-e2e",
         prepared_block_sha256: "sha256:block-e2e", bytes: 13926 },
       attempts: [{ n: 1, at: "2026-09-19T06:00:00+00:00",
@@ -315,35 +341,32 @@ test("task detail shows persisted evidence, survives reload and re-reads the bod
   };
   await page.route("**/v1/tasks/t0123456789ab", (route) =>
     route.fulfill({ json: { ok: true, task: detail } }));
-  await page.route("**/v1/library/native-read", (route) =>
-    route.fulfill({ json: {
-      ok: true, channel: "read_envelope", status: "catalog_only",
-      catalog: [{ judgment_id: "opening", focus: "先做什么？" }],
-      asset: { asset_id: "asset:work:e2e", asset_version: "1.0.0" },
-      tuple: { read: "0.13.3" }, budget: {},
-    } }));
   const reads: string[] = [];
-  page.on("request", (req) => {
-    if (req.method() === "POST" && req.url().includes("/v1/library/native-read")) {
-      reads.push(req.url());
-    }
+  await page.route(`**/v1/library/assets/${encodeURIComponent(assetId)}/${assetVersion}/raw-bytes`, route => {
+    reads.push(route.request().method());
+    return route.fulfill({contentType: "application/octet-stream", body: fixture});
   });
 
   await page.goto("/"); await page.getByTestId("rail-top-phone").click();
   await page.getByTestId("task-detail-t0123456789ab").click();
   await expect(page.getByTestId("task-detail-mode")).toContainText("Judgments selected");
-  await expect(page.getByTestId("task-detail-asset-id")).toHaveText("asset:work:e2e");
+  await expect(page.getByTestId("task-detail-asset-id")).toHaveText(assetId);
   await expect(page.getByTestId("task-detail-block-sha")).toHaveText("sha256:block-e2e");
   await expect(page.getByTestId("task-detail-attempt-1")).toContainText("section-snapshot:e2e");
   await page.getByTestId("task-detail-body-open").click();
-  await expect(page.getByTestId("kdna-real-reader")).toBeVisible();
   await expect.poll(() => reads.length).toBeGreaterThan(0);
+  await expect(page.getByTestId("kdna-real-reader")).toContainText(assetTitle, {timeout: 15000});
+  const firstOpenReads = reads.length;
 
   await page.reload();
   await page.getByTestId("rail-top-phone").click();
   await page.getByTestId("task-detail-t0123456789ab").click();
   await expect(page.getByTestId("task-detail-block-sha")).toHaveText("sha256:block-e2e");
   await expect(page.getByTestId("task-detail-attempt-1")).toContainText("section-snapshot:e2e");
+  await page.getByTestId("task-detail-body-open").click();
+  await expect.poll(() => reads.length).toBeGreaterThan(firstOpenReads);
+  await expect(page.getByTestId("kdna-real-reader")).toContainText(assetTitle, {timeout: 15000});
+  expect(reads.every(method => method === "GET")).toBe(true);
 });
 
 test("a binding execution failure is shown with its code and no success", async ({ page }) => {

@@ -48,7 +48,7 @@ export interface BoardData {
 }
 
 /** 一次尝试的最小面（F-11：中断原因就写在**这次尝试**那一条 `run` 上，见 `service.py:1823`）。 */
-export type ProjectTaskRunLike = { status?: string; reason?: string; session_id?: string };
+export type ProjectTaskRunLike = { status?: string; reason?: string; session_id?: string; purpose?: string; started_at?: number; ended_at?: number };
 
 /** 一件活的最小面（既有 `ProjectTaskDetail` 的用得上那几个字段）。 */
 export type ProjectTaskLike = { id: string; title: string; status?: string; assignee?: string; role_id?: string;
@@ -77,8 +77,20 @@ export type ProjectMemberLike = {
   conversation_writable?: boolean;
 };
 
+export type ProjectMessage = {
+  id: string;
+  seq: number;
+  kind: "ask" | "answer" | "dispatch" | "report" | "review";
+  frm: string;
+  to: string;
+  body: string;
+  at?: number;
+  refs?: { task_id?: string; coordination?: string; execution?: string; attempt?: string; in_reply_to?: string; request_key?: string };
+};
+
 export type ProjectDetailLike = {
   assistant_managed?: boolean;
+  coordination?: { member_id: string; task_id: string; attempt_id: string; purpose: string } | null;
   owner_deliveries?: ProjectOwnerDelivery[];
   project?: {
     id?: string;
@@ -86,6 +98,8 @@ export type ProjectDetailLike = {
     title?: string;
     goal?: string;
     coordinator_agent_id?: string;
+    assistant_review_member?: string;
+    messages?: ProjectMessage[];
     tasks?: ProjectTaskLike[];
     artifacts?: { task_id?: string }[];
     /** 这个项目的岗位（D-17 的"加人"表单要给一个岗位选择；载荷里本来就有）。 */

@@ -8,10 +8,11 @@ import { SidebarActivity } from "./SidebarActivity";
 /** 成员的徽标为「人」：一行只保留一个头像图标和一个名称；常驻成员不改图标，只在头像上加一颗绿点。 */
 const MEMBER_ICON: IconName = "person";
 
-export function ProjectNavigation({ state, view, onRefresh, onOpen, onCreateProject, selected }: {
+export function ProjectNavigation({ state, view, onRefresh, onOpen, onDetails, onCreateProject, selected }: {
   state: ProjectLoadState; view: RailView | null; onRefresh: () => void;
   /** `memberId`（可选）：点击成员行时传入，用于进入对应的成员视图。 */
   onOpen: (projectId: string, taskId?: string, memberId?: string) => void;
+  onDetails?: (projectId: string, coordinatorId?: string) => void;
   /** 项目区标题右侧的「＋」创建入口。 */
   onCreateProject?: () => void;
   /** 当前右侧打开的成员上下文：左栏选中态需与右区保持同步；`null` 时不选中成员行。 */
@@ -42,8 +43,10 @@ export function ProjectNavigation({ state, view, onRefresh, onOpen, onCreateProj
             <Icon name="folder" size={16}/><span className="truncate">{p.title}</span><Icon name={open ? "chevronDown" : "chevronRight"} size={12}/>
           </button>
           <SidebarActivity running={p.runningTasks > 0} testId={`project-running-${p.id}`} />
-          {/* 点击项目详情以负责人上下文打开成员界面，保持左栏与右区视图一致。 */}
-          <button className="project-nav-tool" aria-label={`${p.title} · ${t("projectNav.details")}`} title={t("projectNav.details")} onClick={() => onOpen(p.id, undefined, p.coordinatorId || undefined)}><Icon name="sliders" size={13}/></button>
+          <button className="project-nav-tool" aria-label={`${p.title} · ${t("projectNav.details")}`} title={t("projectNav.details")}
+            onClick={event=>{event.currentTarget.focus({preventScroll:true});if(onDetails)onDetails(p.id,p.coordinatorId||undefined);else onOpen(p.id,undefined,p.coordinatorId||undefined);}}>
+            <Icon name="sliders" size={13}/>
+          </button>
         </div>
         {open && <div className="project-nav-children">
           {/* 负责人行只呈现一个头像（强调色描边）和一个名称，避免重复角色标签。 */}

@@ -1,10 +1,12 @@
 import { useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { claimKdnaDialog, isTauri, releaseKdnaSelection } from "../../tauri";
+import { claimKdnaDialog, isTauri, releaseKdnaSelection, startWindowDrag } from "../../tauri";
 import { isKdnaFileName, readDroppedKdnaFiles } from "../../openFile";
 import { Icon } from "../Icon";
 import { KdnaReaderHost } from "./KdnaReaderHost";
 import {
+  isBuiltInDescriptor,
+  isSoulFileName,
   sanitizeReaderFileName,
   type ExternalReaderOpenInput,
   type ReaderTabItem,
@@ -179,14 +181,18 @@ export function KdnaReaderTabs({
   );
 
   const sourceBadge = (tab: ReaderTabItem): string => {
-    if (tab.descriptor.kind === "library-protected") return t("kdnaReader.sourceVault");
-    if (tab.descriptor.kind === "library-public") return t("kdnaReader.sourceLibrary");
+    if (isBuiltInDescriptor(tab.descriptor, tab)) return t("kdnaReader.sourceBuiltIn");
+    if (tab.descriptor.kind === "library-protected" || tab.protected || isSoulFileName(tab.fileName)) {
+      return t("kdnaReader.sourceProtected");
+    }
+    if (tab.descriptor.kind === "library-public") return "";
     return t("kdnaReader.sourceLocal");
   };
 
   const effectiveActiveTabId = tabs.some((tab) => tab.tabId === activeTabId)
     ? activeTabId
     : (tabs[tabs.length - 1]?.tabId ?? null);
+  const singleTab = tabs.length === 1;
 
   return (
     <div
@@ -205,31 +211,52 @@ export function KdnaReaderTabs({
         onChange={(event) => void handleFileInputChange(event)}
       />
 
-      <div className="kdna-reader-tabbar" data-testid="kdna-reader-tabbar">
+      <div
+        className="kdna-reader-tabbar"
+        data-testid="kdna-reader-tabbar"
+        data-tauri-drag-region
+        onPointerDown={(event) => {
+          if (event.button === 0 && event.target === event.currentTarget) {
+            startWindowDrag();
+          }
+        }}
+      >
         {onBackToLibrary && (
-          <button
-            type="button"
-            className="kdna-reader-btn"
-            data-testid="kdna-real-back"
-            onClick={onBackToLibrary}
-          >
-            <Icon name="arrowLeft" size={14} />
-            {t("kdnaReader.backToLibrary")}
-          </button>
+          <>
+            <button
+              type="button"
+              className="kdna-reader-back-btn"
+              data-testid="kdna-real-back"
+              aria-label={t("kdnaReader.backToLibrary")}
+              title={t("kdnaReader.backToLibrary")}
+              onClick={onBackToLibrary}
+            >
+              <Icon name="arrowLeft" size={15} />
+              <span>{t("kdnaReader.backShort")}</span>
+            </button>
+            {tabs.length > 0 && <span className="kdna-reader-bar-sep" aria-hidden="true" />}
+          </>
         )}
 
         <div
-          className="kdna-reader-tablist"
+          className={`kdna-reader-tablist${singleTab ? " is-single" : ""}`}
           role="tablist"
           aria-label={t("kdnaReader.tabsAria")}
           data-testid="kdna-reader-tablist"
+          data-tauri-drag-region
+          onPointerDown={(event) => {
+            if (event.button === 0 && event.target === event.currentTarget) {
+              startWindowDrag();
+            }
+          }}
         >
           {tabs.map((tab) => {
             const isActive = tab.tabId === effectiveActiveTabId;
+            const badge = sourceBadge(tab);
             return (
               <div
                 key={tab.tabId}
-                className={`kdna-reader-tab${isActive ? " is-active" : ""}`}
+                className={`kdna-reader-tab${isActive ? " is-active" : ""}${singleTab ? " is-single" : ""}`}
                 data-testid="kdna-reader-tab"
                 data-tab-id={tab.tabId}
               >
@@ -243,8 +270,8 @@ export function KdnaReaderTabs({
                 >
                   {tab.protected && <Icon name="shield" size={12} />}
                   <span className="kdna-reader-tab-title">{tab.title}</span>
-                  {tab.version && <span className="kdna-reader-tab-badge">v{tab.version}</span>}
-                  <span className="kdna-reader-tab-badge">{sourceBadge(tab)}</span>
+                  {tab.version && <span className="kdna-reader-tab-ver">v{tab.version}</span>}
+                  {badge && <span className="kdna-reader-tab-badge">{badge}</span>}
                 </button>
                 <button
                   type="button"
@@ -264,7 +291,7 @@ export function KdnaReaderTabs({
         <div className="kdna-reader-tabbar-actions">
           <button
             type="button"
-            className="kdna-reader-btn"
+            className="kdna-reader-btn kdna-reader-ghost-btn"
             data-testid="kdna-reader-open-file"
             onClick={() => void handleOpenLocal()}
           >
@@ -299,7 +326,12 @@ export function KdnaReaderTabs({
         tabs.map((tab) => {
           const isActive = tab.tabId === effectiveActiveTabId;
           return (
-            <div key={tab.tabId} hidden={!isActive} data-testid="kdna-reader-tab-panel">
+            <div
+              key={tab.tabId}
+              className="kdna-reader-tab-panel"
+              hidden={!isActive}
+              data-testid="kdna-reader-tab-panel"
+            >
               <KdnaReaderHost
                 tabId={tab.tabId}
                 active={isActive}

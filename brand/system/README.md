@@ -58,9 +58,7 @@ Owner 的苹果式品质偏好，落实为精确比例、充足留白、清晰�
 
 ## 研究与依据
 
-外部参考为 Mozilla Protocol、Penpot、GitLab Pajamas 与 IBM Carbon。完整观察、官方来源、继承／差距／吸收方法和许可边界见 [research.md](research.md)。只学习组织方法与可见设计原则；不把外部标志或插画纳入自有资产。
-
-内部方向按既有文档承接：白皮书 `BASELINE.md` B01–B08；`docs/narrative/positioning.md`；`docs/products/kdnawork.md` §1、§3、§8；`docs/products/portfolio.md` §2、§3；`foundations/judgment-in-the-agent-era.md`；`research/personal-judgment-systems.md`；`ecosystem/pre-financing-release-and-creator-thesis.md`。这些是产品理念与研究依据，不是本轮功能上线证据。
+手册的研究部分介绍 Mozilla Protocol、Penpot、GitLab Pajamas 与 IBM Carbon 的公开做法，并附原始来源。品牌包使用仓库中的自有资产和附带许可的字体。
 
 ## 文件、构建与接受边界
 
@@ -68,4 +66,4 @@ Owner 的苹果式品质偏好，落实为精确比例、充足留白、清晰�
 
 `source-manifest.json` 列出 13 项当前读取资产的逐字 SHA（其中 KDNA 文件源按 Owner 本轮反馈更新，展示副本追加 class／无障碍属性）。字体原件来源于已有产品资产，Manrope 的 OFL 文本随包保留；本轮未声称其二进制与当前上游某个提交一致。其余嵌入的三幅插画是已有本地产出，不对它们做像素编辑。新矢量由显式参数生成，未使用第三方图形。
 
-本轮校验见 [VALIDATION.md](VALIDATION.md)。实看与操作范围、工程检查、尚待接受项分别记录。新标志、微型光学稿、家族关系和应用示意都待 Owner 看图确认；下一步可先确定形态，再在 Work 与网站各选一个真实场景落地。没有发布、部署、推送或其他产品接入；Open／Reader 集成与迁机 Code2 的原有边界不因设计提案改变。
+打开 [品牌手册](index.html) 可比较标志、文件图标、浅深主题与动效示例。

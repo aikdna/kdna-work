@@ -10,7 +10,7 @@ test("routine write → compact row: humanized title, inline preview, Allow reso
   page,
 }) => {
   await page.goto("/");
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("please write a file");
   await page.getByRole("button", { name: "Send" }).click();
 
@@ -38,7 +38,7 @@ test("run_shell → full card: description title, command preview, stays-on-this
   page,
 }) => {
   await page.goto("/");
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("please run a tool");
   await page.getByRole("button", { name: "Send" }).click();
 
@@ -60,7 +60,7 @@ test("a one-paragraph digest send is clamped to a card, expandable in place", as
   page,
 }) => {
   await page.goto("/");
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("post the long digest");
   await page.getByRole("button", { name: "Send" }).click();
 
@@ -87,7 +87,7 @@ test("a reviewer-escalated shell card shows the reviewer's reason and the script
   page,
 }) => {
   await page.goto("/");
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("run the fresh script");
   await page.getByRole("button", { name: "Send" }).click();
 

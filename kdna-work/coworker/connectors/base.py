@@ -95,6 +95,9 @@ class MessageEvent:
     # The bot itself was @-mentioned (UX-DECISIONS §31 mention router). Computed from the RAW
     # platform text at mapping time — mention tokens are rewritten for display afterwards.
     mentions_me: bool = False
+    # Untrusted-channel metadata & wrapped payload set by `sanitize_inbound_message()`.
+    untrusted_metadata: Optional[dict[str, Any]] = None
+    sanitized_text: Optional[str] = None
 
     def tagged_text(self) -> str:
         """How the message enters the super-agent thread: source + reply handle + text.
@@ -104,7 +107,8 @@ class MessageEvent:
         """
         if self.source.platform == "gui":
             return f"[Owner, in the app]: {self.text}"
-        return f"[{self.source.label()} | reply→{self.source.target}]: {self.text}"
+        body = self.sanitized_text if self.sanitized_text is not None else self.text
+        return f"[{self.source.label()} | reply→{self.source.target}]: {body}"
 
 
 @dataclass
@@ -142,6 +146,7 @@ class InteractionEvent:
     user_name: Optional[str] = None
     team_id: Optional[str] = None
     response_url: Optional[str] = None
+    callback_query_id: Optional[str] = None
 
 
 InteractionHandler = Callable[[InteractionEvent], Awaitable[None]]
@@ -191,3 +196,12 @@ class BasePlatformAdapter(ABC):
     async def handle_message(self, event: MessageEvent) -> None:
         if self._handler is not None:
             await self._handler(event)
+
+    async def force_reconnect(self) -> bool:
+        """Tear down any stale socket/client and reconnect immediately (e.g. after OS wake)."""
+        await self.disconnect()
+        return await self.connect()
+
+    async def backfill_recent(self, *, window_seconds: int = 1800) -> int:
+        """Best-effort bounded backfill of recent missed messages after wake/reconnect."""
+        return 0

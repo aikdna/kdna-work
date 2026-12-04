@@ -1,7 +1,7 @@
 import { test, expect } from "./fixtures";
 import type { Page } from "@playwright/test";
 
-test.use({ firstKdnaVisit: true, trace: "off" });
+test.use({ trace: "off" });
 
 const identity = { id: "sa-" + "d".repeat(32), name: "个人加密验收", created_at: 1, updated_at: 1 };
 const previewPrefix = "kdnawork:kdna-exploration-preview:";
@@ -10,7 +10,8 @@ const principle = "给第一次接触课程的新手解释时，先举一个具�
 const code = "ABCD-EFGH-IJKL-MNOP";
 
 const journey = (page: Page) => page.getByTestId("kdna-journey");
-const personal = (page: Page) => page.getByTestId("kdna-personal-section");
+const library = (page: Page) => page.getByTestId("kdna-real-library-section");
+const protectedRows = (page: Page) => library(page).locator('[data-testid="kdna-real-asset-row"][data-protected="true"]');
 
 type Mock = {
   assets: Array<Record<string, any>>;
@@ -96,6 +97,7 @@ async function installMock(page: Page, theme: "dark" | "light"): Promise<Mock> {
     assets_dir: "/synthetic/library/assets",
   }}));
   await page.route("**/v1/library/assets**", route => route.fulfill({ json: { ok: true, assets } }));
+  await page.route("**/v1/library/catalog**", route => route.fulfill({json:{ok:true,items:[]}}));
   await page.route("**/v1/library/tasks**", route => route.fulfill({ json: { ok: true, tasks: [] } }));
 
   await page.route("**/v1/library/protected-create", async route => {
@@ -321,7 +323,7 @@ async function installMock(page: Page, theme: "dark" | "light"): Promise<Mock> {
 
   await page.goto("/");
   await page.getByTestId("rail-mode-kdna").click();
-  await page.getByTestId("kdna-journey").waitFor({ state: "visible", timeout: 10000 });
+  await expect(page.getByTestId("kdna-real-library-section")).toBeVisible();
   return { assets, writes, consoleMessages };
 }
 
@@ -337,6 +339,7 @@ async function choose(page: Page, step: number, id: string) {
 }
 
 async function finishJourney(page: Page) {
+  await page.getByTestId("kdna-journey-resume").click();
   await choose(page, 1, "writing");
   await choose(page, 2, "evidence");
   await choose(page, 3, "sample");
@@ -388,26 +391,21 @@ async function assertNoCodePersisted(page: Page, mock: Mock) {
 
 for (const theme of ["dark", "light"] as const) {
   test(`personal encrypted empty state (${theme})`, async ({ page }, info) => {
-    await installMock(page, theme);
-    await page.getByTestId("journey-later").click();
-    await page.getByTestId("nav-kdna-library").click();
-    await expect(page.getByTestId("kdna-personal-empty")).toBeVisible();
-    await expect(page.getByRole("button", { name: "导入 .kdna 文件", exact: true })).toBeVisible();
-    const protectedImport = personal(page).getByRole("button", { name: "导入加密资产", exact: true });
-    await expect(protectedImport).toBeVisible();
-    await page.screenshot({ path: info.outputPath(`personal-empty-${theme}.png`), animations: "disabled" });
+    const mock = await installMock(page, theme);
+    await expect(library(page).getByTestId("kdna-real-empty")).toBeVisible();
+    await expect(protectedRows(page)).toHaveCount(0);
+    await page.screenshot({path:info.outputPath(`personal-empty-${theme}.png`),animations:"disabled"});
 
-    await protectedImport.click();
-    const panel = page.getByTestId("kdna-personal-import-panel");
-    await expect(panel).toHaveAttribute("data-state", "pick");
-    await expect(panel.getByTestId("kdna-personal-import-pick")).toBeVisible();
-    await expect(panel.getByTestId("kdna-personal-import-submit")).toHaveCount(0);
-    await panel.getByTestId("kdna-personal-import-cancel").click();
-    await expect(panel).toHaveCount(0);
-    await expect(page.getByTestId("kdna-personal-empty")).toBeVisible();
+    await page.route("**/v1/library/pick-file", route => route.fulfill({json:{ok:false,canceled:true}}));
+    const picker = page.waitForResponse(res => res.url().endsWith("/v1/library/pick-file") && res.request().method() === "POST");
+    await library(page).getByTestId("kdna-real-import").click();
+    await picker;
+    await expect(library(page).getByTestId("kdna-real-import")).toBeEnabled();
+    await expect(protectedRows(page)).toHaveCount(0);
+    expect(mock.writes).toEqual([]);
   });
 
-  test(`personal encrypted create/read/revise and visibility (${theme})`, async ({ page }, info) => {
+  test(`personal encrypted create, read and revise keep recovery private (${theme})`, async ({ page }, info) => {
     const mock = await installMock(page, theme);
     await finishJourney(page);
     await page.screenshot({ path: info.outputPath(`personal-gift-preview-${theme}.png`), animations: "disabled" });
@@ -428,12 +426,15 @@ for (const theme of ["dark", "light"] as const) {
     expect(previewRaw).toContain("personalSave");
     expect(previewRaw).not.toContain(code);
 
-    await page.getByTestId("nav-kdna-library").click();
-    await expect(personal(page)).toBeVisible();
-    await expect(personal(page).getByTestId("kdna-personal-row").first()).toBeVisible();
-    await page.screenshot({ path: info.outputPath(`personal-section-${theme}.png`), animations: "disabled" });
+    await journey(page).getByTestId("journey-later").click();
+    const row = protectedRows(page);
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText("我的第一份判断");
+    await expect(library(page).getByTestId("kdna-library-filter-encrypted")).toBeVisible();
+    expect(mock.assets[0].visibility).toBe("hidden");
+    await page.screenshot({path:info.outputPath(`personal-library-${theme}.png`),animations:"disabled"});
 
-    await personal(page).getByTestId("kdna-personal-open").first().click();
+    await row.click();
     await expect(page.getByTestId("kdna-personal-unlock")).toBeVisible();
     await page.screenshot({ path: info.outputPath(`personal-reader-locked-${theme}.png`), animations: "disabled" });
     await page.getByTestId("kdna-personal-device-unlock").click();
@@ -446,6 +447,7 @@ for (const theme of ["dark", "light"] as const) {
 
     // Revision: the linked source draft supplies the base; the recovery code is
     // required for a two-slot asset and is never placed in storage.
+    await page.getByTestId("kdna-reader-action-more").click();
     await page.getByTestId("kdna-reader-action-revise").click();
     const revisePanel = page.getByTestId("kdna-personal-save-panel");
     await expect(revisePanel).toContainText("修订个人加密资产");
@@ -457,18 +459,16 @@ for (const theme of ["dark", "light"] as const) {
     await assertNoCodePersisted(page, mock);
 
     await page.getByTestId("kdna-real-back").click();
-    await expect(personal(page)).toBeVisible();
-    // Latest version is shown first; the older version is retained.
-    await expect(personal(page).getByTestId("kdna-personal-row").first()).toContainText("1.0.1");
-    await expect(page.getByTestId("kdna-real-asset-row").filter({ hasText: "我的第一份判断" })).toHaveCount(0);
-    await personal(page).getByTestId("kdna-personal-show").first().click();
-    await expect(page.getByTestId("kdna-personal-visible-confirm")).toBeVisible();
-    await page.getByTestId("kdna-personal-visible-confirm").click();
-    await expect(personal(page).getByTestId("kdna-personal-hide").first()).toBeVisible();
-    await expect(page.getByTestId("kdna-real-asset-row").filter({ hasText: "我的第一份判断" })).toBeVisible();
-    await expect(mock.writes).toContain("POST /v1/library/visibility");
-    await page.screenshot({ path: info.outputPath(`personal-section-visible-${theme}.png`), animations: "disabled" });
-    await personal(page).getByTestId("kdna-personal-hide").first().click();
-    await expect(page.getByTestId("kdna-real-asset-row").filter({ hasText: "我的第一份判断" })).toHaveCount(0);
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText("1.0.1");
+    await library(page).getByTestId("kdna-real-version-select").selectOption("1.0.0");
+    await expect(row).toContainText("1.0.0");
+    await library(page).getByTestId("kdna-library-filter-open").click();
+    await expect(row).toHaveCount(0);
+    await library(page).getByTestId("kdna-library-filter-encrypted").click();
+    await expect(row).toHaveCount(1);
+    expect(mock.assets.map(item => item.version)).toEqual(["1.0.1", "1.0.0"]);
+    expect(mock.assets.every(item => item.visibility === "hidden")).toBe(true);
+    expect(mock.writes).not.toContain("POST /v1/library/visibility");
   });
 }

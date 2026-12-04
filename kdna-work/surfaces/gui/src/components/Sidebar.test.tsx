@@ -173,7 +173,7 @@ describe.each(["flat", "grouped"])("Quiet session activity (%s)", layout => {
 });
 
 describe("Sidebar group/filter control", () => {
-  it("keeps the same named Super Assistant directly below the switch in both modes", () => {
+  it("keeps the named Super Assistant strictly inside WORK mode and hides it in KDNA mode", () => {
     stubFetch([]);
     const open = vi.fn();
     const assistant = { assistantName: "小知", onOpenAssistant: open };
@@ -183,16 +183,13 @@ describe("Sidebar group/filter control", () => {
     expect(within(moreTools).queryByTestId("nav-super-assistant")).toBeNull();
     expect(screen.queryByTestId("nav-more-tools-dot")).toBeNull();
     const entry = screen.getByTestId("nav-super-assistant");
-    expect(screen.getByTestId("rail-mode-switch").nextElementSibling).toBe(entry);
     expect(entry.textContent).toContain("小知");
     expect(entry.textContent).toContain("超级助手");
     expect(entry.getAttribute("aria-current")).toBe("page");
     fireEvent.click(entry);
+    expect(open).toHaveBeenCalledTimes(1);
     rerender(<Sidebar {...baseProps} {...assistant} mode="kdna" />);
-    expect(screen.getByTestId("nav-super-assistant")).toBe(entry);
-    expect(entry.hasAttribute("aria-current")).toBe(false);
-    fireEvent.click(entry);
-    expect(open).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("nav-super-assistant")).toBeNull();
   });
   it("choosing Persona persists via setNavLayout and switches to the per-persona accordion", async () => {
     const calls = stubFetch([
@@ -392,12 +389,12 @@ describe("New-task rail row", () => {
 // two global tools; the big accent "new session" button became a nav row; the KDNA row says what
 // it holds; connectors got a first-class row; and the empty state tells the user what to do.
 describe("Rail top structure", () => {
-  it("identity row: brand mark + the two global tools, one search only", async () => {
+  it("identity row: hides top-left phone button in default OSS developer_only and shows it when companion edge is ready", async () => {
     stubFetch([
       { match: "/v1/personas", method: "GET", json: PERSONAS },
       { match: "/v1/settings", method: "GET", json: { nav_layout: "flat" } },
     ]);
-    render(<Sidebar {...baseProps} />);
+    const { rerender } = render(<Sidebar {...baseProps} />);
     await screen.findByLabelText("分组和筛选会话");
 
     expect(screen.queryByTestId("rail-brand")).toBeNull();
@@ -405,7 +402,23 @@ describe("Rail top structure", () => {
     const tools = screen.getByTestId("rail-top-tools");
     expect(within(tools).queryByLabelText("搜索")).toBeNull();
     expect(within(tools).getByLabelText("通知")).toBeTruthy();
-    fireEvent.click(within(tools).getByLabelText("手机与渠道"));
+    // Default OSS developer_only: top-left phone button is hidden (clean rail toggle + bell only).
+    expect(within(tools).queryByTestId("rail-top-phone")).toBeNull();
+
+    // When companion edge is ready, top-left phone entry becomes visible and triggers onOpenTasks.
+    rerender(
+      <Sidebar
+        {...baseProps}
+        companionEdge={{
+          state: "ready",
+          show_sidebar_entry: true,
+          show_assistant_phone_tab: true,
+          edge_mode: "sealed",
+          notice: null,
+        }}
+      />,
+    );
+    fireEvent.click(within(tools).getByTestId("rail-top-phone"));
     expect(baseProps.onOpenTasks).toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("account-row"));
     fireEvent.click(within(screen.getByTestId("account-menu")).getByText("搜索"));
@@ -432,6 +445,9 @@ describe("Rail top structure", () => {
     fireEvent.click(screen.getByTestId("rail-top-notify"));
     const menu = await screen.findByTestId("notify-menu");
     expect(menu.getAttribute("role")).toBe("menu");
+    // Notification popover clamps left >= 8px so narrow sidebars never clip past left window edge
+    const leftPx = Number.parseFloat(menu.style.left || "0");
+    expect(leftPx).toBeGreaterThanOrEqual(8);
     const rows = within(menu).getAllByRole("menuitem");
     expect(rows).toHaveLength(2);
     expect(menu.textContent).toContain("收件箱");
@@ -450,7 +466,7 @@ describe("Rail top structure", () => {
     expect(baseProps.onOpenUpdateCenter).toHaveBeenCalled();
   });
 
-  it("左栏顺序：新任务 → 目标/定时/连接器/员工 → 项目 → 会话 → 更多工具", async () => {
+  it("左栏顺序：新任务 → 项目 → 会话 → 折叠更多工具（含目标/定时/连接器/员工/活动）", async () => {
     stubFetch([
       { match: "/v1/personas", method: "GET", json: PERSONAS },
       { match: "/v1/settings", method: "GET", json: { nav_layout: "flat" } },
@@ -458,8 +474,7 @@ describe("Rail top structure", () => {
     render(<Sidebar {...baseProps} />);
     await screen.findByLabelText("分组和筛选会话");
 
-    const order = ["rail-new-task", "nav-goals", "nav-automations", "nav-connectors", "nav-employees",
-      "project-navigation", "recent-header", "nav-more-tools"];
+    const order = ["rail-new-task", "project-navigation", "recent-header", "nav-more-tools"];
     const nodes = order.map((id) => screen.getByTestId(id));
     for (let i = 1; i < nodes.length; i++) {
       expect(
@@ -469,12 +484,14 @@ describe("Rail top structure", () => {
     }
     const more = screen.getByTestId("nav-more-tools");
     expect(more.hasAttribute("open")).toBe(false);
-    expect(screen.getByTestId("nav-goals").closest("details")).toBeNull();
-    expect(screen.getByTestId("nav-employees").closest("details")).toBeNull();
+    expect(within(more).getByTestId("nav-goals")).toBeTruthy();
+    expect(within(more).getByTestId("nav-automations")).toBeTruthy();
+    expect(within(more).getByTestId("nav-connectors")).toBeTruthy();
+    expect(within(more).getByTestId("nav-employees")).toBeTruthy();
     expect(within(more).getByTestId("nav-audit")).toBeTruthy();
   });
 
-  it("offers the KDNA | WORK mode switch at the rail top and keeps the 连接器 row", async () => {
+  it("offers the KDNA | WORK mode switch at the rail top and keeps Super Assistant strictly in WORK mode", async () => {
     stubFetch([
       { match: "/v1/personas", method: "GET", json: PERSONAS },
       { match: "/v1/settings", method: "GET", json: { nav_layout: "flat" } },
@@ -484,6 +501,7 @@ describe("Rail top structure", () => {
 
     // The retired 「KDNA 资产」 row must be GONE: the mode switch replaced it (D12 rev).
     expect(screen.queryByTestId("nav-kdna")).toBeNull();
+    expect(screen.queryByTestId("nav-kdna-insights")).toBeNull();
 
     const kdna = screen.getByTestId("rail-mode-kdna");
     expect(kdna.textContent).toBe("KDNA");
@@ -497,51 +515,65 @@ describe("Rail top structure", () => {
     expect(work.getAttribute("tabindex")).toBe("0");
     expect(kdna.getAttribute("tabindex")).toBe("-1");
 
-    const connectors = screen.getByTestId("nav-connectors");
+    const more = screen.getByTestId("nav-more-tools");
+    more.setAttribute("open", "");
+    const connectors = within(more).getByTestId("nav-connectors");
     expect(connectors.textContent).toContain("连接器");
     fireEvent.click(connectors);
     expect(baseProps.onOpenIntegrations).toHaveBeenCalled();
 
-    // 定稿 §一（Owner 已批）：会话区标题的**可见字面**已由"最近"改为「会话」（键名仍是 shell.recent）。
     expect(screen.getByTestId("recent-toggle").textContent).toContain("会话");
     expect(screen.getByTestId("recent-toggle").textContent).not.toContain("最近");
 
-    // 左栏第三区：员工是与项目、会话并列的**分区**（区标题即入口）。
-    expect(screen.getByTestId("employees-zone").getAttribute("aria-label")).toBe("员工");
-
-    // 阶段 1 ②: the employee roster is an app-level nav row too — same row language, one door.
-    const employees = screen.getByTestId("nav-employees");
+    expect(within(more).getByTestId("employees-zone").getAttribute("aria-label")).toBe("员工");
+    const employees = within(more).getByTestId("nav-employees");
     expect(employees.textContent).toContain("员工");
     fireEvent.click(employees);
     expect(baseProps.onOpenEmployees).toHaveBeenCalled();
   });
 
-  it("KDNA mode has asset navigation and preserves the global tools", async () => {
+  it("KDNA mode places judgment insights after notes and keeps the existing reader and global controls", async () => {
     stubFetch([{ match: "/v1/personas", method: "GET", json: PERSONAS }, { match: "/v1/settings", method: "GET", json: { nav_layout: "flat" } }]);
     const open = vi.fn();
     const create = vi.fn();
     const navigate = vi.fn();
-    const openLegacy = vi.fn();
-    render(<Sidebar {...baseProps} mode="kdna" onCreateKdna={create} onNavigateKdna={navigate}
-      onOpenKdnaAsset={open} onOpenKdnaLegacyBrowse={openLegacy} kdnaRecent={[{path:"/w/a.kdna",name:"a.kdna"}]} />);
+    render(<Sidebar {...baseProps} mode="kdna" kdnaActiveView="reader" onOpenAssistant={vi.fn()} onCreateKdna={create} onNavigateKdna={navigate}
+      onOpenKdnaAsset={open} kdnaReaderTabCount={2} kdnaPendingInsights={7}
+      companionEdge={{ state: "ready", show_sidebar_entry: true, show_assistant_phone_tab: true, edge_mode: "sealed", notice: null }}
+      kdnaRecent={[
+        { path: "kdna-whitepaper-1.0.2.zh-CN.kdna", name: "kdna-whitepaper-1.0.2.zh-CN" },
+        { path: "/w/a.kdna", name: "a.kdna" },
+      ]} />);
     fireEvent.click(await screen.findByTestId("nav-kdna-create"));
     expect(create).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", {name:"a.kdna"}));
+    // Raw Whitepaper filename is humanized to KDNA 白皮书, NEVER shown as raw slug
+    const whitepaperBtn = screen.getByRole("button", { name: "KDNA 白皮书" });
+    expect(screen.queryByText("kdna-whitepaper-1.0.2.zh-CN")).toBeNull();
+    fireEvent.click(whitepaperBtn);
+    expect(open).toHaveBeenCalledWith("kdna-whitepaper-1.0.2.zh-CN.kdna");
+    fireEvent.click(screen.getByRole("button", { name: "a.kdna" }));
     expect(open).toHaveBeenCalledWith("/w/a.kdna");
-    for (const id of ["rail-new-task", "recent-header", "nav-goals", "nav-automations", "nav-connectors", "nav-employees", "nav-more-tools"]) expect(screen.queryByTestId(id)).toBeNull();
-    for (const id of ["rail-mode-work", "rail-top-phone", "rail-top-notify", "account-row", "kdna-more-tools"]) expect(screen.getByTestId(id)).toBeTruthy();
-    const more = screen.getByTestId("kdna-more-tools");
-    expect(more.hasAttribute("open")).toBe(false);
-    for (const [route, id] of [["domains", "domains"], ["insights", "insights"], ["manage", "library"]]) {
+    // Redundant 阅读标签 (nav-kdna-open-local) and Work-only rows are GONE
+    for (const id of ["nav-kdna-open-local", "nav-super-assistant", "rail-new-task", "recent-header", "nav-goals", "nav-automations", "nav-connectors", "nav-employees", "nav-more-tools", "nav-kdna-domains", "kdna-more-tools", "nav-kdna-legacy-browse"]) {
+      expect(screen.queryByTestId(id)).toBeNull();
+    }
+    for (const id of ["rail-mode-work", "rail-top-phone", "rail-top-notify", "account-row", "nav-kdna-library", "nav-kdna-create", "nav-kdna-notes"]) {
+      expect(screen.getByTestId(id)).toBeTruthy();
+    }
+    for (const [route, id] of [["manage", "library"], ["notes", "notes"], ["insights", "insights"]] as const) {
       const entry = screen.getByTestId(`nav-kdna-${id}`);
       expect(entry.closest("details")).toBeNull();
       fireEvent.click(entry);
       expect(navigate).toHaveBeenLastCalledWith(route);
     }
-    const legacy = within(more).getByTestId("nav-kdna-legacy-browse");
-    more.setAttribute("open", "");
-    fireEvent.click(legacy);
-    expect(openLegacy).toHaveBeenCalledOnce();
+    const insights = screen.getByTestId("nav-kdna-insights");
+    expect(screen.getByTestId("nav-kdna-notes").nextElementSibling).toBe(insights);
+    expect(within(insights).getByLabelText("待确认 7 条")).toBeTruthy();
+    // Hover remove button dismisses recent item cleanly
+    const removeButtons = screen.getAllByTestId("kdna-recent-remove");
+    expect(removeButtons).toHaveLength(2);
+    fireEvent.click(removeButtons[1]);
+    expect(screen.queryByRole("button", { name: "a.kdna" })).toBeNull();
   });
 
   it("the empty state names the two moves that are on screen", async () => {

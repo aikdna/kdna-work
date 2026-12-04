@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { initI18n } from "../i18n";
-import { AssistantNameForm, SuperAssistantNaming, SuperAssistantView } from "./SuperAssistantView";
+import { AssistantNameForm, AssistantPreferences, SuperAssistantNaming, SuperAssistantView } from "./SuperAssistantView";
 
 initI18n();
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -29,16 +29,22 @@ it("renames the same identity rather than creating another", async () => {
   await waitFor(() => expect(save).toHaveBeenCalledWith("知知", identity.id));
 });
 
-it("shows real identity with honest inactive capabilities and no pretend composer or unlock", () => {
+it("shows real identity with live Memory, Soul KDNA, and Domain status instead of pending placeholders", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const u = String(url);
+    if (u.includes("/v1/memory/personal")) return { ok: true, json: async () => ({ memory: [{ subject: "style", statement: "concise" }] }) };
+    if (u.includes("/v1/library/assets")) return { ok: true, json: async () => ({ ok: true, assets: [{ asset_id: "kdna:domain:review", version: "1.0.0", title: "Review", state: "enabled" }] }) };
+    if (u.includes("/v1/library/personal/assets")) return { ok: true, json: async () => ({ ok: true, assets: [{ asset_id: "kdna:personal:soul", version: "1.0.0", title: "Soul", soul: true, state: "enabled" }] }) };
+    return { ok: true, json: async () => ({}) };
+  }));
   render(<SuperAssistantView {...props} />);
   expect(screen.getByRole("heading", { name: "小知" })).toBeTruthy();
-  expect(screen.getByText("专属对话正在接入")).toBeTruthy();
   expect(screen.queryByRole("textbox")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "身份与权限" }));
-  expect(screen.getByText("专属 KDNA 尚未接入")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /解锁/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "身份与权限" }));
-  expect(screen.getByText("独立记忆尚未接入")).toBeTruthy();
+  await waitFor(() => expect(screen.getByTestId("super-assistant-identity-context")).toBeTruthy());
+  expect(screen.queryByText("专属 KDNA 尚未接入")).toBeNull();
+  expect(screen.queryByText("独立记忆尚未接入")).toBeNull();
+  expect(screen.getByTestId("super-assistant-identity-context").textContent).toContain("1");
 });
 
 it("does not show another identity when authentication is unavailable", () => {
@@ -50,8 +56,13 @@ it("does not show another identity when authentication is unavailable", () => {
 
 it("opens the real dedicated conversation path and renders only server history", async () => {
   const start = vi.fn(), resume = vi.fn();
-  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ sessions: [{ session_id: "real-thread", workspace: "/synthetic", agent: "cowork", title: "真实保存的任务", assistant_id: identity.id }] }) })));
-  render(<SuperAssistantView {...props} snapshot={{ ...props.snapshot, capabilities: { conversation: true, memory: false, judgment: false, learning: false } }}
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const u = String(url);
+    if (u.includes("/v1/memory/personal")) return { ok: true, json: async () => ({ memory: [] }) };
+    if (u.includes("/v1/library/assets") || u.includes("/v1/library/personal/assets")) return { ok: true, json: async () => ({ ok: true, assets: [] }) };
+    return { ok: true, json: async () => ({ sessions: [{ session_id: "real-thread", workspace: "/synthetic", agent: "cowork", title: "真实保存的任务", assistant_id: identity.id }] }) };
+  }));
+  render(<SuperAssistantView {...props} snapshot={{ ...props.snapshot, capabilities: { conversation: true, memory: true, judgment: true, learning: false } }}
     onStartAssistant={start} onResumeAssistant={resume} />);
   fireEvent.click(screen.getByRole("button", { name: "开始专属对话" }));
   expect(start).toHaveBeenCalledOnce();
@@ -59,7 +70,8 @@ it("opens the real dedicated conversation path and renders only server history",
   fireEvent.click(await screen.findByRole("button", { name: "真实保存的任务" }));
   expect(resume).toHaveBeenCalledWith("real-thread", "/synthetic", "cowork");
   fireEvent.click(screen.getByRole("button", { name: "身份与权限" }));
-  expect(screen.getByText("专属 KDNA 尚未接入")).toBeTruthy();
+  expect(await screen.findByTestId("super-assistant-identity-context")).toBeTruthy();
+  expect(screen.queryByText("专属 KDNA 尚未接入")).toBeNull();
   vi.unstubAllGlobals();
 });
 
@@ -72,4 +84,41 @@ it("shows stored UTC history times in local time and omits invalid timestamps", 
   const utc = await screen.findByRole("button", { name: /UTC history/ });
   expect(utc.querySelector("time")?.textContent).toBe(new Date(Date.UTC(2026, 8, 29, 1)).toLocaleString());
   expect(screen.getByRole("button", { name: "Invalid history" }).querySelector("time")?.textContent).toBe("");
+});
+
+it("hides phone tab and AssistantPhoneContact in default OSS developer_only, and shows them when companion edge enables the phone tab", () => {
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, devices: [], assets: [], memory: [] }) })));
+  const { rerender } = render(<SuperAssistantView {...props} initialTab="phone" />);
+  // Default developer_only hides the phone tab and falls back cleanly from initialTab="phone".
+  expect(screen.queryByRole("button", { name: "手机联系" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "刷新手机列表" })).toBeNull();
+
+  // Ready companion edge with show_assistant_phone_tab: true surfaces the phone tab.
+  rerender(
+    <SuperAssistantView
+      {...props}
+      initialTab="phone"
+      companionEdge={{
+        state: "ready",
+        show_sidebar_entry: true,
+        show_assistant_phone_tab: true,
+        edge_mode: "sealed",
+        notice: null,
+      }}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "手机联系" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "刷新手机列表" })).toBeTruthy();
+
+  cleanup();
+  render(
+    <AssistantPreferences
+      snapshot={props.snapshot}
+      onSave={props.onSave}
+      phoneRequests={props.phoneRequests}
+      configuration={{ state: "configured", model: "synthetic" }}
+      onRefreshModel={vi.fn()}
+    />,
+  );
+  expect(screen.queryByText("手机联系")).toBeNull();
 });

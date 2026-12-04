@@ -41,6 +41,11 @@ class Config:
     # resolves from prefs/connected providers and the UI shows connect
     # guidance until then. Never present an unconfigured model as live.
     model: str = ""
+    # Optional single-hop failover model (e.g. "anthropic:claude-sonnet-4-6" or
+    # "ollama:llama3.3") used ONLY when the primary provider raises a transient
+    # network, timeout, 429 rate-limit, or 5xx error. Auth (401/403) and invalid
+    # request (400) errors never trigger failover. Global-only.
+    fallback_model: Optional[str] = None
     # Optional model for passive image caption fallback. Empty disables that fallback;
     # explicit perception observations may still use the vision-capable main model.
     # When the active model has no vision, image attachments (and rasterized PDF
@@ -145,10 +150,9 @@ class Config:
     #: **推理强度档位（W41）**：`""`（**默认＝今天：不显式发**）／`minimal|low|medium|high`
     #: ——**只在 provider 能力表说支持时才发**（`call_params.REASONING_BY_FAMILY`）。
     model_reasoning_effort: str = ""
-    #: **稳定前缀（W40 · 第 104 回合）**：`False`（**默认关**）⇒ 工具表按**注册顺序**发（与今天逐字相同）。
-    #: 打开后按 **`function.name` 字母序**规范化（顺序稳定本身不花钱、不降能力，还能让未来的缓存生效）。
-    #: **不碰工具集**（94 件一件不删）。**要开先报指挥。**
-    stable_prefix: bool = False
+    #: **稳定前缀（W40 · 默认开）**：`True` ⇒ 工具表按 **`function.name` 字母序**规范化，
+    #: 提高跨厂商 prompt-cache 命中率且不删减任何工具；`stable_prefix = false` 可一键切回注册顺序。
+    stable_prefix: bool = True
     #: **兄弟消息（W39① · 第 103 回合）**：`False`（**默认关**）⇒ 子代理之间**没有直达通道**
     #: （与今天逐字相同：只能把最终 report 交回**父**）。打开后，**同一批**的两个兄弟可以互发
     #: **短消息**（≤500 字符），投递走**既有 steering 通路**、发送走**既有授权链**；
@@ -262,6 +266,7 @@ class Config:
 
 _FIELDS = {
     "model",
+    "fallback_model",
     "vision_model",
     "small_model",
     "dual_model_routing",
@@ -324,7 +329,7 @@ _GLOBAL_ONLY_FIELDS = {"allowed_commands", "sandbox_auto_run", "sandbox_auto_wri
                        "permission_tier_overrides", "attempt_round_limit",
                        "subagent_max_concurrency", "dual_model_routing",
                        "lead_model", "worker_model", "capability_gateway",
-                       "tool_loading"}
+                       "tool_loading", "fallback_model"}
 _WORKSPACE_FIELDS = _FIELDS - _GLOBAL_ONLY_FIELDS
 
 
@@ -753,6 +758,8 @@ def load_config(
         cfg.lead_model = str(cfg.lead_model or "").strip()
         cfg.worker_model = str(cfg.worker_model or "").strip()
         cfg.capability_gateway = bool(cfg.capability_gateway)
+        raw_fallback = str(cfg.fallback_model or "").strip() if cfg.fallback_model is not None else ""
+        cfg.fallback_model = raw_fallback or None
     if workspace:
         w = Path(workspace).expanduser() / ".coworker" / "config.toml"
         if w.is_file():

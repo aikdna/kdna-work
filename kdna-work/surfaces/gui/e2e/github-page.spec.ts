@@ -9,12 +9,11 @@
 // list/allow-deliver/disconnect tests stay: they exercise local rendering with
 // pre-connected fixture state.
 import { expect } from "@playwright/test";
-import { test } from "./fixtures";
+import { test, openWorkTool } from "./fixtures";
 
 async function openGithubPage(page) {
   await page.goto("/");
-  await page.getByTestId("account-row").click();
-  await page.getByTestId("account-menu").getByRole("button", { name: "Connectors", exact: true }).click();
+  await openWorkTool(page, "nav-connectors");
   await page.getByTestId("connector-github").click();
 }
 

@@ -273,6 +273,12 @@ describe("KdnaPersonalSavePanel", () => {
     }));
     expect(values.get(`kdnawork:kdna-personal-recovery:v1:${owner}`)).not.toContain(code);
   });
+
+  it("displays explicit offline password warning right above the encryption confirm button", () => {
+    renderPanel();
+    const warning = screen.getByTestId("kdna-offline-password-warning");
+    expect(warning.textContent).toContain("密码仅用于本地加密，AIKDNA 永不保存也无法找回，请妥善记录。");
+  });
 });
 
 function fixturePendingContains(asset: string) {

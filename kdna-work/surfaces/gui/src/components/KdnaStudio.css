@@ -1,267 +1,394 @@
-/* The KDNA creation room shares Work's type, paper and ink. Scope is local to this mode. */
-.kdna-mode-shell { --studio-blue:var(--accent); --studio-orange:#cb713c; }
-.kdna-mode-shell .page-trail .kdna-space-manage { font-size:12px; gap:7px; }
-.kdna-studio-space { min-width:0; }
-.kdna-studio-space button:focus-visible,.kdna-studio-space input:focus-visible,.kdna-studio-space textarea:focus-visible,.kdna-studio-space summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
-.kdna-studio-dot { display:inline-block; width:5px; height:5px; flex:0 0 5px; border-radius:50%; background:var(--studio-orange); }
-.kdna-studio-preview { position:relative; font-size:11px; color:var(--muted); }
-.kdna-studio-preview summary { display:flex; gap:7px; align-items:center; cursor:pointer; list-style:none; padding:8px 2px; white-space:nowrap; }
-.kdna-studio-preview summary::-webkit-details-marker { display:none; }
-.kdna-studio-preview p { position:absolute; z-index:45; width:min(300px,65vw); right:0; top:38px; padding:15px 17px; color:var(--muted); font-size:12px; line-height:1.8; border:1px solid var(--line); border-radius:12px; background:var(--panel); box-shadow:0 10px 30px #00000012; }
-.kdna-studio-home-composer { max-width:700px; margin:28px auto 22px; text-align:left; }
-.kdna-studio-home-composer .composer-wrap { padding:0; }
-.kdna-studio-home-composer .composer { border-radius:18px; box-shadow:0 6px 22px #00000004; }
+/* KDNA Creation & Revision Studio — shares Work's paper, ink, and Klein blue tokens.
+ * Font tier invariant: every font-size is >= 12px or exactly 11px (var(--text-micro)). */
+.kdna-mode-shell { --studio-blue: var(--accent); --studio-orange: #cb713c; --studio-green: #2c7a5b; }
+.kdna-mode-shell .page-trail .kdna-space-manage { font-size: 12px; gap: 7px; }
+.kdna-studio-space { min-width: 0; }
+.kdna-studio-space button:focus-visible,
+.kdna-studio-space input:focus-visible,
+.kdna-studio-space textarea:focus-visible,
+.kdna-studio-space summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kdna-studio-dot { display: inline-block; width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: var(--accent); }
 
-.kdna-studio-starts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; max-width:760px; margin:0 auto; }
-.kdna-studio-starts>button { display:grid; grid-template-columns:20px minmax(0,1fr); align-content:start; gap:7px 12px; min-width:0; min-height:112px; padding:20px; border:1px solid var(--line); border-radius:12px; text-align:left; transition:background-color .16s,border-color .16s; }
-.kdna-studio-starts>button:hover { background:var(--panel); }
-.kdna-studio-starts>button>svg { color:var(--muted); margin-top:2px; grid-row:1 / span 2; }
-.kdna-studio-starts strong { font-weight:500; font-size:15px; line-height:1.5; }
-.kdna-studio-starts>button>span { grid-column:2; font-size:12px; color:var(--muted); line-height:1.8; }
-.kdna-studio-home-links { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:18px; margin:27px 0 4px; }
-.kdna-studio-home-links button { display:flex; align-items:center; gap:7px; color:var(--muted); padding:7px 0; font-size:12px; }
-.kdna-studio-home-links button:first-child { color:var(--accent); }
-.kdna-studio-home-links button:hover { color:var(--ink); }
-.kdna-studio-home-links>span { height:12px; width:1px; background:var(--line-strong); }
-.kdna-studio-resume { max-width:700px; margin:42px auto 0; border-top:1px solid var(--line); padding-top:24px; }
-.kdna-studio-resume>div { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }
-.kdna-studio-resume h2 { font-size:13px; font-weight:500; }
-.kdna-studio-resume>div>span { color:var(--muted); font-size:11px; }
-.kdna-studio-resume>button { width:100%; display:flex; gap:13px; align-items:center; text-align:left; padding:14px 6px; border-bottom:1px solid var(--line); }
-.kdna-studio-resume>button:hover { background:var(--panel); }
-.kdna-studio-resume>button>span:nth-child(2) { min-width:0; flex:1; }
-.kdna-studio-resume strong { font-weight:500; font-size:13px; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.kdna-studio-resume small { display:block; color:var(--muted); font-size:11px; margin-top:5px; }
-.kdna-studio-resume-icon { display:grid; place-items:center; border:1px solid var(--line); width:34px; height:40px; border-radius:6px; color:var(--muted); }
-.kdna-studio-library-context { display:flex; align-items:center; justify-content:space-between; gap:12px; color:var(--muted); font-size:11px; padding:0 0 16px; }
-.kdna-studio-library-context button { color:var(--accent); min-height:28px; }
-.kdna-studio-example-note { display:flex; gap:8px; align-items:center; color:var(--muted); font-size:11px; line-height:1.8; margin-bottom:14px; }
+/* ── Home: 6 Starting Paths & Persistent Drafts ───────────────────────────── */
+.kdna-studio-home.has-drafts { display: flex; flex-direction: column; }
+.kdna-studio-home.is-entry .kdna-studio-starts { margin-top: 26px; }
+.kdna-studio-offline-banner { max-width: 760px; margin: 0 auto 18px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--muted); font-size: 12px; line-height: 1.6; }
+.kdna-studio-drafts-loading { max-width: 760px; margin: 0 auto 14px; color: var(--muted); font-size: 12px; text-align: center; }
 
-.kdna-studio-shell .page-scroll { overflow:hidden; }
-.kdna-studio-shell .page-content { max-width:none; width:100%; height:100%; padding:48px 0 0; }
-.kdna-studio-shell .page-content>div:not([hidden]),.kdna-studio-shell .kdna-studio-space,.kdna-studio-retained:not([hidden]) { height:100%; min-height:0; }
-.kdna-studio { display:flex; height:100%; min-height:0; flex-direction:column; }
-.kdna-studio-top-status { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--muted); white-space:nowrap; margin-right:5px; }
-.kdna-studio-action { display:flex; gap:6px; align-items:center; font-size:12px; border-radius:6px; padding:5px 8px; }
-.kdna-mode-shell .page-action.kdna-studio-action { width:auto; min-width:32px; height:32px; flex-shrink:0; white-space:nowrap; }
-.kdna-studio-action>span { flex-shrink:0; }
-.kdna-studio-save-action { color:var(--accent); }
-.kdna-studio-columns { display:grid; grid-template-columns:minmax(0,1.03fr) minmax(0,1fr); height:100%; min-height:0; }
-.kdna-studio-dialogue { min-width:0; min-height:0; display:flex; flex-direction:column; }
-.kdna-studio-dialogue-scroll { overflow-y:auto; flex:1; min-height:0; padding:28px clamp(22px,3vw,48px) 25px; overscroll-behavior:contain; }
-.kdna-studio-intent { margin:0 0 22px; padding:14px 17px; border-radius:16px 16px 4px 16px; background:var(--panel); line-height:1.85; font-size:13px; }
-.kdna-studio-progress { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:11px; line-height:1.6; margin:0 0 17px; }
-.kdna-studio-agent-copy { font-size:13px; line-height:1.85; margin-bottom:20px; }
-.kdna-studio-source-pair { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin:20px 0 26px; }
-.kdna-studio-source-pair blockquote { border-left:1px solid var(--line-strong); padding:0 0 0 12px; }
-.kdna-studio-source-pair small { display:block; font-size:var(--text-micro); color:var(--muted); margin-bottom:8px; }
-.kdna-studio-source-pair p { color:var(--muted); font-size:12px; line-height:1.8; }
-.kdna-studio-interview { border:0; min-width:0; margin:0; padding:0; }
-.kdna-studio-interview legend { font-size:15px; font-weight:550; line-height:1.7; }
-.kdna-studio-interview>p { color:var(--muted); font-size:11px; line-height:1.7; margin:5px 0 16px; }
-.kdna-studio-choices { display:grid; gap:8px; margin-bottom:18px; }
-.kdna-studio-choices label { display:flex; align-items:center; gap:11px; padding:12px; border:1px solid var(--line); border-radius:10px; cursor:pointer; transition:background-color .15s,border-color .15s; }
-.kdna-studio-choices label:hover { background:var(--panel); }
-.kdna-studio-choices label.is-selected { background:color-mix(in srgb,var(--accent) 5%,var(--paper)); border-color:color-mix(in srgb,var(--accent) 55%,var(--line)); }
-.kdna-studio-choices input { position:absolute; opacity:0; width:1px; height:1px; }
-.kdna-studio-choices label:has(input:focus-visible) { outline:2px solid var(--accent); outline-offset:3px; }
-.kdna-studio-option-letter { display:grid; place-items:center; width:23px; height:25px; flex:0 0 23px; border:1px solid var(--line-strong); border-radius:5px; font-size:var(--text-micro); color:var(--muted); }
-.is-selected .kdna-studio-option-letter { border-color:var(--accent); color:var(--accent); }
-.kdna-studio-choices strong { display:block; font-weight:500; font-size:12px; line-height:1.6; }
-.kdna-studio-choices small { display:block; color:var(--muted); font-size:var(--text-micro); line-height:1.65; margin-top:3px; }
-.kdna-studio-primary,.kdna-studio-secondary { display:inline-flex; gap:9px; align-items:center; justify-content:center; min-height:36px; padding:9px 14px; border-radius:8px; font-weight:500; font-size:12px!important; line-height:1.5; border:1px solid var(--line-strong); }
-.kdna-studio-primary { background:var(--ink); color:var(--paper); border-color:var(--ink); }
-.kdna-studio-primary:hover:not(:disabled) { opacity:.86; }
-.kdna-studio-secondary { background:transparent; color:var(--ink); }
-.kdna-studio-secondary:hover:not(:disabled) { background:var(--panel); }
-.kdna-studio-text-button { display:inline-flex; align-items:center; gap:6px; padding:9px 0; min-height:32px; font-size:12px!important; color:var(--muted); }
-.kdna-studio-text-button:hover { color:var(--ink); }
-.kdna-studio-skip { margin-top:16px; color:var(--muted); font-size:var(--text-micro); }
-.kdna-studio-skip summary { cursor:pointer; padding:6px 0; }
-.kdna-studio-skip p { font-size:11px; line-height:1.8; padding:10px 0 2px; }
-.kdna-studio-reply { padding-top:5px; }
-.kdna-studio-user-choice { display:flex; align-items:center; gap:8px; padding:12px 14px; border-radius:12px; background:var(--panel); font-size:12px; margin-bottom:22px; }
-.kdna-studio-user-choice>span { flex:1; }
-.kdna-studio-user-choice button { padding:4px; border-radius:4px; color:var(--muted); }
-.kdna-studio-reply>p { line-height:1.9; font-size:13px; }
-.kdna-studio-changed { display:grid; grid-template-columns:1fr auto; gap:11px; width:100%; padding:18px; border:1px solid var(--line); border-radius:11px; text-align:left; margin-top:22px; }
-.kdna-studio-changed>span { grid-column:1/-1; display:flex; gap:7px; align-items:center; color:var(--accent); font-size:11px; }
-.kdna-studio-changed strong { font-size:12px; font-weight:500; }
-.kdna-studio-changed>svg { color:var(--muted); }
-.kdna-studio-pending { margin:30px 0; }
-.kdna-studio-pending>svg { color:var(--muted); }
-.kdna-studio-pending h2 { font-size:15px; font-weight:500; margin:15px 0 10px; line-height:1.8; }
-.kdna-studio-pending p { color:var(--muted); font-size:13px; line-height:1.9; margin-bottom:14px; }
-.kdna-studio-recorded-note { margin-top:24px; }
-.kdna-studio-recorded-note>p { padding:12px 15px; border-radius:14px; background:var(--panel); line-height:1.8; font-size:13px; white-space:pre-wrap; }
-.kdna-studio-recorded-note>small { display:block; font-size:var(--text-micro); color:var(--muted); line-height:1.8; margin-top:10px; }
-.kdna-studio-composer-dock { flex-shrink:0; padding:12px clamp(18px,2.4vw,32px) 15px; border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent); }
-.kdna-studio-composer-dock .composer-wrap { padding:0; }
-.kdna-studio-composer-dock .composer { border-radius:14px; }
+.kdna-studio-starts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 820px; margin: 0 auto; }
+.kdna-studio-starts-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 920px; }
+.kdna-studio-starts > button { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-content: start; gap: 5px 11px; min-width: 0; min-height: 86px; padding: 15px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); text-align: left; transition: background-color 0.16s, border-color 0.16s, transform 0.16s; cursor: pointer; }
+.kdna-studio-starts > button:hover { background: var(--panel); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.kdna-studio-starts > button > svg { color: var(--accent); margin-top: 2px; grid-row: 1 / span 2; }
+.kdna-studio-starts strong { font-weight: 550; font-size: 14px; line-height: 1.4; color: var(--ink); }
+.kdna-studio-starts > button > span { grid-column: 2; font-size: 12px; color: var(--muted); line-height: 1.55; }
 
-.kdna-studio-composer-note { font-size:var(--text-micro); color:var(--muted); text-align:center; line-height:1.7; margin:9px 0 0; }
-.kdna-studio-focus { display:flex; align-items:center; gap:8px; font-size:11px; color:var(--muted); margin:0 5px 10px; }
-.kdna-studio-focus>span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.kdna-studio-focus>button { padding:4px; }
+.kdna-studio-home-links { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 18px; margin: 26px 0 4px; }
+.kdna-studio-home-links button { display: flex; align-items: center; gap: 7px; color: var(--muted); padding: 7px 0; font-size: 12px; cursor: pointer; }
+.kdna-studio-home-links button:hover { color: var(--ink); }
 
-.kdna-studio-candidate { min-height:0; min-width:0; overflow:auto; padding:28px clamp(22px,3vw,45px) 36px; border-left:1px solid var(--line); background:color-mix(in srgb,var(--panel) 32%,var(--paper)); overscroll-behavior:contain; }
-.kdna-studio-document-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--muted); font-size:var(--text-micro); margin-bottom:27px; }
-.kdna-studio-document-heading>span:first-child { display:flex; align-items:center; gap:7px; font-size:11px; }
-.kdna-studio-document-heading>span:last-child { padding:3px 7px; border:1px solid var(--line-strong); border-radius:5px; }
-.kdna-studio-document-title { font-size:25px; font-weight:550; line-height:1.55; letter-spacing:-.035em; margin:0 0 12px; outline:none; }
-.kdna-studio-document-summary { font-size:12px; color:var(--muted); line-height:1.85; margin-bottom:27px; }
-.kdna-studio-topic-list { display:flex; flex-direction:column; gap:4px; padding:16px 0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); margin-bottom:25px; }
-.kdna-studio-topic-list button { display:flex; gap:10px; align-items:center; text-align:left; padding:8px; border-radius:6px; color:var(--muted); font-size:11px!important; line-height:1.65; }
-.kdna-studio-topic-list button[aria-current="true"] { color:var(--ink); background:color-mix(in srgb,var(--ink) 4%,transparent); }
-.kdna-studio-topic-list button>span:first-child { color:var(--muted); font-family:var(--mono); font-size:var(--text-micro); }
-.kdna-studio-topic-list button>span:nth-child(2) { flex:1; }
-.kdna-studio-topic-list i { display:block; height:5px; width:5px; flex:0 0 5px; border-radius:50%; background:var(--studio-orange); }
-.kdna-studio-topic-list i.is-resolved { background:var(--accent); }
-.kdna-studio-issue-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--muted); font-size:var(--text-micro); margin-bottom:14px; }
-.kdna-studio-issue-heading button { display:flex; gap:5px; align-items:center; padding:6px 0 6px 8px; font-size:11px!important; }
-.kdna-studio-judgment { font-size:15px; line-height:2; letter-spacing:.005em; margin-bottom:24px; }
-.kdna-studio-reasoning { margin-bottom:22px; }
-.kdna-studio-reasoning summary { font-size:11px; color:var(--muted); cursor:pointer; padding:6px 0; }
-.kdna-studio-reasoning h3 { font-size:11px; font-weight:500; margin:16px 0 7px; }
-.kdna-studio-reasoning p { font-size:12px; color:var(--muted); line-height:1.95; }
-.kdna-studio-source-note { display:flex; align-items:flex-start; gap:7px; font-size:var(--text-micro); line-height:1.8; color:var(--muted); padding-top:17px; border-top:1px solid var(--line); margin-bottom:22px; }
-.kdna-studio-source-note>svg { flex-shrink:0; margin-top:2px; }
-.kdna-studio-add-issue { display:flex; gap:7px; align-items:center; margin-top:24px; color:var(--muted); padding:8px 0; font-size:11px!important; }
-.kdna-studio-inline-status { margin-top:15px; font-size:11px; color:var(--accent); line-height:1.8; }
-.kdna-studio-empty-document { padding:18px 0; }
-.kdna-studio-empty-document .line-illustration { width:100%; margin:18px 0 25px; }
-.kdna-studio-empty-document h3 { font-size:16px; font-weight:500; margin-bottom:13px; }
-.kdna-studio-empty-document p { color:var(--muted); font-size:12px; line-height:1.9; margin-bottom:25px; }
-.kdna-studio-editor label { display:block; margin-bottom:17px; }
-.kdna-studio-editor label>span { display:block; color:var(--muted); font-size:11px; margin-bottom:8px; }
-.kdna-studio-editor textarea,.kdna-studio-side-panel textarea,.kdna-studio-side-panel input { display:block; width:100%; min-width:0; border:1px solid var(--line-strong); border-radius:8px; padding:11px 12px; background:var(--paper); color:var(--ink); font-size:13px!important; line-height:1.8; resize:vertical; }
-.kdna-studio-editor-actions { display:flex; gap:18px; align-items:center; flex-wrap:wrap; }
-.kdna-studio-side-panel { animation:kdna-panel-arrive .18s ease-out; }
-.kdna-studio-panel-heading { display:flex; align-items:center; justify-content:space-between; gap:15px; margin:0 0 15px; }
-.kdna-studio-panel-heading h2 { font-size:18px; font-weight:500; line-height:1.7; }
-.kdna-studio-panel-heading button { color:var(--muted); padding:6px; border-radius:6px; }
-.kdna-studio-side-panel>p { color:var(--muted); font-size:12px; line-height:1.9; margin-bottom:22px; }
-.kdna-studio-side-panel>p.kdna-studio-example-note { font-size:var(--text-micro); }
-.kdna-studio-material-row { display:flex; align-items:center; gap:13px; padding:18px 0; border-bottom:1px solid var(--line); font-size:12px; }
-.kdna-studio-material-row>svg { color:var(--muted); flex-shrink:0; }
-.kdna-studio-material-row>span { flex:1; min-width:0; overflow-wrap:anywhere; }
-.kdna-studio-material-row strong { display:block; font-size:12px; font-weight:500; }
-.kdna-studio-material-row small { display:block; font-size:var(--text-micro); color:var(--muted); margin-top:7px; }
-.kdna-studio-material-row>button { color:var(--muted); padding:6px; }
-.kdna-studio-material-form { margin-top:28px; }
-.kdna-studio-material-form label,.kdna-studio-save-form>label { display:block; font-size:12px; margin-bottom:10px; }
-.kdna-studio-material-form textarea { min-height:115px; margin-bottom:15px; }
-.kdna-studio-save-form>input,.kdna-studio-save-form>textarea { margin-bottom:22px; }
-.kdna-studio-save-form>textarea { min-height:110px; }
-.kdna-studio-save-form>.kdna-studio-text-button { margin-left:18px; }
-.kdna-studio-save-boundary { color:var(--muted); font-size:11px; line-height:1.85; margin:0 0 24px; padding-top:17px; border-top:1px solid var(--line); }
-.kdna-studio-form-error { color:var(--danger,#c14343); font-size:12px; line-height:1.8; margin-bottom:15px; }
-.kdna-studio-withdrawal { margin-bottom:18px; }
-.kdna-studio-withdrawal legend { padding:0; }
-.kdna-studio-withdrawal-option { display:flex; align-items:flex-start; gap:8px; min-height:32px; padding:6px 0; overflow-wrap:anywhere; }
-.kdna-studio-withdrawal-option code { display:block; color:var(--muted); }
-.kdna-studio-side-panel .kdna-studio-withdrawal-option input { width:auto; flex:none; margin-top:4px; padding:0; }
-.kdna-studio-save-illustration { width:100%; margin:28px 0; }
-.kdna-studio-saved-work { display:flex; gap:12px; align-items:center; padding:21px 0; margin:10px 0 26px; border-top:1px solid var(--line); border-bottom:1px solid var(--line); }
-.kdna-studio-saved-work strong { font-size:14px; font-weight:500; flex:1; }
-.kdna-studio-saved-work>span { font-size:11px; color:var(--muted); }
-.kdna-save-receipt { display:grid; gap:10px; margin:0 0 24px; padding:15px 0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); }
-.kdna-save-receipt>div { display:grid; grid-template-columns:78px minmax(0,1fr); gap:10px; align-items:start; }
-.kdna-save-receipt dt { color:var(--muted); font-size:11px; line-height:1.7; }
-.kdna-save-receipt dd { margin:0; min-width:0; font-size:12px; line-height:1.7; }
-.kdna-save-receipt code { display:block; overflow-wrap:anywhere; font-size:11px; line-height:1.7; }
-.kdna-studio-save-notes { margin:0 0 18px; color:var(--muted); font-size:11px; line-height:1.7; }
-.kdna-studio-save-notes summary { cursor:pointer; padding:8px 0; }
-.kdna-studio-save-notes ul { display:grid; gap:4px; margin:0; padding-left:16px; }
-.kdna-studio-save-notes code { overflow-wrap:anywhere; }
-.kdna-studio-side-panel>.kdna-studio-text-button { display:flex; margin-top:14px; }
-.kdna-studio-mobile-switch { display:none; }
-@keyframes kdna-panel-arrive { from {opacity:0;transform:translateY(4px)} to {opacity:1;transform:none} }
-@container (max-width:850px) {
-  .kdna-studio-starts>button { padding:17px; }
-  .kdna-studio-mobile-switch { display:flex; gap:24px; flex:0 0 46px; padding:0 24px; border-bottom:1px solid var(--line); }
-  .kdna-studio-mobile-switch button { display:flex; gap:8px; align-items:center; color:var(--muted); font-size:12px; border-bottom:2px solid transparent; }
-  .kdna-studio-mobile-switch button[aria-pressed="true"] { color:var(--ink); border-color:var(--ink); }
-  .kdna-studio-mobile-switch button>span { font-size:var(--text-micro); color:var(--muted); }
-  .kdna-studio-columns { display:block; flex:1; min-height:0; }
-  .kdna-studio-dialogue,.kdna-studio-candidate { height:100%; }
-  .kdna-studio[data-pane="conversation"] .kdna-studio-candidate { display:none; }
-  .kdna-studio[data-pane="document"] .kdna-studio-dialogue { display:none; }
-  .kdna-studio-candidate { border-left:0; padding:25px 28px 35px; }
-  .kdna-studio-dialogue-scroll { padding:24px 28px; }
-  .kdna-studio-top-status { display:none; }
+.kdna-studio-resume { max-width: 820px; width: 100%; margin: 0 auto 28px; border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px 8px; background: var(--panel); }
+.kdna-studio-resume > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.kdna-studio-resume h2 { font-size: 13px; font-weight: 600; margin: 0; }
+.kdna-studio-resume > div:first-child > span { color: var(--muted); font-size: var(--text-micro); }
+.kdna-studio-resume-row { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line); }
+.kdna-studio-resume-open { flex: 1; min-width: 0; display: flex; gap: 12px; align-items: center; text-align: left; padding: 12px 4px; cursor: pointer; }
+.kdna-studio-resume-open:hover strong { color: var(--accent); }
+.kdna-studio-resume-open > span:nth-child(2) { min-width: 0; flex: 1; }
+.kdna-studio-resume-open strong { font-weight: 500; font-size: 13px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kdna-studio-resume-open small { display: block; color: var(--muted); font-size: var(--text-micro); margin-top: 3px; }
+.kdna-studio-resume-icon { display: grid; place-items: center; border: 1px solid var(--line); width: 32px; height: 36px; border-radius: 6px; color: var(--muted); background: var(--paper); flex-shrink: 0; }
+.kdna-studio-resume-delete { padding: 8px; border-radius: 6px; color: var(--muted); cursor: pointer; }
+.kdna-studio-resume-delete:hover { color: var(--danger, #c14343); background: color-mix(in srgb, var(--danger, #c14343) 8%, transparent); }
+
+/* ── Path-Specific Entry Setup ────────────────────────────────────────────── */
+.kdna-studio-entry-input { max-width: 760px; margin: 0 auto; padding: clamp(16px, 4vh, 36px) 0 28px; }
+.page-shell-centered .kdna-studio-entry-input { padding-block: 0; }
+.kdna-studio-entry-input-intro { max-width: 660px; color: var(--muted); font-size: 14px; line-height: 1.85; margin: 0 0 20px; }
+.kdna-entry-panel { display: flex; flex-direction: column; gap: 16px; }
+.kdna-entry-panel h3 { margin: 4px 0 0; font-size: 14px; font-weight: 600; }
+.kdna-entry-sub { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.65; }
+.kdna-entry-meta-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.kdna-studio-home-composer { margin: 0; text-align: left; }
+.kdna-entry-textarea { display: block; width: 100%; border: 1px solid var(--line-strong); border-radius: 10px; padding: 12px 14px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; line-height: 1.75; resize: vertical; }
+.kdna-entry-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; margin-top: 6px; }
+.kdna-entry-selected-count { margin-right: auto; font-size: 12px; color: var(--muted); }
+.kdna-entry-file-chips { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.kdna-entry-file-chips li { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); font-size: 12px; }
+.kdna-entry-file-chips button { color: var(--muted); padding: 2px; cursor: pointer; }
+
+.kdna-ownership-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.kdna-ownership-cards > button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); text-align: left; cursor: pointer; transition: border-color 0.15s, background-color 0.15s; }
+.kdna-ownership-cards > button:hover { background: var(--panel); }
+.kdna-ownership-cards > button.is-active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--paper)); }
+.kdna-ownership-cards strong { font-size: 13px; font-weight: 550; color: var(--ink); }
+.kdna-ownership-cards small { font-size: var(--text-micro); color: var(--muted); line-height: 1.55; }
+
+.kdna-dropzone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 20px 16px; border: 1px dashed var(--line-strong); border-radius: 12px; background: color-mix(in srgb, var(--panel) 50%, var(--paper)); text-align: center; transition: border-color 0.15s, background-color 0.15s; }
+.kdna-dropzone.is-drag-over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--paper)); }
+.kdna-dropzone strong { font-size: 13px; font-weight: 550; }
+.kdna-dropzone small { font-size: 12px; color: var(--muted); }
+
+.kdna-material-source-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.kdna-material-source-tabs button { padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--muted); font-size: 12px; cursor: pointer; }
+.kdna-material-source-tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--paper)); font-weight: 500; }
+
+.kdna-work-session-list { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto; }
+.kdna-work-session-row { display: flex; align-items: flex-start; gap: 10px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); cursor: pointer; }
+.kdna-work-session-row.is-selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 5%, var(--paper)); }
+.kdna-work-session-row input { margin-top: 3px; accent-color: var(--accent); }
+.kdna-work-session-row strong { display: block; font-size: 13px; font-weight: 500; }
+.kdna-work-session-row small { display: block; font-size: var(--text-micro); color: var(--muted); margin-top: 2px; }
+
+.kdna-revise-group { display: flex; flex-direction: column; gap: 8px; }
+.kdna-revise-asset-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+.kdna-revise-asset-row.is-recommended { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 4%, var(--paper)); }
+.kdna-revise-asset-row strong { display: block; font-size: 13px; font-weight: 550; }
+.kdna-revise-asset-row small { display: block; font-size: var(--text-micro); color: var(--muted); margin-top: 2px; }
+
+/* ── Split-Pane Creation & Revision Studio Shell ──────────────────────────── */
+.kdna-studio-shell .page-scroll { overflow: hidden; }
+.kdna-studio-shell .page-content { max-width: none; width: 100%; height: 100%; padding: 48px 0 0; }
+.kdna-studio-shell .page-content > div:not([hidden]),
+.kdna-studio-shell .kdna-studio-space,
+.kdna-studio-shell .kdna-workspace-content,
+.kdna-studio-retained:not([hidden]) { height: 100%; min-height: 0; }
+.kdna-studio { display: flex; height: 100%; min-height: 0; flex-direction: column; }
+
+.kdna-studio-top-status { display: flex; align-items: center; gap: 6px; font-size: var(--text-micro); color: var(--muted); white-space: nowrap; margin-right: 6px; }
+.kdna-studio-action { display: flex; gap: 6px; align-items: center; font-size: 12px; border-radius: 6px; padding: 5px 9px; }
+.kdna-mode-shell .page-action.kdna-studio-action { width: auto; min-width: 32px; height: 32px; flex-shrink: 0; white-space: nowrap; }
+.kdna-studio-action > span { flex-shrink: 0; }
+.kdna-studio-save-action { color: var(--accent); font-weight: 500; }
+
+.kdna-studio-columns { display: grid; grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.05fr); flex: 1; height: 100%; min-height: 0; }
+
+/* ── Left Pane: Dialogue, K05 Gate, Dilemma Cards, Live Composer ──────────── */
+.kdna-studio-dialogue { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--paper); }
+.kdna-studio-dialogue.is-drag-over { outline: 2px dashed var(--accent); outline-offset: -6px; }
+.kdna-studio-context-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px clamp(18px, 2.5vw, 32px); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 45%, var(--paper)); flex-shrink: 0; }
+.kdna-studio-mode-pill { padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line-strong); font-size: var(--text-micro); color: var(--ink); background: var(--paper); font-weight: 500; }
+.kdna-studio-lineage-pill,
+.kdna-studio-auth-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: var(--text-micro); color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--paper)); border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line)); }
+.kdna-studio-ownership-switch { margin-left: auto; display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.kdna-studio-ownership-switch button { padding: 3px 9px; font-size: var(--text-micro); color: var(--muted); background: var(--paper); cursor: pointer; }
+.kdna-studio-ownership-switch button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+
+.kdna-studio-dialogue-scroll { overflow-y: auto; flex: 1; min-height: 0; padding: 22px clamp(18px, 2.6vw, 36px) 24px; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 16px; }
+
+.kdna-research-gate { padding: 16px 18px; border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--accent) 4%, var(--paper)); display: flex; flex-direction: column; gap: 12px; }
+.kdna-research-gate-head { display: flex; align-items: center; gap: 8px; color: var(--ink); }
+.kdna-research-gate-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.kdna-research-k05 { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--muted); font-size: 12px; line-height: 1.65; }
+.kdna-research-k05 > svg { flex-shrink: 0; margin-top: 2px; color: var(--accent); }
+
+.kdna-studio-empty-chat { display: flex; align-items: flex-start; gap: 10px; padding: 18px; border: 1px dashed var(--line-strong); border-radius: 12px; color: var(--muted); font-size: 13px; line-height: 1.8; }
+.kdna-studio-empty-chat > svg { flex-shrink: 0; margin-top: 2px; color: var(--accent); }
+.kdna-studio-empty-chat p { margin: 0; }
+
+.kdna-studio-messages { display: flex; flex-direction: column; gap: 14px; }
+.kdna-studio-msg { padding: 13px 16px; border-radius: 12px; font-size: 13px; line-height: 1.8; }
+.kdna-studio-msg.is-user { background: var(--panel); border: 1px solid var(--line); border-radius: 14px 14px 4px 14px; }
+.kdna-studio-msg.is-assistant { background: var(--paper); border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line)); border-radius: 14px 14px 14px 4px; }
+.kdna-studio-msg.is-system { background: color-mix(in srgb, var(--panel) 55%, var(--paper)); border: 1px dashed var(--line); color: var(--muted); }
+.kdna-studio-msg-meta { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.kdna-studio-msg-origin { font-size: var(--text-micro); font-weight: 600; letter-spacing: 0.01em; color: var(--muted); }
+.kdna-studio-msg.is-assistant .kdna-studio-msg-origin { color: var(--accent); }
+.kdna-studio-msg-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.kdna-studio-tool-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.kdna-tool-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: var(--text-micro); border: 1px solid var(--line); background: var(--panel); color: var(--muted); }
+.kdna-tool-pill.is-running { border-color: var(--accent); color: var(--accent); }
+.kdna-tool-pill.is-error { border-color: var(--danger, #c14343); color: var(--danger, #c14343); }
+
+.kdna-studio-citations { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12px; }
+.kdna-studio-citations-label { display: block; font-size: var(--text-micro); color: var(--muted); margin-bottom: 4px; }
+.kdna-studio-citations ul { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 4px; }
+.kdna-studio-citations a { color: var(--accent); text-decoration: underline; overflow-wrap: anywhere; }
+.kdna-studio-citations blockquote { margin: 4px 0 0; padding-left: 10px; border-left: 2px solid var(--line-strong); color: var(--muted); font-size: 12px; }
+
+/* Interactive A/B/neither Dilemma Card */
+.kdna-dilemma-card { padding: 16px 18px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--accent) 3%, var(--paper)); display: flex; flex-direction: column; gap: 12px; }
+.kdna-dilemma-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.kdna-dilemma-eyebrow { font-size: var(--text-micro); font-weight: 600; color: var(--accent); }
+.kdna-dilemma-k05 { font-size: var(--text-micro); color: var(--muted); padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); }
+.kdna-dilemma-prompt { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.55; }
+.kdna-dilemma-context { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.7; }
+.kdna-studio-source-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 4px 0; }
+.kdna-studio-source-pair blockquote { margin: 0; border-left: 2px solid var(--line-strong); padding-left: 10px; }
+.kdna-studio-source-pair small { display: block; font-size: var(--text-micro); color: var(--muted); margin-bottom: 4px; }
+.kdna-studio-source-pair p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
+
+.kdna-studio-choices { display: grid; gap: 8px; }
+.kdna-studio-choices label { display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
+.kdna-studio-choices label:hover { background: var(--panel); }
+.kdna-studio-choices label.is-selected { background: color-mix(in srgb, var(--accent) 6%, var(--paper)); border-color: var(--accent); }
+.kdna-studio-choices input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.kdna-studio-option-letter { display: grid; place-items: center; width: 22px; height: 22px; flex: 0 0 22px; border: 1px solid var(--line-strong); border-radius: 5px; font-size: var(--text-micro); font-weight: 600; color: var(--muted); }
+.is-selected .kdna-studio-option-letter { border-color: var(--accent); color: var(--accent); }
+.kdna-studio-choices strong { display: block; font-weight: 550; font-size: 13px; line-height: 1.5; }
+.kdna-studio-choices small { display: block; color: var(--muted); font-size: 12px; line-height: 1.6; margin-top: 2px; }
+
+.kdna-studio-turn-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; border: 1px solid color-mix(in srgb, var(--danger, #c14343) 40%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--danger, #c14343) 6%, var(--paper)); color: var(--danger, #c14343); font-size: 12px; line-height: 1.6; }
+.kdna-studio-turn-error p { margin: 0; }
+
+/* Live Composer Dock */
+.kdna-studio-composer-dock { flex-shrink: 0; padding: 12px clamp(16px, 2.2vw, 28px) 14px; border-top: 1px solid var(--line); background: var(--paper); }
+.kdna-studio-focus { display: flex; align-items: center; gap: 8px; font-size: var(--text-micro); color: var(--accent); margin: 0 2px 8px; padding: 4px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 7%, var(--paper)); }
+.kdna-studio-focus > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kdna-studio-focus > button { padding: 2px; cursor: pointer; }
+.kdna-live-composer { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--paper); }
+.kdna-live-composer:focus-within { border-color: var(--accent); }
+.kdna-live-composer textarea { width: 100%; border: 0; outline: none; background: transparent; color: var(--ink); font: inherit; font-size: 13px; line-height: 1.7; resize: none; }
+.kdna-live-composer-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.kdna-live-composer-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* ── Right Pane: 2-Tab Draft Review & Live Reader Preview ─────────────────── */
+.kdna-studio-candidate { min-height: 0; min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 32%, var(--paper)); overflow: hidden; }
+.kdna-studio-right-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.kdna-studio-right-tabs { display: flex; align-items: center; gap: 4px; padding: 8px clamp(16px, 2.2vw, 28px); border-bottom: 1px solid var(--line); background: var(--paper); flex-shrink: 0; }
+.kdna-studio-right-tabs button { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 8px; font-size: 12px; color: var(--muted); cursor: pointer; transition: background-color 0.14s, color 0.14s; }
+.kdna-studio-right-tabs button:hover { background: var(--panel); color: var(--ink); }
+.kdna-studio-right-tabs button[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 10%, var(--paper)); color: var(--accent); font-weight: 600; }
+.kdna-tab-count { font-size: var(--text-micro); padding: 1px 6px; border-radius: 999px; background: var(--panel); color: var(--muted); }
+.kdna-studio-right-tabs button[aria-selected="true"] .kdna-tab-count { background: var(--accent); color: var(--paper); }
+
+.kdna-studio-right-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 20px clamp(16px, 2.4vw, 32px) 24px; display: flex; flex-direction: column; gap: 16px; overscroll-behavior: contain; }
+.kdna-draft-meta { display: flex; flex-direction: column; gap: 6px; }
+.kdna-draft-title-input { width: 100%; border: 0; border-bottom: 1px solid transparent; background: transparent; color: var(--ink); font-size: 20px; font-weight: 600; line-height: 1.4; padding: 4px 0; }
+.kdna-draft-title-input:focus { border-bottom-color: var(--accent); outline: none; }
+.kdna-draft-summary-input { width: 100%; border: 0; border-bottom: 1px solid transparent; background: transparent; color: var(--muted); font-size: 13px; line-height: 1.65; padding: 2px 0; }
+.kdna-draft-summary-input:focus { border-bottom-color: var(--accent); outline: none; color: var(--ink); }
+
+.kdna-judgment-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.kdna-judgment-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.kdna-judgment-filters button { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--paper); color: var(--muted); font-size: var(--text-micro); cursor: pointer; }
+.kdna-judgment-filters button[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--paper); }
+
+.kdna-judgment-cards { display: flex; flex-direction: column; gap: 12px; }
+.kdna-judgment-card { padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); display: flex; flex-direction: column; gap: 10px; }
+.kdna-judgment-card.is-adopted { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.kdna-judgment-card.is-set-aside { opacity: 0.65; }
+.kdna-judgment-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.kdna-judgment-focus { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.5; color: var(--ink); }
+.kdna-judgment-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0; }
+.kdna-origin-badge { font-size: var(--text-micro); padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); }
+.kdna-quote-badge { font-size: var(--text-micro); padding: 2px 7px; border-radius: 999px; font-weight: 500; }
+.kdna-quote-badge.is-verified { color: var(--studio-green); background: color-mix(in srgb, var(--studio-green) 11%, var(--paper)); border: 1px solid color-mix(in srgb, var(--studio-green) 32%, var(--line)); }
+.kdna-quote-badge.is-unverified { color: var(--studio-orange); background: color-mix(in srgb, var(--studio-orange) 11%, var(--paper)); border: 1px solid color-mix(in srgb, var(--studio-orange) 32%, var(--line)); }
+
+.kdna-judgment-statement { margin: 0; font-size: 14px; line-height: 1.8; color: var(--ink); white-space: pre-wrap; }
+.kdna-judgment-details { font-size: 12px; color: var(--muted); }
+.kdna-judgment-details summary { cursor: pointer; padding: 4px 0; font-size: var(--text-micro); }
+.kdna-judgment-dl { display: grid; gap: 6px; margin: 8px 0 0; }
+.kdna-judgment-dl > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; }
+.kdna-judgment-dl dt { font-size: var(--text-micro); color: var(--muted); }
+.kdna-judgment-dl dd { margin: 0; font-size: 12px; color: var(--ink); overflow-wrap: anywhere; }
+.kdna-judgment-quotes { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.kdna-judgment-quotes blockquote { margin: 0; padding-left: 10px; border-left: 2px solid var(--line-strong); font-size: 12px; color: var(--muted); }
+
+.kdna-judgment-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid var(--line); }
+.kdna-adoption-btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); font-size: 12px; cursor: pointer; }
+.kdna-adoption-btn:hover:not(:disabled) { background: var(--panel); }
+.kdna-adoption-btn.is-active { border-color: var(--accent); background: var(--accent); color: var(--paper); font-weight: 500; }
+.kdna-adoption-btn.is-muted-active { border-color: var(--line-strong); background: var(--panel); color: var(--muted); }
+
+.kdna-judgment-editor { padding: 14px 16px; border: 1px solid var(--accent); border-radius: 12px; background: var(--paper); display: flex; flex-direction: column; gap: 12px; }
+.kdna-studio-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.kdna-studio-field > span { font-size: 12px; color: var(--muted); }
+.kdna-studio-field input,
+.kdna-studio-field textarea { width: 100%; border: 1px solid var(--line-strong); border-radius: 8px; padding: 9px 11px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; line-height: 1.65; }
+.kdna-studio-edit-support { border-top: 1px solid var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 10px; }
+.kdna-studio-edit-support summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.kdna-studio-editor-actions { display: flex; align-items: center; gap: 12px; }
+
+/* Sticky Publish Footer — always reachable even with 40+ judgments */
+.kdna-studio-sticky-footer { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px clamp(16px, 2.4vw, 32px); border-top: 1px solid var(--line); background: var(--paper); }
+.kdna-sticky-summary { font-size: 12px; color: var(--muted); }
+
+/* Live 3D & Embedded Reader Preview Pane */
+.kdna-studio-preview-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.kdna-preview-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px clamp(16px, 2.2vw, 28px); border-bottom: 1px solid var(--line); background: var(--panel); font-size: 12px; color: var(--muted); flex-shrink: 0; }
+.kdna-preview-diff-banner { padding: 8px clamp(16px, 2.2vw, 28px); background: color-mix(in srgb, var(--accent) 8%, var(--paper)); border-bottom: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line)); color: var(--ink); font-size: 12px; flex-shrink: 0; }
+.kdna-preview-diagnostics { padding: 8px clamp(16px, 2.2vw, 28px); border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); flex-shrink: 0; }
+.kdna-preview-diagnostics summary { cursor: pointer; }
+.kdna-preview-status,
+.kdna-preview-error { padding: 28px 24px; font-size: 13px; color: var(--muted); text-align: center; }
+.kdna-preview-error { color: var(--danger, #c14343); display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.kdna-preview-reader-host { flex: 1; min-height: 0; overflow: auto; }
+
+/* ── Shared Buttons, Panels, Save & Receipt ───────────────────────────────── */
+.kdna-studio-primary,
+.kdna-studio-secondary { display: inline-flex; gap: 8px; align-items: center; justify-content: center; min-height: 36px; padding: 8px 14px; border-radius: 8px; font-weight: 500; font-size: 12px !important; line-height: 1.5; border: 1px solid var(--line-strong); cursor: pointer; }
+.kdna-studio-primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.kdna-studio-primary:hover:not(:disabled) { opacity: 0.88; }
+.kdna-studio-secondary { background: var(--paper); color: var(--ink); }
+.kdna-studio-secondary:hover:not(:disabled) { background: var(--panel); }
+.kdna-studio-primary:disabled,
+.kdna-studio-secondary:disabled { opacity: 0.45; cursor: not-allowed; }
+.kdna-studio-ghost-btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border-radius: 7px; font-size: 12px; color: var(--muted); cursor: pointer; }
+.kdna-studio-ghost-btn:hover:not(:disabled) { background: var(--panel); color: var(--ink); }
+.kdna-studio-text-button { display: inline-flex; align-items: center; gap: 5px; padding: 6px 2px; min-height: 30px; font-size: 12px !important; color: var(--muted); cursor: pointer; }
+.kdna-studio-text-button:hover { color: var(--ink); }
+
+.kdna-studio-empty-document { padding: 28px 10px; text-align: center; }
+.kdna-studio-empty-document h3 { font-size: 15px; font-weight: 550; margin: 0 0 8px; }
+.kdna-studio-empty-document p { color: var(--muted); font-size: 12px; line-height: 1.8; margin: 0 0 18px; }
+
+.kdna-studio-side-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 20px clamp(16px, 2.4vw, 30px) 0; animation: kdna-panel-arrive 0.16s ease-out; }
+.kdna-materials-drawer { overflow-y: auto; padding-bottom: 28px; gap: 14px; }
+.kdna-save-panel-shell { padding: 20px 0 0; }
+.kdna-save-panel-shell .kdna-studio-panel-heading { padding: 0 clamp(16px, 2.4vw, 30px); }
+.kdna-save-panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 clamp(16px, 2.4vw, 30px) 20px; }
+.kdna-save-sticky-footer { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px clamp(16px, 2.4vw, 30px); border-top: 1px solid var(--line); background: var(--paper); }
+
+.kdna-studio-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; flex-shrink: 0; }
+.kdna-studio-panel-heading h2 { font-size: 17px; font-weight: 600; margin: 0; }
+.kdna-studio-panel-heading button { color: var(--muted); padding: 6px; border-radius: 6px; cursor: pointer; }
+.kdna-studio-side-panel > p,
+.kdna-save-panel-body > p { color: var(--muted); font-size: 12px; line-height: 1.85; margin: 0 0 16px; }
+
+.kdna-studio-material-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.kdna-studio-material-row > svg { color: var(--muted); flex-shrink: 0; }
+.kdna-studio-material-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.kdna-studio-material-row strong { display: block; font-size: 12px; font-weight: 550; }
+.kdna-studio-material-row small { display: block; font-size: var(--text-micro); color: var(--muted); margin-top: 3px; }
+.kdna-studio-material-row > button { color: var(--muted); padding: 6px; cursor: pointer; }
+.kdna-studio-material-empty { color: var(--muted); font-size: 12px; padding: 10px 0; }
+.kdna-studio-material-form { display: flex; flex-direction: column; gap: 10px; }
+.kdna-studio-material-form input,
+.kdna-studio-material-form textarea,
+.kdna-studio-save-form input,
+.kdna-studio-save-form textarea { display: block; width: 100%; min-width: 0; border: 1px solid var(--line-strong); border-radius: 8px; padding: 10px 12px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; line-height: 1.7; }
+.kdna-studio-save-form > label { display: block; font-size: 12px; color: var(--muted); margin: 0 0 6px; }
+.kdna-studio-save-form > input,
+.kdna-studio-save-form > textarea { margin-bottom: 16px; }
+.kdna-studio-save-form > textarea { min-height: 92px; }
+.kdna-studio-save-options { border-top: 1px solid var(--line); margin: 4px 0 14px; padding-top: 4px; }
+.kdna-studio-save-options summary { cursor: pointer; padding: 8px 0; font-size: 12px; color: var(--muted); }
+.kdna-studio-save-options label { display: block; margin: 10px 0 6px; font-size: 12px; color: var(--muted); }
+.kdna-studio-save-boundary { color: var(--muted); font-size: var(--text-micro); line-height: 1.75; margin: 0 0 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.kdna-studio-form-error { color: var(--danger, #c14343); font-size: 12px; line-height: 1.7; margin: 0 0 12px; }
+.kdna-studio-inline-status { font-size: 12px; color: var(--accent); line-height: 1.7; margin: 6px 0; }
+
+.kdna-studio-withdrawal { margin-bottom: 14px; }
+.kdna-studio-withdrawal-option { display: flex; align-items: flex-start; gap: 8px; min-height: 30px; padding: 5px 0; font-size: 12px; overflow-wrap: anywhere; }
+.kdna-studio-withdrawal-option code { display: block; color: var(--muted); }
+.kdna-studio-side-panel .kdna-studio-withdrawal-option input { width: auto; flex: none; margin-top: 3px; padding: 0; }
+
+.kdna-save-protect-box { margin: 8px 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.kdna-save-protect-fields { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.kdna-save-protect-fields label { font-size: 12px; color: var(--muted); }
+.kdna-offline-password-warning { flex: 1 0 100%; margin: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--warn-ink) 35%, var(--line)); background: var(--warn-soft); color: var(--warn-ink); font-size: var(--text-caption); line-height: var(--lh-caption); font-weight: 500; display: flex; align-items: center; gap: 6px; }
+
+.kdna-save-diff-card { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
+.kdna-save-diff-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.kdna-save-diff-versions { font-size: var(--text-micro); color: var(--accent); font-family: var(--mono); }
+.kdna-save-diff-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.kdna-diff-pill { font-size: var(--text-micro); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--paper); color: var(--muted); }
+.kdna-diff-pill.is-added { color: var(--studio-green); border-color: color-mix(in srgb, var(--studio-green) 35%, var(--line)); }
+.kdna-diff-pill.is-modified { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.kdna-diff-pill.is-withdrawn { color: var(--danger, #c14343); border-color: color-mix(in srgb, var(--danger, #c14343) 35%, var(--line)); }
+.kdna-save-diff-lines,
+.kdna-save-diff-changes { margin: 0; padding-left: 16px; font-size: 12px; color: var(--ink); display: flex; flex-direction: column; gap: 4px; }
+.kdna-save-diff-changes span { display: block; color: var(--muted); font-size: var(--text-micro); }
+
+.kdna-save-recovery-box { margin: 0 0 16px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--studio-orange) 45%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--studio-orange) 7%, var(--paper)); display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.kdna-save-recovery-box code { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+
+.kdna-studio-save-illustration { width: 100%; max-height: 140px; margin: 10px 0 18px; }
+.kdna-studio-saved-work { display: flex; gap: 12px; align-items: center; padding: 16px 0; margin: 8px 0 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.kdna-studio-saved-work strong { font-size: 14px; font-weight: 550; flex: 1; }
+.kdna-studio-saved-work > span { font-size: var(--text-micro); color: var(--muted); }
+
+/* Collapsed Technical Receipt disclosure */
+.kdna-technical-receipt { margin: 8px 0 16px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; background: var(--paper); }
+.kdna-technical-receipt > summary { cursor: pointer; font-size: 12px; color: var(--muted); font-weight: 500; padding: 4px 0; }
+.kdna-save-receipt { display: grid; gap: 8px; margin: 10px 0 4px; padding-top: 10px; border-top: 1px solid var(--line); }
+.kdna-save-receipt > div { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 8px; align-items: start; }
+.kdna-save-receipt dt { color: var(--muted); font-size: var(--text-micro); line-height: 1.65; }
+.kdna-save-receipt dd { margin: 0; min-width: 0; font-size: 12px; line-height: 1.65; }
+.kdna-save-receipt code { display: block; overflow-wrap: anywhere; font-size: var(--text-micro); line-height: 1.65; }
+.kdna-studio-save-notes { margin: 0 0 14px; color: var(--muted); font-size: var(--text-micro); line-height: 1.7; }
+.kdna-studio-save-notes summary { cursor: pointer; padding: 6px 0; }
+.kdna-studio-save-notes ul { display: grid; gap: 4px; margin: 0; padding-left: 16px; }
+.kdna-studio-save-notes code { overflow-wrap: anywhere; }
+
+.kdna-studio-mobile-switch { display: none; }
+.rail-primary-button[data-testid="nav-kdna-create"][aria-current="page"] { background: var(--paper); }
+
+@keyframes kdna-panel-arrive { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+@container (max-width: 850px) {
+  .kdna-studio-starts-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kdna-studio-mobile-switch { display: flex; gap: 18px; flex: 0 0 44px; padding: 0 20px; border-bottom: 1px solid var(--line); background: var(--paper); }
+  .kdna-studio-mobile-switch button { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 12px; border-bottom: 2px solid transparent; cursor: pointer; }
+  .kdna-studio-mobile-switch button[aria-pressed="true"] { color: var(--ink); border-color: var(--ink); font-weight: 550; }
+  .kdna-studio-mobile-switch button > span { font-size: var(--text-micro); color: var(--muted); }
+  .kdna-studio-columns { display: block; flex: 1; min-height: 0; }
+  .kdna-studio-dialogue,
+  .kdna-studio-candidate { height: 100%; }
+  .kdna-studio[data-pane="conversation"] .kdna-studio-candidate { display: none; }
+  .kdna-studio[data-pane="draft"] .kdna-studio-dialogue,
+  .kdna-studio[data-pane="preview"] .kdna-studio-dialogue { display: none; }
+  .kdna-studio-candidate { border-left: 0; }
+  .kdna-studio-top-status { display: none; }
 }
-@container (max-width:500px) {
-  .kdna-mode-shell .page-content-preserved { padding:70px 20px 25px; }
-  .kdna-mode-shell.kdna-studio-shell .page-content-preserved { padding:48px 0 0; }
-  .kdna-studio-home-composer { margin-top:23px; }
-  .kdna-studio-starts { grid-template-columns:1fr; }
-  .kdna-studio-starts>button { min-height:0; }
-  .kdna-studio-home-links { gap:12px; margin-top:19px; }
-  .kdna-studio-home-links button { font-size:11px; }
-  .kdna-studio-action { padding:5px; gap:0; }
-  .kdna-studio-action>span { display:none; }
-  .kdna-studio-dialogue-scroll { padding:20px; }
-  .kdna-studio-candidate { padding:23px 20px 35px; }
-  .kdna-studio-source-pair { gap:10px; }
-  .kdna-studio-composer-dock { padding:12px 16px; }
+
+@container (max-width: 560px) {
+  .kdna-studio-starts,
+  .kdna-studio-starts-6,
+  .kdna-entry-meta-row,
+  .kdna-ownership-cards,
+  .kdna-studio-source-pair { grid-template-columns: 1fr; }
+  .kdna-studio-starts > button { min-height: 0; }
+  .kdna-studio-action > span { display: none; }
 }
-@media (max-height:700px) {
-  .kdna-studio-home-composer { margin-top:20px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .kdna-studio-side-panel { animation: none; }
+  .kdna-studio-starts > button,
+  .kdna-studio-choices label { transition: none; }
 }
-@media (prefers-reduced-motion:reduce) { .kdna-studio-side-panel { animation:none; } .kdna-studio-starts>button,.kdna-studio-choices label { transition:none; } }
 
-/* The optional domain follows the creation intent; reference locations are opt-in. */
-.kdna-creation-domain {width:min(100%,650px);margin:0 auto 18px;text-align:left;font-size:13px;color:var(--muted);}
-.kdna-creation-domain > label {display:flex;align-items:center;justify-content:center;gap:12px;}
-.kdna-creation-domain select {max-width:60%;border:1px solid var(--line);border-radius:8px;padding:7px 28px 7px 10px;background:var(--panel);color:var(--ink);}
-.kdna-creation-domain details {margin-top:12px;border-top:1px solid var(--line);padding-top:10px;}
-.kdna-creation-domain summary {cursor:pointer;}
-.kdna-creation-domain details p {font-size:12px;margin:8px 0;}
-.kdna-creation-domain details label {display:flex;align-items:flex-start;gap:8px;margin:8px 0;color:var(--ink);overflow-wrap:anywhere;}
-.kdna-creation-domain small {display:block;color:var(--muted);}
-
-.rail-primary-button[data-testid="nav-kdna-create"][aria-current="page"] {background:var(--paper);}
-
-/* Explain the starting point before asking for input; returning drafts come first. */
-.kdna-studio-home.is-entry .kdna-studio-starts { margin-top:25px; }
-.kdna-studio-entry-input { max-width:700px; margin:0 auto; padding:clamp(18px,5vh,48px) 0 28px; }
-.kdna-studio-entry-input-intro { max-width:630px; color:var(--muted); font-size:14px; line-height:1.9; }
-.kdna-studio-entry-input .kdna-studio-home-composer { margin:22px auto 0; }
-.kdna-studio-entry-input .kdna-creation-domain { width:100%; }
-.kdna-studio-entry-input .kdna-creation-domain>label { justify-content:flex-start; }
-.kdna-studio-entry-boundary { max-width:700px; margin:10px auto 18px; color:var(--muted); font-size:11px; line-height:1.7; text-align:left; }
-.kdna-creation-focus { margin-top:12px; line-height:1.8; }
-.kdna-creation-focus strong { display:block; font-size:11px; font-weight:500; }
-.kdna-studio-home.has-drafts { display:flex; flex-direction:column; }
-.kdna-studio-home.has-drafts .kdna-studio-resume { width:min(100%,700px); margin:0 auto 32px; padding-top:0; border-top:0; }
-
-/* Deeper pages expose context and less frequent settings when they are needed. */
-.kdna-studio-start-context { margin:0 0 22px; color:var(--muted); font-size:12px; }
-.kdna-studio-start-context summary,.kdna-studio-edit-support summary,.kdna-studio-save-options summary,.kdna-studio-source-details summary { cursor:pointer; padding:9px 0; font-size:12px; color:var(--muted); line-height:1.6; }
-.kdna-studio-start-context .kdna-studio-intent { margin:8px 0 12px; background:transparent; padding:0; }
-.kdna-studio-choices { gap:0; border-top:1px solid var(--line); }
-.kdna-studio-choices label { border:0; border-bottom:1px solid var(--line); border-radius:0; padding:13px 8px; min-height:46px; align-items:flex-start; }
-.kdna-studio-choices input { position:static; opacity:1; width:15px; height:15px; margin:2px 0 0; flex-shrink:0; accent-color:var(--accent); }
-.kdna-studio-choices strong { font-size:13px; }
-.kdna-studio-topic-picker { border-block:1px solid var(--line); margin-bottom:24px; }
-.kdna-studio-topic-picker>summary { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:15px 0; cursor:pointer; font-size:13px; line-height:1.7; }
-.kdna-studio-topic-picker>summary span { min-width:0; }
-.kdna-studio-topic-picker>summary small { flex-shrink:0; font-size:11px; color:var(--muted); }
-.kdna-studio-topic-picker .kdna-studio-topic-list { border:0; margin:0; padding:0 0 12px; }
-.kdna-studio-source-details { margin:0 0 16px; }
-.kdna-studio-source-details .kdna-studio-source-note { border:0; padding:6px 0 0; margin-bottom:8px; }
-.kdna-studio-edit-support,.kdna-studio-save-options { border-top:1px solid var(--line); margin:5px 0 16px; }
-.kdna-studio-edit-support label,.kdna-studio-save-options label { display:block; margin:14px 0 8px; font-size:12px; color:var(--muted); }
-.kdna-studio-edit-support textarea { display:block; width:100%; margin-top:8px; }
-.kdna-studio-save-options input { width:100%; }
-
-.kdna-studio-topic-picker>summary small { display:flex; align-items:center; gap:7px; }
-.kdna-studio-topic-picker[open]>summary small svg { transform:rotate(180deg); }
-
-.kdna-studio-shell .kdna-workspace-content { height:100%; min-height:0; }
-
-/* Both KDNA entry and studio reuse the same minimal composer geometry. */
-.kdna-studio-space .assistant-composer .composer { border-radius:18px; }
-.kdna-studio-space .assistant-composer .composer:focus-within { border-color:var(--accent); }
-.kdna-studio-space .assistant-composer textarea:focus-visible { outline:none; }
+.kdna-save-panel-shell[hidden] { display: none; }

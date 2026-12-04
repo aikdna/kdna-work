@@ -169,7 +169,7 @@ describe("F-21 · 小字号只有两档：caption（正文级最小）与 micro�
     const transcriptTsx = readFileSync(resolve(SRC_DIR, "components/Transcript.tsx"), "utf8");
     expect(superAssistantCss).toMatch(/\.assistant-nav-label small\s*\{[^}]*font-size:\s*var\(--text-caption\)/s);
     expect(superAssistantCss).not.toMatch(/\.assistant-nav-label small\s*\{[^}]*font-size:\s*11px/s);
-    expect(transcriptTsx).toMatch(/gap-1\.5 text-micro leading-none text-faint/);
+    expect(transcriptTsx).toMatch(/gap-1\.5 text-micro leading-none text-muted/);
     // **负向（旧实现必红）**：那一行不许再是 `text-[10.5px]`。
     expect(transcriptTsx).not.toMatch(/gap-1\.5 text-\[10\.5px\] leading-none/);
   });

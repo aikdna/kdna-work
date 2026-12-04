@@ -2,13 +2,12 @@
 // Back) doesn't cover: the task list, triggering a manual run (POST .../run appends a run and opens
 // its live session), pausing via the enable toggle, and deleting. Seeded with one task.
 import { expect } from "@playwright/test";
-import { test } from "./fixtures";
+import { test, openWorkTool } from "./fixtures";
 
 async function openAutomations(page) {
   await page.goto("/");
-  await page.getByTestId("account-row").click();
-  await page.getByTestId("account-menu").getByRole("button", { name: "Automations", exact: true }).click();
-  await expect(page.getByText("Recurring tasks kdna work runs on a schedule.")).toBeVisible();
+  await openWorkTool(page, "nav-automations");
+  await expect(page.getByTestId("work-home-intro-automations")).toBeVisible();
 }
 
 test("lists a scheduled task with its schedule and run count", async ({ page }) => {
@@ -16,7 +15,8 @@ test("lists a scheduled task with its schedule and run count", async ({ page }) 
   const card = page.locator(".sched-card", { hasText: "Daily AI News" });
   await expect(card).toBeVisible();
   await expect(card).toContainText("Every day at ~5:40 PM");
-  await expect(card).toContainText("last running");
+  await expect(card).toContainText("1 runs");
+  await expect(card).toContainText("last In progress");
 });
 
 test("Run now triggers a manual run and opens its live session", async ({ page }) => {
@@ -32,9 +32,11 @@ test("Run now triggers a manual run and opens its live session", async ({ page }
 test("enable toggle pauses the task", async ({ page }) => {
   await openAutomations(page);
   await page.locator(".sched-card", { hasText: "Daily AI News" }).click();
-  await expect(page.getByText(/Active · next/)).toBeVisible();
+  const enabled = page.getByRole("checkbox", { name: "Enable automation" });
+  await expect(enabled).toBeChecked();
   // The checkbox is visually hidden behind a styled slider — click the label wrapper.
   await page.locator("label.switch").click();
+  await expect(enabled).not.toBeChecked();
   await expect(page.getByText("Paused", { exact: false })).toBeVisible();
 });
 
@@ -48,5 +50,6 @@ test("delete removes the task; deleting the last one shows the empty state", asy
 
   await page.locator(".sched-card", { hasText: "Weekly CRM digest" }).click();
   await page.getByRole("button", { name: /Delete/ }).click();
-  await expect(page.getByText(/No scheduled tasks yet/)).toBeVisible();
+  await expect(page.locator(".sched-card")).toHaveCount(0);
+  await expect(page.getByTestId("automation-templates")).toBeVisible();
 });

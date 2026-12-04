@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -6,7 +6,7 @@ import {
   type ProjectDetail as ProjectDetailData, type ProjectTaskDetail, type ProjectArtifactRecord, type ArtifactContent,
   type PreparedProjectFeedback, type ProjectTaskRun, type ProjectOwnerDelivery, type ProjectOwnerDeliveryDecision,
 } from "../api";
-import { PageBack, PageShell, PageTitle, PageRefresh } from "./PageShell";
+import { PageAction, PageActions, PageBack, PageShell, PageTitle, PageRefresh } from "./PageShell";
 import { Markdown } from "./Markdown";
 import { ArtifactViewer } from "./RightRail";
 import { Icon } from "./Icon";
@@ -31,8 +31,10 @@ type Props = {selection: {id:string; taskId?:string;recordSessionId?:string;open
   readingState?:MutableRefObject<ProjectReadingState>;onMember?:(id:string)=>void;onTitle?:(title:string)=>void;
   onComposeArtifact?:(record:ProjectArtifactRecord,source:string,taskTitle:string)=>void;
   onOpenRecord?:(target:RecordTarget)=>void;
+  onViewArtifact?:(source:string,path:string,record:ProjectArtifactRecord|undefined,taskTitle:string|undefined,protectedSource:boolean,backLabel:string)=>void;
+  teamControls?:ReactNode;
   /** A historical reading entrance stays read-only even if the fresh detail is now active. */
-  readOnly?:boolean;backLabel?:string;
+  readOnly?:boolean;backLabel?:string;floating?:boolean;
 };
 type OpenFile = {session:string; path:string; content:ArtifactContent|null; protectedSession:boolean;recordId?:string};
 const filename = (path:string) => path.split(/[\\/]/).pop() || path;
@@ -126,7 +128,7 @@ export function ProjectDetailView(props:Props) {
   return <ProjectDetail key={`${props.selection.id}:${props.selection.taskId || ""}:${props.selection.recordSessionId||""}:${props.selection.openKey||0}:${props.feedbackContextKey || ""}:${!!props.readOnly}`} {...props}/>;
 }
 
-function ProjectDetail({selection, onBack, onComposeFeedback,readingState,onMember,onTitle,onComposeArtifact,onOpenRecord,readOnly=false,backLabel}:Props) {
+function ProjectDetail({selection, onBack, onComposeFeedback,readingState,onMember,onTitle,onComposeArtifact,onOpenRecord,onViewArtifact,teamControls,readOnly=false,backLabel,floating=false}:Props) {
   const {t} = useTranslation();
   const [data,setData] = useState<ProjectDetailData|null>(null);
   const [error,setError] = useState("");
@@ -242,6 +244,12 @@ function ProjectDetail({selection, onBack, onComposeFeedback,readingState,onMemb
   const openFile = async(session:string|undefined,path:string,recordId?:string) => {
     if(readOnly&&!historyIdentityValid.current)return;
     if(!session) {setActionError(t("projectDetail.sourceUnavailable"));return;}
+    if(onViewArtifact){
+      const record=data?.project.artifacts.find(row=>row.id===recordId);
+      const title=data?.project.tasks.find(row=>row.id===record?.task_id)?.title;
+      onViewArtifact(session,path,record,title,!!data?.assistant_managed,t(taskId?"projectDetail.backReport":"projectDetail.backProject"));
+      return;
+    }
     const seq=++fileRequest.current;
     const protectedSession=!!data?.assistant_managed || !!file?.protectedSession;
     setFile({session,path,recordId,content:null,protectedSession});setError("");
@@ -341,8 +349,34 @@ function ProjectDetail({selection, onBack, onComposeFeedback,readingState,onMemb
   const activeRecord=file?.recordId?data?.project.artifacts.find(row=>row.id===file.recordId):undefined;
   const openedDraft=ownerDeliveries?.find(row=>row.artifact_id===file?.recordId&&row.attempt===file?.session);
   const activeNeeds = data ? activeProjectNeedsOf(data) : [];
-  const stateLabel=data?t(projectHomeStateKey(data)):"";
+  const stateKey = data ? projectHomeStateKey(data) : "";
+  const stateLabel = stateKey ? t(stateKey) : "";
   const needsYouLabel=activeNeeds.length?t("projects.needsYou",{count:activeNeeds.length}):"";
+  const pendingDrafts = ownerDeliveries?.filter(row => row.status === "pending" && !row.decision).length ?? 0;
+  const otherNeedsCount = activeNeeds.filter(item => item.kind !== "owner-delivery").length;
+  const projectTitle = data?.project.title || selection.title;
+  const home = !taskId && !file;
+  const navigation = data && home && (
+    <nav className="project-home-nav" aria-label={t("projectHome.title")}>
+      {PROJECT_HOME_SECTIONS.map(item => <button type="button" key={item}
+        aria-current={section === item ? "page" : undefined} onClick={() => setSection(item)}>
+        {t(floating && (item === "plan" || item === "artifacts") ? `projectHome.panel_${item}` : `projectHome.${item}`)}
+      </button>)}
+    </nav>
+  );
+  const panelHeader = floating && home ? <div className="project-panel-header">
+    {projectTitle && <h2 className="project-panel-name">{projectTitle}</h2>}
+    {data && <div className="project-panel-status">
+      {(!pendingDrafts || stateKey !== "projectDelivery.pendingHeading") && (
+        <span className="project-state-chip" data-testid="project-state-chip">{stateLabel}</span>
+      )}
+      {pendingDrafts > 0 && <button type="button" className="project-panel-attention" onClick={() => setSection("artifacts")}>
+        {t("projectHome.pendingDrafts", { count: pendingDrafts })}<Icon name="chevronRight" size={13}/>
+      </button>}
+      {otherNeedsCount > 0 && <span className="project-needs-you">{t("projects.needsYou", { count: otherNeedsCount })}</span>}
+    </div>}
+    {navigation}
+  </div> : undefined;
   const deliverableStacks = (data as (ProjectDetailData & { deliverable_stacks?: DeliverableStack[] }) | null)?.deliverable_stacks;
   const openTask=(id:string)=>{setRevisionFromOwner(null);setTaskId(id);setActionError("");};
   const recordDecision=(projectId:string,row:ProjectOwnerDelivery,receipt:ProjectOwnerDeliveryDecision)=>{
@@ -354,20 +388,21 @@ function ProjectDetail({selection, onBack, onComposeFeedback,readingState,onMemb
         needs_you:previous.needs_you.filter(item=>item.kind!=="owner-delivery"||item.id!==row.artifact_id)};
     });
   };
-  return <div className="project-home-root" ref={pageRef} data-project-id={selection.id} data-read-only={readOnly?"true":"false"} onScrollCapture={event=>{const target=event.target as HTMLElement;if(readingState&&target.classList.contains("page-scroll"))readingState.current={...readingState.current,scrolls:{...readingState.current.scrolls,[location]:target.scrollTop}};}}><PageShell testId="project-detail" className="project-home-shell"
+  return <div className="project-home-root" ref={pageRef} data-project-id={selection.id} data-read-only={readOnly?"true":"false"} onScrollCapture={event=>{const target=event.target as HTMLElement;if(readingState&&target.classList.contains("page-scroll"))readingState.current={...readingState.current,scrolls:{...readingState.current.scrolls,[location]:target.scrollTop}};}}><PageShell testId="project-detail" className="project-home-shell" subnav={panelHeader}
     /* 标题行＝项目名 ＋ **状态 chip** ＋ `需要你 N`（**有事才出**）＋ 右端 `⋯`（定稿 §11.1 / 规格 §1.13）。
        chip 与"需要你"放在标题行的 **trail 端**（与标题同一行、但不进标题的可访问名 ⇒ 标题仍只读项目名）；
        生命周期沿用项目状态，项目的待验收数来自已登记稿件；`已归档` 复用既有
        `projects.archivedTag`，不另立同义词。⚠️ 右端 `⋯`（身份与职责只读浮层）**依赖批次 3 的右栏重排**
        （身份要从右栏移出来），本批不做 ⇒ 见回报"依赖 X"。 */
-    trail={data && !file ? <span className="project-title-row">
+    trail={!floating && data && !file ? <span className="project-title-row">
       <span className="project-state-chip" data-testid="project-state-chip">{stateLabel}</span>
       {!!needsYouLabel && <span className="project-needs-you" data-testid="project-needs-you">{needsYouLabel}</span>}
     </span> : undefined}>
     <PageTitle>{file ? [filename(file.path),openedDraft?t(...ownerDeliveryVersion(openedDraft)):""].filter(Boolean).join(" · ")
-      : data?.project.title || selection.title || t("projectHome.title")}</PageTitle>
-    {(onBack || taskId || file) && <PageBack label={!taskId&&!file&&backLabel?backLabel:t(file && taskId ? "projectDetail.backReport" : taskId || file ? "projectDetail.backProject" : "subpages.backWork")} onClick={back} testId="project-detail-back"/>}
+      : floating && home ? t("projectHome.title") : projectTitle || t("projectHome.title")}</PageTitle>
+    {(!home || (!floating && onBack)) && <PageBack label={home && backLabel ? backLabel : t(file && taskId ? "projectDetail.backReport" : home ? "subpages.backWork" : "projectDetail.backProject")} onClick={back} testId="project-detail-back"/>}
     <PageRefresh label={t("common.refresh")} onClick={()=>{if(file&&data&&!error) void openFile(file.session,file.path,file.recordId);else load();}} disabled={loading} testId="project-detail-refresh"/>
+    {floating && onBack && <PageActions><PageAction label={backLabel || t("common.close")} onClick={onBack} data-testid="project-panel-close"><Icon name="x" size={16}/></PageAction></PageActions>}
     {!data ? <div className="project-detail-content">{error?<p role="alert" className="project-detail-error">{error}</p>:<p role="status">{t("common.loading")}</p>}</div> : file ? <div className="project-file" key={`${file.session}:${file.path}`}>
       <details className="project-detail-fold" data-testid="project-file-version">
         <summary>{t("projectDetail.followupVersion")}</summary>
@@ -389,26 +424,27 @@ function ProjectDetail({selection, onBack, onComposeFeedback,readingState,onMemb
     </div> : <div className="project-detail-content">
       {/* Narrow viewers keep navigation/title/actions in the strip; the same project facts
           remain readable in the scrolling body, without hiding another PageShell's actions. */}
-      <div className="project-status-inline" data-testid="project-status-inline">
+      {!floating && <div className="project-status-inline" data-testid="project-status-inline">
         <span className="project-state-chip">{stateLabel}</span>
         {!!needsYouLabel&&<span className="project-needs-you">{needsYouLabel}</span>}
-      </div>
+      </div>}
       {error && <p role="alert" className="project-detail-error">{error}</p>}
       {actionErrorText && !retryShown && <p role="alert" className="project-detail-error">{actionErrorText}</p>}
       {loading && !data && <p role="status">{t("common.loading")}</p>}
       {data && taskId && !task && <p role="status">{t("projectDetail.taskUnavailable")}</p>}
       {data && !taskId && <>
-        <nav className="project-home-nav" aria-label={t("projectHome.title")}>{PROJECT_HOME_SECTIONS.map(item=><button type="button" key={item} aria-current={section===item?"page":undefined} onClick={()=>setSection(item)}>{t(`projectHome.${item}`)}</button>)}</nav>
+        {!floating && navigation}
         <ProjectHomeContent data={data} section={section} deliverableStacks={deliverableStacks} onTask={openTask} onMember={onMember} onArtifact={openRegistered}
-          onDraft={openDraft} onReview={openDeliveryReview}
+          onDraft={openDraft} onReview={openDeliveryReview} onNavigate={floating ? setSection : undefined}
           onTogglePause={()=>void togglePause()} onDecision={recordDecision} busy={busy||loading} readOnly={readOnly}/>
+        {section === "settings" && teamControls}
         {!readOnly && !data.assistant_managed && data.project.status!=="archived" && <button className="project-text-action" onClick={()=>setFeedback(true)}>{t("projects.feedbackOpen")}</button>}
       </>}
       {task && data && <>
         <header className="project-task-heading"><p>{t(deliveryTaskStatusKey(task,ownerDeliveries),{defaultValue:task.status})} · {data.members.find(m=>m.id===task.assignee)?.name || t("projectDetail.unassigned")}</p><h2>{task.title}</h2></header>
         <ProjectOwnerDeliveries key={`drafts:${task.id}`} data={data} rows={taskDrafts} deliverableStacks={deliverableStacks}
           onTask={openTask} onArtifact={openRegistered} onDraft={openDraft} onReview={openDeliveryReview}
-          onDecision={recordDecision} readOnly={readOnly} loading={busy||loading}
+          onDecision={recordDecision} readOnly={readOnly} loading={busy||loading} panel={floating}
           onRevise={data.assistant_managed?undefined:(row,trigger)=>{trigger.focus();setRevisionFromOwner({...row});}}/>
         {/* 合格线（判据）＋独立复查结论＝**屏上第一眼可见的一格数据**（Owner 定位清单第 1 条着力点：
             "唯一别家没有的字段；若在界面上是'要展开才找得到'的折叠，就等于没做"）。

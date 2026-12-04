@@ -45,6 +45,8 @@ def register_subagent_routes(app, manager) -> None:
     def subagents_list(session_id: str = "") -> dict[str, Any]:
         s = store(session_id)
         if s is None:
+            if not session_id:
+                return {"ok": True, "subagents": [], "workspace": None}
             return {"ok": False, "error": "no workspace configured"}
         return {"ok": True, "subagents": s.list()}
 

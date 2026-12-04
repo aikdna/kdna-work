@@ -50,6 +50,8 @@ class ReadingProject:
                 turn, self.controller_turn = self.controller_turn, None
                 return turn
             return AssistantTurn(text="已委派，完成独立检查后请看当前稿。")
+        if messages[0].get("content", "").startswith("你是这个项目唯一的负责人。"):
+            return AssistantTurn(text="请编写通知，保存原稿，并由独立检查成员核对时间和地点。")
         assert self.worker_turns, "unexpected repeat of project worker or independent review"
         return self.worker_turns.popleft()
 

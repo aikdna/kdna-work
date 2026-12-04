@@ -246,11 +246,11 @@ def test_tool_pool_and_prune_constants_are_untouched(tmp_path):
 
     default = _engine(tmp_path, "pool-default")
     # **第 110 件起 W33 默认开** ⇒ 默认池 95（94 原生 ＋ 取回那件）；**一件都没被删**。
-    assert len(default.registry.schemas()) == 97         # 94 原生 ＋ 取回那件 ＋ find_symbol ＋ office_document
+    assert len(default.registry.schemas()) == 100        # **一件都没被删**
     assert default.registry.get("read_tool_output") is not None
 
     on = _engine(tmp_path, "pool-on", truncate_layer="true")
-    assert len(on.registry.schemas()) == 97               # 94 ＋ 取回那件 ＋ find_symbol ＋ office_document
+    assert len(on.registry.schemas()) == 100              # **一件都没被删**
     assert on.registry.get("read_tool_output") is not None
     assert (PRUNE_MINIMUM, PRUNE_PROTECT, PRUNE_PROTECTED_TOOLS) == (20_000, 40_000, ("skill",))
     assert TOOL_OUTPUT_MAX_CHARS == 2_000                  # **W33 那层一个字没改**
@@ -307,7 +307,7 @@ def test_truncate_alone_keeps_every_baseline_tool_and_adds_only_the_retriever(tm
     base_schemas = both_off.registry.schemas()
     baseline = {s.get("function", {}).get("name") for s in base_schemas}
     # **同批迁移（第 209 件）**：基线由 95 → 96（＋ `find_symbol`）⇒ 截断层显式关时是 **95**。
-    assert len(base_schemas) == 96 and "read_tool_output" not in baseline
+    assert len(base_schemas) == 99 and "read_tool_output" not in baseline
 
     trunc_only = _engine(tmp_path, "pool-trunc", tool_output_spill="false",
                          truncate_layer="true")

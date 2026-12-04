@@ -3,12 +3,11 @@
 // the tool list behind a collapsed disclosure; Connect opens the same modal as
 // the list's pill (which itself must NOT navigate).
 import { expect } from "@playwright/test";
-import { test } from "./fixtures";
+import { test, openWorkTool } from "./fixtures";
 
 async function openConnectors(page) {
   await page.goto("/");
-  await page.getByTestId("account-row").click();
-  await page.getByTestId("account-menu").getByRole("button", { name: "Connectors", exact: true }).click();
+  await openWorkTool(page, "nav-connectors");
 }
 
 test("available row opens the pre-connect detail page", async ({ page }) => {
@@ -42,7 +41,7 @@ test("detail Connect opens the modal; the list pill skips navigation", async ({ 
 
   // Back on the list, the pill goes straight to the modal — no detail page.
   await page.getByTestId("connectors-breadcrumb").click();
-  await page.getByTestId("connector-gmail").getByRole("button", { name: "Connect" }).click();
+  await page.getByRole("button", { name: "Connect Gmail", exact: true }).click();
   await expect(page.getByTestId("add-connection-modal")).toBeVisible();
   await expect(page.getByTestId("available-detail")).not.toBeVisible();
 });

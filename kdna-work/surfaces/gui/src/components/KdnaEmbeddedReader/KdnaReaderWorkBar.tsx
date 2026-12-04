@@ -1,18 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  libraryProtectedImport,
-  type LibraryAssetEntry,
-  type ProtectedCreateResult,
-} from "../../api";
+import type { LibraryAssetEntry } from "../../api";
 import {
   listTasksUsingAsset,
   type AssetTaskAttributionResult,
   type AssetTaskRerunPayload,
 } from "../../api/kdnaFeedback";
-import { pickAssetFile } from "../../tauri";
 import type { AssetView, JudgmentView, WholeView } from "../../kdna-reader-core";
-import { personalErrorKey } from "../KdnaPersonalCopy";
 import { Icon } from "../Icon";
 import type {
   ReaderRevisionContext,
@@ -21,14 +15,10 @@ import type {
 } from "./kdnaReaderTypes";
 
 /**
- * Work's four exclusive superset actions above the reading stage:
- *   1. Start task with this judgment -> upgraded `startTaskWithJudgment`
- *   2. Revise new version -> opens Work's authoring/revision flow
- *   3. Add to personal encrypted vault -> re-wraps external password `.kdna`
- *      via `POST /v1/library/protected-import` (zero plaintext on disk) or
- *      opens `KdnaPersonalSavePanel` for public assets
- *   4. Tasks using this version -> queries `GET /v1/kdna/attribution/asset-tasks`
- *      and supports `onRerunTask`
+ * Focused Work action bar inside the Embedded Reader:
+ *   - Primary CTA: start a task with this judgment (or asset)
+ *   - Compact `⋯` overflow menu: revise new version, tasks using this version
+ *   - Optional leadingSlot (e.g. inline View Style quick switcher on 3D view)
  */
 export function KdnaReaderWorkBar({
   asset,
@@ -36,10 +26,11 @@ export function KdnaReaderWorkBar({
   currentJudgment,
   currentSectionTitle,
   descriptor,
+  compact = false,
+  inJudgmentMode,
+  leadingSlot,
   onStartTaskWithJudgment,
   onReviseAsset,
-  onSavePublicToVault,
-  onImportedToVault,
   onRerunTask,
 }: {
   asset: AssetView;
@@ -47,6 +38,9 @@ export function KdnaReaderWorkBar({
   currentJudgment: JudgmentView | null;
   currentSectionTitle?: string;
   descriptor: ReaderSourceDescriptor;
+  compact?: boolean;
+  inJudgmentMode?: boolean;
+  leadingSlot?: ReactNode;
   onStartTaskWithJudgment?: (
     assetRef: { path: string; name: string },
     options?: StartTaskJudgmentOptions,
@@ -62,32 +56,39 @@ export function KdnaReaderWorkBar({
       ? descriptor.entry
       : undefined;
   const isVaultAsset = descriptor.kind === "library-protected";
-  const isExternalProtected =
-    (descriptor.kind === "selection" || descriptor.kind === "bytes") && asset.protected === true;
+  const isJudgmentScope = inJudgmentMode ?? Boolean(currentJudgment);
 
+  const [moreOpen, setMoreOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [tasksState, setTasksState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [attribution, setAttribution] = useState<AssetTaskAttributionResult | null>(null);
-
-  const [vaultDrawerOpen, setVaultDrawerOpen] = useState(false);
-  const [rewrapPath, setRewrapPath] = useState<string>(
-    descriptor.kind === "selection" || descriptor.kind === "bytes" ? descriptor.sourcePath || "" : "",
-  );
-  const [rewrapPassword, setRewrapPassword] = useState("");
-  const [rewrapLabel, setRewrapLabel] = useState("");
-  const [rewrapBusy, setRewrapBusy] = useState(false);
-  const [rewrapError, setRewrapError] = useState("");
-  const [rewrapResult, setRewrapResult] = useState<ProtectedCreateResult | null>(null);
-  const [copiedRecovery, setCopiedRecovery] = useState(false);
+  const moreWrapRef = useRef<HTMLDivElement | null>(null);
   const aliveRef = useRef(true);
 
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
-      setRewrapPassword("");
     };
   }, []);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (moreWrapRef.current && !moreWrapRef.current.contains(event.target as Node)) {
+        setMoreOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMoreOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [moreOpen]);
 
   const assetId = libraryEntry?.asset_id || asset.id;
   const assetVersion = libraryEntry?.version || asset.version;
@@ -110,6 +111,7 @@ export function KdnaReaderWorkBar({
   }, [assetId, assetVersion]);
 
   const handleToggleTasks = () => {
+    setMoreOpen(false);
     const next = !tasksOpen;
     setTasksOpen(next);
     if (next && (tasksState === "idle" || tasksState === "error")) {
@@ -136,6 +138,7 @@ export function KdnaReaderWorkBar({
   };
 
   const handleRevise = () => {
+    setMoreOpen(false);
     onReviseAsset?.({
       asset,
       whole,
@@ -144,104 +147,36 @@ export function KdnaReaderWorkBar({
     });
   };
 
-  const handleAddToVaultClick = () => {
-    if (isExternalProtected) {
-      setVaultDrawerOpen((prev) => {
-        if (prev) setRewrapPassword("");
-        return !prev;
-      });
-      setRewrapError("");
-      setRewrapResult(null);
-      return;
-    }
-    if (onSavePublicToVault) {
-      onSavePublicToVault({
-        asset,
-        whole,
-        currentJudgment,
-        libraryEntry,
-      });
-      return;
-    }
-    setVaultDrawerOpen((prev) => {
-      if (prev) setRewrapPassword("");
-      return !prev;
-    });
-  };
-
-  const handlePickRewrapFile = async () => {
-    const chosen = await pickAssetFile();
-    if (aliveRef.current && chosen) {
-      setRewrapPath(chosen);
-      setRewrapError("");
-    }
-  };
-
-  const handleSubmitRewrap = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (rewrapBusy || !rewrapPath.trim() || !rewrapPassword) return;
-    setRewrapBusy(true);
-    setRewrapError("");
-    const pwd = rewrapPassword;
-    try {
-      const out = await libraryProtectedImport({
-        path: rewrapPath.trim(),
-        password: pwd,
-        label: rewrapLabel.trim() || undefined,
-        rewrap_to_vault: true,
-      });
-      if (!aliveRef.current) return;
-      if (!out?.ok) {
-        setRewrapPassword("");
-        setRewrapError(t(personalErrorKey(out?.code)));
-        return;
-      }
-      setRewrapPassword("");
-      setRewrapResult(out);
-      if (out.entry) onImportedToVault?.(out.entry);
-    } catch {
-      if (aliveRef.current) {
-        setRewrapPassword("");
-        setRewrapError(t("kdnaPersonal.errors.KDNA_PROTECTION_UNKNOWN"));
-      }
-    } finally {
-      if (aliveRef.current) {
-        setRewrapPassword("");
-        setRewrapBusy(false);
-      }
-    }
-  };
-
-  const copyRecovery = async (code: string) => {
-    try {
-      await navigator.clipboard.writeText(code);
-      if (aliveRef.current) setCopiedRecovery(true);
-    } catch {
-      if (aliveRef.current) setCopiedRecovery(false);
-    }
-  };
-
   const taskCount = attribution?.tasks?.length ?? 0;
 
   return (
     <section
-      className="kdna-reader-workbar"
+      className={`kdna-reader-workbar${compact ? " is-compact" : ""}`}
       aria-label={t("kdnaReader.workBarAria")}
       data-testid="kdna-reader-workbar"
     >
       <div className="kdna-reader-workbar-row">
-        <div className="kdna-reader-workbar-meta">
-          <h2 className="kdna-reader-asset-title">{asset.title || asset.id}</h2>
-          {assetVersion && <span className="kdna-reader-pill">v{assetVersion}</span>}
-          {(asset.protected || isVaultAsset) && (
+        {!compact && (
+          <div className="kdna-reader-workbar-meta">
+            <h2 className="kdna-reader-asset-title">{asset.title || asset.id}</h2>
+            {assetVersion && <span className="kdna-reader-pill">v{assetVersion}</span>}
+            {(asset.protected || isVaultAsset) && (
+              <span className="kdna-reader-pill is-accent" data-testid="kdna-reader-protected-badge">
+                <Icon name="shield" size={12} />
+                {t("kdnaReader.protectedBadge")}
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className="kdna-reader-workbar-actions">
+          {compact && (asset.protected || isVaultAsset) && (
             <span className="kdna-reader-pill is-accent" data-testid="kdna-reader-protected-badge">
               <Icon name="shield" size={12} />
               {t("kdnaReader.protectedBadge")}
             </span>
           )}
-        </div>
-
-        <div className="kdna-reader-workbar-actions">
+          {leadingSlot}
           {onStartTaskWithJudgment && (
             <button
               type="button"
@@ -250,144 +185,61 @@ export function KdnaReaderWorkBar({
               onClick={handleStartTask}
             >
               <Icon name="play" size={13} />
-              {t("kdnaReader.actionStartTask")}
+              {isJudgmentScope
+                ? t("kdnaReader.actionStartTask")
+                : t("kdnaReader.actionStartTaskAsset")}
             </button>
           )}
 
-          {onReviseAsset && (
+          <div className="kdna-reader-more-wrap" ref={moreWrapRef}>
             <button
               type="button"
-              className="kdna-reader-btn"
-              data-testid="kdna-reader-action-revise"
-              onClick={handleRevise}
+              className={`kdna-reader-btn kdna-reader-more-trigger${moreOpen || tasksOpen ? " is-active" : ""}`}
+              aria-expanded={moreOpen}
+              aria-label={t("kdnaReader.actionMore")}
+              title={t("kdnaReader.actionMore")}
+              data-testid="kdna-reader-action-more"
+              onClick={() => setMoreOpen((prev) => !prev)}
             >
-              <Icon name="pencil" size={13} />
-              {t("kdnaReader.actionRevise")}
+              <Icon name="moreHorizontal" size={15} />
             </button>
-          )}
-
-          {!isVaultAsset && (
-            <button
-              type="button"
-              className="kdna-reader-btn"
-              data-testid="kdna-reader-action-add-vault"
-              onClick={handleAddToVaultClick}
-            >
-              <Icon name="shield" size={13} />
-              {t("kdnaReader.actionAddVault")}
-            </button>
-          )}
-
-          <button
-            type="button"
-            className="kdna-reader-btn"
-            aria-expanded={tasksOpen}
-            data-testid="kdna-reader-action-asset-tasks"
-            onClick={handleToggleTasks}
-          >
-            <Icon name="clock" size={13} />
-            {t("kdnaReader.actionAssetTasks")}
-            {tasksState === "ready" && (
-              <span className="kdna-reader-pill">{taskCount}</span>
-            )}
-          </button>
-        </div>
-      </div>
-
-      {vaultDrawerOpen && (
-        <div className="kdna-reader-drawer" data-testid="kdna-reader-vault-drawer">
-          <div className="kdna-reader-drawer-head">
-            <h4>{t("kdnaReader.vaultRewrapTitle")}</h4>
-            <button
-              type="button"
-              className="kdna-reader-btn"
-              onClick={() => {
-                setRewrapPassword("");
-                setVaultDrawerOpen(false);
-              }}
-            >
-              {t("kdnaReader.close")}
-            </button>
-          </div>
-          <p className="reading-note">{t("kdnaReader.vaultRewrapHint")}</p>
-
-          {rewrapResult?.ok ? (
-            <div data-testid="kdna-reader-vault-success">
-              <p>{t("kdnaReader.vaultRewrapSuccess")}</p>
-              {typeof rewrapResult.recovery_code === "string" && rewrapResult.recovery_code && (
-                <div>
-                  <p className="reading-note">{t("kdnaReader.vaultRewrapRecoveryOnce")}</p>
-                  <code data-testid="kdna-reader-vault-recovery">{rewrapResult.recovery_code}</code>{" "}
+            {moreOpen && (
+              <div
+                className="kdna-reader-overflow-menu"
+                role="menu"
+                aria-label={t("kdnaReader.actionMore")}
+                data-testid="kdna-reader-more-menu"
+              >
+                {onReviseAsset && (
                   <button
                     type="button"
-                    className="kdna-reader-btn"
-                    onClick={() => void copyRecovery(rewrapResult.recovery_code as string)}
+                    role="menuitem"
+                    className="kdna-reader-overflow-item"
+                    data-testid="kdna-reader-action-revise"
+                    onClick={handleRevise}
                   >
-                    {copiedRecovery ? t("kdnaReader.vaultRewrapCopied") : t("kdnaReader.vaultRewrapCopy")}
+                    <Icon name="pencil" size={13} />
+                    <span>{t("kdnaReader.actionRevise")}</span>
                   </button>
-                </div>
-              )}
-            </div>
-          ) : (
-            <form onSubmit={(event) => void handleSubmitRewrap(event)}>
-              <div className="kdna-reader-workbar-actions">
+                )}
                 <button
                   type="button"
-                  className="kdna-reader-btn"
-                  disabled={rewrapBusy}
-                  onClick={() => void handlePickRewrapFile()}
-                  data-testid="kdna-reader-vault-pick"
+                  role="menuitem"
+                  className="kdna-reader-overflow-item"
+                  data-testid="kdna-reader-action-asset-tasks"
+                  onClick={handleToggleTasks}
                 >
-                  {t("kdnaReader.vaultRewrapPick")}
-                </button>
-                {rewrapPath && (
-                  <span className="reading-note">
-                    {rewrapPath.split(/[\\/]/).pop()}
-                  </span>
-                )}
-              </div>
-              <label className="kdna-unlock-field">
-                <span>{t("kdnaReader.vaultRewrapPassword")}</span>
-                <input
-                  type="password"
-                  value={rewrapPassword}
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={rewrapBusy}
-                  onChange={(event) => setRewrapPassword(event.target.value)}
-                  data-testid="kdna-reader-vault-password"
-                />
-              </label>
-              <label className="kdna-unlock-field">
-                <span>{t("kdnaReader.vaultRewrapLabel")}</span>
-                <input
-                  type="text"
-                  maxLength={200}
-                  value={rewrapLabel}
-                  disabled={rewrapBusy}
-                  onChange={(event) => setRewrapLabel(event.target.value)}
-                  data-testid="kdna-reader-vault-label"
-                />
-              </label>
-              {rewrapError && (
-                <p className="kdna-reader-status-banner is-error" role="alert" data-testid="kdna-reader-vault-error">
-                  {rewrapError}
-                </p>
-              )}
-              <div className="kdna-unlock-actions">
-                <button
-                  type="submit"
-                  className="kdna-reader-btn is-primary"
-                  disabled={rewrapBusy || !rewrapPath.trim() || !rewrapPassword}
-                  data-testid="kdna-reader-vault-submit"
-                >
-                  {rewrapBusy ? t("kdnaReader.vaultRewrapBusy") : t("kdnaReader.vaultRewrapSubmit")}
+                  <Icon name="clock" size={13} />
+                  <span>{t("kdnaReader.actionAssetTasks")}</span>
+                  {tasksState === "ready" && (
+                    <span className="kdna-reader-pill">{taskCount}</span>
+                  )}
                 </button>
               </div>
-            </form>
-          )}
+            )}
+          </div>
         </div>
-      )}
+      </div>
 
       {tasksOpen && (
         <div className="kdna-reader-drawer" data-testid="kdna-reader-tasks-drawer">

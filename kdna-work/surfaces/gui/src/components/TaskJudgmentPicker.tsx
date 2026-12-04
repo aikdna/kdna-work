@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { getTasks, libraryAssets, libraryNativeRead, type LibraryAssetEntry, type LibraryNativeRead, type TaskJudgmentSelection } from "../api";
+import { getTasks, libraryAssets, libraryNativeRead, type LibraryAssetEntry, type LibraryNativeRead, type TaskJudgmentPayload, type TaskJudgmentSelection } from "../api";
 import {
   isProtectedEntry,
   isZhLocale,
@@ -28,6 +28,8 @@ const ASSET_SOURCES = new Map([
   ["local", "tasks.createAssetLocalSource"],
   ["work-authoring", "tasks.createAssetWorkSource"],
   ["work-revision", "tasks.createAssetWorkSource"],
+  ["builtin", "workJudgment.builtinTag"],
+  ["bundled", "workJudgment.builtinTag"],
 ]);
 const SELECTION_ERRORS = new Map([
   ["KDNA_TASK_SELECTION_INVALID", "tasks.createSelectRequired"],
@@ -73,12 +75,15 @@ const PICKER_PROTECTED_COPY = {
 } as const;
 
 export type TaskJudgmentChoice = TaskJudgmentSelection | "none";
+export type WorkJudgmentChoice = TaskJudgmentPayload;
 export type TaskJudgmentDraft = {
-  choice: TaskJudgmentChoice;
+  choice: WorkJudgmentChoice;
   asset?: LibraryAssetEntry;
+  assets?: LibraryAssetEntry[];
   assetTitle?: string;
   judgmentTitles?: string[];
   protectedAuthorization?: ProtectedTaskAuthorizationRequest | null;
+  protectedAuthorizations?: ProtectedTaskAuthorizationRequest[] | null;
 };
 
 export function taskJudgmentErrorKey(code?: string): string | undefined {
@@ -185,7 +190,10 @@ export function TaskJudgmentPicker({
 
   const loadAssets = () => {
     setAssets(loading());
-    const mainPromise = libraryAssets();
+    const mainPromise = libraryAssets({
+      includeBuiltin: true,
+      lang: zh ? "zh-CN" : "en",
+    });
     const hiddenPromise = allowProtected && includeHiddenProtected
       ? listProtectedPersonalAssets().catch(() => ({ ok: false, assets: [] as LibraryAssetEntry[] }))
       : Promise.resolve({ ok: true, assets: [] as LibraryAssetEntry[] });

@@ -1204,8 +1204,8 @@ export function MemoryPreferencesView({
           <p className="mpv-boundary-desc">
             {copy(
               "memoryCenter.kdnaBoundaryDesc",
-              "偏好与记忆用于记住你的沟通风格与日常参考；涉及专业审查口径、可复用规范与团队判断资产，请在 KDNA 判断资产库中管理。",
-              "Preferences & memory capture your communication style and everyday context. For reusable domain standards and formal review criteria, manage them in the KDNA judgment asset library.",
+              "偏好与记忆用于记住你的沟通风格与日常参考；涉及专业审查口径、可复用规范与团队判断资产，请在 KDNA 判断库中管理。",
+              "Preferences & memory capture your communication style and everyday context. For reusable domain standards and formal review criteria, manage them in the KDNA judgment library.",
             )}
           </p>
         </div>
@@ -1217,7 +1217,7 @@ export function MemoryPreferencesView({
             data-testid="memory-open-kdna-library"
           >
             <Icon name="diamond" size={14} />
-            <span>{copy("memoryCenter.openKdnaLibrary", "前往 KDNA 判断资产库", "Open KDNA judgment library")}</span>
+            <span>{copy("memoryCenter.openKdnaLibrary", "前往 KDNA 判断库", "Open KDNA judgment library")}</span>
           </button>
         )}
       </section>

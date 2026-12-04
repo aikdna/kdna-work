@@ -4,8 +4,7 @@
 #   1. PyInstaller-bundle the server into a standalone onedir folder (no venv at runtime).
 #   2. Stage it at binaries/sidecar/ for Tauri's `resources` slot (+ sign its Mach-Os).
 #   3. `tauri build --bundles app` → kdna work.app (resources are copied in).
-#   4. Wrap the .app in a compressed .dmg via hdiutil (reliable + headless; Tauri's own
-#      bundle_dmg.sh uses Finder AppleScript and fails in non-interactive sessions).
+#   4. Build the compressed .dmg and its Finder layout with dmgbuild.
 #
 # Prerequisites (mirrors build_windows.ps1's header):
 #   - Rust (rustup) + Node/npm, and the GUI deps installed (npm ci in surfaces/gui).
@@ -13,7 +12,7 @@
 #   - --native-bundle PATH or COWORKER_KDNA_NATIVE_BUNDLE pointing to the pinned
 #     runtime created by packaging/prepare_kdna_native.py.
 #   - --profile invitation excludes the Telegram listener SDK. The default is full.
-#   - A Python venv at .venv (repo root) with this package installed editable, plus the
+#   - A Python venv at kdna-work/.venv with this package installed editable, plus the
 #     build dependencies, from kdna-work:
 #       python3 -m venv .venv
 #       .venv/bin/pip install -e '.[bedrock]' pyinstaller tzdata typer
@@ -23,15 +22,15 @@
 #     (aisuite installs like any other dependency — git-pinned in pyproject.toml.)
 #
 # SIGNING: set APPLE_SIGNING_IDENTITY to a "Developer ID Application: … (TEAMID)" identity and
-# `tauri build` signs the .app + the bundled sidecar with it. Left unset → UNSIGNED (first launch
-# needs right-click → Open).
+# `tauri build` signs the app and bundled sidecar with it. Builds without a
+# Developer ID identity are for local development.
 #
 # NOTARIZATION (step 5, runs only when the identity is set): signs the .dmg CONTAINER, submits
 # to Apple's notary service, staples the ticket, and verifies with spctl. Signing alone is NOT
 # enough for public downloads — un-notarized apps get macOS's "Apple could not verify… Move to
 # Trash?" dialog. Auth is an App Store Connect API key via NOTARYTOOL_API_KEY_PATH /
-# NOTARYTOOL_API_KEY_ID / NOTARYTOOL_API_ISSUER_ID — exported, or in $OCW_NOTARY_ENV, or in
-# `.ocw-notary.env` one directory ABOVE the repo (shared by every clone/worktree on a machine).
+# NOTARYTOOL_API_KEY_ID / NOTARYTOOL_API_ISSUER_ID — exported by the release environment
+# or supplied in an explicitly selected $OCW_NOTARY_ENV file.
 # Vars missing → the DMG is still produced, with a loud warning.
 #
 # THAT ENV FILE IS A CONVENIENCE, NOT A CREDENTIAL STORE: it is gitignored (repo-root
@@ -81,14 +80,14 @@ if ! "$PLATFORM/.venv/bin/python" -c 'from argon2.low_level import hash_secret_r
   echo "Protected KDNA files need the KDNA Python SDK and Argon2. From kdna-work, run: .venv/bin/pip install -e '../vendor/kdna-python-sdk[argon2]'" >&2
   exit 1
 fi
-# The .app bundle is named after productName ("kdna work") — NOT the old
-# "OpenWorker" label (fork rebrand; a stale APP here made the DMG staging look
-# for a bundle that no longer exists). The filename slugs the space away.
-APP="kdna work"
+if ! "$PLATFORM/.venv/bin/python" -c 'import dmgbuild'; then
+  echo "Install the pinned DMG tools with kdna-work/.venv/bin/pip install --require-hashes -r kdna-work/packaging/macos-dmg-requirements.txt" >&2
+  exit 1
+fi
+APP="$(node -p "require('$GUI/src-tauri/tauri.conf.json').productName")"
 APP_SLUG="kdna-work"
-# Single source of truth for the version: tauri.conf.json (also stamps the bundle).
 VERSION="$(node -p "require('$GUI/src-tauri/tauri.conf.json').version")"
-TRIPLE="$(rustc -vV | sed -n 's/host: //p')"   # e.g. aarch64-apple-darwin
+TRIPLE="$(rustc -vV | sed -n 's/host: //p')"
 ARCH="${TRIPLE%%-*}"
 
 # CI keychain bootstrap: on a fresh runner the Developer ID cert exists only as the
@@ -195,27 +194,11 @@ echo "==> [3/5] tauri build (.app)"
 if [ -n "${APPLE_CERTIFICATE:-}" ]; then
   unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
 fi
-# Auto-update artifacts (.app.tar.gz + minisign .sig): produced only when the updater
-# signing key is available. Sources, in order: the env (CI secret
-# TAURI_SIGNING_PRIVATE_KEY), scripts/setup_updater_key.sh (the `pass` store — the
-# source of truth for the secret key), then `.ocw-updater.env` one directory above
-# the repo (legacy local convention, same shape as the notary env; gitignored —
-# never commit it, `pass` is the source of truth).
-# Keyless builds skip the overlay entirely so dev builds keep working; keyless
-# RELEASES would strand every install without auto-update, hence the loud warning.
-if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-  # shellcheck source=/dev/null
-  if source "$PLATFORM/../scripts/setup_updater_key.sh" 2>/dev/null \
-     || source "$HERE/../scripts/setup_updater_key.sh" 2>/dev/null; then
-    :
-  fi
-fi
-if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-  UPDATER_ENV="${OCW_UPDATER_ENV:-$PLATFORM/../.ocw-updater.env}"
-  if [ -f "$UPDATER_ENV" ]; then
-    # shellcheck disable=SC1090
-    source "$UPDATER_ENV"
-  fi
+# Supply the updater signing key through the release environment or an explicit
+# environment file. Fresh checkouts can build local installers without that key.
+if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ] && [ -n "${OCW_UPDATER_ENV:-}" ]; then
+  # shellcheck disable=SC1090
+  source "$OCW_UPDATER_ENV"
 fi
 UPDATER_OVERLAY=()
 if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
@@ -235,119 +218,15 @@ fi
 # under set -u on macOS's stock bash 3.2 — hit by keyless (fresh-clone) builds.
 ( cd "$GUI" && npm run tauri build -- --bundles app ${UPDATER_OVERLAY[@]+"${UPDATER_OVERLAY[@]}"} )
 
-echo "==> [4/5] hdiutil: wrapping into .dmg"
+echo "==> [4/5] building the disk image and Finder layout"
 BUNDLE="$GUI/src-tauri/target/release/bundle"
-"$PLATFORM/.venv/bin/python" "$HERE/smoke_kdna_native.py" \
-  --app "$BUNDLE/macos/$APP.app" \
-  --reference "$COWORKER_KDNA_NATIVE_BUNDLE"
-"$PLATFORM/.venv/bin/python" "$HERE/check_macos_invitation.py" \
-  --profile "$COWORKER_MACOS_PACKAGE_PROFILE" "$BUNDLE/macos/$APP.app"
-STAGING="$(mktemp -d)"
-cp -R "$BUNDLE/macos/$APP.app" "$STAGING/"
-ln -s /Applications "$STAGING/Applications"
-# License & third-party attribution: ship KDNA Work's Apache-2.0 LICENSE, NOTICE,
-# TRADEMARK.md, and THIRD-PARTY-LICENSES/ (OpenWorker MIT, Manrope SIL OFL-1.1,
-# and bundled Reader browser notices) at the DMG root so users can inspect all
-# terms before installing. Fail the build if required attribution files are missing.
-REPO_ROOT="$PLATFORM/.."
-APACHE_LICENSE_SRC="$REPO_ROOT/LICENSE"
-NOTICE_SRC="$REPO_ROOT/NOTICE"
-TRADEMARK_SRC="$REPO_ROOT/TRADEMARK.md"
-OPENWORKER_MIT_SRC="$PLATFORM/LICENSE"
-MANROPE_OFL_SRC="$GUI/src/fonts/OFL.txt"
-READER_NOTICES_SRC="$GUI/vendor/kdna-reader-browser/distribution-notices"
-[ -f "$APACHE_LICENSE_SRC" ] || { echo "ERROR: missing $APACHE_LICENSE_SRC (Apache-2.0) for DMG attribution" >&2; exit 1; }
-[ -f "$NOTICE_SRC" ] || { echo "ERROR: missing $NOTICE_SRC for DMG attribution" >&2; exit 1; }
-[ -f "$OPENWORKER_MIT_SRC" ] || { echo "ERROR: missing $OPENWORKER_MIT_SRC (OpenWorker MIT) for DMG attribution" >&2; exit 1; }
-[ -f "$MANROPE_OFL_SRC" ] || { echo "ERROR: missing $MANROPE_OFL_SRC (Manrope SIL OFL-1.1) for DMG attribution" >&2; exit 1; }
-cp "$APACHE_LICENSE_SRC" "$STAGING/LICENSE"
-cp "$NOTICE_SRC" "$STAGING/NOTICE"
-[ -f "$TRADEMARK_SRC" ] && cp "$TRADEMARK_SRC" "$STAGING/TRADEMARK.md"
-mkdir -p "$STAGING/THIRD-PARTY-LICENSES"
-cp "$OPENWORKER_MIT_SRC" "$STAGING/THIRD-PARTY-LICENSES/OpenWorker-MIT.txt"
-cp "$MANROPE_OFL_SRC" "$STAGING/THIRD-PARTY-LICENSES/Manrope-OFL.txt"
-if [ -d "$READER_NOTICES_SRC" ]; then
-  cp -R "$READER_NOTICES_SRC" "$STAGING/THIRD-PARTY-LICENSES/kdna-reader-notices"
-fi
-grep -q "Apache License" "$STAGING/LICENSE" \
-  || { echo "ERROR: DMG LICENSE is not Apache-2.0" >&2; exit 1; }
-grep -q "OpenWorker" "$STAGING/NOTICE" \
-  || { echo "ERROR: DMG NOTICE missing OpenWorker attribution" >&2; exit 1; }
-# Background art (arrow + "drag to Applications") — hidden folder Finder reads for the window.
-# A HiDPI TIFF (1x + native 2x reps) so text/arrow stay crisp on Retina; a plain 1x PNG would
-# be upscaled and look hazy/pixelated.
-mkdir "$STAGING/.background"
-cp "$HERE/dmg-background.tiff" "$STAGING/.background/bg.tiff"
+APP_BUNDLE="$BUNDLE/macos/$APP.app"
 DMG="$BUNDLE/dmg/${APP_SLUG}_${VERSION}_${ARCH}.dmg"
-mkdir -p "$(dirname "$DMG")"
-rm -f "$DMG"
-
-# A styled install window (fixed size, icons in place, arrow background) instead of Finder's
-# default oversized bare window. Needs Finder (AppleScript); if it isn't available (headless CI),
-# fall back to the plain compressed image so the build still produces a working .dmg.
-#
-# Two hard-won correctness points (both caused a *silently* unstyled .dmg before):
-#   1. A stale "$APP" volume already mounted → our RW image mounts as "$APP 1", and a hardcoded
-#      `tell disk "$APP"` then styles the WRONG (stale) volume, so our image never gets a
-#      .DS_Store. Detach any pre-existing mount first, and target the ACTUAL mounted name.
-#   2. Finder writes .DS_Store asynchronously — detaching too soon drops it. Poll until it lands.
-style_dmg() {
-  # Clear any earlier mount of this volume so we don't collide into "$APP 1".
-  [ -d "/Volumes/$APP" ] && hdiutil detach "/Volumes/$APP" -force >/dev/null 2>&1 || true
-  local rw; rw="$(mktemp -u).dmg"
-  hdiutil create -volname "$APP" -srcfolder "$STAGING" -fs HFS+ -format UDRW -ov "$rw" >/dev/null
-  local info dev mnt vol
-  info="$(hdiutil attach -readwrite -noverify -noautoopen "$rw")"
-  dev="$(echo "$info" | grep -Eo '^/dev/disk[0-9]+' | head -1)"
-  mnt="$(echo "$info" | grep -Eo '/Volumes/.*$' | head -1)"
-  [ -n "$dev" ] && [ -n "$mnt" ] || return 1
-  vol="$(basename "$mnt")"   # the real mounted name — what `tell disk` must target
-  sleep 1
-  # Icons at y≈190 to sit on the background's arrow: app left of it, Applications right. Background
-  # via the relative HFS path (`file ".background:bg.tiff"`) so the alias survives a rename; the
-  # close→open→update dance forces Finder to actually write the .DS_Store.
-  osascript <<OSA || { hdiutil detach "$dev" -force >/dev/null 2>&1 || true; return 1; }
-tell application "Finder"
-  tell disk "$vol"
-    open
-    delay 1
-    set current view of container window to icon view
-    set toolbar visible of container window to false
-    set statusbar visible of container window to false
-    set the bounds of container window to {200, 120, 840, 543}
-    set opts to the icon view options of container window
-    set arrangement of opts to not arranged
-    set icon size of opts to 96
-    set text size of opts to 12
-    set background picture of opts to file ".background:bg.tiff"
-    set position of item "$APP.app" of container window to {172, 190}
-    set position of item "Applications" of container window to {468, 190}
-    close
-    open
-    update without registering applications
-    delay 3
-  end tell
-end tell
-OSA
-  # Wait for Finder to flush .DS_Store into the image (else the layout is lost).
-  # `_` is a discard loop bound — the counter is never read (same idiom as the
-  # launch/stop scripts). Plain `for i in` tripped shellcheck SC2034 at HEAD.
-  for _ in $(seq 1 15); do [ -f "$mnt/.DS_Store" ] && break; sleep 1; done
-  [ -f "$mnt/.DS_Store" ] || { hdiutil detach "$dev" -force >/dev/null 2>&1 || true; return 1; }
-  sync; sync
-  hdiutil detach "$dev" -force >/dev/null
-  hdiutil convert "$rw" -format UDZO -imagekey zlib-level=9 -o "$DMG" >/dev/null
-  rm -f "$rw"
-}
-
-if ! style_dmg; then
-  # Headless fallback: no .DS_Store will ever style the window, so the .background
-  # folder would only show up as dotfolder clutter — drop it from the plain image.
-  echo "    (Finder styling unavailable — writing a plain .dmg)"
-  rm -rf "$STAGING/.background"
-  hdiutil create -volname "$APP" -srcfolder "$STAGING" -ov -format UDZO "$DMG" >/dev/null
-fi
-rm -rf "$STAGING"
+"$PLATFORM/.venv/bin/python" "$HERE/smoke_kdna_native.py" \
+  --app "$APP_BUNDLE" --reference "$COWORKER_KDNA_NATIVE_BUNDLE"
+"$PLATFORM/.venv/bin/python" "$HERE/check_macos_invitation.py" \
+  --profile "$COWORKER_MACOS_PACKAGE_PROFILE" "$APP_BUNDLE"
+"$PLATFORM/.venv/bin/python" "$HERE/make_macos_dmg.py" "$APP_BUNDLE" "$DMG"
 
 if [ "${OCW_SKIP_NOTARIZE:-}" = "1" ] && [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
   # Local-iteration escape hatch: sign (seconds) but skip the notary round-trip
@@ -370,10 +249,9 @@ elif [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
   NOTARYTOOL_APP_PASSWORD="${NOTARYTOOL_APP_PASSWORD:-}"
   NOTARYTOOL_TEAM_ID="${NOTARYTOOL_TEAM_ID:-${APPLE_TEAM_ID:-}}"
 
-  NOTARY_ENV="${OCW_NOTARY_ENV:-$PLATFORM/../.ocw-notary.env}"
-  if [ -z "${NOTARYTOOL_API_KEY_PATH:-}" ] && [ -f "$NOTARY_ENV" ]; then
+  if [ -z "${NOTARYTOOL_API_KEY_PATH:-}" ] && [ -n "${OCW_NOTARY_ENV:-}" ]; then
     set -a; # shellcheck disable=SC1090
-    source "$NOTARY_ENV"; set +a
+    source "$OCW_NOTARY_ENV"; set +a
   fi
   if [ -n "${NOTARYTOOL_API_KEY_PATH:-}" ] && [ -n "${NOTARYTOOL_API_KEY_ID:-}" ] \
      && [ -n "${NOTARYTOOL_API_ISSUER_ID:-}" ]; then
@@ -410,25 +288,8 @@ else
 fi
 
 echo ""
-echo "==> [5/5] verifying DMG contents (NOTICE + LICENSE attribution)"
-# F11: fail the build if the finished DMG is missing the third-party attribution.
-# Attach read-only, check both files at the volume root, then detach.
-MOUNT="$(mktemp -d)"
-hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" "$DMG" >/dev/null 2>&1 \
-  || { echo "ERROR: could not attach $DMG for content verification" >&2; exit 1; }
-if [ -f "$MOUNT/NOTICE" ] && [ -f "$MOUNT/LICENSE" ] \
-   && [ -f "$MOUNT/THIRD-PARTY-LICENSES/OpenWorker-MIT.txt" ] \
-   && [ -f "$MOUNT/THIRD-PARTY-LICENSES/Manrope-OFL.txt" ] \
-   && grep -q "Apache License" "$MOUNT/LICENSE" \
-   && grep -q "OpenWorker" "$MOUNT/NOTICE"; then
-  echo "    DMG contents OK: Apache-2.0 LICENSE + NOTICE + THIRD-PARTY-LICENSES present"
-else
-  hdiutil detach "$MOUNT" >/dev/null 2>&1 || true
-  echo "ERROR: DMG missing LICENSE, NOTICE, or THIRD-PARTY-LICENSES attribution" >&2
-  exit 1
-fi
-hdiutil detach "$MOUNT" >/dev/null 2>&1 || true
-rm -rf "$MOUNT"
+echo "==> [5/5] verifying the finished disk image"
+"$PLATFORM/.venv/bin/python" "$HERE/make_macos_dmg.py" "$APP_BUNDLE" "$DMG" --verify
 
 echo ""
 echo "Done → $DMG"

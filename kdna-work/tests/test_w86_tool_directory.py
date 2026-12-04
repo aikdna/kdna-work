@@ -50,11 +50,12 @@ def _names(schemas) -> list[str]:
 
 
 def test_eager_is_the_default_and_is_byte_identical_to_today(tmp_path):
+    from coworker.cache_policy import canonical_tools
+
     engine = _engine(tmp_path)
     assert engine.tool_loading == "eager"
-    assert engine.outbound_tools() == (engine.registry.schemas() or None)
-    # 能力池：**94 件一件不删**；**第 110 件起 W33 默认开** ⇒ 再多一件取回工具（95）——**没有一件被删**。
-    assert len(engine.registry.schemas()) == 97      # 94 原生 ＋ 取回那件 ＋ find_symbol（第 209 件）＋ office_document
+    assert engine.outbound_tools() == (canonical_tools(engine.registry.schemas()) or None)
+    assert len(engine.registry.schemas()) == 100
 
 
 # ── (a) 每个命名空间永远可见（名称行不进预算）────────────────────────────────────
@@ -112,7 +113,7 @@ def test_codemode_resident_plus_search_and_the_token_drop(tmp_path):
     # （≈ 1/8.4，省 ≈88.1%；改前 2,829 时 ≈ 1/5.4，省 ≈81.5%）** ⇒
     # **一个数量级不再成立**，改成"**省 ≥80%**"（**改前→改后：`/10` → `/5`，附上面的实测数**）。
     assert _tokens(schemas) < _tokens(engine.registry.schemas()) / 5
-    assert len(engine.registry.schemas()) == 97         # **能力池一件不少**（取回那件 ＋ find_symbol ＋ office_document）
+    assert len(engine.registry.schemas()) == 100        # **能力池一件不少**
 
 
 def test_search_returns_a_directly_usable_schema_and_loading_is_turn_scoped(tmp_path):
@@ -209,7 +210,7 @@ def test_coldtool_suite_targets_stay_one_search_away(tmp_path):
         assert name in engine._turn_tool_loads                      # 命中即装进本会话
         if name not in inline:                                      # 不在内联 ⇒ 下一次请求必须带上
             assert name in _names(engine.outbound_tools()), name
-    assert len(engine.registry.schemas()) == 97                     # **池一件不丢**（含 find_symbol ＋ office_document）
+    assert len(engine.registry.schemas()) == 100                    # **池一件不丢**
 
 
 def test_coldtool_suite_negative_without_search_targets_are_unreachable(tmp_path, monkeypatch):

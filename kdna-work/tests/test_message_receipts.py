@@ -116,18 +116,39 @@ def test_identical_duplicate_during_preparation_is_pending_and_runs_once(tmp_pat
     provider = Provider()
     manager = SessionManager(workspace=tmp_path, provider=provider)
     manager._maybe_autotitle = lambda *_: None
+    entered = threading.Event()
     release = threading.Event()
-    original = manager.refresh_claimed_mcp_tools
-    async def pause(*args):
+    engine = manager.get_engine("pending", agent="cowork")
+    original_prepare = engine._prepare_work_judgment
+
+    async def pause_prepare(*args, **kwargs):
+        entered.set()
         while not release.is_set():
             await asyncio.sleep(.005)
-        return await original(*args)
-    manager.refresh_claimed_mcp_tools = pause
-    payload = {"type": "user_message", "text": "hello", "client_message_id": "pending-123"}
+        return await original_prepare(*args, **kwargs)
+
+    engine._prepare_work_judgment = pause_prepare
+    engine.work_judgment_resolver = lambda selection, existing=None, **kw: (
+        {
+            "schema": 1,
+            "mode": "none",
+            "explicit": True,
+            "created_at": "2026-12-03T00:00:00Z",
+            "attempts": [],
+        },
+        {"mode": "none", "block": "", "meta": {"selection_mode": "none", "explicit": True}},
+    )
+    payload = {
+        "type": "user_message",
+        "text": "hello",
+        "client_message_id": "pending-123",
+        "judgment_selection": {"selections": []},
+    }
     try:
-        with TestClient(create_app(manager)).websocket_connect("/ws/session/pending?agent=chat") as ws:
+        with TestClient(create_app(manager)).websocket_connect("/ws/session/pending?agent=cowork") as ws:
             ws.receive_json()
             ws.send_json(payload)
+            assert entered.wait(2), "pre-persistence preparation did not start"
             ws.send_json(payload)
             assert ws.receive_json()["type"] == "user_message_pending"
             ws.send_json({**payload, "text": "different"})
@@ -139,4 +160,99 @@ def test_identical_duplicate_during_preparation_is_pending_and_runs_once(tmp_pat
         assert len([m for m in manager.session_store.load("pending").messages if m.get("role") == "user"]) == 1
     finally:
         release.set()
+        close_engines(manager)
+
+
+def test_ws_ack_emits_immediately_without_blocking_on_slow_mcp_or_context(tmp_path):
+    """Issue 5 regression: user_message_accepted must be durably persisted and emitted
+    immediately (<250ms) BEFORE awaiting slow cold MCP tool init, memory/soul context
+    resolution, or LLM first token."""
+    import time
+
+    mcp_entered = threading.Event()
+    mcp_release = threading.Event()
+    ctx_release = threading.Event()
+    llm_release = threading.Event()
+
+    class GatedProvider(Provider):
+        def complete(self, *, model, messages, tools=None, **settings):
+            assert llm_release.wait(5), "LLM gate never released"
+            return super().complete(model=model, messages=messages, tools=tools, **settings)
+
+    provider = GatedProvider()
+    manager = SessionManager(workspace=tmp_path, provider=provider, model="local:fixture")
+    manager._maybe_autotitle = lambda *_: None
+
+    original_mcp = manager.refresh_claimed_mcp_tools
+
+    async def slow_mcp(*args, **kwargs):
+        mcp_entered.set()
+        while not mcp_release.is_set():
+            await asyncio.sleep(0.01)
+        return await original_mcp(*args, **kwargs)
+
+    def slow_personal_context(session_id, *, ephemeral=False, soul_muted=False, query=""):
+        assert ctx_release.wait(5), "personal context gate never released"
+        return {
+            "memory_ids": ["mem-fast-1"],
+            "memory_count": 1,
+            "memory_block": "<user_memory>\nFAST_ACK_MEMORY\n</user_memory>",
+            "soul_active": False,
+            "soul_topic_count": 0,
+            "soul_block": "",
+            "ephemeral": ephemeral,
+        }
+
+    manager.refresh_claimed_mcp_tools = slow_mcp
+    manager.resolve_personal_context = slow_personal_context  # type: ignore[method-assign]
+
+    payload = {
+        "type": "user_message",
+        "text": "下午好",
+        "client_message_id": "fast-ack-001",
+        "judgment_selection": "auto",
+    }
+    try:
+        with TestClient(create_app(manager)).websocket_connect("/ws/session/fast-ack?agent=cowork") as ws:
+            ready = ws.receive_json()
+            assert ready["type"] == "ready"
+
+            t0 = time.monotonic()
+            ws.send_json(payload)
+            # All 3 slow gates (MCP, personal context, LLM) are STILL blocked!
+            ack = ws.receive_json()
+            elapsed = time.monotonic() - t0
+            assert ack["type"] == "user_message_accepted"
+            assert ack["data"]["client_message_id"] == "fast-ack-001"
+            assert elapsed < 0.5, f"user_message_accepted blocked for {elapsed:.3f}s"
+            assert not mcp_release.is_set()
+            assert not ctx_release.is_set()
+            assert not llm_release.is_set()
+
+            # Durable receipt is ALREADY on disk when ACK arrives.
+            assert "fast-ack-001" in message_receipts(manager.session_store.load("fast-ack").messages)
+            # Slow MCP init begins AFTER ACK is already delivered.
+            assert mcp_entered.wait(2), "MCP refresh should run after early ACK"
+
+            # Duplicate resend while MCP is still connecting returns idempotent ACK.
+            ws.send_json(payload)
+            dup_ack = ws.receive_json()
+            assert dup_ack["type"] == "user_message_accepted"
+            assert dup_ack["data"]["client_message_id"] == "fast-ack-001"
+
+            # Release slow preparation and LLM -> turn completes cleanly with context injected.
+            mcp_release.set()
+            ctx_release.set()
+            llm_release.set()
+            frames = drain(ws)
+            assert any(f["type"] == "turn_start" for f in frames)
+            assert any(f["type"] == "turn_end" and f["data"]["status"] == "completed" for f in frames)
+
+        assert provider.calls == 1
+        sys_msg = str(provider.inputs[0][0]["content"])
+        assert "FAST_ACK_MEMORY" in sys_msg
+    finally:
+        mcp_release.set()
+        ctx_release.set()
+        llm_release.set()
         close_engines(manager)

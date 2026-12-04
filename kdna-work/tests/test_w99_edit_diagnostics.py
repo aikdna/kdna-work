@@ -150,10 +150,10 @@ def test_behavior_checker_missing_is_a_silent_noop_with_a_trace(tmp_path, monkey
 def test_unknown_checker_and_other_extensions_are_noops(tmp_path):
     ws = _ws(tmp_path)
     (ws / "x.py").write_text(BROKEN, encoding="utf-8")
-    (ws / "x.ts").write_text("const a: = ;\n", encoding="utf-8")
+    (ws / "x.md").write_text("# heading\n", encoding="utf-8")
 
     assert diag.collect(ws / "x.py", workspace=ws, checker="nope")["reason"] == "unknown_checker"
-    assert diag.collect(ws / "x.ts", workspace=ws)["reason"] == "no_checker_for_this_extension"
+    assert diag.collect(ws / "x.md", workspace=ws)["reason"] == "no_checker_for_this_extension"
     assert diag.collect(ws / "missing.py", workspace=ws)["reason"] == "not_a_file"
 
 
@@ -198,7 +198,7 @@ def test_engine_explicit_off_is_byte_identical_and_pool_is_94(tmp_path):
     assert "diagnostics" not in str(message["content"])
     assert "_diagnostics" not in message
     # **工具面没动**：94 原生 ＋ W33 取回那件（第 110 件起 W33 默认开）＝ 95，**没有一件被删**。
-    assert len(engine.registry.schemas()) == 97      # 94 原生 ＋ 取回那件 ＋ find_symbol ＋ office_document
+    assert len(engine.registry.schemas()) == 100     # **工具面没动**
 
 
 def test_engine_default_is_now_on(tmp_path):
@@ -213,7 +213,7 @@ def test_engine_default_is_now_on(tmp_path):
 
     assert "<diagnostics " in str(message["content"])
     assert message["_diagnostics"]["block_tokens"] > 0
-    assert len(engine.registry.schemas()) == 97                 # **仍不是新工具**（＋ find_symbol ＋ office_document）
+    assert len(engine.registry.schemas()) == 100                # **仍不是新工具**
 
 
 def test_engine_clean_edit_adds_zero_bytes_to_what_the_provider_sees(tmp_path):
@@ -252,7 +252,7 @@ def test_engine_attaches_the_block_and_keeps_the_trace_out_of_the_feed(tmp_path)
     assert message["_diagnostics"]["block_tokens"] > 0
     feed = engine._outbound_messages()
     assert not any("_diagnostics" in m for m in feed)           # 留痕只在本会话记录里
-    assert len(engine.registry.schemas()) == 97                 # 94 ＋ 取回那件 ＋ find_symbol ＋ office_document
+    assert len(engine.registry.schemas()) == 100                # **一件不删**
 
 
 def test_read_tools_are_not_touched(tmp_path):

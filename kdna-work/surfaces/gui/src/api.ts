@@ -3,6 +3,9 @@ import type { StudioDocument } from "./components/KdnaStudioTypes";
 import type { DeliverableStack, ReviewEvidenceChip } from "./api/projectDeliverables";
 import type { ProtectedTaskAuthorizationRequest } from "./api/protectedTask";
 import i18n from "./i18n";
+import { sanitizeProviderError } from "./providers/errorSanitize";
+export { MODELS_CHANGED, announceModelsChanged } from "./modelEvents";
+export { sanitizeProviderError };
 
 declare const __COWORKER_DEV_TOKEN__: string;
 
@@ -29,13 +32,13 @@ export function getSidecarReadConnection() {
 let assistantContext = "";
 export const ASSISTANT_CONTEXT_CHANGED = "coworker:assistant-context-changed";
 const assistantSessions = new Set<string>();
-let assistantConversationId = "";
+let assistantConversation: {session_id:string;workspace?:string} | undefined;
 const assistantBlobs = new Set<string>();
 export function setAssistantContext(context = "") {
   const changed = context !== assistantContext;
   if (changed) {
     assistantSessions.clear();
-    assistantConversationId = "";
+    assistantConversation = undefined;
     for (const url of assistantBlobs) URL.revokeObjectURL(url);
     assistantBlobs.clear();
   }
@@ -43,6 +46,7 @@ export function setAssistantContext(context = "") {
   if (changed && typeof window !== "undefined") window.dispatchEvent(new Event(ASSISTANT_CONTEXT_CHANGED));
 }
 export function isAssistantSession(id: string) { return assistantSessions.has(id); }
+export function knownAssistantConversation(context: string) { return context === assistantContext ? assistantConversation : undefined; }
 
 // All local REST calls pass through this module, so a module-local wrapper applies launch
 // authentication without asking every endpoint helper to remember the security header.
@@ -180,7 +184,7 @@ export async function openAssistantConversation(context: string): Promise<{sessi
   const data = await phoneRequest("conversation", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({context})});
   if (typeof data.session_id !== "string") throw new Error("assistant_session_unavailable");
   assistantSessions.add(data.session_id);
-  assistantConversationId = data.session_id;
+  assistantConversation = {session_id:data.session_id,workspace:data.workspace};
   return data;
 }
 export interface AssistantEntry {
@@ -192,6 +196,54 @@ export async function getAssistantWorkspace():Promise<AssistantEntry[]> {
   const data = await phoneRequest("workspace");
   if (!Array.isArray(data.entries)) throw new Error("workspace_unavailable");
   return data.entries;
+}
+export interface SuperAssistantActivityItem {
+  id: string;
+  kind: "session" | "plan" | "automation" | string;
+  title: string;
+  status: string;
+  updated_at: string | number | null;
+}
+export interface SuperAssistantStatus {
+  ok: boolean;
+  identity: SuperAssistantIdentity | null;
+  local_mode: boolean;
+  authenticated: boolean;
+  machine: {
+    hostname: string;
+    os: string;
+    arch: string;
+  };
+  model: {
+    model: string | null;
+    label: string | null;
+    ready: boolean;
+    has_key: boolean;
+    connected_providers: string[];
+  };
+  workspace: {
+    current: string | null;
+    base_space: string | null;
+  };
+  counts: {
+    active_plans: number;
+    assistant_memories: number;
+    local_memories: number;
+    active_automations: number;
+    pending_inbox: number;
+    active_projects: number;
+    paired_devices: number;
+  };
+  recent_activity: SuperAssistantActivityItem[];
+}
+export async function getSuperAssistantStatus(): Promise<SuperAssistantStatus> {
+  const context = assistantContext;
+  const response = await fetch(`${httpBase()}/v1/super-assistant/status`, { cache: "no-store" });
+  const data = await response.json();
+  if (!response.ok) refreshRejectedAssistantContext(data, context);
+  if (context !== assistantContext || !response.ok || data?.ok !== true)
+    throw new Error(typeof data?.code === "string" ? data.code : "assistant_status_unavailable");
+  return data as SuperAssistantStatus;
 }
 export async function saveAssistantEntry(draft:AssistantEntryDraft, entry?:AssistantEntry):Promise<AssistantEntry> {
   return (await phoneRequest(`workspace${entry ? "/"+encodeURIComponent(entry.id) : ""}`, {
@@ -236,11 +288,12 @@ export async function grantAssistantProjectAuthority(projectId:string):Promise<v
 }
 export interface AssistantProjectUpdate {
   id:string;project_id:string;title:string;task_id:string;attempt_id:string|null;
-  phase:"implementation"|"review"|"review_reported"|"reported";state:"queued"|"running"|"reported"|"interrupted";
+  phase:"coordination"|"implementation"|"review"|"review_reported"|"reported";state:"queued"|"running"|"reported"|"interrupted";
   summary:string;review_status:"assessment_recorded"|"needs_work"|"unverified"|null;accepted:false;
   owner_decision?: { attempt: string; status: "accepted" | "returned" | "partial";
     accepted: number; returned: number; undecided: number };
   waiting_for:{item_id:string;kind:string;title:string}[];
+  activity?: {status:"starting"|"working"|"between"|"stepFailed"|"finishing"|"problem"; tool?:string} | null;
   // WF-30: why the last execution stopped (the record's own words, never a canned sentence) and
   // the one action that continues the project. Optional on purpose — a backend that does not send
   // them yet simply renders a row without them, so the two sides can be updated separately.
@@ -551,6 +604,8 @@ export interface ConversationMessage {
   usage?: import("./types").TurnUsage;
   // Compact body-free per-turn KDNA judgment attribution persisted on assistant messages.
   kdna?: Record<string, unknown> | null;
+  read_trace?: import("./types").ReadTrace | null;
+  personal_context_trace?: import("./types").PersonalContextTrace | null;
   [key: string]: any;
 }
 
@@ -1239,6 +1294,27 @@ export async function disconnectConnector(name: string): Promise<{ ok: boolean }
 // connector descriptors — the GUI never decides which channels exist or what they need.
 export type ChannelStatus = "disconnected" | "connected" | "connected_unverified" | "needs_reauth";
 
+export type ChannelTransportMode = "websocket" | "long_polling" | "socket_mode" | string;
+export type ChannelDmPolicy = "pairing" | "allowlist";
+export type ChannelSoulPolicy = "local_soul" | "mute_soul";
+
+export interface ChannelPendingPairing {
+  id: string;
+  code: string;
+  channel: string;
+  sender_id: string;
+  sender_name: string;
+  preview: string;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface ChannelDefaultDmTarget {
+  kind: "super_assistant" | "session";
+  session_id: string | null;
+  label: string;
+}
+
 export interface ChannelContact {
   user_id: string;
   name: string;
@@ -1256,6 +1332,13 @@ export interface Channel {
   configured?: boolean; // saved credentials may be usable when a listener is down
   connected: boolean;
   inbound_status?: TelegramInboundStatus | "";
+  inbound_ready?: boolean;
+  transport_mode?: ChannelTransportMode;
+  requires_public_ip?: boolean;
+  pending_pairings?: ChannelPendingPairing[];
+  dm_policy?: ChannelDmPolicy;
+  soul_policy?: ChannelSoulPolicy;
+  allow_soul_extraction?: boolean;
   identity: string; // e.g. "@my_bot" — captured at connect time, never a secret
   status: ChannelStatus;
   status_reason: string; // named probe failure code, e.g. "invalid_token"
@@ -1272,6 +1355,8 @@ export interface Channel {
   learned_users: Record<string, { name?: string; target?: string; at?: string; via?: string }>;
 }
 
+export type ChannelItem = Channel;
+
 export interface UnsupportedChannel {
   name: string;
   label: string; // 飞书 / Lark, 企业微信, 邮件, Discord, WhatsApp
@@ -1283,6 +1368,53 @@ export interface UnsupportedChannel {
 export interface ChannelCatalog {
   channels: Channel[];
   unsupported: UnsupportedChannel[];
+  default_dm_target?: ChannelDefaultDmTarget;
+  capabilities?: ProductCapabilities;
+}
+
+export type ChannelsResponse = ChannelCatalog;
+
+export interface ChannelPairingApprovePayload {
+  code?: string;
+  request_id?: string;
+  deliver?: boolean;
+}
+
+export interface ChannelPairingApproveResult {
+  ok: boolean;
+  sender_id?: string;
+  delivered?: boolean;
+  error?: string;
+  reason?: string;
+  message?: string;
+}
+
+export interface ChannelPairingRejectPayload {
+  code?: string;
+  request_id?: string;
+}
+
+export interface ChannelPairingRejectResult {
+  ok: boolean;
+  error?: string;
+  reason?: string;
+  message?: string;
+}
+
+export interface ChannelPolicyUpdatePayload {
+  dm_policy?: ChannelDmPolicy;
+  soul_policy?: ChannelSoulPolicy;
+  allow_soul_extraction?: boolean;
+}
+
+export interface ChannelPolicyUpdateResult {
+  ok: boolean;
+  dm_policy?: ChannelDmPolicy;
+  soul_policy?: ChannelSoulPolicy;
+  allow_soul_extraction?: boolean;
+  error?: string;
+  reason?: string;
+  message?: string;
 }
 
 export interface ChannelProbeResult {
@@ -1318,7 +1450,16 @@ export async function getChannels(): Promise<ChannelCatalog> {
   if (!body || body.ok === false || !Array.isArray(body.channels) || !Array.isArray(body.unsupported)) {
     throw new Error(i18n.t("api.providerNoResponse"));
   }
-  return { channels: body.channels, unsupported: body.unsupported };
+  return {
+    channels: body.channels,
+    unsupported: body.unsupported,
+    ...(body.default_dm_target && typeof body.default_dm_target === "object"
+      ? { default_dm_target: body.default_dm_target as ChannelDefaultDmTarget }
+      : {}),
+    ...(body.capabilities && typeof body.capabilities === "object"
+      ? { capabilities: normalizeProductCapabilities(body.capabilities) }
+      : {}),
+  };
 }
 
 /** Connect through the channel surface: the same setup path the Connectors page uses. */
@@ -1390,6 +1531,62 @@ export async function removeChannel(name: string): Promise<{ ok: boolean; error?
     method: "POST",
   });
   return res.json();
+}
+
+async function parseChannelMutationResponse<T extends { ok: boolean; error?: string }>(
+  res: Response,
+): Promise<T> {
+  let body: Record<string, unknown> | null = null;
+  try {
+    const parsed = await res.json();
+    if (parsed && typeof parsed === "object") body = parsed as Record<string, unknown>;
+  } catch {
+    body = null;
+  }
+  if (!res.ok) {
+    return {
+      ...(body || {}),
+      ok: false,
+      error: String(body?.error || body?.message || `HTTP ${res.status}`),
+    } as T;
+  }
+  return (body ? body : { ok: true }) as T;
+}
+
+export async function approveChannelPairing(
+  channel: string,
+  payload: ChannelPairingApprovePayload,
+): Promise<ChannelPairingApproveResult> {
+  const res = await fetch(`${httpBase()}/v1/channels/${encodeURIComponent(channel)}/pairing/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseChannelMutationResponse<ChannelPairingApproveResult>(res);
+}
+
+export async function rejectChannelPairing(
+  channel: string,
+  payload: ChannelPairingRejectPayload,
+): Promise<ChannelPairingRejectResult> {
+  const res = await fetch(`${httpBase()}/v1/channels/${encodeURIComponent(channel)}/pairing/reject`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseChannelMutationResponse<ChannelPairingRejectResult>(res);
+}
+
+export async function updateChannelPolicy(
+  channel: string,
+  payload: ChannelPolicyUpdatePayload,
+): Promise<ChannelPolicyUpdateResult> {
+  const res = await fetch(`${httpBase()}/v1/channels/${encodeURIComponent(channel)}/policy`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseChannelMutationResponse<ChannelPolicyUpdateResult>(res);
 }
 
 export async function updateConnectorTools(
@@ -2692,7 +2889,7 @@ export async function getInbox(sessionId?: string, state?: string, includeOwnedP
   if (state) q.set("state", state);
   // Historical assistant sessions retain their own Inbox, but only the server-opened
   // canonical conversation can request its controlled projects. A history listing is not that binding.
-  if (includeOwnedProjects && sessionId === assistantConversationId) q.set("include_owned_projects", "true");
+  if (includeOwnedProjects && sessionId === assistantConversation?.session_id) q.set("include_owned_projects", "true");
   const res = await fetch(`${httpBase()}/v1/inbox?${q.toString()}`);
   // 阶段 17m 对抗审计 R5-a（第一形态）：这里原本**没有 res.ok**，于是 500 错误体也能"成功"
   // 返回 `undefined`，事实层 `.filter` 抛异常、`refresh()` 在 setFacts 之前中断 ⇒ 整张卡
@@ -2796,6 +2993,16 @@ export interface TaskJudgmentSelection {
   judgment_ids: string[];
 }
 
+export interface TaskJudgmentMultiSelection {
+  selections: TaskJudgmentSelection[];
+}
+
+export type TaskJudgmentPayload =
+  | TaskJudgmentSelection
+  | TaskJudgmentMultiSelection
+  | "auto"
+  | "none";
+
 export interface TaskJudgmentReadMeta {
   channel?: string | null;
   kind?: string | null;
@@ -2848,10 +3055,12 @@ export interface WorkspaceActiveJudgment {
 }
 
 export interface TaskJudgmentDetail {
-  mode: "selected" | "workspace_active" | "none" | "legacy" | string;
+  mode: "auto" | "selected" | "workspace_active" | "none" | "legacy" | string;
   legacy?: boolean;
   explicit?: boolean;
+  multi?: boolean;
   selection?: TaskJudgmentSelection | null;
+  selections?: TaskJudgmentSelection[];
   asset?: {
     asset_id: string;
     version: string;
@@ -2861,6 +3070,17 @@ export interface TaskJudgmentDetail {
     digest?: string;
     path?: string;
   } | null;
+  assets?: Array<{
+    asset_id: string;
+    version: string;
+    title: string;
+    state: string;
+    asset_sha256: string;
+    digest?: string;
+    path?: string;
+  }>;
+  items?: TaskJudgmentDetail[];
+  loaded_assets?: TaskJudgmentDetail[];
   adopted?: WorkspaceAdoptedCoordinate[];
   workspace_active?: WorkspaceActiveJudgment | null;
   read?: TaskJudgmentReadMeta | null;
@@ -3446,7 +3666,8 @@ export interface ProjectOwnerDelivery {
 }
 export interface ProjectDetail {
   ok: boolean; error?: string; assistant_managed?: boolean;
-  project: {id: string; title: string; goal: string; criteria?: string[]; revision?: number; status: string; workspace: string; coordinator_agent_id?: string; tasks: ProjectTaskDetail[]; artifacts: ProjectArtifactRecord[]};
+  coordination?: import("./projectBoard").ProjectDetailLike["coordination"];
+  project: {id: string; title: string; goal: string; criteria?: string[]; revision?: number; status: string; workspace: string; coordinator_agent_id?: string; assistant_review_member?: string; messages?: import("./projectBoard").ProjectMessage[]; tasks: ProjectTaskDetail[]; artifacts: ProjectArtifactRecord[]};
   /** **口径与概览一致（2026-09-27 第 18 回合）**：`members` ＝**在册**的人；归档的人进 `archived_members`
    *  （与 `/v1/projects` 的 `members`／`archived_members` 同一个行构造器、同一份读法）。 */
   members: ProjectMemberRow[]; archived_members?: ProjectMemberRow[];
@@ -3465,6 +3686,28 @@ export async function getProjectDetail(id: string): Promise<ProjectDetail> {
     if(task.followup&&typeof task.followup==="object"&&!Array.isArray(task.followup)&&Object.keys(task.followup).length===0)delete task.followup;
   }
   return body;
+}
+
+export async function sendManagedProjectMemberMessage(projectId: string, memberId: string, text: string, requestKey: string) {
+  const context = assistantContext;
+  const path = `/v1/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/messages`;
+  const response = await fetch(`${httpBase()}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, request_key: requestKey }),
+  });
+  const data = await response.json() as {
+    ok?: boolean;
+    message?: import("./projectBoard").ProjectMessage;
+    reply_status?: "replied" | "pending" | "unavailable";
+  };
+  const message = data.message;
+  if (context !== assistantContext || !response.ok || data.ok !== true || message?.frm !== "user" ||
+      message.to !== memberId || message.body !== text || message.refs?.request_key !== requestKey ||
+      !message.id || !data.reply_status || !["replied", "pending", "unavailable"].includes(data.reply_status)) {
+    throw new Error("project_member_message_unconfirmed");
+  }
+  return data.reply_status;
 }
 
 export async function decideProjectOwnerDelivery(projectId: string, row: ProjectOwnerDelivery,
@@ -4035,6 +4278,86 @@ export async function verifyProvider(
   return readProviderResult(res) as Promise<{ ok: boolean; error?: string }>;
 }
 
+export interface DiscoveredProviderModel {
+  id: string;
+  label?: string;
+  context_window?: number;
+  reasoning?: boolean;
+}
+
+export type ProviderModelSource = "live" | "cache" | "fallback";
+
+export interface ProviderModelsResult {
+  ok: boolean;
+  provider: string;
+  models: DiscoveredProviderModel[];
+  source: ProviderModelSource;
+  error?: string;
+}
+
+/** Query live/cached/fallback models for one provider (`GET /v1/providers/{provider}/models`).
+ *  Degrades gracefully to `{ ok: false, models: [], source: "fallback" }` when offline or unsupported. */
+export async function fetchProviderModels(
+  provider: string,
+  refresh = false,
+): Promise<ProviderModelsResult> {
+  const qs = refresh ? "?refresh=1" : "";
+  try {
+    const res = await fetch(
+      `${httpBase()}/v1/providers/${encodeURIComponent(provider)}/models${qs}`,
+    );
+    if (!res.ok) {
+      return {
+        ok: false,
+        provider,
+        models: [],
+        source: "fallback",
+        error: i18n.t("api.providerHttp", { status: res.status }),
+      };
+    }
+    const body = (await res.json()) as Record<string, unknown>;
+    const rawModels = Array.isArray(body?.models) ? body.models : [];
+    const models: DiscoveredProviderModel[] = rawModels
+      .map((item): DiscoveredProviderModel | null => {
+        if (typeof item === "string" && item.trim()) return { id: item.trim() };
+        if (item && typeof item === "object" && typeof (item as Record<string, unknown>).id === "string") {
+          const row = item as Record<string, unknown>;
+          const id = String(row.id).trim();
+          if (!id) return null;
+          return {
+            id,
+            label: typeof row.label === "string" && row.label.trim() ? row.label.trim() : undefined,
+            context_window: typeof row.context_window === "number" ? row.context_window : undefined,
+            reasoning: typeof row.reasoning === "boolean" ? row.reasoning : undefined,
+          };
+        }
+        return null;
+      })
+      .filter((m): m is DiscoveredProviderModel => m !== null);
+    const rawSource = body?.source;
+    const source: ProviderModelSource =
+      rawSource === "live" || rawSource === "cache" || rawSource === "fallback"
+        ? rawSource
+        : "fallback";
+    const rawErr = typeof body?.error === "string" ? body.error : "";
+    return {
+      ok: body?.ok !== false,
+      provider: typeof body?.provider === "string" ? body.provider : provider,
+      models,
+      source,
+      error: rawErr.trim() ? sanitizeProviderError(rawErr) : undefined,
+    };
+  } catch {
+    return {
+      ok: false,
+      provider,
+      models: [],
+      source: "fallback",
+      error: i18n.t("api.providerNoResponse"),
+    };
+  }
+}
+
 /** Shared strict parse, with the providers' original defaults and an optional operation fallback.
  *  Deletion supplies its own wording; provider callers do not change. Only a 2xx HTTP status PLUS a JSON body
  *  whose `ok` is exactly boolean true is a success. Non-2xx, non-JSON, missing/wrong-type
@@ -4061,10 +4384,11 @@ async function readProviderResult(res: Response, fallbackError?: string): Promis
     bodyError !== undefined &&
     !(typeof bodyError === "string" && !bodyError.trim());
   if (res.status < 200 || res.status >= 300 || !bodyOk || contradictoryError) {
-    const maybeError =
+    const rawError =
       typeof body === "object" && body !== null && typeof (body as Record<string, unknown>).error === "string"
         ? ((body as Record<string, unknown>).error as string)
         : "";
+    const maybeError = sanitizeProviderError(rawError);
     const statusError = res.status < 200 || res.status >= 300
       ? i18n.t("api.providerHttp", { status: res.status })
       : i18n.t("api.providerFailed");
@@ -4306,7 +4630,7 @@ export interface SlackMember {
 }
 
 // One channel from the workspace roster. Private channels appear only where the
-// bot is a member (Slack API constraint); is_member=false → "invite @OpenWorker" hint.
+// bot is a member (Slack API constraint); is_member=false → "invite @KDNA Work" hint.
 export interface SlackChannelEntry {
   id: string;
   name: string;
@@ -4605,12 +4929,22 @@ export class Session {
    * exactly what the user sees — immune to set_model races across reconnects (a new cowork
    * session always reconnects once to adopt its scratch dir, which could drop a queued
    * set_model and leave the engine on a stale/resumed model; found 2026-07-04). */
-  userMessage(text: string, attachments?: unknown[], model?: string, skill?: string,
-    clientMessageId: string = crypto.randomUUID(), judgmentSelection?: TaskJudgmentSelection | "none",
-    protectedAuthorization?: ProtectedTaskAuthorizationRequest | null) {
+  userMessage(
+    text: string,
+    attachments?: unknown[],
+    model?: string,
+    skill?: string,
+    clientMessageId: string = crypto.randomUUID(),
+    judgmentSelection?: TaskJudgmentPayload,
+    protectedAuthorization?: ProtectedTaskAuthorizationRequest | ProtectedTaskAuthorizationRequest[] | null,
+    options?: { ephemeral?: boolean; soulMuted?: boolean },
+  ) {
     // User input is never queued for a future connection. A synchronous failure
     // must reach the composer while it still owns the complete draft.
     if(this.ws.readyState!==WebSocket.OPEN||(this.accountContext&&this.accountContext!==assistantContext))throw new Error("message_not_sent");
+    const hasProtAuth = Array.isArray(protectedAuthorization)
+      ? protectedAuthorization.length > 0
+      : Boolean(protectedAuthorization);
     this.ws.send(JSON.stringify({
       type: "user_message",
       client_message_id:clientMessageId,
@@ -4618,7 +4952,9 @@ export class Session {
       ...(model ? { model } : {}),
       ...(attachments?.length ? { attachments } : {}),
       ...(judgmentSelection === undefined ? {} : { judgment_selection: judgmentSelection }),
-      ...(protectedAuthorization ? { protected_authorization: protectedAuthorization } : {}),
+      ...(hasProtAuth ? { protected_authorization: protectedAuthorization } : {}),
+      ...(options?.ephemeral ? { ephemeral: true } : {}),
+      ...(options?.soulMuted ? { soul_muted: true } : {}),
       // Force-run (SKILLS-SPEC §4.1): the composer's /skill pick rides as its own field;
       // the server validates it against the session's effective menu and frames the turn.
       ...(skill ? { skill } : {}),
@@ -4711,7 +5047,6 @@ export interface KdnaStatus {
   workspace: string | null;
   cli: {
     kdna: KdnaCliInfo;
-    "kdna-studio": KdnaCliInfo;
   };
 }
 
@@ -5742,6 +6077,10 @@ export interface LibraryAssetEntry {
   source: string;
   lifecycle?: string;
   soul?: boolean;
+  official?: boolean;
+  builtin?: boolean;
+  asset_uid?: string;
+  digest_c?: string;
   added_at?: string;
   usage?: { last_used: string | null; use_count: number };
   // F1 native identity (additive; legacy entries may omit these).
@@ -5804,8 +6143,16 @@ export async function libraryStatus(): Promise<LibraryStatus> {
   return res.json();
 }
 
-export async function libraryAssets(): Promise<{ ok: boolean; assets: LibraryAssetEntry[] }> {
-  const res = await fetch(`${httpBase()}/v1/library/assets?include_disabled=true`);
+export async function libraryAssets(options?: {
+  includeDisabled?: boolean;
+  includeBuiltin?: boolean;
+  lang?: string;
+}): Promise<{ ok: boolean; assets: LibraryAssetEntry[] }> {
+  const params = new URLSearchParams();
+  params.set("include_disabled", options?.includeDisabled === false ? "false" : "true");
+  if (options?.includeBuiltin) params.set("include_builtin", "true");
+  if (options?.lang) params.set("lang", options.lang);
+  const res = await fetch(`${httpBase()}/v1/library/assets?${params.toString()}`);
   if (!res.ok) throw new Error(i18n.t("api.judgmentAssetsUnreadable"));
   return res.json();
 }
@@ -5859,6 +6206,161 @@ export async function libraryPersonalAssets(): Promise<{ ok: boolean; assets: Li
   );
   if (!res.ok) throw new Error(i18n.t("api.judgmentAssetsUnreadable"));
   return res.json();
+}
+
+export interface LibraryEncyclopediaVariant {
+  slug?: string;
+  lang: "zh-CN" | "en" | string;
+  title?: string;
+  version?: string;
+  filename?: string;
+  sha256?: string;
+  size_bytes?: number;
+  available?: boolean;
+}
+
+export interface LibraryEncyclopediaResponse {
+  ok: boolean;
+  version?: string;
+  variants?: LibraryEncyclopediaVariant[];
+  samples?: LibraryEncyclopediaVariant[];
+  error?: string;
+}
+
+export async function libraryEncyclopedia(): Promise<LibraryEncyclopediaResponse> {
+  const res = await fetch(`${httpBase()}/v1/library/encyclopedia`);
+  if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+  return res.json();
+}
+
+export async function libraryEncyclopediaRawBytes(
+  lang: "zh-CN" | "en",
+): Promise<{ ok: true; bytes: Uint8Array; fileName: string; sha256?: string } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`${httpBase()}/v1/library/encyclopedia/raw-bytes?lang=${encodeURIComponent(lang)}`);
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    const buf = await res.arrayBuffer();
+    const sha256 = res.headers.get("X-KDNA-SHA256") || undefined;
+    const fileName = lang === "en" ? "kdna-whitepaper-1.0.2.en.kdna" : "kdna-whitepaper-1.0.2.zh-CN.kdna";
+    return { ok: true, bytes: new Uint8Array(buf), fileName, sha256 };
+  } catch (exc) {
+    return { ok: false, error: exc instanceof Error ? exc.message : String(exc) };
+  }
+}
+
+export interface LibraryCatalogItem {
+  slug?: string;
+  asset_id: string;
+  version: string;
+  title: string;
+  title_zh?: string;
+  title_en?: string;
+  summary?: string;
+  summary_zh?: string;
+  summary_en?: string;
+  domain?: string;
+  language?: string;
+  license?: string;
+  sha256?: string;
+  size_bytes?: number;
+  builtin?: boolean;
+  built_in?: boolean;
+  installed?: boolean;
+  downloaded?: boolean;
+  official?: boolean;
+}
+
+export interface LibraryCatalogResponse {
+  ok: boolean;
+  schema?: string;
+  source?: string;
+  refreshed?: boolean;
+  updated_at?: string | null;
+  items?: LibraryCatalogItem[];
+  assets?: LibraryCatalogItem[];
+  error?: string;
+}
+
+export async function libraryCatalog(options?: { refresh?: boolean }): Promise<LibraryCatalogResponse> {
+  const qs = options?.refresh ? "?refresh=1" : "";
+  const res = await fetch(`${httpBase()}/v1/library/catalog${qs}`);
+  if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+  return res.json();
+}
+
+export interface LibraryCatalogDownloadResult {
+  ok: boolean;
+  entry?: LibraryAssetEntry;
+  already_installed?: boolean;
+  code?: string;
+  error?: string;
+}
+
+export async function libraryCatalogDownload(params: {
+  asset_id: string;
+  version?: string;
+  slug?: string;
+  lang?: string;
+}): Promise<LibraryCatalogDownloadResult> {
+  const res = await fetch(`${httpBase()}/v1/library/catalog/download`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    return {
+      ok: false,
+      code: body?.code,
+      error: body?.error || `HTTP ${res.status}`,
+    };
+  }
+  return body || { ok: true };
+}
+
+export interface LibraryUninstallResult {
+  ok: boolean;
+  removed?: boolean;
+  code?: string;
+  error?: string;
+}
+
+export async function libraryUninstall(
+  assetId: string,
+  version: string,
+  options?: { confirmProtected?: boolean },
+): Promise<LibraryUninstallResult> {
+  const qs = options?.confirmProtected ? "?confirm_protected=true" : "";
+  const res = await fetch(
+    `${httpBase()}/v1/library/assets/${encodeURIComponent(assetId)}/${encodeURIComponent(version)}${qs}`,
+    { method: "DELETE" },
+  );
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    return {
+      ok: false,
+      code: body?.code,
+      error: body?.error || `HTTP ${res.status}`,
+    };
+  }
+  return body || { ok: true, removed: true };
+}
+
+export async function libraryAssetRawBytes(
+  assetId: string,
+  version: string,
+): Promise<{ ok: true; bytes: Uint8Array; sha256?: string } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(
+      `${httpBase()}/v1/library/assets/${encodeURIComponent(assetId)}/${encodeURIComponent(version)}/raw-bytes`,
+    );
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    const buf = await res.arrayBuffer();
+    const sha256 = res.headers.get("X-KDNA-SHA256") || undefined;
+    return { ok: true, bytes: new Uint8Array(buf), sha256 };
+  } catch (exc) {
+    return { ok: false, error: exc instanceof Error ? exc.message : String(exc) };
+  }
 }
 
 export interface LibraryAuthorCreateResult {
@@ -6400,6 +6902,124 @@ const ACCOUNT_POST = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+export interface CompanionEdgeCapability {
+  state: "developer_only" | "sign_in_required" | "ready" | "unavailable";
+  show_sidebar_entry: boolean;
+  show_assistant_phone_tab: boolean;
+  edge_mode: "sealed" | "plain";
+  protocol_doc?: string;
+  notice?: string | null;
+}
+
+export interface ProductCapabilities {
+  distribution: string;
+  cloud_identity: { enabled: boolean };
+  companion_edge: CompanionEdgeCapability;
+}
+
+export const DEFAULT_PRODUCT_CAPABILITIES: ProductCapabilities = {
+  distribution: "oss",
+  cloud_identity: { enabled: false },
+  companion_edge: {
+    state: "developer_only",
+    show_sidebar_entry: false,
+    show_assistant_phone_tab: false,
+    edge_mode: "sealed",
+    notice: null,
+  },
+};
+
+const VALID_COMPANION_STATES: ReadonlySet<CompanionEdgeCapability["state"]> = new Set([
+  "developer_only",
+  "sign_in_required",
+  "ready",
+  "unavailable",
+]);
+
+export function normalizeProductCapabilities(raw: unknown): ProductCapabilities {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return DEFAULT_PRODUCT_CAPABILITIES;
+  }
+  const envelope = raw as Record<string, unknown>;
+  const root =
+    envelope.capabilities &&
+    typeof envelope.capabilities === "object" &&
+    !Array.isArray(envelope.capabilities)
+      ? (envelope.capabilities as Record<string, unknown>)
+      : envelope;
+  const distribution =
+    typeof root.distribution === "string" && root.distribution.trim()
+      ? root.distribution.trim()
+      : DEFAULT_PRODUCT_CAPABILITIES.distribution;
+  const cloudRaw =
+    root.cloud_identity && typeof root.cloud_identity === "object" && !Array.isArray(root.cloud_identity)
+      ? (root.cloud_identity as Record<string, unknown>)
+      : null;
+  const cloudEnabled =
+    typeof cloudRaw?.enabled === "boolean"
+      ? cloudRaw.enabled
+      : DEFAULT_PRODUCT_CAPABILITIES.cloud_identity.enabled;
+  const edgeRaw =
+    root.companion_edge && typeof root.companion_edge === "object" && !Array.isArray(root.companion_edge)
+      ? (root.companion_edge as Record<string, unknown>)
+      : null;
+  const rawState = typeof edgeRaw?.state === "string" ? edgeRaw.state.trim() : "";
+  const state: CompanionEdgeCapability["state"] = VALID_COMPANION_STATES.has(
+    rawState as CompanionEdgeCapability["state"],
+  )
+    ? (rawState as CompanionEdgeCapability["state"])
+    : DEFAULT_PRODUCT_CAPABILITIES.companion_edge.state;
+  const edgeMode: "sealed" | "plain" = edgeRaw?.edge_mode === "plain" ? "plain" : "sealed";
+  const showSidebarEntry =
+    typeof edgeRaw?.show_sidebar_entry === "boolean"
+      ? edgeRaw.show_sidebar_entry
+      : state === "ready";
+  const showAssistantPhoneTab =
+    typeof edgeRaw?.show_assistant_phone_tab === "boolean"
+      ? edgeRaw.show_assistant_phone_tab
+      : state === "ready";
+  const protocolDoc =
+    typeof edgeRaw?.protocol_doc === "string" && edgeRaw.protocol_doc.trim()
+      ? edgeRaw.protocol_doc.trim()
+      : undefined;
+  const notice =
+    typeof edgeRaw?.notice === "string"
+      ? edgeRaw.notice
+      : edgeRaw?.notice === null
+        ? null
+        : null;
+
+  return {
+    distribution,
+    cloud_identity: { enabled: cloudEnabled },
+    companion_edge: {
+      state,
+      show_sidebar_entry: showSidebarEntry,
+      show_assistant_phone_tab: showAssistantPhoneTab,
+      edge_mode: edgeMode,
+      ...(protocolDoc ? { protocol_doc: protocolDoc } : {}),
+      notice,
+    },
+  };
+}
+
+/** Distribution & feature capability probe (GET /v1/capabilities) — zero polling, safe OSS fallback on 404/error. */
+export async function getCapabilities(): Promise<ProductCapabilities> {
+  try {
+    const res = await fetch(`${httpBase()}/v1/capabilities`, { cache: "no-store" });
+    if (!res.ok) return DEFAULT_PRODUCT_CAPABILITIES;
+    const body = await res.json();
+    if (!body || typeof body !== "object") return DEFAULT_PRODUCT_CAPABILITIES;
+    const rec = body as Record<string, unknown>;
+    if (!rec.companion_edge && !rec.cloud_identity && !rec.distribution && !rec.capabilities) {
+      return DEFAULT_PRODUCT_CAPABILITIES;
+    }
+    return normalizeProductCapabilities(rec);
+  } catch {
+    return DEFAULT_PRODUCT_CAPABILITIES;
+  }
+}
+
 // -- login wall / optional KDNA ID --------------------------------------------
 
 export interface WallAttempt { attempt_id: string; region: AccountRegion; lang: "zh" | "en"; authorize_url: string; expires_at: number }
@@ -6422,6 +7042,9 @@ export interface WallStatus {
   access_expired: boolean;
   offline: boolean;
   offline_permanent?: boolean;
+  account_base?: string;
+  account_urls?: { domestic?: string; overseas?: string };
+  capabilities?: ProductCapabilities;
   // The OS token vault (Keychain / Credential Manager) could not be read within
   // its deadline (stuck or missing backend, headless context). `signed_in` is
   // false because the read did not happen — never because the user signed out.
@@ -6429,15 +7052,41 @@ export interface WallStatus {
   vault_error?: string;
 }
 
+function hydrateWallStatus(raw: Record<string, unknown> | null): WallStatus | null {
+  if (!raw) return null;
+  const status = raw as unknown as WallStatus;
+  if (raw.capabilities && typeof raw.capabilities === "object") {
+    return {
+      ...status,
+      capabilities: normalizeProductCapabilities(raw.capabilities),
+    };
+  }
+  return status;
+}
+
 /** Offline-safe session status (GET /v1/wall/status) — never the network. */
 export async function wallStatus(): Promise<WallStatus | null> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
-    return await accountFetch("/v1/wall/status", { signal: controller.signal, cache: "no-store" }) as unknown as WallStatus | null;
+    const raw = await accountFetch("/v1/wall/status", { signal: controller.signal, cache: "no-store" });
+    return hydrateWallStatus(raw);
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/** Auth & capability status (GET /v1/auth/status, falling back to /v1/wall/status on older servers). */
+export async function getAuthStatus(): Promise<WallStatus | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const raw = await accountFetch("/v1/auth/status", { signal: controller.signal, cache: "no-store" });
+    if (raw) return hydrateWallStatus(raw);
+  } finally {
+    clearTimeout(timeout);
+  }
+  return wallStatus();
 }
 
 /** Start sign-in: returns the gateway authorize URL the sidecar opens (POST

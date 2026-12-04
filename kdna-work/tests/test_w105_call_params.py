@@ -137,7 +137,7 @@ def test_effort_is_normalized_and_the_table_is_small_and_explicit():
 def test_tool_pool_is_untouched_and_small_model_list_is_registry_only(tmp_path):
     engine = _engine(tmp_path, "pool", model_max_tokens=32000)
 
-    assert len(engine.registry.schemas()) == 97          # **一件不删**（含 W33 取回那件 ＋ find_symbol ＋ office_document）
+    assert len(engine.registry.schemas()) == 100         # **一件不删**
     assert len(SMALL_MODEL_CANDIDATES) >= 3              # **只登记候选**（没有顶替主模型的活）
     assert all(isinstance(name, str) and isinstance(why, str)
                for name, why in SMALL_MODEL_CANDIDATES)

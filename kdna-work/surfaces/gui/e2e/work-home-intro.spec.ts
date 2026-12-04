@@ -1,8 +1,9 @@
-import {test, expect} from "./fixtures";
+import {test, expect, openWorkTool } from "./fixtures";
 import {assertSubpageChrome} from "./subpage-contract";
+import {installRealLibraryMock} from "./real-library-mock";
 
 test("the main new-task entry can bind a judgment without replacing its text or attachments", async ({page}) => {
-  const asset = {asset_id: "asset:work:fixture", version: "1.0.0", title: "Reading room rules", state: "enabled", source: "local"};
+  const asset = {asset_id: "asset:reading-room-fixture", version: "1.0.0", title: "Reading room rules", state: "enabled", source: "local"};
   const selection = {asset_id: asset.asset_id, asset_version: asset.version, judgment_ids: ["judgment:due"]};
   const users: Array<{id: string; text: string; attachments?: unknown[]; judgment?: unknown}> = [];
   await page.routeWebSocket(/\/ws\/session\//, socket => {
@@ -24,11 +25,9 @@ test("the main new-task entry can bind a judgment without replacing its text or 
       send("turn_done");
     });
   });
-  await page.route("**/v1/library/assets**", route => route.fulfill({json: {ok: true, assets: [asset]}}));
-  await page.route("**/v1/library/native-read", route => route.fulfill({json: {
-    ok: true, channel: "read_envelope", status: "catalog_only",
-    catalog: [{judgment_id: "judgment:due", focus: "When is a loan due?"}],
-  }}));
+  const library = await installRealLibraryMock(page);
+  library.put({...asset,judgments:[{id:"judgment:due",question:"When is a loan due?",
+    statement:"A loan due on a closed day may be returned on the next open day."}]});
   await page.goto("/");
   await page.getByTestId("rail-new-task").click();
   const composer = page.locator('.main-chat [data-testid="composer-wrap"]');
@@ -44,9 +43,9 @@ test("the main new-task entry can bind a judgment without replacing its text or 
   expect(offeredTypes).toEqual(expect.arrayContaining([".txt", "text/plain", ".csv"]));
   await chooser.setFiles({name: attachment.name, mimeType: "text/plain", buffer: Buffer.from(attachment.text)});
   await expect(composer.getByText(attachment.name)).toBeVisible();
+  await page.getByTestId("work-judgment-panel-toggle").click();
   await page.getByTestId("work-judgment-choose").click();
-  await page.getByTestId("work-select-mode-selected").click();
-  await page.getByTestId(`work-select-asset-${asset.asset_id}@${asset.version}`).click();
+  await page.getByTestId(`work-multi-fine-${asset.asset_id}@${asset.version}`).click();
   await page.getByTestId("work-select-judgment-judgment:due").check();
   await page.getByTestId("work-judgment-confirm").click();
   await expect(field).toHaveValue(text);
@@ -58,17 +57,22 @@ test("the main new-task entry can bind a judgment without replacing its text or 
   expect(users[0].text).toBe(text.trim());
   expect(users[0].attachments).toEqual([expect.objectContaining(attachment)]);
   await page.getByTestId("message-kdna").click();
-  await expect(page.getByRole("dialog", {name: "View task judgments"})).toBeVisible();
-  await page.getByTestId("kdna-real-back").click();
+  const reader = page.getByTestId("kdna-real-reader");
+  await expect(reader.getByTestId("kdna-reader-entry-judgment")).toBeVisible();
+  await reader.getByTestId("kdna-reader-entry-judgment").click();
+  await expect(reader.getByRole("option", {name:/When is a loan due/})).toBeVisible();
+  expect(library.rawReads).toContainEqual({asset_id:asset.asset_id,version:asset.version});
+  await page.getByTestId("rail-mode-work").click();
 
   await page.keyboard.press("Meta+n");
-  await expect(page.getByTestId("work-judgment-choose")).toBeVisible();
+  await expect(page.getByTestId("work-judgment-panel-toggle")).toBeVisible();
+  await expect(page.locator("#session-judgment-panel")).toBeHidden();
   await expect(page.getByTestId("work-judgment-read")).toHaveCount(0);
   await field.fill("Continue with an ordinary task.");
   await composer.getByRole("button", {name: "Send", exact: true}).click();
   await expect.poll(() => users.length).toBe(2);
   expect(users[1].id).not.toBe(users[0].id);
-  expect(users[1].judgment).toBeUndefined();
+  expect(users[1].judgment).toBe("auto");
 });
 
 for (const theme of ["light", "dark"] as const) test(`Work home introductions preserve their primary actions (${theme})`, async ({page}, info) => {
@@ -85,29 +89,31 @@ for (const theme of ["light", "dark"] as const) test(`Work home introductions pr
   await page.goto("/");
   const field=page.locator('.main-chat [data-testid="composer-wrap"] textarea');
   await field.fill("保留这个尚未发送的工作计划");
-  await page.getByTestId("nav-goals").click();
+  await openWorkTool(page, "nav-goals");
   await page.getByTestId("goals-open-work").click();
   await expect(field).toHaveValue("保留这个尚未发送的工作计划");
   for(const size of [{name:"wide",width:1200,height:810},{name:"narrow",width:740,height:680}]) {
     await page.setViewportSize(size);
     for(const id of ["goals","automations","connectors","employees"] as const) {
-      await page.getByTestId(`nav-${id}`).click();
-      const intro=page.getByTestId(`work-home-intro-${id}`);
-      await expect(intro).toBeVisible();
-      await expect(intro.locator("h2")).not.toBeEmpty();
+      await openWorkTool(page, `nav-${id}`);
+      const content = id === "connectors"
+        ? page.getByRole("navigation", {name:"连接器"})
+        : page.getByTestId(`work-home-intro-${id}`);
+      await expect(content).toBeVisible();
+      if (id === "connectors") await expect(page.getByTestId("connector-hubspot")).toBeVisible();
+      else await expect(content.getByRole("heading", {level:2})).not.toBeEmpty();
       await assertSubpageChrome(page,`Work ${id} ${size.name} ${theme}`,"absent");
-      expect(await intro.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      expect(await content.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       await page.screenshot({path:info.outputPath(`work-${id}-${size.name}-${theme}.png`),animations:"disabled"});
     }
   }
   await expect(page.getByTestId("employee-create")).toBeHidden();
   await page.getByTestId("employee-create-open").click();
   await expect(page.getByTestId("employee-create")).toBeVisible();
-  await page.getByTestId("nav-automations").click();
+  await openWorkTool(page, "nav-automations");
   const templates=page.getByTestId("automation-templates");
-  await expect(templates).not.toHaveAttribute("open","");
-  await templates.locator("summary").click();
-  await expect(templates).toHaveAttribute("open","");
+  await expect(templates).toBeVisible();
+  await expect(templates.getByTestId("qs-template-news")).toBeVisible();
   expect(await templates.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await page.screenshot({path:info.outputPath(`work-automation-templates-narrow-${theme}.png`),animations:"disabled"});
 });

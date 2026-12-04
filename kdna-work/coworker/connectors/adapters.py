@@ -1,8 +1,9 @@
-"""Real inbound adapters — Telegram (long-poll) and Slack (Socket Mode).
+"""Real inbound adapters — Telegram (pure-httpx long-poll), Feishu (WS), and Slack (Socket Mode).
 
-The heavy SDKs are **lazy-imported inside `connect()`** so the module imports without them
-and they're optional extras. Outbound reuses the stateless senders. The raw-event → MessageEvent
-mappers are pure functions (testable with plain objects/dicts, no SDK).
+Telegram long-polling uses pure ``httpx`` (``telegram_poll.py``, zero LGPL dependencies).
+Slack's optional SDK is **lazy-imported inside `connect()`** so the module imports without it.
+Outbound reuses the stateless senders. The raw-event → MessageEvent mappers are pure functions
+(testable with plain objects/dicts, no SDK).
 """
 
 from __future__ import annotations
@@ -22,7 +23,8 @@ from .base import (
     SessionSource,
 )
 from .feishu import FeishuAdapter, feishu_event_to_event
-from .senders import _send_slack, _send_slack_interactive, _send_telegram
+from .senders import _send_slack, _send_slack_interactive
+from .telegram_poll import TelegramPollAdapter, telegram_message_to_event
 
 logger = logging.getLogger("coworker.connectors")
 
@@ -33,31 +35,6 @@ _SLACK_MENTION_RE = re.compile(r"<@([UW][A-Z0-9]+)(?:\|[^>]*)?>")
 
 
 # -- pure mappers --------------------------------------------------------------
-def telegram_message_to_event(msg: Any) -> Optional[MessageEvent]:
-    text = getattr(msg, "text", None)
-    if not text:
-        return None
-    chat = msg.chat
-    user = getattr(msg, "from_user", None)
-    chat_type = (
-        "dm"
-        if str(getattr(chat, "type", "private")).lower().endswith("private")
-        else "group"
-    )
-    thread = getattr(msg, "message_thread_id", None)
-    source = SessionSource(
-        platform="telegram",
-        chat_id=str(chat.id),
-        user_id=str(user.id) if user else None,
-        user_name=getattr(user, "full_name", None) if user else None,
-        chat_type=chat_type,
-        thread_id=str(thread) if thread else None,
-    )
-    return MessageEvent(
-        text=text, source=source, message_id=str(getattr(msg, "message_id", ""))
-    )
-
-
 def slack_event_to_event(
     event: dict, bot_user_id: Optional[str]
 ) -> Optional[MessageEvent]:
@@ -89,9 +66,9 @@ def slack_event_to_event(
 
 # -- adapters ------------------------------------------------------------------
 def telegram_inbound_available() -> bool:
-    """Check whether the optional SDK is present without importing it."""
+    """Check whether pure-httpx Telegram long-polling is available (never needs python-telegram-bot)."""
     try:
-        return find_spec("telegram") is not None
+        return find_spec("httpx") is not None
     except (ImportError, ValueError):
         return False
 
@@ -104,60 +81,8 @@ def telegram_inbound_status(gateway) -> str:
     return "not_listening"
 
 
-class TelegramAdapter(BasePlatformAdapter):
-    platform = "telegram"
-
-    def __init__(self, token: str) -> None:
-        super().__init__()
-        self.token = token
-        self._app = None
-
-    async def connect(self) -> bool:
-        try:
-            from telegram.ext import Application, MessageHandler, filters
-        except ImportError:
-            logger.warning(
-                "python-telegram-bot not installed — `pip install coworker[messaging]`"
-            )
-            return False
-
-        builder = Application.builder().token(self.token)
-        # `TELEGRAM_API_URL` redirects the whole adapter (long-poll included) at a local
-        # double — the same switch Slack has, and the only way the isolated harness can run
-        # THIS adapter instead of a stand-in. Unset → the real API.
-        base = os.environ.get("TELEGRAM_API_URL")
-        if base:
-            builder = builder.base_url(base.rstrip("/"))
-        self._app = builder.build()
-
-        async def _on_update(update, _context):
-            event = telegram_message_to_event(update.effective_message)
-            if event is not None:
-                await self.handle_message(event)
-
-        self._app.add_handler(
-            MessageHandler(filters.TEXT & ~filters.COMMAND, _on_update)
-        )
-        await self._app.initialize()
-        await self._app.start()
-        await self._app.updater.start_polling(drop_pending_updates=True)
-        logger.info("telegram adapter polling")
-        return True
-
-    async def disconnect(self) -> None:
-        if self._app is None:
-            return
-        try:
-            await self._app.updater.stop()
-            await self._app.stop()
-            await self._app.shutdown()
-        finally:
-            self._app = None
-
-    async def send(
-        self, chat_id: str, text: str, *, thread_id: Optional[str] = None
-    ) -> SendResult:
-        return _send_telegram(self.token, chat_id, text, thread_id)
+class TelegramAdapter(TelegramPollAdapter):
+    """Telegram two-way adapter backed by pure-``httpx`` long-polling."""
 
 
 class SlackAdapter(BasePlatformAdapter):
@@ -391,6 +316,28 @@ class SlackAdapter(BasePlatformAdapter):
             self._task.cancel()
             self._task = None
 
+    async def force_reconnect(self) -> bool:
+        """Re-open a fresh Socket Mode endpoint immediately (e.g. after OS sleep/wake)."""
+        client = getattr(self._socket, "client", None) if self._socket is not None else None
+        if client is not None and not self._closing:
+            try:
+                await client.connect_to_new_endpoint(force=True)
+                self._reconnects += 1
+                logger.info(
+                    "slack socket mode reconnected (force_reconnect, #%d)", self._reconnects
+                )
+                return True
+            except Exception:
+                logger.warning(
+                    "slack force_reconnect endpoint refresh failed — falling back to full reconnect",
+                    exc_info=True,
+                )
+        await self.disconnect()
+        ok = await self.connect()
+        if ok:
+            self._reconnects += 1
+        return ok
+
     async def send(
         self, chat_id: str, text: str, *, thread_id: Optional[str] = None
     ) -> SendResult:
@@ -465,7 +412,10 @@ def make_adapter(
     its own (fine for a single relay platform).
     """
     if platform == "telegram" and profile.get("bot_token") and telegram_inbound_available():
-        return TelegramAdapter(profile["bot_token"])
+        return TelegramAdapter(
+            profile["bot_token"],
+            proxy_url=str(profile.get("proxy_url") or "").strip() or None,
+        )
     if platform == "slack":
         if profile.get("mode") == "relay":
             if not (relay_url and token_provider):

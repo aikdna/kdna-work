@@ -9,7 +9,7 @@ test("skills-session: new skill offered in '/', disabled one absent", async ({ p
   await page.getByText("Draft the launch note").first().click();
 
   // The seeded menu: both enabled skills offered on "/".
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("/");
   await expect(page.getByTestId("skill-popup")).toBeVisible();
   await expect(page.getByText("/weekly-report")).toBeVisible();
@@ -26,8 +26,8 @@ test("skills-session: new skill offered in '/', disabled one absent", async ({ p
   await page.getByLabel("Instructions").fill("Do the fresh thing.");
   await page.getByRole("button", { name: "Save skill" }).click();
   await expect(page.getByRole("status")).toContainText("fresh-skill");
-  await page.getByLabel("weekly-report enabled").click();
-  await expect(page.getByRole("status")).toContainText("turned off everywhere");
+  await page.getByLabel("Enable weekly-report", { exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("disabled everywhere");
 
   // Back in the session: the popup reflects the new state — created offered, disabled gone.
   await page.getByText("Draft the launch note").first().click();

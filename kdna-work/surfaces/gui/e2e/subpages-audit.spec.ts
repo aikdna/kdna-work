@@ -1,15 +1,16 @@
-import {test,expect,openKdnaPreviewTab} from './fixtures';
+import {test,expect,openWorkTool,mockCompanionReady} from './fixtures';
 import {assertSubpageChrome} from './subpage-contract';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import type {Page} from '@playwright/test';
+import {installRealLibraryMock} from './real-library-mock';
 const out=process.env.KDNA_SUBPAGE_CAPTURE || 'test-results/subpages-audit';
-type AssistantAuditEntry={trigger:string;title:string;content:string};
+type AssistantAuditEntry={trigger:string;title:string;content:string;section?:string};
 function assistantAuditEntry(name:string):AssistantAuditEntry|undefined {
  const tab=name==='assistant-日程-计划'?'plans':name==='assistant-记忆'?'memories':name==='assistant-待回应'?'responses':null;
- if(tab)return {trigger:`assistant-tab-${tab}`,title:tab==='plans'?'日程/计划':tab==='memories'?'记忆':'待回应',content:`#assistant-panel-${tab}`};
+ if(tab && tab!=='responses')return {trigger:'assistant-card-toggle',section:tab,title:tab==='plans'?'计划与提醒':'本机记忆',content:`#assistant-panel-${tab}`};
  if(['assistant-preferences','assistant-paired','assistant-capabilities','phone-revoke-confirm','phone-draft','phone-result'].includes(name))
-  return {trigger:'assistant-more',title:'更多设置',content:'.assistant-preferences'};
+  return {trigger:'assistant-more',title:'偏好设置',content:'.assistant-preferences'};
 }
 // Auxiliary information now belongs to the shared conversation body. Keep the
 // header/title/control/overflow checks, using that real structure instead of PageShell.
@@ -30,7 +31,7 @@ async function assertAssistantAuxiliaryChrome(page:Page,name:string,entry:Assist
   if(Math.abs(h.top-c.top)>1||Math.abs(h.height-48)>1||Math.abs(h.right-c.right)>1)issues.push('CHAT_HEADER_AXIS');
   const titles=all('[data-testid="session-title"]',head);if(titles.length!==1)issues.push(`CHAT_TITLE_COUNT:${titles.length}`);
   for(const title of titles){const r=title.getBoundingClientRect();if(!title.textContent?.trim()||r.top<h.top||r.bottom>h.bottom||r.left<h.left||r.right>h.right)issues.push('CHAT_TITLE_LOCATION');}
-  const actions=all('.assistant-top-action');if(actions.length!==4||actions.some(action=>!head.contains(action)))issues.push('CHAT_ROLE_ACTIONS');
+  const actions=all('.assistant-top-action');if(actions.length!==2||actions.some(action=>!head.contains(action)))issues.push('CHAT_ROLE_ACTIONS');
   if(all('[data-testid="session-action-panel"]',head).length!==1)issues.push('CHAT_BROWSER_DOOR');
   const body=chat.querySelector('.main-chat-body'),column=chat.querySelector('.main-column'),dock=chat.querySelector('.composer-dock');
   if(!body||!column||!dock||panel.parentElement!==body||column.parentElement!==body||!column.contains(dock))issues.push('CHAT_SHARED_BODY_DOCK');
@@ -60,14 +61,26 @@ async function assertAssistantAuxiliaryChrome(page:Page,name:string,entry:Assist
 async function assertAuditChrome(page:Page,name:string,back:'required'|'absent') {
  const entry=assistantAuditEntry(name);
  if(entry)await assertAssistantAuxiliaryChrome(page,name,entry);
- else await assertSubpageChrome(page,name,back);
+ else await assertSubpageChrome(page,name,back,name.startsWith('kdna-manager')?'library':'header');
+}
+async function mockAssistantHistory(page:Page, sessionId:string) {
+ const messages = [{role:'user',content:'合成验收请求'},{role:'assistant',content:'合成验收结果'}];
+ await page.route(`**/v1/sessions/${sessionId}/messages`,route=>route.fulfill({json:{messages}}));
+ await page.routeWebSocket(new RegExp(`/ws/session/${sessionId}$`),socket=>{
+  socket.send(JSON.stringify({type:'ready',data:{
+   session_id:sessionId,mode:'interactive',accepted_client_message_ids:[],snapshot:{messages,running:false},
+  }}));
+ });
 }
 async function enterAssistantAudit(page:Page) {
- await page.getByTestId('nav-super-assistant').click();await expect(page.getByTestId('super-assistant-page')).toBeVisible();
- // Establish a genuinely wide middle column before checking its narrow transition.
- // Use the existing viewer close door, without changing the left navigation.
- if(await page.getByTestId('rail-close-panel').isVisible())await page.getByTestId('rail-close-panel').click();
- await expect.poll(()=>page.locator('.main-chat').evaluate(el=>el.getBoundingClientRect().width)).toBeGreaterThan(800);
+ await page.setViewportSize({width:1760,height:810});
+ await page.getByTestId('nav-super-assistant').click();
+ await expect(page.getByTestId('app-root')).toHaveAttribute('data-session','synthetic-assistant');
+ const chat = page.getByTestId('super-assistant-page');
+ await expect(chat).toContainText('合成验收结果');
+ await expect(chat.getByTestId('assistant-card-toggle')).toBeVisible();
+ await expect(chat.locator('.main-chat-body')).toBeVisible();
+ await expect.poll(()=>chat.evaluate(el=>Math.round(el.getBoundingClientRect().width))).toBeGreaterThan(800);
 }
 async function revealCaptureTarget(page: import('@playwright/test').Page, name: string) {
  const selector = name === 'assistant-paired' ? '.phone-device' : name === 'phone-revoke-confirm' ? '.phone-confirm' : name === 'phone-result' ? '.phone-task-body' : name === 'assistant-capabilities' ? '.assistant-preferences > details:last-of-type' : null;
@@ -81,14 +94,11 @@ async function captureNarrowSibling(page: import('@playwright/test').Page, name:
  const assistantEntry=assistantAuditEntry(name);
  await page.setViewportSize({width:740,height:680});
  await page.evaluate(()=>document.documentElement.setAttribute('data-theme','light'));
- if(name.startsWith('kdna-')){
-  const previewTab=page.getByTestId('kdna-library-tab-preview');
-  if(await previewTab.isVisible().catch(()=>false)) await previewTab.click();
- }
  if(assistantEntry){
   await expect(page.locator('.assistant-session-panel')).toBeHidden();
   await expect(page.getByTestId(assistantEntry.trigger)).toHaveAttribute('aria-expanded','false');
   await page.getByTestId(assistantEntry.trigger).click();
+  if (assistantEntry.section) await page.getByTestId(`assistant-nav-${assistantEntry.section}`).click();
   await expect(page.locator('.assistant-session-panel')).toHaveAttribute('aria-modal','true');
  }
  await revealCaptureTarget(page,name);
@@ -97,7 +107,7 @@ async function captureNarrowSibling(page: import('@playwright/test').Page, name:
   return controls.some((a,i)=>controls.slice(i+1).some(b=>Math.min(a.right,b.right)>Math.max(a.left,b.left)+1&&Math.min(a.bottom,b.bottom)>Math.max(a.top,b.top)+1));
  })).toBe(false);
  if(assistantEntry)await assertAssistantAuxiliaryChrome(page,name+'-narrow-light',assistantEntry,true);
- else await assertSubpageChrome(page,name+'-narrow-light',expectedBack);
+ else await assertSubpageChrome(page,name+'-narrow-light',expectedBack,name.startsWith('kdna-manager')?'library':'header');
  await page.screenshot({animations:"disabled",path:path.join(out,name+'-narrow-light.png')});
  if(name==='inbox-configure'){
   const card=page.getByTestId('inbox-subscriptions-card');
@@ -137,18 +147,24 @@ test('subpage inventory',async({page})=>{
  page.setDefaultTimeout(15000);
  await page.setViewportSize({width:1200,height:810});
  await page.addInitScript(()=>{localStorage.setItem('openwork-language','zh');localStorage.setItem('openwork-theme','dark');});
+ await page.addInitScript(()=>localStorage.setItem('coworker:rail-open:v1','0'));
  const identity={id:'sa-'+'a'.repeat(32),name:'向北 · 合成验收',created_at:1,updated_at:1};
- const session={session_id:'synthetic-assistant',title:'合成助手会话',workspace:'',agent:'cowork',model:'synthetic',mode:'ask',messages:0,updated_at:null,assistant_id:identity.id};
+ const session={session_id:'synthetic-assistant',title:'合成助手会话',workspace:'',agent:'cowork',model:'synthetic',mode:'interactive',messages:2,updated_at:null,assistant_id:identity.id};
  await page.route('**/v1/super-assistant',r=>r.fulfill({json:{ok:true,authenticated:true,identity,context:'synthetic-audit',capabilities:{conversation:true,memory:false,judgment:false,learning:false}}}));
  await page.route('**/v1/super-assistant/**',r=>r.fulfill({json:{ok:true,sessions:[session],devices:[],tasks:[],requests:[]}}));
  await page.route('**/v1/super-assistant/conversation',r=>r.fulfill({json:{ok:true,session_id:session.session_id,workspace:''}}));
+ await mockAssistantHistory(page,session.session_id);
  await page.route('**/v1/super-assistant/workspace',r=>r.fulfill({json:{ok:true,entries:[]}}));
+ await mockCompanionReady(page);
+ const library = await installRealLibraryMock(page);
+ library.put({asset_id:"asset:reading-room-fixture",version:"1.0.0",title:"Reading room rules",judgments:[]});
  await page.goto('/');
  await expect(page.getByTestId('nav-super-assistant')).toBeVisible();
  const results:unknown[]=[];
- const shot=async(name:string)=>{await page.waitForTimeout(200);await assertAuditChrome(page,name,['kdna-manager','kdna-examples','kdna-detail','kdna-create'].includes(name) ? 'required' : 'absent');await page.mouse.move(1180,790);await page.screenshot({animations:"disabled",path:path.join(out,name+'.png')});await captureNarrowSibling(page,name,['kdna-manager','kdna-examples','kdna-detail','kdna-create'].includes(name) ? 'required' : 'absent');results.push({name,headings:await page.getByRole('heading').allTextContents(),overflow:await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)});};
+ const shot=async(name:string)=>{await page.waitForTimeout(200);await assertAuditChrome(page,name,['kdna-create'].includes(name) ? 'required' : 'absent');await page.mouse.move(1180,790);await page.screenshot({animations:"disabled",path:path.join(out,name+'.png')});await captureNarrowSibling(page,name,['kdna-create'].includes(name) ? 'required' : 'absent');results.push({name,headings:await page.getByRole('heading').allTextContents(),overflow:await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)});};
  for(const [id,name] of [['nav-employees','employees'],['rail-top-phone','phone'],['nav-goals','goals'],['nav-automations','automations'],['nav-connectors','connectors']] as const){
-  await page.getByTestId(id).click();
+  if (id==='rail-top-phone') await page.getByTestId(id).click();
+  else await openWorkTool(page,id);
   await shot(name);
   if(name==='employees'){await page.getByTestId('employee-row-ops-desk').click();await shot('employee-detail');}
  }
@@ -156,16 +172,23 @@ test('subpage inventory',async({page})=>{
  await page.getByTestId('account-row').click();await page.getByTestId('account-menu').getByRole('button',{name:/设置/}).click();
  for(const tab of ['appearance','memory','channels','models','skills','voice']){await page.getByTestId('settings-tab-'+tab).click();await shot('settings-'+tab);}
  await page.setViewportSize({width:740,height:700});await shot('settings-narrow');await page.setViewportSize({width:1200,height:810});
- await page.getByTestId('account-row').click();await page.getByTestId('account-menu').getByRole('button',{name:'活动',exact:true}).click();await shot('activity');
+ await openWorkTool(page,'nav-audit');await shot('activity');
  await page.getByTestId('rail-top-notify').click();await page.getByTestId('notify-menu-inbox').click();await shot('inbox');
  await page.getByTestId('inbox-tab-configure').click();await shot('inbox-configure');
  await page.getByTestId('rail-top-notify').click();await page.getByTestId('notify-menu-updates').click();await shot('updates');
  await enterAssistantAudit(page);
- for(const tab of ['日程/计划','记忆','待回应']){await page.getByRole('button',{name:tab,exact:true}).click();await shot('assistant-'+tab.replace('/','-'));}
+ for (const [name,section] of [['assistant-日程-计划','plans'],['assistant-记忆','memories']] as const) {
+  await page.getByTestId('assistant-card-toggle').click();
+  await page.getByTestId(`assistant-nav-${section}`).click();
+  await shot(name);
+  await page.locator('.assistant-panel-heading').getByRole('button',{name:'关闭',exact:true}).click();
+ }
  await page.getByTestId('assistant-more').click();await shot('assistant-preferences');
- await page.getByTestId('rail-mode-kdna').click();await page.getByTestId('kdna-home-library').click();await openKdnaPreviewTab(page);await shot('kdna-manager');
- await page.getByTestId('kdna-toggle-examples').click();await shot('kdna-examples');
- await page.getByTestId('kdna-asset-row').first().getByRole('button').first().click();await shot('kdna-detail');
+ await page.getByTestId('rail-mode-kdna').click();await shot('kdna-manager');
+ await expect(page.getByTestId('kdna-library-catalog')).toBeVisible();
+ await page.getByTestId('kdna-real-asset-row').click();
+ await expect(page.getByTestId('kdna-reader-entry-asset')).toBeVisible({timeout:15000});
+ await page.screenshot({animations:"disabled",path:path.join(out,'kdna-detail.png')});
  await page.getByTestId('nav-kdna-create').click();await shot('kdna-create');
  await fs.writeFile(path.join(out,'inventory.json'),JSON.stringify(results,null,2));
 });
@@ -176,8 +199,9 @@ test('nested routes, populated states and safe return controls',async({page})=>{
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.setViewportSize({width:1200,height:810});
  await page.addInitScript(()=>{localStorage.setItem('openwork-language','zh');localStorage.setItem('openwork-theme','dark');localStorage.setItem('ocw.flag.personas','1');});
+ await page.addInitScript(()=>localStorage.setItem('coworker:rail-open:v1','0'));
  const identity={id:'sa-'+'a'.repeat(32),name:'向北 · 合成验收',created_at:1,updated_at:1};
- const session={session_id:'synthetic-assistant',title:'合成助手会话',workspace:'',agent:'cowork',model:'synthetic',mode:'ask',messages:0,updated_at:null,assistant_id:identity.id};
+ const session={session_id:'synthetic-assistant',title:'合成助手会话',workspace:'',agent:'cowork',model:'synthetic',mode:'interactive',messages:2,updated_at:null,assistant_id:identity.id};
  const device={device_id:'synthetic-phone',display_name:'合成测试手机',platform:'iOS',state:'active',consent_state:'authorized',revision:'r2'};
  const task={task_id:'t123456789abc',text:'整理下周读书会的内容提纲',state:'answered',source:'desktop',device_id:device.device_id,result:'合成工作结果',inbox_item_id:'task:t123456789abc',delivery_pending:false,delivery_retired:false};
  await page.route('**/v1/super-assistant',r=>r.fulfill({json:{ok:true,authenticated:true,identity,context:'synthetic-audit',capabilities:{conversation:true,memory:false,judgment:false,learning:false}}}));
@@ -191,26 +215,29 @@ test('nested routes, populated states and safe return controls',async({page})=>{
  await page.route('**/v1/kdna/assets',r=>r.fulfill({json:{assets:[]}}));
  await page.route('**/v1/library/**',r=>r.fulfill({json:{ok:true,assets:[]}}));
  await page.route('**/v1/super-assistant/conversation',r=>r.fulfill({json:{ok:true,session_id:session.session_id,workspace:''}}));
+ await mockAssistantHistory(page,session.session_id);
  await page.route('**/v1/super-assistant/workspace',r=>r.fulfill({json:{ok:true,entries:[]}}));
+ await mockCompanionReady(page);
  await page.goto('/');
- const shot=async(name:string)=>{await revealCaptureTarget(page,name);await page.waitForTimeout(150);await assertAuditChrome(page,name,/^(automation-(detail|edit)|connector-detail|project-detail|persona-detail|channels-return|kdna-manager|back-collapsed)/.test(name) ? 'required' : 'absent');await page.screenshot({animations:"disabled",path:path.join(out,name+'.png')});await captureNarrowSibling(page,name,/^(automation-(detail|edit)|connector-detail|project-detail|persona-detail|channels-return|kdna-manager|back-collapsed)/.test(name) ? 'required' : 'absent');};
+ const shot=async(name:string)=>{await revealCaptureTarget(page,name);await page.waitForTimeout(150);await assertAuditChrome(page,name,/^(automation-(detail|edit)|connector-detail|persona-detail|channels-return|back-collapsed)/.test(name) ? 'required' : 'absent');await page.screenshot({animations:"disabled",path:path.join(out,name+'.png')});await captureNarrowSibling(page,name,/^(automation-(detail|edit)|connector-detail|persona-detail|channels-return|back-collapsed)/.test(name) ? 'required' : 'absent');};
  await page.getByTestId('scheduled-task-1').click();await expect(page.getByRole('heading',{name:'Daily AI News'})).toBeVisible();await shot('automation-detail');
  const back=page.locator('.page-back');expect((await back.boundingBox())!.y).toBeLessThan(48);
  await page.getByRole('button',{name:'编辑',exact:true}).click();await shot('automation-edit');await page.setViewportSize({width:740,height:700});await shot('automation-edit-narrow');await page.setViewportSize({width:1200,height:810});await page.getByRole('button',{name:'取消',exact:true}).click();
- await page.locator('.page-back').click();await page.getByTestId('nav-connectors').click();await page.getByTestId('connector-gmail').click();await shot('connector-detail');await page.setViewportSize({width:740,height:700});await shot('connector-detail-narrow');await page.setViewportSize({width:1200,height:810});await page.getByTestId('connectors-breadcrumb').click();
+ await page.locator('.page-back').click();await openWorkTool(page,'nav-connectors');await page.getByTestId('connector-gmail').click();await shot('connector-detail');await page.setViewportSize({width:740,height:700});await shot('connector-detail-narrow');await page.setViewportSize({width:1200,height:810});await page.getByTestId('connectors-breadcrumb').click();
  const goalScope=page.waitForRequest(r=>new URL(r.url()).pathname.endsWith('/v1/kdna/goals'));
- await page.getByTestId('nav-goals').click();expect(new URL((await goalScope).url()).searchParams.get('session_id')).toBeTruthy();await page.getByRole('button',{name:/准备读书会/}).click();await shot('goal-detail');
- await page.getByTestId('project-navigation').getByRole('button',{name:'课程发布 · 项目详情'}).click();await page.getByTestId('rail-door-project').click();await shot('project-detail');
- await page.locator('.page-back').click();
- await page.getByTestId('account-row').click();await page.getByTestId('account-menu').getByRole('button',{name:'活动',exact:true}).click();await shot('activity-populated');await page.getByText('查看记录详情',{exact:true}).click();await shot('activity-expanded');
+ await openWorkTool(page,'nav-goals');expect(new URL((await goalScope).url()).searchParams.get('session_id')).toBeTruthy();await page.getByRole('button',{name:/准备读书会/}).click();await shot('goal-detail');
+ await page.getByTestId('project-navigation').getByRole('button',{name:'课程发布 · 项目详情'}).click();await shot('project-detail');
+ await openWorkTool(page,'nav-audit');await shot('activity-populated');await page.getByText('查看记录详情',{exact:true}).click();await shot('activity-expanded');
  await page.getByTestId('account-row').click();await page.getByTestId('account-menu').getByRole('button',{name:/设置/}).click();await page.getByTestId('settings-tab-personas').click();await shot('personas');await page.getByTestId('persona-configure-cowork').click();await shot('persona-detail');await page.setViewportSize({width:740,height:700});await shot('persona-detail-narrow');await page.setViewportSize({width:1200,height:810});
  await page.getByTestId('rail-top-phone').click();await page.getByTestId('remote-channels').click();await shot('channels-return');await page.locator('.page-back').click();await expect(page.getByTestId('phone-connections')).toBeVisible();
  await enterAssistantAudit(page);await page.getByTestId('assistant-more').click();await page.locator('summary').filter({hasText:'手机联系'}).click();await shot('assistant-paired');
  await page.getByRole('button',{name:'撤销授权',exact:true}).click();await shot('phone-revoke-confirm');await page.getByRole('button',{name:'取消',exact:true}).click();
  await page.getByRole('radio',{name:/合成测试手机/}).click();await page.locator('summary').filter({hasText:'从电脑发起任务'}).click();await page.locator('.assistant-preferences').getByRole('textbox').fill('保留草稿不发送');await shot('phone-draft');
  await page.locator('.phone-task summary').click();await page.locator('.phone-task-body').scrollIntoViewIfNeeded();await shot('phone-result');
- await page.locator('summary').filter({hasText:'高级设置'}).click();await shot('assistant-capabilities');
- await page.getByTestId('rail-mode-kdna').click();await page.getByTestId('kdna-home-library').click();await openKdnaPreviewTab(page);await shot('kdna-manager-empty');await page.evaluate(()=>document.documentElement.setAttribute('data-theme','light'));await shot('kdna-manager-light');await page.evaluate(()=>document.documentElement.setAttribute('data-theme','dark'));
+ await page.locator('summary').filter({hasText:'判断与记忆上下文'}).click();await shot('assistant-capabilities');
+ await page.getByTestId('rail-mode-kdna').click();await shot('kdna-manager-empty');await page.evaluate(()=>document.documentElement.setAttribute('data-theme','light'));await shot('kdna-manager-light');await page.evaluate(()=>document.documentElement.setAttribute('data-theme','dark'));
+ await page.getByTestId('nav-kdna-create').click();
+ await page.getByTestId('kdna-start-interview').click();
  await page.keyboard.press('Meta+b');await expect(page.locator('.app')).toHaveClass(/nav-collapsed/);await page.mouse.move(700,650);
  for(const overlay of [false,true]){
   await page.locator('.app').evaluate((el,value)=>el.classList.toggle('tauri-overlay',value),overlay);
@@ -218,7 +245,7 @@ test('nested routes, populated states and safe return controls',async({page})=>{
   await expect.poll(()=>button.evaluate(el=>{const b=el.getBoundingClientRect();return el.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))})).toBe(true);
   await shot('back-collapsed-'+overlay);
  }
- await page.locator('.page-back:visible').click();await expect(page.getByTestId('kdna-empty')).toBeVisible();
+ await page.locator('.page-back:visible').click();await expect(page.getByTestId('kdna-creation')).toBeVisible();
  expect(errors).toEqual([]);
 });
 
@@ -258,18 +285,19 @@ test('model settings opened from a draft return to that draft', async ({ page })
 test('narrow boot keeps one application shell across settings and KDNA routes',async({page})=>{
  await page.setViewportSize({width:740,height:680});
  await page.addInitScript(()=>{localStorage.setItem('openwork-language','zh');localStorage.setItem('openwork-theme','light');localStorage.setItem('ocw.flag.personas','1');});
+ await mockCompanionReady(page);
  await page.goto('/');
  const capture=async(name:string,back:'required'|'absent')=>{
   await expect(page.locator('.app')).toHaveCount(1);
   await expect(page.locator('.sidebar')).toHaveCount(1);
-  await assertSubpageChrome(page,name,back);
+  await assertAuditChrome(page,name,back);
   await page.screenshot({animations:'disabled',path:path.join(out,name+'.png')});
  };
  await page.getByTestId('account-row').click();await page.getByTestId('account-menu').getByRole('button',{name:/设置/}).click();
  await page.getByTestId('settings-tab-voice').click();await capture('settings-voice-narrow-boot','absent');
  await page.getByTestId('settings-tab-personas').click();await page.getByTestId('persona-configure-cowork').click();await capture('persona-detail-narrow-boot','required');
  await page.getByTestId('rail-top-phone').click();await page.getByTestId('remote-channels').click();await capture('channels-return-narrow-boot','required');
- await page.getByTestId('rail-mode-kdna').click();await page.getByTestId('kdna-home-library').click();await openKdnaPreviewTab(page);await capture('kdna-manager-narrow-boot','required');
+ await page.getByTestId('rail-mode-kdna').click();await capture('kdna-manager-narrow-boot','absent');
  await page.getByTestId('nav-kdna-create').click();await capture('kdna-create-narrow-boot','required');
 });
 
@@ -306,10 +334,12 @@ test('a Chinese artifact link opens the closed viewer on the first click', async
 test('goal page keeps one full-height shell through repeated viewport and theme changes', async ({page}) => {
  await page.addInitScript(()=>{localStorage.setItem('openwork-language','zh');localStorage.setItem('openwork-theme','dark');});
  await page.setViewportSize({width:1200,height:810});
+ await mockCompanionReady(page);
  await page.goto('/');
  const observations:unknown[]=[];
  for(const [index,entry] of (['nav-employees','rail-top-phone','nav-goals','nav-automations','nav-goals'] as const).entries()) {
-  await page.getByTestId(entry).click();
+  if (entry==='rail-top-phone') await page.getByTestId(entry).click();
+  else await openWorkTool(page,entry);
   for(const [size,theme] of [[{width:740,height:680},'light'],[{width:1200,height:810},'dark']] as const) {
    await page.setViewportSize(size);
    await page.evaluate(value=>document.documentElement.setAttribute('data-theme',value),theme);

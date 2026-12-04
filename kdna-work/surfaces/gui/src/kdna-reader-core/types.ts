@@ -434,6 +434,7 @@ export interface ExpansionResultData {
 export interface SpecimenProfile {
   id: string;
   parentRef?: string | null;
+  statement?: string;
   form: { term: string };
   answer: { term: string };
   method: { term: string; componentCount: number };
@@ -670,5 +671,6 @@ export interface SpecimenController {
     options?: { paint?: boolean },
   ): void;
   updateTheme(): void;
+  setFullscreen?(next: boolean, options?: { restoreFocus?: boolean }): void;
   dispose(): void;
 }

@@ -13,13 +13,13 @@ afterEach(async () => {
 });
 
 describe("ordinary task welcome", () => {
-  it("keeps only a decorative illustration and one heading above the composer", () => {
+  it("keeps only the brand emblem and one heading above the composer", () => {
     render(<SessionIntro />);
     const intro = screen.getByTestId("session-intro");
-    const illustration = intro.querySelector(".intro-task-illustration")!;
+    const mark = intro.querySelector(".intro-brand-mark")!;
     const title = screen.getByRole("heading", { level: 1, name: "今天要做点什么？" });
-    expect(illustration.getAttribute("aria-hidden")).toBe("true");
-    expect(illustration.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(mark.getAttribute("aria-hidden")).toBe("true");
+    expect(mark.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getAllByRole("heading")).toHaveLength(1);
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.queryByTestId("intro-chips")).toBeNull();

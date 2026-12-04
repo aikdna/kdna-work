@@ -68,12 +68,16 @@ function main() {
     process.exit(1);
   }
 
-  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
+  const manifestRaw = fs.readFileSync(MANIFEST_PATH, "utf8");
+  if (/\/Users\/|[A-Za-z]:\\Users\\|github\.com/i.test(manifestRaw)) {
+    errors.push("upstream-sync.json must not contain local user paths or repository URLs");
+  }
+  const manifest = JSON.parse(manifestRaw);
   if (manifest.schema !== "kdna-work.reader-core-sync/1") {
     errors.push(`Invalid manifest schema: ${String(manifest.schema)}`);
   }
-  if (manifest.upstream?.commit !== undefined && !/^[0-9a-f]{40}$/.test(String(manifest.upstream.commit))) {
-    errors.push("upstream.commit must be a 40-char lowercase hex git SHA when present");
+  if (manifest.upstream?.commit !== undefined || manifest.upstream?.shortCommit !== undefined) {
+    errors.push("upstream-sync.json must not embed private repository commit hashes");
   }
 
   // 1. Check pinned package versions in surfaces/gui/package.json
@@ -198,7 +202,38 @@ function main() {
     }
   }
 
-  // 4. Exhaustive directory coverage + Naming Integrity Gate (0 generation V+digits / -vN hits)
+  // 4. Optional auto-scoped upstream stylesheet integrity check
+  const cssPin = manifest.upstreamStylesheet;
+  if (cssPin) {
+    const cssRel = cssPin.path;
+    if (typeof cssRel !== "string" || !cssRel || cssRel.includes("..") || path.isAbsolute(cssRel)) {
+      errors.push(`Invalid upstreamStylesheet.path: ${JSON.stringify(cssRel)}`);
+    } else if (!SHA256_RE.test(String(cssPin.sha256 || ""))) {
+      errors.push("upstreamStylesheet.sha256 is invalid");
+    } else {
+      const cssFull = path.join(GUI_ROOT, cssRel);
+      if (!fs.existsSync(cssFull)) {
+        errors.push(`upstreamStylesheet missing on disk: ${cssRel}`);
+      } else {
+        const cssBytes = fs.readFileSync(cssFull);
+        const cssSha = sha256Of(cssBytes);
+        if (cssSha !== cssPin.sha256) {
+          errors.push(`upstreamStylesheet SHA-256 drift (disk=${cssSha}, manifest=${cssPin.sha256})`);
+        }
+        if (typeof cssPin.bytes === "number" && cssBytes.length !== cssPin.bytes) {
+          errors.push(`upstreamStylesheet byte-length drift (disk=${cssBytes.length}, manifest=${cssPin.bytes})`);
+        }
+        const cssLines = cssBytes.toString("utf8").split("\n");
+        for (let idx = 0; idx < cssLines.length; idx += 1) {
+          if (GENERATION_LABEL_RE.test(cssLines[idx])) {
+            errors.push(`Naming gate violation in ${cssRel}:${idx + 1}: ${cssLines[idx].trim().slice(0, 120)}`);
+          }
+        }
+      }
+    }
+  }
+
+  // 5. Exhaustive directory coverage + Naming Integrity Gate (0 generation V+digits / -vN hits)
   const localModules = new Set(Array.isArray(manifest.localModules) ? manifest.localModules : []);
   const diskEntries = fs.readdirSync(CORE_DIR, { withFileTypes: true });
   for (const dirent of diskEntries) {

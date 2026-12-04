@@ -26,10 +26,10 @@ const BTN_ACCENT =
   "text-caption px-3 py-2 rounded-lg bg-accent text-white shrink-0 disabled:opacity-40";
 const CHIP = "text-caption px-1.5 py-0.5 rounded border border-line text-muted";
 
-type Source = "all" | "openworker" | "team";
+type Source = "all" | "official" | "team";
 
 function sourceOf(p: GalleryPersona): Exclude<Source, "all"> {
-  return p.publisher === "OpenWorker" ? "openworker" : "team";
+  return p.publisher === "KDNA Work" || p.publisher === "kdna work" ? "official" : "team";
 }
 
 function ConnectorChip({ name }: { name: string }) {
@@ -119,7 +119,7 @@ export function GalleryModal({
         {(
           [
             ["all", t("gallery.srcAll")],
-            ["openworker", t("gallery.srcOcw")],
+            ["official", t("gallery.srcOcw")],
             ["team", t("gallery.srcTeam")],
           ] as [Source, string][]
         ).map(([key, label]) => (

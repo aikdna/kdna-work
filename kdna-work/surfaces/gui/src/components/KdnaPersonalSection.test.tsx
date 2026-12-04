@@ -14,6 +14,7 @@ vi.mock("../api", async (importOriginal) => {
     libraryVisibility: vi.fn(),
     libraryProtectedRead: vi.fn(),
     libraryProtectedReplaceRecovery: vi.fn(),
+    libraryUninstall: vi.fn().mockResolvedValue({ ok: true }),
   };
 });
 
@@ -111,16 +112,26 @@ function renderSection(sectionOwner = owner) {
 }
 
 describe("KdnaPersonalSection", () => {
-  it("shows only protected entries, including hidden ones, and never a delete action", async () => {
+  it("shows only protected entries, including hidden ones, and requires explicit confirmation before uninstalling", async () => {
     const { onOpen } = renderSection();
     const rows = await screen.findAllByTestId("kdna-personal-row");
     expect(rows).toHaveLength(2);
     expect(screen.getByText("可显示的判断")).toBeTruthy();
     expect(screen.getByText("我的第一份判断")).toBeTruthy();
     expect(screen.queryByText("Public")).toBeNull();
-    expect(screen.queryByRole("button", { name: /删除|卸载|delete|uninstall/i })).toBeNull();
     fireEvent.click(screen.getAllByTestId("kdna-personal-open")[0]);
     expect(onOpen).toHaveBeenCalled();
+
+    // Clicking uninstall opens an explicit alertdialog rather than silently deleting.
+    fireEvent.click(screen.getAllByTestId("kdna-personal-delete")[0]);
+    expect(api.libraryUninstall).not.toHaveBeenCalled();
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("kdna-personal-delete-confirm"));
+    await waitFor(() =>
+      expect(api.libraryUninstall).toHaveBeenCalledWith(hiddenAsset, "1.0.0", {
+        confirmProtected: true,
+      }),
+    );
   });
 
   it("labels recorded evidence drift without claiming the current file changed", async () => {

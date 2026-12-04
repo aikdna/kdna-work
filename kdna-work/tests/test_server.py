@@ -597,6 +597,7 @@ def test_server_sets_explicit_websocket_frame_limit(tmp_path, monkeypatch):
     seen = {}
     fake_app = object()
 
+    monkeypatch.delenv("COWORKER_PORT", raising=False)
     monkeypatch.setattr(server_run, "_ensure_ca_bundle", lambda: None)
     monkeypatch.setattr(server_run, "_exit_when_orphaned", lambda: None)
     monkeypatch.setattr(server_run, "build_app", lambda *args: fake_app)
@@ -607,6 +608,7 @@ def test_server_sets_explicit_websocket_frame_limit(tmp_path, monkeypatch):
     )
 
     server_run.main(["--cwd", str(tmp_path), "--port", "8766"])
+    monkeypatch.delenv("COWORKER_PORT", raising=False)
 
     assert seen["app"] is fake_app
     assert seen["ws_max_size"] == server_run._WS_MAX_FRAME_BYTES
@@ -953,17 +955,22 @@ def test_open_workspace_create(tmp_path):
 
 
 def test_kdna_routes_fail_closed_without_workspace(tmp_path):
-    # Desktop empty state: sidecar ships no --cwd, so default_workspace is None and
-    # the kdna ecosystem must fail closed until a workspace is established.
+    # Desktop empty state: sidecar ships no --cwd, so default_workspace is None.
+    # Read-only status/listing routes degrade to an honest empty state, while
+    # write/activation mutations fail closed until a workspace is established.
     manager = SessionManager(
         workspace=None, data_dir=tmp_path, provider=ScriptedProvider([])
     )
     client = TestClient(create_app(manager))
 
-    # Activation lifecycle: the moment that must fail closed without a workspace.
+    # Read-only activation status degrades cleanly on cold boot without a workspace.
     res = client.get("/v1/kdna/activation").json()
-    assert res.get("ok") is False
-    assert res.get("error") == "no workspace configured"
+    assert res == {"ok": True, "workspace": None, "active": None, "assets": []}
+
+    # Write/activation mutations still fail closed without a workspace.
+    act = client.post("/v1/kdna/activate", json={"asset": "demo.kdna", "confirmed": True}).json()
+    assert act.get("ok") is False
+    assert act.get("error") == "no workspace configured"
 
     # Assets/status degrade to an honest empty state, never a fake workspace.
     assert client.get("/v1/kdna/status").json()["workspace"] is None
@@ -980,7 +987,13 @@ def test_open_workspace_establishes_current_workspace_for_kdna(tmp_path):
     )
     client = TestClient(create_app(manager))
 
-    assert client.get("/v1/kdna/activation").json().get("error") == (
+    assert client.get("/v1/kdna/activation").json() == {
+        "ok": True,
+        "workspace": None,
+        "active": None,
+        "assets": [],
+    }
+    assert client.post("/v1/kdna/activate", json={"asset": "demo.kdna", "confirmed": True}).json().get("error") == (
         "no workspace configured"
     )
 

@@ -15,7 +15,7 @@ import {
   type SubagentRecord,
   type SubagentSummary,
 } from "../api";
-import { PageShell, PageTitle } from "./PageShell";
+import { PageRefresh, PageShell, PageTitle } from "./PageShell";
 import { AsyncBlock, AsyncNote, type AsyncState } from "./AsyncState";
 import { BTN_COMPACT, BTN_COMPACT_DANGER, CARD } from "./kdna-ui";
 import { LineIllustration } from "./LineIllustration";
@@ -398,6 +398,7 @@ function GoalWorkspaceView({ sessionId, onOpenWork }: { sessionId?: string; onOp
   const ui = getWorkHomeUi(i18n.resolvedLanguage || i18n.language).goals;
   const [actionError, setActionError] = useState(false);
   const [actionPending, setActionPending] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState<{ kind: "goal" | "subagent"; id: string } | null>(null);
   const [goals, setGoals] = useState<Async<GoalSummary[]>>(pending());
   const [subs, setSubs] = useState<Async<SubagentSummary[]>>(pending());
   const [openGoal, setOpenGoal] = useState<string | null>(null);
@@ -486,8 +487,8 @@ function GoalWorkspaceView({ sessionId, onOpenWork }: { sessionId?: string; onOp
   }, [openSub, subs, loadSubDetail]);
 
   // W10.3 action surface. Every call carries confirmed:true server-side; the
-  // click is the explicit confirmation. Cancel double-confirms (UI popup) — an
-  // irreversible terminal write is never a single casual click.
+  // click is the explicit confirmation. Cancel double-confirms inline — an
+  // irreversible terminal write is never a single casual click or blocking alert.
   const act = (operation: () => Promise<unknown>) => {
     if (actionPending) return;
     setActionPending(true);
@@ -495,17 +496,19 @@ function GoalWorkspaceView({ sessionId, onOpenWork }: { sessionId?: string; onOp
     void operation().then(refresh).catch(() => setActionError(true)).finally(() => setActionPending(false));
   };
   const onPause = (goalId: string) => {
+    setConfirmCancel(null);
     act(() => goalPause(goalId, sessionId));
   };
   const onResume = (goalId: string) => {
+    setConfirmCancel(null);
     act(() => goalResume(goalId, sessionId));
   };
-  const onCancelGoal = (goalId: string) => {
-    if (!window.confirm(t("goals.confirmCancelGoal"))) return;
+  const onConfirmCancelGoal = (goalId: string) => {
+    setConfirmCancel(null);
     act(() => goalCancel(goalId, t("goals.cancelReasonUi"), sessionId));
   };
-  const onCancelSub = (subagentId: string) => {
-    if (!window.confirm(t("goals.confirmCancelSubagent"))) return;
+  const onConfirmCancelSub = (subagentId: string) => {
+    setConfirmCancel(null);
     act(() => subagentCancel(subagentId, t("goals.cancelReasonUi"), sessionId));
   };
 
@@ -520,12 +523,27 @@ function GoalWorkspaceView({ sessionId, onOpenWork }: { sessionId?: string; onOp
   const adoptionPct = offered > 0 ? Math.round((adopted / offered) * 100) : null;
 
   return (
-    <PageShell>
+    <PageShell centered={allEmpty}>
       <PageTitle>{t("shell.goals")}</PageTitle>
-      {!allEmpty && <header className="kdna-page-intro kdna-page-intro--compact work-home-introduction" data-testid="work-home-intro-goals">
-        <h2 className="kdna-page-intro-title">{ui.heading}</h2>
-        <p className="kdna-page-intro-description">{ui.description}</p>
-      </header>}
+      <PageRefresh
+        label={t("common.refresh")}
+        onClick={refresh}
+        disabled={goals.state === "loading" && subs.state === "loading"}
+        testId="goals-refresh"
+      />
+      <header className="work-home-header" data-testid="work-home-intro-goals">
+        <div className="work-home-header-copy">
+          <h2 className="work-home-title">{ui.heading}</h2>
+          <p className="work-home-description">{ui.description}</p>
+        </div>
+        {allEmpty && onOpenWork && (
+          <div className="work-home-header-actions">
+            <button type="button" className="work-home-cta" data-testid="goals-open-work" onClick={onOpenWork}>
+              {ui.action}
+            </button>
+          </div>
+        )}
+      </header>
       {actionError && <AsyncNote kind="error" testId="goals-action-error" />}
 
       {offered > 0 && (
@@ -535,15 +553,12 @@ function GoalWorkspaceView({ sessionId, onOpenWork }: { sessionId?: string; onOp
       )}
 
       {allEmpty ? (
-        <div className="kdna-page-home" data-testid="goals-empty-all">
-          <header className="kdna-page-intro kdna-page-intro--center" data-testid="work-home-intro-goals">
-            <LineIllustration name="goal-path" className="kdna-page-intro-illustration" />
-            <h2 className="kdna-page-intro-title">{ui.heading}</h2>
-            <p className="kdna-page-intro-description">{ui.description}</p>
-            {onOpenWork && <div className="kdna-page-intro-actions">
-              <button className="kdna-page-primary" data-testid="goals-open-work" onClick={onOpenWork}>{ui.action}</button>
-            </div>}
-          </header>
+        <div className="work-home-empty-card" data-testid="goals-empty-all">
+          <div className="work-home-empty-copy">
+            <h3 className="work-home-empty-title">{t("goals.emptyTitle")}</h3>
+            <p className="work-home-empty-text">{t("goals.emptyHelp")}</p>
+          </div>
+          <LineIllustration name="goal-path" className="work-home-empty-illustration" />
         </div>
       ) : (
         <div className="space-y-t6">
@@ -589,20 +604,50 @@ function GoalWorkspaceView({ sessionId, onOpenWork }: { sessionId?: string; onOp
                       </div>
                     </button>
                     {!GOAL_TERMINAL.has(g.state) && (
-                      <div className="flex items-center gap-t2 mt-t2">
-                        {g.paused ? (
-                          <button className={BTN_COMPACT} disabled={actionPending} onClick={() => onResume(g.goal_id)}>
-                            {t("goals.resume")}
+                      confirmCancel?.kind === "goal" && confirmCancel.id === g.goal_id ? (
+                        <div className="work-home-inline-confirm" role="alertdialog" data-testid={`goal-cancel-confirm-${g.goal_id}`}>
+                          <p>{t("goals.confirmCancelGoal")}</p>
+                          <div className="work-home-inline-confirm-actions">
+                            <button
+                              type="button"
+                              className={BTN_COMPACT_DANGER}
+                              data-testid={`goal-cancel-confirm-yes-${g.goal_id}`}
+                              disabled={actionPending}
+                              onClick={() => onConfirmCancelGoal(g.goal_id)}
+                            >
+                              {t("goals.confirmCancelAction")}
+                            </button>
+                            <button
+                              type="button"
+                              className={BTN_COMPACT}
+                              data-testid={`goal-cancel-confirm-no-${g.goal_id}`}
+                              disabled={actionPending}
+                              onClick={() => setConfirmCancel(null)}
+                            >
+                              {t("goals.keepRunning")}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-t2 mt-t2">
+                          {g.paused ? (
+                            <button className={BTN_COMPACT} disabled={actionPending} onClick={() => onResume(g.goal_id)}>
+                              {t("goals.resume")}
+                            </button>
+                          ) : (
+                            <button className={BTN_COMPACT} disabled={actionPending} onClick={() => onPause(g.goal_id)}>
+                              {t("goals.pause")}
+                            </button>
+                          )}
+                          <button
+                            className={BTN_COMPACT_DANGER}
+                            disabled={actionPending}
+                            onClick={() => setConfirmCancel({ kind: "goal", id: g.goal_id })}
+                          >
+                            {t("goals.cancel")}
                           </button>
-                        ) : (
-                          <button className={BTN_COMPACT} disabled={actionPending} onClick={() => onPause(g.goal_id)}>
-                            {t("goals.pause")}
-                          </button>
-                        )}
-                        <button className={BTN_COMPACT_DANGER} disabled={actionPending} onClick={() => onCancelGoal(g.goal_id)}>
-                          {t("goals.cancel")}
-                        </button>
-                      </div>
+                        </div>
+                      )
                     )}
                     {openGoal === g.goal_id && goalDetail && goalDetail.id === g.goal_id && (
                       <AsyncBlock
@@ -667,11 +712,41 @@ function GoalWorkspaceView({ sessionId, onOpenWork }: { sessionId?: string; onOp
                       )}
                     </button>
                     {SUBAGENT_ACTIVE.has(s.state) && (
-                      <div className="flex items-center gap-t2 mt-t2">
-                        <button className={BTN_COMPACT_DANGER} disabled={actionPending} onClick={() => onCancelSub(s.subagent_id)}>
-                          {t("goals.cancel")}
-                        </button>
-                      </div>
+                      confirmCancel?.kind === "subagent" && confirmCancel.id === s.subagent_id ? (
+                        <div className="work-home-inline-confirm" role="alertdialog" data-testid={`subagent-cancel-confirm-${s.subagent_id}`}>
+                          <p>{t("goals.confirmCancelSubagent")}</p>
+                          <div className="work-home-inline-confirm-actions">
+                            <button
+                              type="button"
+                              className={BTN_COMPACT_DANGER}
+                              data-testid={`subagent-cancel-confirm-yes-${s.subagent_id}`}
+                              disabled={actionPending}
+                              onClick={() => onConfirmCancelSub(s.subagent_id)}
+                            >
+                              {t("goals.confirmCancelAction")}
+                            </button>
+                            <button
+                              type="button"
+                              className={BTN_COMPACT}
+                              data-testid={`subagent-cancel-confirm-no-${s.subagent_id}`}
+                              disabled={actionPending}
+                              onClick={() => setConfirmCancel(null)}
+                            >
+                              {t("goals.keepRunning")}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-t2 mt-t2">
+                          <button
+                            className={BTN_COMPACT_DANGER}
+                            disabled={actionPending}
+                            onClick={() => setConfirmCancel({ kind: "subagent", id: s.subagent_id })}
+                          >
+                            {t("goals.cancel")}
+                          </button>
+                        </div>
+                      )
                     )}
                     {openSub === s.subagent_id && subDetail && subDetail.id === s.subagent_id && (
                       <AsyncBlock

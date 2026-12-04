@@ -24,8 +24,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
-use serde::Serialize;
-use tauri::WebviewWindow;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use uuid::Uuid;
 
@@ -39,6 +39,19 @@ pub const MAX_DIALOG_FILES: usize = 32;
 pub const MAX_ACTIVE_LEASES: usize = 128;
 /// Lease lifetime for a claimed `.kdna` selection (24 hours).
 pub const LEASE_DURATION: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Pinned SHA-256 digests for the bundled bilingual KDNA Whitepaper v1.0.2 editions.
+pub const WHITEPAPER_ZH_SLUG: &str = "kdna-whitepaper";
+pub const WHITEPAPER_EN_SLUG: &str = "kdna-whitepaper-en";
+pub const WHITEPAPER_ZH_SHA256: &str =
+    "sha256:e344944a53f8d4bb2ca40a8d42bcd3c104e3067bfa92dce99e327cbc5aed40aa";
+pub const WHITEPAPER_EN_SHA256: &str =
+    "sha256:6da515820eed210508d72a4ddbf68f7052cb180afe592c64e85e9a3fbb60c49e";
+
+const RECENT_ASSETS_DIR: &str = "recent-assets";
+const RECENT_ASSETS_INDEX: &str = "index.json";
+const MAX_RECENT_ASSETS: usize = 48;
+const MAX_RECENT_INDEX_BYTES: usize = 128 * 1024;
 
 const SELECTION_PREFIX: &str = "kdna-sel-";
 const MAX_FILENAME_CHARS: usize = 160;
@@ -565,6 +578,37 @@ impl KdnaFileState {
         Ok(insert_lease(&mut inner, leased))
     }
 
+    /// Stage already-verified in-memory `.kdna` bytes (e.g. SHA-256-verified bundled
+    /// Whitepaper editions) behind an opaque `selection_id` lease with zero host paths.
+    pub fn stage_verified_bytes(
+        &self,
+        file_name: &str,
+        bytes: Vec<u8>,
+        sha256: String,
+        source: &str,
+    ) -> Result<ClaimedKdnaFile, String> {
+        if bytes.is_empty() || bytes.len() > MAX_FILE_BYTES {
+            return Err("kdna.file-size-invalid".to_owned());
+        }
+        let safe_name = sanitize_kdna_file_name(Some(file_name), "asset.kdna");
+        let created_at = Instant::now();
+        let expires_at = created_at + LEASE_DURATION;
+        let expires_at_ms = now_millis().saturating_add(LEASE_DURATION.as_millis() as u64);
+        let leased = LeasedKdnaFile {
+            file_name: safe_name,
+            extension: "kdna".to_owned(),
+            bytes,
+            sha256,
+            modified_at_ms: None,
+            source: source.to_owned(),
+            created_at,
+            expires_at,
+            expires_at_ms,
+        };
+        let mut inner = self.0.lock().unwrap();
+        Ok(insert_lease(&mut inner, leased))
+    }
+
     /// Read base64 bytes and sanitized metadata for a previously claimed `selection_id`.
     /// Never accepts raw filesystem paths.
     pub fn read_claimed_bytes(&self, selection_id: &str) -> Result<ClaimedKdnaBytes, String> {
@@ -801,7 +845,7 @@ pub async fn claim_kdna_dialog(
             .dialog()
             .file()
             .set_parent(&window)
-            .set_title("kdna work — Open .kdna")
+            .set_title("KDNA Work — Open .kdna")
             .add_filter("KDNA", &["kdna"])
             .blocking_pick_files();
         if state.generation() != generation {
@@ -888,7 +932,7 @@ pub async fn save_kdna_original(
             .dialog()
             .file()
             .set_parent(&window)
-            .set_title("kdna work — Save .kdna")
+            .set_title("KDNA Work — Save .kdna")
             .set_file_name(&safe_name)
             .add_filter("KDNA", &["kdna"])
             .blocking_save_file();
@@ -925,6 +969,498 @@ pub async fn save_kdna_original(
     })
     .await
     .map_err(|_| "kdna.save-failed".to_owned())?
+}
+
+// -- Bundled bilingual KDNA Whitepaper v1.0.2 samples & sanitized recent-assets ---------------
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BundledSampleEntry {
+    pub slug: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_en: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    pub version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    pub language: String,
+    pub file_name: String,
+    #[serde(default)]
+    pub featured: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SampleIndexDocument {
+    samples: Vec<BundledSampleEntry>,
+}
+
+/// Sanitized recently-opened `.kdna` record persisted in `recent-assets/index.json`.
+/// Never stores or returns raw host directory paths.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentKdnaAssetItem {
+    pub item_id: String,
+    pub title: String,
+    pub file_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sample_slug: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    pub last_opened_at: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecentAssetsDocument {
+    schema: String,
+    items: Vec<RecentKdnaAssetItem>,
+}
+
+pub fn expected_bundled_sample_sha256(slug: &str) -> Option<&'static str> {
+    match slug {
+        WHITEPAPER_ZH_SLUG => Some(WHITEPAPER_ZH_SHA256),
+        WHITEPAPER_EN_SLUG => Some(WHITEPAPER_EN_SHA256),
+        _ => None,
+    }
+}
+
+fn is_safe_sample_rel_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..")
+        && !name.contains('\0')
+}
+
+pub fn parse_sample_index(raw: &[u8]) -> Vec<BundledSampleEntry> {
+    let Ok(doc) = serde_json::from_slice::<SampleIndexDocument>(raw) else {
+        return Vec::new();
+    };
+    doc.samples
+        .into_iter()
+        .filter(|entry| {
+            !entry.slug.trim().is_empty()
+                && is_safe_sample_rel_name(&entry.file_name)
+                && entry.file_name.to_ascii_lowercase().ends_with(".kdna")
+        })
+        .map(|mut entry| {
+            entry.file_name = sanitize_kdna_file_name(Some(&entry.file_name), "sample.kdna");
+            if let Some(expected) = expected_bundled_sample_sha256(&entry.slug) {
+                entry.sha256 = Some(expected.to_owned());
+            }
+            entry
+        })
+        .collect()
+}
+
+/// Verify bundled sample container bytes against ZIP magic, size cap, and pinned SHA-256.
+pub fn verify_bundled_sample_bytes(slug: &str, bytes: &[u8]) -> Result<String, String> {
+    let expected = expected_bundled_sample_sha256(slug)
+        .ok_or_else(|| "kdna.sample-unknown".to_owned())?;
+    if bytes.len() < 4 || bytes.len() > MAX_FILE_BYTES || !bytes.starts_with(b"PK\x03\x04") {
+        return Err("kdna.sample-integrity-failed".to_owned());
+    }
+    let actual = sha256_prefixed(bytes);
+    if actual != expected {
+        return Err("kdna.sample-integrity-failed".to_owned());
+    }
+    Ok(actual)
+}
+
+fn read_sample_file_from_dir(dir: &Path, rel_name: &str) -> Option<Vec<u8>> {
+    if !is_safe_sample_rel_name(rel_name) {
+        return None;
+    }
+    let path = dir.join(rel_name);
+    let meta = fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() as usize > MAX_FILE_BYTES {
+        return None;
+    }
+    fs::read(&path).ok()
+}
+
+fn resolve_bundled_sample_raw(app: &AppHandle, rel_name: &str) -> Option<Vec<u8>> {
+    if !is_safe_sample_rel_name(rel_name) {
+        return None;
+    }
+    // 1. Tauri embedded asset resolver (primary path when assets are compiled into frontendDist).
+    if let Some(asset) = app.asset_resolver().get(format!("samples/{rel_name}")) {
+        return Some(asset.bytes);
+    }
+    // 2. Tauri bundle resource directory (`bundle.resources`: `../../../coworker/data/samples/* -> samples/`).
+    if let Ok(res_dir) = app.path().resource_dir() {
+        if let Some(bytes) = read_sample_file_from_dir(&res_dir.join("samples"), rel_name) {
+            return Some(bytes);
+        }
+    }
+    // 3. Dev / Cargo manifest local fallback (canonical `coworker/data/samples/`, then legacy `resources/samples/`).
+    let canonical_dev_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("..")
+        .join("coworker")
+        .join("data")
+        .join("samples");
+    if let Some(bytes) = read_sample_file_from_dir(&canonical_dev_dir, rel_name) {
+        return Some(bytes);
+    }
+    let legacy_dev_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("resources")
+        .join("samples");
+    read_sample_file_from_dir(&legacy_dev_dir, rel_name)
+}
+
+/// List verified bundled bilingual KDNA Whitepaper v1.0.2 editions.
+#[tauri::command]
+pub fn list_bundled_samples(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<Vec<BundledSampleEntry>, String> {
+    ensure_main_window(&window)?;
+    let Some(index_bytes) = resolve_bundled_sample_raw(&app, "index.json") else {
+        return Ok(Vec::new());
+    };
+    let mut entries = parse_sample_index(&index_bytes);
+    entries.retain_mut(|entry| {
+        if let Some(bytes) = resolve_bundled_sample_raw(&app, &entry.file_name) {
+            if let Ok(digest) = verify_bundled_sample_bytes(&entry.slug, &bytes) {
+                entry.size_bytes = Some(bytes.len());
+                entry.sha256 = Some(digest);
+                return true;
+            }
+        }
+        false
+    });
+    Ok(entries)
+}
+
+/// Stage a SHA-256-verified bundled Whitepaper edition behind an opaque `selection_id`.
+#[tauri::command]
+pub fn select_bundled_sample(
+    window: WebviewWindow,
+    app: AppHandle,
+    state: tauri::State<'_, KdnaFileState>,
+    slug: String,
+) -> Result<ClaimedKdnaFile, String> {
+    ensure_main_window(&window)?;
+    let trimmed = slug.trim();
+    let index_bytes = resolve_bundled_sample_raw(&app, "index.json")
+        .ok_or_else(|| "kdna.sample-unavailable".to_owned())?;
+    let entry = parse_sample_index(&index_bytes)
+        .into_iter()
+        .find(|row| row.slug == trimmed)
+        .ok_or_else(|| "kdna.sample-unknown".to_owned())?;
+    let bytes = resolve_bundled_sample_raw(&app, &entry.file_name)
+        .ok_or_else(|| "kdna.sample-unavailable".to_owned())?;
+    let digest = verify_bundled_sample_bytes(&entry.slug, &bytes)?;
+    state.stage_verified_bytes(&entry.file_name, bytes, digest, "bundled-sample")
+}
+
+fn sanitize_recent_title(raw: &str, fallback_file_name: &str) -> String {
+    let base = raw
+        .rsplit(['/', '\\'])
+        .next()
+        .map(str::trim)
+        .unwrap_or("");
+    let cleaned: String = base
+        .chars()
+        .filter(|c| !c.is_control() && *c != '/' && *c != '\\' && *c != '\0')
+        .take(MAX_FILENAME_CHARS)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        fallback_file_name
+            .strip_suffix(".kdna")
+            .unwrap_or(fallback_file_name)
+            .to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn sanitize_optional_token(raw: Option<&str>, max_len: usize) -> Option<String> {
+    let value = raw?.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let cleaned: String = value
+        .chars()
+        .filter(|c| !c.is_control() && *c != '/' && *c != '\\' && *c != '\0')
+        .take(max_len)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_owned())
+    }
+}
+
+fn recent_assets_paths(state_root: &Path) -> (PathBuf, PathBuf) {
+    let dir = state_root.join(RECENT_ASSETS_DIR);
+    let file = dir.join(RECENT_ASSETS_INDEX);
+    (dir, file)
+}
+
+/// Read sanitized recent-asset records from `<state_root>/recent-assets/index.json`.
+pub fn read_recent_assets_index(state_root: &Path) -> Result<Vec<RecentKdnaAssetItem>, String> {
+    let (dir, index_path) = recent_assets_paths(state_root);
+    if !index_path.exists() {
+        return Ok(Vec::new());
+    }
+    reject_ancestor_symlinks(&index_path, "kdna.recent-symlink-refused")?;
+    let dir_meta = fs::symlink_metadata(&dir).map_err(|_| "kdna.recent-read-failed".to_owned())?;
+    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
+        return Err("kdna.recent-symlink-refused".to_owned());
+    }
+    let meta =
+        fs::symlink_metadata(&index_path).map_err(|_| "kdna.recent-read-failed".to_owned())?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("kdna.recent-symlink-refused".to_owned());
+    }
+    if meta.len() as usize > MAX_RECENT_INDEX_BYTES {
+        return Err("kdna.recent-size-exceeded".to_owned());
+    }
+    let bytes = fs::read(&index_path).map_err(|_| "kdna.recent-read-failed".to_owned())?;
+    if bytes.len() > MAX_RECENT_INDEX_BYTES {
+        return Err("kdna.recent-size-exceeded".to_owned());
+    }
+    let Ok(doc) = serde_json::from_slice::<RecentAssetsDocument>(&bytes) else {
+        return Ok(Vec::new());
+    };
+    Ok(doc
+        .items
+        .into_iter()
+        .take(MAX_RECENT_ASSETS)
+        .map(|item| {
+            let file_name = sanitize_kdna_file_name(Some(&item.file_name), "asset.kdna");
+            let title = sanitize_recent_title(&item.title, &file_name);
+            RecentKdnaAssetItem {
+                item_id: sanitize_optional_token(Some(&item.item_id), 96)
+                    .unwrap_or_else(|| format!("recent-{}", Uuid::new_v4().simple())),
+                title,
+                file_name,
+                sample_slug: sanitize_optional_token(item.sample_slug.as_deref(), 96),
+                asset_id: sanitize_optional_token(item.asset_id.as_deref(), 128),
+                version: sanitize_optional_token(item.version.as_deref(), 64),
+                sha256: sanitize_optional_token(item.sha256.as_deref(), 96),
+                last_opened_at: item.last_opened_at,
+            }
+        })
+        .collect())
+}
+
+/// Atomically persist sanitized recent-asset records to `<state_root>/recent-assets/index.json`
+/// using mode `0o700` directory, mode `0o600` temp file, `sync_all()`, and atomic rename.
+pub fn write_recent_assets_index(
+    state_root: &Path,
+    items: &[RecentKdnaAssetItem],
+) -> Result<(), String> {
+    let (dir, index_path) = recent_assets_paths(state_root);
+    reject_ancestor_symlinks(&dir, "kdna.recent-symlink-refused")?;
+    if let Ok(meta) = fs::symlink_metadata(&dir) {
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err("kdna.recent-symlink-refused".to_owned());
+        }
+    } else {
+        fs::create_dir_all(&dir).map_err(|_| "kdna.recent-write-failed".to_owned())?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    }
+
+    if let Ok(meta) = fs::symlink_metadata(&index_path) {
+        if meta.file_type().is_symlink() || meta.is_dir() {
+            return Err("kdna.recent-symlink-refused".to_owned());
+        }
+    }
+
+    let doc = RecentAssetsDocument {
+        schema: "kdna-work.recent-assets/1".to_owned(),
+        items: items.iter().take(MAX_RECENT_ASSETS).cloned().collect(),
+    };
+    let encoded =
+        serde_json::to_vec_pretty(&doc).map_err(|_| "kdna.recent-write-failed".to_owned())?;
+    if encoded.len() > MAX_RECENT_INDEX_BYTES {
+        return Err("kdna.recent-size-exceeded".to_owned());
+    }
+
+    let temp_path = dir.join(format!(".index.{}.tmp", Uuid::new_v4().simple()));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&temp_path)?;
+        file.write_all(&encoded)?;
+        file.sync_all()?;
+        drop(file);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&temp_path, fs::Permissions::from_mode(0o600));
+        }
+        if let Ok(meta) = fs::symlink_metadata(&index_path) {
+            if meta.file_type().is_symlink() || meta.is_dir() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "kdna.recent-symlink-refused",
+                ));
+            }
+        }
+        fs::rename(&temp_path, &index_path)
+    })();
+    if write_res.is_err() {
+        let _ = fs::remove_file(&temp_path);
+        return Err("kdna.recent-write-failed".to_owned());
+    }
+    Ok(())
+}
+
+pub fn record_recent_asset_entry(
+    state_root: &Path,
+    title: &str,
+    file_name: &str,
+    sample_slug: Option<&str>,
+    asset_id: Option<&str>,
+    version: Option<&str>,
+    sha256: Option<&str>,
+) -> Result<RecentKdnaAssetItem, String> {
+    let safe_file = sanitize_kdna_file_name(Some(file_name), "asset.kdna");
+    let safe_title = sanitize_recent_title(title, &safe_file);
+    let clean_slug = sanitize_optional_token(sample_slug, 96);
+    let clean_asset_id = sanitize_optional_token(asset_id, 128);
+    let clean_version = sanitize_optional_token(version, 64);
+    let clean_sha = sanitize_optional_token(sha256, 96);
+
+    let dedupe_key = clean_slug
+        .as_deref()
+        .map(|s| format!("sample:{s}"))
+        .or_else(|| {
+            clean_asset_id.as_deref().map(|id| {
+                format!(
+                    "asset:{id}@{}",
+                    clean_version.as_deref().unwrap_or("")
+                )
+            })
+        })
+        .or_else(|| clean_sha.as_deref().map(|d| format!("sha:{d}")))
+        .unwrap_or_else(|| format!("file:{safe_file}"));
+
+    let mut items = read_recent_assets_index(state_root)?;
+    let existing_id = items
+        .iter()
+        .find(|row| {
+            let row_key = row
+                .sample_slug
+                .as_deref()
+                .map(|s| format!("sample:{s}"))
+                .or_else(|| {
+                    row.asset_id.as_deref().map(|id| {
+                        format!(
+                            "asset:{id}@{}",
+                            row.version.as_deref().unwrap_or("")
+                        )
+                    })
+                })
+                .or_else(|| row.sha256.as_deref().map(|d| format!("sha:{d}")))
+                .unwrap_or_else(|| format!("file:{}", row.file_name));
+            row_key == dedupe_key
+        })
+        .map(|row| row.item_id.clone());
+
+    let item_id = existing_id.unwrap_or_else(|| format!("recent-{}", Uuid::new_v4().simple()));
+    items.retain(|row| row.item_id != item_id);
+
+    let next_item = RecentKdnaAssetItem {
+        item_id,
+        title: safe_title,
+        file_name: safe_file,
+        sample_slug: clean_slug,
+        asset_id: clean_asset_id,
+        version: clean_version,
+        sha256: clean_sha,
+        last_opened_at: now_millis(),
+    };
+    items.insert(0, next_item.clone());
+    items.truncate(MAX_RECENT_ASSETS);
+    write_recent_assets_index(state_root, &items)?;
+    Ok(next_item)
+}
+
+pub fn remove_recent_asset_entry(state_root: &Path, item_id: &str) -> Result<bool, String> {
+    let target = item_id.trim();
+    if target.is_empty() {
+        return Ok(false);
+    }
+    let mut items = read_recent_assets_index(state_root)?;
+    let before = items.len();
+    items.retain(|row| row.item_id != target);
+    if items.len() == before {
+        return Ok(false);
+    }
+    write_recent_assets_index(state_root, &items)?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn list_recent_kdna_assets(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<Vec<RecentKdnaAssetItem>, String> {
+    ensure_main_window(&window)?;
+    let root = &app.state::<crate::DesktopStateDir>().inner().0;
+    read_recent_assets_index(root)
+}
+
+#[tauri::command]
+pub fn record_recent_kdna_asset(
+    window: WebviewWindow,
+    app: AppHandle,
+    title: String,
+    file_name: String,
+    sample_slug: Option<String>,
+    asset_id: Option<String>,
+    version: Option<String>,
+    sha256: Option<String>,
+) -> Result<RecentKdnaAssetItem, String> {
+    ensure_main_window(&window)?;
+    let root = &app.state::<crate::DesktopStateDir>().inner().0;
+    record_recent_asset_entry(
+        root,
+        &title,
+        &file_name,
+        sample_slug.as_deref(),
+        asset_id.as_deref(),
+        version.as_deref(),
+        sha256.as_deref(),
+    )
+}
+
+#[tauri::command]
+pub fn remove_recent_kdna_asset(
+    window: WebviewWindow,
+    app: AppHandle,
+    item_id: String,
+) -> Result<bool, String> {
+    ensure_main_window(&window)?;
+    let root = &app.state::<crate::DesktopStateDir>().inner().0;
+    remove_recent_asset_entry(root, &item_id)
 }
 
 #[cfg(test)]
@@ -1267,6 +1803,135 @@ mod tests {
             let save_err = write_atomic_original(&save_via_sym, b"PK\x03\x04save").unwrap_err();
             assert_eq!(save_err.kind(), std::io::ErrorKind::InvalidInput);
             assert!(!real_subdir.join("out.kdna").exists());
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bundled_whitepapers_match_pinned_sha256_and_reject_tampering() {
+        let samples_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..")
+            .join("coworker")
+            .join("data")
+            .join("samples");
+        let index_bytes = fs::read(samples_dir.join("index.json")).unwrap();
+        let entries = parse_sample_index(&index_bytes);
+        assert_eq!(entries.len(), 2);
+
+        let state = KdnaFileState::default();
+        for entry in &entries {
+            let bytes = fs::read(samples_dir.join(&entry.file_name)).unwrap();
+            let digest = verify_bundled_sample_bytes(&entry.slug, &bytes).unwrap();
+            if entry.slug == WHITEPAPER_ZH_SLUG {
+                assert_eq!(bytes.len(), 2_725_359);
+                assert_eq!(digest, WHITEPAPER_ZH_SHA256);
+            } else if entry.slug == WHITEPAPER_EN_SLUG {
+                assert_eq!(bytes.len(), 2_843_386);
+                assert_eq!(digest, WHITEPAPER_EN_SHA256);
+            } else {
+                panic!("unexpected sample slug: {}", entry.slug);
+            }
+
+            let staged = state
+                .stage_verified_bytes(&entry.file_name, bytes.clone(), digest.clone(), "bundled-sample")
+                .unwrap();
+            assert!(staged.selection_id.starts_with(SELECTION_PREFIX));
+            assert_eq!(staged.sha256, digest);
+            let json = serde_json::to_string(&staged).unwrap();
+            assert!(!json.contains("resources/samples"));
+
+            // Tampering a single byte must fail verification closed.
+            let mut tampered = bytes;
+            let last_idx = tampered.len() - 1;
+            tampered[last_idx] ^= 0x01;
+            assert_eq!(
+                verify_bundled_sample_bytes(&entry.slug, &tampered).unwrap_err(),
+                "kdna.sample-integrity-failed"
+            );
+        }
+
+        assert_eq!(
+            verify_bundled_sample_bytes("unknown-slug", b"PK\x03\x04dummy").unwrap_err(),
+            "kdna.sample-unknown"
+        );
+    }
+
+    #[test]
+    fn recent_assets_index_persists_atomically_at_0600_without_paths() {
+        let dir = temp_test_dir("recent-assets");
+
+        let recorded = record_recent_asset_entry(
+            &dir,
+            "/secret/private-dir/KDNA Whitepaper",
+            "/secret/private-dir/kdna-whitepaper-1.0.2.zh-CN.kdna",
+            Some(WHITEPAPER_ZH_SLUG),
+            Some("kdna-whitepaper"),
+            Some("1.0.2"),
+            Some(WHITEPAPER_ZH_SHA256),
+        )
+        .unwrap();
+        assert_eq!(recorded.title, "KDNA Whitepaper");
+        assert_eq!(recorded.file_name, "kdna-whitepaper-1.0.2.zh-CN.kdna");
+
+        let index_path = dir.join("recent-assets").join("index.json");
+        assert!(index_path.is_file());
+        assert_eq!(
+            index_path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()),
+            Some("recent-assets")
+        );
+        let raw_text = fs::read_to_string(&index_path).unwrap();
+        assert!(!raw_text.contains("private-dir"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file_mode = fs::metadata(&index_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(file_mode, 0o600);
+            let dir_mode = fs::metadata(dir.join("recent-assets"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(dir_mode, 0o700);
+        }
+
+        // Recording the same sample again deduplicates and preserves item_id.
+        let again = record_recent_asset_entry(
+            &dir,
+            "KDNA 白皮书",
+            "kdna-whitepaper-1.0.2.zh-CN.kdna",
+            Some(WHITEPAPER_ZH_SLUG),
+            Some("kdna-whitepaper"),
+            Some("1.0.2"),
+            Some(WHITEPAPER_ZH_SHA256),
+        )
+        .unwrap();
+        assert_eq!(again.item_id, recorded.item_id);
+        let list = read_recent_assets_index(&dir).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].title, "KDNA 白皮书");
+
+        // Removal works cleanly.
+        assert!(remove_recent_asset_entry(&dir, &recorded.item_id).unwrap());
+        assert!(read_recent_assets_index(&dir).unwrap().is_empty());
+
+        #[cfg(unix)]
+        {
+            let target = dir.join("outside.json");
+            fs::write(&target, b"{}").unwrap();
+            let _ = fs::remove_file(&index_path);
+            std::os::unix::fs::symlink(&target, &index_path).unwrap();
+            assert_eq!(
+                read_recent_assets_index(&dir).unwrap_err(),
+                "kdna.recent-symlink-refused"
+            );
+            assert_eq!(
+                write_recent_assets_index(&dir, &[]).unwrap_err(),
+                "kdna.recent-symlink-refused"
+            );
         }
 
         let _ = fs::remove_dir_all(&dir);

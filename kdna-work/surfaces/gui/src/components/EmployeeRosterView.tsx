@@ -433,23 +433,34 @@ export function EmployeeRosterView({
     () => [...list].sort((a, b) => Number(a.archived) - Number(b.archived)),
     [list],
   );
-  const showIntroduction = rows.state === "empty" && !showCreate;
-
   if(historicalProject)return <ProjectDetailView selection={historicalProject} readOnly backLabel={t("projectNav.backEmployees")} onBack={()=>setHistoricalProject(null)}/>;
   return (
-    <PageShell testId="employee-roster">
+    <PageShell
+      centered={rows.state === "empty" && !showCreate && !projectTeamsOpen}
+      testId="employee-roster"
+    >
       <PageTitle>{t("roster.title")}</PageTitle>
       <PageRefresh label={t("common.refresh")} onClick={() => {load(); if (openId) loadDetail(openId);}} testId="employee-roster-refresh" />
-      <div className={showIntroduction ? "kdna-page-home" : undefined}>
-        <header className={`kdna-page-intro work-home-introduction ${showIntroduction ? "kdna-page-intro--center" : "kdna-page-intro--compact"}`} data-testid="work-home-intro-employees">
-          {showIntroduction && <LineIllustration name="employee-team" className="kdna-page-intro-illustration" />}
-          <h2 className="kdna-page-intro-title">{ui.heading}</h2>
-          <p className="kdna-page-intro-description">{ui.description}</p>
-          {rows.state === "empty" && !showCreate && <div className="kdna-page-intro-actions">
-            <button ref={createOpenRef} className="kdna-page-primary" data-testid="employee-create-open" onClick={() => { createFocus.current = true; setShowCreate(true); }}>{ui.action}</button>
-          </div>}
-        </header>
-      </div>
+      <header className="work-home-header" data-testid="work-home-intro-employees">
+        <div className="work-home-header-copy">
+          <h2 className="work-home-title">{ui.heading}</h2>
+          <p className="work-home-description">{ui.description}</p>
+        </div>
+        {rows.state === "empty" && !showCreate && (
+          <div className="work-home-header-actions">
+            <button
+              type="button"
+              ref={createOpenRef}
+              className="work-home-cta"
+              data-testid="employee-create-open"
+              onClick={() => { createFocus.current = true; setShowCreate(true); }}
+            >
+              <Icon name="plus" size={14} />
+              {ui.action}
+            </button>
+          </div>
+        )}
+      </header>
 
       {rows.state === "loading" && <AsyncNote kind="loading" testId="employee-roster-loading" />}
       {rows.state === "error" && (
@@ -462,6 +473,15 @@ export function EmployeeRosterView({
       )}
       {rows.state === "empty" && (
         <div data-testid="employee-roster-empty">
+          {!showCreate && (
+            <div className="work-home-empty-card">
+              <div className="work-home-empty-copy">
+                <h3 className="work-home-empty-title">{t("roster.emptyCardTitle")}</h3>
+                <p className="work-home-empty-text">{t("roster.emptyCardBody")}</p>
+              </div>
+              <LineIllustration name="employee-team" className="work-home-empty-illustration" />
+            </div>
+          )}
           <form
             className="work-home-employee-form"
             data-testid="employee-create"

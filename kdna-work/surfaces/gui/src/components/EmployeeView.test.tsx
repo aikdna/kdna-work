@@ -10,8 +10,15 @@ beforeEach(()=>{api.messages.mockImplementation(async(sid:string)=>[{role:"assis
 afterEach(()=>{cleanup();vi.resetAllMocks();});
 const detail=():ProjectDetailLike=>({project:{id:"p",status:"active",tasks:[{id:"tA",title:"A实际工作",assignee:"A",status:"running",runs:[{session_id:"p#A#tA#1",status:"running"}]},{id:"tB",title:"B的工作",assignee:"B",status:"queued"}]},members:[{id:"A",name:"小林",role:"member",status:"active",conversation_writable:true},{id:"B",name:"小李",role:"member",status:"active",conversation_writable:true}]});
 const target:RecordTarget={projectId:"p",memberId:"A",taskId:"tA",sessionId:"p#A#tA#1"};
+function openRecord(taskId: string) {
+  const row=screen.getByTestId(`employee-work-record-${taskId}`).closest("details")!;
+  expect(row.open).toBe(false);
+  row.open=true;
+  fireEvent(row,new Event("toggle"));
+}
 it("keeps real running and completed work in the middle beside the same sustained conversation",async()=>{
   const value=detail();const view=render(<EmployeeView detail={value} memberId="A"><textarea aria-label="本人持续交流" defaultValue="继续改"/></EmployeeView>);
+  openRecord("tA");
   await screen.findByText("过程 p#A#tA#1");expect(screen.queryByText("B的工作")).toBeNull();
   expect(screen.queryByTestId("employee-surface-start")).toBeNull();expect(screen.queryByTestId("employee-surface-say")).toBeNull();
   const record=screen.getByTestId("project-work-record");
@@ -32,6 +39,7 @@ it("does not invent an employee when the project has no members",()=>{
 it("retains A's old work after handoff without importing B's current run or status",async()=>{
   const value=detail();value.project!.tasks![0]={...value.project!.tasks![0],assignee:"B",status:"running",runs:[{session_id:target.sessionId,status:"reported"},{session_id:"p#B#tA#2",status:"running"}]};
   render(<EmployeeView detail={value} memberId="A"/>);
+  openRecord("tA");
   await screen.findByText(`过程 ${target.sessionId}`);
   expect(api.messages).not.toHaveBeenCalledWith("p#B#tA#2");expect(screen.queryByText("进行中")).toBeNull();
   expect(screen.getByTestId("employee-surface").getAttribute("data-activity")).toBe("idle");
@@ -51,6 +59,7 @@ it("explicit record navigation expands only that person's exact attempt and file
 it("keeps approvals only on the current active latest running attempt, not on a handed-off or completed record",async()=>{
   const value=detail();api.inbox.mockResolvedValue([{id:"original-request",session_id:target.sessionId,kind:"approval",title:"原请求",body:"原范围",state:"pending",resolution:null,inbox:"default",created_at:"",resolved_at:null}]);
   const view=render(<EmployeeView detail={value} memberId="A"/>);
+  openRecord("tA");
   await screen.findByRole("button",{name:"批准"});
   value.project!.tasks![0].assignee="B";
   view.rerender(<EmployeeView detail={value} memberId="A"/>);
@@ -66,10 +75,51 @@ it("does not paint A's late process in B's stream or accept an A selection there
 
 it("keeps a finished attempt readable after the task leaves running",async()=>{
   const value=detail();const view=render(<EmployeeView detail={value} memberId="A"/>);
+  openRecord("tA");
   await screen.findAllByText("过程 p#A#tA#1");
   value.project!.tasks![0]={...value.project!.tasks![0],status:"reported",runs:[{session_id:target.sessionId,status:"reported"}]};
   view.rerender(<EmployeeView detail={value} memberId="A"/>);
   await waitFor(()=>expect(screen.queryAllByText("过程 p#A#tA#1").length).toBeGreaterThan(0));
+});
+
+it("shows the current member’s conversations in time order, including work after the real dispatch",async()=>{
+  const value=detail();
+  value.assistant_managed=true;
+  value.project!.coordinator_agent_id="lead";
+  value.project!.assistant_review_member="review";
+  value.project!.tasks![0].runs![0].started_at=101;
+  value.project!.messages=[
+    {id:"e3",seq:3,at:110,kind:"report",frm:"A",to:"lead",body:"对账已经完成"},
+    {id:"e1",seq:1,at:100,kind:"ask",frm:"assistant",to:"lead",body:"请安排表格核对"},
+    {id:"e2",seq:2,at:103,kind:"dispatch",frm:"lead",to:"A",body:"先逐笔对账",refs:{coordination:"assigned",task_id:"tA"}},
+    {id:"e4",seq:4,at:112,kind:"review",frm:"review",to:"A",body:"复核无误"},
+  ];
+  value.members!.push({id:"lead",name:"项目负责人",kind:"coordinator"},{id:"review",name:"独立检查",role:"reviewer"});
+  const openMember=vi.fn(),openAssistant=vi.fn();
+  const view=render(<EmployeeView detail={value} memberId="lead" assistantName="向北" onOpenMember={openMember} onContactAssistant={openAssistant}/>);
+  const events=()=>[...screen.getByTestId("project-member-timeline").children].map(row=>[row.getAttribute("data-message-id"),row.getAttribute("data-direction")]);
+  expect(events()).toEqual([["e1","incoming"],["e2","outgoing"],["e3","incoming"]]);
+  expect(screen.queryByText("复核无误")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"来自 向北"}));
+  expect(openAssistant).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button",{name:"发给 小林"}));
+  expect(openMember).toHaveBeenCalledWith("A");
+  view.rerender(<EmployeeView detail={value} memberId="A"/>);
+  expect(events()).toEqual([["e2","incoming"],[null,"work"],["e3","outgoing"],["e4","incoming"]]);
+  openRecord("tA");
+  await screen.findByText(`过程 ${target.sessionId}`);
+  view.rerender(<EmployeeView detail={value} memberId="review"/>);
+  expect(events()).toEqual([["e4","outgoing"]]);
+  value.project!.messages!.pop();
+  view.rerender(<EmployeeView detail={value} memberId="review"/>);
+  expect(screen.getByText("等待专员提交成果")).toBeTruthy();
+});
+
+it("shows saved work without waiting for the pending responses request",async()=>{
+  api.inbox.mockReturnValue(new Promise(()=>{}));
+  render(<EmployeeView detail={detail()} memberId="A"/>);
+  openRecord("tA");
+  expect(await screen.findByText(`过程 ${target.sessionId}`)).toBeTruthy();
 });
 
 it("consumes a source-specific jump once while retaining its expansion across another employee",async()=>{

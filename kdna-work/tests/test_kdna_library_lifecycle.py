@@ -258,3 +258,241 @@ def test_high_frequency_boosts_recommend_rank(lib, tmp_path):
     # both match; the high-frequency one floats above the tie-broken peer
     assert ids[0] == aid
     assert rec["method"] == "keyword+usage"
+
+
+# --------------------------------------------------------------------------- #
+# Metadata extraction, protected uninstall, encyclopedia, catalog, watcher
+# --------------------------------------------------------------------------- #
+
+
+def test_entry_extracts_real_060_domain_keywords_summary_uid_and_digest_c(lib):
+    """Installing a real 0.6.0 container extracts semantic domain/keywords/summary/uid/digest_c
+    instead of literal 'domain' and empty keywords."""
+    from pathlib import Path
+
+    whitepaper = (
+        Path(__file__).resolve().parents[1]
+        / "coworker"
+        / "data"
+        / "samples"
+        / "kdna-whitepaper-1.0.2.zh-CN.kdna"
+    )
+    assert whitepaper.is_file()
+    res = lib.install(str(whitepaper), source="official-bundled")
+    assert res["ok"] is True, res
+    entry = res["entry"]
+    assert entry["asset_id"] == "asset:kdna-whitepaper"
+    assert entry["domain"] != "domain"
+    assert isinstance(entry["keywords"], list) and len(entry["keywords"]) > 0
+    assert isinstance(entry["summary"], str) and len(entry["summary"]) > 0
+    assert entry.get("asset_uid")
+    assert entry.get("digest_c")
+
+
+def test_protected_asset_uninstall_confirm_flag_and_atomic_keychain_cleanup(tmp_path, monkeypatch):
+    """Protected assets refuse uninstall by default (403), and with confirm_protected=true
+    atomically delete Keychain entries, index record, and file."""
+    from fastapi.testclient import TestClient
+    from coworker.server import SessionManager, create_app
+    from coworker.tools.kdna_library import KdnaLibrary
+
+    state = tmp_path / "state"
+    monkeypatch.setenv("COWORKER_STATE_DIR", str(state))
+    lib = KdnaLibrary(tmp_path / "lib")
+    src = _make_asset(tmp_path, "kdna:personal:secret-1", "Secret", keywords=["secret"])
+    installed = lib.install(src, source="local")
+    assert installed["ok"] is True
+    # Mark indexed entry protected with explicit Keychain slot metadata.
+    with lib._lock:
+        data, _ = lib._read_index()
+        data["assets"][0]["protected"] = True
+        data["assets"][0]["requires_decryption"] = True
+        data["assets"][0]["protection"] = {
+            "key_ref": {"service": "kdna.work.protection", "account": "kdna:personal:secret-1@0.1.0:slot0"},
+            "slots": [{"index": 0}],
+        }
+        lib._write_index(data)
+
+    deleted_keys: list[tuple[str, str]] = []
+
+    class _FakeKeyStore:
+        def delete(self, service: str, account: str) -> None:
+            deleted_keys.append((service, account))
+
+    manager = SessionManager(data_dir=state)
+    manager._kdna_library = lib
+    emitted: list[dict] = []
+    manager.notify_library_changed = lambda detail=None: emitted.append(detail or {})
+
+    app = create_app(manager)
+    client = TestClient(app)
+
+    # Without confirm_protected -> 403 KDNA_PROTECTION_UNINSTALL_REFUSED, file intact.
+    refused = client.delete("/v1/library/assets/kdna:personal:secret-1/0.1.0")
+    assert refused.status_code == 403
+    assert refused.json()["code"] == "KDNA_PROTECTION_UNINSTALL_REFUSED"
+    assert len(lib.assets(include_disabled=True, include_hidden=True)) == 1
+
+    # Direct library uninstall with confirm_protected=True + custom key_cleaner removes Keychain & file.
+    ok_res = lib.uninstall(
+        "kdna:personal:secret-1",
+        "0.1.0",
+        confirm_protected=True,
+        key_cleaner=lambda entry: (deleted_keys.append(("svc", entry["asset_id"])), {"ok": True, "deleted": 1})[1],
+    )
+    assert ok_res["ok"] is True
+    assert deleted_keys == [("svc", "kdna:personal:secret-1")]
+    assert lib.assets(include_disabled=True, include_hidden=True) == []
+
+    # Re-seed protected entry and verify HTTP DELETE ?confirm_protected=true route end-to-end.
+    installed2 = lib.install(src, source="local")
+    assert installed2["ok"] is True
+    with lib._lock:
+        data, _ = lib._read_index()
+        data["assets"][0]["protected"] = True
+        data["assets"][0]["requires_decryption"] = True
+        data["assets"][0]["protection"] = {
+            "key_ref": {"service": "kdna.work.protection", "account": "kdna:personal:secret-1@0.1.0:slot0"},
+            "slots": [{"index": 0}],
+        }
+        lib._write_index(data)
+    from coworker.tools import kdna_protection
+    monkeypatch.setattr(kdna_protection, "KeyringKeyStore", lambda: _FakeKeyStore())
+    deleted_keys.clear()
+    confirmed = client.delete("/v1/library/assets/kdna:personal:secret-1/0.1.0?confirm_protected=true")
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["ok"] is True
+    assert ("kdna.work.protection", "kdna:personal:secret-1@0.1.0:slot0") in deleted_keys
+    assert lib.assets(include_disabled=True, include_hidden=True) == []
+    assert any(e.get("reason") == "uninstall" for e in emitted)
+
+
+def test_encyclopedia_sample_and_catalog_routes_offline_and_verified(tmp_path, monkeypatch):
+    """Encyclopedia serves bilingual Whitepaper 1.0.2 offline with SHA-256 verification;
+    /v1/kdna/sample no longer falls back to legacy 0.1.0; /v1/library/catalog enforces
+    kdna.library.catalog/2.0.0, urls.domestic=None, catalog-cache.json, and SHA-256 download."""
+    import hashlib
+    import json
+    from fastapi.testclient import TestClient
+    from coworker.server import SessionManager, create_app
+    from coworker.server import library_routes
+    from coworker.tools.kdna_library import KdnaLibrary
+
+    state = tmp_path / "state"
+    monkeypatch.setenv("COWORKER_STATE_DIR", str(state))
+    lib = KdnaLibrary(tmp_path / "lib")
+    manager = SessionManager(data_dir=state)
+    manager._kdna_library = lib
+    client = TestClient(create_app(manager))
+
+    # 1. Built-in bilingual encyclopedia metadata & raw bytes (offline, zero login).
+    enc = client.get("/v1/library/encyclopedia")
+    assert enc.status_code == 200
+    enc_body = enc.json()
+    assert enc_body["ok"] is True
+    assert enc_body["version"] == "1.0.2"
+    assert len(enc_body["variants"]) == 2
+    assert len(enc_body["samples"]) == 2
+    for lang_code in ("zh-CN", "en"):
+        ed = enc_body["editions"][lang_code]
+        assert ed["available"] is True
+        assert ed["verified"] is True
+        raw_resp = client.get(f"/v1/library/encyclopedia/raw-bytes?lang={lang_code}")
+        assert raw_resp.status_code == 200
+        digest = hashlib.sha256(raw_resp.content).hexdigest()
+        assert digest == ed["sha256"]
+        assert raw_resp.headers.get("X-KDNA-SHA256") == f"sha256:{digest}"
+
+    # 2. /v1/kdna/sample serves bundled Whitepaper 1.0.2 (not retired 0.1.0 judgment.kdna).
+    sample = client.get("/v1/kdna/sample")
+    assert sample.status_code == 200
+    sample_body = sample.json()
+    assert sample_body["ok"] is True
+    assert sample_body["version"] == "1.0.2"
+    assert "kdna-whitepaper" in str(sample_body.get("name") or sample_body.get("filename") or "")
+
+    # 3. /v1/library/catalog bundled-first (zero network calls) with RL-01 urls.domestic=None.
+    def _no_network(*_args, **_kwargs):
+        raise AssertionError("network must not be called without ?refresh=1")
+
+    monkeypatch.setattr(library_routes, "_fetch_remote_catalog_once", _no_network)
+    cat = client.get("/v1/library/catalog")
+    assert cat.status_code == 200
+    cat_body = cat.json()
+    assert cat_body["ok"] is True
+    assert cat_body["schema"] == "kdna.library.catalog/2.0.0"
+    assert cat_body["source"] == "bundled"
+    assert cat_body["refreshed"] is False
+    assert len(cat_body["works"]) >= 3
+    assert len(cat_body["items"]) == len(cat_body["works"])
+    assert cat_body["assets"] == cat_body["items"]
+    for work in cat_body["works"]:
+        for ed in work["editions"].values():
+            assert ed["urls"]["domestic"] is None
+
+    # 4. Explicit ?refresh=1 writes atomically to catalog-cache.json (never a versioned cache filename).
+    remote_doc = library_routes._bundled_catalog_document()
+    remote_doc["updatedAt"] = "2026-12-03T00:00:00Z"
+    monkeypatch.setattr(library_routes, "_fetch_remote_catalog_once", lambda *_a, **_kw: remote_doc)
+    refreshed = client.get("/v1/library/catalog?refresh=1")
+    assert refreshed.status_code == 200
+    assert refreshed.json()["source"] == "remote"
+    assert refreshed.json()["refreshed"] is True
+    cache_dir = state / "library"
+    assert (cache_dir / "catalog-cache.json").is_file()
+    assert not any("-v" in p.name for p in cache_dir.iterdir())
+
+    # 5. Offline catalog install of bundled Whitepaper via slug/asset_id.
+    dl_wp = client.post(
+        "/v1/library/catalog/download",
+        json={"asset_id": "asset:kdna-whitepaper", "slug": "kdna-whitepaper", "lang": "zh-CN"},
+    )
+    assert dl_wp.status_code == 200, dl_wp.text
+    assert dl_wp.json()["ok"] is True
+    assert dl_wp.json()["entry"]["asset_id"] == "asset:kdna-whitepaper"
+
+    # 6. Catalog exemplar download rejects tampered bytes with HTTP 409 KDNA_CATALOG_DIGEST_MISMATCH.
+    monkeypatch.setattr(
+        library_routes,
+        "_download_verified_kdna_bytes",
+        lambda _urls, _sha: (None, "KDNA_CATALOG_DIGEST_MISMATCH"),
+    )
+    tampered = client.post(
+        "/v1/library/catalog/download",
+        json={"slug": "human-writing-system", "lang": "zh-CN"},
+    )
+    assert tampered.status_code == 409
+    assert tampered.json()["code"] == "KDNA_CATALOG_DIGEST_MISMATCH"
+
+
+def test_library_assets_watcher_ignores_tmp_and_reindexes_external_drop(tmp_path):
+    """LibraryAssetsWatcher ignores .tmp files and self-writes, and reindexes external .kdna drops."""
+    import shutil
+    from coworker.tools.kdna_library import KdnaLibrary, LibraryAssetsWatcher
+
+    lib = KdnaLibrary(tmp_path / "watch-lib")
+    lib._ensure_layout()
+    src = _make_asset(tmp_path, "kdna:watch:drop", "Dropped Asset", keywords=["watch"])
+    events: list[dict] = []
+
+    watcher = LibraryAssetsWatcher(lib, on_change=lambda detail: events.append(detail), debounce_seconds=0.05)
+    # 1. Self-write suppression ignores files installed through KdnaLibrary.install.
+    lib._mark_self_write("self-written.kdna")
+    assert lib.is_recent_self_write("self-written.kdna") is True
+    assert lib.is_recent_self_write("other-file.kdna") is False
+
+    # 2. .tmp file in assets/ is ignored and does not trigger reindex.
+    tmp_file = lib.assets_dir / ".partial.kdna.tmp"
+    tmp_file.write_bytes(b"partial")
+    watcher._snapshot = watcher._take_snapshot()
+    assert ".partial.kdna.tmp" not in watcher._snapshot
+
+    # 3. External drop into assets/ triggers automatic reindex + on_change notification.
+    dest = lib.assets_dir / "external-drop.kdna"
+    shutil.copy2(src, dest)
+    changed = watcher.process_once()
+    assert isinstance(changed, dict)
+    assert "external-drop.kdna" in changed.get("added", [])
+    assert any(e["asset_id"] == "kdna:watch:drop" for e in lib.assets(include_disabled=True, include_hidden=True))
+    assert len(events) == 1
+    assert "external-drop.kdna" in events[0].get("added", [])

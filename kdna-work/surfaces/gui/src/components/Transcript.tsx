@@ -2,7 +2,14 @@ import { useEffect, useId, useRef, useState } from "react";
 import { summarizeToolActions, toolPresentation } from "../toolPresentation";
 import { useTranslation } from "react-i18next";
 import type { PersonalMemorySaveResult } from "../api";
-import { artifactReplyIdOf, type ApprovalDecision, type Item, type TurnKdna } from "../types";
+import {
+  artifactReplyIdOf,
+  type ApprovalDecision,
+  type Item,
+  type PersonalContextTrace,
+  type ReadTrace,
+  type TurnKdna,
+} from "../types";
 import { type HumanLine } from "../humanize";
 import { ArtifactChip, Markdown, visibleArtifactPaths } from "./Markdown";
 import { ConnectorMessageCard } from "./ConnectorMessageCard";
@@ -10,6 +17,7 @@ import { ResultCard } from "./ResultCard";
 import { Icon } from "./Icon";
 import { BrandMark } from "./BrandMark";
 import { formatDuration } from "./TurnProgress";
+import { assistantActivity, type AssistantPending } from "./AssistantActivity";
 import { useKdnaDeclaredScope } from "../useKdnaDeclaredScope";
 
 // Long user pastes swallow the transcript (owner ask 2026-07-30): clamp past a generous
@@ -143,13 +151,13 @@ function BubbleMeta({
         className={
           // **F-21（第 39 回合）**：这一行是 hover 才出的**动作行**（复制／记住／引用）⇒ 元信息 ⇒
           // 取唯一的更小档 `text-micro`（11px），不再是裸 px 的 10.5。
-          "absolute top-1 flex items-center gap-1.5 text-micro leading-none text-faint whitespace-nowrap transition-opacity " +
+          "absolute top-1 flex items-center gap-1.5 text-micro leading-none text-muted whitespace-nowrap transition-opacity " +
           (alwaysVisible || rememberState !== "idle" ? "opacity-100 " : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 ") +
           (align === "right" ? "right-0" : "left-0")
         }
       >
         <button
-          className="flex items-center cursor-pointer hover:text-muted"
+          className="flex items-center cursor-pointer hover:text-ink"
           data-testid="bubble-copy"
           title={t("transcript.copyMessage")}
           onClick={copy}
@@ -158,7 +166,7 @@ function BubbleMeta({
         </button>
         {onRemember && (
           <button
-            className="flex items-center cursor-pointer hover:text-muted"
+            className="flex items-center cursor-pointer hover:text-ink"
             data-testid="bubble-remember"
             title={t("transcript.rememberThis")}
             onClick={() => void remember()}
@@ -173,7 +181,7 @@ function BubbleMeta({
         {onDistillJudgment && (
           <button
             type="button"
-            className="flex items-center gap-1 cursor-pointer hover:text-muted"
+            className="flex items-center gap-1 cursor-pointer hover:text-ink"
             data-testid="bubble-distill-judgment"
             title={t("transcript.distillJudgmentHint")}
             onClick={onDistillJudgment}
@@ -184,7 +192,7 @@ function BubbleMeta({
         )}
         {onQuote && (
           <button
-            className="flex items-center gap-1 cursor-pointer hover:text-muted"
+            className="flex items-center gap-1 cursor-pointer hover:text-ink"
             data-testid="bubble-quote"
             title={t("transcript.quoteHint")}
             onClick={() => onQuote(text)}
@@ -237,17 +245,17 @@ type ApprovalItem = Extract<Item, { kind: "approval" }>;
 type AssistantItem = Extract<Item, { kind: "assistant" }>;
 type TurnItem = ToolItem | ApprovalItem | AssistantItem;
 
-// Public narration stays in reading order. A disclosure contains only contiguous operations.
-// Approval identity comes from the persisted inbox; legacy records remain separate.
+// Narration stays in reading order. Assistant turns keep their decisions and tool work
+// together, while older presentations can pair a decision with its executed tool.
 type TurnRow =
   | { type: "step"; tool: ToolItem; approval?: ApprovalItem }
   | { type: "ask"; approval: ApprovalItem };
 
-function buildRows(items: TurnItem[]): TurnRow[] {
+function buildRows(items: TurnItem[], pairApprovals: boolean): TurnRow[] {
   const tools = items.filter((item): item is ToolItem => item.kind === "tool");
   const paired = new Map<ToolItem, ApprovalItem>();
   for (const item of items) {
-    if (item.kind !== "approval" || !item.toolCallId || item.resolved === "deny") continue;
+    if (!pairApprovals || item.kind !== "approval" || !item.toolCallId || item.resolved === "deny") continue;
     const tool = tools.find(tool => tool.id === item.toolCallId && tool.name === item.name);
     if (tool && !paired.has(tool)) paired.set(tool, item);
   }
@@ -265,7 +273,9 @@ function ApprovalChip({ resolved }: { resolved: ApprovalDecision | undefined }) 
   return (
     <span
       className="text-micro px-1.5 rounded-full bg-okSoft text-ok shrink-0"
-      title={resolved ? t("transcript.approvedDetailTitle", { detail: resolved.replace(/_/g, " ") }) : t("transcript.approvedTitle")}
+      title={resolved ? t("transcript.approvedDetailTitle", {
+        detail: resolved === "project_scope" ? t("approval.projectScope") : resolved.replace(/_/g, " "),
+      }) : t("transcript.approvedTitle")}
     >
       {t("transcript.approvedChip")}
     </span>
@@ -391,15 +401,18 @@ function AskRow({ approval }: { approval: ApprovalItem }) {
 
 const toolArtifactKey = (replyId: string, path: string) => JSON.stringify([replyId, path]);
 
-function TurnGroup({items, replySessionId, showCollapsedArtifacts, linkedWrites, onOpenBrowser}: {
+function TurnGroup({items, replySessionId, showCollapsedArtifacts, linkedWrites, onOpenBrowser, singleActivity, showRecordSteps, liveLabel}: {
   items: TurnItem[];
   replySessionId?: string;
   showCollapsedArtifacts: boolean;
   linkedWrites?: ReadonlySet<string>;
   onOpenBrowser?: () => void;
+  singleActivity?: boolean;
+  showRecordSteps?: boolean;
+  liveLabel?: string;
 }) {
   const {t} = useTranslation();
-  const rows = buildRows(items);
+  const rows = buildRows(items, !singleActivity);
   const tools = items.filter((item): item is ToolItem => item.kind === "tool");
   const [open, setOpen] = useState(false);
   // Only server-bound deliveries earn a shortcut. The open group owns the normal tool-row chip.
@@ -422,13 +435,23 @@ function TurnGroup({items, replySessionId, showCollapsedArtifacts, linkedWrites,
   const declined = items.filter(item => item.kind === "approval" && item.resolved === "deny").length;
   const hiddenTotal = tools.reduce((total, tool) => total + (tool.hidden || 0), 0);
   const hasBrowser = tools.some(tool => tool.name.startsWith("browser_"));
-  const disclosure = <details className={"stepgroup" + (collapsedArtifacts.size && open ? " w-full" : "")} open={open}>
+  const steps = <div className="stepgroup-body">{rows.map((row,i) => row.type === "step"
+    ? <StepRow tool={row.tool} approval={row.approval} replySessionId={replySessionId} onOpenBrowser={onOpenBrowser} key={row.tool.id || i} />
+    : <AskRow approval={row.approval} key={`approval-${i}`} />)}</div>;
+  if (showRecordSteps) return steps;
+  const disclosure = <details className={"stepgroup" + (singleActivity ? " stepgroup-assistant" : "") + (collapsedArtifacts.size && open ? " w-full" : "")}
+    data-testid={singleActivity ? "assistant-turn-activity" : undefined} open={open}>
     <summary className="stepgroup-head" onClick={event => {event.preventDefault();setOpen(value => !value);}}>
       <Icon name="chevronRight" size={12} className={"stepgroup-chevron" + (open ? " open" : "")} />
-      <span className="stepgroup-title">{summary.text}<span className="stepgroup-count"> · {t("transcript.steps", {count:rows.length})}</span></span>
-      {active && <span className="stepgroup-current" data-testid="turn-live-line"><span className="spinner" />{active.text}</span>}
-      {!active && proposed && <span className="text-faint">{t("toolPresentation.proposed")}</span>}
-      {warnings.map(label => <span className="text-danger" key={label}>{label}</span>)}
+      {singleActivity ? <span className="stepgroup-title" role="status">
+        {liveLabel || t("assistantDesk.turnProcess")}
+        {!liveLabel && <span className="stepgroup-count"> · {t("transcript.steps", {count:rows.length})}</span>}
+      </span> : <>
+        <span className="stepgroup-title">{summary.text}<span className="stepgroup-count"> · {t("transcript.steps", {count:rows.length})}</span></span>
+        {active && <span className="stepgroup-current" data-testid="turn-live-line"><span className="spinner" />{active.text}</span>}
+        {!active && proposed && <span className="text-faint">{t("toolPresentation.proposed")}</span>}
+      </>}
+      {!liveLabel && warnings.map(label => <span className="text-danger" key={label}>{label}</span>)}
       {declined > 0 && <span className="text-danger" data-testid="stepgroup-declined">{t("transcript.declinedCount",{count:declined})}</span>}
       {hiddenTotal > 0 && <span className="text-warnInk" data-testid="stepgroup-hidden">{t("transcript.hiddenByFilters",{count:hiddenTotal})}</span>}
       {hasBrowser && onOpenBrowser && (
@@ -442,14 +465,12 @@ function TurnGroup({items, replySessionId, showCollapsedArtifacts, linkedWrites,
         </button>
       )}
     </summary>
-    {open && <div className="stepgroup-body">{rows.map((row,i) => row.type === "step"
-      ? <StepRow tool={row.tool} approval={row.approval} replySessionId={replySessionId} onOpenBrowser={onOpenBrowser} key={row.tool.id || i} />
-      : <AskRow approval={row.approval} key={`approval-${i}`} />)}</div>}
+    {open && steps}
   </details>;
-  if (!replySessionId || !collapsedArtifacts.size) return disclosure;
+  if (!singleActivity && (!replySessionId || !collapsedArtifacts.size)) return disclosure;
   return <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
     {disclosure}
-    {!open && [...collapsedArtifacts].map(([key, {path, replyId}]) =>
+    {replySessionId && !open && [...collapsedArtifacts].map(([key, {path, replyId}]) =>
       <ArtifactChip key={key} path={path} title={path.split("/").pop() || path}
         artifactReply={{sessionId: replySessionId, replyId}} />)}
   </div>;
@@ -463,6 +484,8 @@ interface Props {
   // ASSISTANT bubble and then vanish into the group when the next tool call arrived
   // (owner report 2026-07-13). The answer bubble appears once, when the turn ends.
   running?: boolean;
+  activity?: { pending?: AssistantPending; compacting: boolean; streaming: boolean };
+  projectRecord?: boolean;
   // Sub-threshold streamed text (streamGate mode "quiet") — handed to the live turn group.
   streamingText?: string;
   // Re-run the failed turn (no new user message). Offered only on a retriable notice that
@@ -481,10 +504,8 @@ interface Props {
   // LAST answer — the inline progress line used to float this number in the middle of the
   // column, where it belonged to nothing.
   lastTurnMs?: number | null;
-  // D7 ① per-turn attribution: open the judgment this answer's turn actually carried. The
-  // door is the session's existing 判断 view (the same one the header chip opens) — the row
-  // itself adds no standing control, and it says nothing when the turn carried nothing.
-  onOpenJudgment?: (assetId: string | null) => void;
+  // Open the judgment recorded for this answer, including its version.
+  onOpenJudgment?: (judgment: TurnKdna) => void;
   // Wave E · Pillar E1: lightweight per-turn attribution correction → opens FeedbackToJudgmentSheet
   // prefilled with this turn's actual judgment asset / version / judgment id.
   onCorrectJudgment?: (payload: { kdna: TurnKdna; text: string; turnIndex: number }) => void;
@@ -502,6 +523,319 @@ interface Props {
   // that index wears a short-lived highlight so the eye lands where the scroll stopped — the
   // scroll alone leaves the reader searching for what moved.
   flashItem?: number | null;
+  liveReadTrace?: ReadTrace | null;
+  livePersonalContextTrace?: PersonalContextTrace | null;
+  onOpenCitation?: (target: {
+    assetId: string;
+    version?: string;
+    judgmentId?: string | null;
+    title?: string;
+  }) => void;
+  onOpenSoulTopic?: (topicId?: string | null) => void;
+  soulMuted?: boolean;
+  onToggleSoulMuted?: () => void;
+}
+
+function PersonalContextPills({
+  trace,
+  onOpenSoulTopic,
+  soulMuted = false,
+  onToggleSoulMuted,
+}: {
+  trace?: PersonalContextTrace | null;
+  onOpenSoulTopic?: (topicId?: string | null) => void;
+  soulMuted?: boolean;
+  onToggleSoulMuted?: () => void;
+}) {
+  const { t } = useTranslation();
+  const [soulOpen, setSoulOpen] = useState(false);
+  if (!trace) return null;
+  const soulTopics = trace.soul_topics ?? [];
+  const soulCount = trace.soul_topic_count > 0 ? trace.soul_topic_count : soulTopics.length;
+  const showMemory = trace.memory_count > 0;
+  const showSoul = trace.soul_active || soulCount > 0;
+  const showEphemeral = trace.ephemeral;
+  if (!showMemory && !showSoul && !showEphemeral) return null;
+  return (
+    <div className="personal-context-wrap">
+      <div className="personal-context-pills" data-testid="personal-context-trace">
+        {showEphemeral && (
+          <span className="personal-context-pill ephemeral" data-testid="trace-pill-ephemeral">
+            {t("turnAttribution.ephemeralPill")}
+          </span>
+        )}
+        {showMemory && (
+          <span className="personal-context-pill memory" data-testid="trace-pill-memory">
+            {t("turnAttribution.memoryPill", { count: trace.memory_count })}
+          </span>
+        )}
+        {showSoul && (
+          <button
+            type="button"
+            className="personal-context-pill soul is-clickable"
+            data-testid="trace-pill-soul"
+            aria-expanded={soulOpen}
+            onClick={(event) => {
+              event.stopPropagation();
+              setSoulOpen((prev) => !prev);
+            }}
+          >
+            <Icon name="shield" size={11} />
+            <span>
+              {soulCount > 0
+                ? t("turnAttribution.soulPillCount", { count: soulCount })
+                : t("turnAttribution.soulPill")}
+            </span>
+          </button>
+        )}
+      </div>
+
+      {showSoul && soulOpen && (
+        <div
+          className="soul-attribution-popover"
+          role="region"
+          aria-label={t("turnAttribution.soulPopoverTitle")}
+          data-testid="soul-attribution-popover"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <div className="soul-attribution-popover-head">
+            <strong>{t("turnAttribution.soulPopoverTitle")}</strong>
+            <button
+              type="button"
+              className="soul-attribution-close"
+              aria-label={t("common.close")}
+              onClick={() => setSoulOpen(false)}
+            >
+              <Icon name="x" size={12} />
+            </button>
+          </div>
+
+          {soulTopics.length > 0 ? (
+            <ul className="soul-attribution-list">
+              {soulTopics.map((topic) => (
+                <li
+                  key={topic.topic_id}
+                  className="soul-attribution-item"
+                  data-testid="soul-attribution-topic"
+                  data-topic-id={topic.topic_id}
+                >
+                  <div className="soul-attribution-item-copy">
+                    <div className="soul-attribution-item-head">
+                      <span className="soul-attribution-topic-title">{topic.title}</span>
+                      {typeof topic.judgment_count === "number" && topic.judgment_count > 0 && (
+                        <span className="soul-attribution-topic-count">
+                          {t("turnAttribution.soulJudgmentCount", { count: topic.judgment_count })}
+                        </span>
+                      )}
+                    </div>
+                    {topic.summary && (
+                      <p className="soul-attribution-topic-summary">{topic.summary}</p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="soul-attribution-link"
+                    data-testid="soul-attribution-view-topic"
+                    onClick={() => {
+                      setSoulOpen(false);
+                      onOpenSoulTopic?.(topic.topic_id);
+                    }}
+                  >
+                    {t("turnAttribution.soulViewTopic")}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="soul-attribution-fallback">
+              <span>
+                {soulCount > 0
+                  ? t("turnAttribution.soulPopoverFallbackCount", { count: soulCount })
+                  : t("turnAttribution.soulPopoverFallback")}
+              </span>
+              <button
+                type="button"
+                className="soul-attribution-link"
+                data-testid="soul-attribution-view-topic"
+                onClick={() => {
+                  setSoulOpen(false);
+                  onOpenSoulTopic?.(null);
+                }}
+              >
+                {t("turnAttribution.soulViewTopic")}
+              </button>
+            </div>
+          )}
+
+          {onToggleSoulMuted && (
+            <div className="soul-attribution-popover-footer">
+              <button
+                type="button"
+                className="soul-attribution-mute-btn"
+                data-testid="soul-attribution-mute-session"
+                onClick={() => {
+                  onToggleSoulMuted();
+                  setSoulOpen(false);
+                }}
+              >
+                {soulMuted
+                  ? t("turnAttribution.soulUnmuteSession")
+                  : t("turnAttribution.soulMuteSession")}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function readTraceModeLabel(mode: ReadTrace["mode"], t: (key: string) => string): string {
+  switch (mode) {
+    case "auto":
+      return t("turnAttribution.readTraceModeAuto");
+    case "custom":
+      return t("turnAttribution.readTraceModeCustom");
+    case "none":
+      return t("turnAttribution.readTraceModeNone");
+    case "legacy":
+      return t("turnAttribution.readTraceModeLegacy");
+    default:
+      return mode;
+  }
+}
+
+function ReadTraceDisclosure({
+  trace,
+  streaming = false,
+  onOpenCitation,
+}: {
+  trace?: ReadTrace | null;
+  streaming?: boolean;
+  onOpenCitation?: Props["onOpenCitation"];
+}) {
+  const { t } = useTranslation();
+  if (!trace) return null;
+  const assets = trace.assets || [];
+  if (!streaming && assets.length === 0) return null;
+  const totalJudgments = assets.reduce(
+    (sum, a) => sum + Math.max(a.read_judgment_ids.length, a.cited_judgment_ids.length),
+    0,
+  );
+  const totalUnverified = assets.reduce((sum, a) => sum + (a.unverified_citation_count || 0), 0);
+  const totalTruncated = assets.reduce((sum, a) => sum + (a.truncated_total || 0), 0);
+  return (
+    <details
+      className="read-trace-disclosure"
+      data-testid="turn-read-trace"
+      data-streaming={streaming ? "true" : undefined}
+    >
+      <summary className="read-trace-summary">
+        <Icon name="diamond" size={11} />
+        <span className="read-trace-mode">{readTraceModeLabel(trace.mode, t)}</span>
+        <span className="read-trace-summary-text">
+          {streaming && assets.length === 0
+            ? t("turnAttribution.readTraceStreaming")
+            : t("turnAttribution.readTraceToggle", {
+                assets: assets.length,
+                judgments: totalJudgments,
+              })}
+        </span>
+        {totalUnverified > 0 && (
+          <span className="read-trace-flag warn" data-testid="read-trace-unverified-flag">
+            !
+          </span>
+        )}
+      </summary>
+      <div className="read-trace-body">
+        {assets.map((asset) => {
+          const title = asset.title || asset.asset_id;
+          const firstTargetId = asset.cited_judgment_ids[0] ?? asset.read_judgment_ids[0] ?? null;
+          return (
+            <div
+              key={`${asset.asset_id}@${asset.asset_version}`}
+              className="read-trace-asset"
+              data-testid="read-trace-asset"
+            >
+              <div className="read-trace-asset-head">
+                <button
+                  type="button"
+                  className="read-trace-asset-title"
+                  onClick={() =>
+                    onOpenCitation?.({
+                      assetId: asset.asset_id,
+                      version: asset.asset_version,
+                      judgmentId: firstTargetId,
+                      title,
+                    })
+                  }
+                >
+                  <span>{title}</span>
+                  {asset.asset_version && (
+                    <span className="read-trace-asset-version">v{asset.asset_version}</span>
+                  )}
+                </button>
+                <span className="read-trace-asset-counts">
+                  {t("turnAttribution.readTraceReadSummary", {
+                    read: asset.read_judgment_ids.length,
+                    cited: asset.cited_judgment_ids.length,
+                  })}
+                </span>
+              </div>
+              {asset.cited_judgment_ids.length > 0 && (
+                <div className="read-trace-citations" data-testid="read-trace-citations">
+                  <span className="read-trace-citations-label">
+                    {t("turnAttribution.readTraceCitedTitle")}
+                  </span>
+                  <div className="read-trace-citation-list">
+                    {asset.cited_judgment_ids.map((jid) => (
+                      <button
+                        key={jid}
+                        type="button"
+                        className="read-trace-citation-card"
+                        data-testid="read-trace-citation-card"
+                        data-asset-id={asset.asset_id}
+                        data-judgment-id={jid}
+                        title={t("turnAttribution.readTraceOpenCitation", { id: jid })}
+                        onClick={() =>
+                          onOpenCitation?.({
+                            assetId: asset.asset_id,
+                            version: asset.asset_version,
+                            judgmentId: jid,
+                            title,
+                          })
+                        }
+                      >
+                        <span className="read-trace-verified-mark" aria-hidden="true">✓</span>
+                        <span>{jid}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {asset.unverified_citation_count > 0 && (
+                <div className="read-trace-warn" role="status" data-testid="read-trace-unverified-warn">
+                  {t("turnAttribution.readTraceUnverifiedWarn", {
+                    count: asset.unverified_citation_count,
+                  })}
+                </div>
+              )}
+              {asset.truncated_total > 0 && (
+                <div className="read-trace-note" data-testid="read-trace-truncated-warn">
+                  {t("turnAttribution.readTraceTruncatedWarn", {
+                    count: asset.truncated_total,
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {assets.length === 0 && totalUnverified === 0 && totalTruncated === 0 && streaming && (
+          <div className="read-trace-note">{t("turnAttribution.readTraceStreaming")}</div>
+        )}
+      </div>
+    </details>
+  );
 }
 
 // ── D7 ① step 7: the judgment chip, plus what the asset declares about itself ──────────────
@@ -517,7 +851,7 @@ function JudgmentChip({
   onOpen,
 }: {
   kdna: TurnKdna;
-  onOpen?: (assetId: string | null) => void;
+  onOpen?: Props["onOpenJudgment"];
 }) {
   const { t } = useTranslation();
   const title = kdna.title || kdna.asset_id || "";
@@ -537,7 +871,7 @@ function JudgmentChip({
         // The declaration is the button's DESCRIPTION: a screen reader reads it on focus
         // without it ever becoming part of the chip's visible length.
         aria-describedby={scope ? scopeId : undefined}
-        onClick={() => onOpen?.(kdna.asset_id ?? null)}
+        onClick={() => onOpen?.(kdna)}
       >
         <Icon name="diamond" size={11} />
         <span className="msg-judgment-name">{t("transcript.judgmentWho", { title })}</span>
@@ -651,6 +985,8 @@ function NoticeRow({
 export function Transcript({
   items,
   running,
+  activity,
+  projectRecord,
   streamingText,
   onRetry,
   onRemember,
@@ -665,8 +1001,15 @@ export function Transcript({
   sessionId,
   replyArtifacts,
   flashItem = null,
+  liveReadTrace = null,
+  livePersonalContextTrace = null,
+  onOpenCitation,
+  onOpenSoulTopic,
+  soulMuted = false,
+  onToggleSoulMuted,
 }: Props) {
   const { t } = useTranslation();
+  const singleActivity = !!activity || !!projectRecord;
   const replySessionId = replyArtifacts ? sessionId : undefined;
   const replyOf = (replyId?: string) => replySessionId ? { sessionId: replySessionId, replyId: replyId ?? null } : undefined;
   // §33 grouping: a turn = the maximal run of assistant/tool/resolved-approval items between
@@ -675,9 +1018,18 @@ export function Transcript({
   // stay inside. A run with no activity at all is just bubbles (unchanged chat behavior).
   const blocks: Array<{ turn: TurnItem[]; turnIndex: number } | { narration: AssistantItem } | { item: Item; i: number; turnIndex?: number }> = [];
   const linkedWritesByTurn = new Map<number, Set<string>>();
+  const activityByTurn = new Map<number, TurnItem[]>();
   let run: TurnItem[] = [];
   let currentTurn = 0;
   let fallbackTurn = 0;
+  const turnActivity = () => {
+    const existing = activityByTurn.get(currentTurn);
+    if (existing) return existing;
+    const turn: TurnItem[] = [];
+    activityByTurn.set(currentTurn, turn);
+    blocks.push({ turn, turnIndex: currentTurn });
+    return turn;
+  };
   const flush = (live = false) => {
     if (!run.length) return;
     const turn = [...run];
@@ -690,7 +1042,13 @@ export function Transcript({
       while (turn.length && turn[turn.length - 1].kind === "assistant")
         answers.unshift(turn.pop() as AssistantItem);
     let operations: TurnItem[] = [];
-    const flushOperations = () => { if (operations.length) blocks.push({turn: operations, turnIndex: currentTurn}); operations = []; };
+    const flushOperations = () => {
+      if (operations.length) {
+        if (singleActivity) turnActivity().push(...operations);
+        else blocks.push({turn: operations, turnIndex: currentTurn});
+      }
+      operations = [];
+    };
     for (const item of turn) {
       if (item.kind === "assistant") {
         flushOperations();
@@ -725,11 +1083,32 @@ export function Transcript({
       return;
     } else {
       flush();
-      if (item.kind === "user" || item.kind === "connector") currentTurn += 1;
       blocks.push({ item, i });
+      if (item.kind === "user" || item.kind === "connector") {
+        currentTurn += 1;
+        if (singleActivity) turnActivity();
+      }
     }
   });
   flush(!!running);
+  let liveLabel: string | undefined;
+  if (activity && (running || activity.pending)) {
+    const { current, proposed } = assistantActivity(items);
+    const tool = current || proposed;
+    if (activity.pending) {
+      const key = activity.pending === "question" ? "answerNeeded" : activity.pending === "planreq"
+        ? "planDecisionNeeded" : tool?.name === "delegate_project_task" ? "projectPermissionNeeded" : "permissionNeeded";
+      liveLabel = t(`assistantDesk.${key}`);
+    } else if (activity.compacting) {
+      liveLabel = t("app.compacting");
+    } else if (tool) {
+      const presentation = toolPresentation(tool.name, tool.args, tool.status, tool.phase);
+      liveLabel = `${presentation.stateLabel} · ${presentation.text}`;
+    } else {
+      liveLabel = t(activity.streaming ? "assistantDesk.replying" : "assistantDesk.preparingNext");
+    }
+    turnActivity();
+  }
 
   // The answer that carries the finished-turn duration: the last assistant bubble in the
   // transcript (a turn's answer, not one of its interior narration rows).
@@ -747,7 +1126,9 @@ export function Transcript({
   return (
     <div className="transcript" key={sessionId}>
       {blocks.map((block, bi) => {
-        if ("turn" in block)
+        if ("turn" in block) {
+          const label = block.turnIndex === currentTurn ? liveLabel : undefined;
+          if (!block.turn.length && !label) return null;
           return (
             <TurnGroup
               items={block.turn}
@@ -755,9 +1136,13 @@ export function Transcript({
               showCollapsedArtifacts={block.turnIndex > 0}
               linkedWrites={linkedWritesByTurn.get(block.turnIndex)}
               onOpenBrowser={onOpenBrowser}
-              key={bi}
+              singleActivity={singleActivity}
+              showRecordSteps={projectRecord}
+              liveLabel={label}
+              key={singleActivity ? `turn-activity-${block.turnIndex}` : bi}
             />
           );
+        }
         if ("narration" in block) return <div className="turn-narr" key={bi} data-testid="turn-narration">
           <Markdown text={block.narration.text} artifactReply={replyOf(block.narration.artifactReplyId)} />
         </div>;
@@ -770,6 +1155,12 @@ export function Transcript({
           case "user": {
             // **F-09**：派单那一类消息＝人话一行 ＋ 原始载荷折叠（别的用户消息原样）。
             const dispatchOf = dispatchPromptOf(item.text || "");
+            if (projectRecord && (dispatchOf || block.i === 0)) return (
+              <details className="project-role-goal project-record-instructions" key={bi}>
+                <summary>{t("projectDetail.instructions")}</summary>
+                <p>{dispatchOf?.visible || item.text}</p>
+              </details>
+            );
             return (
               // Step 12 (D22): the user bubble is a turn's ANCHOR — the history popover jumps
               // here. The index is the item's own position in `items`, carried as data so the
@@ -864,7 +1255,17 @@ export function Transcript({
                   )}
                 </div>}
                 {item.reasoning && <ThinkingBlock text={item.reasoning} />}
+                <PersonalContextPills
+                  trace={item.personalContextTrace}
+                  onOpenSoulTopic={onOpenSoulTopic}
+                  soulMuted={soulMuted}
+                  onToggleSoulMuted={onToggleSoulMuted}
+                />
                 <Markdown text={item.text} artifactReply={replyOf(item.artifactReplyId)} />
+                <ReadTraceDisclosure
+                  trace={item.readTrace}
+                  onOpenCitation={onOpenCitation}
+                />
                 {hasJudgment && item.kdna && (
                   <div
                     className="turn-attribution-bar"
@@ -876,7 +1277,7 @@ export function Transcript({
                       className="turn-attribution-link"
                       data-testid="turn-attribution-open"
                       title={t("turnAttribution.openHint", { title: attrTitle })}
-                      onClick={() => onOpenJudgment?.(item.kdna!.asset_id ?? null)}
+                      onClick={() => onOpenJudgment?.(item.kdna!)}
                     >
                       <Icon name="diamond" size={11} />
                       <span className="turn-attribution-title">
@@ -978,6 +1379,21 @@ export function Transcript({
             return null;
         }
       })}
+      {running && (livePersonalContextTrace || liveReadTrace) && (
+        <div className="turn-live-traces" data-testid="turn-live-traces">
+          <PersonalContextPills
+            trace={livePersonalContextTrace}
+            onOpenSoulTopic={onOpenSoulTopic}
+            soulMuted={soulMuted}
+            onToggleSoulMuted={onToggleSoulMuted}
+          />
+          <ReadTraceDisclosure
+            trace={liveReadTrace}
+            streaming
+            onOpenCitation={onOpenCitation}
+          />
+        </div>
+      )}
       {running && streamingText && <div className="turn-narr" data-testid="turn-live-stream"><Markdown text={streamingText} artifactReply={replyOf()}/><span className="stream-cursor">▍</span></div>}
     </div>
   );

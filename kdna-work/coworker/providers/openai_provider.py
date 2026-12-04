@@ -28,6 +28,12 @@ from .base import (
     parse_tool_arguments,
 )
 from .capabilities import capabilities_for
+from .hygiene import (
+    is_deepseek_replay_model,
+    is_kimi_replay_model,
+    is_temperature_rejection_error,
+    supports_deepseek_thinking_mode,
+)
 
 
 def resolve_api_key(secrets: Any = None) -> Optional[str]:
@@ -137,6 +143,10 @@ def _param_fix_retry(kwargs: dict[str, Any], exc: Exception) -> dict[str, Any]:
         fixed = dict(kwargs)
         fixed.pop("stream_options")
         return fixed
+    if "temperature" in kwargs and is_temperature_rejection_error(exc):
+        fixed = dict(kwargs)
+        fixed.pop("temperature", None)
+        return fixed
     raise exc
 
 
@@ -239,16 +249,22 @@ class OpenAIProvider(ProviderClient):
             self._client = OpenAI(**kwargs)
         return self._client
 
+    def _endpoint(self) -> Optional[str]:
+        endpoint = getattr(self._client, "base_url", None)
+        if endpoint is None:
+            endpoint = self._base_url
+        return str(endpoint) if endpoint is not None else None
+
     def _deepseek_replay(self, model: str) -> bool:
         # A compatible endpoint can use the same model name without being DeepSeek.
         # Scope this private wire contract to the documented official endpoint
         # and exact model; an injected SDK client's actual destination wins.
-        endpoint = getattr(self._client, "base_url", None)
-        if endpoint is None:
-            endpoint = self._base_url
-        return model in {"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro"} and str(endpoint).rstrip("/") in {
-            "https://api.deepseek.com", "https://api.deepseek.com/v1",
-        }
+        return is_deepseek_replay_model(model, self._endpoint())
+
+    def _kimi_replay(self, model: str) -> bool:
+        # Moonshot / Kimi thinking models require verbatim `reasoning_content` replay
+        # across multi-turn tool calls on the official Moonshot endpoints.
+        return is_kimi_replay_model(model, self._endpoint())
 
     def _messages_for(self, model: str, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         outbound = _strip_foreign_sidecars(messages)
@@ -261,14 +277,26 @@ class OpenAIProvider(ProviderClient):
                     outbound[index] = {
                         **outbound[index], "reasoning_content": sidecar["reasoning_content"],
                     }
+        elif self._kimi_replay(model):
+            for index, source in enumerate(messages):
+                sidecar = source.get("_kimi")
+                if (source.get("role") == "assistant" and isinstance(sidecar, dict)
+                        and sidecar.get("model") == model
+                        and isinstance(sidecar.get("reasoning_content"), str)):
+                    outbound[index] = {
+                        **outbound[index], "reasoning_content": sidecar["reasoning_content"],
+                    }
         return _normalize_chat_history(outbound)
 
     def _reasoning_extras(self, model: str, reasoning_content: Any) -> dict[str, Any]:
-        # DeepSeek requires all previous assistant reasoning when tools are supplied,
+        # DeepSeek and Kimi require previous assistant reasoning when tools are supplied,
         # including final answers across user turns. Preserve actual wire strings
         # (even empty ones); display fallback text is NOT replay provenance.
-        if self._deepseek_replay(model) and isinstance(reasoning_content, str):
-            return {"_deepseek": {"model": model, "reasoning_content": reasoning_content}}
+        if isinstance(reasoning_content, str):
+            if self._deepseek_replay(model):
+                return {"_deepseek": {"model": model, "reasoning_content": reasoning_content}}
+            if self._kimi_replay(model):
+                return {"_kimi": {"model": model, "reasoning_content": reasoning_content}}
         return {}
 
     def complete(
@@ -290,7 +318,7 @@ class OpenAIProvider(ProviderClient):
         # The bounded compaction summary needs final text, without changing the
         # user's main-call preferences. DeepSeek enables thinking by default.
         # Honor explicit controls and SDK extra-body routing overrides as-is.
-        if (tools is None and self._deepseek_replay(model)
+        if (tools is None and supports_deepseek_thinking_mode(model, self._endpoint())
                 and _usage.current_scope().purpose == _usage.PURPOSE_COMPACTION
                 and not kwargs.get("stream") and "reasoning_effort" not in kwargs):
             extra_body = kwargs.get("extra_body")

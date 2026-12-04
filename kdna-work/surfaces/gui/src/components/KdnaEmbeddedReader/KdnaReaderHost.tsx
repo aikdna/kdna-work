@@ -1,31 +1,29 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  E,
+  animateModeTransitionFallback,
+  bindJudgmentDrawers,
   bytesToBase64,
+  captureModeAnchorRect,
   createBrowserWorkerReadSource,
   createReadSession,
   createWorkKeychainSidecarReadSource,
-  declaredResultView,
   expansionReadView,
   issueDepth,
-  judgmentContextView,
-  judgmentMechanismView,
-  judgmentSummaryView,
   projectProblemNavigation,
   protectedReadMessage,
   questionListStatus,
+  renderJudgmentOverview,
   renderPage,
   resolveSectionHeaders,
   setLanguage,
-  stateLabel,
-  statementView,
-  supplyStatusView,
   t as readerT,
+  toggleAllJudgmentDrawers,
   type AssetView,
   type BrowserWorkerOpenTarget,
   type CatalogEntryView,
   type JudgmentView,
+  type ModeTransitionDirection,
   type ReadSession,
   type ReaderLanguage,
   type ReaderPageId,
@@ -43,7 +41,6 @@ import {
   saveKdnaOriginal,
 } from "../../tauri";
 import { Icon } from "../Icon";
-import { KdnaRealReader } from "../KdnaRealLibrary";
 import {
   displayPersonalTitle,
   evidenceMismatch,
@@ -53,6 +50,7 @@ import {
 import { KdnaSpecimenStage } from "./KdnaSpecimenStage";
 import { KdnaUnlockModal } from "./KdnaUnlockModal";
 import { KdnaReaderWorkBar } from "./KdnaReaderWorkBar";
+import { ReaderViewStylePopover, useReaderViewStyle } from "./ReaderViewStyleSettings";
 import { sanitizeReaderHtml } from "./sanitizeReaderHtml";
 import {
   descriptorFileName,
@@ -69,24 +67,8 @@ const ASSET_PAGES: Array<{ id: Exclude<ReaderPageId, "overview">; labelKey: stri
   { id: "file", labelKey: "kdnaReader.pageFile" },
 ];
 
-function currentDocTheme(): string {
-  if (typeof document === "undefined") return "light";
-  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-}
-
 function normalizeReaderLang(raw: string | undefined): ReaderLanguage {
   return raw && raw.toLowerCase().startsWith("en") ? "en" : "zh";
-}
-
-function buildJudgmentHtml(asset: AssetView, j: JudgmentView): string {
-  const statementAndResult = `${statementView(j.statement, j.statementSource, E)}${j.currentRead ? declaredResultView(j) : ""}`;
-  const header = `<div class="mechanism-judgment"><header class="judgment-declaration"><div class="judgment-declaration-heading"><h2 id="mechanismTitle">${E(readerT("判断概述"))}</h2></div>${j.currentRead ? `<div data-testid="kdna-real-result">${statementAndResult}</div>` : statementAndResult}</header>${judgmentSummaryView(j)}</div>`;
-  const mechanism = j.currentRead ? judgmentMechanismView(j) : "";
-  const context = j.currentRead
-    ? judgmentContextView(j, asset, { resultShown: true })
-    : "";
-  const supply = supplyStatusView(j, stateLabel);
-  return `<div class="issue-reading${j.currentRead ? " issue-reading-current" : ""}" data-reading-issue="${E(j.id)}">${header}${mechanism}${context}<div class="judgment-context">${supply}</div></div>`;
 }
 
 export interface KdnaReaderHostProps extends WorkReaderActionHandlers {
@@ -133,13 +115,10 @@ export function KdnaReaderHost({
   initialJudgmentId = null,
   initialScrollY = 0,
   initialIssueQuery = "",
-  onBack,
   onTabMetaChange,
   onReadingStateChange,
   onStartTaskWithJudgment,
   onReviseAsset,
-  onSavePublicToVault,
-  onImportedToVault,
   onRerunTask,
   readSourceOverride,
   onSaveOriginalOverride,
@@ -150,16 +129,8 @@ export function KdnaReaderHost({
   // Keep kdna-reader-core dictionary synchronously aligned with Work language.
   setLanguage(readerLang);
 
-  const [theme, setTheme] = useState<string>(currentDocTheme);
-  useEffect(() => {
-    if (typeof MutationObserver === "undefined" || typeof document === "undefined") return;
-    const observer = new MutationObserver(() => setTheme(currentDocTheme()));
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-theme"],
-    });
-    return () => observer.disconnect();
-  }, []);
+  // Sync both document theme and Atlas viewStyle (L1-L4 / D1-D4).
+  const { theme, activeViewStyle } = useReaderViewStyle();
 
   const [activeEntry, setActiveEntry] = useState<"asset" | "judgment">(initialEntry);
   const [assetPage, setAssetPage] = useState<Exclude<ReaderPageId, "overview">>(
@@ -169,7 +140,7 @@ export function KdnaReaderHost({
   const [activeJudgmentId, setActiveJudgmentId] = useState<string | null>(initialJudgmentId);
 
   const [phase, setPhase] = useState<
-    "idle" | "loading" | "vault-locked" | "external-locked" | "ready" | "error" | "legacy-fallback"
+    "idle" | "loading" | "vault-locked" | "external-locked" | "ready" | "error"
   >(descriptor.kind === "library-protected" ? "vault-locked" : "loading");
   const [errorText, setErrorText] = useState("");
   const [asset, setAsset] = useState<AssetView | null>(null);
@@ -203,8 +174,15 @@ export function KdnaReaderHost({
   const sessionRef = useRef<ReadSession<unknown> | null>(null);
   const sourceRef = useRef<ReaderSource<unknown> | null>(null);
   const scrollHostRef = useRef<HTMLDivElement | null>(null);
+  const contentScrollRef = useRef<HTMLDivElement | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
   const htmlStageRef = useRef<HTMLDivElement | null>(null);
   const railButtonsRef = useRef<Array<HTMLButtonElement | null>>([]);
+  const subtabButtonsRef = useRef<Array<HTMLButtonElement | null>>([]);
+  const pendingTransitionRef = useRef<{
+    direction: ModeTransitionDirection;
+    prevRect: DOMRect | null;
+  } | null>(null);
   const savedScrollRef = useRef(initialScrollY);
   const aliveRef = useRef(true);
   const metaCallbackRef = useRef(onTabMetaChange);
@@ -237,6 +215,43 @@ export function KdnaReaderHost({
       scrollHostRef.current.scrollTop = savedScrollRef.current;
     }
   }, [active]);
+
+  // Execute captured FLIP/WAAPI capsule glide immediately after React commits mode/page changes.
+  useLayoutEffect(() => {
+    const pending = pendingTransitionRef.current;
+    if (!pending) return;
+    pendingTransitionRef.current = null;
+    animateModeTransitionFallback(workspaceRef.current, pending.direction, pending.prevRect);
+  }, [activeEntry, assetPage]);
+
+  const transitionToEntry = useCallback(
+    (nextEntry: "asset" | "judgment", nextAssetPage?: Exclude<ReaderPageId, "overview">) => {
+      const targetPage = nextAssetPage ?? assetPage;
+      const modeChanged = nextEntry !== activeEntry;
+      const introChanged =
+        !modeChanged &&
+        nextEntry === "asset" &&
+        (assetPage === "view") !== (targetPage === "view");
+      if (modeChanged || introChanged) {
+        const direction: ModeTransitionDirection = modeChanged
+          ? nextEntry === "judgment"
+            ? "to-issues"
+            : "to-asset"
+          : targetPage === "view"
+            ? "to-view"
+            : "to-subpage";
+        pendingTransitionRef.current = {
+          direction,
+          prevRect: captureModeAnchorRect(workspaceRef.current, direction),
+        };
+      }
+      if (nextEntry === "asset" && nextAssetPage) {
+        setAssetPage(nextAssetPage);
+      }
+      setActiveEntry(nextEntry);
+    },
+    [activeEntry, assetPage],
+  );
 
   const disposeSession = useCallback(async () => {
     const prevSession = sessionRef.current;
@@ -417,17 +432,11 @@ export function KdnaReaderHost({
         return;
       }
 
-      // If an installed public library asset could not be opened via raw-bytes
-      // (for example, a synthetic E2E route mock that only stubs /native-read),
-      // fall back transparently to KdnaRealReader so library inspection never breaks.
-      if (descriptor.kind === "library-public" && !readSourceOverride) {
-        setPhase("legacy-fallback");
-        return;
-      }
-
       const errCode = outcome.error?.code || "";
       setErrorText(
-        errCode ? protectedReadMessage(errCode) || outcome.error?.message || t("kdnaReader.loadFailed") : t("kdnaReader.loadFailed"),
+        errCode
+          ? protectedReadMessage(errCode) || outcome.error?.message || t("kdnaReader.loadFailed")
+          : t("kdnaReader.loadFailed"),
       );
       setPhase("error");
     },
@@ -437,7 +446,6 @@ export function KdnaReaderHost({
       descriptor,
       disposeSession,
       loadWholeAndInitialJudgment,
-      readSourceOverride,
       t,
     ],
   );
@@ -490,8 +498,11 @@ export function KdnaReaderHost({
     async (judgmentId: string, { switchToJudgment = false } = {}) => {
       const session = sessionRef.current;
       if (!session || !judgmentId) return;
-      if (switchToJudgment) setActiveEntry("judgment");
+      if (switchToJudgment) transitionToEntry("judgment");
       setActiveJudgmentId(judgmentId);
+      if (contentScrollRef.current) {
+        contentScrollRef.current.scrollTop = 0;
+      }
       const cached = session.cachedJudgments().get(judgmentId);
       if (cached) {
         setCurrentJudgment(cached);
@@ -509,7 +520,7 @@ export function KdnaReaderHost({
         if (aliveRef.current) setJudgmentLoading(false);
       }
     },
-    [],
+    [transitionToEntry],
   );
 
   const handleExportOriginal = useCallback(async () => {
@@ -610,12 +621,26 @@ export function KdnaReaderHost({
     }
   }, [asset?.file?.name, descriptor, onSaveOriginalOverride, t]);
 
-  // Delegated click handler for interactive controls inside rendered Reader HTML
-  // (`data-expand`, `data-question-link`, `data-page`, `data-example-filter`, `data-save-original`).
+  // Delegated click handler for interactive controls inside rendered Reader HTML:
+  // `data-toggle-all-drawers`, `data-expand`, `data-question-link`, `data-page`,
+  // `data-example-filter`, `data-save-original`, and outside clicks closing `data-judgment-info`.
   const handleStageClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       const target = event.target as HTMLElement | null;
       if (!target) return;
+
+      if (htmlStageRef.current) {
+        for (const info of htmlStageRef.current.querySelectorAll<HTMLDetailsElement>("[data-judgment-info][open]")) {
+          if (!info.contains(target)) info.open = false;
+        }
+      }
+
+      const toggleAllBtn = target.closest<HTMLElement>("[data-toggle-all-drawers]");
+      if (toggleAllBtn && htmlStageRef.current) {
+        event.preventDefault();
+        toggleAllJudgmentDrawers(htmlStageRef.current);
+        return;
+      }
 
       const saveBtn = target.closest<HTMLElement>("[data-save-original]");
       if (saveBtn) {
@@ -629,6 +654,7 @@ export function KdnaReaderHost({
         const id = questionLink.dataset.questionLink;
         if (id) {
           event.preventDefault();
+          event.stopPropagation();
           void selectJudgment(id, { switchToJudgment: true });
         }
         return;
@@ -640,10 +666,9 @@ export function KdnaReaderHost({
         if (nextPage) {
           event.preventDefault();
           if (nextPage === "overview") {
-            setActiveEntry("judgment");
+            transitionToEntry("judgment");
           } else {
-            setActiveEntry("asset");
-            setAssetPage(nextPage);
+            transitionToEntry("asset", nextPage);
           }
         }
         return;
@@ -707,7 +732,7 @@ export function KdnaReaderHost({
           });
       }
     },
-    [handleExportOriginal, selectJudgment],
+    [handleExportOriginal, selectJudgment, transitionToEntry],
   );
 
   // `kdna.reading-sections/1` section headers + filtered catalog rows.
@@ -775,6 +800,25 @@ export function KdnaReaderHost({
     [activeJudgmentId, filteredRows, selectJudgment],
   );
 
+  const handleSubtabKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      const key = event.key;
+      if (key !== "ArrowRight" && key !== "ArrowLeft" && key !== "Home" && key !== "End") return;
+      event.preventDefault();
+      const currentIdx = ASSET_PAGES.findIndex((p) => p.id === assetPage);
+      let nextIdx = currentIdx < 0 ? 0 : currentIdx;
+      if (key === "ArrowRight") nextIdx = (nextIdx + 1) % ASSET_PAGES.length;
+      else if (key === "ArrowLeft") nextIdx = (nextIdx - 1 + ASSET_PAGES.length) % ASSET_PAGES.length;
+      else if (key === "Home") nextIdx = 0;
+      else if (key === "End") nextIdx = ASSET_PAGES.length - 1;
+      const next = ASSET_PAGES[nextIdx];
+      if (!next) return;
+      subtabButtonsRef.current[nextIdx]?.focus();
+      transitionToEntry("asset", next.id);
+    },
+    [assetPage, transitionToEntry],
+  );
+
   const renderedAssetPageHtml = useMemo(() => {
     if (!asset || activeEntry !== "asset" || assetPage === "view") return "";
     return renderPage(assetPage, asset, whole);
@@ -782,25 +826,79 @@ export function KdnaReaderHost({
 
   const renderedJudgmentHtml = useMemo(() => {
     if (!asset || !currentJudgment || activeEntry !== "judgment") return "";
-    return buildJudgmentHtml(asset, currentJudgment);
-  }, [asset, currentJudgment, activeEntry, readerLang]);
+    return renderJudgmentOverview(asset, currentJudgment, {
+      whole,
+      sectionTitle: activeSectionTitle,
+    });
+  }, [asset, currentJudgment, activeEntry, whole, activeSectionTitle, readerLang]);
+
+  // Bind Judgment drawer toggle-all synchronization whenever judgment HTML updates.
+  useEffect(() => {
+    if (activeEntry !== "judgment" || !currentJudgment || !htmlStageRef.current) return;
+    return bindJudgmentDrawers(htmlStageRef.current);
+  }, [activeEntry, currentJudgment, renderedJudgmentHtml]);
+
+  // Bind Kernel page concept/relationship search input (matching Reader app.js:728-749).
+  useEffect(() => {
+    if (activeEntry !== "asset" || assetPage !== "kernel" || !htmlStageRef.current) return;
+    const root = htmlStageRef.current;
+    const search = root.querySelector<HTMLInputElement>("[data-concept-search]");
+    if (!search) return;
+    const clear = root.querySelector<HTMLButtonElement>("[data-clear-concept-search]");
+    const status = root.querySelector<HTMLElement>("[data-concept-search-status]");
+    const ac = new AbortController();
+    let composing = false;
+    const draw = () => {
+      const entries = [...root.querySelectorAll<HTMLElement>("[data-filter-entry]")];
+      const query = search.value.trim().toLowerCase();
+      let shown = 0;
+      for (const entry of entries) {
+        const match = !query || (entry.textContent || "").toLowerCase().includes(query);
+        entry.hidden = !match;
+        if (match) shown += 1;
+      }
+      if (clear) clear.hidden = !search.value;
+      if (status) status.textContent = `${readerT("显示")} ${shown} / ${entries.length} ${readerT("个条目")}`;
+    };
+    search.addEventListener("compositionstart", () => { composing = true; }, { signal: ac.signal });
+    search.addEventListener("input", (event) => {
+      if (!composing && !(event as InputEvent).isComposing) draw();
+    }, { signal: ac.signal });
+    search.addEventListener("compositionend", () => { composing = false; draw(); }, { signal: ac.signal });
+    search.addEventListener("keydown", (event) => {
+      if (composing || event.isComposing) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        search.value = "";
+        draw();
+      }
+    }, { signal: ac.signal });
+    clear?.addEventListener("click", () => {
+      search.value = "";
+      draw();
+      search.focus();
+    }, { signal: ac.signal });
+    draw();
+    return () => ac.abort();
+  }, [activeEntry, assetPage, renderedAssetPageHtml]);
 
   const cachedJudgmentsMap = useMemo(() => {
     void cacheVersion;
     return sessionRef.current?.cachedJudgments() ?? new Map<string, JudgmentView>();
   }, [cacheVersion]);
 
-  // Legacy E2E mock fallback when a public library asset only has /native-read mocked.
-  if (phase === "legacy-fallback" && descriptor.kind === "library-public") {
-    if (!active) return null;
-    return (
-      <KdnaRealReader
-        entry={descriptor.entry}
-        onBack={onBack || (() => {})}
-        hideChrome
-      />
-    );
-  }
+  const authorDisplay = useMemo(() => {
+    if (!asset) return "";
+    if (typeof asset.author === "string" && asset.author.trim()) return asset.author.trim();
+    if (asset.creator?.state === "provided" && typeof asset.creator.label === "string" && asset.creator.label.trim()) {
+      return asset.creator.label.trim();
+    }
+    return "";
+  }, [asset]);
+
+  const isJudgmentMode = activeEntry === "judgment";
+  const showIntro = activeEntry === "asset" && assetPage === "view";
 
   // Personal encrypted vault explicit unlock gate (Keychain device key / recovery code).
   if (phase === "vault-locked" && vaultEntry) {
@@ -913,6 +1011,22 @@ export function KdnaReaderHost({
     );
   }
 
+  const workBarNode = asset ? (
+    <KdnaReaderWorkBar
+      asset={asset}
+      whole={whole}
+      currentJudgment={currentJudgment}
+      currentSectionTitle={activeSectionTitle}
+      descriptor={descriptor}
+      compact
+      inJudgmentMode={isJudgmentMode}
+      leadingSlot={activeEntry === "asset" && assetPage === "view" ? <ReaderViewStylePopover /> : undefined}
+      onStartTaskWithJudgment={onStartTaskWithJudgment}
+      onReviseAsset={onReviseAsset}
+      onRerunTask={onRerunTask}
+    />
+  ) : null;
+
   return (
     <div
       className="kdna-reader-host"
@@ -925,7 +1039,8 @@ export function KdnaReaderHost({
       }
       data-reader-tab-id={tabId}
       data-reader-entry={activeEntry}
-      data-reader-page={activeEntry === "judgment" ? "overview" : assetPage}
+      data-reader-page={isJudgmentMode ? "overview" : assetPage}
+      data-reader-intro={showIntro ? "visible" : "hidden"}
     >
       {phase === "loading" && (
         <div className="kdna-reader-status-banner" role="status" data-testid="kdna-reader-loading">
@@ -978,64 +1093,13 @@ export function KdnaReaderHost({
       )}
 
       {phase === "ready" && asset && (
-        <>
-          <KdnaReaderWorkBar
-            asset={asset}
-            whole={whole}
-            currentJudgment={currentJudgment}
-            currentSectionTitle={activeSectionTitle}
-            descriptor={descriptor}
-            onStartTaskWithJudgment={onStartTaskWithJudgment}
-            onReviseAsset={onReviseAsset}
-            onSavePublicToVault={onSavePublicToVault}
-            onImportedToVault={onImportedToVault}
-            onRerunTask={onRerunTask}
-          />
-
-          <div className="kdna-reader-entrybar" data-testid="kdna-reader-entrybar">
-            <div className="kdna-reader-entry-switch" role="tablist" aria-label={t("kdnaReader.tabsAria")}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeEntry === "asset"}
-                className={`kdna-reader-entry-btn${activeEntry === "asset" ? " is-active" : ""}`}
-                data-testid="kdna-reader-entry-asset"
-                onClick={() => setActiveEntry("asset")}
-              >
-                {t("kdnaReader.entryAsset")}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeEntry === "judgment"}
-                className={`kdna-reader-entry-btn${activeEntry === "judgment" ? " is-active" : ""}`}
-                data-testid="kdna-reader-entry-judgment"
-                onClick={() => setActiveEntry("judgment")}
-              >
-                {t("kdnaReader.entryJudgment")} ({catalog.length})
-              </button>
-            </div>
-
-            {activeEntry === "asset" && (
-              <div className="kdna-reader-subtabs" role="tablist" aria-label={t("kdnaReader.entryAsset")}>
-                {ASSET_PAGES.map((pageDef) => (
-                  <button
-                    key={pageDef.id}
-                    type="button"
-                    role="tab"
-                    id={`page-${pageDef.id}`}
-                    aria-selected={assetPage === pageDef.id}
-                    className={`kdna-reader-subtab${assetPage === pageDef.id ? " is-active" : ""}`}
-                    data-testid={`kdna-reader-subpage-${pageDef.id}`}
-                    onClick={() => setAssetPage(pageDef.id)}
-                  >
-                    {t(pageDef.labelKey)}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
+        <div
+          ref={scrollHostRef}
+          className="kdna-reader-stage-scroll"
+          onScroll={(event) => {
+            savedScrollRef.current = event.currentTarget.scrollTop;
+          }}
+        >
           {exportStatus && (
             <div
               className={`kdna-reader-status-banner${exportStatus.tone === "error" ? " is-error" : ""}`}
@@ -1053,176 +1117,297 @@ export function KdnaReaderHost({
             </div>
           )}
 
-          <div
-            ref={scrollHostRef}
-            className="kdna-reader-stage-scroll"
-            onScroll={(event) => {
-              savedScrollRef.current = event.currentTarget.scrollTop;
-            }}
-          >
-            {activeEntry === "asset" && assetPage === "view" && (
-              <KdnaSpecimenStage
-                asset={asset}
-                whole={whole}
-                cachedJudgments={cachedJudgmentsMap}
-                session={sessionRef.current}
-                theme={theme}
-                language={readerLang}
-                onInspectJudgment={(judgmentId) => {
-                  void selectJudgment(judgmentId, { switchToJudgment: true });
-                }}
-                onStartTaskWithJudgment={
-                  onStartTaskWithJudgment
-                    ? (judgmentId, question) => {
-                        const libEntry =
-                          descriptor.kind === "library-public" ||
-                          descriptor.kind === "library-protected"
-                            ? descriptor.entry
-                            : undefined;
-                        onStartTaskWithJudgment(
-                          { path: libEntry?.file || asset.id, name: asset.title || asset.id },
-                          {
-                            judgmentIds: [judgmentId],
-                            focusTitle: question,
-                            assetId: libEntry?.asset_id || asset.id,
-                            assetVersion: libEntry?.version || asset.version,
-                          },
-                        );
-                      }
-                    : undefined
-                }
-              />
-            )}
-
-            {activeEntry === "asset" && assetPage !== "view" && (
-              <div
-                ref={htmlStageRef}
-                data-testid={`kdna-reader-asset-page-${assetPage}`}
-                onClick={handleStageClick}
-                dangerouslySetInnerHTML={{ __html: sanitizeReaderHtml(renderedAssetPageHtml) }}
-              />
-            )}
-
-            {activeEntry === "judgment" && (
-              <div className="reading-stage" data-testid="kdna-reader-judgment-layout">
-                <aside
-                  className="problem-column"
-                  data-testid="kdna-reader-problem-rail"
-                  onKeyDown={handleRailKeyDown}
-                >
-                  <div className="problem-search">
-                    <Icon name="search" size={14} />
-                    <input
-                      type="search"
-                      value={issueQuery}
-                      onChange={(event) => setIssueQuery(event.target.value)}
-                      placeholder={t("kdnaReader.searchPlaceholder")}
-                      aria-label={t("kdnaReader.searchPlaceholder")}
-                      data-testid="kdna-reader-search-input"
-                    />
-                    {issueQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setIssueQuery("")}
-                        aria-label={t("kdnaReader.searchClear")}
-                        data-testid="kdna-reader-search-clear"
-                      >
-                        ×
-                      </button>
-                    )}
+          {/* Editorial Asset Intro — visible ONLY on Asset -> View, matching KDNA Reader v0.3.7 */}
+          {showIntro && (
+            <header className="asset-intro kdna-reader-intro" data-testid="kdna-reader-asset-intro">
+              <div className="asset-identity">
+                <p className="asset-type">
+                  {readerT("判断资产")}
+                  {asset.version ? ` · v${asset.version}` : ""}
+                </p>
+                <h1>{asset.title || asset.id}</h1>
+                {asset.summary && <p className="asset-summary">{asset.summary}</p>}
+              </div>
+              <dl className="asset-file-meta">
+                {asset.version && (
+                  <div>
+                    <dt>{readerT("版本")}</dt>
+                    <dd>{asset.version}</dd>
                   </div>
+                )}
+                <div>
+                  <dt>{readerT("判断条目")}</dt>
+                  <dd>{catalog.length}</dd>
+                </div>
+                {authorDisplay && (
+                  <div>
+                    <dt>{readerT("作者")}</dt>
+                    <dd>{authorDisplay}</dd>
+                  </div>
+                )}
+              </dl>
+            </header>
+          )}
 
-                  <p className="problem-rail-status" role="status" data-testid="kdna-reader-rail-status">
-                    {questionListStatus(
-                      filteredRows.length,
-                      catalog.length,
-                      Boolean(issueQuery.trim()),
-                    )}
-                    {problemNav.progress ? ` · ${problemNav.progress}` : ""}
-                  </p>
+          <div
+            ref={workspaceRef}
+            className="reader-workspace reading-stage"
+            data-reader-section-mode={isJudgmentMode ? "issues" : "asset"}
+            data-testid={isJudgmentMode ? "kdna-reader-judgment-layout" : "kdna-reader-asset-layout"}
+          >
+            <aside className="reader-sidebar" aria-label={readerT("阅读导航")}>
+              <div className="reader-sidebar-sticky">
+                <div
+                  className="reader-mode-switch"
+                  role="group"
+                  aria-label={t("kdnaReader.tabsAria")}
+                  data-testid="kdna-reader-entrybar"
+                >
+                  <button
+                    type="button"
+                    id="mode-asset"
+                    data-reader-entry="asset"
+                    aria-pressed={!isJudgmentMode}
+                    data-testid="kdna-reader-entry-asset"
+                    onClick={() => transitionToEntry("asset")}
+                  >
+                    {t("kdnaReader.entryAsset")}
+                  </button>
+                  <button
+                    type="button"
+                    id="page-overview"
+                    data-reader-entry="issues"
+                    aria-pressed={isJudgmentMode}
+                    data-testid="kdna-reader-entry-judgment"
+                    onClick={() => transitionToEntry("judgment")}
+                  >
+                    {t("kdnaReader.entryJudgment")}
+                  </button>
+                </div>
 
-                  <div className="problem-list-viewport" role="listbox" aria-label={t("kdnaReader.entryJudgment")}>
-                    {filteredRows.length === 0 ? (
-                      <p className="reading-note" data-testid="kdna-reader-search-empty">
-                        {t("kdnaReader.searchNoResults")}
-                      </p>
-                    ) : (
-                      filteredRows.map(({ entry: row, originalIndex }, visibleIndex) => {
-                        const sectionHeader = sectionHeaders.get(originalIndex);
-                        const depth = issueDepth(row, catalog);
-                        const isCurrent = row.id === activeJudgmentId;
-                        return (
-                          <div key={row.id}>
-                            {sectionHeader && (
-                              <div
-                                className="problem-section-header"
-                                data-testid="kdna-reader-section-header"
-                                data-section-num={sectionHeader.num}
-                              >
-                                <span>
-                                  {String(sectionHeader.num).padStart(2, "0")} · {sectionHeader.title}
-                                </span>
-                                <span className="problem-section-range">{sectionHeader.range}</span>
-                              </div>
-                            )}
+                {!isJudgmentMode && (
+                  <>
+                    <nav className="reader-asset-nav" aria-label={t("kdnaReader.entryAsset")}>
+                      <div
+                        role="tablist"
+                        aria-label={t("kdnaReader.entryAsset")}
+                        aria-orientation="horizontal"
+                        onKeyDown={handleSubtabKeyDown}
+                      >
+                        {ASSET_PAGES.map((pageDef, idx) => {
+                          const isCurrent = assetPage === pageDef.id;
+                          return (
                             <button
+                              key={pageDef.id}
                               ref={(el) => {
-                                railButtonsRef.current[visibleIndex] = el;
+                                subtabButtonsRef.current[idx] = el;
                               }}
                               type="button"
-                              role="option"
+                              role="tab"
+                              id={`page-${pageDef.id}`}
+                              tabIndex={isCurrent ? 0 : -1}
                               aria-selected={isCurrent}
-                              aria-pressed={isCurrent}
-                              className={`problem-option${isCurrent ? " is-current" : ""}${depth > 0 ? " is-nested" : ""}`}
-                              data-testid={active ? "kdna-real-catalog-row" : "kdna-reader-inactive-catalog-row"}
-                              data-judgment-id={row.id}
-                              onClick={() => void selectJudgment(row.id)}
+                              className={`reader-asset-link${isCurrent ? " is-active" : ""}`}
+                              data-testid={`kdna-reader-subpage-${pageDef.id}`}
+                              onClick={() => transitionToEntry("asset", pageDef.id)}
                             >
-                              <span className="problem-option-num">
-                                #{String(originalIndex + 1).padStart(2, "0")}
-                              </span>
-                              <strong>{row.question}</strong>
+                              <span className="asset-nav-indicator" aria-hidden="true" />
+                              {t(pageDef.labelKey)}
                             </button>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </aside>
+                          );
+                        })}
+                      </div>
+                    </nav>
+                    <div className="kdna-reader-bar-controls">{workBarNode}</div>
+                  </>
+                )}
 
+                {isJudgmentMode && (
+                  <section
+                    className="stage-column problem-column"
+                    data-testid="kdna-reader-problem-rail"
+                    onKeyDown={handleRailKeyDown}
+                  >
+                    <div className="problem-sticky">
+                      <header className="problem-heading">
+                        <h2 className="stage-title">
+                          {readerT("议题数量")}{" "}
+                          <span data-problem-count>
+                            {Math.min(selectedCatalogIndex + 1, catalog.length)}/{catalog.length}
+                          </span>
+                        </h2>
+                      </header>
+
+                      <div className="problem-search">
+                        <Icon name="search" size={14} />
+                        <input
+                          type="search"
+                          value={issueQuery}
+                          onChange={(event) => setIssueQuery(event.target.value)}
+                          placeholder={t("kdnaReader.searchPlaceholder")}
+                          aria-label={t("kdnaReader.searchPlaceholder")}
+                          data-testid="kdna-reader-search-input"
+                        />
+                        {issueQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setIssueQuery("")}
+                            aria-label={t("kdnaReader.searchClear")}
+                            data-testid="kdna-reader-search-clear"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+
+                      <p className="problem-rail-status" role="status" data-testid="kdna-reader-rail-status">
+                        {questionListStatus(
+                          filteredRows.length,
+                          catalog.length,
+                          Boolean(issueQuery.trim()),
+                        )}
+                        {problemNav.progress ? ` · ${problemNav.progress}` : ""}
+                      </p>
+
+                      <div className="stage-panel problem-panel problem-panel-list">
+                        <div className="problem-track">
+                          <div
+                            className="problem-list-viewport"
+                            role="listbox"
+                            aria-label={t("kdnaReader.entryJudgment")}
+                          >
+                            {filteredRows.length === 0 ? (
+                              <p className="reading-note" data-testid="kdna-reader-search-empty">
+                                {t("kdnaReader.searchNoResults")}
+                              </p>
+                            ) : (
+                              filteredRows.map(({ entry: row, originalIndex }, visibleIndex) => {
+                                const sectionHeader = sectionHeaders.get(originalIndex);
+                                const depth = issueDepth(row, catalog);
+                                const isCurrent = row.id === activeJudgmentId;
+                                return (
+                                  <div key={row.id} className="kdna-problem-row-group">
+                                    {sectionHeader && (
+                                      <div
+                                        className="problem-section-header"
+                                        data-testid="kdna-reader-section-header"
+                                        data-section-num={sectionHeader.num}
+                                      >
+                                        <span>
+                                          {String(sectionHeader.num).padStart(2, "0")} · {sectionHeader.title}
+                                        </span>
+                                        {sectionHeader.range && (
+                                          <span className="problem-section-range">{sectionHeader.range}</span>
+                                        )}
+                                      </div>
+                                    )}
+                                    <button
+                                      ref={(el) => {
+                                        railButtonsRef.current[visibleIndex] = el;
+                                      }}
+                                      type="button"
+                                      role="option"
+                                      aria-selected={isCurrent}
+                                      aria-pressed={isCurrent}
+                                      className={`problem-option${isCurrent ? " is-current" : ""}${depth > 0 ? " is-nested" : ""}`}
+                                      data-testid={
+                                        active ? "kdna-real-catalog-row" : "kdna-reader-inactive-catalog-row"
+                                      }
+                                      data-judgment-id={row.id}
+                                      onClick={() => void selectJudgment(row.id)}
+                                    >
+                                      <span className="problem-option-num">
+                                        #{String(originalIndex + 1).padStart(2, "0")}
+                                      </span>
+                                      <strong>{row.question}</strong>
+                                    </button>
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                )}
+              </div>
+            </aside>
+
+            <div
+              ref={contentScrollRef}
+              className="reader-content"
+              onScroll={(event) => {
+                if (isJudgmentMode) {
+                  savedScrollRef.current = event.currentTarget.scrollTop;
+                }
+              }}
+            >
+              {!isJudgmentMode && assetPage === "view" && (
+                <KdnaSpecimenStage
+                  asset={asset}
+                  whole={whole}
+                  cachedJudgments={cachedJudgmentsMap}
+                  session={sessionRef.current}
+                  theme={theme}
+                  viewStyle={activeViewStyle}
+                  language={readerLang}
+                  onInspectJudgment={(judgmentId) => {
+                    void selectJudgment(judgmentId, { switchToJudgment: true });
+                  }}
+                />
+              )}
+
+              {!isJudgmentMode && assetPage !== "view" && (
                 <div
                   ref={htmlStageRef}
-                  data-testid="kdna-reader-judgment-stage"
+                  data-testid={`kdna-reader-asset-page-${assetPage}`}
                   onClick={handleStageClick}
-                >
-                  {judgmentLoading && !currentJudgment ? (
-                    <div className="kdna-reader-status-banner" role="status">
-                      {t("kdnaReader.loading")}
-                    </div>
-                  ) : currentJudgment ? (
-                    <>
-                      {currentJudgment.exceptions?.unlinked && (
+                  dangerouslySetInnerHTML={{ __html: sanitizeReaderHtml(renderedAssetPageHtml) }}
+                />
+              )}
+
+              {isJudgmentMode && (
+                <div className="kdna-judgment-content-wrap">
+                  <div className="kdna-judgment-work-strip">{workBarNode}</div>
+                  <div
+                    ref={htmlStageRef}
+                    data-testid="kdna-reader-judgment-stage"
+                    onClick={handleStageClick}
+                  >
+                    {judgmentLoading && !currentJudgment ? (
+                      <div className="kdna-reader-status-banner" role="status">
+                        {t("kdnaReader.loading")}
+                      </div>
+                    ) : currentJudgment ? (
+                      <>
+                        {currentJudgment.exceptions?.unlinked && (
+                          <div
+                            className="kdna-reader-status-banner"
+                            data-testid="kdna-reader-exception-unlinked-banner"
+                          >
+                            <span className="kdna-reader-pill is-accent">
+                              {t("kdnaReader.exceptionUnlinkedBadge")}
+                            </span>
+                          </div>
+                        )}
                         <div
-                          className="kdna-reader-status-banner"
-                          data-testid="kdna-reader-exception-unlinked-banner"
-                        >
-                          <span className="kdna-reader-pill is-accent">
-                            {t("kdnaReader.exceptionUnlinkedBadge")}
-                          </span>
-                        </div>
-                      )}
-                      <div dangerouslySetInnerHTML={{ __html: sanitizeReaderHtml(renderedJudgmentHtml) }} />
-                    </>
-                  ) : (
-                    <div className="kdna-reader-empty">
-                      <p>{t("kdnaReader.searchNoResults")}</p>
-                    </div>
-                  )}
+                          dangerouslySetInnerHTML={{
+                            __html: sanitizeReaderHtml(renderedJudgmentHtml),
+                          }}
+                        />
+                      </>
+                    ) : (
+                      <div className="kdna-reader-empty">
+                        <p>{t("kdnaReader.searchNoResults")}</p>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
-        </>
+        </div>
       )}
     </div>
   );

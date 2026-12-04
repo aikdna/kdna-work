@@ -34,7 +34,7 @@ from coworker.subagents.core import (
     validate_package,
 )
 from coworker.subagents.runner import SubagentRunner, build_task_engine
-from coworker.tools import kdna_packs
+from coworker.tools.kdna_authoring import create_from_draft
 from coworker.tools.kdna_library import KdnaLibrary
 
 
@@ -65,18 +65,44 @@ class ScriptedProvider(ProviderClient):
 
 
 @pytest.fixture()
-def library(tmp_path):
-    """A real library with two distinct official packs installed."""
+def library(tmp_path, offline_046_cli, official_060_samples):
+    """A real Container 0.6.0 library with two distinct official exemplars installed."""
     lib = KdnaLibrary(root=tmp_path / "library")
     ids = {}
-    for name in ("code-review", "content-review"):
-        pack = kdna_packs.load_pack(name)
-        out = str(tmp_path / f"{name}.kdna")
-        assert kdna_packs.build_pack_asset(pack, out).get("ok")
-        installed = lib.install(out, source="official-pack")
+    samples = {
+        "code-review": official_060_samples / "kdna-code-review-system-1.0.2.zh-CN.kdna",
+        "content-review": official_060_samples / "kdna-human-writing-system-1.0.1.zh-CN.kdna",
+    }
+    for name, sample_path in samples.items():
+        installed = lib.install(str(sample_path), source="official-exemplar", validator="native")
         assert installed.get("ok"), installed
-        ids[name] = pack["pack"]["asset_id"]
+        ids[name] = installed["entry"]["asset_id"]
     return lib, ids
+
+
+def _seed_work_priority_060(lib: KdnaLibrary) -> str:
+    draft = {
+        "id": "work-priority",
+        "title": "工作优先级判断",
+        "summary": "指导目标执行回路的战略纪律与任务优先级取舍。",
+        "version": "1.0.0",
+        "issues": [
+            {
+                "id": "priority:focus",
+                "question": "多项任务并行时先推进哪一项？",
+                "judgment": "优先完成阻塞验收证据的关键路径，暂缓非阻塞美化。",
+                "conditions": "适用于目标执行与多步骤任务调度。",
+            }
+        ],
+    }
+    created = create_from_draft(
+        draft,
+        language="zh",
+        asset_id="kdna:pack:work-priority",
+        library=lib,
+    )
+    assert created.get("ok"), created
+    return created["asset_id"]
 
 
 def _runner(tmp_path, provider, library=None, model="gpt-5.6-sol"):
@@ -921,16 +947,12 @@ def test_cost_tokens_default_to_zero_without_usage(tmp_path):
 # W10.5 — flywheel backflow: subagent output → memory-auto library asset
 # --------------------------------------------------------------------------- #
 
+@pytest.mark.usefixtures("offline_046_cli")
 def test_save_subagent_judgment_backflow(tmp_path):
     from coworker.goals.tools import goal_tools
-    from coworker.tools import kdna_packs
-    from coworker.tools.kdna_library import KdnaLibrary
 
     lib = KdnaLibrary(root=tmp_path / "library")
-    pack = kdna_packs.load_pack("work-priority")
-    out = str(tmp_path / "wp.kdna")
-    assert kdna_packs.build_pack_asset(pack, out).get("ok")
-    assert lib.install(out, source="official-pack").get("ok")
+    _seed_work_priority_060(lib)
 
     (tmp_path / "ws").mkdir()
     runner = _runner(tmp_path, ScriptedProvider([_text_turn("ok")]), library=lib)
@@ -973,17 +995,13 @@ def test_save_subagent_judgment_refuses_without_context_ref(tmp_path):
     assert not refused["ok"] and "context_ref" in refused["error"]
 
 
+@pytest.mark.usefixtures("offline_046_cli")
 def test_bind_steering_bumps_library_use_count(tmp_path):
     from coworker.goals.tools import goal_tools
-    from coworker.tools import kdna_packs
-    from coworker.tools.kdna_library import KdnaLibrary
     from coworker.goals.core import GoalStore
 
     lib = KdnaLibrary(root=tmp_path / "library")
-    pack = kdna_packs.load_pack("work-priority")
-    out = str(tmp_path / "wp.kdna")
-    kdna_packs.build_pack_asset(pack, out)
-    lib.install(out, source="official-pack")
+    _seed_work_priority_060(lib)
 
     s = GoalStore(tmp_path)
     g = s.create("x", {"desired_end_state": "d", "verification_evidence": "v"})[

@@ -1,163 +1,156 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { initI18n } from "../i18n";
 import * as api from "../api";
 import { Onboarding } from "./Onboarding";
 
 initI18n();
 
-const CONNECTORS = ["outlook", "slack", "github", "notion", "hubspot", "attio", "gmail", "google_calendar"]
-  .map((name) => ({ name, title: name, connected: false }));
-
-const MANY_PROVIDERS = [
-  "anthropic",
-  "openai",
-  "gemini",
-  "deepseek",
-  "qwen",
-  "kimi",
-  "bedrock",
-  "vertex",
-  "openrouter",
-  "fireworks",
-  "together",
-  "mistral",
-  "xai",
-].map((name, i) => ({
-  name,
-  title: name,
-  configured: i === 0,
-  needs_key: true,
-  fields: [],
+const PROVIDERS = [
+  { name: "deepseek", title: "DeepSeek" },
+  { name: "anthropic", title: "Claude (Anthropic)" },
+  { name: "openai", title: "OpenAI" },
+  { name: "gemini", title: "Gemini (Google)" },
+  { name: "kimi", title: "Kimi (Moonshot AI)" },
+  { name: "qwen", title: "Qwen (Alibaba)" },
+  { name: "ollama", title: "Ollama" },
+].map((p) => ({
+  name: p.name,
+  title: p.title,
+  configured: false,
+  needs_key: p.name !== "ollama",
+  fields: [{ key: "api_key", label: "API Key", secret: true, required: true, help: "", placeholder: "sk-…" }],
   values: {},
   suggested_models: [],
   recommended_model: null,
 }));
 
+const mockOpenProvider = vi.fn();
+const mockBackToGallery = vi.fn();
+const mockRunTestAndSave = vi.fn(async () => true);
+
 vi.mock("../providers/ProviderSetup", () => ({
-  ProviderCards: ({ ps }: { ps: { ordered?: Array<{ name: string }> } }) => (
-    <div data-testid="provider-cards">
-      {(ps.ordered || []).map((p) => (
-        <span key={p.name} data-testid={`card-${p.name}`}>
-          {p.name}
-        </span>
-      ))}
-    </div>
-  ),
-  ProviderForm: () => <div data-testid="provider-form" />,
+  KEY_HELP: { deepseek: { url: "https://platform.deepseek.com/api_keys", label: "platform.deepseek.com" } },
+  ProviderMark: ({ title }: { title: string }) => <span>{title[0]}</span>,
   useProviderSetup: () => ({
-    providers: MANY_PROVIDERS,
-    ordered: MANY_PROVIDERS,
+    providers: PROVIDERS,
+    ordered: PROVIDERS,
+    refreshProviders: vi.fn(async () => {}),
     keylessOk: new Set<string>(),
     sel: null,
+    info: undefined,
+    fields: {},
+    setFieldValue: vi.fn(),
     dirty: false,
     credentialed: false,
+    savedState: false,
     secretFilled: false,
     secretChanged: false,
+    showEndpoint: false,
+    setShowEndpoint: vi.fn(),
     verify: { state: "idle" },
+    openProvider: mockOpenProvider,
+    backToGallery: mockBackToGallery,
     cancelBackTimer: vi.fn(),
+    saveField: vi.fn(async () => true),
     saveDirtyFields: vi.fn(async () => true),
-    runTestAndSave: vi.fn(async () => true),
+    runTestAndSave: mockRunTestAndSave,
   }),
 }));
 
+vi.mock("../tauri", () => ({
+  chooseFolder: vi.fn(async () => "/Users/test/Documents/Work"),
+  openExternal: vi.fn(),
+  isTauri: () => true,
+  platformOS: () => "macos",
+}));
+
 vi.mock("../api", () => ({
-  getConnectors: vi.fn(async () => CONNECTORS),
   setOnboarded: vi.fn(async () => ({ ok: true })),
+  setProvider: vi.fn(async () => ({ ok: true })),
+  setDefaultModel: vi.fn(async () => ({ ok: true })),
+  openWorkspace: vi.fn(async (path: string) => ({ ok: true, path })),
   localSetupStatus: vi.fn(async () => ({
     ok: true,
     binary: true,
     server_alive: true,
     base_url: "http://127.0.0.1:11434",
     models: [
-      { name: "qwen2.5:7b", recommended: true },
+      { name: "qwen3-coder:30b", recommended: true },
       { name: "gemma3:4b", recommended: false },
     ],
+    recommended: [],
     install: { url: "https://ollama.com", note: "", check_cmd: "ollama --version" },
   })),
 }));
 
-const OLD_ENGLISH = [
-  /Connect a tool above/,
-  /Replay this setup anytime/,
-  /Open a session and just ask/,
-  /Check your browser/,
-  /Stay on top of email/,
-  /Sign in for one-click connections/,
-  /A weekly digest, a morning brief/,
-];
-const noEnglish = () => {
-  for (const gone of OLD_ENGLISH) expect(screen.queryByText(gone)).toBeNull();
-};
-
 beforeEach(() => {
   vi.clearAllMocks();
 });
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
 
-it("collapses long-tail model providers, supports one-click Ollama probe, and lands on first-5-minute demo cards", async () => {
+it("walks cleanly through 3 full-screen steps (name -> mandatory local model -> workspace) with no skip button", async () => {
+  const onSaveName = vi.fn(async (name: string) => ({ id: "sa-1", name }));
+  const onWorkspaceSelected = vi.fn();
   const onDone = vi.fn();
-  const onStartJudgment = vi.fn();
-  render(<Onboarding onDone={onDone} onStartJudgment={onStartJudgment} />);
 
-  // step 0 — model: curated featured providers shown, long tail collapsed behind toggle
+  render(
+    <Onboarding
+      needsName
+      onSaveAssistantName={onSaveName}
+      onWorkspaceSelected={onWorkspaceSelected}
+      onDone={onDone}
+    />,
+  );
+
+  // Step 1: Name assistant
+  await screen.findByTestId("ob-step-name");
+  expect(screen.getByTestId("ob-progress")).toBeTruthy();
+  fireEvent.change(screen.getByTestId("ob-name-input"), { target: { value: "小王" } });
+  fireEvent.click(screen.getByTestId("ob-name-submit"));
+  await waitFor(() => expect(onSaveName).toHaveBeenCalledWith("小王"));
+
+  // Step 2: Model choice — NO skip button allowed!
   await screen.findByTestId("ob-step-model");
-  expect(screen.getByText("下一步")).toBeTruthy();
-  expect(screen.getByText("模型随时可在「设置 ▸ 模型」里启用或隐藏。")).toBeTruthy();
-  expect(screen.getByTestId("card-anthropic")).toBeTruthy();
-  expect(screen.getByTestId("card-deepseek")).toBeTruthy();
-  expect(screen.queryByTestId("card-fireworks")).toBeNull();
+  expect(screen.queryByText(/跳过/)).toBeNull();
+  expect(screen.getByTestId("ob-local-run")).toBeTruthy();
+  expect(screen.getByTestId("ob-cloud-run")).toBeTruthy();
 
-  // Expand "More providers" drawer reveals long-tail providers
-  fireEvent.click(screen.getByTestId("ob-more-providers-toggle"));
-  expect(screen.getByTestId("ob-more-providers")).toBeTruthy();
-  expect(screen.getByTestId("card-fireworks")).toBeTruthy();
+  // Choose local run -> auto-detects Ollama models -> activates selected model -> advances to Step 3
+  fireEvent.click(screen.getByTestId("ob-local-run"));
+  await screen.findByTestId("ob-local-models");
+  expect(screen.getByTestId("ob-local-model-qwen3-coder:30b")).toBeTruthy();
+  fireEvent.click(screen.getByTestId("ob-local-use"));
 
-  // One-click local Ollama probe
-  fireEvent.click(screen.getByTestId("ob-ollama-probe"));
-  expect((await screen.findByTestId("ob-ollama-probe-result")).textContent).toContain("2 个本地模型");
+  await waitFor(() => expect(api.setDefaultModel).toHaveBeenCalledWith("ollama:qwen3-coder:30b"));
 
-  // Advance to step 1: straight to zero-jargon first-5-minute demo cards, NO blocking SaaS wall
-  fireEvent.click(screen.getByTestId("ob-continue"));
-  const done = within(await screen.findByTestId("ob-step-done"));
-  expect(done.getByText("直接干活")).toBeTruthy();
-  expect(done.getByText("挂载判断资产干活")).toBeTruthy();
-  expect(done.getByText("开一个会话，直接说 —— 分析文件、起草、调研、开发。")).toBeTruthy();
-  expect(done.getByText("随时可以重跑这个设置：设置 ▸ 外观 ▸ 重新运行设置。")).toBeTruthy();
-  // SaaS connectors are collapsed & non-blocking by default
-  expect(screen.queryByTestId("ob-step-tools")).toBeNull();
-  expect(api.getConnectors).not.toHaveBeenCalled();
+  // Step 3: Default workspace
+  await screen.findByTestId("ob-step-workspace");
+  fireEvent.click(screen.getByTestId("ob-pick-folder"));
+  await screen.findByText("Work");
+  fireEvent.click(screen.getByTestId("ob-start"));
 
-  // Expand optional tools drawer on demand
-  fireEvent.click(screen.getByTestId("ob-optional-tools-toggle"));
-  const tools = within(await screen.findByTestId("ob-step-tools"));
-  expect(tools.getByText("聊天只能给建议。连上之后，你的同事才真正动手做事：")).toBeTruthy();
-  expect(await tools.findByText("邮件不再积压")).toBeTruthy();
-  expect(tools.getByText("Outlook —— 清理收件箱、起草回复、安排日程。")).toBeTruthy();
-  expect(tools.getByText("Gmail 与 Google 日历")).toBeTruthy();
-  expect(tools.getByText("即将推出 —— 等 Google 的应用验证通过。")).toBeTruthy();
-  expect(screen.queryByTestId("ob-cloud-signin")).toBeNull();
-  noEnglish();
-
-  // Clicking judgment demo card triggers onStartJudgment
-  fireEvent.click(screen.getByTestId("ob-demo-judgment"));
-  await vi.waitFor(() => expect(onStartJudgment).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(api.openWorkspace).toHaveBeenCalledWith("/Users/test/Documents/Work", true));
+  expect(onWorkspaceSelected).toHaveBeenCalledWith("/Users/test/Documents/Work");
+  expect(api.setOnboarded).toHaveBeenCalledWith(true);
+  expect(onDone).toHaveBeenCalledWith("super-assistant");
 });
 
-it("shows connected badge for already-connected optional tools without legacy cloud sign-in", async () => {
-  vi.mocked(api.getConnectors).mockResolvedValue(
-    CONNECTORS.map((c) => (c.name === "slack" ? { ...c, connected: true } : c)) as never,
-  );
-  render(<Onboarding onDone={vi.fn()} />);
+it("lists cloud providers cleanly (excluding ollama) and drills into selected provider", async () => {
+  render(<Onboarding assistantName="小王" onDone={vi.fn()} />);
+
   await screen.findByTestId("ob-step-model");
-  fireEvent.click(screen.getByTestId("ob-continue"));
-  await screen.findByTestId("ob-step-done");
-  fireEvent.click(screen.getByTestId("ob-optional-tools-toggle"));
-  const tools = within(await screen.findByTestId("ob-step-tools"));
-  expect(await tools.findByText("✓ 已连接")).toBeTruthy();
-  expect(screen.queryByTestId("ob-cloud-signin")).toBeNull();
-  noEnglish();
+  fireEvent.click(screen.getByTestId("ob-cloud-run"));
+
+  await screen.findByTestId("ob-provider-list");
+  expect(screen.getByTestId("ob-provider-deepseek")).toBeTruthy();
+  expect(screen.getByTestId("ob-provider-anthropic")).toBeTruthy();
+  expect(screen.queryByTestId("ob-provider-ollama")).toBeNull();
+
+  fireEvent.click(screen.getByTestId("ob-provider-deepseek"));
+  expect(mockOpenProvider).toHaveBeenCalledWith("deepseek");
 });

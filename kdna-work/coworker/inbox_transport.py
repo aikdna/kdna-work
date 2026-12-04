@@ -61,6 +61,7 @@ from .transports import (
 SOURCE_EMPLOYEE = "employee.channels"
 SOURCE_INBOX = "inbox_binding"
 SOURCE_MOBILE = "mobile.devices"
+SOURCE_ORIGIN = "channel.origin"
 
 # (channel, target) -> (wired, why_not). Injected so this module stays testable without a
 # gateway, credentials or a network — the same discipline as ``routines/delivery.py``.
@@ -168,6 +169,7 @@ class InboxTransport:
         is_wired: Optional[WiredCheck] = None,
         route_gate: Optional[RouteGate] = None,
         device_routes: Optional[DeviceRoutes] = None,
+        origin_routes: Optional[DeviceRoutes] = None,
     ) -> None:
         self._store = store
         self._adapters = dict(adapters or {})
@@ -176,6 +178,7 @@ class InboxTransport:
         self._is_wired = is_wired
         self._route_gate = route_gate
         self._device_routes = device_routes
+        self._origin_routes = origin_routes
 
     # -- rules ------------------------------------------------------------------
     def plan(self, item: InboxItem) -> PlannedDelivery:
@@ -194,6 +197,13 @@ class InboxTransport:
         routes = self._employee_routes(item)
         if not routes:
             routes = self._inbox_routes(item)
+        origin = self._extra_origin_routes(item)
+        if origin:
+            existing_keys = {(r.channel, r.target) for r in routes}
+            for r in origin:
+                if (r.channel, r.target) not in existing_keys:
+                    routes.append(r)
+                    existing_keys.add((r.channel, r.target))
         routes = list(routes) + self._extra_device_routes(item)
         if not routes:
             return PlannedDelivery(
@@ -202,6 +212,24 @@ class InboxTransport:
                 "应用内收件箱是存储本身，不需要投递",
             )
         return PlannedDelivery("routes", "", routes)
+
+    def _extra_origin_routes(self, item: InboxItem) -> list[TransportRoute]:
+        """Mirror active IM-triggered attention items back to the verified owner's DM channel."""
+        if self._origin_routes is None or item.kind == KIND_NOTIFICATION:
+            return []
+        try:
+            routes = list(self._origin_routes(item) or [])
+        except Exception:  # noqa: BLE001
+            return []
+        out: list[TransportRoute] = []
+        seen: set[tuple[str, str]] = set()
+        for route in routes:
+            key = (str(route.channel), str(route.target))
+            if not route.target or key in seen:
+                continue
+            seen.add(key)
+            out.append(route)
+        return out
 
     def _extra_device_routes(self, item: InboxItem) -> list[TransportRoute]:
         """R7: the paired devices, as an additive fan-out (never an alternative to R3/R4)."""

@@ -12,7 +12,11 @@ import { AsyncNote } from "./AsyncState";
 import { AccountBrowserLink } from "./AccountBrowserLink";
 import { AccountSignIn } from "./AccountSignIn";
 
-export function AccountSection() {
+export function AccountSection({
+  cloudIdentityEnabled,
+}: {
+  cloudIdentityEnabled?: boolean;
+} = {}) {
   const { t, i18n } = useTranslation();
   const lang: "zh" | "en" = i18n.language === "en" ? "en" : "zh";
   const copy = getWallAuthCopy(lang);
@@ -88,7 +92,10 @@ export function AccountSection() {
   if (!status || (readFailed && !isActivated)) return readError;
 
   const authAvailable = Boolean(status.auth_available ?? status.enabled);
-  const cloudGated = status.cloud_signin_enabled === false;
+  const cloudGated =
+    status.cloud_signin_enabled === false ||
+    status.capabilities?.cloud_identity?.enabled === false ||
+    (status.cloud_signin_enabled === undefined && cloudIdentityEnabled === false);
 
   // Only an explicit disabled response establishes that auth is off.
   if (!authAvailable) {
@@ -107,11 +114,10 @@ export function AccountSection() {
       status.offline_permanent === true ||
       status.identity_state === "GRACE";
     const displayIdentity = status.email_masked || status.email || status.user_id;
-    const regionSite =
-      status.region === "domestic"
-        ? "https://account.aikdna.cn"
-        : "https://account.aikdna.com";
+    const regionKey = status.region === "domestic" ? "domestic" : "overseas";
+    const regionSite = (status.account_base || status.account_urls?.[regionKey] || "").replace(/\/+$/, "");
     const profilePrefix = status.region !== "domestic" && lang !== "en" ? "/zh" : "";
+    const showManageLink = Boolean(regionSite) || !cloudGated;
 
     return (
       <div className="space-y-t4" data-testid="account-identity">
@@ -141,15 +147,17 @@ export function AccountSection() {
             </p>
           )}
           <div className="mt-t3">
-            <AccountBrowserLink
-              destination="profile"
-              region={status.region || "overseas"}
-              lang={lang}
-              className={BTN + " mr-t2"}
-              href={`${regionSite}${profilePrefix}/me?lang=${lang}`}
-            >
-              {t("account.manage")}
-            </AccountBrowserLink>
+            {showManageLink && (
+              <AccountBrowserLink
+                destination="profile"
+                region={status.region || "overseas"}
+                lang={lang}
+                className={BTN + " mr-t2"}
+                href={`${regionSite}${profilePrefix}/me?lang=${lang}`}
+              >
+                {t("account.manage")}
+              </AccountBrowserLink>
+            )}
             <button
               className={BTN}
               onClick={onSignOut}
@@ -170,9 +178,9 @@ export function AccountSection() {
   // ---- state: signed out + wall live — native sign-in card ------------------
   return (
     <div className="space-y-t4" data-testid="account-wall">
-      <div className={CARD + " p-t4"}>
+      <div className={CARD + " p-t6"}>
         <div className="text-body font-semibold">{t("account.title")}</div>
-        <p className="text-caption text-muted mt-t1">{t("account.sub")}</p>
+        <p className="text-caption text-muted mt-t1 leading-relaxed">{t("account.sub")}</p>
 
         {error && (
           <p className="text-caption text-danger mt-t2" role="alert" data-testid="account-error">
@@ -180,15 +188,17 @@ export function AccountSection() {
           </p>
         )}
 
-        <div className="mt-t3">
+        <div className="mt-t4">
           {cloudGated ? (
-            <div className="rounded-lg border border-line bg-paper p-t3" data-testid="account-cloud-gated">
+            <div className="rounded-tokmd border border-line bg-paper p-t4" data-testid="account-cloud-gated">
               <div className="text-body font-medium text-ink">{t("account.cloudGatedTitle")}</div>
-              <p className="text-caption text-muted mt-t1">{t("account.cloudGatedNote")}</p>
+              <p className="text-caption text-muted mt-t2 leading-relaxed">{t("account.cloudGatedNote")}</p>
             </div>
           ) : (
             <AccountSignIn
               testId="account-signin"
+              accountBase={status.account_base}
+              accountUrls={status.account_urls}
               onSignedIn={() => {
                 announceWallChanged();
                 void refresh();

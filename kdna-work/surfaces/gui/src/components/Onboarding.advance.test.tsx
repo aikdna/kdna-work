@@ -40,6 +40,7 @@ const api = vi.hoisted(() => ({
   getConnectors: vi.fn(),
   connectManaged: vi.fn(),
   setOnboarded: vi.fn(),
+  setDefaultModel: vi.fn(),
 }));
 
 vi.mock("../api", () => ({
@@ -50,11 +51,13 @@ vi.mock("../api", () => ({
   getConnectors: api.getConnectors,
   connectManaged: api.connectManaged,
   setOnboarded: api.setOnboarded,
+  setDefaultModel: api.setDefaultModel,
 }));
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
 vi.mock("./LocalSetup", () => ({ LocalSetup: () => null }));
 vi.mock("../connectors/ConnectorIcon", () => ({ ConnectorBadge: () => null }));
+vi.mock("../tauri", () => ({ chooseFolder: vi.fn(async () => null), openExternal: vi.fn(), isTauri: () => true, platformOS: () => "macos" }));
 vi.mock("./AutomationQuickstart", () => ({ Spinner: () => <span>…</span> }));
 vi.mock("../providers/logos", () => ({
   PROVIDER_LOGOS: {},
@@ -77,6 +80,7 @@ beforeEach(() => {
   api.getConnectors.mockResolvedValue([]);
   api.connectManaged.mockResolvedValue({ ok: true });
   api.setOnboarded.mockResolvedValue({ ok: true });
+  api.setDefaultModel.mockResolvedValue({ ok: true });
 });
 
 async function renderOnboarding() {
@@ -84,7 +88,8 @@ async function renderOnboarding() {
   render(<Onboarding onDone={onDone} />);
   // step 0: open the provider form and type a key → dirty form, Next enabled.
   await waitFor(() => expect(api.getProviders).toHaveBeenCalled());
-  fireEvent.click(screen.getByTestId("ob-provider-openai"));
+  fireEvent.click(screen.getByTestId("ob-cloud-run"));
+  fireEvent.click(await screen.findByTestId("ob-provider-openai"));
   fireEvent.change(screen.getByTestId("ob-field-api_key"), { target: { value: "sk-test" } });
   return { onDone };
 }
@@ -97,8 +102,8 @@ describe("Onboarding advance + provider save contract", () => {
     fireEvent.click(screen.getByTestId("ob-continue"));
     await waitFor(() => expect(api.setProvider).toHaveBeenCalled());
     // Stays on step 0 (form still visible, no tools step).
-    expect(screen.queryByTestId("ob-step-done")).toBeNull();
-    expect(screen.queryByTestId("ob-tools-skip")).toBeNull();
+    expect(screen.queryByTestId("ob-step-workspace")).toBeNull();
+    expect(screen.queryByTestId("ob-step-workspace")).toBeNull();
   });
 
   it("late verify after back/cancel does not advance", async () => {
@@ -111,8 +116,8 @@ describe("Onboarding advance + provider save contract", () => {
     await waitFor(() => d.resolve({ ok: true }));
     await new Promise((r) => setTimeout(r, 20));
     expect(api.setProvider).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("ob-step-done")).toBeNull();
-    expect(screen.queryByTestId("ob-tools-skip")).toBeNull();
+    expect(screen.queryByTestId("ob-step-workspace")).toBeNull();
+    expect(screen.queryByTestId("ob-step-workspace")).toBeNull();
   });
 
   it("configured dirty endpoint must wait for its blur save before advancing", async () => {
@@ -124,6 +129,8 @@ describe("Onboarding advance + provider save contract", () => {
     api.getProviders.mockResolvedValue([providerWithEndpoint(true)]);
     render(<Onboarding onDone={vi.fn()} />);
     await waitFor(() => expect(api.getProviders).toHaveBeenCalled());
+    if (screen.queryByTestId("ob-cloud-run")) fireEvent.click(screen.getByTestId("ob-cloud-run"));
+
     await screen.findByTestId("ob-provider-openai");
     fireEvent.click(screen.getByTestId("ob-provider-openai"));
     fireEvent.click(screen.getByTestId("ob-endpoint-link"));
@@ -136,11 +143,11 @@ describe("Onboarding advance + provider save contract", () => {
       await Promise.resolve();
     });
     // still waiting on the unresolved save: no advance, no connectors poll, no second submit
-    expect(screen.queryByTestId("ob-tools-skip")).toBeNull();
+    expect(screen.queryByTestId("ob-step-workspace")).toBeNull();
     expect(api.getConnectors).not.toHaveBeenCalled();
     expect(api.setProvider).toHaveBeenCalledTimes(1);
     await act(async () => d.resolve({ ok: false, error: "synthetic-reject" }));
-    expect(screen.queryByTestId("ob-tools-skip")).toBeNull();
+    expect(screen.queryByTestId("ob-step-workspace")).toBeNull();
   });
 
   it("configured dirty endpoint continues only after its blur save succeeds", async () => {
@@ -149,6 +156,8 @@ describe("Onboarding advance + provider save contract", () => {
     api.getProviders.mockResolvedValue([providerWithEndpoint(true)]);
     render(<Onboarding onDone={vi.fn()} />);
     await waitFor(() => expect(api.getProviders).toHaveBeenCalled());
+    if (screen.queryByTestId("ob-cloud-run")) fireEvent.click(screen.getByTestId("ob-cloud-run"));
+
     await screen.findByTestId("ob-provider-openai");
     fireEvent.click(screen.getByTestId("ob-provider-openai"));
     fireEvent.click(screen.getByTestId("ob-endpoint-link"));
@@ -160,9 +169,9 @@ describe("Onboarding advance + provider save contract", () => {
       fireEvent.click(screen.getByTestId("ob-continue"));
       await Promise.resolve();
     });
-    expect(screen.queryByTestId("ob-tools-skip")).toBeNull();
+    expect(screen.queryByTestId("ob-step-workspace")).toBeNull();
     await act(async () => d.resolve({ ok: true }));
-    await screen.findByTestId("ob-tools-skip");
+    await screen.findByTestId("ob-step-workspace");
     expect(api.setProvider).toHaveBeenCalledTimes(1); // still exactly one save
   });
 
@@ -172,6 +181,8 @@ describe("Onboarding advance + provider save contract", () => {
     api.getProviders.mockResolvedValue([providerWithEndpoint(true)]);
     render(<Onboarding onDone={vi.fn()} />);
     await waitFor(() => expect(api.getProviders).toHaveBeenCalled());
+    if (screen.queryByTestId("ob-cloud-run")) fireEvent.click(screen.getByTestId("ob-cloud-run"));
+
     await screen.findByTestId("ob-provider-openai");
     fireEvent.click(screen.getByTestId("ob-provider-openai"));
     fireEvent.click(screen.getByTestId("ob-endpoint-link"));
@@ -180,7 +191,7 @@ describe("Onboarding advance + provider save contract", () => {
       fireEvent.click(screen.getByTestId("ob-continue"));
     });
     expect(api.verifyProvider).not.toHaveBeenCalled();
-    await screen.findByTestId("ob-tools-skip");
+    await screen.findByTestId("ob-step-workspace");
     expect(api.setProvider).toHaveBeenCalledTimes(1);
   });
 
@@ -190,6 +201,8 @@ describe("Onboarding advance + provider save contract", () => {
     api.getProviders.mockResolvedValue([provider("openai", true)]);
     render(<Onboarding onDone={vi.fn()} />);
     await waitFor(() => expect(api.getProviders).toHaveBeenCalled());
+    if (screen.queryByTestId("ob-cloud-run")) fireEvent.click(screen.getByTestId("ob-cloud-run"));
+
     await screen.findByTestId("ob-provider-openai");
     fireEvent.click(screen.getByTestId("ob-provider-openai"));
     fireEvent.change(screen.getByTestId("ob-field-api_key"), { target: { value: "synthetic-replacement" } });
@@ -199,7 +212,7 @@ describe("Onboarding advance + provider save contract", () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId("ob-continue"));
     });
-    await screen.findByTestId("ob-tools-skip");
+    await screen.findByTestId("ob-step-workspace");
     expect(api.setProvider).toHaveBeenCalledWith("openai", expect.objectContaining({ api_key: "synthetic-replacement" }));
   });
 
@@ -209,6 +222,8 @@ describe("Onboarding advance + provider save contract", () => {
     api.getProviders.mockResolvedValue([providerWithEndpoint(true)]);
     render(<Onboarding onDone={vi.fn()} />);
     await waitFor(() => expect(api.getProviders).toHaveBeenCalled());
+    if (screen.queryByTestId("ob-cloud-run")) fireEvent.click(screen.getByTestId("ob-cloud-run"));
+
     await screen.findByTestId("ob-provider-openai");
     fireEvent.click(screen.getByTestId("ob-provider-openai"));
     fireEvent.click(screen.getByTestId("ob-endpoint-link"));
@@ -221,7 +236,7 @@ describe("Onboarding advance + provider save contract", () => {
     fireEvent.change(field, { target: { value: "https://latest.invalid/v1" } });
     await act(async () => { refresh.resolve([providerWithEndpoint(true)]); });
     expect(api.setProvider).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId("ob-tools-skip")).toBeNull();
+    expect(screen.queryByTestId("ob-step-workspace")).toBeNull();
     expect(api.getConnectors).not.toHaveBeenCalled();
   });
 
@@ -231,6 +246,8 @@ describe("Onboarding advance + provider save contract", () => {
     api.getProviders.mockResolvedValue([providerWithEndpoint(true)]);
     render(<Onboarding onDone={vi.fn()} />);
     await waitFor(() => expect(api.getProviders).toHaveBeenCalled());
+    if (screen.queryByTestId("ob-cloud-run")) fireEvent.click(screen.getByTestId("ob-cloud-run"));
+
     await screen.findByTestId("ob-provider-openai");
     fireEvent.click(screen.getByTestId("ob-provider-openai"));
     fireEvent.click(screen.getByTestId("ob-endpoint-link"));
@@ -242,7 +259,7 @@ describe("Onboarding advance + provider save contract", () => {
     expect(api.setProvider).toHaveBeenCalledTimes(1);
     fireEvent.change(field, { target: { value: "https://old.invalid/v1" } });
     await act(async () => { fireEvent.click(screen.getByTestId("ob-continue")); });
-    expect(screen.queryByTestId("ob-tools-skip")).toBeNull();
+    expect(screen.queryByTestId("ob-step-workspace")).toBeNull();
     expect(api.getConnectors).not.toHaveBeenCalled();
     await act(async () => { gate.resolve({ ok: true }); });
   });
@@ -253,10 +270,10 @@ describe("W1-fifth — real Onboarding consumer: retry after failure and field/f
     await renderOnboarding();
     fireEvent.click(screen.getByTestId("ob-continue"));
     await screen.findByText("synthetic-reject");
-    expect(screen.queryByTestId("ob-tools-skip")).toBeNull();
+    expect(screen.queryByTestId("ob-step-workspace")).toBeNull();
     expect(api.setProvider).toHaveBeenCalledTimes(1);
     await act(async () => { fireEvent.click(screen.getByTestId("ob-continue")); });
-    await screen.findByTestId("ob-tools-skip");
+    await screen.findByTestId("ob-step-workspace");
     expect(api.setProvider).toHaveBeenCalledTimes(2);
   });
 
@@ -264,6 +281,8 @@ describe("W1-fifth — real Onboarding consumer: retry after failure and field/f
     api.getProviders.mockResolvedValue([providerWithEndpoint(true)]);
     render(<Onboarding onDone={vi.fn()} />);
     await waitFor(() => expect(api.getProviders).toHaveBeenCalled());
+    if (screen.queryByTestId("ob-cloud-run")) fireEvent.click(screen.getByTestId("ob-cloud-run"));
+
     await screen.findByTestId("ob-provider-openai");
     fireEvent.click(screen.getByTestId("ob-provider-openai"));
     fireEvent.click(screen.getByTestId("ob-endpoint-link"));
@@ -276,7 +295,7 @@ describe("W1-fifth — real Onboarding consumer: retry after failure and field/f
     fireEvent.change(screen.getByTestId("ob-field-api_key"), { target: { value: "synthetic-latest" } });
     await act(async () => { fireEvent.click(screen.getByTestId("ob-continue")); });
     await screen.findByText("synthetic-reject");
-    expect(screen.queryByTestId("ob-tools-skip")).toBeNull();
+    expect(screen.queryByTestId("ob-step-workspace")).toBeNull();
     expect(api.getConnectors).not.toHaveBeenCalled();
   });
 });
@@ -296,6 +315,8 @@ describe("W1-sixth — real Onboarding consumer: persisted fact after a stale su
     });
     render(<Onboarding onDone={vi.fn()} />);
     await waitFor(() => expect(api.getProviders).toHaveBeenCalled());
+    if (screen.queryByTestId("ob-cloud-run")) fireEvent.click(screen.getByTestId("ob-cloud-run"));
+
     await screen.findByTestId("ob-provider-openai");
     fireEvent.click(screen.getByTestId("ob-provider-openai"));
     fireEvent.click(screen.getByTestId("ob-endpoint-link"));
@@ -307,7 +328,7 @@ describe("W1-sixth — real Onboarding consumer: persisted fact after a stale su
     await act(async () => { gate.resolve(undefined); await Promise.resolve(); });
     expect(stored).toBe("https://a.invalid/v1");
     await act(async () => { fireEvent.click(screen.getByTestId("ob-continue")); });
-    await screen.findByTestId("ob-tools-skip");
+    await screen.findByTestId("ob-step-workspace");
     expect(stored).toBe("https://old.invalid/v1");
   });
 });
@@ -327,6 +348,8 @@ describe("W1-seventh — real Onboarding consumer: confirmed fact and the sent f
     });
     render(<Onboarding onDone={vi.fn()} />);
     await waitFor(() => expect(api.getProviders).toHaveBeenCalled());
+    if (screen.queryByTestId("ob-cloud-run")) fireEvent.click(screen.getByTestId("ob-cloud-run"));
+
     await screen.findByTestId("ob-provider-openai");
     fireEvent.click(screen.getByTestId("ob-provider-openai"));
     fireEvent.click(screen.getByTestId("ob-endpoint-link"));
@@ -339,7 +362,7 @@ describe("W1-seventh — real Onboarding consumer: confirmed fact and the sent f
     await act(async () => { write.resolve(undefined); await Promise.resolve(); });
     expect(stored).toBe("https://a.invalid/v1");
     await act(async () => { fireEvent.click(screen.getByTestId("ob-continue")); });
-    expect(!!screen.queryByTestId("ob-tools-skip") && stored !== "https://old.invalid/v1").toBe(false);
+    expect(!!screen.queryByTestId("ob-step-workspace") && stored !== "https://old.invalid/v1").toBe(false);
   });
 
   it("Next accounts for a sent full-form writer even when every non-secret field equals the old reading", async () => {
@@ -378,6 +401,8 @@ describe("W1-seventh — real Onboarding consumer: confirmed fact and the sent f
       return { ok: true };
     });
     render(<Onboarding onDone={vi.fn()} />);
+    if (screen.queryByTestId("ob-cloud-run")) fireEvent.click(screen.getByTestId("ob-cloud-run"));
+
     await screen.findByTestId("ob-provider-bedrock");
     fireEvent.click(screen.getByTestId("ob-provider-bedrock"));
     fireEvent.click(screen.getByTestId("ob-choice-auth_method-profile"));
@@ -387,10 +412,10 @@ describe("W1-seventh — real Onboarding consumer: confirmed fact and the sent f
     fireEvent.click(screen.getByTestId("ob-choice-auth_method-api_key"));
     expect((screen.getByTestId("ob-continue") as HTMLButtonElement).disabled).toBe(false);
     await act(async () => { fireEvent.click(screen.getByTestId("ob-continue")); await Promise.resolve(); });
-    const prematureAdvance = !!screen.queryByTestId("ob-tools-skip");
+    const prematureAdvance = !!screen.queryByTestId("ob-step-workspace");
     await act(async () => { write.resolve(undefined); await Promise.resolve(); });
     expect.soft(prematureAdvance).toBe(false);
-    expect.soft(!!screen.queryByTestId("ob-tools-skip") && stored !== "api_key").toBe(false);
+    expect.soft(!!screen.queryByTestId("ob-step-workspace") && stored !== "api_key").toBe(false);
   });
 });
 
@@ -434,6 +459,8 @@ describe("W1-eighth — real Onboarding consumer: overlapping field saves must b
         return { ok: true };
       });
       render(<Onboarding onDone={vi.fn()} />);
+      if (screen.queryByTestId("ob-cloud-run")) fireEvent.click(screen.getByTestId("ob-cloud-run"));
+
       await screen.findByTestId("ob-provider-bedrock");
       fireEvent.click(screen.getByTestId("ob-provider-bedrock"));
       const region = screen.getByTestId("ob-field-region");
@@ -446,7 +473,7 @@ describe("W1-eighth — real Onboarding consumer: overlapping field saves must b
       await act(async () => { write.resolve(undefined); await Promise.resolve(); });
       expect(stored.region).toBe("us-west-2");
       expect.soft(stored.auth_method).toBe("profile");
-      expect.soft(!!screen.queryByTestId("ob-tools-skip")).toBe(true);
+      expect.soft(!!screen.queryByTestId("ob-step-workspace")).toBe(true);
       expect(api.verifyProvider).not.toHaveBeenCalled();
     },
   );
@@ -492,6 +519,8 @@ describe("W1-ninth — real Onboarding consumer: no false Next when the fresh fa
         return { ok: true };
       });
       render(<Onboarding onDone={vi.fn()} />);
+      if (screen.queryByTestId("ob-cloud-run")) fireEvent.click(screen.getByTestId("ob-cloud-run"));
+
       await screen.findByTestId("ob-provider-bedrock");
       fireEvent.click(screen.getByTestId("ob-provider-bedrock"));
       fireEvent.click(screen.getByTestId("ob-choice-auth_method-profile"));
@@ -505,7 +534,7 @@ describe("W1-ninth — real Onboarding consumer: no false Next when the fresh fa
       fireEvent.click(screen.getByTestId("ob-choice-auth_method-api_key"));
       await act(async () => { fireEvent.click(screen.getByTestId("ob-continue")); await Promise.resolve(); });
       await act(async () => { full.resolve(undefined); await Promise.resolve(); });
-      const advanced = !!screen.queryByTestId("ob-tools-skip");
+      const advanced = !!screen.queryByTestId("ob-step-workspace");
       const complete = stored.region === "us-west-2" && stored.auth_method === "api_key";
       expect(stored.region).toBe("us-west-2");
       expect(advanced && !complete).toBe(false);
@@ -557,6 +586,8 @@ describe("W1-tenth — real Onboarding consumer: Next owns the whole form revisi
         return { ok: true };
       });
       render(<Onboarding onDone={vi.fn()} />);
+      if (screen.queryByTestId("ob-cloud-run")) fireEvent.click(screen.getByTestId("ob-cloud-run"));
+
       await screen.findByTestId("ob-provider-bedrock");
       fireEvent.click(screen.getByTestId("ob-provider-bedrock"));
       const region = screen.getByTestId("ob-field-region");
@@ -565,7 +596,7 @@ describe("W1-tenth — real Onboarding consumer: Next owns the whole form revisi
       await waitFor(() => expect(api.setProvider).toHaveBeenCalledTimes(1));
       if (mode === "before-next-choice") fireEvent.click(screen.getByTestId("ob-choice-auth_method-profile"));
       await act(async () => { fireEvent.click(screen.getByTestId("ob-continue")); await Promise.resolve(); });
-      expect(screen.queryByTestId("ob-tools-skip")).toBeNull();
+      expect(screen.queryByTestId("ob-step-workspace")).toBeNull();
       if (mode === "after-next-choice") fireEvent.click(screen.getByTestId("ob-choice-auth_method-profile"));
       if (mode === "after-next-secret") {
         const key = screen.getByTestId("ob-field-bedrock_api_key");
@@ -577,7 +608,7 @@ describe("W1-tenth — real Onboarding consumer: Next owns the whole form revisi
         fireEvent.blur(region);
       }
       await act(async () => { first.resolve(undefined); await Promise.resolve(); });
-      const advanced = !!screen.queryByTestId("ob-tools-skip");
+      const advanced = !!screen.queryByTestId("ob-step-workspace");
       const desiredRegion = mode === "after-next-same-field" ? "eu-west-1" : "us-west-2";
       const desiredMethod = mode.includes("choice") ? "profile" : "api_key";
       const secretComplete = mode !== "after-next-secret" || stored.bedrock_api_key === "synthetic-new-key";
@@ -594,7 +625,7 @@ describe("W1-tenth — real Onboarding consumer: Next owns the whole form revisi
           expect((screen.getByTestId("ob-field-bedrock_api_key") as HTMLInputElement).value).toBe("synthetic-new-key");
         }
         await act(async () => { fireEvent.click(screen.getByTestId("ob-continue")); await Promise.resolve(); });
-        await waitFor(() => expect(screen.queryByTestId("ob-tools-skip")).not.toBeNull());
+        await waitFor(() => expect(screen.queryByTestId("ob-step-workspace")).not.toBeNull());
         expect(stored.region).toBe(desiredRegion);
         expect(stored.auth_method).toBe(desiredMethod);
         if (mode === "after-next-secret") expect(stored.bedrock_api_key === "synthetic-new-key").toBe(true);

@@ -15,6 +15,7 @@ def first_setup(tmp_path, monkeypatch):
             monkeypatch.delenv(descriptor.env_key, raising=False)
     monkeypatch.setattr(SessionManager, "_ollama_alive", lambda self: False)
     monkeypatch.setattr(SessionManager, "_maybe_autotitle", lambda *_: None)
+    monkeypatch.setattr(SessionManager, "_maybe_learn_personal_context", lambda *_, **__: None)
 
     routed_models = []
 
@@ -111,3 +112,37 @@ def test_saved_profile_without_recommendation_is_not_a_ready_default(first_setup
     custom = "gpt-user-defined"
     selected = client.post("/v1/settings/default-model", json={"model": custom}).json()
     assert selected["ok"] is True and selected["model"] == custom and selected["model_ready"] is True
+
+
+def test_unconfigured_background_ollama_never_hijacks_default_or_empty_assistant(tmp_path, monkeypatch):
+    """A background Ollama daemon that the user never configured must not silently
+    become the default model or linger on an untouched (0-message) session once a
+    real provider (e.g. DeepSeek) is configured."""
+    from coworker.sessions import SessionRecord
+
+    for descriptor in provider_descriptors():
+        if descriptor.env_key:
+            monkeypatch.delenv(descriptor.env_key, raising=False)
+    monkeypatch.setattr(SessionManager, "_ollama_alive", lambda self: True)
+
+    mgr = SessionManager(data_dir=tmp_path / "records")
+    # Background Ollama is alive, but provider:ollama was NEVER configured → no phantom qwen3-coder:30b.
+    assert mgr.model == ""
+    assert "ollama:qwen3-coder:30b" not in mgr.get_settings()["models"]
+
+    # Even if an earlier untouched session carried a stale unconfigured ollama model,
+    # configuring DeepSeek + setting default realigns it immediately.
+    stale_sid = "sa-stale-empty"
+    mgr.session_store.save(
+        SessionRecord(
+            session_id=stale_sid,
+            workspace=str(tmp_path),
+            model="ollama:qwen3-coder:30b",
+            mode="interactive",
+            agent="cowork",
+        )
+    )
+    mgr.set_provider("deepseek", {"api_key": "sk-test-deepseek"})
+    assert mgr.model.startswith("deepseek:")
+    assert mgr.session_store.load(stale_sid).model == mgr.model
+    assert "ollama:qwen3-coder:30b" not in mgr.get_settings()["models"]

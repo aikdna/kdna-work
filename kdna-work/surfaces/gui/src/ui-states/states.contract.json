@@ -317,6 +317,9 @@
           "approval-external"
         ],
         [
+          "approval-decision"
+        ],
+        [
           "approval-top"
         ],
         [
@@ -327,6 +330,12 @@
         ],
         [
           "approval-scope"
+        ],
+        [
+          "approval-queries"
+        ],
+        [
+          "approval-disclosure"
         ],
         [
           "approval-filechip"
@@ -369,6 +378,7 @@
           "kdna-work/surfaces/gui/src/designTokens.test.ts ×2 (handle: approval-scope)"
         ],
         "e2e": [
+          "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×1 (handle: approval-disclosure)",
           "kdna-work/surfaces/gui/e2e/standing-approvals.spec.ts ×1 (handle: approval-grants)"
         ]
       },
@@ -397,9 +407,6 @@
         ],
         [
           "SaveSkillPreview"
-        ],
-        [
-          "ProjectActionPreview"
         ],
         [
           "FileChangePreview"
@@ -583,8 +590,8 @@
         ],
         "e2e": [
           "kdna-work/surfaces/gui/e2e/approval-card.spec.ts ×1 (handle: permission_required)",
-          "kdna-work/surfaces/gui/e2e/chat.spec.ts ×1 (handle: permission_required)",
-          "kdna-work/surfaces/gui/e2e/project-detail.spec.ts ×1 (handle: permission_required)"
+          "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×1 (handle: permission_required)",
+          "kdna-work/surfaces/gui/e2e/chat.spec.ts ×1 (handle: permission_required)"
         ]
       },
       "uncovered": false
@@ -674,6 +681,7 @@
       ],
       "covered_by": {
         "e2e": [
+          "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×1 (handle: question_requested)",
           "kdna-work/surfaces/gui/e2e/prompt-identity.spec.ts ×3 (handle: question_requested)"
         ]
       },
@@ -834,9 +842,6 @@
           "SaveSkillPreview"
         ],
         [
-          "ProjectActionPreview"
-        ],
-        [
           "FileChangePreview"
         ],
         [
@@ -870,6 +875,9 @@
           "inbox-item-card"
         ],
         [
+          "inbox-question-card"
+        ],
+        [
           "justify-between"
         ],
         [
@@ -882,7 +890,7 @@
       "covered_by": {
         "vitest": [
           "kdna-work/surfaces/gui/src/App.entry.test.tsx ×4 (handle: Markdown)",
-          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×41 (handle: ApprovalCard)",
+          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×42 (handle: ApprovalCard)",
           "kdna-work/surfaces/gui/src/components/AuditView.test.tsx ×1 (handle: ApprovalCard)"
         ],
         "e2e": [
@@ -1804,16 +1812,34 @@
           "work-home-intro-goals"
         ],
         [
-          "goals-empty-all"
+          "goals-open-work"
         ],
         [
-          "goals-open-work"
+          "goals-empty-all"
         ],
         [
           "goals-empty-goals"
         ],
         [
           "goals-empty-subagents"
+        ],
+        [
+          "goal-cancel-confirm-"
+        ],
+        [
+          "goal-cancel-confirm-yes-"
+        ],
+        [
+          "goal-cancel-confirm-no-"
+        ],
+        [
+          "subagent-cancel-confirm-"
+        ],
+        [
+          "subagent-cancel-confirm-yes-"
+        ],
+        [
+          "subagent-cancel-confirm-no-"
         ]
       ],
       "covered_by": {
@@ -1977,17 +2003,16 @@
         ],
         [
           "kdna-manage"
+        ],
+        [
+          "kdna-panel-local-file-input"
         ]
       ],
       "covered_by": {
         "vitest": [
-          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×2 (handle: data-surface + \"kdna\")",
-          "kdna-work/surfaces/gui/src/components/KdnaPanel.test.tsx ×9 (handle: <KdnaPanel)",
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×1 (handle: data-surface + \"kdna\")",
+          "kdna-work/surfaces/gui/src/components/KdnaPanel.test.tsx ×7 (handle: <KdnaPanel)",
           "kdna-work/surfaces/gui/src/designTokens.test.ts ×1 (handle: KdnaPanel)"
-        ],
-        "e2e": [
-          "kdna-work/surfaces/gui/e2e/kdna-studio.spec.ts ×4 (handle: kdna-manage)",
-          "kdna-work/surfaces/gui/e2e/kdna-workbench.spec.ts ×2 (handle: kdna-manage)"
         ],
         "visual": [
           "scripts/gui_visual_check.cjs ×3 (handle: data-surface + \"kdna\")"
@@ -2134,7 +2159,7 @@
         "e2e": [
           "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×2 (handle: project-navigation)",
           "kdna-work/surfaces/gui/e2e/employee-layout.spec.ts ×1 (handle: project-navigation)",
-          "kdna-work/surfaces/gui/e2e/employee-work-records.spec.ts ×2 (handle: project-owner-line)"
+          "kdna-work/surfaces/gui/e2e/employee-work-records.spec.ts ×1 (handle: project-employee-line)"
         ],
         "visual": [
           "scripts/gui_visual_check.cjs ×11 (handle: data-surface + \"project\")"
@@ -2366,10 +2391,10 @@
           "ScheduledView"
         ],
         [
-          "automation-create-open"
+          "work-home-intro-automations"
         ],
         [
-          "work-home-intro-automations"
+          "automation-create-open"
         ],
         [
           "automation-templates"
@@ -2388,9 +2413,9 @@
           "kdna-work/surfaces/gui/src/designTokens.test.ts ×1 (handle: ScheduledView)"
         ],
         "e2e": [
-          "kdna-work/surfaces/gui/e2e/automations-quickstart.spec.ts ×1 (handle: task-grants)",
-          "kdna-work/surfaces/gui/e2e/sidebar-automations.spec.ts ×1 (handle: run-new)",
-          "kdna-work/surfaces/gui/e2e/standing-approvals.spec.ts ×2 (handle: task-grants)"
+          "kdna-work/surfaces/gui/e2e/automations-manage.spec.ts ×1 (handle: work-home-intro-automations)",
+          "kdna-work/surfaces/gui/e2e/automations-quickstart.spec.ts ×1 (handle: work-home-intro-automations)",
+          "kdna-work/surfaces/gui/e2e/sidebar-automations.spec.ts ×1 (handle: run-new)"
         ]
       },
       "uncovered": false
@@ -2477,7 +2502,40 @@
           "settings-advanced-summary"
         ],
         [
+          "companion-edge-signin-card"
+        ],
+        [
+          "companion-edge-signin-btn"
+        ],
+        [
+          "companion-edge-unavailable-card"
+        ],
+        [
+          "companion-edge-dev-disclosure"
+        ],
+        [
+          "companion-edge-dev-summary"
+        ],
+        [
+          "voice-model-card"
+        ],
+        [
+          "voice-active-model-title"
+        ],
+        [
+          "voice-model-selector"
+        ],
+        [
+          "voice-en-only-warning"
+        ],
+        [
+          "voice-language-selector"
+        ],
+        [
           "gallery-link"
+        ],
+        [
+          "settings-reader-view-style"
         ],
         [
           "settings-update-failed"
@@ -2532,18 +2590,21 @@
         ],
         [
           "settings-tab-"
+        ],
+        [
+          "voice-lang-"
         ]
       ],
       "covered_by": {
         "vitest": [
           "kdna-work/surfaces/gui/src/App.entry.test.tsx ×3 (handle: data-surface + \"settings\")",
-          "kdna-work/surfaces/gui/src/WaveE.integration.test.tsx ×2 (handle: <SettingsView)",
-          "kdna-work/surfaces/gui/src/components/AssistantModelReturn.test.tsx ×1 (handle: <SettingsView)"
+          "kdna-work/surfaces/gui/src/Wave3FrontendPolish.test.tsx ×1 (handle: <SettingsView)",
+          "kdna-work/surfaces/gui/src/WaveE.integration.test.tsx ×3 (handle: <SettingsView)"
         ],
         "e2e": [
-          "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×1 (handle: settings-tab-)",
           "kdna-work/surfaces/gui/e2e/compaction.spec.ts ×1 (handle: compaction-card)",
-          "kdna-work/surfaces/gui/e2e/gallery.spec.ts ×3 (handle: gallery-link)"
+          "kdna-work/surfaces/gui/e2e/gallery.spec.ts ×2 (handle: gallery-link)",
+          "kdna-work/surfaces/gui/e2e/layout-interactions.spec.ts ×1 (handle: token-savings-card)"
         ],
         "visual": [
           "scripts/gui_visual_check.cjs ×1 (handle: data-surface + \"settings\")"
@@ -2607,17 +2668,62 @@
           "assistant-more"
         ],
         [
+          "assistant-card-toggle"
+        ],
+        [
           "assistant-rail"
         ],
         [
+          "assistant-status-card"
+        ],
+        [
+          "assistant-status-pill"
+        ],
+        [
+          "assistant-machine-block"
+        ],
+        [
+          "assistant-card-model"
+        ],
+        [
+          "assistant-model-picker"
+        ],
+        [
+          "assistant-card-manage-models"
+        ],
+        [
+          "assistant-quick-sections"
+        ],
+        [
+          "assistant-nav-memories"
+        ],
+        [
+          "assistant-nav-plans"
+        ],
+        [
+          "assistant-nav-responses"
+        ],
+        [
+          "assistant-recent-activity"
+        ],
+        [
+          "assistant-card-settings"
+        ],
+        [
+          "assistant-card-back"
+        ],
+        [
           "assistant-tab-"
+        ],
+        [
+          "assistant-model-opt-"
         ]
       ],
       "covered_by": {
         "vitest": [
           "kdna-work/surfaces/gui/src/App.entry.test.tsx ×4 (handle: mode-menu)",
-          "kdna-work/surfaces/gui/src/components/AssistantWorkspace.test.tsx ×6 (handle: <AssistantEntryState)",
-          "kdna-work/surfaces/gui/src/components/Composer.configuration.test.tsx ×8 (handle: mode-menu)"
+          "kdna-work/surfaces/gui/src/Wave3FrontendPolish.test.tsx ×1 (handle: usage-popover)",
+          "kdna-work/surfaces/gui/src/components/AssistantWorkspace.test.tsx ×6 (handle: <AssistantEntryState)"
         ],
         "e2e": [
           "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×3 (handle: mode-menu)",
@@ -2733,7 +2839,7 @@
       ],
       "covered_by": {
         "vitest": [
-          "kdna-work/surfaces/gui/src/WaveE.integration.test.tsx ×1 (handle: <TasksView)",
+          "kdna-work/surfaces/gui/src/WaveE.integration.test.tsx ×2 (handle: <TasksView)",
           "kdna-work/surfaces/gui/src/components/AssistantTaskNavigation.test.tsx ×2 (handle: <TasksView)",
           "kdna-work/surfaces/gui/src/components/ProtectedTaskAuthModal.test.tsx ×4 (handle: task-detail-)"
         ],
@@ -3424,12 +3530,12 @@
     },
     "gates": {
       "vitest": {
-        "files": 207,
+        "files": 215,
         "states": 52
       },
       "e2e": {
         "files": 94,
-        "states": 36
+        "states": 35
       },
       "visual": {
         "files": 1,

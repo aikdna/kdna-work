@@ -523,11 +523,31 @@ def rotate_identity_seed(path: str | Path) -> bytes:
             os.close(dir_fd)
 
 
+def persisted_identity_fingerprint(path: str | Path) -> Optional[str]:
+    """Return the desktop identity fingerprint for an existing seed, or ``None`` if absent."""
+    seed = read_identity_seed(path)
+    if seed is None:
+        return None
+    from .keys import desktop_identity_fingerprint, identity_public_of
+
+    return desktop_identity_fingerprint(identity_public_of(seed))
+
+
+def ensure_identity_fingerprint(path: str | Path) -> str:
+    """Load (or atomically create at ``0o600``) the identity seed and return its fingerprint."""
+    from .keys import desktop_identity_fingerprint, identity_public_of
+
+    seed = load_or_create_identity_seed(path)
+    return desktop_identity_fingerprint(identity_public_of(seed))
+
+
 __all__ = [
     "IDENTITY_KEY_FILENAME",
     "IDENTITY_SEED_BYTES",
     "default_identity_store_path",
+    "ensure_identity_fingerprint",
     "load_or_create_identity_seed",
+    "persisted_identity_fingerprint",
     "read_identity_seed",
     "rotate_identity_seed",
 ]

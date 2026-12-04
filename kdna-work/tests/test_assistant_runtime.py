@@ -20,12 +20,18 @@ class Scripted(ProviderClient):
     def __init__(self):
         self.calls = 0
         self.turns = []
+        self.coordinator_calls = []
+        self.coordinator_turns = []
         self.entered = threading.Event()
         self.release = threading.Event()
         self.block = False
     def capabilities(self, model):
         return ModelCapabilities()
     def complete(self, **kwargs):
+        messages = kwargs.get("messages", [])
+        if messages and messages[0].get("content", "").startswith("你是这个项目唯一的负责人。"):
+            self.coordinator_calls.append(copy.deepcopy(messages))
+            return self.coordinator_turns.pop(0) if self.coordinator_turns else AssistantTurn(text="负责人的任务安排与交接")
         self.calls += 1
         self.entered.set()
         if self.block:

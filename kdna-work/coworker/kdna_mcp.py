@@ -1,45 +1,34 @@
-"""kdna MCP bridge — install helper for the official @aikdna/kdna-mcp-server.
+"""Configure an explicit local workspace MCP bridge and verify its tool contract.
 
-Phase 2 of kdna work: alongside the native CLI tools (coworker/tools/kdna.py), the agent can
-also consume KDNA judgment assets through the official MCP adapter. OpenWorker already has a
-generic MCP client (coworker/mcp/) driven by the standard ``mcpServers`` JSON, so this module
-does NOT reimplement transport — it only produces a *correct, consent-respecting* server entry
-and registers it via the existing ``put_global_server`` API.
-
-The KDNA MCP server is deliberately narrow and its constraints are normative
-(github.com/aikdna/kdna-skills, mcp-server/README.md):
-
-  * stdio transport, launched as ``node <bin>/kdna-mcp.mjs`` (or ``npx @aikdna/kdna-mcp-server``);
-  * exposes EXACTLY three tools — ``kdna.workspace-status``, ``kdna.workspace-resolve``,
-    ``kdna.workspace-load`` — and Hosts MUST enumerate them explicitly (no server wildcard);
-  * requires three env vars:
-      - KDNA_MCP_WORKSPACE_ROOT: fixed absolute root; not HOME, not a filesystem root,
-        not a symlink; fixed at process launch, never changeable by a tool call;
-      - KDNA_MCP_HOST_ID: this Host's fixed identity;
-      - KDNA_MCP_HOST_PROCESSING_CONSENT_FILE: a mode-0600 file inside a mode-0700
-        Host-private directory (the processing-consent machine document);
-  * the README warns: do NOT auto-copy the entry into every Host — configure one, test it,
-    then configure another. So this helper is explicit and user-driven, never automatic.
-
-This module performs no network calls and spawns nothing; it only validates inputs, builds
-the config dict, and (optionally) writes it through the global MCP store. That keeps it fully
-unit-testable without Node or the real server installed.
+The separately installed file-bound MCP server uses the generic MCP client and
+the repository template. Only the older workspace bridge uses the workspace
+root and processing-consent environment variables in this module.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
-# The three tools the KDNA MCP server exposes. Normative: Hosts must enumerate exactly these
-# and must not use a server-wide wildcard (mcp-server README, "Tool boundary").
+# The legacy workspace bridge exposes these three tools.
 KDNA_MCP_TOOLS: tuple[str, ...] = (
     "kdna.workspace-status",
     "kdna.workspace-resolve",
     "kdna.workspace-load",
+)
+ASSET_READ_TOOLS: tuple[str, ...] = (
+    "kdna.binding-status",
+    "kdna.inspect",
+    "kdna.catalog",
+    "kdna.catalog_all",
+    "kdna.read",
+    "kdna.expand",
+    "kdna.audit",
+    "kdna.cancel",
 )
 
 # Default server name under mcpServers. Tool callables surface as mcp__kdna__kdna_workspace_*.
@@ -103,10 +92,8 @@ def build_server_config(
 ) -> dict[str, Any]:
     """Build one ``mcpServers`` entry for the KDNA MCP server.
 
-    ``server_bin`` is the absolute path to ``bin/kdna-mcp.mjs`` when ``use_npx`` is False,
-    or ignored (the package name is used) when ``use_npx`` is True. The result is shaped for
-    OpenWorker's MCPServerDef parser: stdio transport, explicit ``include_tools`` (the three
-    normative tools — never a wildcard), and the three required env vars.
+    The workspace bridge uses a local ``bin/kdna-mcp.mjs`` with the workspace tool contract.
+    The published npm server uses an asset selected at launch through the generic MCP entry.
     """
     root = validate_workspace_root(workspace_root)
 
@@ -118,19 +105,23 @@ def build_server_config(
         raise KdnaMcpConfigError("host_id must be a non-empty string")
 
     if use_npx:
-        command = "npx"
-        args = ["--yes", "@aikdna/kdna-mcp-server"]
-    else:
-        bin_path = Path(server_bin).expanduser().resolve()
-        if not bin_path.is_absolute():
-            raise KdnaMcpConfigError(f"server_bin must be absolute: {server_bin}")
-        command = "node"
-        args = [str(bin_path)]
+        raise KdnaMcpConfigError(
+            "The workspace bridge requires a local workspace server. "
+            "Use the file-bound template for the npm server."
+        )
+    bin_path = Path(server_bin).expanduser()
+    if not bin_path.is_absolute() or not bin_path.is_file():
+        raise KdnaMcpConfigError("Select the absolute path to the local workspace server entry.")
+    bin_path = bin_path.resolve()
+    if _is_asset_server(bin_path):
+        raise KdnaMcpConfigError(
+            "This server requires a file selected at startup. Use the file-bound MCP template."
+        )
 
     return {
         "type": "stdio",
-        "command": command,
-        "args": args,
+        "command": "node",
+        "args": [str(bin_path)],
         "env": {
             "KDNA_MCP_WORKSPACE_ROOT": str(root),
             "KDNA_MCP_HOST_ID": host_id.strip(),
@@ -144,7 +135,7 @@ def build_server_config(
     }
 
 
-def install(
+async def install(
     *,
     workspace_root: str | Path,
     server_bin: Optional[str] = None,
@@ -160,11 +151,6 @@ def install(
     installed). Per the KDNA README's guidance this is an explicit, single-Host action — the
     caller decides when to run it; nothing here auto-installs.
     """
-    if not use_npx and not server_bin:
-        raise KdnaMcpConfigError(
-            "server_bin (path to bin/kdna-mcp.mjs) is required unless use_npx=True"
-        )
-
     config = build_server_config(
         workspace_root=workspace_root,
         server_bin=server_bin or "",
@@ -174,8 +160,27 @@ def install(
         requires_approval=requires_approval,
     )
 
-    # Deferred import so this module imports (and tests) without the MCP/secrets stack loaded.
-    from .mcp.config import put_global_server
+    if not Path(config["env"]["KDNA_MCP_HOST_PROCESSING_CONSENT_FILE"]).is_file():
+        raise KdnaMcpConfigError(
+            "The workspace bridge requires the processing-consent file from the host-consent broker."
+        )
+    from .mcp.client import MCPManager
+    from .mcp.config import MCPServerDef, put_global_server
+
+    probe = MCPManager()
+    try:
+        tools = await probe.tools(
+            MCPServerDef(
+                name=server_name, transport="stdio", command=config["command"],
+                args=config["args"], env=config["env"],
+            )
+        )
+    except Exception as exc:
+        raise KdnaMcpConfigError("Could not discover the local workspace server's tools.") from exc
+    finally:
+        await probe.aclose()
+    if sorted(tool.name for tool in tools) != sorted(KDNA_MCP_TOOLS):
+        raise KdnaMcpConfigError("The local server does not expose the workspace bridge tools.")
 
     put_global_server(server_name, config)
     return config
@@ -193,8 +198,6 @@ def preset_snippet(
     Useful when the user would rather edit ``~/.config/coworker/mcp.json`` by hand than let
     kdna work write it. Mirrors the host-configuration candidate in the KDNA MCP README.
     """
-    import json
-
     entry = build_server_config(
         workspace_root=workspace_root,
         server_bin=server_bin,
@@ -207,61 +210,20 @@ def preset_snippet(
     return json.dumps({"mcpServers": {DEFAULT_SERVER_NAME: entry}}, indent=2)
 
 
-# --------------------------------------------------------------------------- #
-# Host-side completeness layer (Phase 8) — readiness, discovery, verification
-# --------------------------------------------------------------------------- #
-#
-# The official three-tool workspace server (@aikdna/kdna-mcp-server 0.5.0) is a
-# Development Preview: it is NOT published to npm (the registry still serves the
-# historical 0.4.2, which is a different package) and it binds CLI/Core versions
-# that are not yet registry releases. So a real connection cannot be forced today
-# — and the processing-consent machine document must be derived by the official
-# CLI `host-consent` broker from trusted attachment/LoadPlan facts, never
-# handcrafted by a user or a model (mcp-server README, "Host processing consent").
-#
-# This layer therefore makes the Host side *complete and correct* so that the
-# moment the server becomes installable, connection is one click — while an honest
-# readiness probe tells the user exactly what is still missing upstream.
-
-# The npm package the README's three-tool server ships as (when published).
+# The published file-bound MCP server is configured through Work's generic MCP entry.
 MCP_NPM_PACKAGE = "@aikdna/kdna-mcp-server"
-
-# Registry version that is NOT the three-tool workspace server (per README).
-_LEGACY_REGISTRY_VERSION = "0.4.2"
+ASSET_MCP_VERSION = "0.8.7"
 
 # Env var a user can set to point at a local kdna-skills checkout's server bin.
 ENV_SERVER_BIN = "KDNA_MCP_SERVER_BIN"
 
-# Relative path of the server entrypoint inside a kdna-skills checkout.
-_SERVER_BIN_RELPATH = Path("mcp-server") / "bin" / "kdna-mcp.mjs"
-
-
-def locate_server_bin(search_roots: Optional[list[str | Path]] = None) -> Optional[Path]:
-    """Best-effort locate a local ``bin/kdna-mcp.mjs`` (a kdna-skills checkout).
-
-    Order: explicit ``KDNA_MCP_SERVER_BIN`` env, then ``<root>/mcp-server/bin/
-    kdna-mcp.mjs`` for each search root (defaults: cwd and its parents up to a
-    few levels, plus ``~/kdna-skills``). Returns the resolved path or None.
-    Never downloads anything — a missing server is reported, not fabricated.
-    """
+def locate_server_bin() -> Optional[Path]:
+    """Resolve the operator's explicit local workspace entry."""
     env_bin = os.environ.get(ENV_SERVER_BIN)
     if env_bin:
         p = Path(env_bin).expanduser()
-        if p.is_file():
+        if p.is_absolute() and p.is_file():
             return p.resolve()
-
-    roots: list[Path] = []
-    if search_roots:
-        roots.extend(Path(r).expanduser() for r in search_roots)
-    else:
-        cwd = Path.cwd()
-        roots.extend([cwd, *cwd.parents][:5])
-        roots.append(Path.home() / "kdna-skills")
-
-    for root in roots:
-        candidate = root / _SERVER_BIN_RELPATH
-        if candidate.is_file():
-            return candidate.resolve()
     return None
 
 
@@ -289,6 +251,18 @@ def _npm_registry_version(package: str = MCP_NPM_PACKAGE) -> Optional[str]:
     return version or None
 
 
+def _is_asset_server(entry: Path) -> bool:
+    """Identify the npm file-bound server in a local installation without executing it."""
+    try:
+        package = json.loads((entry.parent.parent / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(package, dict) or package.get("name") != MCP_NPM_PACKAGE:
+        return False
+    version = package.get("version", "")
+    return isinstance(version, str) and version.startswith("0.8.")
+
+
 def _cli_version() -> Optional[str]:
     """Return the pinned native ``kdna`` CLI version via ``kdna_native.resolve_cli()``, or None.
 
@@ -307,10 +281,8 @@ def _cli_version() -> Optional[str]:
 def assess_readiness(workspace_root: Optional[str | Path] = None) -> dict[str, Any]:
     """Honest, read-only readiness report for connecting the official MCP server.
 
-    Each check is a {ok, detail} pair. ``installable`` is True only when a real
-    three-tool server is actually obtainable (a local checkout bin OR a published
-    npm version newer than the legacy 0.4.2). This never claims a connection that
-    cannot exist and never writes anything.
+    Only an explicit local entry can be considered for the workspace bridge.
+    Registration verifies the advertised tools before it writes a configuration.
     """
     from .tools import kdna_native as _native
 
@@ -318,7 +290,7 @@ def assess_readiness(workspace_root: Optional[str | Path] = None) -> dict[str, A
     native_status = _native.status()
 
     # 1. node runtime available (stdio transport needs it).
-    node = native_status.get("node") if native_status.get("ok") else shutil.which("node")
+    node = shutil.which("node")
     checks["node_runtime"] = {
         "ok": node is not None,
         "detail": node or "node not found on PATH",
@@ -327,27 +299,17 @@ def assess_readiness(workspace_root: Optional[str | Path] = None) -> dict[str, A
     # 2. server entrypoint obtainable.
     server_bin = locate_server_bin()
     registry_version = _npm_registry_version()
-    npm_is_three_tool = bool(
-        registry_version and registry_version != _LEGACY_REGISTRY_VERSION
-    )
-    if server_bin is not None:
+    if server_bin is not None and not _is_asset_server(server_bin):
         checks["server_available"] = {
             "ok": True,
-            "detail": f"local checkout: {server_bin}",
-        }
-    elif npm_is_three_tool:
-        checks["server_available"] = {
-            "ok": True,
-            "detail": f"npm {MCP_NPM_PACKAGE}@{registry_version} (npx-installable)",
+            "detail": "A local entry was found. Work checks its workspace tools before registration.",
         }
     else:
         checks["server_available"] = {
             "ok": False,
             "detail": (
-                "the three-tool workspace server is a Development Preview and is "
-                f"not installable yet (npm serves legacy {registry_version or 'unknown'}; "
-                "no local kdna-skills checkout found). Set KDNA_MCP_SERVER_BIN to a "
-                "local bin/kdna-mcp.mjs to connect a source checkout."
+                f"For {MCP_NPM_PACKAGE}@{ASSET_MCP_VERSION}, use the file-bound MCP template. "
+                "The workspace bridge needs a local entry with the workspace tools."
             ),
         }
 
@@ -384,7 +346,7 @@ def assess_readiness(workspace_root: Optional[str | Path] = None) -> dict[str, A
         "server_bin": str(server_bin) if server_bin else None,
         "registry_version": registry_version,
         "cli_version": cli_ver,
-        "use_npx": server_bin is None and npm_is_three_tool,
+        "use_npx": False,
     }
 
 
@@ -417,19 +379,16 @@ def prepare_host_dir(base: str | Path) -> dict[str, Any]:
 
 
 def verify_tools(tool_names: list[str]) -> dict[str, Any]:
-    """Assert a connected server exposes EXACTLY the three normative tools.
-
-    The README is explicit: Hosts must enumerate the three tools and must not use
-    a server-wide wildcard. After connecting we confirm the live tool set matches
-    — anything else (extra tools, missing tools, a legacy package) is flagged so
-    the user is never silently connected to the wrong surface.
-    """
+    """Identify the exact published file-bound or legacy workspace tool set."""
     actual = sorted(tool_names)
+    asset_tools = sorted(ASSET_READ_TOOLS)
+    if actual == asset_tools:
+        return {"ok": True, "detail": "File-bound KDNA tools verified.", "expected": asset_tools, "actual": actual}
     expected = sorted(KDNA_MCP_TOOLS)
     missing = sorted(set(expected) - set(actual))
     extra = sorted(set(actual) - set(expected))
     ok = actual == expected
-    detail = "exposes exactly the three normative tools"
+    detail = "Workspace bridge tools verified."
     if not ok:
         bits = []
         if missing:

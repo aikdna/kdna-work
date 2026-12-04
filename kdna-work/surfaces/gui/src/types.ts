@@ -137,7 +137,7 @@ export interface Attachment {
   text?: string; // text files
 }
 export interface UserSubmission {id:string;text:string;attachments?:Attachment[];skill?:string;model?:string;
-  judgmentSelection?: import("./api").TaskJudgmentSelection | "none"}
+  judgmentSelection?: import("./api").TaskJudgmentPayload}
 
 // Transcript items
 // `ts` = unix seconds (the server's canonical-message stamp; live items stamp locally).
@@ -159,6 +159,38 @@ export interface TurnKdna {
   selection_mode?: string;
   adopted_count?: number;
   applied?: boolean;
+}
+
+export interface SoulAttributionTopic {
+  topic_id: string;
+  title: string;
+  judgment_count?: number;
+  summary?: string;
+}
+
+export interface PersonalContextTrace {
+  memory_count: number;
+  memory_ids: string[];
+  soul_active: boolean;
+  soul_topic_count: number;
+  soul_topics?: SoulAttributionTopic[];
+  ephemeral: boolean;
+}
+
+export interface ReadTraceAsset {
+  asset_id: string;
+  asset_version: string;
+  file_sha256?: string;
+  title: string;
+  read_judgment_ids: string[];
+  cited_judgment_ids: string[];
+  unverified_citation_count: number;
+  truncated_total: number;
+}
+
+export interface ReadTrace {
+  mode: "auto" | "custom" | "none" | "legacy" | string;
+  assets: ReadTraceAsset[];
 }
 
 // 阶段 15B 交付 2c — the independent reviewer's own verdict, as the engine recorded it
@@ -212,14 +244,14 @@ export function linkedArtifactWritesOf(value: unknown): LinkedArtifactWrite[] {
 }
 
 export type Item =
-  | { kind: "user"; text: string; attachments?: Attachment[]; ts?: number; clientMessageId?:string; delivery?:"unconfirmed" }
+  | { kind: "user"; text: string; attachments?: Attachment[]; ts?: number; clientMessageId?:string; delivery?:"sending"|"unconfirmed" }
   // A connector-delivered inbound message (Slack/Salesforce/…), rendered as a structured card
   // (ConnectorMessageCard) instead of a plain user bubble. Generalizes to any connector via the
   // registry — no per-connector special-casing.
   | { kind: "connector"; source: MessageSource }
   // A satellite delivery result (W-7 T2), rendered as a ResultCard (pure presentation).
   | { kind: "result"; result: ResultData }
-  | { kind: "assistant"; text: string; ts?: number; reasoning?: string; kdna?: TurnKdna; artifactReplyId?: string; artifactLinkedWrites?: LinkedArtifactWrite[] }
+  | { kind: "assistant"; text: string; ts?: number; reasoning?: string; kdna?: TurnKdna; readTrace?: ReadTrace; personalContextTrace?: PersonalContextTrace; artifactReplyId?: string; artifactLinkedWrites?: LinkedArtifactWrite[] }
   // `hidden` = results the user's privacy filters removed before the agent saw them
   // (from the tool message's `_display` sidecar; the agent-visible content has no trace).
   // `standingRule` = the task-scoped rule that auto-allowed this call ("tool → target").
@@ -237,6 +269,8 @@ export type Item =
       // The exact target a standing rule could pin (server-computed) — with a run
       // context, the card offers "Allow every time" (§25).
       standingTarget?: string;
+      reconfirmation?: boolean;
+      externalSources?: { tool?: string; target?: string }[];
       // 阶段 15B 交付 2c: the independent reviewer's own verdict + reason — why it hesitated
       // (or why it could not decide) and therefore why a person is being asked. Absent when the
       // review layer is off, or when the action never reached it.

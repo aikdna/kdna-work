@@ -20,11 +20,18 @@ Two deliberate non-behaviours:
 
 from __future__ import annotations
 
+import inspect
+import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Mapping, Optional
 
 from . import crypto
+from .handoff import (
+    MaterialHandoffEnvelope,
+    MaterialHandoffTracker,
+    parse_material_handoff,
+)
 from .identity_store import (
     default_identity_store_path,
     load_or_create_identity_seed,
@@ -32,6 +39,24 @@ from .identity_store import (
 )
 from .keys import EDGE_DEFAULT_WINDOW_SECONDS, EdgeKeyError, EdgeKeyRing, edge_window_covers_ttl
 from .mode import EDGE_MODE_ENV, EDGE_MODE_PLAIN, EDGE_MODE_SEALED, edge_mode, sealed_enabled
+from .pairing import (
+    PairingInviteBundle,
+    build_pairing_invite_bundle,
+    build_welcome_identity_inner,
+)
+from .provenance import (
+    FrozenTaskJudgmentSnapshot,
+    TaskJudgmentIsolationRegistry,
+    TaskJudgmentProvenance,
+    attach_provenance_to_direct_body,
+    attach_provenance_to_relay_completion,
+    build_judgment_provenance,
+)
+from .receipts import (
+    AskUserConsumptionReceipt,
+    sign_ask_user_receipt,
+    verify_ask_user_receipt,
+)
 from .sealed import (
     CODE_EDGE_KEY_RETIRED,
     CODE_EDGE_UNAUTHENTICATED,
@@ -97,6 +122,7 @@ class EdgeService:
         window_seconds: float = EDGE_DEFAULT_WINDOW_SECONDS,
         queue_ttl_seconds: float = DEFAULT_QUEUE_TTL_SECONDS,
         identity_store_path: Optional[str | Path] = None,
+        task_provenance_path: Optional[str | Path] = None,
     ) -> None:
         self.registry = registry
         self._clock = clock
@@ -109,7 +135,10 @@ class EdgeService:
             self._identity_store_path = Path(identity_store_path).expanduser()
         else:
             self._identity_store_path = None
+        self._ring_lock = threading.RLock()
         self._ring: Optional[EdgeKeyRing] = None
+        self._task_provenance = TaskJudgmentIsolationRegistry(path=task_provenance_path)
+        self._handoffs = MaterialHandoffTracker()
         self.last_refusal = ""
         if self._mode == EDGE_MODE_SEALED:
             self._check_window_covers_ttl()
@@ -146,16 +175,17 @@ class EdgeService:
     @property
     def ring(self) -> EdgeKeyRing:
         """The key ring. Built on first use, so plain mode never mints a key."""
-        if self._ring is None:
-            identity_ikm: Optional[bytes] = None
-            if self.enabled and self._identity_store_path is not None:
-                identity_ikm = load_or_create_identity_seed(self._identity_store_path)
-            self._ring = EdgeKeyRing(
-                identity_ikm=identity_ikm,
-                clock=self._clock,
-                window_seconds=self._window,
-            )
-        return self._ring
+        with self._ring_lock:
+            if self._ring is None:
+                identity_ikm: Optional[bytes] = None
+                if self.enabled and self._identity_store_path is not None:
+                    identity_ikm = load_or_create_identity_seed(self._identity_store_path)
+                self._ring = EdgeKeyRing(
+                    identity_ikm=identity_ikm,
+                    clock=self._clock,
+                    window_seconds=self._window,
+                )
+            return self._ring
 
     def rotate_identity(self) -> str:
         """Explicitly rotate the desktop Ed25519 identity seed and rebuild the ring.
@@ -164,15 +194,16 @@ class EdgeService:
         """
         if not self.enabled:
             return ""
-        identity_ikm: Optional[bytes] = None
-        if self._identity_store_path is not None:
-            identity_ikm = rotate_identity_seed(self._identity_store_path)
-        self._ring = EdgeKeyRing(
-            identity_ikm=identity_ikm,
-            clock=self._clock,
-            window_seconds=self._window,
-        )
-        return self._ring.fingerprint()
+        with self._ring_lock:
+            identity_ikm: Optional[bytes] = None
+            if self._identity_store_path is not None:
+                identity_ikm = rotate_identity_seed(self._identity_store_path)
+            self._ring = EdgeKeyRing(
+                identity_ikm=identity_ikm,
+                clock=self._clock,
+                window_seconds=self._window,
+            )
+            return self._ring.fingerprint()
 
     @property
     def ring_created(self) -> bool:
@@ -330,6 +361,250 @@ class EdgeService:
         if not self.enabled:
             return False
         return self.ring.retire(epoch)
+
+    # -- mobile companion interop (pairing, welcome, receipts, provenance, handoff) --
+
+    @property
+    def task_provenance(self) -> TaskJudgmentIsolationRegistry:
+        """Dispatch-time task judgment snapshot registry (mid-task isolation)."""
+        return self._task_provenance
+
+    @property
+    def handoffs(self) -> MaterialHandoffTracker:
+        """Structured material-handoff tracker (monotonic revisions, zero stale attachments)."""
+        return self._handoffs
+
+    def build_pairing_invite(
+        self,
+        *,
+        relay_url: str,
+        account_id: str,
+        pairing_id: str,
+        code: str,
+        expires_at: str = "",
+        expires_in: Optional[int] = None,
+    ) -> PairingInviteBundle:
+        """Bundle all 4 pairing fields plus ``desktop_fingerprint`` for invite/QR copy."""
+        return build_pairing_invite_bundle(
+            relay_url=relay_url,
+            account_id=account_id,
+            pairing_id=pairing_id,
+            code=code,
+            desktop_fingerprint=self.fingerprint(),
+            expires_at=expires_at,
+            expires_in=expires_in,
+            require_fingerprint=self.enabled,
+        )
+
+    def build_welcome_identity_frame(
+        self,
+        device_id: str,
+        *,
+        pairing_id: str,
+        account_id: str = "",
+    ) -> Optional[dict[str, Any]]:
+        """Build a signed, HPKE-sealed welcome/identity frame for a newly approved mobile device.
+
+        Immediately announces the desktop's Ed25519 identity (``kds``), active
+        X25519 epoch (``kdh`` / ``epoch`` / ``epoch_until``), and binding
+        signature (``ksig``) so the mobile companion pins desktop identity upon
+        pairing approval instead of waiting for a desktop question.
+        """
+        if not self.enabled:
+            self.last_refusal = "edge_plain_mode: welcome identity frame requires sealed mode"
+            return None
+        primary = self.ring.primary
+        epoch_until = int(primary.retire_at or (self.ring.now() + self.ring.window_seconds))
+        inner = build_welcome_identity_inner(
+            device_id=device_id,
+            pairing_id=pairing_id,
+            desktop_fingerprint=self.fingerprint(),
+            epoch=primary.epoch,
+            epoch_until=epoch_until,
+            account_id=account_id,
+        )
+        return self.seal_content(inner, device_id)
+
+    async def push_welcome_identity_frame(
+        self,
+        device_id: str,
+        *,
+        pairing_id: str,
+        send_frame: Callable[[dict[str, Any]], Any],
+        account_id: str = "",
+    ) -> dict[str, Any]:
+        """Proactively build and push the signed welcome/identity frame upon pairing approval."""
+        frame = self.build_welcome_identity_frame(
+            device_id, pairing_id=pairing_id, account_id=account_id
+        )
+        if frame is None or not is_sealed(frame):
+            return {
+                "ok": False,
+                "status": "unavailable",
+                "reason": self.last_refusal or "welcome identity frame unavailable",
+                "device_id": str(device_id or ""),
+                "pairing_id": str(pairing_id or ""),
+                "frame": None,
+            }
+        sent_result = send_frame(frame)
+        if inspect.isawaitable(sent_result):
+            sent_result = await sent_result
+        delivered = bool(sent_result) if isinstance(sent_result, bool) else True
+        return {
+            "ok": delivered,
+            "status": "sent" if delivered else "pending",
+            "device_id": str(device_id or ""),
+            "pairing_id": str(pairing_id or ""),
+            "desktop_fingerprint": self.fingerprint(),
+            "epoch": str(frame.get("epoch") or ""),
+            "frame": frame,
+        }
+
+    def issue_ask_user_receipt(
+        self,
+        *,
+        question_id: str,
+        revision: int,
+        session_id: str,
+        client_request_id: str,
+        outcome: str,
+        consumed_at: str = "",
+    ) -> AskUserConsumptionReceipt:
+        """Sign an ``ask_user`` consumption receipt with this desktop's Ed25519 identity."""
+        if not self.enabled:
+            raise EdgeKeyError(
+                "edge_sealed_required",
+                "signed ask_user consumption receipts require sealed edge mode",
+            )
+        return sign_ask_user_receipt(
+            identity_ikm=self.ring.identity_private_ikm(),
+            question_id=question_id,
+            revision=revision,
+            session_id=session_id,
+            client_request_id=client_request_id,
+            outcome=outcome,
+            consumed_at=consumed_at,
+        )
+
+    def verify_ask_user_receipt(
+        self, receipt: Mapping[str, Any] | AskUserConsumptionReceipt
+    ) -> tuple[bool, str, str]:
+        """Verify an ``ask_user`` consumption receipt against this desktop's identity."""
+        if not self.enabled:
+            return False, "edge_sealed_required", "sealed mode is not enabled"
+        return verify_ask_user_receipt(
+            receipt,
+            expected_identity_public=self.ring.identity_public,
+            expected_fingerprint=self.fingerprint(),
+        )
+
+    def freeze_task_judgment(
+        self,
+        task_id: str,
+        *,
+        session_id: str,
+        phone_selection: Optional[Mapping[str, Any]] = None,
+        workspace_active: Optional[Mapping[str, Any]] = None,
+        frozen_at: str = "",
+    ) -> FrozenTaskJudgmentSnapshot:
+        """Freeze a task's judgment provenance at mobile dispatch (isolated from mid-task switches)."""
+        return self._task_provenance.freeze_at_dispatch(
+            task_id,
+            session_id=session_id,
+            phone_selection=phone_selection,
+            workspace_active=workspace_active,
+            frozen_at=frozen_at,
+        )
+
+    def seal_task_completion_frame(
+        self,
+        frame: Mapping[str, Any],
+        device_id: str,
+        *,
+        task_id: str = "",
+        provenance: Optional[TaskJudgmentProvenance | FrozenTaskJudgmentSnapshot | Mapping[str, Any]] = None,
+        current_workspace_active: Optional[Mapping[str, Any]] = None,
+    ) -> Optional[dict[str, Any]]:
+        """Attach structured non-legacy ``judgment_provenance`` and seal a completion frame."""
+        resolved: TaskJudgmentProvenance | FrozenTaskJudgmentSnapshot | Mapping[str, Any]
+        if provenance is not None:
+            resolved = provenance
+        elif task_id:
+            resolved = self._task_provenance.resolve_for_task(
+                task_id, current_workspace_active=current_workspace_active
+            )
+        else:
+            resolved = build_judgment_provenance(workspace_active=current_workspace_active)
+        enriched = attach_provenance_to_relay_completion(frame, resolved)
+        return self.seal_content(enriched, device_id)
+
+    def enrich_direct_body_response(
+        self,
+        response_payload: Mapping[str, Any],
+        *,
+        task_id: str = "",
+        provenance: Optional[TaskJudgmentProvenance | FrozenTaskJudgmentSnapshot | Mapping[str, Any]] = None,
+        current_workspace_active: Optional[Mapping[str, Any]] = None,
+        include_judgment_compat: bool = False,
+    ) -> dict[str, Any]:
+        """Attach structured non-legacy ``judgment_provenance`` to a direct-body response."""
+        resolved: TaskJudgmentProvenance | FrozenTaskJudgmentSnapshot | Mapping[str, Any]
+        if provenance is not None:
+            resolved = provenance
+        elif task_id:
+            frozen = self._task_provenance.get(task_id)
+            resolved = (
+                frozen
+                if frozen is not None
+                else build_judgment_provenance(workspace_active=current_workspace_active)
+            )
+        else:
+            resolved = build_judgment_provenance(workspace_active=current_workspace_active)
+        return attach_provenance_to_direct_body(
+            response_payload,
+            resolved,
+            include_judgment_compat=include_judgment_compat,
+        )
+
+    def accept_material_handoff(
+        self,
+        raw: MaterialHandoffEnvelope | Mapping[str, Any],
+        *,
+        conversation_attachments: Optional[Iterable[str]] = None,
+    ) -> dict[str, Any]:
+        """Validate and reconcile a structured material handoff without retaining superseded sources."""
+        return self._handoffs.accept(
+            raw, conversation_attachments=conversation_attachments
+        )
+
+    def open_material_handoff(
+        self,
+        frame: Any,
+        *,
+        conversation_attachments: Optional[Iterable[str]] = None,
+    ) -> dict[str, Any]:
+        """Open a sealed mobile frame containing a structured material handoff and reconcile it."""
+        inner = self.open_inbound(frame)
+        if inner is None:
+            inner = frame if isinstance(frame, dict) else None
+        if not isinstance(inner, dict):
+            raise SealedRefused("malformed_frame", "material handoff frame must be a JSON object")
+        raw_handoff = inner.get("material_handoff")
+        if raw_handoff is None and isinstance(inner.get("resolution"), str):
+            import json as _json
+
+            try:
+                parsed_res = _json.loads(inner["resolution"])
+            except ValueError:
+                parsed_res = None
+            if isinstance(parsed_res, dict) and isinstance(parsed_res.get("material_handoff"), dict):
+                raw_handoff = parsed_res["material_handoff"]
+        if not isinstance(raw_handoff, Mapping):
+            raise SealedRefused("malformed_frame", "frame does not carry a material_handoff payload")
+        envelope = parse_material_handoff(raw_handoff)
+        return self.accept_material_handoff(
+            envelope, conversation_attachments=conversation_attachments
+        )
 
 
 __all__ = [

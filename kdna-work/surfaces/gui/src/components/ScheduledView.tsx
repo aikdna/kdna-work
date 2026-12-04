@@ -16,7 +16,6 @@ import { Icon } from "./Icon";
 import { AutomationQuickstart } from "./AutomationQuickstart";
 import { PageShell, PageBack, PageTitle, PageActions } from "./PageShell";
 import { AsyncNote, type AsyncState } from "./AsyncState";
-import { LineIllustration } from "./LineIllustration";
 import { getWorkHomeUi } from "../locales/workHomeUi";
 import "./WorkHome.css";
 
@@ -139,30 +138,28 @@ export function ScheduledView({ onOpenRun, onRunNow, initialOpenId }: Props) {
   }
 
   const empty = tasks.state === "empty";
-  const showIntroduction = empty && !showForm;
 
   return (
-    <PageShell>
+    <PageShell centered={empty && !showForm}>
       <PageTitle>{t("shell.automations")}</PageTitle>
-      {!empty && !showForm && <PageActions><button
-          className="text-caption px-3 py-t2 rounded-tok border border-lineStrong bg-panel hover:border-accent hover:text-accent shrink-0"
-          data-testid="automation-create-open"
-          onClick={() => setShowForm(true)}
-        >
-          {t("auto.new")}
-        </button></PageActions>}
-      <div className={showIntroduction ? "kdna-page-home" : undefined}>
-        <header className={`kdna-page-intro work-home-introduction ${showIntroduction ? "kdna-page-intro--center" : "kdna-page-intro--compact"}`} data-testid="work-home-intro-automations">
-          {showIntroduction && <LineIllustration name="automation-rhythm" className="kdna-page-intro-illustration" />}
-          <h2 className="kdna-page-intro-title">{ui.heading}</h2>
-          <p className="kdna-page-intro-description">{ui.description}</p>
-          {showIntroduction && <div className="kdna-page-intro-actions">
-            <button className="kdna-page-primary" data-testid="automation-create-open" onClick={() => setShowForm(true)}>{t("auto.new")}</button>
-          </div>}
-        </header>
-      </div>
-
-      <p className={`work-home-note${showIntroduction ? " is-centered" : ""}`}>{t("auto.runNote")}</p>
+      <header className="work-home-header" data-testid="work-home-intro-automations">
+        <div className="work-home-header-copy">
+          <h2 className="work-home-title">{ui.heading}</h2>
+          <p className="work-home-description">{ui.description}</p>
+        </div>
+        {!showForm && (
+          <div className="work-home-header-actions">
+            <button
+              type="button"
+              className="work-home-cta"
+              data-testid="automation-create-open"
+              onClick={() => setShowForm(true)}
+            >
+              {t("auto.new")}
+            </button>
+          </div>
+        )}
+      </header>
 
       {createError && <AsyncNote kind="error" text={t("auto.actionFailed")} testId="sched-create-error" />}
       {showForm && (
@@ -173,12 +170,13 @@ export function ScheduledView({ onOpenRun, onRunNow, initialOpenId }: Props) {
         />
       )}
 
-      {/* The quickstart (§29): ONE template system — role recipes + generic templates, each
-          card with §27 connector dots; picking one expands the configure card. */}
-      {(empty || showForm) && <details className="work-home-templates" data-testid="automation-templates">
-        <summary>{t("auto.chooseTemplate")}</summary>
-        <AutomationQuickstart busy={busy !== null} onCreate={create} />
-      </details>}
+      {/* The quickstart (§29): ONE template system — visible by default when empty or creating,
+          so the page immediately offers actionable local & connected recipes without a buried disclosure. */}
+      {(empty || showForm) && (
+        <section className="work-home-templates-section" data-testid="automation-templates">
+          <AutomationQuickstart busy={busy !== null} onCreate={create} />
+        </section>
+      )}
 
       {refreshError && (tasks.state === "ready" || tasks.state === "empty") &&
         <AsyncNote kind="error" onRetry={refresh} testId="sched-list-refresh-error" />}

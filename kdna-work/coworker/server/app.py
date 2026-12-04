@@ -441,7 +441,10 @@ def create_app(manager: SessionManager) -> FastAPI:
                             r"/v1/projects/p[0-9a-f]{12}/deliverables/d-[0-9a-f]{16}/decision", path
                         )
                     )
-                    if request.method != "GET" and not (explicit_start or owner_decision):
+                    member_message = bool(lease) and request.method == "POST" and bool(
+                        re.fullmatch(r"/v1/projects/p[0-9a-f]{12}/members/[^/]+/messages", path)
+                    )
+                    if request.method != "GET" and not (explicit_start or owner_decision or member_message):
                         raise ProjectError("assistant_project_execution_not_enabled")
                 except ProjectError as exc:
                     code = ("assistant_project_execution_not_enabled"
@@ -734,6 +737,243 @@ def create_app(manager: SessionManager) -> FastAPI:
             return result
         except (AssistantIdentityError, OSError):
             return JSONResponse({"ok": False, "code": "identity_store_unavailable"}, status_code=503)
+
+    @app.get("/v1/super-assistant/status")
+    def super_assistant_overview(request: Request):
+        """Lightweight single-roundtrip local status snapshot for the Super Assistant
+        right-side status card (<5ms, zero outbound HTTP or slow Ollama/hardware probes)."""
+        import platform
+        import socket
+        from datetime import datetime
+        from ..providers.matrix import model_labels
+        from ..providers.registry import descriptor_configured, provider_descriptors
+        from ..super_assistant import LOCAL_DEFAULT_SUBJECT
+
+        def _sort_ts(value: Any) -> float:
+            if isinstance(value, (int, float)):
+                return float(value)
+            if isinstance(value, str) and value.strip():
+                try:
+                    return datetime.fromisoformat(value.strip().replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    return 0.0
+            return 0.0
+
+        access.refresh()
+        ctx_header = (request.headers.get("x-assistant-context") or "").strip()
+        lease = request_lease.get()
+        if ctx_header and not access.live(lease):
+            return JSONResponse({"ok": False, "code": "account_context_changed"}, status_code=403)
+
+        subject: Optional[str] = None
+        try:
+            subject = authenticated_subject()
+        except Exception:
+            subject = None
+
+        authenticated = subject is not None
+        local_mode = subject == LOCAL_DEFAULT_SUBJECT
+        identity = None
+        if authenticated:
+            try:
+                identity = assistant_store.get(subject)
+            except (AssistantIdentityError, OSError):
+                return JSONResponse({"ok": False, "code": "identity_store_unavailable"}, status_code=503)
+
+        # Machine runtime info (pure local syscalls, zero probes).
+        os_name = {
+            "Darwin": "macOS",
+            "Linux": "Linux",
+            "Windows": "Windows",
+        }.get(platform.system(), platform.system() or "Unknown")
+        machine = {
+            "hostname": socket.gethostname(),
+            "os": os_name,
+            "arch": platform.machine() or "",
+        }
+
+        # Zero-network model/provider readiness (never calls synchronous _ollama_alive()).
+        connected_providers: list[str] = []
+        ollama_cached = getattr(manager, "_ollama_alive_cache", None)
+        ollama_warm_alive = bool(ollama_cached and len(ollama_cached) >= 3 and ollama_cached[2])
+        for descriptor in provider_descriptors():
+            if descriptor.name == "ollama":
+                if manager.secrets.get("provider:ollama") and ollama_warm_alive:
+                    connected_providers.append("ollama")
+                continue
+            profile = manager.secrets.get(f"provider:{descriptor.name}") or {}
+            if descriptor_configured(descriptor, profile):
+                connected_providers.append(descriptor.name)
+
+        model_id = (manager.model or "").strip()
+        labels = model_labels()
+        active_provider = manager._model_provider(model_id) if model_id else ""
+        model_ready = bool(model_id) and (active_provider in connected_providers)
+        has_key = bool(
+            os.environ.get("OPENAI_API_KEY")
+            or (manager.secrets.get("provider:openai") or {}).get("api_key")
+            or any(p != "ollama" for p in connected_providers)
+        )
+        model_info = {
+            "model": model_id,
+            "label": labels.get(model_id, model_id),
+            "ready": model_ready,
+            "has_key": has_key,
+            "connected_providers": connected_providers,
+        }
+
+        workspace_info = {
+            "current": manager.current_workspace,
+            "base_space": manager.base_space(),
+        }
+
+        # Counts & recent activity (all pure local reads).
+        assistant_entries: list[dict[str, Any]] = []
+        if identity:
+            try:
+                assistant_entries = assistant_workspace.entries(identity["id"])
+            except (WorkspaceError, OSError):
+                assistant_entries = []
+
+        active_plans = sum(
+            1 for e in assistant_entries
+            if e.get("kind") == "plan" and e.get("status") == "active"
+        )
+        assistant_memories = sum(
+            1 for e in assistant_entries if e.get("kind") == "memory"
+        )
+
+        local_memories = 0
+        try:
+            local_memories += sum(
+                len(f.entries()) for f in manager.bounded_memory.files()
+            )
+        except Exception:
+            pass
+        try:
+            local_memories += len(manager.personal_memory_list())
+        except Exception:
+            pass
+
+        automations = []
+        try:
+            automations = list(manager.task_store.list())
+        except Exception:
+            automations = []
+        active_automations = sum(1 for t in automations if getattr(t, "enabled", False))
+
+        pending_inbox = 0
+        try:
+            pending_items = manager.inbox.list(state="pending")
+            for item in pending_items:
+                sid = getattr(item, "session_id", "") or ""
+                if sid:
+                    try:
+                        access.check(sid, lease if ctx_header else None)
+                    except AssistantIdentityError:
+                        continue
+                pending_inbox += 1
+        except Exception:
+            pending_inbox = 0
+
+        active_projects = 0
+        try:
+            overview = manager.projects_overview(include_archived=False)
+            active_projects = len((overview or {}).get("projects") or [])
+        except Exception:
+            active_projects = 0
+
+        paired_devices = 0
+        try:
+            paired_devices = len(manager.devices.active_devices())
+        except Exception:
+            paired_devices = 0
+
+        recent_candidates: list[tuple[float, dict[str, Any]]] = []
+        owner_id = identity["id"] if identity else None
+
+        for entry in assistant_entries:
+            if entry.get("kind") != "plan":
+                continue
+            title = (entry.get("title") or "").strip()
+            if not title:
+                continue
+            ts = entry.get("updated_at") or entry.get("created_at")
+            recent_candidates.append((
+                _sort_ts(ts),
+                {
+                    "id": str(entry.get("id") or ""),
+                    "kind": "plan",
+                    "title": title,
+                    "status": str(entry.get("status") or "active"),
+                    "updated_at": ts,
+                },
+            ))
+
+        try:
+            for row in manager.list_sessions():
+                if row.get("archived"):
+                    continue
+                row_asst = row.get("assistant_id")
+                if row_asst and row_asst != owner_id:
+                    continue
+                if not row.get("messages") and not manager.is_running(row["session_id"]):
+                    continue
+                title = (row.get("title") or "").strip()
+                if not title:
+                    continue
+                ts = row.get("updated_at")
+                recent_candidates.append((
+                    _sort_ts(ts),
+                    {
+                        "id": str(row["session_id"]),
+                        "kind": "session",
+                        "title": title,
+                        "status": "running" if manager.is_running(row["session_id"]) else "idle",
+                        "updated_at": ts,
+                    },
+                ))
+        except Exception:
+            pass
+
+        for task in automations:
+            title = (getattr(task, "title", "") or "").strip()
+            if not title:
+                continue
+            ts = getattr(task, "last_run", None) or getattr(task, "updated_at", None) or getattr(task, "created_at", None)
+            recent_candidates.append((
+                _sort_ts(ts),
+                {
+                    "id": str(getattr(task, "id", "")),
+                    "kind": "automation",
+                    "title": title,
+                    "status": str(getattr(task, "last_status", None) or ("enabled" if getattr(task, "enabled", False) else "paused")),
+                    "updated_at": ts,
+                },
+            ))
+
+        recent_candidates.sort(key=lambda pair: pair[0], reverse=True)
+        recent_activity = [item for _, item in recent_candidates[:5]]
+
+        return {
+            "ok": True,
+            "identity": identity,
+            "local_mode": local_mode,
+            "authenticated": authenticated,
+            "machine": machine,
+            "model": model_info,
+            "workspace": workspace_info,
+            "counts": {
+                "active_plans": active_plans,
+                "assistant_memories": assistant_memories,
+                "local_memories": local_memories,
+                "active_automations": active_automations,
+                "pending_inbox": pending_inbox,
+                "active_projects": active_projects,
+                "paired_devices": paired_devices,
+            },
+            "recent_activity": recent_activity,
+        }
 
     @app.post("/v1/super-assistant")
     def super_assistant_name(body: dict):
@@ -1234,6 +1474,29 @@ def create_app(manager: SessionManager) -> FastAPI:
         except (OSError, ValueError):
             error = MemberConversationError("project_member_conversation_unavailable")
             return JSONResponse({"ok": False, "code": error.code, "error": str(error)}, status_code=500)
+
+    @app.post("/v1/projects/{project_id}/members/{member_id}/messages")
+    async def message_project_member(project_id: str, member_id: str, request: Request, body: dict):
+        from ..projects import ProjectError
+
+        if set(body) != {"text", "request_key"}:
+            return JSONResponse({"ok": False, "code": "project_message_invalid"}, status_code=400)
+        try:
+            return await manager.assistant_project_runtime.message_from_owner(
+                request.headers.get("x-assistant-context", ""), project_id, member_id, body["text"], body["request_key"])
+        except AssistantIdentityError:
+            return JSONResponse({"ok": False, "code": "account_context_changed"}, status_code=403)
+        except ProjectError as exc:
+            code = str(exc)
+            statuses = {
+                "assistant_project_unavailable": 403,
+                "assistant_project_member_unavailable": 409,
+                "project_message_invalid": 400,
+                "project_message_request_invalid": 400,
+                "project_message_request_conflict": 409,
+            }
+            return JSONResponse({"ok": False, "code": code if code in statuses else "project_message_unavailable"},
+                                status_code=statuses.get(code, 409))
 
     # -- 消息（B4 读面：按视角取消息 + 复查记录） --------------------------------
     #
@@ -2547,10 +2810,52 @@ def create_app(manager: SessionManager) -> FastAPI:
     # own surface and its own four verbs. Everything below delegates to the ONE module that owns
     # the channel list / probe / test message (`coworker/connectors/channels.py`), which is also
     # what `kdna-work-home channels …` calls — no second copy of the channel logic exists.
+    @app.get("/v1/capabilities")
+    def product_capabilities() -> dict[str, Any]:
+        """Pure-local product overlay & companion-edge capabilities (zero network calls)."""
+        return manager.capabilities()
+
     @app.get("/v1/channels")
     def channels_list() -> dict[str, Any]:
         """Channels a user can really talk through + the honest "⌀ not supported" rows."""
-        return manager.channel_catalog()
+        payload = dict(manager.channel_catalog())
+        payload["capabilities"] = manager.capabilities()
+        return payload
+
+    @app.post("/v1/channels/wake")
+    async def channels_wake() -> dict[str, Any]:
+        """Force-reconnect active IM adapters + run bounded 30-min backfill after OS wake."""
+        return await manager.wake_channels()
+
+    @app.post("/v1/channels/{name}/pairing/approve")
+    async def channel_pairing_approve(name: str, body: dict = Body(default={})) -> dict[str, Any]:
+        """Approve a pending 8-char pairing code, allowlist the sender, and optionally deliver."""
+        payload = body if isinstance(body, dict) else {}
+        code = str(payload.get("code") or "").strip() or None
+        request_id = str(payload.get("request_id") or "").strip() or None
+        deliver = bool(payload.get("deliver", True))
+        return await manager.approve_channel_pairing(
+            name, code=code, request_id=request_id, deliver=deliver
+        )
+
+    @app.post("/v1/channels/{name}/pairing/reject")
+    def channel_pairing_reject(name: str, body: dict = Body(default={})) -> dict[str, Any]:
+        """Reject and discard a pending 8-char pairing request."""
+        payload = body if isinstance(body, dict) else {}
+        code = str(payload.get("code") or "").strip() or None
+        request_id = str(payload.get("request_id") or "").strip() or None
+        return manager.reject_channel_pairing(name, code=code, request_id=request_id)
+
+    @app.post("/v1/channels/{name}/policy")
+    def channel_policy_update(name: str, body: dict = Body(default={})) -> dict[str, Any]:
+        """Update per-channel DM admission and Soul KDNA policies."""
+        payload = body if isinstance(body, dict) else {}
+        return manager.set_channel_policy(
+            name,
+            dm_policy=payload.get("dm_policy"),
+            soul_policy=payload.get("soul_policy"),
+            allow_soul_extraction=payload.get("allow_soul_extraction"),
+        )
 
     @app.post("/v1/channels/{name}/connect")
     async def channel_connect(name: str, body: dict) -> dict[str, Any]:
@@ -2707,7 +3012,17 @@ def create_app(manager: SessionManager) -> FastAPI:
     def wall_status() -> dict[str, Any]:
         from .. import account_wall
 
-        return account_wall.status()
+        st = dict(account_wall.status())
+        st["capabilities"] = manager.capabilities(auth_status=st)
+        return st
+
+    @app.get("/v1/auth/status")
+    def auth_status() -> dict[str, Any]:
+        from .. import account_wall
+
+        st = dict(account_wall.status())
+        st["capabilities"] = manager.capabilities(auth_status=st)
+        return st
 
     @app.post("/v1/wall/login")
     def wall_login(body: dict = Body(default={})) -> Any:
@@ -3288,14 +3603,22 @@ def create_app(manager: SessionManager) -> FastAPI:
 
     @app.post("/v1/providers")
     def providers_set(body: dict) -> dict[str, Any]:
+        from ..providers.discovery import invalidate_discovery_cache
+
         name = (body or {}).get("name", "")
         if not name:
             return {"ok": False, "error": "name required"}
-        return manager.set_provider(name, (body or {}).get("fields"))
+        result = manager.set_provider(name, (body or {}).get("fields"))
+        invalidate_discovery_cache(name)
+        return result
 
     @app.delete("/v1/providers/{name}")
     def providers_remove(name: str) -> dict[str, Any]:
-        return manager.remove_provider(name)
+        from ..providers.discovery import invalidate_discovery_cache
+
+        result = manager.remove_provider(name)
+        invalidate_discovery_cache(name)
+        return result
 
     @app.post("/v1/providers/verify")
     async def providers_verify(body: dict) -> dict[str, Any]:
@@ -3303,6 +3626,18 @@ def create_app(manager: SessionManager) -> FastAPI:
         name = (body or {}).get("name", "") or "openai"
         return await asyncio.to_thread(
             manager.verify_provider, name, (body or {}).get("fields")
+        )
+
+    @app.get("/v1/providers/{provider}/models")
+    async def providers_models(provider: str, refresh: bool = False) -> dict[str, Any]:
+        # Live cached model discovery with curated matrix fallback (sync httpx off-loop).
+        from ..providers.discovery import discover_provider_models
+
+        return await asyncio.to_thread(
+            discover_provider_models,
+            provider,
+            secrets=manager.secrets,
+            refresh=bool(refresh),
         )
 
     # -- settings (model API key) -----------------------------------------------
@@ -3638,6 +3973,23 @@ def create_app(manager: SessionManager) -> FastAPI:
 
     register_project_worktree_routes(app, manager)
 
+    # ---- Wave 2: Soul KDNA, Unified Bi-Temporal Memory, Notes, Creation Studio ---- #
+    from .soul_routes import register_soul_routes
+
+    register_soul_routes(app, manager)
+
+    from .unified_memory_routes import register_unified_memory_routes
+
+    register_unified_memory_routes(app, manager)
+
+    from .notes_routes import register_notes_routes
+
+    register_notes_routes(app, manager)
+
+    from .creation_studio_routes import register_creation_studio_routes
+
+    register_creation_studio_routes(app, manager)
+
     @app.websocket("/ws/session/{session_id}")
     async def ws_session(ws: WebSocket, session_id: str) -> None:
         from .. import account_wall
@@ -3878,19 +4230,32 @@ def create_app(manager: SessionManager) -> FastAPI:
             # Never echo an attacker-controlled object or oversized identifier.
             prompt_id = raw_id if isinstance(raw_id, str) and len(raw_id) <= 256 else None
 
-            async def reject(reason: str) -> None:
+            async def reject(reason: str, *, unavailable: bool = False) -> None:
                 await send_json({"type": "input_rejected", "data": {
                     "code": "prompt_response_rejected", "prompt_id": prompt_id,
                     "prompt_kind": expected_kind, "session_id": session_id, "message": reason,
+                    "prompt_unavailable": unavailable,
                 }})
+
+            async def reply_with_current_resolution(item) -> None:
+                if (item.state == "resolved" and item.resolved_via
+                        and item.resolved_by != "system" and item.resolution is not None):
+                    await send_json({"type": "prompt_response_accepted", "data": {
+                        "prompt_id": item.id, "prompt_kind": item.kind,
+                        "session_id": session_id, "resolution": item.resolution,
+                    }})
+                else:
+                    await reject("This prompt is no longer pending.", unavailable=True)
 
             if not prompt_id or not prompt_id.strip():
                 await reject("A valid prompt_id is required.")
                 return
             item = manager.inbox.get(prompt_id)
-            if (item is None or item.session_id != session_id
-                    or item.kind != expected_kind or item.state != "pending"):
-                await reject("This prompt is not pending for this session and response type.")
+            if item is None or item.session_id != session_id or item.kind != expected_kind:
+                await reject("This prompt is not pending for this session and response type.", unavailable=True)
+                return
+            if item.state != "pending":
+                await reply_with_current_resolution(item)
                 return
 
             if expected_kind == "approval":
@@ -3904,6 +4269,9 @@ def create_app(manager: SessionManager) -> FastAPI:
                 # approval for that project's own workspace, never a tool-wide grant.
                 if resolution == "project_scope" and str((item.data or {}).get("tool", "")) not in EXPLICIT_PROJECT_APPROVAL_TOOLS:
                     await reject("This approval does not offer project scope.")
+                    return
+                if (item.data or {}).get("reconfirmation") and resolution not in {"once", "deny"}:
+                    await reject("This confirmation only applies to this action.")
                     return
             elif expected_kind == "question":
                 resolution = message.get("answer")
@@ -3935,7 +4303,7 @@ def create_app(manager: SessionManager) -> FastAPI:
             # the answer is taken here and the turn still runs alone.
             try:
                 if not await manager.resolve_inbox(prompt_id, resolution, background=True, via="in-app"):
-                    await reject("This prompt was already answered.")
+                    await reply_with_current_resolution(item)
             except MemberConversationError as exc:
                 await reject(str(exc))
 
@@ -3966,8 +4334,12 @@ def create_app(manager: SessionManager) -> FastAPI:
 
         workspace = ws.query_params.get("workspace")
         try:
+            # Attach only already-connected MCP tools synchronously on WS connect so
+            # cold/slow stdio or HTTP MCP servers never stall the `ready` handshake.
+            # `run_turn` calls `refresh_claimed_mcp_tools` (connect=True) before every
+            # turn's first provider request.
             mcp_tools = await manager.prepare_mcp_tools(
-                session_id, workspace=workspace, agent=agent
+                session_id, workspace=workspace, agent=agent, connect=False
             )
             engine = manager.get_engine(
                 session_id,
@@ -4076,51 +4448,90 @@ def create_app(manager: SessionManager) -> FastAPI:
 
         async def run_turn(content, *, retry: bool = False, display=None, preparation=None,
                            client_message_id=None, client_message_digest=None, judgment_selection=None,
-                           protected_authorization=None) -> None:
+                           protected_authorization=None, ephemeral: bool = False,
+                           soul_muted: bool = False) -> None:
             # The receive loop atomically claims this session before scheduling the task.
             # Keeping the claim outside prevents two back-to-back frames from both starting.
             automation_run = manager.begin_manual_run(session_id)
             failure = None
             delivery_turn_id = ""
             terminal_status = ""
+            ack_sent = False
+            initial_saved = False
             try:
                 if lease and not access.live(lease):
-                    return
-                try:
-                    prepared = await manager.refresh_claimed_mcp_tools(session_id, engine, preparation)
-                except Exception:
-                    prepared = False
-                if not prepared:
-                    failure = "Turn preparation stopped or changed; no new model request was started."
-                    await manager.broadcast_session(session_id, {"type": "input_rejected", "data": {
-                        "code": "turn_preparation_refused", "error": failure,
-                        "client_message_id": client_message_id,
-                    }})
                     return
                 delivery_source = None if retry else manager.project_delivery_source(session_id)
                 delivery_turn_id = (manager.restore_project_delivery(session_id, engine) if retry
                                     else (delivery_source or {}).get("source_turn_id", ""))
-                events = (
-                    engine.retry()
-                    if retry
-                    else engine.run(content, display=display,
-                                    **({"project_delivery": delivery_source} if delivery_source else {}), **({
-                        "client_message_id": client_message_id,
-                        "client_message_digest": client_message_digest,
-                    } if client_message_id else {}),
-                                    **({"judgment_selection": judgment_selection} if judgment_selection is not None else {}),
-                                    **({"protected_authorization": protected_authorization} if protected_authorization is not None else {}))
-                )
+
+                async def _prepare_mcp() -> bool:
+                    nonlocal failure
+                    if lease and not access.live(lease):
+                        return False
+                    try:
+                        prepared = await manager.refresh_claimed_mcp_tools(
+                            session_id, engine, preparation
+                        )
+                    except Exception:
+                        prepared = False
+                    if not prepared:
+                        failure = "Turn preparation stopped or changed; no new model request was started."
+                        await manager.broadcast_session(session_id, {"type": "input_rejected", "data": {
+                            "code": "turn_preparation_refused", "error": failure,
+                            "client_message_id": client_message_id,
+                        }})
+                        return False
+                    # Re-project codemode tool directory now that MCP tools are refreshed.
+                    engine._refresh_tool_directory(force=True)
+                    return True
+
+                async def _persist_and_ack_user_message() -> None:
+                    nonlocal ack_sent, initial_saved
+                    if lease and not access.live(lease):
+                        return
+                    # Persist the user message durably and emit user_message_accepted
+                    # IMMEDIATELY before slow MCP connection, Auto KDNA preloading,
+                    # memory/soul retrieval, workspace scan, or LLM first token.
+                    if client_message_id or delivery_turn_id:
+                        manager.save(session_id, engine)
+                        initial_saved = True
+                    if client_message_id:
+                        ack_sent = True
+                        await manager.broadcast_session(session_id, {"type": "user_message_accepted", "data": {
+                            "session_id": session_id, "client_message_id": client_message_id,
+                        }})
+
+                if retry:
+                    if not await _prepare_mcp():
+                        return
+                    events = engine.retry()
+                else:
+                    events = engine.run(
+                        content,
+                        display=display,
+                        **({"project_delivery": delivery_source} if delivery_source else {}),
+                        **({
+                            "client_message_id": client_message_id,
+                            "client_message_digest": client_message_digest,
+                        } if client_message_id else {}),
+                        **({"judgment_selection": judgment_selection} if judgment_selection is not None else {}),
+                        **({"protected_authorization": protected_authorization} if protected_authorization is not None else {}),
+                        **({"ephemeral": True} if ephemeral else {}),
+                        **({"soul_muted": True} if soul_muted else {}),
+                        on_user_message_ready=_persist_and_ack_user_message,
+                        before_loop=_prepare_mcp,
+                    )
                 async for event in manager.project_delivery_events(session_id, engine, events, delivery_turn_id):
                     if lease and not access.live(lease):
                         engine.request_interrupt()
                     manager.observe_automation_event(automation_run, event)
-                    if event.type.value == "turn_start" and client_message_id:
-                        # Receipt means the actual user message is durable, not
-                        # merely that its transport frame arrived. No model call
-                        # has happened before this first engine event.
+                    if event.type.value == "turn_start" and client_message_id and not ack_sent:
+                        # Fallback guard if an engine path reached turn_start without the early ACK callback.
                         if not delivery_turn_id:
                             manager.save(session_id, engine)
+                            initial_saved = True
+                        ack_sent = True
                         await manager.broadcast_session(session_id, {"type": "user_message_accepted", "data": {
                             "session_id": session_id, "client_message_id": client_message_id,
                         }})
@@ -4134,7 +4545,8 @@ def create_app(manager: SessionManager) -> FastAPI:
                     elif event.type.value == "turn_end":
                         terminal_status = str((event.data or {}).get("status") or "")
                     if event.type.value in _CHECKPOINTS and not (
-                        event.type.value == "turn_start" and (delivery_turn_id or client_message_id)
+                        event.type.value == "turn_start"
+                        and (delivery_turn_id or (initial_saved and "work_judgment" not in (event.data or {})))
                     ):
                         manager.save(session_id, engine)
                 if delivery_turn_id and terminal_status == "completed" and failure is None:
@@ -4188,13 +4600,25 @@ def create_app(manager: SessionManager) -> FastAPI:
 
         async def claim_turn(*, retry: bool = False, content=None, display=None,
                              client_message_id=None, client_message_digest=None, judgment_selection=None,
-                             protected_authorization=None) -> None:
+                             protected_authorization=None, ephemeral: bool = False,
+                             soul_muted: bool = False) -> None:
             # A new message must not splice into a session that is suspended on an unanswered
             # prompt: it would corrupt the turn history into an illegal tool_calls/user shape
             # (provider 400) AND drop the durable-resume anchor (W3-A0 F1/F2). Refuse before
             # claiming the session so a rejected message leaves no trace. `retry` re-runs an
             # errored tail, not a suspended prompt, so it is never gated.
             if not retry:
+                from ..sessions import session_temporary_mode
+
+                existing_temporary = session_temporary_mode(engine.messages)
+                if existing_temporary is False and ephemeral:
+                    await reject_input(
+                        "Temporary mode is chosen before the first message. Start a new conversation to use it.",
+                        code="client_temporary_mode_locked",
+                    )
+                    return
+                if existing_temporary is not None:
+                    ephemeral = existing_temporary
                 conflict = manager.pending_prompt_conflict(session_id)
                 if conflict is not None:
                     await reject_input(
@@ -4219,7 +4643,9 @@ def create_app(manager: SessionManager) -> FastAPI:
             asyncio.create_task(run_turn(content, retry=retry, display=display, preparation=preparation,
                 client_message_id=client_message_id, client_message_digest=client_message_digest,
                 judgment_selection=judgment_selection,
-                protected_authorization=protected_authorization))
+                protected_authorization=protected_authorization,
+                ephemeral=ephemeral,
+                soul_muted=soul_muted))
 
         received_client_message_id = None
         try:
@@ -4395,9 +4821,23 @@ def create_app(manager: SessionManager) -> FastAPI:
                         continue
                     judgment_selection = message.get("judgment_selection")
                     protected_authorization = message.get("protected_authorization")
-                    if protected_authorization is not None and not isinstance(protected_authorization, dict):
+                    raw_ephemeral = message.get("ephemeral", False)
+                    raw_soul_muted = message.get("soul_muted", False)
+                    if not isinstance(raw_ephemeral, bool):
                         await reject_input(
-                            "Invalid protected_authorization: expected an object.",
+                            "Invalid ephemeral: expected a boolean.",
+                            code="client_ephemeral_invalid",
+                        )
+                        continue
+                    if not isinstance(raw_soul_muted, bool):
+                        await reject_input(
+                            "Invalid soul_muted: expected a boolean.",
+                            code="client_soul_muted_invalid",
+                        )
+                        continue
+                    if protected_authorization is not None and not isinstance(protected_authorization, (dict, list)):
+                        await reject_input(
+                            "Invalid protected_authorization: expected an object or list of objects.",
                             code="KDNA_TASK_PROTECTED_AUTHORIZATION_INVALID",
                         )
                         continue
@@ -4477,7 +4917,9 @@ def create_app(manager: SessionManager) -> FastAPI:
                         await claim_turn(content=content, display=display,
                             client_message_id=raw_client_id, client_message_digest=digest,
                             judgment_selection=judgment_selection,
-                            protected_authorization=protected_authorization)
+                            protected_authorization=protected_authorization,
+                            ephemeral=raw_ephemeral,
+                            soul_muted=raw_soul_muted)
                 else:
                     await reject_input(f"Unknown WebSocket message type: {kind}.",
                                        code="client_message_type_unknown")

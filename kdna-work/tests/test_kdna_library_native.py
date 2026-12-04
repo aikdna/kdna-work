@@ -88,7 +88,18 @@ def test_auto_prefers_native_and_legacy_still_works(tmp_path):
     assert forced_legacy["ok"] is False
     assert "legacy" in forced_legacy["probe"]
 
-    sample = Path(__file__).resolve().parents[1] / "coworker" / "data" / "samples" / "judgment.kdna"
+    # Build a synthetic legacy 0.1.0 .kdna fixture (bundled 0.1.0 judgment.kdna was retired in favor of 0.6.0 Whitepaper).
+    from coworker.tools.kdna import create as legacy_create
+    sample = tmp_path / "legacy-sample.kdna"
+    legacy_built = legacy_create(
+        output_path=str(sample),
+        title="Legacy Fixture",
+        asset_id="kdna:test:legacy-sample",
+        version="0.1.0",
+        highest_question="Keep legacy compatibility?",
+        axioms=["Preserve backward compatibility for existing legacy files."],
+    )
+    assert legacy_built.get("ok") is True, legacy_built
     assert sample.is_file()
     old_auto = library.install(str(sample), validator="auto")
     assert old_auto["ok"] is True, old_auto

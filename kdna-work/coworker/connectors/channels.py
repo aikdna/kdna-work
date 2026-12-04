@@ -30,9 +30,20 @@ import re
 from typing import Any, Optional
 
 from ..secrets import SecretStore
-from .adapters import telegram_inbound_status
+from .adapters import telegram_inbound_available, telegram_inbound_status
 from .descriptors import ConnectorDescriptor, get_descriptor, list_descriptors
 from .setup import connect_connector, connector_list, disconnect_connector
+
+#: Transport metadata per two-way channel (shared contract with desktop Channels UI).
+CHANNEL_TRANSPORTS: dict[str, dict[str, Any]] = {
+    "feishu": {"transport_mode": "websocket", "requires_public_ip": False},
+    "telegram": {"transport_mode": "long_polling", "requires_public_ip": False},
+    "slack": {"transport_mode": "socket_mode", "requires_public_ip": False},
+}
+
+DEFAULT_DM_POLICY = "pairing"
+DEFAULT_SOUL_POLICY = "local_soul"
+DEFAULT_ALLOW_SOUL_EXTRACTION = False
 
 #: The "send a test message" default text. The GUI passes its own translated line through the
 #: SAME sender; the CLI has no locale and uses this.
@@ -404,8 +415,44 @@ def _contacts(secrets: SecretStore, d: ConnectorDescriptor, gateway=None) -> lis
     return out
 
 
+def _channel_inbound_ready(name: str) -> bool:
+    if name == "telegram":
+        return telegram_inbound_available()
+    if name in ("feishu", "slack"):
+        return True
+    return False
+
+
+def _policy_for_row(
+    secrets: SecretStore, name: str, override: Optional[dict[str, Any]] = None
+) -> dict[str, Any]:
+    profile = secrets.get(f"{name}:default") or {}
+    src = override if isinstance(override, dict) else {}
+    raw_dm = str(src.get("dm_policy") or profile.get("dm_policy") or DEFAULT_DM_POLICY).strip().lower()
+    dm_policy = raw_dm if raw_dm in ("pairing", "allowlist") else DEFAULT_DM_POLICY
+    raw_soul = str(src.get("soul_policy") or profile.get("soul_policy") or DEFAULT_SOUL_POLICY).strip().lower()
+    soul_policy = raw_soul if raw_soul in ("local_soul", "mute_soul") else DEFAULT_SOUL_POLICY
+    if "allow_soul_extraction" in src:
+        allow_extract = bool(src["allow_soul_extraction"])
+    elif "allow_soul_extraction" in profile:
+        allow_extract = bool(profile["allow_soul_extraction"])
+    else:
+        allow_extract = DEFAULT_ALLOW_SOUL_EXTRACTION
+    return {
+        "dm_policy": dm_policy,
+        "soul_policy": soul_policy,
+        "allow_soul_extraction": allow_extract,
+    }
+
+
 def channel_row(
-    secrets: SecretStore, d: ConnectorDescriptor, *, entries: Optional[dict] = None, gateway=None
+    secrets: SecretStore,
+    d: ConnectorDescriptor,
+    *,
+    entries: Optional[dict] = None,
+    gateway=None,
+    pending_pairings: Optional[list[dict[str, Any]]] = None,
+    policy: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """One row of the channel surface, generated from the descriptor + the stored profile."""
     entries = entries if entries is not None else {
@@ -439,6 +486,10 @@ def channel_row(
     contacts = _contacts(secrets, d, gateway)
     required = [f.to_dict() for f in d.fields if f.required]
     optional = [f.to_dict() for f in d.fields if not f.required]
+    transport_meta = CHANNEL_TRANSPORTS.get(
+        d.name, {"transport_mode": "websocket", "requires_public_ip": False}
+    )
+    pol = _policy_for_row(secrets, d.name, policy)
     return {
         "name": d.name,
         "title": d.title,
@@ -449,6 +500,13 @@ def channel_row(
         "configured": configured,
         "connected": connected,
         "inbound_status": inbound,
+        "inbound_ready": _channel_inbound_ready(d.name),
+        "transport_mode": str(transport_meta["transport_mode"]),
+        "requires_public_ip": bool(transport_meta["requires_public_ip"]),
+        "pending_pairings": list(pending_pairings or []),
+        "dm_policy": pol["dm_policy"],
+        "soul_policy": pol["soul_policy"],
+        "allow_soul_extraction": pol["allow_soul_extraction"],
         "identity": identity,
         "status": status,
         "status_reason": reason,
@@ -480,11 +538,39 @@ def channel_row(
     }
 
 
-def channel_catalog(secrets: SecretStore, *, gateway=None) -> dict[str, Any]:
+def channel_catalog(
+    secrets: SecretStore,
+    *,
+    gateway=None,
+    pairings_by_channel: Optional[dict[str, list[dict[str, Any]]]] = None,
+    policies_by_channel: Optional[dict[str, dict[str, Any]]] = None,
+    default_dm_target: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
     """Everything the channel surface renders, in one call (one shape for GUI and CLI)."""
     entries = {c["name"]: c for c in connector_list(secrets, gateway=gateway)}
-    rows = [channel_row(secrets, d, entries=entries, gateway=gateway) for d in channel_descriptors()]
-    return {"channels": rows, "unsupported": unsupported_channels()}
+    pairings_map = pairings_by_channel or {}
+    policies_map = policies_by_channel or {}
+    rows = [
+        channel_row(
+            secrets,
+            d,
+            entries=entries,
+            gateway=gateway,
+            pending_pairings=pairings_map.get(d.name) or [],
+            policy=policies_map.get(d.name),
+        )
+        for d in channel_descriptors()
+    ]
+    out: dict[str, Any] = {"channels": rows, "unsupported": unsupported_channels()}
+    if default_dm_target is not None:
+        out["default_dm_target"] = dict(default_dm_target)
+    else:
+        out["default_dm_target"] = {
+            "kind": "super_assistant",
+            "session_id": None,
+            "label": "超级助理",
+        }
+    return out
 
 
 # --------------------------------------------------------------------------- #

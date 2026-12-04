@@ -165,7 +165,9 @@ describe("Wave E frontend integration contracts", () => {
     expect(bars[0].textContent).toContain("2 条判断");
 
     fireEvent.click(screen.getByTestId("turn-attribution-open"));
-    expect(onOpenJudgment).toHaveBeenCalledWith("asset:work:review");
+    expect(onOpenJudgment).toHaveBeenCalledWith(expect.objectContaining({
+      asset_id: "asset:work:review", version: "1.3.0", judgment_ids: ["j1", "j2"],
+    }));
 
     fireEvent.click(screen.getByTestId("turn-attribution-correct"));
     expect(onCorrectJudgment).toHaveBeenCalledWith(
@@ -274,7 +276,27 @@ describe("Wave E frontend integration contracts", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 
     cleanup();
+    // Default OSS (developer_only): collapsed disclosure at bottom, pairing panel not mounted until expanded.
     render(<SettingsView initialTab="channels" />);
+    const disclosure = screen.getByTestId("companion-edge-dev-disclosure") as HTMLDetailsElement;
+    expect(disclosure.open).toBe(false);
+    expect(screen.queryByTestId("mobile-pairing-panel")).toBeNull();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+
+    cleanup();
+    // Ready state: MobilePairingPanel mounts openly on Channels tab with single h1.
+    render(
+      <SettingsView
+        initialTab="channels"
+        companionEdge={{
+          state: "ready",
+          show_sidebar_entry: true,
+          show_assistant_phone_tab: true,
+          edge_mode: "sealed",
+          notice: null,
+        }}
+      />,
+    );
     const panel = await screen.findByTestId("mobile-pairing-panel");
     expect(await screen.findByTestId("desktop-identity-fingerprint")).toBeTruthy();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
@@ -341,6 +363,13 @@ describe("Wave E frontend integration contracts", () => {
         onOpenSession={vi.fn()}
         onOpenChannels={vi.fn()}
         phoneDevices={<div data-testid="phone-connections">PhoneConnections</div>}
+        companionEdge={{
+          state: "ready",
+          show_sidebar_entry: true,
+          show_assistant_phone_tab: true,
+          edge_mode: "sealed",
+          notice: null,
+        }}
       />,
     );
 
@@ -350,6 +379,19 @@ describe("Wave E frontend integration contracts", () => {
     expect(await screen.findByTestId("desktop-identity-fingerprint")).toBeTruthy();
     expect(pairing.textContent || "").not.toContain("已连接");
     expect(pairing.querySelector('input[type="text"]')).toBeNull();
+
+    // Default OSS developer_only suppresses phoneDevices / MobilePairingPanel banners in TasksView.
+    cleanup();
+    render(
+      <TasksView
+        onOpenSession={vi.fn()}
+        onOpenChannels={vi.fn()}
+        phoneDevices={<div data-testid="phone-connections">PhoneConnections</div>}
+      />,
+    );
+    expect(screen.getByTestId("remote-channels")).toBeTruthy();
+    expect(screen.queryByTestId("phone-connections")).toBeNull();
+    expect(screen.queryByTestId("mobile-pairing-panel")).toBeNull();
   });
 
   it("Pillar E4: TaskDetailView renders workspace_active mode and adopted coordinates cleanly", async () => {

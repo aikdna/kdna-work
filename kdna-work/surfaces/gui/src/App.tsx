@@ -5,7 +5,8 @@ import { useTurnTiming } from "./useTurnTiming";
 import { revealResponseError } from "./responseDock";
 import { conversationVoiceOwner, voiceConversation, VOICE_TEST_OWNER } from "./dictationDraft";
 import {applyToolProposal, applyToolStarted, applyToolCompletion, settleUnfinishedTools, RECONNECT_DELAYS} from "./sessionRecovery";
-import { turnInputText } from "./humanize";
+import { displaySessionTitle, turnInputText } from "./humanize";
+import { MODELS_CHANGED } from "./modelEvents";
 import {AssistantActivity, assistantActivity, type AssistantPending} from "./components/AssistantActivity";
 import {AssistantProjectUpdates} from "./components/AssistantProjectUpdates";
 import { AssistantEntryState, AssistantSessionPanel } from "./components/AssistantWorkspace";
@@ -38,9 +39,12 @@ import { isModelUnavailableAssistantTask } from "./components/AssistantTaskDetai
 import { AssistantPreferences, SuperAssistantNaming, SuperAssistantView } from "./components/SuperAssistantView";
 import {
   announceInboxUnlock,
-  openAssistantConversation, isAssistantSession, isProjectEmployeeSession,
+  openAssistantConversation, knownAssistantConversation, isAssistantSession, isProjectEmployeeSession,
   finalizeAutomationRun,
+  DEFAULT_PRODUCT_CAPABILITIES,
+  getCapabilities,
   getHealth,
+  type ProductCapabilities,
   getProjects,
   getRecentWorkspaces,
   getSessionMessages,
@@ -59,6 +63,7 @@ import {
   ASSISTANT_CONTEXT_CHANGED,
   connectEvents,
   getSettings,
+  setDefaultModel,
   getPersonas,
   getInbox,
   isPermissionMode,
@@ -100,8 +105,10 @@ import type {
   Attachment,
   Item,
   ApprovalDecision,
+  PersonalContextTrace,
   PromptIdentity,
   PromptKind,
+  ReadTrace,
   SessionInfo,
   SessionUsage,
   TodoItem,
@@ -114,18 +121,26 @@ import { isProjectScoped } from "./personaScope";
 import { baseName } from "./paths";
 import { parseSessionTimestamp } from "./timestamps";
 import { usableSpaces } from "./recentSpaces";
-import { appendUserTurn, itemsFromMessages, modelSwitchText, normalizeTurnKdna } from "./itemsFromMessages";
+import {
+  appendUserTurn,
+  itemsFromMessages,
+  modelSwitchText,
+  normalizePersonalContextTrace,
+  normalizeReadTrace,
+  normalizeTurnKdna,
+} from "./itemsFromMessages";
 import { addTurnUsage, applySessionLimits, applyTurnRouting, emptyUsage, usageFromMessages } from "./usage";
 import { streamMode } from "./streamGate";
 import { InboxItemCard } from "./components/InboxItemCard";
 import { isTauri, platformOS, startWindowDrag, takePendingOpenKdna, type ClaimedKdnaFile } from "./tauri";
 import { Icon } from "./components/Icon";
 import { BRAND_FINISH_DURATION_MS, BrandMark } from "./components/BrandMark";
-import { Sidebar } from "./components/Sidebar";
+import { NotificationBellMenu, Sidebar } from "./components/Sidebar";
 import { ThinkingBlock, Transcript } from "./components/Transcript";
 import { Composer, type ComposerDraft } from "./components/Composer";
 import { setComposerTextDraftOwner, WorkTextDraft } from "./composerTextDraft";
 import { WorkJudgmentControl } from "./components/WorkJudgmentControl";
+import { useKdnaJourneyPreview } from "./components/KdnaJourneyPreview";
 import { taskJudgmentErrorKey } from "./components/TaskJudgmentPicker";
 import { Markdown,ArtifactOpenContext } from "./components/Markdown";
 import { SearchModal } from "./components/SearchModal";
@@ -136,29 +151,30 @@ import {
   type WorkspaceAutonomyMode,
 } from "./components/CommandPalette";
 import { QuickCaptureModal, useQuickCaptureShortcut } from "./components/QuickCaptureModal";
+import { ChatHistoryMemoryDrawer, type ChatDrawerTab } from "./components/ChatHistoryMemoryDrawer";
+import { createNote, createUnifiedMemory } from "./api/soulMemoryNotes";
 import { FeedbackToJudgmentSheet } from "./components/FeedbackToJudgmentSheet";
 import { listTurnCheckpoints, type TurnCheckpoint } from "./api/turnCheckpoints";
 import type { AssetTaskRerunPayload } from "./api/kdnaFeedback";
 import { SessionIntro } from "./components/SessionIntro";
-import { TaskStarters } from "./components/TaskStarters";
+import { AssistantWelcome } from "./components/AssistantWelcome";
 import type { RailMode } from "./components/RailModeSwitch";
 import { CreateKdnaModal, type CreateSource } from "./components/CreateKdnaModal";
 import { FolderGate } from "./components/FolderGate";
 import { Onboarding } from "./components/Onboarding";
 import { ScheduledView } from "./components/ScheduledView";
-import { RightRail, type RailViewId } from "./components/RightRail";
+import { RightRail, type RailArtifactIntent, type RailViewId } from "./components/RightRail";
 import { HudPanel } from "./components/HudPanel";
 import { ResidentHead } from "./components/ResidentHead";
 import { HudFactsProvider } from "./hudFacts";
 import { TurnHistoryMenu, buildTurnIndex } from "./components/TurnHistoryMenu";
 import { SUBAGENT_TOOL, TurnProgress } from "./components/TurnProgress";
-import { TurnCostMeter } from "./components/TurnCostMeter";
-import { getSessionLimits, updateSessionLimits } from "./api/routingAndLimits";
+import { getSessionLimits } from "./api/routingAndLimits";
 import { useKdnaFact } from "./useKdnaFact";
 import { IntegrationsView } from "./components/IntegrationsView";
 import { kdnaNavigationView, type KdnaNavigationView } from "./components/KdnaNavigationModel";
-import { KdnaPanel } from "./components/KdnaPanel";
-import { useKdnaJourneyPreview } from "./components/KdnaJourneyPreview";
+import { KdnaPanel, type CreationStudioSeed } from "./components/KdnaPanel";
+import { useReaderViewStyle } from "./components/KdnaEmbeddedReader";
 import { SettingsView, type SetTab } from "./components/SettingsView";
 import { PersonaView } from "./components/PersonaView";
 import { AuditView } from "./components/AuditView";
@@ -166,7 +182,9 @@ import { InboxView } from "./components/InboxView";
 import { GoalsView } from "./components/GoalsView";
 import { EmployeeRosterView } from "./components/EmployeeRosterView";
 import { EmployeeView, type EmployeeRecordReading } from "./components/EmployeeView";
+import { ProjectMemberComposer } from "./components/ProjectMemberComposer";
 import { EmployeePanel } from "./components/EmployeePanel";
+import { ProjectHomePanel } from "./components/ProjectHomePanel";
 import { projectArtifactsOf } from "./projectArtifacts";
 import { DEFAULT_START_STRATEGY, memberOf, startableTasksOf, subjectOfProjectDetail,
          type ProjectTaskLike, type StartStrategy, type RecordTarget } from "./projectBoard";
@@ -176,7 +194,11 @@ import { LoginWall } from "./components/LoginWall";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { UpdateCenter } from "./components/UpdateCenter";
 import { isKdnaFileName, listenPendingOpenKdna, readDroppedKdnaFiles } from "./openFile";
-import type { ExternalReaderOpenInput, StartTaskJudgmentOptions } from "./components/KdnaEmbeddedReader/kdnaReaderTypes";
+import {
+  KDNA_CLOSE_RECENT_EVENT,
+  type ExternalReaderOpenInput,
+  type StartTaskJudgmentOptions,
+} from "./components/KdnaEmbeddedReader/kdnaReaderTypes";
 import { ApprovalCard, type PlannedJudgmentTarget } from "./components/ApprovalCard";
 import { DirectoryRequestCard } from "./components/DirectoryRequestCard";
 import { PlanCard } from "./components/PlanCard";
@@ -387,6 +409,8 @@ function wallAccountSubject(status: WallStatus | null): string | undefined {
 
 export function App() {
   const { t } = useTranslation();
+  // Keep Reader/workspace View Style (4 Light + 4 Dark presets) synced on app mount.
+  useReaderViewStyle();
   const [workspace, setWorkspace] = useState<string | null>(null);
   const [showGate, setShowGate] = useState(false);
   // Health records this value; account admission restores it before connecting a session.
@@ -403,7 +427,10 @@ export function App() {
   // honest "Loading models…" chip (a hardcoded default presented a model the
   // backend never confirmed — the "preloaded GPT" false claim).
   const [model, setModel] = useState("");
+  const modelRef = useRef("");
+  modelRef.current = model;
   const [configuredDefaultModel, setConfiguredDefaultModel] = useState("");
+  const configuredDefaultModelRef = useRef("");
   const [emptyModelDraft, setEmptyModelDraft] = useState<{ owner: string; sessionId: string }>();
   const [models, setModels] = useState<string[]>([]);
   const [modelLabels, setModelLabels] = useState<Record<string, string>>({});
@@ -424,6 +451,7 @@ export function App() {
   const [pendingMode, setPendingMode] = useState<string | null>(null);
   const modeRequest = useRef<{ id: string; sessionId: string } | null>(null);
   const [modeError, setModeError] = useState<string | null>(null);
+  const [modeCheckingSlow, setModeCheckingSlow] = useState(false);
   const [modeConnectionEpoch, setModeConnectionEpoch] = useState(0);
   const reconnectState=useRef({key:"",attempts:0,seenReady:false});
   const [reconnecting,setReconnecting]=useState(false);
@@ -472,6 +500,9 @@ export function App() {
   // Resolve account access before session-specific requests or entry dialogs.
   const [wallGate, setWallGate] = useState<boolean | null>(null);
   const [wallStatusSnapshot, setWallStatusSnapshot] = useState<WallStatus | null>(null);
+  const [productCapabilities, setProductCapabilities] = useState<ProductCapabilities>(
+    DEFAULT_PRODUCT_CAPABILITIES,
+  );
   const wallGateRef = useRef<boolean | null>(wallGate);
   wallGateRef.current = wallGate;
   const [wallChecking, setWallChecking] = useState(true);
@@ -582,17 +613,73 @@ export function App() {
   // 下游（内容列／右栏／输入框位置）**一律读归一后的 `surface`** ⇒ 复用同一条会话路径，
   // 不复制第二套渲染、也不给共用面加分支（普通会话 `rawSurface === surface`，零差异）。
   const surface = rawSurface === "employee" ? "session" : rawSurface;
+  const lastWorkRawSurfaceRef = useRef<typeof rawSurface>("session");
+  useEffect(() => {
+    if (rawSurface !== "kdna") {
+      lastWorkRawSurfaceRef.current = rawSurface;
+    }
+  }, [rawSurface]);
   const restoreAssistantOnBoot = useRef(surface === "super-assistant");
   // Library deep-link into the KDNA home's library sub-view (owner calibration:
   // the library lives under the KDNA home, not as a parallel surface).
   // `memberId`：点**员工行**时带上 ⇒ 进"员工界面"（Owner 20:5x 定稿：点员工＝一个人＋一条流）。
   const [projectSelection, setProjectSelection] = useState<{id: string; taskId?: string; memberId?: string} | null>(null);
   const [kdnaVisited, setKdnaVisited] = useState(false);
+  const kdnaVisitedRef = useRef(false);
+  kdnaVisitedRef.current = kdnaVisited;
+  const [kdnaStudioSeed, setKdnaStudioSeed] = useState<CreationStudioSeed | null>(null);
+  const openCreationStudioWithSeed = useCallback((seed?: CreationStudioSeed | null) => {
+    if (!kdnaVisitedRef.current && seed?.startingPath) {
+      setKdnaStudioSeed(seed);
+    }
+    setSurface("kdna");
+  }, []);
+  useEffect(() => {
+    const onOpenStudio = (event: Event) => {
+      const detail = (event as CustomEvent<CreationStudioSeed>).detail;
+      openCreationStudioWithSeed(detail);
+    };
+    window.addEventListener("coworker:open-creation-studio", onOpenStudio);
+    return () => window.removeEventListener("coworker:open-creation-studio", onOpenStudio);
+  }, [openCreationStudioWithSeed]);
   const [kdnaAssetRequest, setKdnaAssetRequest] = useState<{ key: number; path?: string; documentId?: string; view?: KdnaNavigationView; scope?: string }>({ key: 0 });
-  const [kdnaCurrentView, setKdnaCurrentView] = useState("home");
+  const [kdnaCurrentView, setKdnaCurrentView] = useState("manage");
   const [kdnaRecent, setKdnaRecent] = useState<{ scope: string; assets: {path: string; name: string}[] }>({scope: "", assets: []});
   const [kdnaLibraryKey, setKdnaLibraryKey] = useState(0);
-  const [kdnaBrowseRequest, setKdnaBrowseRequest] = useState({key: 0, scope: ""});
+  const [kdnaSoulKey, setKdnaSoulKey] = useState(0);
+  const [kdnaSoulFocusTopic, setKdnaSoulFocusTopic] = useState<{ key: number; topicId: string | null } | null>(null);
+  const [kdnaReaderTabCount, setKdnaReaderTabCount] = useState(0);
+  const [soulCandidateCount, setSoulCandidateCount] = useState(0);
+  const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
+  const [chatDrawerTab, setChatDrawerTab] = useState<ChatDrawerTab>("history");
+  const openChatDrawer = useCallback((tab: ChatDrawerTab = "history") => {
+    setChatDrawerTab(tab);
+    setChatDrawerOpen(true);
+  }, []);
+  const openSoulScreen = useCallback((topicId?: string | null) => {
+    const resolvedTopic = typeof topicId === "string" && topicId.trim() ? topicId.trim() : null;
+    setKdnaSoulKey((k) => k + 1);
+    setKdnaSoulFocusTopic((prev) => ({ key: (prev?.key ?? 0) + 1, topicId: resolvedTopic }));
+    setSurface("kdna");
+  }, []);
+  const [kdnaReaderJump, setKdnaReaderJump] = useState<{
+    key: number;
+    assetId: string;
+    version?: string;
+    judgmentId?: string | null;
+    title?: string;
+  } | null>(null);
+  const kdnaReaderJumpId = useRef(0);
+  const openCitationInReader = useCallback(
+    (target: { assetId: string; version?: string; judgmentId?: string | null; title?: string }) => {
+      setKdnaReaderJump({
+        key: ++kdnaReaderJumpId.current,
+        ...target,
+      });
+      setSurface("kdna");
+    },
+    [],
+  );
   // Onboarding「判断生效」时刻: bump → KdnaPanel auto-runs loadSample (the same
   // chain the "Load sample" welcome button drives) after the user clicks the
   // first-session guide card. Activation still needs the explicit confirm gate.
@@ -650,6 +737,17 @@ export function App() {
   // independence is an acceptance criterion, not an implementation detail (spec §5.2). It starts
   // closed, like every other overlay in this shell, and remembers nothing between sessions.
   const [hudOpen, setHudOpen] = useState(false);
+  const [judgmentPanelSession, setJudgmentPanelSession] = useState<string | null>(null);
+  const judgmentPanelOpen = judgmentPanelSession === sessionId;
+  const judgmentPanelToggle = useRef<HTMLButtonElement>(null);
+  const judgmentPanelClose = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (judgmentPanelOpen) judgmentPanelClose.current?.focus({ preventScroll: true });
+  }, [judgmentPanelOpen, rawSurface]);
+  const closeJudgmentPanel = () => {
+    setJudgmentPanelSession(null);
+    judgmentPanelToggle.current?.focus({ preventScroll: true });
+  };
   const [assistantActionsTarget, setAssistantActionsTarget] = useState<HTMLDivElement | null>(null);
   const [recordResponseTarget, setRecordResponseTarget] = useState<HTMLDivElement | null>(null);
   useEffect(() => { if (!railHidden) setHudOpen(false); }, [railHidden]);
@@ -659,8 +757,7 @@ export function App() {
   // from the same handle, remembered per device — and the button that used to toggle it is the
   // panel's maximize instead (Codex's shape: the panel takes everything right of the sidebar).
   const [artifactPreviewOpen, setArtifactPreviewOpen] = useState(false);
-  const [projectViewOpen,setProjectViewOpen]=useState(false);
-  const wideRailView=artifactPreviewOpen||projectViewOpen;
+  const wideRailView=artifactPreviewOpen;
   const [railPreferredWidth, setRailPreferredWidth] = useState<number>(readRailWidth);
   const [previewPreferredWidth, setPreviewPreferredWidth] = useState<number | null>(() => {
     try {
@@ -752,12 +849,28 @@ export function App() {
   // definitive "nothing injected this turn".
   const [turnKdna, setTurnKdna] = useState<TurnKdna | null>(null);
   const [kdnaPerTurnKnown, setKdnaPerTurnKnown] = useState(false);
-  // The same fact, readable at the instant a message is committed (step 6 / D7 ①): the
-  // answer has to wear the judgment of the turn that PRODUCED it, and `setItems` inside the
-  // socket handler must not read a stale render's state to decide that. Cleared at the top
-  // of every turn_start, so a turn that carried nothing never inherits the previous turn's
-  // identity — that inheritance was exactly the false claim D7 wants gone.
   const turnKdnaRef = useRef<TurnKdna | null>(null);
+  const [liveReadTrace, setLiveReadTrace] = useState<ReadTrace | null>(null);
+  const [livePersonalContextTrace, setLivePersonalContextTrace] = useState<PersonalContextTrace | null>(null);
+  const liveReadTraceRef = useRef<ReadTrace | null>(null);
+  const livePersonalContextTraceRef = useRef<PersonalContextTrace | null>(null);
+  const setTurnReadTrace = (next: ReadTrace | null) => {
+    liveReadTraceRef.current = next;
+    setLiveReadTrace(next);
+  };
+  const setTurnPersonalContextTrace = (next: PersonalContextTrace | null) => {
+    livePersonalContextTraceRef.current = next;
+    setLivePersonalContextTrace(next);
+  };
+  const [temporarySession, setTemporarySession] = useState<string | null>(null);
+  const ephemeral = temporarySession === sessionId;
+  const [mutedSoulSession, setMutedSoulSession] = useState<string | null>(null);
+  const soulMuted = mutedSoulSession === sessionId;
+  const toggleSoulMuted = () => setMutedSoulSession(current => current === sessionId ? null : sessionId);
+  const ephemeralRef = useRef(false);
+  ephemeralRef.current = ephemeral;
+  const soulMutedRef = useRef(false);
+  soulMutedRef.current = soulMuted;
   // Attach the turn's judgment to the answer it belongs to. `turnKdnaRef` is written only by
   // turn_start (never by a fetch), so an item built here can only claim what the engine said.
   const withTurnKdna = <T extends { kind: "assistant" }>(item: T): T =>
@@ -828,7 +941,7 @@ export function App() {
       // keeps whatever meaning the surface underneath already gave it.
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "i") {
         e.preventDefault();
-        const trigger = Array.from(document.querySelectorAll<HTMLButtonElement>('.main-chat [data-testid="hud-toggle"], .main-chat #assistant-tab-plans')).find(button => button.getClientRects().length > 0);
+        const trigger = Array.from(document.querySelectorAll<HTMLButtonElement>('.main-chat [data-testid="hud-toggle"], .main-chat #assistant-card-toggle, .main-chat #assistant-tab-plans')).find(button => button.getClientRects().length > 0);
         trigger?.click();
       }
       // ⌘. / Ctrl+. — macOS standard out-of-band emergency stop shortcut.
@@ -843,8 +956,10 @@ export function App() {
   // Deep links into the panel (D6 rev): a caller does not just un-hide the rail, it names the
   // TAB that answers its question — "what can this session touch" → 审查, "which folder does it
   // work in" → 文件. The key drives both the tab focus and the view's own expand+scroll.
-  const [sourceArtifact,setSourceArtifact]=useState<{sessionId:string;path:string;key:number;context:string}>();
+  const [sourceArtifact,setSourceArtifact]=useState<RailArtifactIntent&{context:string}>();
   const [projectPage,setProjectPage]=useState<{id:string;taskId?:string;recordSessionId?:string;title?:string;openKey?:number;judgmentIntent?:ProjectJudgmentIntent}|null>(null);
+  const projectPageSequence=useRef(0);
+  const projectPanelOrigin=useRef<HTMLElement|null>(null);
   const [employeeRecordSelection,setEmployeeRecordSelection]=useState<(RecordTarget & {key:number;account:string})|undefined>();
   const employeeRecordSequence=useRef(0);
   const focusTabContext = useRef("");
@@ -861,7 +976,16 @@ export function App() {
   const projectReadingKey=JSON.stringify([assistant.snapshot?.context||"",projectPage?.id||""]);
   if(projectPage&&!projectReadings.current.has(projectReadingKey))projectReadings.current.set(projectReadingKey,{current:{}});
   const openProjectPage=(id:string,taskId?:string,recordSessionId?:string,judgmentIntent?:ProjectJudgmentIntent)=>{
-    setProjectPage(current=>({id,taskId,recordSessionId,judgmentIntent,openKey:(current?.openKey||0)+1,title:current?.id===id?current.title:undefined}));setEmployeePanelOpen(false);focusRailTab("project");
+    if (!projectPage) projectPanelOrigin.current=document.activeElement instanceof HTMLElement?document.activeElement:null;
+    const openKey=++projectPageSequence.current;
+    setProjectPage(current=>({id,taskId,recordSessionId,judgmentIntent,openKey,title:current?.id===id?current.title:undefined}));
+    setRailOpen(false);
+  };
+  const closeProjectPage=()=>{
+    setProjectPage(null);
+    const origin = projectPanelOrigin.current;
+    const fallback = document.querySelector<HTMLButtonElement>(".main-chat [data-testid='hud-toggle']");
+    (origin?.isConnected && origin.getClientRects().length ? origin : fallback)?.focus({preventScroll:true});
   };
   const openJudgmentTarget = ({ projectId, taskId, expectedAssignee, expectedAttempt, reference }: PlannedJudgmentTarget) =>
     openProjectPage(projectId, taskId, undefined, { assignee: expectedAssignee, attempt: expectedAttempt, reference });
@@ -921,6 +1045,7 @@ export function App() {
     if (wallGate || !accountReady) {
       setPaletteOpen(false);
       setQuickCaptureOpen(false);
+      setChatDrawerOpen(false);
     }
   }, [wallGate, accountReady]);
   useEffect(() => {
@@ -1124,7 +1249,8 @@ export function App() {
   const selectedEmployeeId = selectedEmployeeTask?.assignee || projectSelection?.memberId
     || employeeDetail?.members.find(member => member.role === "coordinator" || member.kind === "coordinator")?.id;
   const selectedEmployee = memberOf(employeeDetail, selectedEmployeeId);
-  const employeeWritable = !!selectedEmployee && selectedEmployee.conversation_writable !== false
+  const managedEmployee = employeeDetail?.assistant_managed === true;
+  const employeeWritable = !!selectedEmployee && !managedEmployee && selectedEmployee.conversation_writable !== false
     && !["paused", "archived"].includes(employeeDetail?.project.status || "")
     && !["paused", "ended", "archived"].includes(selectedEmployee?.status || "");
   const memberBinding=useMemberConversation(assistant.snapshot?.context||"",projectSelection?.id||"",selectedEmployeeId||"",accountReady&&rawSurface==="employee"&&!!selectedEmployee,employeeWritable);
@@ -1216,33 +1342,18 @@ export function App() {
     }).finally(()=>{if(work===previewWork.current)work.stopping=false;});
   };
 
-  // All roles keep their input in the shared central column.
-  // 员工面的**面板**（任务清单/他手上的活 → 产物 → 更多）：Owner 22:5x 定它的位置＝**内容区自己的一列**，
-  // 不占最右边那个共享显示区。可收起（收起后内容区右上角留一颗展开钮）。
-  const [employeePanelOpen, setEmployeePanelOpen] = useState(true);
+  const managedMessageScope = rawSurface === "employee" && managedEmployee && selectedEmployee
+    ? `${employeeDetail.project.id}#${selectedEmployee.id}#messages` : "";
+  const canMessageManagedMember = accountReady && employeeDetail?.project.status === "active" &&
+    selectedEmployee?.status === "active" && !selectedEmployee.archived;
+  const projectPanelSurface=useRef(rawSurface);
   useEffect(() => {
-    const width = document.querySelector(".employee-chat")?.getBoundingClientRect().width ?? 0;
-    setEmployeePanelOpen(rawSurface === "employee" && railHidden && (width === 0 || width > 800));
-  }, [rawSurface, projectSelection?.id, projectSelection?.memberId]);
-  // Preview and narrow content give priority to the transcript. A deliberate header
-  // toggle can still open the overview as a dialog; only a subsequent resize closes it.
-  useEffect(() => {
-    if (rawSurface === "employee" && !railHidden) setEmployeePanelOpen(false);
-  }, [rawSurface, railHidden]);
-  useEffect(() => {
-    if (rawSurface !== "employee" || typeof ResizeObserver === "undefined") return;
-    const column = document.querySelector(".employee-chat");
-    if (!column) return;
-    let previousWidth = -1;
-    const measure = () => {
-      const width = column.getBoundingClientRect().width;
-      if (width > 0 && width !== previousWidth && width <= 800) setEmployeePanelOpen(false);
-      previousWidth = width;
-    };
-    measure();
-    const observer = new ResizeObserver(measure); observer.observe(column);
-    return () => observer.disconnect();
-  }, [rawSurface]);
+    const leavingMember=projectPanelSurface.current==="employee"&&rawSurface!=="employee";
+    projectPanelSurface.current=rawSurface;
+    if (rawSurface==="employee") setProjectPage(current=>current?.id===projectSelection?.id ? current : null);
+    else if (rawSurface!=="session"||leavingMember) setProjectPage(null);
+  },[rawSurface,projectSelection?.id]);
+  useEffect(()=>{if(!railHidden&&rawSurface==="employee")setProjectPage(null);},[railHidden,rawSurface]);
   const projectDetailEpoch=useRef(0);
   const projectDetailOwner=JSON.stringify([assistant.snapshot?.context||"",projectSelection?.id||""]);
   const projectDetailOwnerRef=useRef(projectDetailOwner);
@@ -1302,6 +1413,17 @@ export function App() {
   const [sessionInbox, setSessionInbox] = useState<InboxItem[]>([]);
   const [inboxLoading,setInboxLoading]=useState(true);
   const [promptError, setPromptError] = useState<string | null>(null);
+  const [submittingApproval, setSubmittingApproval] = useState<PromptIdentity>();
+  const approvalReply = useRef<{ prompt: PromptIdentity; timer: number }>();
+  const clearApprovalReply = useCallback((prompt?: PromptIdentity) => {
+    const pending = approvalReply.current;
+    if (!pending || (prompt && !samePrompt(prompt, pending.prompt))) return;
+    window.clearTimeout(pending.timer);
+    approvalReply.current = undefined;
+    setSubmittingApproval(undefined);
+  }, []);
+  useEffect(() => { clearApprovalReply(); }, [sessionId, clearApprovalReply]);
+  useEffect(() => () => window.clearTimeout(approvalReply.current?.timer), []);
   const rejectedPrompt = useRef<PromptIdentity | undefined>(undefined);
   const acceptedPrompts = useRef({ sessionId, ids: new Set<string>() });
   if (acceptedPrompts.current.sessionId !== sessionId)
@@ -1319,7 +1441,7 @@ export function App() {
   const inboxLoad = useRef(0);
   const sessionEntryReadyRef = useRef(false);
   const refreshPending = useCallback(async (userInitiated=false) => {
-    if (!sessionEntryReadyRef.current) return;
+    if (!sessionEntryReadyRef.current || currentSessionId.current !== sessionId) return;
     const request = ++inboxLoad.current;
     setInboxLoading(true);
     try {
@@ -1518,8 +1640,41 @@ export function App() {
   // automatic re-verification impossible (V's harness saw the dialog and could not answer it).
   const [abandonPending, setAbandonPending] =
     useState<AbandonOutbox | null>(null);
+  const MESSAGE_ACK_TIMEOUT_MS = 8000;
   const pendingUserEchoRef = useRef<{ sessionId: string; item: Extract<Item, { kind: "user" }> } | null>(null);
-  const pendingSubmission=useRef<{sessionId:string;submission:UserSubmission;item:Extract<Item,{kind:"user"}>;settle:(accepted:boolean)=>void}|null>(null);
+  const pendingSubmission = useRef<{
+    sessionId: string;
+    submission: UserSubmission;
+    item: Extract<Item, { kind: "user" }>;
+    settle: (accepted: boolean) => void;
+    timer?: ReturnType<typeof setTimeout>;
+  } | null>(null);
+  const markSubmissionUnconfirmed = (id: string) => {
+    setItems((previous) =>
+      previous.map((item) =>
+        item.kind === "user" && item.clientMessageId === id && item.delivery !== undefined
+          ? { ...item, delivery: "unconfirmed" }
+          : item,
+      ),
+    );
+  };
+  const failPendingSubmission = (pending: NonNullable<typeof pendingSubmission.current>) => {
+    if (pending.timer) {
+      clearTimeout(pending.timer);
+      pending.timer = undefined;
+    }
+    markSubmissionUnconfirmed(pending.submission.id);
+    pending.settle(false);
+  };
+  useEffect(
+    () => () => {
+      if (pendingSubmission.current?.timer) {
+        clearTimeout(pendingSubmission.current.timer);
+        pendingSubmission.current.timer = undefined;
+      }
+    },
+    [],
+  );
   // J1 (930 line 05): does THIS session's backend implement the 2026-09-25 durable message-receipt
   // contract? The `ready` frame is the capability probe — a backend that never publishes
   // `accepted_client_message_ids` also never broadcasts `user_message_accepted`, so a receipt that
@@ -1618,13 +1773,27 @@ export function App() {
   // ordinary tasks (`key` used to be the constant "ordinary-composer"), so switching away and
   // back cleared the draft. The full live slots retain attachments and other transient fields.
   const composerDrafts=useRef<{owner:string;scope:string;buckets:Map<string,Map<string,WorkTextDraft>>}>({owner:"",scope:"",buckets:new Map()});
+  const clearDraftJudgment = useCallback((targetSid?: string) => {
+    const sid = targetSid || currentSessionId.current;
+    if (!sid) return;
+    for (const rows of composerDrafts.current.buckets.values()) {
+      const entry = rows.get(sid);
+      if (entry?.current?.judgment) {
+        entry.current = { ...entry.current, judgment: undefined };
+      }
+    }
+  }, []);
   const wipeDraftProtectedAuth = useCallback((targetSid?: string) => {
     const sid = targetSid || currentSessionId.current;
     if (!sid) return;
     for (const rows of composerDrafts.current.buckets.values()) {
       const entry = rows.get(sid);
-      if (entry?.current?.judgment?.protectedAuthorization) {
-        const { protectedAuthorization: _wiped, ...rest } = entry.current.judgment;
+      if (entry?.current?.judgment?.protectedAuthorization || entry?.current?.judgment?.protectedAuthorizations) {
+        const {
+          protectedAuthorization: _wiped,
+          protectedAuthorizations: _wipedMany,
+          ...rest
+        } = entry.current.judgment;
         entry.current = { ...entry.current, judgment: rest };
       }
     }
@@ -1643,9 +1812,11 @@ export function App() {
   const workJudgment = workJudgmentSession?.sessionId === sessionId && workJudgmentSession.owner === draftOwner
     ? workJudgmentSession : undefined;
   const [workReadRequest, setWorkReadRequest] = useState<{ sessionId: string; owner: string; key: number }>();
-  const openWorkJudgment = () => setWorkReadRequest(request => ({
-    sessionId, owner: draftOwner, key: (request?.key ?? 0) + 1,
-  }));
+  const openWorkJudgment = () => {
+    setHudOpen(false);
+    setJudgmentPanelSession(sessionId);
+    setWorkReadRequest(request => ({ sessionId, owner: draftOwner, key: (request?.key ?? 0) + 1 }));
+  };
   const projectAssistantSurface = rawSurface === "project-assistant";
   const projectAssistantLoginDraft=useRef<ComposerDraft|null>(null);
   const projectAssistantDraft = useRef<{owner:string;draft:{current:ComposerDraft}}>({owner:draftStorageOwner,draft:{current:{text:"",attachments:[]}}});
@@ -1718,7 +1889,11 @@ export function App() {
         accountAccess.current === access && access.ready && wallIdentity.current === verifiedDraftSubject);
       const receipt = draftReceipts.current;
       const receiptSession = employeeSlot ? employeeSessionId : sessionId;
-      if (receipt?.access === accountAccess.current && receipt.sessionId === receiptSession) {
+      if (employeeSlot && managedMessageScope && employeeDetail?.project.messages) {
+        const keys = employeeDetail.project.messages.flatMap(row =>
+          row.frm === "user" && row.to === selectedEmployee?.id && row.refs?.request_key ? [row.refs.request_key] : []);
+        composerDraft.observeReceipts(managedMessageScope, new Set(keys), true);
+      } else if (receipt?.access === accountAccess.current && receipt.sessionId === receiptSession) {
         composerDraft.observeReceipts(receiptSession, receipt.ids, receipt.ready);
       }
     }
@@ -1747,6 +1922,7 @@ export function App() {
     transcriptHistory.current={account:current.account,generation:current.generation+1,sessionId:null};
   },[]);
   const [assistantOpenError, setAssistantOpenError] = useState(false);
+  const assistantOpenRequest=useRef<number|null>(null);
   const assistantNeedsName = assistant.snapshot?.authenticated === true && !assistant.snapshot.identity;
   // D1 (owner decision 2026-09-16): the FIRST screen never asks the user to configure a
   // folder. Only a project-scoped persona gates — and that gate is about PROJECT BINDING,
@@ -1770,6 +1946,20 @@ export function App() {
     !onboarding && !folderGateNeeded && !assistantNeedsName && !assistant.pending && (rawSurface!=="employee" || (employeeWritable && memberBinding.status==="ready" && employeeSessionId===sessionId));
   const sessionEntryReady = sessionConnectionReady && (surface === "session" || projectAssistantReady);
   sessionEntryReadyRef.current = sessionEntryReady;
+  const sessionSurfaceVisible = (rawSurface === "session" || rawSurface === "employee") && surface !== "kdna";
+  useEffect(() => {
+    setModeCheckingSlow(false);
+    const checking =
+      sessionSurfaceVisible &&
+      sessionConnectionReady &&
+      !assistantConversation &&
+      !modeError &&
+      !pendingMode &&
+      (!modeReady || confirmedModeSession.current !== sessionId);
+    if (!checking) return;
+    const timer = window.setTimeout(() => setModeCheckingSlow(true), 2500);
+    return () => window.clearTimeout(timer);
+  }, [sessionSurfaceVisible, sessionConnectionReady, assistantConversation, modeError, pendingMode, modeReady, sessionId]);
   useEffect(() => {
     if (!sessionEntryReady) return;
     try { localStorage.setItem(LAST_CONVERSATION_KIND_KEY, assistantConversation ? "assistant" : "ordinary"); }
@@ -1785,10 +1975,12 @@ export function App() {
   // Latched so a later reconnect never replays the splash.
   const [bootFinale, setBootFinale] = useState(false);
   const finaleStarted = useRef(false);
+  const memberReadingId = managedMessageScope || employeeSessionId;
   const reading = useConversationReading({
-    account:draftOwner, sessionId:rawSurface==="employee"?employeeSessionId:sessionId,
+    account:draftOwner, sessionId:rawSurface==="employee"?memberReadingId:sessionId,
     visible:surface==="session"&&!railMaximized&&uiReady&&!bootFinale&&!booting,
-    scrollRef,items,streaming,ready:rawSurface==="employee"?employeeHistoryReady:!activeOpeningHistory,
+    scrollRef,items:managedMessageScope ? employeeDetail?.project.messages : items,streaming,
+    ready:rawSurface==="employee" ? !!managedMessageScope || employeeHistoryReady : !activeOpeningHistory,
     explicitPosition:rawSurface==="employee"&&employeeRecordSelection?.account===draftOwner&&employeeRecordSelection?.projectId===projectSelection?.id
       &&employeeRecordSelection?.memberId===selectedEmployeeId?employeeRecordSelection?.key:undefined,
   });
@@ -1797,8 +1989,8 @@ export function App() {
   const deferEmployeeRecord=useCallback((target:RecordTarget)=>{
     const owner=employeeRecordOwner.current;
     if(!owner.active||owner.account!==draftOwner||owner.projectId!==target.projectId||owner.memberId!==target.memberId)return ()=>{};
-    return reading.deferContent(draftOwner,employeeSessionId,target.sessionId);
-  },[draftOwner,employeeSessionId,reading.deferContent]);
+    return reading.deferContent(draftOwner,memberReadingId,target.sessionId);
+  },[draftOwner,memberReadingId,reading.deferContent]);
 
   // Clamp the rendered width to available room without overwriting what the user
   // chose. Expanding the window restores that preference, including preview width.
@@ -1939,6 +2131,24 @@ export function App() {
     };
   }, [bootAttempt]);
 
+  // Fetch product & companion-edge capabilities once on boot (zero polling;
+  // only re-reads on explicit account change).
+  useEffect(() => {
+    if (booting || !backendReady) return;
+    let active = true;
+    const readCapabilities = () => {
+      void getCapabilities().then((caps) => {
+        if (active) setProductCapabilities(caps);
+      });
+    };
+    readCapabilities();
+    window.addEventListener(WALL_CHANGED, readCapabilities);
+    return () => {
+      active = false;
+      window.removeEventListener(WALL_CHANGED, readCapabilities);
+    };
+  }, [booting, backendReady]);
+
   // A failed local status read suspends private work. Only a verified status
   // can decide whether to resume the same account or ask for sign-in.
   useEffect(() => {
@@ -1988,6 +2198,9 @@ export function App() {
       if (identity && !confirmDraftOwner(identity)) return;
       const showOptionalWelcome = localOptional && authAvailable && !isWelcomeDismissed();
       setWallStatusSnapshot(status);
+      if (status.capabilities) {
+        setProductCapabilities(status.capabilities);
+      }
       setWallGate((wallRequired && !status.signed_in) || showOptionalWelcome ? true : null);
       setWallUnavailable(false);
       setWallChecking(false);
@@ -2049,8 +2262,8 @@ export function App() {
     restoreAssistantOnBoot.current = false;
     try { localStorage.removeItem(LAST_CONVERSATION_KIND_KEY); } catch { /* best effort */ }
     setKdnaVisited(false); setKdnaRecent({scope:"",assets:[]});
-    setKdnaCurrentView("home"); setKdnaAssetRequest({key:0}); setKdnaCreateKey(0); setKdnaLibraryKey(0); setKdnaSampleKey(0);
-    setKdnaBrowseRequest({key:0,scope:""});
+    setKdnaCurrentView("manage"); setKdnaAssetRequest({key:0}); setKdnaCreateKey(0); setKdnaLibraryKey(0); setKdnaSampleKey(0);
+    setKdnaReaderJump(null);
     setInboxFocusId(null); setInboxReturnTaskId(null); setAssistantTaskId(null);
     setAssistantLanding(value => ({tab:"conversation",key:value.key+1}));
     sessionRef.current?.close();
@@ -2098,11 +2311,17 @@ export function App() {
   }, []);
 
   // Reveal the UI once boot has settled AND the restored session is connected (or we're showing
-  // the folder gate). Latched, so later reconnects never flash the splash again.
+  // the folder gate or first-run onboarding/naming). Latched, so later reconnects never flash.
   useEffect(() => {
     if (uiReady || booting) return;
+    if (accountReady && !sessionRestoring && (onboarding || assistantNeedsName)) {
+      finaleStarted.current = true;
+      setBootFinale(false);
+      setUiReady(true);
+      return;
+    }
     if (connected || showGate) revealShell();
-  }, [uiReady, booting, connected, showGate, revealShell]);
+  }, [uiReady, booting, connected, showGate, accountReady, sessionRestoring, onboarding, assistantNeedsName, revealShell]);
   // Safety net: if the restored session never reports connected (backend slow/unreachable), reveal
   // the UI anyway. Boot already passed the health check, so a live connect is sub-second; this only
   // bites in the failure case, so keep it short.
@@ -2134,12 +2353,36 @@ export function App() {
     return getSettings()
       .then((s) => {
         if (accountAccess.current !== access) return;
-        setModels(s.models || []);
+        const nextModels = s.models || [];
+        const prevDefault = configuredDefaultModelRef.current;
+        const nextDefault = s.model_ready === true ? s.model || "" : "";
+        setModels(nextModels);
         setModelLabels(s.model_labels || {});
         setModelContextWindows(s.model_context_windows || {});
         setContextBar(s.context_bar === true);
         setModelReady(s.model_ready);
-        setConfiguredDefaultModel(s.model_ready === true ? s.model || "" : "");
+        configuredDefaultModelRef.current = nextDefault;
+        setConfiguredDefaultModel(nextDefault);
+        const currentModel = modelRef.current;
+        if (s.model_ready === true && nextDefault && currentModel) {
+          const removedFromCatalog = nextModels.length > 0 && !nextModels.includes(currentModel);
+          const followedOldDefault =
+            Boolean(prevDefault) && currentModel === prevDefault && nextDefault !== prevDefault;
+          const switchedFromLocalOllama =
+            currentModel.startsWith("ollama:") &&
+            !nextDefault.startsWith("ollama:") &&
+            currentModel !== nextDefault;
+          if (removedFromCatalog || followedOldDefault || switchedFromLocalOllama) {
+            setModel(nextDefault);
+            sessionRef.current?.setModel?.(nextDefault);
+          }
+        } else if (
+          s.model_ready === false &&
+          nextModels.length === 0 &&
+          currentModel.startsWith("ollama:")
+        ) {
+          setModel("");
+        }
         if (s.surfaces) setSurfaces(s.surfaces);
         if (s.base_space) setBaseSpace(s.base_space);
         if (s.scratch_base) setScratchBase(s.scratch_base);
@@ -2147,6 +2390,15 @@ export function App() {
       })
       .catch(() => {});
   };
+
+  useEffect(() => {
+    const onModelsChanged = () => {
+      if (accountAccess.current.ready) void loadSettings();
+    };
+    window.addEventListener(MODELS_CHANGED, onModelsChanged);
+    return () => window.removeEventListener(MODELS_CHANGED, onModelsChanged);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!accountReady) { setSessionRestoring(true); return; }
@@ -2298,6 +2550,7 @@ export function App() {
     const acceptPendingSubmission=(match:(submission:UserSubmission)=>boolean)=>{
       const pending=pendingSubmission.current;
       if(pending?.sessionId!==sessionId||!match(pending.submission))return null;
+      if(pending.timer){clearTimeout(pending.timer);pending.timer=undefined;}
       pending.settle(true);setAcceptedSubmission({sessionId,submission:pending.submission});pendingSubmission.current=null;
       return pending.submission.id;
     };
@@ -2389,6 +2642,9 @@ export function App() {
             started: Array.isArray(d.snapshot?.messages) && d.snapshot.messages.some((message: { role: string }) => message.role === "user"),
             receipt: d.snapshot?.work_judgment,
           } : undefined);
+          if (d.session_id === sessionId && typeof d.snapshot?.temporary === "boolean") {
+            setTemporarySession(current => d.snapshot.temporary ? sessionId : current === sessionId ? null : current);
+          }
           // Only a stable connection replenishes the budget; flapping must not loop forever.
           stableTimer=setTimeout(()=>{if(active)reconnectState.current.attempts=0;},30000);
           // A first viewer (including a browser reload) must also adopt live state;
@@ -2406,7 +2662,8 @@ export function App() {
             if(pending?.sessionId===sessionId&&!accepted.includes(pending.submission.id)){
               const unconfirmed=restored.find(item=>item.kind==="user"&&item.clientMessageId===pending.submission.id);
               if(unconfirmed?.kind==="user")unconfirmed.delivery="unconfirmed";
-              else restored.push(pending.item);
+              else restored.push({...pending.item,delivery:"unconfirmed"});
+              if(pending.timer){clearTimeout(pending.timer);pending.timer=undefined;}
               pending.settle(false);
             }
             if (employeeAccess.current.active && employeeAccess.current.sessionId === sessionId) {
@@ -2477,6 +2734,12 @@ export function App() {
             // Only a payload proves the sidecar speaks per-turn — an absent field is also
             // what an older sidecar sends on every turn (that keeps the legacy fallback).
             if (speaksPerTurn) setKdnaPerTurnKnown(true);
+            setTurnReadTrace(normalizeReadTrace((d as { read_trace?: unknown }).read_trace) ?? null);
+            setTurnPersonalContextTrace(
+              normalizePersonalContextTrace(
+                (d as { personal_context_trace?: unknown }).personal_context_trace,
+              ) ?? null,
+            );
           }
           // Background-delivered turns (channel message, self-wake, durable resume) have no local
           // send(), so the triggering message isn't in `items` yet — surface it. A connector message
@@ -2520,6 +2783,17 @@ export function App() {
               ...(linkedWrites.length ? { artifactLinkedWrites: linkedWrites } : {}),
             };
             const msgKdna = normalizeTurnKdna(d.kdna);
+            const msgReadTrace = normalizeReadTrace(d.read_trace) ?? liveReadTraceRef.current ?? undefined;
+            const msgPersonalTrace =
+              normalizePersonalContextTrace(d.personal_context_trace) ??
+              livePersonalContextTraceRef.current ??
+              undefined;
+            if (msgReadTrace) setTurnReadTrace(msgReadTrace);
+            if (msgPersonalTrace) setTurnPersonalContextTrace(msgPersonalTrace);
+            const traceFields = {
+              ...(msgReadTrace ? { readTrace: msgReadTrace } : {}),
+              ...(msgPersonalTrace ? { personalContextTrace: msgPersonalTrace } : {}),
+            };
             const answer = msgKdna
               ? {
                   kind: "assistant" as const,
@@ -2527,6 +2801,7 @@ export function App() {
                   ts: Date.now() / 1000,
                   ...(reasoning ? { reasoning } : {}),
                   ...artifactReply,
+                  ...traceFields,
                   kdna: msgKdna,
                 }
               : withTurnKdna({
@@ -2535,6 +2810,7 @@ export function App() {
                   ts: Date.now() / 1000,
                   ...(reasoning ? { reasoning } : {}),
                   ...artifactReply,
+                  ...traceFields,
                 });
             turnClock.answer(answer);
             setItems((p) => [...p, answer]);
@@ -2572,6 +2848,8 @@ export function App() {
               category: d.category,
               plannedJudgment: d.planned_judgment || undefined,
               standingTarget: d.standing_target || undefined,
+              reconfirmation: d.reconfirmation === "external_source",
+              externalSources: Array.isArray(d.external_sources) ? d.external_sources : undefined,
               // 阶段 15B 交付 2c/2b: the reviewer's own reason for hesitating, and our records
               // about the files this action names. Both are optional — an action that never
               // reached the reviewer, or names no file we know, simply carries neither.
@@ -2624,14 +2902,48 @@ export function App() {
           break;
         case "tool_finished":
           setItems((p) => applyToolCompletion(p,d));
+          if (d.read_trace) {
+            const nextReadTrace = normalizeReadTrace(d.read_trace);
+            if (nextReadTrace) setTurnReadTrace(nextReadTrace);
+          }
           // Refresh the right rail when something it shows may have changed: browser state, or a
           // file write that should appear under Artifacts immediately (not only after the turn).
           if (String(d.name || "").startsWith("browser_") || FILE_WRITE_TOOLS.has(d.name)) {
             setBrowserRefreshKey((k) => k + 1);
           }
           break;
-        case "turn_end":
-          setItems(settleUnfinishedTools);
+        case "turn_end": {
+          const endReadTrace = normalizeReadTrace(d.read_trace);
+          const endPersonalTrace = normalizePersonalContextTrace(d.personal_context_trace);
+          if (endReadTrace) setTurnReadTrace(endReadTrace);
+          if (endPersonalTrace) setTurnPersonalContextTrace(endPersonalTrace);
+          setItems((prev) => {
+            const settled = settleUnfinishedTools(prev);
+            if (!endReadTrace && !endPersonalTrace) return settled;
+            for (let idx = settled.length - 1; idx >= 0; idx--) {
+              if (settled[idx].kind === "assistant") {
+                const next = [...settled];
+                const target = next[idx];
+                if (target.kind === "assistant") {
+                  next[idx] = {
+                    ...target,
+                    ...(endReadTrace ? { readTrace: endReadTrace } : {}),
+                    ...(endPersonalTrace ? { personalContextTrace: endPersonalTrace } : {}),
+                  };
+                }
+                return next;
+              }
+            }
+            return settled;
+          });
+          if (d.work_judgment) {
+            clearDraftJudgment(sessionId);
+            setWorkJudgmentSession((current) =>
+              current?.sessionId === sessionId && current.owner === sessionRefreshOwner
+                ? { ...current, started: true, receipt: d.work_judgment }
+                : current,
+            );
+          }
           if (d.routing && typeof d.routing === "object") {
             setUsage((u) => applyTurnRouting(u, d.routing));
           }
@@ -2642,6 +2954,7 @@ export function App() {
             refreshSessionCheckpoints(sessionId);
           }
           break;
+        }
         case "model_changed":
           // Mid-session switch (server-applied): update the header fact and drop the
           // persisted marker into the live transcript (replay renders it from history).
@@ -2711,13 +3024,23 @@ export function App() {
           }
           if (d.code === "prompt_response_rejected") {
             if (d.session_id === sessionId) {
-              rejectedPrompt.current = readPromptIdentity(d, d.prompt_kind, sessionId);
-              showPromptResponseError(d.message || t("notice.promptRejected"),sessionId);
+              const identity = readPromptIdentity(d, d.prompt_kind, sessionId);
+              if (identity) clearApprovalReply(identity);
+              rejectedPrompt.current = identity;
+              if (d.prompt_unavailable === true && identity) {
+                setItems(items => items.filter(item =>
+                  !isPromptItem(item) || isResolvedPrompt(item) || !samePrompt(item.prompt, identity)));
+                setSessionInbox(rows => rows.filter(row =>
+                  row.id !== identity.prompt_id || row.session_id !== identity.session_id));
+                void refreshPending();
+              } else {
+                showPromptResponseError(d.message || t("notice.promptRejected"), sessionId);
+              }
             }
             break;
           }
           pendingUserEchoRef.current = null;
-          {const pending=pendingSubmission.current;if(typeof d.client_message_id==="string"&&pending?.submission.id===d.client_message_id)pending?.settle(false);}
+          {const pending=pendingSubmission.current;if(pending&&typeof d.client_message_id==="string"&&pending.submission.id===d.client_message_id)failPendingSubmission(pending);}
           // WF-16: a rejection the server already named gets a human sentence; anything unnamed
           // keeps the server's own text (it is the detail), so nothing is invented or hidden.
           setItems((p) => [
@@ -2730,6 +3053,7 @@ export function App() {
                           client_text_invalid: "notice.inputTextInvalid",
                           client_attachments_invalid: "notice.inputAttachmentsInvalid",
                           client_skill_invalid: "notice.inputSkillInvalid",
+                          client_temporary_mode_locked: "notice.inputTemporaryModeLocked",
                           client_turn_in_flight: "notice.inputTurnInFlight",
                           client_message_type_unknown: "notice.inputTypeUnknown",
                           ws_rate_limited: "notice.inputRateLimited",
@@ -2742,6 +3066,7 @@ export function App() {
         case "prompt_response_accepted": {
           const identity = readPromptIdentity(d, d.prompt_kind, sessionId);
           if (!identity) break;
+          clearApprovalReply(identity);
           acceptedPrompts.current.ids.add(promptKey(identity));
           inboxLoad.current++;
           const currentPlan = [...promptItemsRef.current].reverse().find((item) => item.kind === "planreq" && !item.resolved);
@@ -2788,7 +3113,7 @@ export function App() {
         turnClock.close();
         setItems(settleUnfinishedTools);
         clearTimeout(stableTimer);
-        if(pendingSubmission.current?.sessionId===sessionId)pendingSubmission.current.settle(false);
+        if(pendingSubmission.current?.sessionId===sessionId)failPendingSubmission(pendingSubmission.current);
         // A pre-connect intention is a retained draft, never a retryable send command.
         if(pendingPromptRef.current?.sessionId===sessionId){
           const prompt=pendingPromptRef.current;pendingPromptRef.current=null;
@@ -2858,10 +3183,41 @@ export function App() {
     // Force-run shows exactly what the user typed: "/name rest". Must match the server's
     // `display` sidecar formula so the turn_start dedupe recognizes the local echo.
     const shown = skill ? `/${skill}${text ? ` ${text}` : ""}` : text;
-    const judgmentSelection = workJudgment && !workJudgment.started && !assistantConversation
-      && rawSurface === "session" ? composerDraft?.current.judgment?.choice : undefined;
-    const protectedAuthorization = workJudgment && !workJudgment.started && !assistantConversation
-      && rawSurface === "session" ? composerDraft?.current.judgment?.protectedAuthorization ?? null : null;
+    const regularWorkSession =
+      rawSurface === "session" &&
+      !assistantConversation &&
+      !projectAssistantSurface &&
+      !isProjectEmployeeSession(sessionId);
+    const draftChoice = regularWorkSession ? composerDraft?.current.judgment?.choice : undefined;
+    const judgmentSelection =
+      workJudgment && rawSurface === "session" && !projectAssistantSurface && !isProjectEmployeeSession(sessionId)
+        ? assistantConversation
+          ? !workJudgment.started
+            ? "auto"
+            : undefined
+          : draftChoice !== undefined
+            ? draftChoice
+            : !workJudgment.started
+              ? "auto"
+              : undefined
+        : undefined;
+    const rawProtectedList = regularWorkSession ? composerDraft?.current.judgment?.protectedAuthorizations : undefined;
+    const protectedAuthorization =
+      workJudgment && regularWorkSession
+        ? rawProtectedList && rawProtectedList.length > 0
+          ? rawProtectedList.length === 1
+            ? rawProtectedList[0]
+            : rawProtectedList
+          : composerDraft?.current.judgment?.protectedAuthorization ?? null
+        : null;
+    const ephemeralEligible = regularWorkSession;
+    const sendOpts =
+      ephemeralEligible && (ephemeralRef.current || soulMutedRef.current)
+        ? {
+            ...(ephemeralRef.current ? { ephemeral: true } : {}),
+            ...(soulMutedRef.current ? { soulMuted: true } : {}),
+          }
+        : undefined;
     const message = { text, attachments, model: composerModel, skill, judgmentSelection };
     const previous=pendingSubmission.current;
     const same=previous?.sessionId===sessionId&&JSON.stringify({...previous.submission,id:undefined})===JSON.stringify(message);
@@ -2871,26 +3227,59 @@ export function App() {
     // That synchronous failure must leave the composer's full draft untouched.
     try {
       if (!sessionRef.current) throw new Error("message_not_sent");
-      if (judgmentSelection === undefined) sessionRef.current.userMessage(text, attachments, composerModel, skill, id);
-      else if (protectedAuthorization) sessionRef.current.userMessage(text, attachments, composerModel, skill, id, judgmentSelection, protectedAuthorization);
-      else sessionRef.current.userMessage(text, attachments, composerModel, skill, id, judgmentSelection);
+      if (sendOpts) {
+        sessionRef.current.userMessage(text, attachments, composerModel, skill, id, judgmentSelection, protectedAuthorization, sendOpts);
+      } else if (judgmentSelection === undefined) {
+        sessionRef.current.userMessage(text, attachments, composerModel, skill, id);
+      } else if (protectedAuthorization) {
+        sessionRef.current.userMessage(text, attachments, composerModel, skill, id, judgmentSelection, protectedAuthorization);
+      } else {
+        sessionRef.current.userMessage(text, attachments, composerModel, skill, id, judgmentSelection);
+      }
     }
     catch{return false;}
     if (!model && composerModel) setModel(composerModel);
-    previous?.settle(false);
+    if (previous) {
+      if (previous.timer) {
+        clearTimeout(previous.timer);
+        previous.timer = undefined;
+      }
+      previous.settle(false);
+    }
     if (composerDraft) {
-      const nextJudgment = composerDraft.current.judgment?.protectedAuthorization
-        ? (() => {
-            const { protectedAuthorization: _wiped, ...rest } = composerDraft.current.judgment;
-            return rest;
-          })()
-        : composerDraft.current.judgment;
+      const nextJudgment =
+        composerDraft.current.judgment?.protectedAuthorization ||
+        composerDraft.current.judgment?.protectedAuthorizations
+          ? (() => {
+              const {
+                protectedAuthorization: _wiped,
+                protectedAuthorizations: _wipedMany,
+                ...rest
+              } = composerDraft.current.judgment;
+              return rest;
+            })()
+          : composerDraft.current.judgment;
       composerDraft.current = { ...composerDraft.current, judgment: nextJudgment, pendingSubmissionId: id };
       if (composerDraft instanceof WorkTextDraft) composerDraft.sent(sessionId, id, shown, attachments);
     }
     wipeDraftProtectedAuth(sessionId);
-    const item: Extract<Item, { kind: "user" }> = { kind: "user", text: shown, attachments, ts: Date.now() / 1000,clientMessageId:id,delivery:"unconfirmed" };
-    const receipt=new Promise<boolean>(settle=>{pendingSubmission.current={sessionId,submission,item,settle};});
+    const item: Extract<Item, { kind: "user" }> = { kind: "user", text: shown, attachments, ts: Date.now() / 1000, clientMessageId: id, delivery: "sending" };
+    const targetSessionId = sessionId;
+    const receipt = new Promise<boolean>((settle) => {
+      const entry: NonNullable<typeof pendingSubmission.current> = {
+        sessionId: targetSessionId,
+        submission,
+        item,
+        settle,
+      };
+      entry.timer = setTimeout(() => {
+        if (pendingSubmission.current !== entry) return;
+        entry.timer = undefined;
+        if (currentSessionId.current === targetSessionId) markSubmissionUnconfirmed(id);
+        entry.settle(false);
+      }, MESSAGE_ACK_TIMEOUT_MS);
+      pendingSubmission.current = entry;
+    });
     pendingUserEchoRef.current = { sessionId, item };
     setItems((p) => [...p.filter(value=>!(value.kind==="user"&&value.clientMessageId===id)),item]);
     followLatest(); // sending always re-engages stream-following, wherever the user had scrolled
@@ -2902,7 +3291,17 @@ export function App() {
       if (!prompt || !socket || socket !== sessionRef.current ||
           prompt.session_id !== currentSessionId.current)
         throw new Error(t("composer.promptStale"));
+      if (samePrompt(approvalReply.current?.prompt, prompt)) return;
       respond(socket, prompt);
+      if (prompt.prompt_kind === "approval") {
+        clearApprovalReply();
+        const timer = window.setTimeout(() => {
+          clearApprovalReply(prompt);
+          void refreshPending();
+        }, MESSAGE_ACK_TIMEOUT_MS);
+        approvalReply.current = { prompt, timer };
+        setSubmittingApproval(prompt);
+      }
       // Only the exact server acknowledgement may remove the request.
     } catch (error) {
       rejectedPrompt.current = prompt;
@@ -3238,9 +3637,32 @@ export function App() {
       // scope; every window refreshes that view immediately instead of on its next
       // fixed-interval REST poll. Re-dispatched as local events so the exact view
       // subscribes (the app owns the single /ws/events socket).
+      if (msg.type === "library_changed") {
+        window.dispatchEvent(new CustomEvent("coworker:library-changed"));
+        return;
+      }
+      if (msg.type === "soul_candidates_updated") {
+        const d = (msg.data ?? {}) as Record<string, unknown>;
+        const nextCount = Number(d.pending_count ?? d.count ?? d.added_count ?? 0);
+        if (Number.isFinite(nextCount)) {
+          setSoulCandidateCount(nextCount);
+        }
+        window.dispatchEvent(new CustomEvent("coworker:soul-candidates-updated", { detail: msg.data }));
+        return;
+      }
+      if (msg.type === "memory_updated") {
+        window.dispatchEvent(new CustomEvent("coworker:memory-updated", { detail: msg.data }));
+        return;
+      }
+      if (msg.type === "notes_updated") {
+        window.dispatchEvent(new CustomEvent("coworker:notes-updated", { detail: msg.data }));
+        return;
+      }
       if (msg.type === "data_changed") {
         const scope = (msg.data ?? {}).scope;
-        if (scope === "sessions") {
+        if (scope === "library") {
+          window.dispatchEvent(new CustomEvent("coworker:library-changed"));
+        } else if (scope === "sessions") {
           announceSessionsChanged();
           refreshSessions();
         } else if (scope === "inbox") {
@@ -3337,8 +3759,22 @@ export function App() {
   };
   const openAssistant = async () => {
     const context = assistant.snapshot?.context;
+    if (rawSurface === "employee") {
+      setProjectPage(null);setAssistantTaskId(null);
+      const known=context?knownAssistantConversation(context):undefined;
+      if (known) {
+        if (known.session_id===sessionId && renderedConversation?.sid===sessionId && renderedConversation.owner===context) {
+          ++assistantNavigation.current;
+          setSurface("session");
+        } else await selectSession(known.session_id,known.workspace||"","cowork");
+        return;
+      }
+      // Show the assistant's existing loading surface while resolving the conversation.
+      setSurface("super-assistant");
+    }
     if (!context || !assistant.snapshot?.identity) { setSurface("super-assistant"); return; }
     const navigation = ++assistantNavigation.current;
+    assistantOpenRequest.current=navigation;
     setAssistantOpenError(false);
     try {
       const conversation = await openAssistantConversation(context);
@@ -3350,10 +3786,12 @@ export function App() {
     } catch {
       if (navigation !== assistantNavigation.current) return;
       setAssistantOpenError(true); setSurface("super-assistant");
+    } finally {
+      if (assistantOpenRequest.current===navigation) assistantOpenRequest.current=null;
     }
   };
   useEffect(() => {
-    if (accountReady && !sessionRestoring && surface === "super-assistant" && assistantLanding.tab === "conversation" && !assistantTaskId && !assistantOpenError && assistant.snapshot?.identity && assistant.snapshot?.context) void openAssistant();
+    if (accountReady && !sessionRestoring && surface === "super-assistant" && assistantLanding.tab === "conversation" && !assistantTaskId && !assistantOpenError && assistantOpenRequest.current===null && assistant.snapshot?.identity && assistant.snapshot?.context) void openAssistant();
     // Route entry, not a polling loop; failures remain visible for explicit retry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accountReady, sessionRestoring, surface, assistant.snapshot?.context, assistant.snapshot?.identity?.id]);
@@ -3823,19 +4261,76 @@ export function App() {
     ready: !!assistant.snapshot && !assistant.loading && !assistant.pending,
     workspace: workspace ? baseName(workspace) : "",
   });
-  const personalJudgment = kdnaJourney.ready ? kdnaJourney.state.documents[0] : undefined;
+  const handleKdnaAssetOpened = useCallback(
+    (asset: { path: string; name: string }) => {
+      setKdnaRecent((value) => ({
+        scope: kdnaScope,
+        assets: [
+          asset,
+          ...(value.scope === kdnaScope ? value.assets : []).filter((a) => a.path !== asset.path),
+        ].slice(0, 8),
+      }));
+    },
+    [kdnaScope],
+  );
+  const handleKdnaAssetRequestHandled = useCallback((handledKey: number) => {
+    setKdnaAssetRequest((prev) => (prev.key === handledKey ? { key: prev.key } : prev));
+  }, []);
+  const handleKdnaExternalOpenHandled = useCallback((handledKey: number) => {
+    setKdnaExternalOpen((prev) => (prev.key === handledKey ? { key: prev.key, files: [] } : prev));
+  }, []);
+  const handleKdnaReaderJumpHandled = useCallback((handledKey: number) => {
+    setKdnaReaderJump((prev) => (prev?.key === handledKey ? null : prev));
+  }, []);
+  useEffect(() => {
+    const onCloseRecent = (event: Event) => {
+      const targetPath = (event as CustomEvent<{ path?: string }>).detail?.path;
+      if (!targetPath) return;
+      setKdnaRecent((value) => {
+        if (value.scope !== kdnaScope) return value;
+        const filtered = value.assets.filter((a) => a.path !== targetPath);
+        return filtered.length === value.assets.length ? value : { ...value, assets: filtered };
+      });
+    };
+    window.addEventListener(KDNA_CLOSE_RECENT_EVENT, onCloseRecent);
+    return () => window.removeEventListener(KDNA_CLOSE_RECENT_EVENT, onCloseRecent);
+  }, [kdnaScope]);
+  const openNotesScreen = useCallback(() => {
+    setKdnaAssetRequest((value) => ({ key: value.key + 1, view: "notes", scope: kdnaScope }));
+    setSurface("kdna");
+  }, [kdnaScope]);
+  useEffect(() => {
+    setTurnReadTrace(null);
+    setTurnPersonalContextTrace(null);
+  }, [sessionId, draftOwner]);
+  const latestTraceFromItems = useMemo(() => {
+    let readTrace: ReadTrace | null = null;
+    let personalContextTrace: PersonalContextTrace | null = null;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.kind === "assistant") {
+        if (!readTrace && it.readTrace) readTrace = it.readTrace;
+        if (!personalContextTrace && it.personalContextTrace) {
+          personalContextTrace = it.personalContextTrace;
+        }
+        if (readTrace && personalContextTrace) break;
+      }
+    }
+    return { readTrace, personalContextTrace };
+  }, [items]);
   useEffect(() => { if (kdnaMode) setKdnaVisited(true); }, [kdnaMode]);
   const railMode: RailMode = kdnaMode ? "kdna" : "work";
-  // WORK means the APP: the conversation the user was in. Deliberately `surface = "session"` and
-  // not "wherever they were before KDNA" — the owner's requirement is "WORK → 回到切换前那个会话：
-  // 会话 id 不变、消息还在、输入框里的草稿不丢". The conversation column is kept mounted while
-  // KDNA mode is on (`.mode-hidden`), so that promise is kept by construction rather than by
-  // remembering and restoring state.
-  //
-  // A cold start remains WORK. Only ordinary versus continuous-assistant conversation is
-  // remembered; KDNA/settings/overlays are not startup modes.
+  // Clean Dual-Mode toggle: WORK -> KDNA remembers the active Work sub-surface,
+  // and KDNA -> WORK restores that exact Work sub-surface (session, employee,
+  // super-assistant, etc.) without clobbering conversation drafts or scroll position.
   const setRailMode = (next: RailMode) => {
-    setSurface(next === "kdna" ? "kdna" : "session");
+    if (next === "kdna") {
+      if (rawSurface !== "kdna") lastWorkRawSurfaceRef.current = rawSurface;
+      setSurface("kdna");
+    } else {
+      const target = lastWorkRawSurfaceRef.current;
+      setSurface(target && target !== "kdna" ? target : "session");
+    }
   };
   // The server confirms a Git space in /v1/workspaces/open. A resumed workspace
   // without a confirmation in this app session has no repository badge.
@@ -3941,7 +4436,7 @@ export function App() {
   // compromise between two lines.
   const hasHistory = items.length > 0;
   const activeInfo = sessions.find((s) => s.session_id === sessionId);
-  const activeTitle = activeInfo?.title || t("shell.newSession");
+  const activeTitle = displaySessionTitle(activeInfo?.title, t);
 
   const desktop = isTauri();
   // Dev-only: `?overlay=1` simulates the desktop overlay layout in the browser (adds the
@@ -3997,10 +4492,6 @@ export function App() {
         setWallChecking(false);
       }}
     />;
-  }
-
-  if (accountReady && assistantNeedsName) {
-    return <SuperAssistantNaming onSave={assistant.save} onDone={() => setSurface("super-assistant")} />;
   }
 
   if (bootError || wallUnavailable || (wallReady && needsFreshContext && !assistant.loading && !assistant.pending)) {
@@ -4063,6 +4554,62 @@ export function App() {
     );
   }
 
+  // First-run onboarding: ONE continuous 3-step flow (Step 0 Name -> Step 1 Model -> Step 2 Workspace)
+  // so naming the Super Assistant flows straight into model setup with zero boot-splash flash.
+  if (accountReady && onboarding) {
+    const homeMatch = baseSpace?.match(/^(\/Users\/[^/]+|\/home\/[^/]+)/);
+    const suggestedWs = workspace || (homeMatch ? `${homeMatch[1]}/Documents/KDNA Work` : "");
+    return (
+      <Onboarding
+        needsName={assistantNeedsName}
+        assistantName={assistant.snapshot?.identity?.name || ""}
+        onSaveAssistantName={assistant.save}
+        defaultWorkspace={suggestedWs}
+        onWorkspaceSelected={(path) => {
+          setWorkspace(path);
+          getRecentWorkspaces().then(setProjects).catch(() => {});
+        }}
+        onDone={(next) => {
+          setOnboarding(false);
+          void loadSettings().then((nextSettings) => {
+            if (nextSettings?.model_ready === true && nextSettings.model) {
+              setModel(nextSettings.model);
+            } else {
+              getHealth().then((h) => setModel(h.model)).catch(() => {});
+            }
+          });
+          void assistantModelSetup.refresh();
+          if (next === "gallery") {
+            openSettings("personas");
+          } else if (next === "automations") {
+            setSurface("scheduled");
+          } else if (next === "work") {
+            startNewSession();
+            setTimeout(openSpace, 80);
+          } else if (next === "super-assistant") {
+            setSurface("super-assistant");
+            void openAssistant();
+          }
+        }}
+      />
+    );
+  }
+
+  // Post-onboarding naming fallback (e.g. an already-onboarded workspace switching to a new account
+  // whose Super Assistant has not been named yet).
+  if (accountReady && assistantNeedsName) {
+    return (
+      <SuperAssistantNaming
+        showProgress={false}
+        onSave={assistant.save}
+        onDone={() => {
+          setBootFinale(false);
+          setSurface("super-assistant");
+        }}
+      />
+    );
+  }
+
   const responseSlot = (
                 <>
                 {sessionEntryReady && promptError && <div ref={promptErrorRef} role="alert" tabIndex={-1} data-testid="prompt-response-error">
@@ -4082,6 +4629,7 @@ export function App() {
                       (socket, identity) => socket.respondDirectory(granted, path, writable, identity))} />
                 ) : !unattended && pendingApproval?.kind === "approval" ? (
                   <ApprovalCard key={promptKey(pendingApproval.prompt)} item={pendingApproval}
+                    submitting={!!pendingApproval.prompt && samePrompt(submittingApproval, pendingApproval.prompt)}
                     onChooseJudgment={target=>
                       respondToPrompt(pendingApproval.prompt,promptSession,(socket,identity)=>{
                         socket.approve("deny",identity);
@@ -4126,6 +4674,9 @@ export function App() {
                 }
                 </>
   );
+  const assistantQuestionOpen = assistantConversation && sessionEntryReady &&
+    ((!unattended && !!pendingQuestion && !pendingPlan && !pendingDirReq && !pendingApproval) ||
+      ((!pendingQuestion || unattended) && sessionInbox[0]?.kind === "question"));
   const assistantPendingCount = new Set([...sessionInbox.map(item=>item.id), ...[pendingPlan, pendingDirReq, pendingApproval, pendingQuestion].flatMap(item=>item && isPromptItem(item) && item.prompt ? [item.prompt.prompt_id] : [])]).size;
   // Role identity changes content and access, never the shared input or browsing layout.
   // 面值 → 门槛输入：**只有同一个 `objectViewOf()` 判**（渲染处只消费）。
@@ -4179,19 +4730,17 @@ export function App() {
   const composerSlotKey = projectAssistantSurface ? `project-assistant:${draftOwner}`
     : employeeSurface ? employeeDraftKey : composerKey(assistantConversation, draftOwner, draftScope, sessionId);
   const restoredDraftRevision = composerDraft instanceof WorkTextDraft ? composerDraft.revision : 0;
+  const regularWorkSessionSurface =
+    rawSurface === "session" &&
+    !assistantConversation &&
+    !projectAssistantSurface &&
+    !employeeSurface;
+  const canChooseTemporary = regularWorkSessionSurface && firstScreenActive && !running;
   const composerNode = (
             <Composer
               key={JSON.stringify([composerSlotKey, restoredDraftRevision])}
               draftIdentity={projectAssistantSurface?`project-assistant:${draftOwner}`:employeeSurface?employeeDraftKey:undefined}
               retainedDraft={composerDraft}
-              judgmentSlot={workJudgment && composerDraft && !assistantConversation && rawSurface === "session" && (
-                <WorkJudgmentControl key={sessionId} draft={composerDraft.current.judgment} receipt={workJudgment.receipt}
-                  allowProtected targetModel={composerModel}
-                  readRequest={workReadRequest?.sessionId === sessionId && workReadRequest.owner === draftOwner ? workReadRequest.key : undefined}
-                  editable={!workJudgment.started && !running} onDraft={judgment => {
-                    composerDraft.current = { ...composerDraft.current, judgment };
-                  }} />
-              )}
               dictationOwner={projectAssistantSurface?"":dictationOwner}
               onDictationStart={()=>{if(composerDraft)voiceDrafts.current.set(dictationOwner,{draft:composerDraft,workspace:workspace||"",agent,project:employeeSurface?projectSelection:null});}}
               canReturnToDictation={owner=>owner===VOICE_TEST_OWNER || !!(voiceConversation(owner,draftOwner) && (voiceDrafts.current.has(owner)||sessions.some(row=>row.session_id===voiceConversation(owner,draftOwner))))}
@@ -4222,12 +4771,13 @@ export function App() {
               pendingPrompt={projectAssistantSurface?0:assistantPendingCount}
               onSendWhilePending={projectAssistantSurface?undefined:sendWhilePending}
               acceptedSubmission={projectAssistantSurface?projectRequestReceipt:acceptedSubmission?.sessionId===(employeeSurface?employeeSessionId:sessionId)?acceptedSubmission.submission:undefined}
+              retainTextUntilAccepted={projectAssistantSurface}
               onInterrupt={() => void interrupt()}
               onModeChange={changeMode}
               configurationDisabled={projectAssistantSurface || (employeeSurface && !employeeSessionReady)}
               modeReady={modeReady && confirmedModeSession.current === sessionId && (!employeeSurface || employeeSessionReady)}
               /* Role-specific connection status and the ordinary status share the input area. */
-              modeStatusVisible={!projectAssistantSurface && !employeeSurface && sessionConnectionReady && !assistantConversation}
+              modeStatusVisible={surface === "session" && !kdnaMode && !projectAssistantSurface && !employeeSurface && sessionConnectionReady && !assistantConversation}
               modePending={!!pendingMode}
               modeError={modeError}
               onModeReconnect={() => {reconnectState.current.attempts=0;setModeConnectionEpoch((value) => value + 1);}}
@@ -4307,29 +4857,29 @@ export function App() {
           on the action (rev 2); auto-dismisses with the 5s drain bar. */}
       {runToast && (
         <div
-          className="fixed top-3 right-3 z-[45] w-[290px] bg-panel border border-line rounded-xl shadow-lg px-3.5 pt-3 pb-2.5"
+          className="fixed top-3 right-3 z-[45] w-[290px] bg-panel border border-line rounded-tokmd shadow-e3 px-3.5 pt-3 pb-2.5"
           data-testid="automation-toast"
         >
-          <div className="flex items-center gap-2 text-[12.5px] font-semibold">
+          <div className="flex items-center gap-2 text-caption font-semibold">
             <span className="w-[7px] h-[7px] rounded-full bg-faint toast-pulse" />
-            Automation started
+            {t("app.automationStarted")}
           </div>
-          <div className="text-[12.5px] text-muted mt-0.5 ml-[15px] truncate">
-            {runToast.title} · {runToast.time} run
+          <div className="text-caption text-muted mt-0.5 ml-[15px] truncate">
+            {t("app.automationRunMeta", { title: runToast.title, time: runToast.time })}
           </div>
           <div className="flex items-center justify-between ml-[15px] mt-1.5">
             <button
-              className="text-[12.5px] text-accent font-medium"
+              className="text-caption text-accent font-medium"
               data-testid="toast-view-run"
               onClick={() => {
                 selectSession(runToast.sessionId, runToast.workspace, runToast.agent);
                 setRunToast(null);
               }}
             >
-              View run ›
+              {t("app.automationViewRun")}
             </button>
             <button
-              className="text-[12px] text-faint px-0.5"
+              className="text-caption text-faint px-0.5"
               data-testid="toast-dismiss"
               title={t("common.dismiss")}
               onClick={() => setRunToast(null)}
@@ -4364,46 +4914,13 @@ export function App() {
           <Icon name="sidebar" size={16} />
         </button>
       )}
-      {!wallChecking && onboarding && (
-        <Onboarding
-          onStartJudgment={() => {
-            setOnboarding(false);
-            getHealth().then((h) => setModel(h.model)).catch(() => {});
-            loadSettings();
-            startNewSession();
-            setTimeout(() => {
-              const chooseBtn = document.querySelector<HTMLButtonElement>('[data-testid="work-judgment-choose"]');
-              if (chooseBtn) chooseBtn.click();
-              else focusRailTab("kdna");
-            }, 80);
-          }}
-          onDone={(next) => {
-            setOnboarding(false);
-            getHealth().then((h) => setModel(h.model)).catch(() => {});
-            loadSettings(); // pick up a model connected during setup (clears the composer chip)
-            if (next === "gallery") {
-              // The specialists tip: land on Settings ▸ Personas, where the Gallery link lives.
-              openSettings("personas");
-            } else if (next === "automations") {
-              // "Create your first automation" (§29) lands on the Automations quickstart.
-              setSurface("scheduled");
-            } else if (next === "work") {
-              // "Start working" teaches by landing (§24, §32): a fresh session with the rail's
-              // Space section expanded — the folder grant is the prerequisite. Bump after the
-              // session switch settles.
-              startNewSession();
-              setTimeout(openSpace, 80);
-            }
-          }}
-        />
-      )}
       <Sidebar
         assistantName={assistant.snapshot?.identity?.name}
-        assistantActive={!kdnaMode && (surface === "super-assistant" || (surface === "session" && assistantConversation))}
+        assistantActive={!kdnaMode && (rawSurface === "super-assistant" || (rawSurface === "session" && assistantConversation))}
         onOpenAssistant={() => {
           // Reopening the assistant returns to the same conversation. Preferences
           // live in its More control, never behind a second rail click.
-          if (surface === "session" && assistantConversation) return;
+          if (rawSurface === "session" && assistantConversation) return;
           void openAssistant();
         }}
         agent={agent}
@@ -4449,12 +4966,11 @@ export function App() {
         }}
         onOpenUpdateCenter={() => setSurface("updates")}
         kdnaRecent={kdnaRecent.scope === kdnaScope ? kdnaRecent.assets : []}
-        kdnaPersonalPreview={personalJudgment && !kdnaJourney.state.sidebarHidden ? {id:personalJudgment.id,title:personalJudgment.title} : undefined}
-        onHideKdnaPreview={() => { kdnaJourney.update(previous => ({...previous,sidebarHidden:true}),{preserveOnFailure:true}); }}
-        onOpenKdnaPreview={(documentId) => { setKdnaAssetRequest(value => ({key:value.key+1,documentId,scope:kdnaScope})); setSurface("kdna"); }}
         kdnaActiveView={kdnaMode ? kdnaNavigationView(kdnaCurrentView) : undefined}
+        kdnaReaderTabCount={kdnaReaderTabCount}
+        kdnaPendingInsights={soulCandidateCount}
         onNavigateKdna={(view) => { setKdnaAssetRequest(value => ({key:value.key+1,view,scope:kdnaScope})); setSurface("kdna"); }}
-        onOpenKdnaLegacyBrowse={() => { setKdnaBrowseRequest(value => ({key:value.key+1,scope:kdnaScope})); setSurface("kdna"); }}
+        onOpenKdnaLocalReader={() => { setKdnaAssetRequest(value => ({key:value.key+1,view:"reader",scope:kdnaScope})); setSurface("kdna"); }}
         onCreateKdna={() => { setKdnaAssetRequest(value => ({key:value.key+1,view:"create",scope:kdnaScope})); setSurface("kdna"); }}
         onOpenKdnaAsset={(path) => { setKdnaAssetRequest(value => ({key:value.key+1,path,scope:kdnaScope})); setSurface("kdna"); }}
         mode={railMode}
@@ -4467,7 +4983,12 @@ export function App() {
         employeesActive={surface === "employees"}
         tasksActive={surface === "tasks"}
         onOpenTasks={() => setSurface("tasks")}
+        companionEdge={productCapabilities.companion_edge}
         onOpenProject={(id, taskId, memberId) => { setProjectSelection({id, taskId, memberId}); setSurface("employee"); }}
+        onOpenProjectDetails={(id,memberId)=>{
+          setProjectSelection(current=>rawSurface==="employee"&&current?.id===id?current:{id,memberId});
+          setSurface("employee");openProjectPage(id);
+        }}
         updateCenterActive={surface === "updates"}
         collapsed={navCollapsed}
         sessionActive={surface === "session"}
@@ -4564,14 +5085,20 @@ export function App() {
           journey={kdnaJourney}
           ownerId={assistant.snapshot?.authenticated ? assistant.snapshot.identity?.id || "" : ""}
           assetRequest={kdnaAssetRequest.scope === kdnaScope ? kdnaAssetRequest : undefined}
+          onAssetRequestHandled={handleKdnaAssetRequestHandled}
           externalOpenRequest={kdnaExternalOpen.files.length ? kdnaExternalOpen : undefined}
-          onExternalOpenHandled={(handledKey) => {
-            setKdnaExternalOpen((prev) => (prev.key === handledKey ? { key: prev.key, files: [] } : prev));
-          }}
-          onAssetOpened={(asset) => setKdnaRecent(value => ({scope:kdnaScope, assets:[asset, ...(value.scope === kdnaScope ? value.assets : []).filter(a => a.path !== asset.path)].slice(0,8)}))}
+          onExternalOpenHandled={handleKdnaExternalOpenHandled}
+          readerJumpRequest={kdnaReaderJump ?? undefined}
+          onReaderJumpHandled={handleKdnaReaderJumpHandled}
+          onReaderTabCountChange={setKdnaReaderTabCount}
+          onAssetOpened={handleKdnaAssetOpened}
           onSampleHandled={() => setKdnaSampleKey(0)}
           openCreateKey={kdnaCreateKey} openLibraryKey={kdnaLibraryKey} openSampleKey={kdnaSampleKey}
-          openBrowseKey={kdnaBrowseRequest.scope === kdnaScope ? kdnaBrowseRequest.key : 0}
+          openSoulKey={kdnaSoulKey}
+          soulFocusTopic={kdnaSoulFocusTopic}
+          initialSeed={kdnaStudioSeed}
+          onSeedConsumed={() => setKdnaStudioSeed(null)}
+          onSoulStatusChanged={(st) => setSoulCandidateCount(st.pending_candidate_count)}
           onCreateConversation={() => setCreateKdnaOpen(true)}
           onStartTask={assistantConversation ? undefined : startTaskWithJudgment}
           onRerunTask={assistantConversation ? undefined : (payload: AssetTaskRerunPayload) => {
@@ -4629,6 +5156,8 @@ export function App() {
           key={settingsTab}
           initialTab={settingsTab}
           returnAction={settingsReturnAction}
+          companionEdge={productCapabilities.companion_edge}
+          cloudIdentityEnabled={productCapabilities.cloud_identity.enabled}
           onOpenPersona={(id) => openPersona(id, "settings")}
           onOpenKdnaLibrary={() => {
             setKdnaLibraryKey((k) => k + 1);
@@ -4641,8 +5170,8 @@ export function App() {
             const targetSessionId = startNewSession();
             prefillComposer(
               description
-                ? `Build a new skill for me: ${description}`
-                : "Build a new skill for me: (describe what the skill should do)",
+                ? t("app.createSkillPrefillWithDesc", { description })
+                : t("app.createSkillPrefillEmpty"),
               undefined, targetSessionId,
             );
           }}
@@ -4650,7 +5179,11 @@ export function App() {
       ) : surface === "audit" ? (
         <AuditView />
       ) : surface === "goals" ? (
-        <GoalsView key={`${sessionId}:${assistant.snapshot?.context || ""}`} sessionId={sessionId} onOpenWork={() => setSurface("session")} />
+        <GoalsView
+          key={`${ordinaryTaskConversation && activeInfo ? sessionId : "workspace"}:${assistant.snapshot?.context || ""}`}
+          sessionId={ordinaryTaskConversation && activeInfo ? sessionId : undefined}
+          onOpenWork={() => setSurface("session")}
+        />
       ) : surface === "inbox" ? (
         <InboxView onOpenSession={openSessionFromInbox} onOpenAssistantTask={openAssistantTask} onOpenProject={(id, taskId) => {setProjectSelection({id, taskId});setSurface("employee");}}
           onChooseJudgment={target => {
@@ -4669,6 +5202,9 @@ export function App() {
           onNewConversation={() => startNewSession("cowork")}
           onStartAssistant={() => void openAssistant()} onResumeAssistant={selectSession}
           onOpenInbox={(id, taskId) => { setInboxFocusId(id); setInboxReturnTaskId(taskId || null); setSurface("inbox"); }}
+          onOpenMemorySettings={() => openSettings("memory")}
+          onOpenKdnaLibrary={() => { setKdnaLibraryKey((k) => k + 1); setSurface("kdna"); }}
+          companionEdge={productCapabilities.companion_edge}
           openError={assistantOpenError} /></AssistantEntryState>
       ) : surface === "employees" ? (
         <EmployeeRosterView
@@ -4685,7 +5221,9 @@ export function App() {
           onOpenAccount={() => openSettings("account", true)}
           onOpenInbox={id => { setInboxFocusId(id); setInboxReturnTaskId(null); setSurface("inbox"); }}
           allowProtected activeModel={composerModel || model}
-          phoneDevices={<PhoneConnections />} />
+          companionEdge={productCapabilities.companion_edge}
+          cloudIdentityEnabled={productCapabilities.cloud_identity.enabled}
+          phoneDevices={productCapabilities.companion_edge.state === "ready" ? <PhoneConnections /> : undefined} />
       ) : surface === "updates" ? (
         <UpdateCenter />
       ) : surface === "persona" ? (
@@ -4723,9 +5261,10 @@ export function App() {
         style={{ "--rail-w": `${railWidth}px` } as CSSProperties}
       >
         <div className="main-topbar">
-          {/* Left: the contextual cluster — [sidebar] [+ new session] [phone] — rendered ONLY
-              while the sidebar is collapsed (§22; the expanded sidebar already owns those
-              actions). Clicks must not start a window drag. */}
+          {/* Left: the contextual cluster — [sidebar] [+ new session] [bell] (+ [phone] only
+              when companionEdge.show_sidebar_entry is enabled) — rendered ONLY while the sidebar
+              is collapsed (§22; the expanded sidebar already owns those actions). Clicks must not
+              start a window drag. */}
           <div className="main-topbar-side" onPointerDown={beginWindowDrag}>
             {navCollapsed && (
               <div
@@ -4749,15 +5288,34 @@ export function App() {
                 >
                   <Icon name="plus" size={16} />
                 </button>
-                <button
-                  className="topbar-icon-btn"
-                  data-testid="topbar-phone"
-                  onClick={() => setSurface("tasks")}
-                  aria-label={t("tasks.title")}
-                  title={t("tasks.title")}
-                >
-                  <Icon name="phone" size={16} />
-                </button>
+                <NotificationBellMenu
+                  totalAttention={sessions.reduce(
+                    (sum, s) =>
+                      !s.session_id.startsWith("__") && !s.archived ? sum + (s.attention || 0) : sum,
+                    0,
+                  )}
+                  onOpenInbox={() => {
+                    setInboxFocusId(null);
+                    setInboxReturnTaskId(null);
+                    setSurface("inbox");
+                  }}
+                  onOpenUpdateCenter={() => setSurface("updates")}
+                  buttonClassName="topbar-icon-btn relative"
+                  iconSize={16}
+                  align="left"
+                  testId="topbar-notify"
+                />
+                {productCapabilities.companion_edge.show_sidebar_entry && (
+                  <button
+                    className="topbar-icon-btn"
+                    data-testid="topbar-phone"
+                    onClick={() => setSurface("tasks")}
+                    aria-label={t("tasks.title")}
+                    title={t("tasks.title")}
+                  >
+                    <Icon name="phone" size={16} />
+                  </button>
+                )}
               </div>
             )}
             {/* §32: no session-settings row up here anymore — the §23 rest/hover/click glance
@@ -4793,7 +5351,18 @@ export function App() {
             cannot move the panel, the transcript or the composer. Its doors are the only
             interactive things inside it, and every one of them goes to the surface that OWNS the
             fact — the card itself writes nothing. */}
-        <div className={"main-workspace" + (railHidden ? " rail-hidden" : "")}>
+        <div
+          className={"main-workspace" + (railHidden ? " rail-hidden" : "")}
+          onClick={(event) => {
+            const target = event.target as HTMLElement | null;
+            if (!target?.closest) return;
+            if (target.closest('[data-testid="trace-pill-memory"], [data-testid="active-context-memory"]')) {
+              openChatDrawer("memory");
+            } else if (target.closest('[data-testid="active-context-soul-status"]')) {
+              openSoulScreen();
+            }
+          }}
+        >
           {/* Step 8 (D18): `first-screen` switches this column into the centred hero layout —
               the whole group (title / segment / chips / box / strip) is centred as ONE block in
               the column instead of being stacked at its bottom. A conversation (and every other
@@ -4860,16 +5429,16 @@ export function App() {
                   className="session-right"
                   onPointerDown={(e) => e.stopPropagation()}
                 >
-                  {employeeSurface && <button className="session-action-btn" aria-label={t("employeeView.more")} title={t("employeeView.more")} onClick={() => setSurface("employees")}><Icon name="moreHorizontal" size={18} /></button>}
-                  {employeeSurface&&subjectOfProjectDetail(employeeDetail,selectedEmployeeId)==="coordinator"&&projectSelection&&<button type="button" className="session-text-action" data-testid="project-home-open" aria-label={t("projectHome.title")} title={t("projectHome.title")} onClick={event=>{event.currentTarget.focus({preventScroll:true});openProjectPage(projectSelection.id);}}><Icon name="folder" size={18}/><span>{t("projectHome.title")}</span></button>}
                   {assistantConversation && !employeeSurface ? <div className="session-role-actions" ref={setAssistantActionsTarget} /> : <ResidentHead
-                    /* **Owner 23:0x**：员工面＝会话页那一套形状，只是"概览"换成**他的**那一栏信息
-                       （任务／产物／这些面）。所以这颗钮在员工面上开合的是 `EmployeePanel`，
-                       应用级的概览（HUD）仍由 ⌘⇧I 到达。 */
-                    hudOpen={employeeSurface ? employeePanelOpen : hudOpen}
-                    onToggleHud={() => (employeeSurface ? setEmployeePanelOpen((open) => !open) : setHudOpen((open) => !open))}
-                    openLabel={employeeSurface ? t("employeeView.panelShow") : undefined}
-                    closeLabel={employeeSurface ? t("employeeView.panelCollapse") : undefined}
+                    hudOpen={employeeSurface ? !!projectPage : hudOpen}
+                    onToggleHud={() => {
+                      if (!employeeSurface) setHudOpen(open=>!open);
+                      else if (projectPage) closeProjectPage();
+                      else if (projectSelection) openProjectPage(projectSelection.id);
+                    }}
+                    openLabel={employeeSurface ? t("employeeView.projectPanelOpen") : undefined}
+                    closeLabel={employeeSurface ? t("employeeView.projectPanelClose") : undefined}
+                    controls={employeeSurface && projectPage ? "project-home-panel" : undefined}
                   />}
                   {/* D18 kept: the conversation's own controls (search / history / panel) stay tied
                       to a conversation that has history. Mirrors the strip's own cluster too: a
@@ -4883,7 +5452,36 @@ export function App() {
                   data-testid="session-actions"
                   onPointerDown={(e) => e.stopPropagation()}
                 >
-                  {(hasHistory || activeOpeningHistory) && (
+                  {canChooseTemporary && (
+                    <button type="button" className="session-action-btn session-text-action"
+                      data-testid="session-temporary-toggle" aria-pressed={ephemeral}
+                      aria-label={t("composer.ephemeralToggle")}
+                      title={t("composer.ephemeralTitle")}
+                      onClick={() => { setTemporarySession(ephemeral ? null : sessionId); setMutedSoulSession(null); }}>
+                      <Icon name="clock" size={15} />
+                      <span>{t("composer.ephemeralToggle")}</span>
+                    </button>
+                  )}
+                  {regularWorkSessionSurface && ephemeral && !canChooseTemporary && (
+                    <span className="session-temporary-status" title={t("composer.ephemeralTitle")}
+                      data-testid="session-temporary-status">
+                      <Icon name="clock" size={14} />
+                      <span>{t("composer.ephemeralStatus")}</span>
+                    </span>
+                  )}
+                  {regularWorkSessionSurface && (
+                    <button type="button" className="session-action-btn session-text-action" ref={judgmentPanelToggle}
+                      data-testid="work-judgment-panel-toggle" aria-controls="session-judgment-panel"
+                      aria-label={t("workJudgment.panelTitle")} title={t("workJudgment.panelTitle")}
+                      aria-expanded={judgmentPanelOpen && !railMaximized} onClick={() => {
+                        if (judgmentPanelOpen) closeJudgmentPanel();
+                        else { setHudOpen(false); setJudgmentPanelSession(sessionId); }
+                      }}>
+                      <Icon name="diamond" size={15} />
+                      <span>{t("workJudgment.panelTitle")}</span>
+                    </button>
+                  )}
+                  {!employeeSurface && (hasHistory || activeOpeningHistory) && (
                   <button
                     className="session-action-btn"
                     data-testid="session-action-search"
@@ -4904,7 +5502,7 @@ export function App() {
                   {/* 历史 (step 12 / D22): this conversation's turns. The button exists only when
                       there IS a turn — a conversation that has only produced prompts, or none at
                       all, gets no button rather than one that opens an empty shell. */}
-                  {turnIndex.length > 0 && (
+                  {!employeeSurface && turnIndex.length > 0 && (
                     <button
                       className="session-action-btn"
                       data-testid="session-action-history"
@@ -4923,7 +5521,7 @@ export function App() {
                   {/* WF-42 后半: the local preview this session is serving. Like the history button
                       above, the door appears only when there is something behind it — a session
                       that never started a preview gets no button instead of an empty frame. */}
-                  {preview?.running && preview.url && (
+                  {!employeeSurface && preview?.running && preview.url && (
                     <button
                       className="session-action-btn"
                       data-testid="session-action-preview"
@@ -4938,7 +5536,7 @@ export function App() {
                       <Icon name="file" size={18} />
                     </button>
                   )}
-                  {hasBrowserActivity && (
+                  {!employeeSurface && hasBrowserActivity && (
                     <button
                       className="session-action-btn"
                       data-testid="session-action-browser"
@@ -4949,6 +5547,16 @@ export function App() {
                       <Icon name="globe" size={18} />
                     </button>
                   )}
+                  {!employeeSurface && <button
+                    className="session-action-btn"
+                    data-testid="session-action-drawer"
+                    aria-label={t("chatDrawer.drawerBtnLabel")}
+                    title={t("chatDrawer.drawerBtnHint")}
+                    aria-expanded={chatDrawerOpen}
+                    onClick={() => openChatDrawer("history")}
+                  >
+                    <Icon name="book" size={18} />
+                  </button>}
                   {(
                     <button
                       className="session-action-btn"
@@ -4956,7 +5564,7 @@ export function App() {
                       aria-label={t("shell.togglePanel")}
                       title={t("shell.togglePanel")}
                       aria-pressed={!railHidden}
-                      onClick={event=>{event.currentTarget.focus({preventScroll:true});setRailOpen(railHidden);}}
+                      onClick={event=>{event.currentTarget.focus({preventScroll:true});if (railHidden) setProjectPage(null);setRailOpen(railHidden);}}
                     >
                       <Icon name="sidebarRight" size={18} />
                     </button>
@@ -4967,7 +5575,7 @@ export function App() {
                       most was the empty one. One door, every state: the card it opens is still a
                       FLOATING overlay (`.hud-panel` is absolute), so opening it changes no layout,
                       and ⌘⇧I still does the same thing from every state. */}
-                  {historyOpen && turnIndex.length > 0 && (
+                  {!employeeSurface && historyOpen && turnIndex.length > 0 && (
                     <TurnHistoryMenu
                       turns={turnIndex}
                       sessionId={sessionId}
@@ -4994,14 +5602,14 @@ export function App() {
               >
                 <Icon name="clock" size={14} className="text-accent shrink-0" />
                 <span className="truncate text-muted">
-                  Scheduled run
+                  {t("auto.runBanner")}
                   {runContext?.title ? (
                     <>
                       {" — "}
                       <span className="text-ink font-medium">{runContext.title}</span>
                     </>
                   ) : null}{" "}
-                  · started by an automation
+                  · {t("auto.runBannerSource")}
                 </span>
                 <button
                   className="ml-auto shrink-0 text-accent font-medium hover:underline"
@@ -5010,7 +5618,7 @@ export function App() {
                     setSurface("scheduled");
                   }}
                 >
-                  ← Back to runs
+                  {t("auto.backToRuns")}
                 </button>
               </div>
             )}
@@ -5028,7 +5636,11 @@ export function App() {
                 `.turn-progress { max-width: 48rem; margin: 0 auto }`）被压成**一根竖条**，
                 记录流也被挤窄（普通会话面同样中招）。修法＝**把 [记录流 ＋ 跳到底部 ＋ 计划行 ＋ 通知]
                 包回一列**，**面板作这一列的兄弟**——外层那个 `display: flex` 的语义（"面板在内容列边上"）一个字没改。 */}
-            <div className={"main-column" + (employeeSurface ? " employee-work-column" : "")}>
+            <div className={
+              "main-column"
+              + (employeeSurface ? " employee-work-column" : "")
+              + (idle && !hasCurrentResponse && assistantConversation && !employeeSurface ? " is-assistant-empty" : "")
+            }>
             <div
               className={"main-scroll"
                 + (idle && !hasCurrentResponse && !assistantConversation && !employeeSurface && agent === "cowork" ? " first-screen" : "")
@@ -5054,11 +5666,26 @@ export function App() {
                   key={employeeDraftKey}
                   detail={employeeDetail}
                   memberId={selectedEmployeeId || ""}
-                  hasConversation={!!employeeSessionId}
+                  assistantName={assistant.snapshot?.identity?.name}
+                  onContactAssistant={() => void openAssistant()}
+                  onOpenMember={id => setProjectSelection({id:employeeDetail.project.id, memberId:id})}
                   showHeader={false}
-                  onRenameHint={() => setSurface("employees")}
+                  conversation={employeeHistoryReady ? {sessionId:employeeSessionId,items,render:(part,tail)=>(
+                      <ArtifactOpenContext.Provider value={path=>{
+                        if(employeeAccess.current.sessionId!==employeeSessionId)return;
+                        setSourceArtifact({sessionId:employeeSessionId,path,key:Date.now(),context:railContextKey});setRailOpen(true);
+                      }}>
+                        <Transcript items={part} running={tail && employeeSessionReady && running} onRetry={tail&&employeeSessionReady?retry:undefined} sessionId={sessionId}
+                          onApprove={(decision) => respondToPrompt(pendingApproval?.kind === "approval" ? pendingApproval.prompt : undefined,
+                            promptSession, (socket, identity) => socket.approve(decision, identity))}
+                          onRemember={employeeSessionReady?statement => savePersonalMemory(statement, sessionId):undefined}
+                          onQuote={text => prefillComposer(quotePrefill(text))} lastTurnMs={tail?lastTurnMs:undefined}
+                          streamingText={tail&&liveStreamMode === "quiet" ? streaming : undefined} />
+                      </ArtifactOpenContext.Provider>
+                  )} : undefined}
                   recordSelection={employeeRecordSelection?.account===draftOwner&&(!employeeSessionId||employeeSessionId===sessionId)?employeeRecordSelection:undefined}
                   recordReadings={employeeReadingRows}
+                  onRecordToggle={reading.holdPosition}
                   onRecordLoading={deferEmployeeRecord}
                   onRecordPositioned={receipt=>{
                     const owner=employeeRecordOwner.current;
@@ -5074,31 +5701,22 @@ export function App() {
                   responseTarget={recordResponseTarget}
                 >
                   {startWorkError?.projectId===projectSelection?.id&&<p role="alert">{startWorkError?.text}</p>}
-                  {memberBinding.status!=="ready" && <div className="employee-stream-status" role={memberBinding.status==="failed"?"alert":"status"}>
-                    <p>{memberBinding.status==="readonly"?t("employeeView.conversationReadOnly"):memberBinding.error||t("employeeView.conversationConnecting")}</p>
+                  {!managedEmployee && memberBinding.status!=="ready" && <div className="employee-stream-status" role={memberBinding.status==="failed"?"alert":"status"}>
+                    <p>{memberBinding.status === "readonly"
+                      ? t("employeeView.conversationReadOnly")
+                      : memberBinding.error || t("employeeView.conversationConnecting")}</p>
                     {memberBinding.status==="failed"&&<button className="assistant-text-button" onClick={memberBinding.retry}>{t("common.retry")}</button>}
                   </div>}
                   {!employeeSessionId ? null
                     : !employeeHistoryReady ? <div className="employee-stream-status" role={employeeHistory?.status === "failed" ? "alert" : "status"}>
                       <p>{t(employeeHistory?.status === "failed" ? "employeeView.loadFailed" : "employeeView.loading")}</p>
                       {employeeHistory?.status === "failed" && <button className="assistant-text-button" onClick={() => void selectSession(employeeSessionId, employeeDetail.project.workspace || "", "", true)}>{t("common.retry")}</button>}
-                    </div> : <div data-testid="employee-conversation" data-session-id={employeeSessionId}>
-                      <ArtifactOpenContext.Provider value={path=>{
-                        if(employeeAccess.current.sessionId!==employeeSessionId)return;
-                        setSourceArtifact({sessionId:employeeSessionId,path,key:Date.now(),context:railContextKey});setRailOpen(true);
-                      }}><Transcript items={items} running={employeeSessionReady && running} onRetry={employeeSessionReady?retry:undefined} sessionId={sessionId}
-                        onApprove={(decision) => respondToPrompt(pendingApproval?.kind === "approval" ? pendingApproval.prompt : undefined,
-                          promptSession, (socket, identity) => socket.approve(decision, identity))}
-                        onRemember={employeeSessionReady?statement => savePersonalMemory(statement, sessionId):undefined}
-                        onQuote={text => prefillComposer(quotePrefill(text))} lastTurnMs={lastTurnMs}
-                        flashItem={flashItem} onOpenJudgment={() => focusRailTab("kdna")}
-                        onOpenBrowser={() => focusRailTab("browser")}
-                        streamingText={liveStreamMode === "quiet" ? streaming : undefined} />
+                    </div> : <>
                       <AssistantActivity items={items} todo={todo} running={running} pending={assistantPending}
                         compacting={compacting} streaming={!!streaming} subagents={subagentsRunning} startedAt={turnStartedAt}
-                        onRespond={focusResponses} /></ArtifactOpenContext.Provider>
+                        onRespond={focusResponses} />
                       {streaming && liveStreamMode === "answer" && <div className="transcript"><div className="bubble-assistant"><Markdown text={streaming} /><span className="stream-cursor">▍</span></div></div>}
-                    </div>}
+                    </>}
                 </EmployeeView>
               ) : activeOpeningHistory ? (
                 <div className="employee-stream-status" role={activeOpeningHistory.status === "failed" ? "alert" : "status"}>
@@ -5109,7 +5727,14 @@ export function App() {
                   }}>{t("common.retry")}</button>}
                 </div>
               ) : idle && !hasCurrentResponse ? (
-                assistantConversation ? <div className="assistant-welcome"><h2>{t("assistantDesk.welcome", {name:assistant.snapshot?.identity?.name})}</h2><p>{t("assistantDesk.welcomeHelp")}</p></div> : agent === "cowork" ? (
+                assistantConversation ? (
+                  <AssistantWelcome
+                    name={assistant.snapshot?.identity?.name}
+                    modelReady={modelReady}
+                    onConfigureModel={() => openSettings("models")}
+                    onPickPrompt={(prompt) => prefillComposer(prompt)}
+                  />
+                ) : agent === "cowork" ? (
                   <SessionIntro />
                 ) : (
                   <div className="hero">
@@ -5122,7 +5747,7 @@ export function App() {
                           the light theme the disc read as a blot on paper. Same symbol, same
                           source, no ground. */}
                       <BrandMark size={30} mode="static" variant="ink" className="greeting-mark" />
-                      <span>{agent === "chat" ? "How can I help?" : "Let's build something."}</span>
+                      <span>{agent === "chat" ? t("app.greetingChat") : t("app.greetingCode")}</span>
                     </h1>
                     {/* Step 10 (D20): the code form a git-repo space adopts lost the capsule too.
                         Modes are chosen in the rail now; from a code session the way back to the
@@ -5149,6 +5774,7 @@ export function App() {
                     onApprove={(decision) => respondToPrompt(pendingApproval?.kind === "approval" ? pendingApproval.prompt : undefined,
                       promptSession, (socket, identity) => socket.approve(decision, identity))}
                     running={running}
+                    activity={assistantConversation ? { pending: assistantPending, compacting, streaming: !!streaming } : undefined}
                     onRetry={retry}
                     sessionId={sessionId}
                     replyArtifacts={!!replyArtifactSession}
@@ -5170,14 +5796,25 @@ export function App() {
                     onQuote={(text) => prefillComposer(quotePrefill(text))}
                     // …and the finished turn's duration rides the last answer's identity row.
                     lastTurnMs={lastTurnMs}
-                    // D7 ①: the per-turn judgment the answer's own turn actually carried.
-                    // Its door is the existing 判断 view — the same tab the header chip and
-                    // the panel's section already open; no second standing control appears.
                     // Step 12 (D22): …and the bubble the history popover just jumped to.
                     flashItem={flashItem}
-                    onOpenJudgment={assistantConversation ? undefined : assetId => {
-                      if (assetId && workJudgment?.receipt?.selection?.asset_id === assetId) openWorkJudgment();
-                      else focusRailTab("kdna");
+                    liveReadTrace={liveReadTrace}
+                    livePersonalContextTrace={livePersonalContextTrace}
+                    onOpenCitation={openCitationInReader}
+                    onOpenSoulTopic={(topicId) => openSoulScreen(topicId)}
+                    soulMuted={regularWorkSessionSurface ? soulMuted : false}
+                    onToggleSoulMuted={regularWorkSessionSurface ? toggleSoulMuted : undefined}
+                    onOpenJudgment={judgment => {
+                      if (judgment.asset_id) {
+                        openCitationInReader({
+                          assetId: judgment.asset_id,
+                          version: judgment.version ?? undefined,
+                          judgmentId: judgment.judgment_ids?.find(id => id !== "*"),
+                          title: judgment.title,
+                        });
+                      } else {
+                        focusRailTab("kdna");
+                      }
                     }}
                     onCorrectJudgment={assistantConversation ? undefined : ({ kdna, text, turnIndex: answerTurnIndex }) => {
                       const activeSel = workJudgment?.receipt?.selection;
@@ -5202,10 +5839,12 @@ export function App() {
                     streamingText={liveStreamMode === "quiet" ? streaming : undefined}
                   />
                   )}
-                  {assistantConversation&&<AssistantProjectUpdates key={assistant.snapshot?.context} connected={connected} onOpen={(id,taskId)=>{setProjectSelection({id,taskId});setSurface("employee");}}/>}
-                  {assistantConversation&&<AssistantActivity items={items} todo={todo} running={running} pending={assistantPending}
-                    compacting={compacting} streaming={!!streaming} subagents={subagentsRunning} startedAt={turnStartedAt}
-                    onRespond={focusResponses}/>}
+                  {assistantConversation && <AssistantProjectUpdates key={assistant.snapshot?.context} connected={connected}
+                    onOpen={(id, taskId) => { setProjectSelection({id, taskId}); setSurface("employee"); }}
+                    onOpenFile={(attemptId, path) => {
+                      setSourceArtifact({sessionId:attemptId, path, key:Date.now(), context:railContextKey});
+                      setRailOpen(true);
+                    }} />}
                   {/* Live thinking (reasoning models): a quiet collapsed block that streams the
                       trace for anyone who expands it; folds into the answer's disclosure when
                       the message finalizes. */}
@@ -5239,7 +5878,7 @@ export function App() {
             {/* Scrolled up while the transcript is still growing → offer the way back down.
                 Zero-height strip keeps the pill floating over the scroll area, above the
                 composer, without reserving layout space. */}
-            {!following && (running || !!streaming) && (
+            {!following && (running || !!streaming || !!managedMessageScope) && (
               <div className="relative h-0 z-10">
                 <button
                   className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-line bg-panel shadow-md text-[12px] text-muted hover:text-ink cursor-pointer whitespace-nowrap"
@@ -5247,7 +5886,7 @@ export function App() {
                   onClick={followLatest}
                 >
                   <Icon name="chevronDown" size={13} />
-                  Jump to latest
+                  {t("app.jumpToLatest")}
                 </button>
               </div>
             )}
@@ -5258,43 +5897,16 @@ export function App() {
                 subagent); otherwise it takes no space at all. */}
             {/* Ordinary conversation progress uses the same input boundary as the response dock. */}
             {surface === "session" && !assistantConversation && !employeeSurface && !idle && (
-              <>
-                <TurnProgress
-                  todo={todo}
-                  running={running}
-                  subagents={subagentsRunning}
-                  startedAt={turnStartedAt}
-                  /* **F-06（2026-09-27）**：同上——断开后这一段的时长不再涨（停或隐藏，复用既有词条）。 */
-                  connected={connected}
-                  onInterrupt={() => void interrupt()}
-                  stopping={stoppingSessionId === sessionId || stoppingSessionId === "__all__"}
-                />
-                <TurnCostMeter
-                  usage={usage}
-                  idle={idle}
-                  contextWindow={modelContextWindows[composerModel] ?? null}
-                  costKnown={usage.cost_known === true}
-                  turnCostUsd={usage.turn_cost_usd ?? null}
-                  sessionCostUsd={usage.session_cost_usd ?? null}
-                  turnCostLimitUsd={usage.turn_cost_limit_usd ?? null}
-                  sessionCostLimitUsd={usage.session_cost_limit_usd ?? null}
-                  routingStats={usage.routing ?? null}
-                  sessionId={sessionId}
-                  onUpdateLimits={async (patch) => {
-                    if (!sessionId) return;
-                    const res = await updateSessionLimits(sessionId, patch);
-                    if (res.ok && limitsScopeRef.current === limitsScope) {
-                      const limits = {
-                        max_cost_usd: res.max_cost_usd,
-                        session_cost_limit_usd: res.session_cost_limit_usd,
-                      };
-                      sessionLimitsCache.current = { scope: limitsScope, ...limits };
-                      setUsage((prev) => applySessionLimits(prev, limits));
-                    }
-                    return res;
-                  }}
-                />
-              </>
+              <TurnProgress
+                todo={todo}
+                running={running}
+                subagents={subagentsRunning}
+                startedAt={turnStartedAt}
+                /* **F-06（2026-09-27）**：同上——断开后这一段的时长不再涨（停或隐藏，复用既有词条）。 */
+                connected={connected}
+                onInterrupt={() => void interrupt()}
+                stopping={stoppingSessionId === sessionId || stoppingSessionId === "__all__"}
+              />
             )}
 
             {abandonPending?.sessionId === sessionId && (!employeeSurface || employeeSessionReady) ? (
@@ -5310,12 +5922,12 @@ export function App() {
 
             {/* Transport/permission state changes the input area, never the coordinates of
                 restored history. Keep both role variants beside the shared composer. */}
-            {employeeSurface && employeeSessionId === sessionId && !!employeeSessionId && !assistantConversation && sessionConnectionReady && (pendingMode||modeError||!modeReady)&&<div className="assistant-connection shrink-0" role={modeError?"alert":"status"} data-testid="permission-mode-status" aria-live="polite">
+            {employeeSurface && employeeSessionId === sessionId && !!employeeSessionId && !assistantConversation && sessionConnectionReady && (pendingMode||modeError||modeCheckingSlow)&&<div className="assistant-connection shrink-0" role={modeError?"alert":"status"} data-testid="permission-mode-status" aria-live="polite">
               <span>{modeError||t(pendingMode?"composer.modeWait":"composer.modeChecking")}</span>
               {modeError&&<button className="assistant-text-button" onClick={()=>{reconnectState.current.attempts=0;setModeConnectionEpoch(value=>value+1);}}>{t("composer.modeReconnect")}</button>}
             </div>}
-            {assistantConversation&&sessionConnectionReady&&(pendingMode||modeError||!modeReady)&&<div className="assistant-connection shrink-0" role={modeError?"alert":"status"} data-testid="assistant-connection-status">
-              <span>{reconnecting?t("composer.reconnecting"):modeError||t(pendingMode?"composer.modeWait":"composer.modeChecking")}</span>
+            {assistantConversation&&sessionConnectionReady&&(reconnecting||pendingMode||modeError)&&<div className="assistant-connection shrink-0" role={modeError?"alert":"status"} data-testid="assistant-connection-status">
+              <span>{reconnecting?t("composer.reconnecting"):modeError||t("composer.modeWait")}</span>
               {modeError&&!reconnecting&&<button className="assistant-text-button" onClick={()=>{reconnectState.current.attempts=0;setModeConnectionEpoch(value=>value+1);}}>{t("composer.modeReconnect")}</button>}
             </div>}
             {/* One response surface for every role, outside the history scrollport. The record
@@ -5325,20 +5937,48 @@ export function App() {
               {hasCurrentResponse && <div className="conversation-current-responses" data-session-id={sessionId}>{responseSlot}</div>}
               <div ref={setRecordResponseTarget} className="conversation-record-responses" data-testid="conversation-record-responses" />
             </section>
-            <div className="composer-dock" data-testid="composer-dock-full">{composerNode}</div>
-            {!activeOpeningHistory && idle && !hasCurrentResponse && !assistantConversation && !employeeSurface && agent === "cowork" && <TaskStarters onPrefill={prefillComposer} />}
+            {assistantQuestionOpen && running && <div className="assistant-question-actions">
+              <button type="button" className="assistant-text-button" onClick={() => void interrupt()}
+                disabled={stoppingSessionId === sessionId || stoppingSessionId === "__all__"}>{t("composer.stop")}</button>
+            </div>}
+            <div className="composer-dock" data-testid="composer-dock-full" hidden={assistantQuestionOpen}>
+              {employeeSurface && managedEmployee && selectedEmployee && composerDraft instanceof WorkTextDraft
+                ? <ProjectMemberComposer key={JSON.stringify([employeeDraftKey, restoredDraftRevision])}
+                    projectId={employeeDetail.project.id} memberId={selectedEmployee.id} name={employeeTitle}
+                    writable={canMessageManagedMember} draft={composerDraft} onRefresh={refreshRailBoard}
+                    onSendStart={followLatest}/>
+                : composerNode}
+            </div>
             </div>{/* /main-column: shared transcript and input column */}
             {assistantConversation && !employeeSurface && <AssistantSessionPanel
               visible={!kdnaMode && !railMaximized} actionsTarget={assistantActionsTarget}
+              assistantName={assistant.snapshot?.identity?.name || ""}
+              running={running}
+              modelReady={modelReady}
+              model={composerModel}
+              models={models}
+              modelLabels={modelLabels}
+              modelLabel={modelLabels[composerModel] || composerModel || ""}
+              onModelChange={(nextModel) => {
+                changeModel(nextModel);
+                void setDefaultModel(nextModel).catch(() => {}).then(() => {
+                  return loadSettings().then(() => assistantModelSetup.refresh());
+                });
+              }}
+              workspace={workspace || baseSpace || ""}
+              onConfigureModel={() => openSettings("models")}
               onPreferencesVisibilityChange={setAssistantSettingsActive}
               phoneReturnKey={assistantPhoneReturn} onClosePreferences={()=>setAssistantPhoneReturn(0)}
               scope={assistant.snapshot?.context || ""} railOpen={!railHidden}
               responseCount={assistantPendingCount} responseState={promptError ? "failed" : inboxLoading || !sessionEntryReady ? "loading" : "ready"} responses={null} onOpenResponses={focusResponses}
               preferences={<AssistantPreferences settingsRef={setAssistantSettingsTarget} phoneOpen={assistantPhoneReturn>0} snapshot={assistant.snapshot} onSave={assistant.save} phoneRequests={assistantPhoneRequests}
+          companionEdge={productCapabilities.companion_edge}
           configuration={assistantModelSetup.configuration} onRefreshModel={assistantModelSetup.refresh} onConfigureModel={openAssistantModelSettings}
           onPrepareTask={prepareAssistantTask} onKeepDraft={showAssistantPhone}
+          onOpenMemorySettings={() => openSettings("memory")}
+          onOpenKdnaLibrary={() => { setKdnaLibraryKey((k) => k + 1); setSurface("kdna"); }}
           onOpenInbox={(id,taskId)=>{setInboxFocusId(id);setInboxReturnTaskId(taskId || null);setSurface("inbox");}}/>} />}
-        {hudOpen && !activeOpeningHistory && !assistantConversation && !employeeSurface && (
+        {hudOpen && !judgmentPanelOpen && !activeOpeningHistory && !assistantConversation && !employeeSurface && (
           <HudPanel
             visible={!kdnaMode && !railMaximized}
             onClose={() => setHudOpen(false)}
@@ -5357,63 +5997,103 @@ export function App() {
           />
         )}
 
-            {/* 员工面自己的面板（Owner 22:5x）：贴在内容列的右边缘，可收起；
-                它**不占**最右边那个共享显示区——面板里的门点开时才把那个面交给共享显示区。 */}
-            {employeeSurface && (
-              /* 面板属于**这个面**（不是"必须选中了某个人"）：载荷还没到、或这个项目暂时没有成员时，
-                 它照样在（看板/更多门照样可达）——**能力不因缺人而消失**。 */
-              (
-                <EmployeePanel
-                  visible={employeePanelOpen && !railMaximized && !kdnaMode}
-                  key={`${projectSelection?.id || ""}:${selectedEmployeeId || ""}`}
-                  onClose={() => setEmployeePanelOpen(false)}
-                  detail={employeeDetail}
-                  subject={subjectOfProjectDetail(employeeDetail, selectedEmployeeId)}
-                  memberId={selectedEmployeeId}
-                  awaitingCount={employeeSessionReady ? sessionInbox.length : 0}
-                  onOpenResponses={() => {
-                    const origin={...employeeRecordOwner.current};
-                    setEmployeePanelOpen(false);
-                    requestAnimationFrame(() => {
-                      const current=employeeRecordOwner.current;
-                      if(!current.active||current.account!==origin.account||current.projectId!==origin.projectId||current.memberId!==origin.memberId)return;
-                      focusResponses();
-                    });
+            {regularWorkSessionSurface && (
+              <aside id="session-judgment-panel" className="session-judgment-panel"
+                hidden={!judgmentPanelOpen || railMaximized} aria-labelledby="session-judgment-title"
+                onKeyDown={event => {
+                  if (event.key !== "Escape" || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
+                  event.preventDefault(); event.stopPropagation(); closeJudgmentPanel();
+                }}>
+                <header>
+                  <h2 id="session-judgment-title">{t("workJudgment.panelTitle")}</h2>
+                  <button type="button" className="session-action-btn" ref={judgmentPanelClose}
+                    aria-label={t("common.close")} onClick={closeJudgmentPanel}>×</button>
+                </header>
+                <div className="session-judgment-content">
+                  {(!workJudgment || (running && !workJudgment.receipt)) && (
+                    <p className="session-judgment-status" role="status">{t("workJudgment.panelLoading")}</p>
+                  )}
+                  {workJudgment && composerDraft && (
+                    <WorkJudgmentControl key={sessionId} draft={composerDraft.current.judgment} receipt={workJudgment.receipt}
+                      allowProtected targetModel={composerModel}
+                      readRequest={workReadRequest?.sessionId === sessionId && workReadRequest.owner === draftOwner ? workReadRequest.key : undefined}
+                      editable={!running} onDraft={judgment => {
+                        composerDraft.current = { ...composerDraft.current, judgment };
+                      }} />
+                  )}
+                  {ephemeral && (
+                    <div className="session-judgment-temporary">
+                      <p>{t(soulMuted ? "composer.ephemeralBannerMuted" : "composer.ephemeralBanner")}</p>
+                      <button type="button" className="btn" data-testid="ephemeral-soul-mute-toggle"
+                        onClick={toggleSoulMuted}>
+                        {t(soulMuted ? "composer.ephemeralSoulRestore" : "composer.ephemeralSoulMute")}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </aside>
+            )}
+
+            {projectPage && !railMaximized && !kdnaMode && (
+              <ProjectHomePanel onClose={closeProjectPage}>
+                <ProjectDetailView
+                  selection={projectPage}
+                  onBack={closeProjectPage}
+                  floating
+                  backLabel={t("employeeView.projectPanelClose")}
+                  onComposeFeedback={composeFeedback}
+                  feedbackContextKey={assistant.snapshot?.context||""}
+                  readingState={projectReadings.current.get(projectReadingKey)}
+                  onTitle={title=>setProjectPage(current=>current?.id===projectPage.id&&current.title!==title?{...current,title}:current)}
+                  onMember={memberId=>{
+                    setProjectSelection({id:projectPage.id,memberId});
+                    setSurface("employee");setProjectPage(null);
                   }}
-                  onOpenFace={tab=>{if(tab==="project"&&projectSelection)openProjectPage(projectSelection.id);else focusRailTab(tab);}}
-                  onOpenTask={(taskId) => {if(projectSelection)openProjectPage(projectSelection.id,taskId);}}
-                  /* 名单里点一个人 ⇒ **切到那个人的界面**（Owner 23:4x：点一下就是"查看"）。 */
-                  onOpenMember={(id) => setProjectSelection((prev) => prev ? { id: prev.id, memberId: id } : prev)}
-                  /* **D-17（Owner 2026-09-27 07:0x 裁）**：负责人面板的**加人／改名／删除**走 W3 那三条
-                     既有路由（软删归档／有活在跑 4xx＋原因／部分更新）。**成功就重读项目详情**（既有刷新路径）；
-                     **失败把后端那句话原样交回面板显示**（D-16：用户发起的动作不许"点了没反应"）。 */
-                  onAddMember={async (name, roleId) => {
-                    const projectId = projectSelection?.id;
-                    if (!projectId) return { ok: false, error: "" };
-                    const result = await addProjectMember(projectId, { name, role_id: roleId });
-                    if (result.ok) await refreshRailBoard();
-                    return { ok: result.ok, error: result.error };
+                  onOpenRecord={target=>{
+                    if(target.projectId!==projectPage.id)return;
+                    reading.holdPosition();
+                    setEmployeeRecordSelection({...target,key:++employeeRecordSequence.current,account:draftOwner});
+                    setProjectSelection({id:target.projectId,memberId:target.memberId});
+                    setRailMaximized(false);setSurface("employee");setProjectPage(null);
                   }}
-                  onRenameMember={async (memberId, name) => {
-                    const projectId = projectSelection?.id;
-                    if (!projectId) return { ok: false, error: "" };
-                    const result = await updateProjectMember(projectId, memberId, { name });
-                    if (result.ok) await refreshRailBoard();
-                    return { ok: result.ok, error: result.error };
+                  onViewArtifact={(source,path,record,taskTitle,protectedSource,backLabel)=>{
+                    const context=railContextKey;
+                    const onRevise=record&&employeeSessionReady&&projectSelection?.id===projectPage.id ? ()=>{
+                      if(!employeeAccess.current.ready||railContext.current!==context)return;
+                      prefillComposer(t("projectHome.modifyPrompt",{project:projectPage.title||projectPage.id,
+                        task:taskTitle||record.task_id,id:record.id,source,path,sha:record.sha256}));
+                    } : undefined;
+                    setSourceArtifact({sessionId:source,path,key:Date.now(),context,registered:true,protectedSource,
+                      provenance:record?.sha256,onRevise,returnTo:{label:backLabel,open:()=>{
+                        if(railContext.current!==context)return;
+                        setSourceArtifact(undefined);openProjectPage(projectPage.id);
+                      }}});
+                    setProjectPage(null);focusRailTab("artifacts");
                   }}
-                  onRemoveMember={async (memberId) => {
-                    const projectId = projectSelection?.id;
-                    if (!projectId) return { ok: false, error: "" };
-                    const result = await removeProjectMember(projectId, memberId);
-                    if (result.ok) await refreshRailBoard();
-                    // **B③（第 17 回合）**：把后端**同一个响应**里的"未完成的活改判为未指派"一起交回面板
-                    // （W3 语义：不许静默丢）；**第 18 回合**起面板把它**写在屏上**（归属那句），
-                    // `agent`（被移出的那个人）也一并交回——归属要说清"是谁的活变成了无主"。
-                    return { ok: result.ok, error: result.error, agent: result.agent,
-                             unassigned_tasks: result.unassigned_tasks };
-                  }}
+                  teamControls={employeeDetail?.project.id===projectPage.id&&subjectOfProjectDetail(employeeDetail,selectedEmployeeId)==="coordinator" && (
+                    <EmployeePanel teamOnly detail={employeeDetail} subject="coordinator" memberId={selectedEmployeeId}
+                      onOpenFace={tab=>{if(tab!=="project")focusRailTab(tab);}}
+                      onOpenTask={id=>openProjectPage(projectPage.id,id)}
+                      onOpenMember={memberId=>{setProjectSelection({id:projectPage.id,memberId});setProjectPage(null);}}
+                      onAddMember={async (name, roleId) => {
+                        const result=await addProjectMember(projectPage.id,{name,role_id:roleId});
+                        if(result.ok)await refreshRailBoard();
+                        return result;
+                      }}
+                      onRenameMember={async (memberId, name) => {
+                        const result=await updateProjectMember(projectPage.id,memberId,{name});
+                        if(result.ok)await refreshRailBoard();
+                        return result;
+                      }}
+                      onRemoveMember={async memberId => {
+                        const result=await removeProjectMember(projectPage.id,memberId);
+                        if(result.ok)await refreshRailBoard();
+                        return result;
+                      }}
+                    />
+                  )}
                 />
-              )
+              </ProjectHomePanel>
             )}
             </div>
             {/* 立项弹窗（定稿 §四／§9.2）：名字／目标／人／角色／判据 ＋ 只创建(默认)／创建并运行。 */}
@@ -5437,36 +6117,8 @@ export function App() {
               onHide: () => { previewDismissed.current = true; },
               onStop: stopPreview,
             } : undefined}
-            /* 「项目」这一面（Owner 23:2x）：项目详情**显示在这个显示区里**，不另开一整页。 */
             artifactIntent={sourceArtifact?.context===railContextKey?sourceArtifact:undefined}
-            projectTitle={projectPage?.title||projectPage?.id}
-            onProjectViewChange={setProjectViewOpen}
-            projectFace={projectPage ? (
-              <ProjectDetailView
-                onBack={() => setRailOpen(false)}
-                selection={projectPage}
-                onComposeFeedback={composeFeedback}
-                feedbackContextKey={assistant.snapshot?.context||""}
-                onOpenInbox={()=>setSurface("inbox")}
-                readingState={projectReadings.current.get(projectReadingKey)}
-                onTitle={title=>setProjectPage(current=>current?.id===projectPage.id&&current.title!==title?{...current,title}:current)}
-                onMember={memberId=>{setProjectSelection({id:projectPage.id,memberId});setSurface("employee");}}
-                onOpenRecord={target=>{
-                  if(target.projectId!==projectPage.id)return;
-                  reading.holdPosition();
-                  setEmployeeRecordSelection({...target,key:++employeeRecordSequence.current,account:draftOwner});
-                  setProjectSelection({id:target.projectId,memberId:target.memberId});
-                  setRailMaximized(false);
-                  setSurface("employee");
-                }}
-                onComposeArtifact={employeeSurface&&projectSelection?.id===projectPage.id&&employeeSessionReady?(record,source,taskTitle)=>{
-                  prefillComposer(t("projectHome.modifyPrompt",{project:projectPage.title||projectPage.id,task:taskTitle,id:record.id,source,path:record.path,sha:record.sha256}));
-                }:undefined}
-              />
-            ) : undefined}
-            /* **Owner 22:5x（结构更正）**：这是**所有面共享的显示区**（成果／文件／判断／计划／终端／
-               浏览器／审查）——它不随"这是员工面"换形，也不承载员工的任务/产物面板（那些在
-               `EmployeePanel`＝内容区自己的一列里）。它自己的开关与宽度由用户记着。 */
+            contentOnly={employeeSurface}
             hostsArtifacts={surface === "session"}
             onArtifactOutcome={(outcome) => { if (railContext.current === railContextKey && railSessionReady) reportArtifactOutcome(outcome); }}
             contextKey={railContextKey}
@@ -5483,13 +6135,12 @@ export function App() {
             planHistory={railSessionReady ? planHistory : []}
             running={railSessionReady && running}
             onPreviewChange={(open) => { if (railContext.current === railContextKey) onArtifactPreview(open); }}
-            showArtifacts={agent === "cowork"}
+            showArtifacts={employeeSurface || agent === "cowork"}
             personaId={agent}
             projectScoped={isProjectScoped(personaOf(agent))}
             workspace={employeeSurface ? employeeDetail?.project.workspace || undefined : workspace || undefined}
-            focusTab={focusTab?.tab === "project" || focusTab?.context === railContextKey ? focusTab : undefined}
+            focusTab={focusTab?.context === railContextKey ? focusTab : undefined}
             onFocusTabConsumed={key => setFocusTab(current => current?.key === key ? undefined : current)}
-            projectViewVisible={projectViewOpen}
             spaceLocked={employeeSurface || !!activeOpeningHistory || items.length > 0}
             onOpenIntegrations={() => setSurface("integrations")}
             model={model}
@@ -5497,16 +6148,19 @@ export function App() {
             kdnaLoad={railSessionReady ? kdnaFact : {state:"loading",record:null}}
             onRetryKdna={reloadKdnaFact}
             onOpenPacks={() => {
-              // The active judgment's Manage door retains its real lifecycle controls.
-              // The empty judgment's Pick door still opens the new library workspace.
-              if (kdnaFact.state === "ready" && kdnaFact.record) setKdnaBrowseRequest(value => ({key:value.key+1,scope:kdnaScope}));
-              else setKdnaLibraryKey((k) => k + 1);
+              setKdnaLibraryKey((k) => k + 1);
               setSurface("kdna");
             }}
             onOpenKdnaCreate={() => setCreateKdnaOpen(true)}
             sessionKdna={railSessionReady ? sessionKdna : null}
-            workJudgment={railSessionReady && rawSurface === "session" ? workJudgment?.receipt : undefined}
+            workJudgment={railSessionReady && regularWorkSessionSurface ? workJudgment?.receipt : undefined}
             onOpenWorkJudgment={openWorkJudgment}
+            ephemeral={regularWorkSessionSurface ? ephemeral : false}
+            soulMuted={regularWorkSessionSurface ? soulMuted : false}
+            onToggleSoulMuted={regularWorkSessionSurface ? toggleSoulMuted : undefined}
+            personalContextTrace={railSessionReady ? (livePersonalContextTrace ?? latestTraceFromItems.personalContextTrace) : null}
+            readTrace={railSessionReady ? (liveReadTrace ?? latestTraceFromItems.readTrace) : null}
+            onOpenCitation={openCitationInReader}
             turnKdna={railSessionReady ? turnKdna : null}
             kdnaPerTurnKnown={railSessionReady && kdnaPerTurnKnown}
             // Step 5 (D14/D16): the panel's own top strip (widen / close) and the artifact
@@ -5609,9 +6263,8 @@ export function App() {
         onAttachJudgment={() => {
           setPaletteOpen(false);
           if (rawSurface !== "session") setSurface("session");
-          const chooseBtn = document.querySelector<HTMLButtonElement>('[data-testid="work-judgment-choose"]');
-          if (chooseBtn) chooseBtn.click();
-          else focusRailTab("kdna");
+          setHudOpen(false);
+          setJudgmentPanelSession(sessionId);
         }}
         workspacePath={workspace || undefined}
         onOpenWorkspace={() => {
@@ -5655,12 +6308,12 @@ export function App() {
         }}
         onOpenKdnaDomains={() => {
           setPaletteOpen(false);
-          setKdnaAssetRequest((value) => ({ key: value.key + 1, view: "domains", scope: kdnaScope }));
+          setKdnaAssetRequest((value) => ({ key: value.key + 1, view: "manage", scope: kdnaScope }));
           setSurface("kdna");
         }}
         onOpenKdnaInsights={() => {
           setPaletteOpen(false);
-          setKdnaAssetRequest((value) => ({ key: value.key + 1, view: "insights", scope: kdnaScope }));
+          setKdnaAssetRequest((value) => ({ key: value.key + 1, view: "manage", scope: kdnaScope }));
           setSurface("kdna");
         }}
       />
@@ -5668,6 +6321,30 @@ export function App() {
         open={quickCaptureOpen}
         onClose={() => setQuickCaptureOpen(false)}
         workspaceLabel={workspace ? baseName(workspace) : undefined}
+        onSaveNote={async (text) => {
+          const res = await createNote({ text, domain_id: null, origin: "quick_capture" });
+          if (res.ok) {
+            window.dispatchEvent(new CustomEvent("coworker:notes-updated"));
+            if ((res.soul_candidates_added || 0) > 0) {
+              setSoulCandidateCount((c) => Math.max(c, res.soul_candidates_added || 0));
+              window.dispatchEvent(new CustomEvent("coworker:soul-candidates-updated"));
+            }
+            return { ok: true };
+          }
+          return { ok: false, error: res.error || t("quickCapture.submitFailed") };
+        }}
+        onSaveMemory={async (text) => {
+          try {
+            const res = await createUnifiedMemory({ category: "preference", content: text });
+            if (res.ok) {
+              window.dispatchEvent(new CustomEvent("coworker:memory-updated"));
+              return { ok: true };
+            }
+          } catch {
+            // Fall back to legacy personal memory endpoint when sidecar lacks unified route.
+          }
+          return savePersonalMemory(text);
+        }}
         onSubmitTask={(text) => {
           if (
             surface === "session" &&
@@ -5687,6 +6364,19 @@ export function App() {
         }}
         onSavePreference={(text) => savePersonalMemory(text)}
       />
+      <ChatHistoryMemoryDrawer
+        open={chatDrawerOpen}
+        initialTab={chatDrawerTab}
+        onClose={() => setChatDrawerOpen(false)}
+        sessions={sessions}
+        activeSessionId={sessionId}
+        onSelectSession={(id, ws, ag) => {
+          void selectSession(id, ws, ag);
+        }}
+        onRenameSession={renameConversation}
+        onDeleteSession={deleteConversation}
+        onOpenNotes={openNotesScreen}
+      />
       {feedbackSheet && (
         <FeedbackToJudgmentSheet
           open
@@ -5700,6 +6390,10 @@ export function App() {
           onConfirmed={() => {
             setFeedbackSheet(null);
             reloadKdnaFact();
+          }}
+          onOpenInStudio={(seed) => {
+            setFeedbackSheet(null);
+            openCreationStudioWithSeed(seed);
           }}
         />
       )}
@@ -5772,7 +6466,8 @@ function resolvePrompt(item: Item, identity: PromptIdentity, resolution: unknown
   if (!isPromptItem(item) || !samePrompt(item.prompt, identity) || isResolvedPrompt(item)) return item;
   if (item.kind === "approval") {
     const decisions: Record<string, ApprovalDecision> = { allow: "once", once: "once", always: "always_tool",
-      always_tool: "always_tool", always_command: "always_command", always_task: "always_task", deny: "deny" };
+      always_tool: "always_tool", always_command: "always_command", always_task: "always_task",
+      project_scope: "project_scope", deny: "deny" };
     const decision = typeof resolution === "string" && Object.prototype.hasOwnProperty.call(decisions, resolution) ? decisions[resolution] : undefined;
     return decision ? { ...item, resolved: decision } : item; // Unknown is never rendered as approved.
   }

@@ -2,11 +2,38 @@ import {StrictMode,useState} from "react";
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {AssistantEntryState,AssistantSessionPanel,AssistantWorkspace} from './AssistantWorkspace';
+import {AssistantWelcome} from './AssistantWelcome';
 import {initI18n} from '../i18n';
-import {getAssistantWorkspace,saveAssistantEntry,deleteAssistantEntry,type AssistantEntry} from '../api';
-vi.mock('../api',()=>({getAssistantWorkspace:vi.fn(),saveAssistantEntry:vi.fn(),deleteAssistantEntry:vi.fn()}));
+import {getAssistantWorkspace,getSuperAssistantStatus,saveAssistantEntry,deleteAssistantEntry,type AssistantEntry,type SuperAssistantStatus} from '../api';
+vi.mock('../api',()=>({
+  AUTOMATIONS_CHANGED:'kdna:automations-changed',
+  INBOX_CHANGED:'kdna:inbox-changed',
+  WALL_CHANGED:'kdna:wall-changed',
+  getAssistantWorkspace:vi.fn(),
+  getSuperAssistantStatus:vi.fn(),
+  saveAssistantEntry:vi.fn(),
+  deleteAssistantEntry:vi.fn(),
+}));
 initI18n();
-afterEach(()=>{cleanup();vi.clearAllMocks();vi.restoreAllMocks();vi.unstubAllGlobals();});
+const defaultStatus:SuperAssistantStatus={
+  ok:true,
+  identity:{id:'sa-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',name:'小王',created_at:1,updated_at:1},
+  local_mode:true,
+  authenticated:true,
+  machine:{hostname:'MacBook-Pro.local',os:'macOS',arch:'arm64'},
+  model:{model:'gpt-5',label:'GPT-5',ready:true,has_key:true,connected_providers:['openai']},
+  workspace:{current:'/synthetic/conversations/58759366-ef5',base_space:null},
+  counts:{active_plans:1,assistant_memories:2,local_memories:3,active_automations:1,pending_inbox:0,active_projects:0,paired_devices:0},
+  recent_activity:[{id:'s1',kind:'session',title:'整理周报草稿',status:'idle',updated_at:'2026-12-02T10:00:00Z'}],
+};
+afterEach(()=>{
+  cleanup();
+  localStorage.removeItem('kdna-assistant-card-open');
+  Object.defineProperty(window,'innerWidth',{configurable:true,writable:true,value:1024});
+  vi.clearAllMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 const entry:AssistantEntry={id:'one',kind:'plan',title:'课程分享',content:'带来源的提纲',status:'active',due_at:'2026-09-25T12:00:00Z',revision:'r1',created_at:1,updated_at:1};
 describe('assistant entry states',()=>{
  it('shows account unavailability without offering a retry or mounting identity content',()=>{
@@ -103,7 +130,7 @@ it('needs-response failure is not empty and refreshing keeps the real question d
  }
 });
 
-function PanelHarness({scope="one",visible=true,railOpen=false,phoneReturnKey=0,onVisibility=()=>{}}:{scope?:string;visible?:boolean;railOpen?:boolean;phoneReturnKey?:number;onVisibility?:(visible:boolean)=>void}) {
+function PanelHarness({scope="one",visible=true,railOpen=false,phoneReturnKey=0,onVisibility=()=>{},onConfigureModel=()=>{},model,models,modelLabels,modelLabel="GPT-5",onModelChange}:{scope?:string;visible?:boolean;railOpen?:boolean;phoneReturnKey?:number;onVisibility?:(visible:boolean)=>void;onConfigureModel?:()=>void;model?:string;models?:string[];modelLabels?:Record<string,string>;modelLabel?:string;onModelChange?:(next:string)=>void}) {
  const [actionsTarget,setActionsTarget]=useState<HTMLDivElement|null>(null);
  return <div data-testid="shared-main">
   <header className="session-head"><h1>共用会话标题</h1><div data-testid="shared-actions" ref={setActionsTarget}/></header>
@@ -111,6 +138,8 @@ function PanelHarness({scope="one",visible=true,railOpen=false,phoneReturnKey=0,
    <div className="main-chat"><div className="main-chat-body">
     <div className="main-column" data-testid="conversation-column"><input aria-label="会话草稿" defaultValue="未发送的内容"/></div>
     <AssistantSessionPanel scope={scope} visible={visible} railOpen={railOpen} actionsTarget={actionsTarget}
+     assistantName="小王" modelReady model={model} models={models} modelLabels={modelLabels} modelLabel={modelLabel}
+     onModelChange={onModelChange} onConfigureModel={onConfigureModel}
      preferences={<label>配置草稿<input defaultValue="待保存配置"/></label>} responses={null} responseCount={0} responseState="ready"
      phoneReturnKey={phoneReturnKey} onPreferencesVisibilityChange={onVisibility}/>
    </div></div>
@@ -139,13 +168,16 @@ function panelGeometry(initialWidth=1000) {
 }
 
 it('the session panel uses the shared body and header without wrapping the conversation or browser',async()=>{
- panelGeometry();vi.mocked(getAssistantWorkspace).mockResolvedValue([]);
+ panelGeometry();vi.mocked(getAssistantWorkspace).mockResolvedValue([]);vi.mocked(getSuperAssistantStatus).mockResolvedValue(defaultStatus);
  const {container}=render(<PanelHarness/>);
  const actions=screen.getByTestId('shared-actions');
- expect(within(actions).getByTestId('assistant-tab-plans')).toBeTruthy();
+ expect(within(actions).getByTestId('assistant-card-toggle')).toBeTruthy();
+ expect(within(actions).getByTestId('assistant-more')).toBeTruthy();
  expect(screen.queryByTestId('assistant-rail')).toBeNull();
  expect(container.querySelector('.page-shell, .assistant-conversation, .assistant-conversation-canvas')).toBeNull();
- fireEvent.click(screen.getByTestId('assistant-tab-plans'));
+ fireEvent.click(screen.getByTestId('assistant-card-toggle'));
+ await screen.findByTestId('assistant-status-card');
+ fireEvent.click(screen.getByTestId('assistant-nav-plans'));
  await screen.findByText('把值得跟进的事留在这里');
  const panel=container.querySelector('.assistant-session-panel')!;
  expect(panel.parentElement).toBe(screen.getByTestId('conversation-column').parentElement);
@@ -156,17 +188,90 @@ it('the session panel uses the shared body and header without wrapping the conve
  expect(screen.getByTestId('shared-browser').inert).not.toBe(true);
 });
 
+it('defaults closed on desktop widths and opens live local status when clicking the person button',async()=>{
+ Object.defineProperty(window,'innerWidth',{configurable:true,writable:true,value:1280});
+ panelGeometry(1100);vi.mocked(getAssistantWorkspace).mockResolvedValue([]);vi.mocked(getSuperAssistantStatus).mockResolvedValue(defaultStatus);
+ const onConfigureModel=vi.fn();
+ const {container,unmount}=render(<PanelHarness onConfigureModel={onConfigureModel}/>);
+ const panel=container.querySelector<HTMLElement>('.assistant-session-panel')!;
+ expect(panel.hidden).toBe(true);
+ fireEvent.click(screen.getByTestId('assistant-card-toggle'));
+ expect(panel.hidden).toBe(false);
+ await screen.findByText('MacBook-Pro.local');
+ expect(screen.getByTestId('assistant-machine-block').textContent).not.toContain('58759366-ef5');
+ expect(screen.getByTestId('assistant-status-pill').textContent).toContain('本机待命');
+ expect(screen.getByTestId('assistant-card-model').textContent).toContain('GPT-5');
+ expect(screen.getByTestId('assistant-recent-activity').textContent).toContain('整理周报草稿');
+ fireEvent.click(screen.getByTestId('assistant-card-model'));
+ expect(onConfigureModel).toHaveBeenCalledTimes(1);
+ fireEvent.click(screen.getByTestId('assistant-nav-memories'));
+ await screen.findByTestId('assistant-card-back');
+ fireEvent.click(screen.getByTestId('assistant-card-back'));
+ expect(screen.getByTestId('assistant-machine-block')).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'关闭'}));
+ expect(panel.hidden).toBe(true);
+ unmount();
+ const second=render(<PanelHarness/>);
+ expect(second.container.querySelector<HTMLElement>('.assistant-session-panel')!.hidden).toBe(true);
+});
+
+it('switches models inline inside the right status card without jumping to Settings',async()=>{
+ Object.defineProperty(window,'innerWidth',{configurable:true,writable:true,value:1280});
+ panelGeometry(1100);vi.mocked(getAssistantWorkspace).mockResolvedValue([]);vi.mocked(getSuperAssistantStatus).mockResolvedValue(defaultStatus);
+ const onConfigureModel=vi.fn(), onModelChange=vi.fn();
+ render(
+  <PanelHarness
+   model="deepseek:v4-flash"
+   models={["deepseek:v4-flash","deepseek:v4-pro"]}
+   modelLabels={{"deepseek:v4-flash":"DeepSeek V4 Flash · DeepSeek","deepseek:v4-pro":"DeepSeek V4 Pro · DeepSeek"}}
+   modelLabel="DeepSeek V4 Flash · DeepSeek"
+   onModelChange={onModelChange}
+   onConfigureModel={onConfigureModel}
+  />
+ );
+ fireEvent.click(screen.getByTestId('assistant-card-toggle'));
+ const row=screen.getByTestId('assistant-card-model');
+ expect(row.textContent).toContain('DeepSeek V4 Flash');
+ expect(row.textContent).not.toContain('· DeepSeek');
+ fireEvent.click(row);
+ expect(onConfigureModel).not.toHaveBeenCalled();
+ const picker=screen.getByTestId('assistant-model-picker');
+ expect(picker.textContent).toContain('DeepSeek V4 Pro');
+ expect(picker.textContent).not.toContain('· DeepSeek');
+ fireEvent.keyDown(picker,{key:'Escape'});
+ expect(screen.queryByTestId('assistant-model-picker')).toBeNull();
+ expect(document.activeElement).toBe(row);
+ fireEvent.click(row);
+ fireEvent.click(screen.getByTestId('assistant-model-opt-deepseek:v4-pro'));
+ expect(onModelChange).toHaveBeenCalledWith('deepseek:v4-pro');
+ expect(onConfigureModel).not.toHaveBeenCalled();
+ fireEvent.click(row);
+ fireEvent.click(screen.getByTestId('assistant-card-manage-models'));
+ expect(onConfigureModel).toHaveBeenCalledTimes(1);
+});
+
+it('AssistantWelcome renders greeting and model nudge when unconfigured',()=>{
+ const onConfigureModel=vi.fn();
+ const {rerender}=render(<AssistantWelcome name="小王" modelReady={false} onConfigureModel={onConfigureModel}/>);
+ expect(screen.getByRole('heading',{name:'你好，我是 小王'})).toBeTruthy();
+ fireEvent.click(screen.getByTestId('assistant-welcome-model-nudge'));
+ expect(onConfigureModel).toHaveBeenCalledTimes(1);
+ rerender(<AssistantWelcome name="小王" modelReady onConfigureModel={onConfigureModel}/>);
+ expect(screen.queryByTestId('assistant-welcome-model-nudge')).toBeNull();
+});
+
 it('narrowing closes the overview first; an explicit reopen is an auxiliary dialog and retains both drafts',async()=>{
- const geometry=panelGeometry();vi.mocked(getAssistantWorkspace).mockResolvedValue([entry]);
+ const geometry=panelGeometry();vi.mocked(getAssistantWorkspace).mockResolvedValue([entry]);vi.mocked(getSuperAssistantStatus).mockResolvedValue(defaultStatus);
  const {container}=render(<StrictMode><PanelHarness/></StrictMode>);
- fireEvent.click(screen.getByTestId('assistant-tab-plans'));
+ fireEvent.click(screen.getByTestId('assistant-card-toggle'));
+ fireEvent.click(screen.getByTestId('assistant-nav-plans'));
  fireEvent.click(await screen.findByRole('button',{name:/课程分享/}));fireEvent.click(screen.getByRole('button',{name:'编辑'}));
  fireEvent.change(screen.getByLabelText('名称'),{target:{value:'面板中的未保存修改'}});
  await geometry.resize(700);
  const panel=container.querySelector<HTMLElement>('.assistant-session-panel')!;
  expect(panel.hidden).toBe(true);expect(screen.queryByRole('dialog')).toBeNull();
  expect(screen.getByTestId('shared-browser').inert).not.toBe(true);
- fireEvent.click(screen.getByTestId('assistant-tab-plans'));
+ fireEvent.click(screen.getByTestId('assistant-card-toggle'));
  const dialog=screen.getByRole('dialog');
  expect(dialog.getAttribute('aria-modal')).toBe('true');
  expect(dialog.contains(document.activeElement)).toBe(true);
@@ -174,35 +279,37 @@ it('narrowing closes the overview first; an explicit reopen is an auxiliary dial
  // Only the real auxiliary dialog owns inert. There is no wrapper that disables
  // the main workspace merely because the assistant or shared browser is visible.
  expect(screen.getByTestId('shared-workspace').inert).not.toBe(true);
+ fireEvent.click(screen.getByTestId('assistant-nav-plans'));
  expect((screen.getByLabelText('名称') as HTMLInputElement).value).toBe('面板中的未保存修改');
  fireEvent.keyDown(document.activeElement!,{key:'Escape'});
  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
- expect(document.activeElement).toBe(screen.getByTestId('assistant-tab-plans'));
+ expect(document.activeElement).toBe(screen.getByTestId('assistant-card-toggle'));
  expect(screen.getByTestId('conversation-column').inert).not.toBe(true);
  expect(screen.getByTestId('shared-browser').inert).not.toBe(true);
  expect((screen.getByLabelText('会话草稿') as HTMLInputElement).value).toBe('未发送的内容');
- fireEvent.click(screen.getByTestId('assistant-tab-plans'));
+ fireEvent.click(screen.getByTestId('assistant-card-toggle'));
+ fireEvent.click(screen.getByTestId('assistant-nav-plans'));
  expect((screen.getByLabelText('名称') as HTMLInputElement).value).toBe('面板中的未保存修改');
 });
 
 it('opening the shared browser yields space once and never reopens the panel on close',async()=>{
- panelGeometry();vi.mocked(getAssistantWorkspace).mockResolvedValue([]);
+ panelGeometry();vi.mocked(getAssistantWorkspace).mockResolvedValue([]);vi.mocked(getSuperAssistantStatus).mockResolvedValue(defaultStatus);
  const {container,rerender}=render(<PanelHarness/>);
- fireEvent.click(screen.getByTestId('assistant-tab-plans'));
- await screen.findByText('把值得跟进的事留在这里');
+ fireEvent.click(screen.getByTestId('assistant-card-toggle'));
+ await screen.findByTestId('assistant-status-card');
  const panel=container.querySelector<HTMLElement>('.assistant-session-panel')!;
  rerender(<PanelHarness railOpen/>);expect(panel.hidden).toBe(true);
  expect(screen.queryByRole('dialog')).toBeNull();expect(screen.getByTestId('shared-browser').inert).not.toBe(true);
- fireEvent.click(screen.getByTestId('assistant-tab-plans'));expect(panel.hidden).toBe(false);
+ fireEvent.click(screen.getByTestId('assistant-card-toggle'));expect(panel.hidden).toBe(false);
  rerender(<PanelHarness railOpen/>);expect(panel.hidden).toBe(false);
  fireEvent.click(screen.getByRole('button',{name:'关闭'}));expect(panel.hidden).toBe(true);
  rerender(<PanelHarness/>);expect(panel.hidden).toBe(true);
 });
 
 it('returning to a wide body releases modal focus and preserves the already opened panel',async()=>{
- const geometry=panelGeometry(700);vi.mocked(getAssistantWorkspace).mockResolvedValue([]);
+ const geometry=panelGeometry(700);vi.mocked(getAssistantWorkspace).mockResolvedValue([]);vi.mocked(getSuperAssistantStatus).mockResolvedValue(defaultStatus);
  const {container}=render(<PanelHarness/>);
- fireEvent.click(screen.getByTestId('assistant-tab-plans'));await screen.findByRole('dialog');
+ fireEvent.click(screen.getByTestId('assistant-card-toggle'));await screen.findByRole('dialog');
  await geometry.resize(1100);
  expect(screen.queryByRole('dialog')).toBeNull();
  expect(container.querySelector<HTMLElement>('.assistant-session-panel')!.hidden).toBe(false);
@@ -212,7 +319,7 @@ it('returning to a wide body releases modal focus and preserves the already open
 });
 
 it('hiding the assistant removes its header actions while retaining preferences and their visibility contract',async()=>{
- panelGeometry();vi.mocked(getAssistantWorkspace).mockResolvedValue([]);
+ panelGeometry();vi.mocked(getAssistantWorkspace).mockResolvedValue([]);vi.mocked(getSuperAssistantStatus).mockResolvedValue(defaultStatus);
  const onVisibility=vi.fn();
  const {rerender}=render(<PanelHarness onVisibility={onVisibility}/>);
  fireEvent.click(screen.getByTestId('assistant-more'));
@@ -233,12 +340,13 @@ it('hiding the assistant removes its header actions while retaining preferences 
 it('a new assistant scope resets its panel without accepting the previous scope response',async()=>{
  panelGeometry();let resolve!:(rows:AssistantEntry[])=>void;
  vi.mocked(getAssistantWorkspace).mockReturnValueOnce(new Promise(done=>{resolve=done;})).mockResolvedValueOnce([]);
+ vi.mocked(getSuperAssistantStatus).mockResolvedValue(defaultStatus);
  const {rerender}=render(<PanelHarness scope="a"/>);
  fireEvent.click(screen.getByTestId('assistant-more'));
  fireEvent.change(screen.getByLabelText('配置草稿'),{target:{value:'A的配置草稿'}});
  rerender(<PanelHarness scope="b"/>);
  expect(screen.getByTestId('assistant-more').getAttribute('aria-expanded')).toBe('false');
- fireEvent.click(screen.getByTestId('assistant-tab-plans'));
+ fireEvent.click(screen.getByTestId('assistant-nav-plans'));
  await screen.findByText('把值得跟进的事留在这里');
  await act(async()=>resolve([entry]));expect(screen.queryByText('课程分享')).toBeNull();
  fireEvent.click(screen.getByTestId('assistant-more'));
@@ -247,10 +355,10 @@ it('a new assistant scope resets its panel without accepting the previous scope 
 
 describe('wide auxiliary Escape ownership',()=>{
  it.each(['header','conversation','document'] as const)('closes from %s and returns to its visible trigger without changing the draft',async(origin)=>{
-  panelGeometry();vi.mocked(getAssistantWorkspace).mockResolvedValue([]);
+  panelGeometry();vi.mocked(getAssistantWorkspace).mockResolvedValue([]);vi.mocked(getSuperAssistantStatus).mockResolvedValue(defaultStatus);
   const {container}=render(<PanelHarness/>);
-  const trigger=screen.getByTestId('assistant-tab-plans');fireEvent.click(trigger);
-  await screen.findByText('把值得跟进的事留在这里');
+  const trigger=screen.getByTestId('assistant-card-toggle');fireEvent.click(trigger);
+  await screen.findByTestId('assistant-status-card');
   const draft=screen.getByLabelText('会话草稿');
   fireEvent.change(draft,{target:{value:'Esc不得发送或清空的草稿'}});
   if(origin==='conversation')draft.focus();
@@ -262,15 +370,15 @@ describe('wide auxiliary Escape ownership',()=>{
  });
 
  it('yields to a visible menu or dialog, even when that layer closes before the document handler',async()=>{
-  panelGeometry();vi.mocked(getAssistantWorkspace).mockResolvedValue([]);
+  panelGeometry();vi.mocked(getAssistantWorkspace).mockResolvedValue([]);vi.mocked(getSuperAssistantStatus).mockResolvedValue(defaultStatus);
   let child:HTMLElement|null=null;
   const removeChild=(event:KeyboardEvent)=>{if(event.key==='Escape')child?.remove();};
   // Register before opening the panel so this handler runs first in the bubble phase.
   document.addEventListener('keydown',removeChild);
   try{
    const {container}=render(<PanelHarness/>);
-   fireEvent.click(screen.getByTestId('assistant-tab-plans'));
-   await screen.findByText('把值得跟进的事留在这里');
+   fireEvent.click(screen.getByTestId('assistant-card-toggle'));
+   await screen.findByTestId('assistant-status-card');
    const panel=container.querySelector<HTMLElement>('.assistant-session-panel')!;
    for(const role of ['menu','dialog']){
     child=document.createElement('div');child.setAttribute('role',role);
@@ -286,9 +394,9 @@ describe('wide auxiliary Escape ownership',()=>{
  });
 
  it('does not consume handled, composing, foreign-view or hidden-panel Escape events',async()=>{
-  panelGeometry();vi.mocked(getAssistantWorkspace).mockResolvedValue([]);
+  panelGeometry();vi.mocked(getAssistantWorkspace).mockResolvedValue([]);vi.mocked(getSuperAssistantStatus).mockResolvedValue(defaultStatus);
   const {container,rerender}=render(<PanelHarness/>);
-  fireEvent.click(screen.getByTestId('assistant-tab-plans'));await screen.findByText('把值得跟进的事留在这里');
+  fireEvent.click(screen.getByTestId('assistant-card-toggle'));await screen.findByTestId('assistant-status-card');
   const panel=container.querySelector<HTMLElement>('.assistant-session-panel')!;
   const handled=new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true});handled.preventDefault();
   fireEvent(document,handled);expect(panel.hidden).toBe(false);

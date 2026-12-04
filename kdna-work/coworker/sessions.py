@@ -10,6 +10,14 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 
+def session_temporary_mode(messages: list[dict[str, Any]]) -> Optional[bool]:
+    """Read the mode chosen by the first user message, if the session has started."""
+    for message in messages:
+        if message.get("role") == "user":
+            return message.get("_ephemeral") is True
+    return None
+
+
 @dataclass
 class SessionRecord:
     session_id: str

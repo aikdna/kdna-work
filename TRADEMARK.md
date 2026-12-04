@@ -54,4 +54,4 @@ identifier, and icon set, while retaining `LICENSE` and `NOTICE` per Apache-2.0.
   separately by the Terms of Service and Privacy Policy published at
   `https://aikdna.com` / `https://aikdna.cn`.
 
-For trademark inquiries, contact `hello@aikdna.com`.
+For trademark inquiries, contact `hi@aikdna.com`.

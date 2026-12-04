@@ -76,7 +76,8 @@ export type IconName =
   | "person"
   // Owner 22:4x（右栏重排）：右栏那扇"浏览器"门要一个字形——球 ＋ 子午线，
   // 12–16px 下读成"网页"，不画浏览器窗口的装饰线（缩小就糊）。
-  | "globe";
+  | "globe"
+  | "laptop";
 
 export function Icon({
   name,
@@ -521,6 +522,13 @@ export function Icon({
           <circle cx="12" cy="12" r="8.5" />
           <path d="M3.5 12h17" />
           <path d="M12 3.5c2.3 2.4 3.5 5.3 3.5 8.5s-1.2 6.1-3.5 8.5c-2.3-2.4-3.5-5.3-3.5-8.5S9.7 5.9 12 3.5z" />
+        </svg>
+      );
+    case "laptop":
+      return (
+        <svg {...s}>
+          <rect x="4" y="5.5" width="16" height="11" rx="2" />
+          <path d="M2.5 19h19" />
         </svg>
       );
   }

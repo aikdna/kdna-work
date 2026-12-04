@@ -373,7 +373,99 @@
   color: var(--ink);
 }
 
+.kdna-feedback-footer-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.kdna-feedback-triage {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kdna-feedback-triage-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.kdna-feedback-triage-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--paper);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.kdna-feedback-triage-card:hover {
+  background: var(--panel);
+}
+
+.kdna-feedback-triage-card.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--paper));
+}
+
+.kdna-feedback-triage-card strong {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.kdna-feedback-triage-card small {
+  font-size: var(--text-micro);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.kdna-feedback-triage-outcome {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.kdna-feedback-triage-outcome p {
+  margin: 0;
+}
+
+.kdna-feedback-studio-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 4px 2px;
+}
+
+.kdna-feedback-studio-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.kdna-feedback-studio-link:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 @media (max-width: 560px) {
+  .kdna-feedback-triage-grid,
   .kdna-feedback-diff-pair,
   .kdna-feedback-row-2,
   .kdna-feedback-row-3 {

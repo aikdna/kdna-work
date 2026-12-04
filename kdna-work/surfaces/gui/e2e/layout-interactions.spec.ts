@@ -1,4 +1,4 @@
-import {test,expect} from './fixtures';
+import {test,expect, openWorkTool } from './fixtures';
 import {assertSubpageChrome} from './subpage-contract';
 import path from 'node:path';
 const capture=process.env.KDNA_SUBPAGE_CAPTURE||'test-results/layout-interactions';
@@ -12,8 +12,7 @@ test.beforeEach(async({page})=>{
 test('activity records wrap long file and diagnostic text within the page',async({page})=>{
   await page.route('**/v1/audit**',r=>r.fulfill({json:{events:[{id:'layout-audit',tool:'read_file',connector:'files',stage:'done',timestamp:'2026-09-29 18:00',session_id:'synthetic-session',resource:token+'.md',args:{path:token+'.md'},result_preview:token}]}}));
   await page.goto('/');
-  await page.getByTestId('account-row').click();
-  await page.getByTestId('account-menu').getByRole('button',{name:'活动',exact:true}).click();
+  await openWorkTool(page, 'nav-audit');
   await page.getByText('查看记录详情',{exact:true}).click();
   await expect(page.getByText(token,{exact:true})).toBeVisible();
   await page.screenshot({animations:'disabled',path:path.join(capture,'activity-long-text.png')});
@@ -23,7 +22,7 @@ test('activity records wrap long file and diagnostic text within the page',async
 test('goal details keep long verification commands readable at narrow widths',async({page})=>{
   const goal={goal_id:'goal-layout',title:'整理已确认的筹备说明',state:'PLAN',iteration:1,paused:false,updated_at:'2026-09-29T02:00:00Z',waste_suspect:false,parked_count:0,blocked_improvement_attempts:0,recommended_count:0,adopted_count:0,contract:{desired_end_state:'核对筹备说明',verification_evidence:'材料出处',verification_command:`python ${token}.py`},budget:{max_rounds:10,max_tool_calls:50},usage:{rounds:1,tool_calls:2,tokens:{input:50,output:30,cache_read:0,cache_write:0}},verify_status:null,parking_lot:[],timeline:[]};
   await page.route('**/v1/kdna/goals**',r=>r.fulfill({json:new URL(r.request().url()).pathname.endsWith('/goals')?{goals:[goal]}:{goal}}));
-  await page.goto('/');await page.getByTestId('nav-goals').click();
+  await page.goto('/');await openWorkTool(page, 'nav-goals');
   await page.getByRole('button',{name:/整理已确认的筹备说明/}).click();
   await expect(page.getByText(`python ${token}.py`,{exact:false})).toBeVisible();
   await page.screenshot({animations:'disabled',path:path.join(capture,'goal-long-command.png')});
@@ -33,14 +32,14 @@ test('goal details keep long verification commands readable at narrow widths',as
 test('employee directory preserves readable long identifiers without pushing the page wider',async({page})=>{
   const employee={id:'layout-editor',name:'材料编辑',role_title:'编辑',persona:'cowork',role:'editor',icon:'person',source:'explicit',enabled:true,archived:false,workspace:'/synthetic/layout',extra_roots:[],model:{model:token,source:'pinned',ok:true,pinned:token,fallback_policy:'strict',problems:[],warnings:[]},recommended_models:[],mode:{value:'plan',source:'employee'},tools:{value:['files'],source:'persona'},channels:[],memory_namespace:'employee:layout',skills:{value:[],source:'none'},routines:[],work_hours:{enabled:false,timezone:'local',paused:false,windows:[]},budget:{max_tokens:null,max_calls:null,window:'day',on_exceed:'warn'},owner:'synthetic',problems:[],attention:0,liveness:'idle',sessions:0};
   await page.route('**/v1/employees**',r=>r.fulfill({json:{ok:true,readonly:true,count:1,employees:[employee]}}));
-  await page.goto('/');await page.getByTestId('nav-employees').click();
+  await page.goto('/');await openWorkTool(page, 'nav-employees');
   await expect(page.getByTestId('employee-row-layout-editor')).toBeVisible();
   await page.screenshot({animations:'disabled',path:path.join(capture,'employee-long-model.png')});
   await assertSubpageChrome(page,'employee-long-model');
 });
 
 test('automation destructive control is visible on keyboard focus without hover',async({page})=>{
-  await page.goto('/');await page.getByTestId('nav-automations').click();
+  await page.goto('/');await openWorkTool(page, 'nav-automations');
   await page.mouse.move(2,2);
   const card=page.locator('.sched-card').first();await card.focus();await page.keyboard.press('Tab');
   const button=card.locator('.sched-card-del');await expect(button).toBeFocused();
@@ -51,7 +50,7 @@ test('automation destructive control is visible on keyboard focus without hover'
 test('manual connection form remains reachable and keyboard-contained in a short window',async({page})=>{
   await page.setViewportSize({width:740,height:420});
   await page.addInitScript(()=>localStorage.setItem('openwork-language','en'));
-  await page.goto('/');await page.getByTestId('nav-connectors').click();
+  await page.goto('/');await openWorkTool(page, 'nav-connectors');
   const button=page.getByRole('button',{name:'Connect HubSpot',exact:true});
   await button.click();const modal=page.getByTestId('add-connection-modal');
   await modal.getByTestId('modal-pane-manual').click();
@@ -114,7 +113,7 @@ for(const appearance of [
    if(route==='settings') {
     await page.getByTestId('account-row').click();await page.getByTestId('account-menu').getByRole('button',{name:'设置',exact:true}).click();
    } else if(route==='session') await page.getByTestId('rail-new-task').click();
-   else if(route==='goals') await page.getByTestId('nav-goals').click();
+   else if(route==='goals') await openWorkTool(page, 'nav-goals');
    else await page.getByTestId('nav-'+route).click();
    const originTitle=route==='session'?null:await page.locator('.page-title').innerText();
    const trigger=page.getByTestId('project-new');await trigger.click();
@@ -218,7 +217,7 @@ for(const appearance of [
   // The sidebar remains usable while creating. Returning through + resumes the
   // unsent fields, while Back belongs to this new entry's Goals destination.
   await page.getByTestId('project-new').click();
-  await page.getByTestId('nav-goals').click();
+  await openWorkTool(page, 'nav-goals');
   await expect(page.getByTestId('project-wizard')).toHaveCount(0);
   const goalsTitle=await page.locator('.page-title').innerText();
   await page.getByTestId('project-new').click();
@@ -244,13 +243,15 @@ for(const appearance of [
 
 test('composer menus dismiss with Escape when native-style clicks leave page focus',async({page})=>{
  await page.goto('/');
- const more=page.getByTestId('composer-more');await more.click();
- await expect(page.getByTestId('composer-more-menu')).toBeVisible();
+ const composer=page.getByTestId('composer-wrap');
+ const model=composer.getByRole('button',{name:'Claude Opus 4.8',exact:true});await model.click();
+ const models=composer.getByRole('menu',{name:'Claude Opus 4.8',exact:true});
+ await expect(models).toBeVisible();
  // macOS WebKit can retain body/textarea focus after clicking a button.
  await page.evaluate(()=>{(document.activeElement as HTMLElement)?.blur();});
- await page.keyboard.press('Escape');await expect(page.getByTestId('composer-more-menu')).toHaveCount(0);await expect(more).toBeFocused();
- const space=page.getByTestId('space-menu');await space.click();
- await expect(page.getByTestId('space-popover')).toBeVisible();
+ await page.keyboard.press('Escape');await expect(models).toHaveCount(0);await expect(model).toBeFocused();
+ const mode=composer.getByTestId('permission-menu');await mode.click();
+ await expect(page.getByTestId('mode-menu')).toBeVisible();
  await page.evaluate(()=>{(document.activeElement as HTMLElement)?.blur();});
- await page.keyboard.press('Escape');await expect(page.getByTestId('space-popover')).toHaveCount(0);await expect(space).toBeFocused();
+ await page.keyboard.press('Escape');await expect(page.getByTestId('mode-menu')).toHaveCount(0);await expect(mode).toBeFocused();
 });

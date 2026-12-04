@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   libraryPersonalAssets,
+  libraryUninstall,
   libraryVisibility,
   type LibraryAssetEntry,
 } from "../api";
@@ -56,6 +57,9 @@ export function KdnaPersonalSection({
   const [visibilityError, setVisibilityError] = useState("");
   const [visibilityBusy, setVisibilityBusy] = useState(false);
   const [recoveryTarget, setRecoveryTarget] = useState<LibraryAssetEntry | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<LibraryAssetEntry | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const [importOpen, setImportOpen] = useState(false);
 
   const load = useCallback(async () => {
@@ -123,6 +127,28 @@ export function KdnaPersonalSection({
     }
   };
 
+  const confirmDelete = async () => {
+    if (!deleteTarget || deleteBusy) return;
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      const res = await libraryUninstall(deleteTarget.asset_id, deleteTarget.version, {
+        confirmProtected: true,
+      });
+      if (!res.ok) {
+        setDeleteError(res.error || t("kdnaLibrary.real.deleteFailed"));
+        return;
+      }
+      setDeleteTarget(null);
+      await load();
+      onChanged();
+    } catch {
+      setDeleteError(t("kdnaLibrary.real.deleteFailed"));
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
   const rowProps = {
     ownerId,
     confirmations,
@@ -130,6 +156,7 @@ export function KdnaPersonalSection({
     onOpen,
     onResolve: (entry: LibraryAssetEntry) => setRecoveryTarget(entry),
     onAskVisible: (entry: LibraryAssetEntry) => { setVisibilityError(""); setVisibilityTarget(entry); },
+    onAskDelete: (entry: LibraryAssetEntry) => { setDeleteError(""); setDeleteTarget(entry); },
     setVisibility,
     visibilityBusy,
   };
@@ -162,6 +189,7 @@ export function KdnaPersonalSection({
       {loading && <p className="kdna-personal-muted" role="status">{t("kdnaPersonal.loading")}</p>}
       {error && <p className="kdna-personal-error" role="alert">{error} <button type="button" className="kdna-personal-text" onClick={() => void load()}>{t("kdnaPersonal.retry")}</button></p>}
       {visibilityError && <p className="kdna-personal-error" role="alert" data-testid="kdna-personal-visibility-error">{visibilityError}</p>}
+      {deleteError && <p className="kdna-personal-error" role="alert" data-testid="kdna-personal-delete-error">{deleteError}</p>}
 
       {pendingWithoutAsset.map((record) => (
         <div className="kdna-personal-pending" key={`${record.asset_id}@${record.version}`} data-testid="kdna-personal-pending">
@@ -223,6 +251,26 @@ export function KdnaPersonalSection({
         </div>
       )}
 
+      {deleteTarget && (
+        <div className="kdna-personal-dialog-backdrop">
+          <div className="kdna-personal-dialog" role="alertdialog" aria-modal="true" aria-labelledby="kdna-personal-delete-title" data-testid="kdna-personal-delete-dialog">
+            <h2 id="kdna-personal-delete-title">{t("kdnaLibrary.real.deleteConfirmTitle")}</h2>
+            <p>
+              {t("kdnaLibrary.real.deleteProtectedConfirmBody", {
+                title: displayPersonalTitle(deleteTarget, t("kdnaPersonal.neutralTitle")),
+                version: deleteTarget.version,
+              })}
+            </p>
+            <div className="kdna-personal-footer-actions">
+              <button type="button" className="kdna-personal-primary" disabled={deleteBusy} onClick={() => void confirmDelete()} data-testid="kdna-personal-delete-confirm">
+                {t("kdnaLibrary.real.deleteProtectedConfirmButton")}
+              </button>
+              <button type="button" className="kdna-personal-text" onClick={() => setDeleteTarget(null)} disabled={deleteBusy}>{t("kdnaPersonal.cancel")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {recoveryTarget && (
         <KdnaPersonalRecoveryPanel
           entry={recoveryTarget}
@@ -243,6 +291,7 @@ function PersonalVersionRow({
   onOpen,
   onResolve,
   onAskVisible,
+  onAskDelete,
   setVisibility,
   visibilityBusy,
 }: {
@@ -254,6 +303,7 @@ function PersonalVersionRow({
   onOpen: (entry: LibraryAssetEntry) => void;
   onResolve: (entry: LibraryAssetEntry) => void;
   onAskVisible: (entry: LibraryAssetEntry) => void;
+  onAskDelete: (entry: LibraryAssetEntry) => void;
   setVisibility: (entry: LibraryAssetEntry, visibility: "visible" | "hidden") => Promise<void>;
   visibilityBusy: boolean;
 }) {
@@ -304,6 +354,9 @@ function PersonalVersionRow({
             {t("kdnaPersonal.hideAction")}
           </button>
         )}
+        <button type="button" className="kdna-personal-text" disabled={visibilityBusy} onClick={() => onAskDelete(entry)} data-testid="kdna-personal-delete">
+          {t("kdnaLibrary.real.deleteAction")}
+        </button>
         <small>{hidden ? t("kdnaPersonal.hiddenHint") : t("kdnaPersonal.visibleHint")}</small>
       </div>
     </div>

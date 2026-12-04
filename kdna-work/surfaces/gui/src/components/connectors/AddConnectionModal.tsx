@@ -61,8 +61,9 @@ export function AddConnectionModal({
     c.name === "notion" ||
     c.name === "attio" ||
     (mcpBacked && c.fields.length > 0);
-  const [pane, setPane] = useState<"one" | "manual">("one");
-  const [manualOpened, setManualOpened] = useState(false);
+  const defaultToManual = !mcpBacked && cloud === null;
+  const [pane, setPane] = useState<"one" | "manual">(defaultToManual ? "manual" : "one");
+  const [manualOpened, setManualOpened] = useState(defaultToManual);
   const { t } = useTranslation();
   const dialog = useRef<HTMLDivElement>(null);
   const dialogId = useId();
@@ -148,7 +149,7 @@ export function AddConnectionModal({
 
 // One-click pane for MCP-BACKED connectors (monday, asana, jira — §42): the sidecar
 // runs a fully LOCAL OAuth flow against the vendor's hosted MCP server (DCR — no
-// client secret, no broker, no OpenWorker sign-in required). Poll until the card
+// client secret, no broker, no cloud sign-in required). Poll until the card
 // flips to connected, then close.
 function McpOneClick({ c, onConnected }: { c: Connector; onConnected: () => void }) {
   const { t } = useTranslation();

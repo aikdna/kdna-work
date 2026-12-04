@@ -44,7 +44,7 @@ export function AuditView() {
   }, [load]);
 
   return (
-    <PageShell>
+    <PageShell fill>
       <PanelHead
         title={t("shell.activity")}
         sub={t("audit.sub")}
@@ -64,18 +64,33 @@ export function AuditView() {
         </button>
       </div>
 
-      <AsyncBlock
-        state={events.state}
-        emptyText={t("audit.empty")}
-        onRetry={load}
-        testId="audit"
-      >
-        <div className="space-y-2">
-          {(events.data ?? []).map((ev) => (
-            <AuditRow ev={ev} key={ev.id} />
-          ))}
+      {events.state === "empty" ? (
+        <div className="page-empty-stage">
+          <div className="page-empty-stage-body">
+            <AsyncBlock
+              state={events.state}
+              emptyText={t("audit.empty")}
+              onRetry={load}
+              testId="audit"
+            >
+              <div />
+            </AsyncBlock>
+          </div>
         </div>
-      </AsyncBlock>
+      ) : (
+        <AsyncBlock
+          state={events.state}
+          emptyText={t("audit.empty")}
+          onRetry={load}
+          testId="audit"
+        >
+          <div className="space-y-2">
+            {(events.data ?? []).map((ev) => (
+              <AuditRow ev={ev} key={ev.id} />
+            ))}
+          </div>
+        </AsyncBlock>
+      )}
     </PageShell>
   );
 }

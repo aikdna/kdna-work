@@ -4,7 +4,7 @@
 // seen: the badge clears immediately via the AUTOMATIONS_CHANGED broadcast, and
 // runs newer than the pre-open mark wear a "new" pill inside the detail.
 import { expect } from "@playwright/test";
-import { test } from "./fixtures";
+import { test, openWorkTool } from "./fixtures";
 
 test("nav row + Scheduled band render with unseen badges; runs stay out of Recent", async ({
   page,
@@ -13,6 +13,7 @@ test("nav row + Scheduled band render with unseen badges; runs stay out of Recen
 
   // Nav row sits right under Search — no badge of its own (owner call: the
   // Scheduled entry alone carries the count).
+  await page.getByTestId("nav-more-tools-summary").click();
   const nav = page.getByTestId("nav-automations");
   await expect(nav).toBeVisible();
   await expect(nav).toContainText("Automations");
@@ -47,8 +48,8 @@ test("opening a Scheduled entry lands on the detail, marks seen, clears the badg
 
 test("the nav row opens the Automations overview", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("nav-automations").click();
-  await expect(page.getByRole("heading", { name: "Automations" })).toBeVisible();
+  await openWorkTool(page, "nav-automations");
+  await expect(page.getByRole("heading", { name: "Automations", level: 1 })).toBeVisible();
 });
 
 test("deleting an automation clears the band at once; nav re-entry lands on the list", async ({
@@ -66,7 +67,7 @@ test("deleting an automation clears the band at once; nav re-entry lands on the 
   // …and after visiting a session, the nav row must land on the OVERVIEW — the
   // remembered detail target for a deleted automation once left "Loading…" forever.
   await page.getByTitle("Weekly plan 1").click();
-  await page.getByTestId("nav-automations").click();
-  await expect(page.getByRole("heading", { name: "Automations" })).toBeVisible();
+  await openWorkTool(page, "nav-automations");
+  await expect(page.getByRole("heading", { name: "Automations", level: 1 })).toBeVisible();
   await expect(page.getByText("Loading…")).toHaveCount(0);
 });

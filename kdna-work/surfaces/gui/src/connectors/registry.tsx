@@ -181,6 +181,15 @@ const HunterLogo = strokeLogo(
   </>,
 );
 
+// Feishu / Lark stylized folded-wing glyph (monochrome, tinted by brand_color #3370ff).
+const FeishuLogo = strokeLogo(
+  <>
+    <path d="M4.5 5.5 19.5 10.5 11.2 14.2 4.5 5.5Z" />
+    <path d="M11.2 14.2 19.5 10.5 14.2 19.5 9.8 17.2" />
+    <path d="M7.5 11.2 11.2 14.2 9.8 18.8" />
+  </>,
+);
+
 const PlugLogo = strokeLogo(
   <>
     <path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0V7zM12 16v5" />
@@ -219,6 +228,7 @@ export const CONNECTORS: Record<string, ConnectorRegistryEntry> = {
   zendesk: brand(siZendesk),
   // Real brand marks vendored from simple-icons v9.
   slack: { label: "Slack", logo: pathLogo(SLACK_PATH) },
+  feishu: { label: "Feishu / Lark", logo: FeishuLogo },
   salesforce: { label: "Salesforce", logo: pathLogo(SALESFORCE_PATH) },
   outlook: { label: "Outlook", logo: pathLogo(OUTLOOK_PATH) },
   canva: { label: "Canva", logo: pathLogo(CANVA_PATH) },

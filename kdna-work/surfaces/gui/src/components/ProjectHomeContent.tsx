@@ -11,10 +11,11 @@ import type { DeliverableDecisionResult, DeliverableStack } from "../api/project
 import { projectArtifactsOf } from "../projectArtifacts";
 import { projectLifecycleOf, projectStateKeyOf, projectStateOf, taskStateOf } from "../projectBoard";
 import { Icon } from "./Icon";
+import { Markdown } from "./Markdown";
 import { ProjectAuthorityControl } from "./ProjectAuthorityControl";
 import { ProjectBoundedWorkControl } from "./BoundedWorkControl";
 import { ProjectContractSection } from "./ProjectContractSection";
-import { ProjectOwnerDeliveries, ownerDeliveryVersion } from "./ProjectOwnerDeliveries";
+import { ProjectOwnerDeliveries, ownerDeliveryVersion, registeredOwnerArtifact } from "./ProjectOwnerDeliveries";
 
 export type ProjectHomeSection = "overview" | "team" | "plan" | "artifacts" | "settings";
 export const PROJECT_HOME_SECTIONS: ProjectHomeSection[] = [
@@ -80,6 +81,7 @@ export function ProjectHomeContent({
   onArtifact,
   onDraft,
   onReview,
+  onNavigate,
   onTogglePause,
   onDecision,
   onDeliverableDecision,
@@ -97,6 +99,7 @@ export function ProjectHomeContent({
   readOnly?: boolean;
   onDraft?: (row: ProjectOwnerDelivery) => void;
   onReview?: (row: ProjectOwnerDelivery) => void;
+  onNavigate?: (section: ProjectHomeSection) => void;
   onDecision: (
     projectId: string,
     row: ProjectOwnerDelivery,
@@ -116,6 +119,18 @@ export function ProjectHomeContent({
   // and folds superseded/recorded historical drafts into a collapsed-by-default stack.
   const overviewDrafts = drafts || [];
   const otherNeeds = activeProjectNeedsOf(data).filter((item) => item.kind !== "owner-delivery");
+  const panel = !!onNavigate;
+  const showDrafts = panel ? !!(drafts?.length || deliverableStacks?.length) : !!(data.assistant_managed && drafts?.length);
+  const draftRecords = panel && showDrafts ? new Set(drafts?.flatMap(row => {
+    const record = registeredOwnerArtifact(data, row);
+    return record ? [record.id] : [];
+  })) : new Set<string>();
+  const registeredFiles = project.artifacts.flatMap((record, index) =>
+    draftRecords.has(record.id) ? [] : [{ record, artifact: artifacts[index] }]);
+  const goal = project.goal?.trim();
+  const longGoal = !!goal && (goal.length > 360 || goal.split("\n").length > 7);
+  const firstGoalLine = longGoal ? goal.split(/\r?\n/).find(line => /^\s*[^#\s]/.test(line))?.trim() : undefined;
+  const goalPreview = firstGoalLine && firstGoalLine.length > 190 ? firstGoalLine.slice(0, 190) + "…" : firstGoalLine;
   const stateLabel = (task: ProjectTaskDetail) =>
     t(deliveryTaskStatusKey(task, drafts), { defaultValue: task.status });
   const revisionLabel = (taskId: string) => {
@@ -135,7 +150,7 @@ export function ProjectHomeContent({
     );
   const tasks = (
     <section className="project-task-list" aria-label={t("subpages.projectTasks")}>
-      {project.tasks.map((task) => {
+      {(panel && section === "overview" ? project.tasks.slice(0, 3) : project.tasks).map((task) => {
         const status = taskStateOf(data, task);
         return (
           <button key={task.id} className="project-task-entry" onClick={() => onTask(task.id)}>
@@ -182,11 +197,19 @@ export function ProjectHomeContent({
     <div data-testid={`project-home-${section}`}>
       {section === "overview" && (
         <div className="project-home-sections">
-          <section>
+          <section className="project-home-goal">
             <h2>{t("projectHome.goal")}</h2>
-            <p className="project-long-text">{project.goal || t("projectHome.noGoal")}</p>
+            {!goal ? <p className="project-detail-muted">{t("projectHome.noGoal")}</p> : !panel ? (
+              <p className="project-long-text">{goal}</p>
+            ) : longGoal ? <>
+              {goalPreview && <div className="project-goal-preview"><Markdown text={goalPreview} formattingOnly /></div>}
+              <details className="project-goal-full">
+                <summary><Icon name="chevronRight" size={14}/>{t("projectHome.fullGoal")}</summary>
+                <Markdown text={goal} formattingOnly />
+              </details>
+            </> : <Markdown text={goal} formattingOnly />}
           </section>
-          <section>
+          {!panel && <section>
             <h2>{t("projectHome.execution")}</h2>
             <p>{t(projectHomeStateKey(data))}</p>
             <p className="project-detail-muted">
@@ -198,8 +221,8 @@ export function ProjectHomeContent({
                     reported: data.tasks.reported || 0,
                   })}
             </p>
-          </section>
-          <ProjectOwnerDeliveries
+          </section>}
+          {!panel && <ProjectOwnerDeliveries
             data={data}
             rows={overviewDrafts}
             deliverableStacks={deliverableStacks}
@@ -212,7 +235,7 @@ export function ProjectHomeContent({
             home
             readOnly={readOnly}
             loading={busy}
-          />
+          />}
           {!!otherNeeds.length && (
             <section>
               <h2>{t("projectHome.decisions")}</h2>
@@ -231,7 +254,17 @@ export function ProjectHomeContent({
             </section>
           )}
           <section>
-            <h2>{t("projectHome.plan")}</h2>
+            <div className="project-section-heading">
+              <h2>{t("projectHome.plan")}</h2>
+              {onNavigate && project.tasks.length > 0 && <button type="button" className="project-inline-action" onClick={() => onNavigate("plan")}>
+                {t("projectHome.viewPlan")}<Icon name="chevronRight" size={14}/>
+              </button>}
+            </div>
+            {panel && project.tasks.length > 0 && <dl className="project-progress-facts">
+              <div><dt>{t("projectHome.tasksTotal")}</dt><dd>{project.tasks.length}</dd></div>
+              <div><dt>{t("projectNav.running")}</dt><dd>{data.tasks.running || 0}</dd></div>
+              <div><dt>{t("projectNav.accepted")}</dt><dd>{data.tasks.accepted || 0}</dd></div>
+            </dl>}
             {tasks}
           </section>
         </div>
@@ -276,12 +309,12 @@ export function ProjectHomeContent({
         </section>
       )}
       {section === "artifacts" && (
-        <section aria-label={t("projectHome.artifacts")}>
-          <p className="project-detail-muted">{t("projectHome.artifactScope")}</p>
-          {data.assistant_managed && !!drafts?.length && (
+        <section className="project-home-artifacts" aria-label={t("projectHome.artifacts")}>
+          {!panel && <p className="project-detail-muted">{t("projectHome.artifactScope")}</p>}
+          {showDrafts && (
             <ProjectOwnerDeliveries
               data={data}
-              rows={drafts}
+              rows={drafts || []}
               deliverableStacks={deliverableStacks}
               onTask={onTask}
               onArtifact={onArtifact}
@@ -291,38 +324,38 @@ export function ProjectHomeContent({
               onDeliverableDecision={onDeliverableDecision}
               readOnly={readOnly}
               loading={busy}
+              panel={panel}
             />
           )}
-          {project.artifacts.map((record, index) => {
-            const artifact = artifacts[index];
-            const draft = drafts?.find((row) => row.artifact_id === record.id);
-            return (
-              <button
-                className="project-delivery"
-                key={record.id}
-                disabled={!artifact.sourceSessionId}
-                onClick={() => onArtifact(record)}
-              >
-                <Icon name="file" size={18} />
-                <span>
-                  <strong>{artifact.name}</strong>
-                  <small>
-                    {t(artifact.report ? "rail.executionReport" : "rail.registeredFile")}
-                    {artifact.provenance ? ` · ${artifact.provenance}` : ""}
-                  </small>
-                  <small>
-                    {!artifact.sourceSessionId
-                      ? t("projectDetail.sourceUnavailable")
-                      : draft
-                        ? `${t(...ownerDeliveryVersion(draft))} · ${t(`projectDelivery.status.${draft.status}`)}`
-                        : t("projectHome.recordIdentity", { id: record.id })}
-                  </small>
-                </span>
-                <Icon name="chevronRight" size={14} />
-              </button>
-            );
-          })}
-          {!project.artifacts.length && <p>{t("projectDetail.noFiles")}</p>}
+          {registeredFiles.length > 0 && <div className="project-registered-files">
+            {panel && <h2>{t("projectDetail.files")}</h2>}
+            {registeredFiles.map(({ record, artifact }) => {
+              const draft = drafts?.find(row => row.artifact_id === record.id);
+              const kind = t(artifact.report ? "rail.executionReport" : "rail.registeredFile");
+              const source = panel ? artifact.provenance || (artifact.report ? artifact.name : "")
+                : [kind, artifact.provenance].filter(Boolean).join(" · ");
+              let detail = panel ? "" : t("projectHome.recordIdentity", { id: record.id });
+              if (!artifact.sourceSessionId) detail = t("projectDetail.sourceUnavailable");
+              else if (draft) detail = `${t(...ownerDeliveryVersion(draft))} · ${t(`projectDelivery.status.${draft.status}`)}`;
+              return (
+                <button type="button" className="project-delivery" key={record.id} title={record.path}
+                  disabled={!artifact.sourceSessionId} onClick={() => onArtifact(record)}>
+                  <Icon name="file" size={18} />
+                  <span>
+                    <strong>{panel && artifact.report ? kind : artifact.name}</strong>
+                    {source && <small>{source}</small>}
+                    {detail && <small>{detail}</small>}
+                  </span>
+                  <Icon name="chevronRight" size={14} />
+                </button>
+              );
+            })}
+          </div>}
+          {!registeredFiles.length && !showDrafts && <p className="project-detail-muted">{t("projectDetail.noFiles")}</p>}
+          {panel && (registeredFiles.length > 0 || showDrafts) && <details className="project-artifact-scope">
+            <summary><Icon name="chevronRight" size={14}/>{t("projectHome.artifactScopeLabel")}</summary>
+            <p>{t("projectHome.artifactScope")}</p>
+          </details>}
         </section>
       )}
       {section === "settings" && (

@@ -159,12 +159,14 @@ def _manager(tmp_path, provider) -> SessionManager:
     return mgr
 
 
-def test_saved_telegram_profile_sends_and_survives_without_inbound(fake_telegram, tmp_path, monkeypatch):
+def test_saved_telegram_profile_polls_and_sends_without_python_telegram_bot(
+    fake_telegram, tmp_path, monkeypatch
+):
+    """Pure-httpx Telegram works two-way even when LGPL `python-telegram-bot` is absent (DMG builds)."""
     monkeypatch.setenv("COWORKER_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setitem(sys.modules, "telegram", None)
     mgr = _manager(tmp_path, E2EProvider([]))
 
-    # Save through the real account verifier. The absent SDK must not stop HTTPX sending.
     with TestClient(create_app(mgr)) as client:
         assert client.post(
             "/v1/channels/telegram/connect", json={"fields": {"bot_token": TOKEN}}
@@ -174,25 +176,29 @@ def test_saved_telegram_profile_sends_and_survives_without_inbound(fake_telegram
         mgr.secrets.put("telegram:default", saved)
         row = _telegram(client)
         assert row["identity"] == "@fake_kdna_bot"
-        assert row["connected"] is False and row["status"] == "disconnected"
-        assert row["configured"] and row["status_reason"] == "inbound_unavailable"
+        assert row["inbound_ready"] is True
+        assert row["transport_mode"] == "long_polling"
+        assert row["requires_public_ip"] is False
+        assert row["configured"] is True
+        assert row["connected"] is True and row["status"] == "connected"
         probe = client.post("/v1/channels/telegram/probe").json()
-        assert probe["ok"] and probe["transport"] == "unavailable"
-        sent = client.post("/v1/channels/telegram/test-message", json={"text": "Outbound only"}).json()
+        assert probe["ok"] and probe["transport"] == "listening"
+        sent = client.post("/v1/channels/telegram/test-message", json={"text": "Pure httpx works"}).json()
         assert sent["ok"] and sent["target"] == f"telegram:{CHAT}"
 
     reopened = _manager(tmp_path, E2EProvider([]))
     with TestClient(create_app(reopened)) as client:
         row = _telegram(client)
-        assert row["configured"] and row["status_reason"] == "inbound_unavailable"
-        assert row["connected"] is False and row["contact"]["target"] == f"telegram:{CHAT}"
+        assert row["configured"] is True
+        assert row["connected"] is True and row["contact"]["target"] == f"telegram:{CHAT}"
         assert reopened.secrets.get("telegram:default") == saved
     assert fake_telegram.calls().count("sendMessage") == 1
-    assert "getUpdates" not in fake_telegram.calls()
+    assert "getUpdates" in fake_telegram.calls()
 
 
 async def test_telegram_channel_round_trip(fake_telegram, tmp_path, monkeypatch):
     monkeypatch.setenv("COWORKER_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setitem(sys.modules, "telegram", None)
     provider = E2EProvider(
         [
             _tool(
@@ -212,11 +218,11 @@ async def test_telegram_channel_round_trip(fake_telegram, tmp_path, monkeypatch)
     mgr = _manager(tmp_path, provider)
 
     with TestClient(create_app(mgr)) as client:
-        # -- the surface before anything is connected: two channels, no fake green -----------
+        # -- the surface before anything is connected: no fake green -------------------------
         row = _telegram(client)
         assert row["connected"] is False and row["status"] == "disconnected"
         assert [f["key"] for f in row["required_fields"]] == ["bot_token"]
-        assert [f["key"] for f in row["optional_fields"]] == ["allowed_users"]
+        assert [f["key"] for f in row["optional_fields"]] == ["proxy_url", "allowed_users"]
 
         # -- (1) connect with ONE field ------------------------------------------------------
         connected = client.post(
@@ -225,16 +231,13 @@ async def test_telegram_channel_round_trip(fake_telegram, tmp_path, monkeypatch)
         assert connected == {"ok": True, "account": "@fake_kdna_bot"}, connected
         row = _telegram(client)
         assert row["connected"] is True
+        assert row["inbound_ready"] is True
         assert row["identity"] == "@fake_kdna_bot"
         assert row["status"] == "connected"  # the connect path really called getMe
 
-        # the inbound listener came up on the same hot-reload the GUI's button triggers
+        # the pure-httpx inbound listener came up on hot-reload
         polling = await _wait_until(lambda: "getUpdates" in fake_telegram.calls())
         assert polling, fake_telegram.calls()
-        # connecting a channel is what puts `send_message` in the agent's hands: build the session
-        # engine AFTER the connect and check the tool is really there (it is gated on a connected
-        # two-way connector). W28 红线①: `send_message` 是外发 ⇒ **不预放行**——两张回复卡由人
-        # 逐条答（`_answer_the_send_card`），「一次授权」不再覆盖它。
         engine = mgr.get_engine(SID)
         assert engine is not None
         assert "send_message" in {t["function"]["name"] for t in engine.registry.schemas()}
@@ -256,25 +259,42 @@ async def test_telegram_channel_round_trip(fake_telegram, tmp_path, monkeypatch)
         assert early["ok"] is False and early["reason"] == "no_contact"
         assert fake_telegram.outbound() == []
 
-        # -- (4) the user really messages the bot: learned, then delivered to the desktop ------
+        # -- (4) unknown DM sender: parked + 8-char pairing code (NEVER auto-trusted!) ---------
         fake_telegram.inbound(
             ALERT, chat_id=CHAT, user_id=USER, name=USER_NAME, chat_type="private"
         )
-        learned = await _wait_until(
-            lambda: (mgr.secrets.get("telegram:default") or {}).get("learned_users")
+        pending = await _wait_until(
+            lambda: _telegram(client).get("pending_pairings") or []
         )
-        assert learned, "the first private message was not learned"
-        assert learned[USER]["via"] == "first private message"
-        assert learned[USER]["target"] == f"telegram:{CHAT}"
-        profile = mgr.secrets.get("telegram:default")
-        assert profile["allowed_users"] == [USER]  # the ONLY allowed user
+        assert pending, "unknown DM sender must generate a pending 8-char pairing code"
+        pairing_code = pending[0]["code"]
+        assert len(pairing_code) == 9 and pairing_code[4] == "-"
+        assert pending[0]["sender_id"] == USER
+        # Verify the bot replied ONCE with the pairing code and did NOT auto-trust yet
+        pairing_reply = await _wait_until(
+            lambda: [o for o in fake_telegram.outbound() if pairing_code in (o.get("text") or "")]
+        )
+        assert pairing_reply, fake_telegram.outbound()
+        assert (mgr.secrets.get("telegram:default") or {}).get("allowed_users") in (None, [])
 
-        # the first-contact hook also announced the identity to the channel surface
+        # Owner approves the 8-char pairing code in KDNA Work Desktop -> allowlisted + delivered!
+        approved = client.post(
+            "/v1/channels/telegram/pairing/approve",
+            json={"code": pairing_code, "deliver": True},
+        ).json()
+        assert approved == {"ok": True, "sender_id": USER, "delivered": True}, approved
+        profile = mgr.secrets.get("telegram:default")
+        assert profile["allowed_users"] == [USER]
+        assert profile["learned_users"][USER]["via"] == "pairing"
+        assert profile["learned_users"][USER]["target"] == f"telegram:{CHAT}"
+
+        # the pairing approval also surfaced the contact on the channel row
         row = _telegram(client)
+        assert row["pending_pairings"] == []
         assert row["contact"]["target"] == f"telegram:{CHAT}"
         assert row["contact"]["name"] == USER_NAME
 
-        # …and the message itself landed in the desktop's inbox session, with its resolved source
+        # …and the parked message landed in the desktop's inbox session, with its raw display source
         def _inbox_msgs():
             msgs = client.get(f"/v1/sessions/{SID}/messages").json()["messages"]
             return [m for m in msgs if m.get("role") == "user" and m.get("source")]
@@ -286,14 +306,14 @@ async def test_telegram_channel_round_trip(fake_telegram, tmp_path, monkeypatch)
         assert src["sender_id"] == USER and src["sender_name"] == USER_NAME
         assert src["channel_id"] == CHAT and src["text"] == ALERT
         # the agent answered the first contact through the REAL sender
-        await _assert_reply_was_auto_allowed(mgr)  # 第 55 回合：私聊回本人 ⇒ 按写处理＋留账
+        await _assert_reply_was_auto_allowed(mgr)
         first_reply = await _wait_until(
             lambda: [o for o in fake_telegram.outbound() if o["text"] == FIRST_REPLY]
         )
         assert first_reply, fake_telegram.outbound()
         assert first_reply[0]["chat_id"] == CHAT
 
-        # -- (5) 试聊 now really sends, into the conversation we learned ------------------------
+        # -- (5) 试聊 now really sends, into the conversation we paired ------------------------
         sent = client.post("/v1/channels/telegram/test-message", json={}).json()
         assert sent["ok"] is True, sent
         assert sent["target"] == f"telegram:{CHAT}"
@@ -315,12 +335,15 @@ async def test_telegram_channel_round_trip(fake_telegram, tmp_path, monkeypatch)
 
         second = await _wait_until(_second_inbox)
         assert second, "the user's reply never reached the desktop"
-        await _assert_reply_was_auto_allowed(mgr)  # 每一次私聊回本人都走同一格
+        await _assert_reply_was_auto_allowed(mgr)
         back = await _wait_until(
             lambda: [o for o in fake_telegram.outbound() if o["text"] == DESKTOP_REPLY]
         )
         assert back, fake_telegram.outbound()  # the desktop's reply is IN the channel
-        assert [o["text"] for o in fake_telegram.outbound()] == [
+        # Outbound order: [pairing notice, FIRST_REPLY, DEFAULT_TEST_TEXT, DESKTOP_REPLY]
+        sent_texts = [o["text"] for o in fake_telegram.outbound()]
+        assert pairing_code in sent_texts[0]
+        assert sent_texts[1:] == [
             FIRST_REPLY,
             channels.DEFAULT_TEST_TEXT,
             DESKTOP_REPLY,

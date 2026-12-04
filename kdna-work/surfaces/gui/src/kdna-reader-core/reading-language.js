@@ -138,7 +138,7 @@ function firstClauseTeaser(value){
   const clean=String(value||'').replace(/\s+/g,' ').trim();
   if(!clean)return '';
   const clause=/^(.{8,72}?[，；。！？：]|.{14,110}?[,;.!?])(?=\s*\S)/u.exec(clean);
-  if(clause)return clause[1].replace(/[，；：,;:]$/u,'')+'…';
+  if(clause)return clause[1].replace(/[，；。！？：,;.:!?]$/u,'')+'…';
   return clean.length>64?clean.slice(0,64).trimEnd()+'…':clean;
 }
 function declaredReading(declaration,{preserveEmpty=false}={}){
@@ -192,10 +192,16 @@ export function judgmentMechanismView(j){
       return `<details class="judgment-reason judgment-reason-disclosure" data-state-key="${E(j.id+':reason:'+(r.id||idx))}"><summary class="judgment-reason-summary">${reasonLabel?`<span class="judgment-detail-label">${E(reasonLabel)}</span>`:''}<span class="judgment-mechanism-teaser">${E(firstClauseTeaser(r.statement))}</span></summary><div class="judgment-mechanism-body">${para(r.statement)}</div></details>`;
     }
     return `<article class="judgment-reason">${reasonLabel?`<span class="judgment-detail-label">${E(reasonLabel)}</span>`:''}${para(r.statement)}</article>`;
-  }).join('')):'';
+  }).join(''),'data-judgment-reasons'):'';
   const raw=j.data?.judgment||{},method=raw.method||{};
   const pending=meaningful(method.units)||meaningful(method.plan)||meaningful(method.other)||meaningful(j.bindings)||(method.components||[]).some(c=>meaningful(c.content_ref));
-  return `<section class="judgment-mechanism" aria-labelledby="judgmentMechanismTitle"><h2 id="judgmentMechanismTitle">${t('判断机制')}</h2>${body}${rationale}${pending?unavailable(t('本题还包含当前界面尚未完整呈现的机制内容。')):''}</section>`;
+  const roleNames=components.map(c=>roleText(c.title)).filter(Boolean);
+  const previewParts=roleNames.slice(0,3);
+  if(roleNames.length>3)previewParts.push(`+${roleNames.length-3}`);
+  if(reasons.length)previewParts.push(t('{count} 条理由',{count:reasons.length}));
+  const previewText=previewParts.length?previewParts.join(' · '):t('查看推理过程');
+  const autoOpen=pending||components.length===0;
+  return `<details class="judgment-mechanism judgment-drawer" data-judgment-drawer="mechanism"${autoOpen?' open':''}><summary class="judgment-drawer-summary" aria-labelledby="judgmentMechanismTitle"><div class="judgment-drawer-head"><div class="judgment-drawer-title-row"><h2 id="judgmentMechanismTitle" class="judgment-drawer-title">${t('判断机制')}</h2><span class="judgment-drawer-meta-pill">${E(previewText)}</span></div><p class="judgment-drawer-desc">${E(t('说明这项判断是如何形成的，包括核心组成与支撑理由'))}</p></div><span class="judgment-drawer-toggle" aria-hidden="true"></span></summary><div class="judgment-drawer-body">${body}${rationale}${pending?unavailable(t('本题还包含当前界面尚未完整呈现的机制内容。')):''}</div></details>`;
 }
 // Content use is an explicit authored relation, not an inferred qualification or
 // trust decision. Resolve only the already-supplied projection and its own handles.
@@ -252,7 +258,7 @@ export function contentUsesView(j,asset){
     const known=typeof use?.role==='string'&&Object.hasOwn(contentUseRoles,use.role),statement=typeof use?.statement==='string'&&use.statement.length>0;
     return `<div data-content-use-role="${E(typeof use?.role==='string'?use.role:'unknown')}"><span class="judgment-detail-label">${known?t(contentUseRoles[use.role]):t('未识别的采用角色')+(typeof use?.role==='string'?' · '+E(use.role):'')}</span>${statement?para(use.statement):unavailable(t('本次读取未提供这条内容采用声明的完整原文。'))}${known?'':unavailable(t('这条内容采用声明的角色尚未完整呈现。'))}</div>`;
   }).join('')}${contentTargetView(j,asset,group.target,index)}</li>`).join('');
-  return `<details class="judgment-evidence reading-disclosure" data-judgment-content-uses data-state-key="${E(j.id)}:content-uses"><summary>${t('本题的内容采用声明')} · ${uses.length}</summary><ul class="reading-bullets">${rows}</ul></details>`;
+  return `<details class="judgment-evidence reading-disclosure judgment-drawer is-secondary" data-judgment-drawer="content-uses" data-judgment-content-uses data-state-key="${E(j.id)}:content-uses"><summary class="judgment-drawer-summary"><div class="judgment-drawer-head"><div class="judgment-drawer-title-row"><h2 class="judgment-drawer-title">${E(t('本题的内容采用声明'))}</h2><span class="judgment-drawer-meta-pill">${E(uiCount(uses.length,'item'))}</span></div><p class="judgment-drawer-desc">${E(t('列出本条判断明确声明采用、讨论或反对的关联内容'))}</p></div><span class="judgment-drawer-toggle" aria-hidden="true"></span></summary><div class="judgment-drawer-body"><ul class="reading-bullets">${rows}</ul></div></details>`;
 }
 const RELATION_KIND_ORDER=Object.freeze({qualify:0,support:1,complement:2,conflict:3});
 function judgmentRelationsFor(j,asset){
@@ -291,9 +297,12 @@ function judgmentRelationsSection(j,asset,dependencies){
   if(!relations.length&&!dependencies.length)return '';
   const catalog=asset?.catalog||[];
   const kindMap={support:'支持关系',qualify:'限定关系',complement:'补充关系',conflict:'分歧关系'};
+  const shortKindMap={support:'支持',qualify:'限定',complement:'补充',conflict:'分歧'};
+  const miniChips=[];
   const relationHtml=relations.map(rel=>{
     const kindTerm=typeof rel.kind==='string'?rel.kind:(rel.kind?.term||'other');
     const kindBadge=kindMap[kindTerm]?t(kindMap[kindTerm]):label(kindTerm);
+    const shortBadge=shortKindMap[kindTerm]?t(shortKindMap[kindTerm]):kindBadge;
     const participants=Array.isArray(rel.participants)?rel.participants:[];
     const selfPart=participants.find(p=>p?.judgment_ref===j.id);
     const selfRole=typeof selfPart?.role==='string'?selfPart.role:selfPart?.role?.term;
@@ -303,6 +312,9 @@ function judgmentRelationsSection(j,asset,dependencies){
       const idx=catalog.findIndex(row=>row.id===other.judgment_ref);
       const target=idx>=0?catalog[idx]:null;
       const num=idx>=0?`#${String(idx+1).padStart(2,'0')}`:'';
+      if(target){
+        miniChips.push({id:target.id,num:num||'#',kindTerm,shortBadge,question:target.question});
+      }
       return target
         ?`<a class="judgment-relation-link" href="#${new URLSearchParams({page:'overview',question:target.id})}" data-question-link="${E(target.id)}">${num?`<span class="relation-question-num">${E(num)}</span>`:''}${E(target.question)}</a>`
         :unavailable(t('关联上下文尚未完整呈现。'));
@@ -310,10 +322,20 @@ function judgmentRelationsSection(j,asset,dependencies){
     return `<article class="judgment-relation-item" data-judgment-relation="${E(rel.id)}" data-relation-kind="${E(kindTerm)}" data-relation-flow="${E(flow)}"><div class="judgment-relation-meta"><span class="judgment-relation-badge" data-relation-badge="${E(kindTerm)}">${E(kindBadge)}</span><span class="judgment-relation-cue">${E(cue)} <span aria-hidden="true">${arrow}</span></span></div><div class="judgment-relation-targets">${targets}</div>${para(rel.statement)}</article>`;
   }).join('');
   const depHtml=dependencies.map(d=>{
-    const target=catalog.find(row=>row.id===d.producerJudgmentId);
+    const idx=catalog.findIndex(row=>row.id===d.producerJudgmentId);
+    const target=idx>=0?catalog[idx]:null;
+    if(target){
+      miniChips.push({id:target.id,num:`#${String(idx+1).padStart(2,'0')}`,kindTerm:'dependency',shortBadge:d.required===true?t('必要上下文'):t('按需上下文'),question:target.question});
+    }
     return `<article class="judgment-dependency" data-judgment-dependency="${E(d.id)}"><span class="judgment-detail-label">${d.required===true?t('必要上下文'):d.required===false?t('按需上下文'):t('关联上下文')}</span>${target?`<a href="#${new URLSearchParams({page:'overview',question:target.id})}" data-question-link="${E(target.id)}">${E(target.question)}</a>`:unavailable(t('关联上下文尚未完整呈现。'))}${para(d.statement)}</article>`;
   }).join('');
-  return `<section class="judgment-context-section judgment-relations-section" data-judgment-relations><div class="judgment-relations-heading"><h3>${E(t('关联议题'))}</h3><span class="judgment-relations-count">${E(uiCount(relations.length+dependencies.length,'relation'))}</span></div><div class="judgment-relations-list">${relationHtml}${depHtml}</div></section>`;
+  const totalCount=relations.length+dependencies.length;
+  const shownChips=miniChips.slice(0,3);
+  const extraChips=Math.max(0,miniChips.length-shownChips.length);
+  const miniChipsHtml=shownChips.length
+    ?shownChips.map(c=>`<a class="judgment-rel-mini-chip" data-relation-badge="${E(c.kindTerm)}" href="#${new URLSearchParams({page:'overview',question:c.id})}" data-question-link="${E(c.id)}" title="${E(`${c.num} ${c.question}`)}"><span>${E(c.shortBadge)}</span><b>${E(c.num)}</b></a>`).join('')+(extraChips>0?`<span class="judgment-rel-mini-more">+${extraChips}</span>`:'')
+    :`<span class="judgment-drawer-meta-pill">${E(uiCount(totalCount,'relation'))}</span>`;
+  return `<details class="judgment-drawer judgment-relations-drawer" data-judgment-drawer="relations" data-judgment-relations><summary class="judgment-drawer-summary"><div class="judgment-drawer-head"><div class="judgment-drawer-title-row"><h2 class="judgment-drawer-title">${E(t('关联议题'))}</h2><span class="judgment-rel-preview-chips">${miniChipsHtml}</span></div><p class="judgment-drawer-desc">${E(t('展示本条判断与其他议题之间的补充、限定、支持或分歧关系'))}</p></div><span class="judgment-drawer-toggle" aria-hidden="true"></span></summary><div class="judgment-drawer-body"><div class="judgment-relations-list">${relationHtml}${depHtml}</div></div></details>`;
 }
 function exceptionAppliesToView(appliesTo,currentJudgment,asset){
   if(!appliesTo)return '';
@@ -344,11 +366,11 @@ export function judgmentContextView(j,asset,{resultShown=false}={}){
       const effect=typeof item.effect==='string'?item.effect:item.effect?.kind;
       const unlinkedAttr=item.unlinked?' data-exception-unlinked="true"':'';
       return `<article class="judgment-exception"${unlinkedAttr}>${para(item.statement)}${item.applies_to?`<h4>${t('例外适用范围')}</h4>${exceptionAppliesToView(item.applies_to,j,asset)}`:''}${item.boundary_ref?`<h4>${t('对应限制')}</h4>${boundary?para(boundary.statement):unavailable(t('本次读取未提供该例外对应的限制。'))}`:''}${item.when?`<h4>${t('生效条件')}</h4>${when?(when.kind==='interpreted'?para(when.statement):currentTree(when.reading)):unavailable(t('本次读取未提供该例外的生效条件。'))}`:''}${effect?`<h4>${t('条件成立时')}</h4>${effect==='waive'?para(t('在上述适用范围内豁免该限制。')):effect==='replace_limit'?`${para(t('在上述适用范围内，以以下限制替换原限制。'))}${exceptionReplacementView(item)}`:plainDeclaredValue(item.effect)}`:''}</article>`;
-    }).join('')}`));
+    }).join('')}`,'data-judgment-exceptions'));
   }else{
-    sections.push(issueSection(t('例外'),declaredReading(j.exceptions)));
+    sections.push(issueSection(t('例外'),declaredReading(j.exceptions),'data-judgment-exceptions'));
   }
-  sections.push(issueSection(t('误用提醒'),declaredReading(j.misuse)));
+  sections.push(issueSection(t('误用提醒'),declaredReading(j.misuse),'data-judgment-misuse'));
   const represented=new Set([j.statement,...(j.components||[]).map(c=>c.statement),...(j.reasons||[]).map(r=>r.statement)].filter(Boolean));
   const qualified=[],missing=[],qualifiedShared=new Set();
   for(const ref of j.qualificationRefs||[]){
@@ -375,25 +397,31 @@ export function judgmentContextView(j,asset,{resultShown=false}={}){
     missing.push(ref);
   }
   if(qualified.length)sections.push(issueSection(t('必要前提'),qualified.join('')));
-  if(missing.length)sections.push(unavailable(t('本题有必要限定尚未完整呈现，不能只凭上方概述使用这个判断。')));
-  if(raw.formation_rule&&!j.formation?.policy)sections.push(unavailable(t('本题还声明了当前界面尚未完整呈现的形成规则。')));
-  if(meaningful(raw.answer_parts)||meaningful(raw.answer_other))sections.push(unavailable(t('本题还有当前界面尚未完整呈现的回答声明。')));
-  sections.push(contentUsesView(j,asset));
+  const trailingDrawers=[];
+  let hasCriticalWarning=false;
+  if(missing.length){hasCriticalWarning=true;sections.push(unavailable(t('本题有必要限定尚未完整呈现，不能只凭上方概述使用这个判断。')));}
+  if(raw.formation_rule&&!j.formation?.policy){hasCriticalWarning=true;sections.push(unavailable(t('本题还声明了当前界面尚未完整呈现的形成规则。')));}
+  if(meaningful(raw.answer_parts)||meaningful(raw.answer_other)){hasCriticalWarning=true;sections.push(unavailable(t('本题还有当前界面尚未完整呈现的回答声明。')));}
+  const contentUsesHtml=contentUsesView(j,asset);
+  if(contentUsesHtml)trailingDrawers.push(contentUsesHtml);
+  const secondaryCard=(drawerKey,title,desc,content,{badge='',attrs=''}={})=>`<details class="judgment-evidence reading-disclosure judgment-drawer is-secondary" data-judgment-drawer="${E(drawerKey)}"${attrs}><summary class="judgment-drawer-summary"><div class="judgment-drawer-head"><div class="judgment-drawer-title-row"><h2 class="judgment-drawer-title">${E(title)}</h2>${badge?`<span class="judgment-drawer-meta-pill">${E(badge)}</span>`:''}</div><p class="judgment-drawer-desc">${E(desc)}</p></div><span class="judgment-drawer-toggle" aria-hidden="true"></span></summary><div class="judgment-drawer-body">${content}</div></details>`;
   const shared=(j.sharedDeclarations||[]).filter(row=>!qualifiedShared.has(row.id));
-  if(shared.length)sections.push(`<details class="judgment-evidence reading-disclosure" data-state-key="${E(j.id)}:shared"><summary>${t('本题适用的共有声明')}</summary>${shared.map(row=>currentTree(row.content)).join('')}</details>`);
-  if(j.data?.nodes?.some(node=>node.role==='shared_declaration'&&(node.value?.applies_to?.kind==='asset'||node.value?.applies_to?.judgment_refs?.includes(j.id))&&!j.sharedDeclarations?.some(row=>row.id===node.value.id)))sections.push(unavailable(t('本题有适用的共同声明，当前界面尚未完整呈现其内容与适用范围。')));
-  if(j.missing?.length||j.omissions?.some(o=>o.criticality==='critical')||j.components?.some(c=>c.diagnostics?.length))sections.push(unavailable(t('本次读取有缺失内容或组件解释问题，请核对后再使用此判断。')));
+  if(shared.length)trailingDrawers.push(secondaryCard('shared',t('本题适用的共有声明'),t('整份作品中同时约束或适用于本条判断的共有原则与声明'),shared.map(row=>currentTree(row.content)).join(''),{badge:uiCount(shared.length,'item'),attrs:` data-state-key="${E(j.id)}:shared"`}));
+  if(j.data?.nodes?.some(node=>node.role==='shared_declaration'&&(node.value?.applies_to?.kind==='asset'||node.value?.applies_to?.judgment_refs?.includes(j.id))&&!j.sharedDeclarations?.some(row=>row.id===node.value.id))){hasCriticalWarning=true;sections.push(unavailable(t('本题有适用的共同声明，当前界面尚未完整呈现其内容与适用范围。')));}
+  if(j.missing?.length||j.omissions?.some(o=>o.criticality==='critical')||j.components?.some(c=>c.diagnostics?.length)){hasCriticalWarning=true;sections.push(unavailable(t('本次读取有缺失内容或组件解释问题，请核对后再使用此判断。')));}
   // The whole read supplies dependency and relationship declarations before deferred judgment bodies.
   // Read their explicit participants, direction, producer, consumer and requirement.
   const declaredDependencies=(asset.data?.nodes||[]).filter(n=>n.role==='dependency').map(n=>({id:n.value.id,consumerJudgmentId:n.value.consumer_judgment_ref,producerJudgmentId:n.value.producer?.judgment_ref,statement:n.value.purpose,required:n.value.required}));
   const dependencies=[...new Map([...declaredDependencies,...(j.dependencies||[])].map(d=>[d.id,d])).values()].filter(d=>d.consumerJudgmentId===j.id);
-  const relationsSection=judgmentRelationsSection(j,asset,dependencies);
-  if(relationsSection)sections.push(relationsSection);
+  const relationsDrawer=judgmentRelationsSection(j,asset,dependencies);
   const materials=(j.materials||[]).filter(m=>m.statement&&!represented.has(m.statement));
   const sources=j.sources||[];
   const subject=raw.subject?.statement||j.subject?.actors?.length?`<h3>${t('判断主体')}</h3>${j.subject?.actors?.map(actor=>para(actor.name)).join('')||''}${para(raw.subject?.statement)}`:'';
   const defsHtml=materials.length?`<h3>${t('概念定义')}</h3>${materials.map(m=>para(m.statement)).join('')}`:'';
-  if(materials.length||sources.length||subject)sections.push(`<details class="judgment-evidence reading-disclosure"><summary>${t('依据与来源')}${sources.length?' · '+sources.length:''}</summary>${subject}${defsHtml}${sources.length?`<h3>${t('引用来源')}</h3>`:''}${sources.map(s=>`<article class="judgment-source">${currentTree(s.identity)}</article>`).join('')}</details>`);
+  if(materials.length||sources.length||subject){
+    const evidenceCount=sources.length+materials.length+(subject?1:0);
+    trailingDrawers.push(secondaryCard('sources',t('依据与来源'),t('记录支撑本条判断所引用的原始材料、出处与参考依据'),`${subject}${defsHtml}${sources.length?`<h3>${t('引用来源')}</h3>`:''}${sources.map(s=>`<article class="judgment-source">${currentTree(s.identity)}</article>`).join('')}`,{badge:uiCount(sources.length||evidenceCount,'item')}));
+  }
   const examples=j.examples||[];
   if(examples.length){
     const exampleItems=examples.map(ex=>{
@@ -402,12 +430,30 @@ export function judgmentContextView(j,asset,{resultShown=false}={}){
       const action=ex.body?expansionReadView(ex.body,t('读取具体示例'),{titleShown:title}):ex.expansionId?`<button class="reading-link" type="button" data-expand="${E(ex.expansionId)}">${t('读取具体示例')}</button><div data-expansion-content="${E(ex.expansionId)}"></div>`:ex.content?'':`<p class="reading-note">${t('本次读取未提供正文。')}</p>`;
       return `<article class="reading-current-entry judgment-example-entry" data-current-target="example:${E(ex.id)}"><h4>${E(title)}</h4>${inline}${action}</article>`;
     }).join('');
-    sections.push(`<details class="judgment-evidence reading-disclosure" data-judgment-examples data-state-key="${E(j.id)}:examples"><summary>${t('具体示例')} · ${examples.length}</summary>${exampleItems}</details>`);
+    trailingDrawers.push(secondaryCard('examples',t('具体示例'),t('通过具体场景与对照示例展示本条判断的实际用法'),exampleItems,{badge:uiCount(examples.length,'item'),attrs:` data-judgment-examples data-state-key="${E(j.id)}:examples"`}));
   }
   const extensions=j.additional?.find(row=>row.label==='扩展声明原文');
-  if(extensions)sections.push(`<details class="judgment-evidence reading-disclosure"><summary>${t('本题的补充声明')}</summary>${tree(extensions.content)}</details>`);
+  if(extensions)trailingDrawers.push(secondaryCard('extensions',t('本题的补充声明'),t('保留本条判断附带的扩展结构与补充声明内容'),tree(extensions.content)));
   const body=sections.filter(Boolean).join('');
-  return body?`<section class="stage-column judgment-context" aria-labelledby="judgmentContextTitle"><h2 id="judgmentContextTitle">${t('条件与适用边界')}</h2>${body}</section>`:'';
+  const boundItems=j.boundaries?.state==='provided'?(j.boundaries.items||[]):[];
+  const misuseItems=j.misuse?.state==='provided'?(j.misuse.items||[]):[];
+  const countParts=[];
+  if(conditions.length)countParts.push(t('{count} 条件',{count:conditions.length}));
+  if(boundItems.length)countParts.push(t('{count} 限制',{count:boundItems.length}));
+  if(exceptions.length)countParts.push(t('{count} 例外',{count:exceptions.length}));
+  if(misuseItems.length)countParts.push(t('{count} 提醒',{count:misuseItems.length}));
+  const firstGuardStatement=boundItems[0]?.statement||j.boundaries?.statements?.[0]||misuseItems[0]?.statement||j.misuse?.statements?.[0]||'';
+  const guardTeaser=firstClauseTeaser(firstGuardStatement);
+  const boundaryCountHtml=countParts.length
+    ?`<span class="judgment-drawer-counts">${E(countParts.join(' · '))}</span>`
+    :`<span class="judgment-drawer-meta-pill">${E(t('查看边界说明'))}</span>`;
+  const boundaryDrawer=body
+    ?`<details class="stage-column judgment-context judgment-drawer is-guardrail" data-judgment-drawer="boundary"${hasCriticalWarning?' open':''}><summary class="judgment-drawer-summary" aria-labelledby="judgmentContextTitle"><div class="judgment-drawer-head"><div class="judgment-drawer-title-row"><h2 id="judgmentContextTitle" class="judgment-drawer-title">${t('条件与适用边界')}</h2>${boundaryCountHtml}</div><p class="judgment-drawer-desc">${E(t('界定这项判断的成立前提、使用限制、例外情形与误用提醒'))}</p>${guardTeaser?`<p class="judgment-drawer-teaser">${E(guardTeaser)}</p>`:''}</div><span class="judgment-drawer-toggle" aria-hidden="true"></span></summary><div class="judgment-drawer-body">${body}</div></details>`
+    :'';
+  const primaryTail=[boundaryDrawer,relationsDrawer].filter(Boolean).join('');
+  const secondaryTail=trailingDrawers.length?`<div class="judgment-drawer-group-label">${E(t('延伸参考'))}</div>${trailingDrawers.join('')}`:'';
+  const allTail=primaryTail+secondaryTail;
+  return allTail?`<div class="judgment-drawers-tail">${allTail}</div>`:'';
 }
 export function relationCardView(row,asset){
   const data=row?.data||{};

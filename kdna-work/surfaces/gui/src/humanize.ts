@@ -214,3 +214,17 @@ export function stepGroupTitle(stepsLabel: string, firstStepLabel: string): stri
   return firstStepLabel ? `${firstStepLabel} · ${stepsLabel}` : stepsLabel;
 }
 
+/**
+ * Localize an untitled or backend-default session title ("New session" / "新会话" / empty)
+ * so Chinese UI never leaks raw English "New session" and English UI never leaks raw Chinese.
+ */
+export function displaySessionTitle(
+  title: string | null | undefined,
+  t: (key: string) => string,
+): string {
+  const trimmed = (title || "").trim();
+  if (!trimmed || trimmed.toLowerCase() === "new session" || trimmed === "新会话") {
+    return t("session.untitled");
+  }
+  return trimmed;
+}

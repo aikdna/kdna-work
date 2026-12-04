@@ -59,7 +59,7 @@ export function AccountsDetail({ c, cloud, slack: _slack, onChanged }: DetailPro
           onClick={() => (canOneClick ? addManaged() : setShowManual((v) => !v))}
           disabled={busy}
           title={
-            c.managed && !cloud?.signed_in
+            c.managed && cloud && !cloud.signed_in
               ? t("connDetail.signInCloudOneClick")
               : ""
           }

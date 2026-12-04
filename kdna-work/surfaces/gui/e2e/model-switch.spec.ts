@@ -4,23 +4,28 @@
 // messages ride the new model.
 import { expect } from "@playwright/test";
 import { test } from "./fixtures";
+import {assertSubpageChrome} from "./subpage-contract";
 
 for (const width of [1120, 620]) {
-  test(`the task model choice shows its data use at ${width}px`, async ({ page }) => {
+  test(`the model picker leads to data-use information at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 });
     await page.goto("/");
     await page.getByTestId("rail-new-task").click();
     const composer = page.getByTestId("composer-wrap");
     await composer.getByRole("button", { name: "Claude Opus 4.8" }).click();
     const menu = composer.getByRole("menu");
-    const hintId = await menu.getAttribute("aria-describedby");
-    const hint = page.locator(`[id="${hintId}"]`);
-    await expect(hint).toContainText("task text, attachments and selected judgment content");
-    await expect(hint).toContainText("Automatic titles use the selected model’s service");
-    await expect(hint).toBeInViewport({ ratio: 1 });
+    await expect(menu).toHaveAttribute("role", "menu");
+    await expect(composer.getByTestId("model-manage-providers")).toBeInViewport();
     if (process.env.UI_SHOTS_DIR) await page.screenshot({ path: `${process.env.UI_SHOTS_DIR}/model-menu-${width}.png` });
     await menu.getByRole("menuitem", { name: "GPT-5.5" }).click();
-    await expect(composer.getByRole("button", { name: "GPT-5.5" })).toBeVisible();
+    const model = composer.getByRole("button", { name: "GPT-5.5" });
+    await expect(model).toBeVisible();
+    await model.click();
+    await composer.getByTestId("model-manage-providers").click();
+    const info = page.getByText(/task text, attachments and selected judgment content/);
+    await expect(info).toContainText("use the selected model’s service");
+    await expect(info).toBeInViewport();
+    await assertSubpageChrome(page, `Model data use at ${width}px`, "required");
   });
 }
 
@@ -29,7 +34,7 @@ test("mid-session model switch shows the marker and later turns use the new mode
 }) => {
   await page.goto("/");
   await page.getByText("Draft the launch note").first().click();
-  const box = page.getByPlaceholder(/Turn these materials/);
+  const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("hello there");
   await box.press("Enter");
   await expect(page.getByText("Echo: hello there", { exact: false }).first()).toBeVisible();

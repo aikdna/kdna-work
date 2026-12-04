@@ -190,13 +190,13 @@ async function main() {
       sourceObj.publicSdk = [
         {
           name: "@aikdna/kdna-core",
-          version: pkg.dependencies?.["@aikdna/kdna-core"] || "0.37.11",
-          registry: `https://registry.npmjs.org/@aikdna/kdna-core/-/kdna-core-${pkg.dependencies?.["@aikdna/kdna-core"] || "0.37.11"}.tgz`,
+          version: pkg.dependencies?.["@aikdna/kdna-core"] || "0.37.12",
+          registry: `https://registry.npmjs.org/@aikdna/kdna-core/-/kdna-core-${pkg.dependencies?.["@aikdna/kdna-core"] || "0.37.12"}.tgz`,
         },
         {
           name: "@aikdna/kdna-read",
-          version: pkg.dependencies?.["@aikdna/kdna-read"] || "0.13.5",
-          registry: `https://registry.npmjs.org/@aikdna/kdna-read/-/kdna-read-${pkg.dependencies?.["@aikdna/kdna-read"] || "0.13.5"}.tgz`,
+          version: pkg.dependencies?.["@aikdna/kdna-read"] || "0.13.6",
+          registry: `https://registry.npmjs.org/@aikdna/kdna-read/-/kdna-read-${pkg.dependencies?.["@aikdna/kdna-read"] || "0.13.6"}.tgz`,
         },
       ];
       const sourceText = `${JSON.stringify(sourceObj, null, 2)}\n`;

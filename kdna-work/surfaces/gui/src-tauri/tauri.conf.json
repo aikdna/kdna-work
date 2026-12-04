@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "kdna work",
+  "productName": "KDNA Work",
   "version": "0.1.2",
-  "identifier": "com.aikdna.kdna-work",
+  "identifier": "com.aikdna.kdnawork",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",
@@ -51,8 +51,13 @@
     ],
     "resources": {
       "binaries/sidecar": "sidecar",
+      "../../../coworker/data/samples/*": "samples/",
       "../../../../NOTICE": "NOTICE",
-      "../../../../kdna-work/LICENSE": "LICENSE"
+      "../../../../LICENSE": "LICENSE",
+      "../../../../TRADEMARK.md": "TRADEMARK.md",
+      "../../../LICENSE": "third-party-licenses/OpenWorker-MIT.txt",
+      "../src/fonts/OFL.txt": "third-party-licenses/Manrope-OFL.txt",
+      "../vendor/kdna-reader-browser/distribution-notices": "third-party-licenses/kdna-reader-notices"
     },
     "macOS": {
       "entitlements": "entitlements.plist",
@@ -69,7 +74,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg3OTE0QTZFM0YwMkI0MDMKUldRRHRBSS9ia3FSaHdjWktwZVpYQ1dKZjVRaXZvNVZFNVJneWV6U0IzUzZQelZkZGI4d0dnVisK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXkgQkJDOTA2OEMyMzY2ODQ0OApSV1JJaEdZampBYkp1MFJwK0RyTWgyZUpseVJpaDFLNnN3YnBRTkNMSG84azhvd2R2cWJGMldOcw==",
       "endpoints": [],
       "windows": {
         "installMode": "passive"

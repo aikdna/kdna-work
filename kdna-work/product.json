@@ -1,0 +1,14 @@
+{
+  "name": "KDNA Work",
+  "distribution": "oss",
+  "cloudIdentity": {
+    "enabled": false,
+    "providers": {}
+  },
+  "companionEdge": {
+    "mode": "developer_only",
+    "defaultEdgeMode": "sealed",
+    "managedRelayUrl": null,
+    "protocolDoc": "docs/protocols/companion-edge.md"
+  }
+}

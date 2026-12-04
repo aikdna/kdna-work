@@ -120,6 +120,8 @@ def register_goal_routes(app, manager) -> None:
     def goals_list(session_id: str = "") -> dict[str, Any]:
         s = store(session_id)
         if s is None:
+            if not session_id:
+                return {"ok": True, "goals": [], "workspace": None}
             return {"ok": False, "error": "no workspace configured"}
         return {"ok": True, "goals": s.list()}
 

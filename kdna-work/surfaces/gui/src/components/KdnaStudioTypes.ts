@@ -1,14 +1,20 @@
-import type { KdnaCandidate } from "../api";
+import type { KdnaCandidate, LibraryAssetEntry } from "../api";
 
 export type StudioReplacementLimit = { trigger: string; limit: string; replacement: string };
 
-/** Frontend design documents. A real save is tracked separately from preview versions. */
+/** Legacy/shared studio issue shape used by personal save and revision helpers. */
 export type StudioIssue = {
-  id: string; question: string; judgment: string; why: string; conditions: string; source: string;
+  id: string;
+  question: string;
+  judgment: string;
+  why: string;
+  conditions: string;
+  source: string;
   form?: "rule" | "conclusion";
   material_source_digest?: string;
   replacement_limit?: StudioReplacementLimit;
 };
+
 export type RealSaveReceipt = {
   asset_id: string;
   version: string;
@@ -20,6 +26,9 @@ export type RealSaveReceipt = {
   revision_from?: string;
   /** Revision mapping notes, persisted with the receipt so a remount keeps them. */
   mapping_notes?: string[];
+  protected?: boolean;
+  recovery_code?: string;
+  diff_summary?: StudioDiffSummary;
   saved_at: string;
 };
 
@@ -34,10 +43,19 @@ export type PersonalSaveReceipt = {
 
 export type StudioDocument = {
   example?: boolean;
-  id: string; title: string; summary: string; domain: string; domains?: string[];
+  id: string;
+  title: string;
+  summary: string;
+  domain: string;
+  domains?: string[];
   relation: "mine" | "collected" | "research";
-  stage: "draft" | "saved"; version: string; updated: string;
-  author: string; source: string; issues: StudioIssue[]; changes: string[];
+  stage: "draft" | "saved";
+  version: string;
+  updated: string;
+  author: string;
+  source: string;
+  issues: StudioIssue[];
+  changes: string[];
   /** Stable real-library coordinate, assigned once before the first create. */
   assetId?: string;
   /** Present only after the native create + install actually succeeded. */
@@ -45,12 +63,15 @@ export type StudioDocument = {
   /** Present only after a protected personal create/revision actually succeeded. */
   personalSave?: PersonalSaveReceipt;
 };
+
 export type StudioRevisionDocument = StudioDocument & {
   withdrawn_judgment_ids?: string[];
   replacement_limit_edits?: string[];
 };
+
 export type StudioEntry = "materials" | "personal" | "interview" | "research";
 export type StudioChoice = "conclusion" | "situation" | "context" | "uncertain" | "other";
+
 export type StudioMaterialReview = {
   title: string;
   status: "loading" | "ready" | "error";
@@ -59,9 +80,297 @@ export type StudioMaterialReview = {
   digest?: string;
   error?: string;
 };
+
 export type StudioSession = {
-  id: string; entry: StudioEntry; intent: string; example: boolean;
-  document: StudioDocument; materials: string[]; notes: string[];
-  choice?: StudioChoice; confirmedChoice?: StudioChoice; skipped?: boolean;
+  id: string;
+  entry: StudioEntry;
+  intent: string;
+  example: boolean;
+  document: StudioDocument;
+  materials: string[];
+  notes: string[];
+  choice?: StudioChoice;
+  confirmedChoice?: StudioChoice;
+  skipped?: boolean;
   materialReview?: StudioMaterialReview;
+};
+
+/* ── Persistent Multi-Pathway Creation & Revision Studio Types ─────────────── */
+
+export type CreationStartingPath =
+  | "interview"
+  | "materials"
+  | "data_interview"
+  | "research"
+  | "work_records"
+  | "revise_or_derive";
+
+export type EpistemicMode = "interview" | "works" | "research";
+
+export type MaterialOwnership = "works" | "research";
+
+export type MaterialOrigin =
+  | "record"
+  | "file"
+  | "paste"
+  | "obsidian"
+  | "feishu"
+  | "web"
+  | "asset"
+  | "work_session"
+  | "local_paths"
+  | "notes";
+
+export type JudgmentAdoption = "pending" | "personal" | "research" | "set_aside";
+
+export type CreationStudioSeedNoteItem = {
+  id: string;
+  text: string;
+  originalText?: string;
+  domainName?: string;
+};
+
+/**
+ * Cross-seam handoff payload allowing Notes buckets, Asset Library "Revise",
+ * and Feedback sheets to launch a pre-seeded Creation Studio session in 1 click.
+ */
+export type CreationStudioSeed = {
+  startingPath: CreationStartingPath;
+  domainName?: string;
+  noteItems?: CreationStudioSeedNoteItem[];
+  sessionIds?: string[];
+  sourceAssetId?: string;
+  sourceAssetVersion?: string;
+  sourceAssetTitle?: string;
+  openingText?: string;
+  epistemicMode?: EpistemicMode;
+  revisionMode?: "revise" | "derive";
+};
+
+export type StudioMaterialItem = {
+  material_id: string;
+  title: string;
+  origin: MaterialOrigin | string;
+  ownership: MaterialOwnership;
+  sha256?: string;
+  char_count?: number;
+  chunk_count?: number;
+  uri?: string;
+  filename?: string;
+  fetched_at?: string;
+  original_text?: string;
+  chunks?: string[];
+  added_at?: string;
+};
+
+export type StudioSourceRecord = {
+  id: string;
+  title: string;
+  identity?: string;
+  uri?: string;
+  sha256?: string;
+  fetched_at?: string;
+  origin?: string;
+  material_id?: string;
+};
+
+export type StudioResearchPlan = {
+  approved: boolean;
+  scope_summary: string;
+  urls: string[];
+  queries: string[];
+  authorized_at?: string;
+  k05_notice?: string;
+};
+
+export type StudioSourceAssetRef = {
+  asset_id: string;
+  version: string;
+  title: string;
+  sha256?: string;
+  mode: "revise" | "derive";
+  next_version?: string;
+  protected?: boolean;
+  original_judgment_ids?: string[];
+};
+
+export type StudioToolEvent = {
+  id?: string;
+  tool: string;
+  status: "running" | "done" | "error" | string;
+  label: string;
+  detail?: string;
+};
+
+export type StudioQuestionOption = {
+  label: string;
+  description?: string;
+};
+
+export type StudioQuestionCard = {
+  question_id: string;
+  prompt: string;
+  context?: string;
+  option_a: StudioQuestionOption;
+  option_b: StudioQuestionOption;
+  neither_label?: string;
+  allow_rationale: boolean;
+  target_judgment_id?: string;
+  k05_scope_only?: boolean;
+  source_quotes?: Array<{ label?: string; text: string }>;
+};
+
+export type StudioMessage = {
+  id: string;
+  role: "user" | "assistant" | "system";
+  text: string;
+  kind?: string;
+  card?: StudioQuestionCard | null;
+  tool_events?: StudioToolEvent[];
+  citations?: Array<{ title?: string; uri?: string; url?: string; quote?: string }>;
+  created_at?: string;
+};
+
+export type StudioJudgment = {
+  id: string;
+  focus: string;
+  statement: string;
+  form?: "rule" | "conclusion";
+  answer_kind?: string;
+  method?: string;
+  reasons: string[];
+  applies_when: string;
+  boundaries: string;
+  exceptions: string[];
+  misuse: string[];
+  source_refs: string[];
+  quotes: string[];
+  quote_verified: boolean;
+  adoption: JudgmentAdoption;
+  origin?: string;
+  untouched_from_source?: boolean;
+};
+
+export type StudioPublishedAsset = {
+  asset_id: string;
+  version: string;
+  sha256: string;
+  file?: string;
+  library_root?: string;
+  protected?: boolean;
+  recovery_code?: string;
+  published_at?: string;
+  entry?: LibraryAssetEntry;
+};
+
+export type StudioDiffChange = {
+  id: string;
+  focus?: string;
+  statement?: string;
+  before?: string;
+  after?: string;
+  fields?: string[];
+};
+
+export type StudioDiffSummary = {
+  base_asset_id?: string;
+  base_version?: string;
+  target_version?: string;
+  added: StudioDiffChange[];
+  modified: StudioDiffChange[];
+  withdrawn: StudioDiffChange[];
+  unchanged_count: number;
+  summary_lines: string[];
+};
+
+export type StudioDraftSummary = {
+  draft_id: string;
+  starting_path: CreationStartingPath;
+  epistemic_mode: EpistemicMode;
+  title: string;
+  summary?: string;
+  domain?: string;
+  judgment_count: number;
+  adopted_count: number;
+  material_count: number;
+  source_asset?: StudioSourceAssetRef | null;
+  published_asset?: StudioPublishedAsset | null;
+  created_at?: string;
+  updated_at: string;
+};
+
+export type StudioDraftSession = {
+  draft_id: string;
+  starting_path: CreationStartingPath;
+  epistemic_mode: EpistemicMode;
+  title: string;
+  summary: string;
+  domain: string;
+  language?: string;
+  keywords: string[];
+  worldview: string[];
+  value_order: string[];
+  creator?: { id?: string; name?: string; kind?: string } | null;
+  materials: StudioMaterialItem[];
+  sources: StudioSourceRecord[];
+  research_authorized: boolean;
+  research_plan: StudioResearchPlan | null;
+  source_asset: StudioSourceAssetRef | null;
+  messages: StudioMessage[];
+  pending_question_card: StudioQuestionCard | null;
+  judgments: StudioJudgment[];
+  published_asset: StudioPublishedAsset | null;
+  created_at?: string;
+  updated_at: string;
+};
+
+export type StudioPreviewDiagnostic = {
+  level?: "info" | "warning" | "error" | string;
+  code?: string;
+  message: string;
+};
+
+export type StudioPreviewResult = {
+  ok: boolean;
+  bytes_b64?: string;
+  filename?: string;
+  sha256?: string;
+  byte_size?: number;
+  asset_id?: string;
+  version?: string;
+  diagnostics?: StudioPreviewDiagnostic[];
+  diff_summary?: StudioDiffSummary | null;
+  code?: string;
+  error?: string;
+};
+
+export type StudioPublishResult = {
+  ok: boolean;
+  asset_id?: string;
+  version?: string;
+  sha256?: string;
+  file?: string;
+  library_root?: string;
+  entry?: LibraryAssetEntry;
+  library_entry?: LibraryAssetEntry;
+  diff?: unknown;
+  diff_summary?: StudioDiffSummary | null;
+  protected?: boolean;
+  recovery_code?: string;
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+};
+
+export type StudioTurnResult = {
+  ok: boolean;
+  session?: StudioDraftSession;
+  assistant_message?: StudioMessage | null;
+  pending_question_card?: StudioQuestionCard | null;
+  tool_events?: StudioToolEvent[];
+  proposed_judgments?: StudioJudgment[];
+  source?: string;
+  note?: string;
+  code?: string;
+  error?: string;
 };

@@ -666,7 +666,18 @@ it('the scope explanation tells the user what each answer means',()=>{
   const text=screen.getByTestId('project-action-preview').textContent||'';
   expect(text).toContain('允许一次');
   expect(text).toContain('授权这个项目');
-  expect(text).toContain('不会因此获得联网');
+  expect(text).toContain('不包括联网');
+});
+it("shows every query in a batch and offers approval for this action only", () => {
+  const onApprove = vi.fn();
+  const queries = ["公开写作课程大纲", "公开写作评估研究"];
+  render(<ApprovalCard item={sendApproval({name:"web_search", args:{query:queries}})} onApprove={onApprove}/>);
+  expect(screen.getByText("会访问在线服务")).toBeTruthy();
+  expect(screen.getAllByRole("listitem").map(item => item.textContent)).toEqual(queries);
+  expect(screen.queryByRole("button", {name:"始终允许"})).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name:"允许一次"}));
+  expect(onApprove).toHaveBeenCalledTimes(1);
+  expect(onApprove).toHaveBeenCalledWith("once");
 });
 it('a project-external action card speaks the product language, not the resolver sentence',()=>{
   // WF-45 (读于 c42c721e): `coworker/project_authority.py:81` returns the English diagnostic

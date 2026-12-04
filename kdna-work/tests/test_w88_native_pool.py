@@ -61,11 +61,12 @@ def _call(name: str, arguments: dict, call_id: str = "c1"):
 
 
 def test_eager_is_unchanged_and_the_capability_pool_is_still_94(tmp_path):
+    from coworker.cache_policy import canonical_tools
+
     engine = _engine(tmp_path)
     assert engine.tool_loading == "eager"
-    assert engine.outbound_tools() == (engine.registry.schemas() or None)
-    # **第 110 件起 W33 默认开** ⇒ 能力池 94 原生 ＋ 取回那件 ＝ 95（**一件没删**）。
-    assert len(engine.registry.schemas()) == 97      # 94 原生 ＋ 取回那件 ＋ find_symbol ＋ office_document
+    assert engine.outbound_tools() == (canonical_tools(engine.registry.schemas()) or None)
+    assert len(engine.registry.schemas()) == 100
     assert engine._extra_tool_spec("search_tools") is None   # **本档没有额外件** ⇒ 表里也不会多出它
     assert "search_tools" not in _names(engine.outbound_tools())
 
@@ -110,7 +111,7 @@ def test_cold_tool_is_reachable_and_then_executable(tmp_path):
 
     assert COLD_TOOL in _names(engine.outbound_tools())                # **下一次请求带上它的完整签名**
     assert engine.registry.get(COLD_TOOL) is not None                  # 它在池里 ⇒ 名字一给就能调
-    assert len(engine.registry.schemas()) == 97                        # **一件没删**（94 ＋ 取回那件 ＋ find_symbol ＋ office_document）
+    assert len(engine.registry.schemas()) == 100                       # **一件没删**
 
 
 # ── ② 装载寿命：**本会话、单调，不逐轮清空**（第 88 件改正的口径）────────────────────

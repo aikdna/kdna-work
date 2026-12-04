@@ -23,8 +23,8 @@ _SCHEMA = {
     "function": {
         "name": "send_message",
         "description": (
-            "Send a message to a connected chat (Slack or Telegram). `target` is the "
-            "reply handle from an inbound message (e.g. 'telegram:12345' or 'slack:C0123', "
+            "Send a message to a connected chat (Feishu / Lark, Telegram, or Slack). `target` is the "
+            "reply handle from an inbound message (e.g. 'feishu:oc_12345', 'telegram:12345', or 'slack:C0123', "
             "optionally with a ':<thread>' suffix) — or, for Slack, just the channel NAME "
             "('#general' or 'general'; resolved against the connected workspaces). Use this to "
             "actually reach a person — plain assistant text is not delivered anywhere."
@@ -34,7 +34,7 @@ _SCHEMA = {
             "properties": {
                 "target": {
                     "type": "string",
-                    "description": "Destination handle 'platform:chat_id[:thread]', e.g. 'telegram:12345'.",
+                    "description": "Destination handle 'platform:chat_id[:thread]', e.g. 'feishu:oc_12345', 'telegram:12345', or 'slack:C0123'.",
                 },
                 "text": {"type": "string", "description": "The message text to send."},
             },
@@ -141,6 +141,12 @@ def _resolve_token(secrets: SecretStore, platform: str, chat_id: str) -> Optiona
                 }
             )
         return creds.get("bot_token") or creds.get("tenant_access_token")
+    if platform == "telegram":
+        bot_token = str(creds.get("bot_token") or "").strip()
+        proxy_url = str(creds.get("proxy_url") or "").strip()
+        if bot_token and proxy_url:
+            return json.dumps({"bot_token": bot_token, "proxy_url": proxy_url})
+        return bot_token or None
     return creds.get("bot_token")
 
 
@@ -204,10 +210,11 @@ _FILE_SCHEMA = {
     "function": {
         "name": "send_file",
         "description": (
-            "Upload a file from the session's workspace into a connected chat (Slack). "
-            "`target` is the same handle send_message uses. Slack shows its own previews "
-            "for pdf/csv/images — send the actual file, not a screenshot of it. For .html "
-            "artifacts (which Slack can't preview) set as_screenshot=true to send a "
+            "Upload a file from the session's workspace into a connected chat (Feishu / Lark, "
+            "Telegram, or Slack). `target` is the same handle send_message uses (e.g. "
+            "'feishu:oc_12345', 'telegram:12345', or 'slack:C0123:171234.5678'). Platforms render "
+            "native previews for pdf/csv/images — send the actual file, not a screenshot of it. "
+            "For .html artifacts (which chat apps can't preview) set as_screenshot=true to send a "
             "rendered PNG instead. This is a DISTINCT permission from send_message: it "
             "asks for approval even in threads where text replies are pre-approved."
         ),
@@ -216,7 +223,7 @@ _FILE_SCHEMA = {
             "properties": {
                 "target": {
                     "type": "string",
-                    "description": "Destination handle 'platform:chat_id[:thread]', e.g. 'slack:C0123:171234.5678'.",
+                    "description": "Destination handle 'platform:chat_id[:thread]', e.g. 'feishu:oc_12345', 'telegram:12345', or 'slack:C0123:171234.5678'.",
                 },
                 "path": {
                     "type": "string",

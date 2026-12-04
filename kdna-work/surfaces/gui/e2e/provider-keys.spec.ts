@@ -28,7 +28,7 @@ test("Test with a bad key fails in place; a good key saves and returns to the ga
   // slides home and the card wears its ✓.
   await page.getByTestId("set-field-api_key").fill("sk-glm-realkey");
   await page.getByTestId("set-test").click();
-  await expect(page.getByTestId("set-saved-pill")).toContainText("Tested & saved");
+  await expect(page.getByTestId("set-saved-pill")).toContainText("Verified");
   await expect(page.getByTestId("set-provider-zai")).toContainText("✓ Connected", {
     timeout: 5_000,
   });
@@ -37,9 +37,12 @@ test("Test with a bad key fails in place; a good key saves and returns to the ga
   // must show the masked placeholder + saved pill — never the typed key restored as a draft
   // (the auto-return used to stash the saved key and replay it on the next open).
   await page.getByTestId("set-provider-zai").click();
+  await expect(page.getByText(/•{8,}/).first()).toBeVisible();
+  await expect(page.getByTestId("set-field-api_key")).toHaveCount(0);
+  await page.getByRole("button", {name:"Replace",exact:true}).click();
   await expect(page.getByTestId("set-field-api_key")).toHaveValue("");
-  await expect(page.getByTestId("set-field-api_key")).toHaveAttribute("placeholder", "••••••••");
-  await expect(page.getByTestId("set-saved-pill")).toContainText("Tested & saved");
+  await expect(page.getByTestId("set-field-api_key")).toHaveAttribute("placeholder", /^•{8,}$/);
+  await expect(page.getByText("sk-glm-realkey", {exact:true})).toHaveCount(0);
 });
 
 test("a configured provider's form opens with the saved state, no plaintext key", async ({
@@ -48,9 +51,12 @@ test("a configured provider's form opens with the saved state, no plaintext key"
   await openModels(page);
   await page.getByTestId("set-provider-openai").click();
   // Stored credentials show as the in-field saved pill + masked placeholder — never the key.
-  await expect(page.getByTestId("set-saved-pill")).toContainText("Tested & saved");
+  await expect(page.getByTestId("set-saved-pill")).toContainText("Verified");
+  await expect(page.getByText(/•{8,}/).first()).toBeVisible();
+  await expect(page.getByTestId("set-field-api_key")).toHaveCount(0);
+  await page.getByRole("button", {name:"Replace",exact:true}).click();
   await expect(page.getByTestId("set-field-api_key")).toHaveValue("");
-  await expect(page.getByTestId("set-field-api_key")).toHaveAttribute("placeholder", "••••••••");
+  await expect(page.getByTestId("set-field-api_key")).toHaveAttribute("placeholder", /^•{8,}$/);
 });
 
 test("non-secret fields blur-save on a configured provider (ollama endpoint)", async ({

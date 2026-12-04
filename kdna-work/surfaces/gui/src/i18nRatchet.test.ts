@@ -86,8 +86,7 @@ const ZERO_REF_BASELINE: string[] = [
   "inbox.disconnected", "inbox.resumedTurn", "mcpSrv.status_authorizing", "mcpSrv.status_configured", "mcpSrv.status_connected", "mcpSrv.status_disabled",
   "mcpSrv.status_needs_auth", "mcpSrv.trust_blocked", "mcpSrv.trust_gated", "mcpSrv.trust_trusted", "packs.facetDomain", "packs.facetFrequency",
   "packs.facetOlder", "packs.facetSoul", "packs.facetSource", "packs.facetThisMonth", "packs.facetThisWeek", "packs.facetTime",
-  "packs.facetToday", "packs.facetsSub", "packs.facetsTitle", "packs.title", "panel.contractTitle", "panel.createAsset",
-  "panel.openLibrary", "panel.signals_helped", "panel.signals_hindered", "panel.signals_neutral", "panel.subtitle", "panel.title",
+  "packs.facetToday", "packs.facetsSub", "packs.facetsTitle", "packs.title",
   "rail.artifactsSection", "rail.collapseSection", "rail.copyFullPath", "rail.expandSection",
   "rail.narrowPanel", "rail.noViews", "rail.openArtifacts", "rail.openInApp", "rail.openInFiles", "rail.overview",
   "rail.overviewArtifacts", "rail.overviewArtifactsCount", "rail.overviewArtifactsNone", "rail.overviewProgress", "rail.overviewProgressIdle", "rail.overviewProgressRunning",
@@ -215,23 +214,24 @@ describe("i18n ratchet — no literal English UI strings in components", () => {
       (f) => !f.includes("/locales/") && !f.endsWith("i18nRatchet.test.ts"),
     );
     const blob = files.map((f) => readFileSync(f, "utf8")).join("\n");
+    const identifier = /^[\w.-]+$/;
+    const literals = new Set(Array.from(blob.matchAll(/(?=(["'`])([\w.-]+)\1)/g), (match) => match[2]));
+    const dynamic = Array.from(blob.matchAll(/([\w.-]+)[._]\$/g), (match) => match[1]);
+    const hasLiteral = (key: string): boolean => identifier.test(key)
+      ? literals.has(key)
+      : [`"${key}"`, `'${key}'`, "`" + key + "`"].some((value) => blob.includes(value));
 
     const referenced = (k: string): boolean => {
-      if (blob.includes(`"${k}"`) || blob.includes(`'${k}'`) || blob.includes("`" + k + "`"))
-        return true;
+      if (hasLiteral(k)) return true;
       const parts = k.split(".");
       for (let i = 1; i <= parts.length; i++) {
         const p = parts.slice(0, i).join(".");
         // 模板串拼 key：`ns.prefix_${…}` 让整族 key 都算被引用。
-        if ([p + ".${", p + "_${", p + ".$", p + "_$"].some((s) => blob.includes(s))) return true;
+        if (identifier.test(p) ? dynamic.some((value) => value.endsWith(p))
+          : [p + ".$", p + "_$"].some((value) => blob.includes(value))) return true;
       }
       const suffix = PLURAL_SUFFIXES.find((s) => k.endsWith(s));
-      if (suffix) {
-        const base = k.slice(0, -suffix.length);
-        if (blob.includes(`"${base}"`) || blob.includes(`'${base}'`) || blob.includes("`" + base + "`"))
-          return true;
-      }
-      return false;
+      return suffix !== undefined && hasLiteral(k.slice(0, -suffix.length));
     };
 
     const dead = leafKeys(zh).filter((k) => !referenced(k)).sort();

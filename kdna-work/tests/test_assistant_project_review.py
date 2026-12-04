@@ -397,7 +397,7 @@ def test_source_changed_during_review_is_not_accepted(setup, routing_authority):
     s.provider.turns = implementation_and_review()
     original_complete = s.provider.complete
     def complete(**kwargs):
-        if s.provider.calls == 2:
+        if s.provider.calls == 2 and not kwargs["messages"][0]["content"].startswith("你是这个项目唯一的负责人。"):
             next((root / ".assistant-projects").glob("*/tool.py")).write_text("changed by another writer")
         return original_complete(**kwargs)
     s.provider.complete = complete

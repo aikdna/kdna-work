@@ -33,7 +33,7 @@ test("wall active + signed out → the login surface is the only door", async ({
   await expect(dialog).toHaveCount(0);
   await expect(wall.getByTestId("auth-entry-signup")).toBeFocused();
   // No app chrome leaks through: the composer/sidebar are not reachable.
-  await expect(page.getByPlaceholder(/Turn these materials/)).toHaveCount(0);
+  await expect(page.getByTestId("composer-wrap").getByRole("textbox")).toHaveCount(0);
 });
 
 test("signing in clears the wall and enters the app", async ({ page }) => {

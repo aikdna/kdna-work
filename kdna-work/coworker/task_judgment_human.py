@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from typing import Any
+from typing import Any, Optional
 
 from .tools.kdna_native import render_exact_read_human
 
@@ -54,33 +54,35 @@ LIFECYCLE_STATUSES = frozenset({"active", "deprecated", "superseded", "withdrawn
 
 _CONTENT_FIELDS = frozenset("""
     asset_capability asset_index catalog closure declarations expansion_handles
-    missing provenance references relationships selected
+    missing provenance reading_order references relationships sections selected
 """.split())
 _RECORD_FIELDS = frozenset("activation id method_interpretation owner owner_judgment_id role target value".split())
 _VALUE_FIELDS = {
     role: frozenset(fields.split()) for role, fields in {
-        "actor": "id kind name",
+        "actor": "affiliation description id kind name role",
         "asset_declaration": """
-            access asset_id asset_type asset_uid attributions created_at creator declarations description
-            extensions history judgment_version kernel keywords languages license lineage scope summary title updated_at version
+            access asset_id asset_type asset_uid attributions compatibility created_at creator declarations description
+            domain domains exceptions extensions format_version history judgment_version kernel keywords languages
+            license lineage misuse provenance_mode reading_order representation_metadata runtime scope sections
+            sources summary title updated_at version
         """,
-        "boundary": "applies_to declared_by effect exception_refs id statement",
-        "condition": "expression id owner_ref",
-        "exception": "applies_to boundary_ref effect id statement when",
+        "boundary": "applies_to condition_refs declared_by effect exception_refs id name scope statement",
+        "condition": "expression id name owner_ref",
+        "exception": "applies_to boundary_ref condition_ref declared_by effect id name statement when",
         "judgment": """
             answer_kind answer_other answer_parts boundaries content_uses core_expression exceptions extensions
-            focus form formation_rule id inputs lifecycle material_refs method misuse parent_ref ports
-            reason_refs result result_contract scope subject
+            focus form formation_rule id inputs keywords lifecycle material_refs method misuse parent_ref ports
+            reading_order reason_refs result result_contract scope section_ref source_refs subject
         """,
-        "material": "applies_to id kind name source_refs statement",
+        "material": "applies_to distinctions id kind name source_refs statement term",
         "method_component": "id material_refs method role statement",
-        "misuse": "id statement",
+        "misuse": "applies_to declared_by id kind name remediation severity statement",
         "reason": "component_refs id judgment_ref role statement",
-        "relationship": "direction effect id kind operator participants statement",
+        "relationship": "direction effect id kind name note operator participants statement",
         "result": "contract_ref result_type value",
         "result_contract": "allowed_result_types form id maximum minimum shape",
-        "shared_declaration": "applies_to id kind subject value",
-        "source": "digest id identity name version",
+        "shared_declaration": "applies_to id kind name subject value",
+        "source": "author description digest id identity kind name note published_at publisher retrieved_at role uri url version",
         "source_use": "id role source_ref target_kind target_ref",
     }.items()
 }
@@ -283,6 +285,56 @@ def _navigation_titles(extension: dict[str, Any]) -> list[str]:
     return titles
 
 
+def _format_lineage_note(lineage: Any) -> Optional[str]:
+    if not isinstance(lineage, dict) or not lineage:
+        return None
+    parts: list[str] = []
+    for key in ("kind", "relation", "derived_from", "forked_from", "supersedes", "parent", "previous_version", "statement", "note"):
+        val = lineage.get(key)
+        if not val:
+            continue
+        if isinstance(val, str) and val.strip():
+            parts.append(f"{key}={val.strip()}")
+        elif isinstance(val, dict):
+            ref = val.get("asset_id") or val.get("id") or val.get("asset_uid") or ""
+            ver = val.get("version") or ""
+            if ref:
+                parts.append(f"{key}={ref}@{ver}" if ver else f"{key}={ref}")
+            else:
+                parts.append(f"{key}={_compact(val)}")
+        elif isinstance(val, list):
+            rendered: list[str] = []
+            for item in val:
+                if isinstance(item, str) and item.strip():
+                    rendered.append(item.strip())
+                elif isinstance(item, dict):
+                    ref = item.get("asset_id") or item.get("id") or ""
+                    ver = item.get("version") or ""
+                    if ref:
+                        rendered.append(f"{ref}@{ver}" if ver else str(ref))
+            if rendered:
+                parts.append(f"{key}=[{', '.join(rendered)}]")
+    if not parts:
+        return None
+    return "- Asset lineage — " + "; ".join(parts)
+
+
+def _format_noncritical_extension(extension: dict[str, Any]) -> str:
+    _require(_fields(extension, "critical definition id value") and extension.get("critical") is False)
+    if extension.get("definition") == "kdna.reading-sections/1":
+        return "- Chapter titles and navigation only — " + " · ".join(_navigation_titles(extension))
+    definition = _text(extension.get("definition"))
+    ext_id = str(extension.get("id") or "").strip()
+    label = f"{definition} ({ext_id})" if ext_id else definition
+    val = extension.get("value")
+    if isinstance(val, dict) and val.get("kind") in ("text", "number", "boolean", "null", "list", "record"):
+        try:
+            return f"- Extension {label} — {_format_semantic_value(val)}"
+        except UnsupportedHumanRead:
+            pass
+    return f"- Extension {label} — {_compact(val)}"
+
+
 def _asset_notes(
     asset: dict[str, Any],
     roles: dict[str, list[dict[str, Any]]],
@@ -291,7 +343,9 @@ def _asset_notes(
 ) -> None:
     _require(asset.get("access", "public") == "public")
     declarations = asset["declarations"]
-    _require(_fields(declarations, "boundaries highest_question"))
+    _require(isinstance(declarations, dict) and {"boundaries", "highest_question"} >= set() and _fields(
+        declarations, "boundaries exceptions highest_question misuse sources"
+    ))
     for name, field in declarations.items():
         _require(_fields(field, "state value") and field["state"] in DECLARATION_STATES)
         state = field["state"]
@@ -320,9 +374,49 @@ def _asset_notes(
         notes.append("- Author keywords — " + ", ".join(map(_text, asset["keywords"])))
     if asset.get("history"):
         history = asset["history"]
-        _require(_fields(history, "coverage statement"))
-        if history.get("statement"):
-            notes.append(f"- Asset history note (background) — {_text(history['statement'])}")
+        if isinstance(history, dict):
+            _require(_fields(history, "changes coverage entries note revisions statement version_notes"))
+            if history.get("statement"):
+                notes.append(f"- Asset history note (background) — {_text(history['statement'])}")
+            elif history.get("note"):
+                notes.append(f"- Asset history note (background) — {_text(history['note'])}")
+            revisions = history.get("revisions") or history.get("entries") or history.get("changes")
+            if isinstance(revisions, list) and revisions:
+                rev_parts: list[str] = []
+                for rev in revisions[:6]:
+                    if isinstance(rev, str) and rev.strip():
+                        rev_parts.append(rev.strip())
+                    elif isinstance(rev, dict):
+                        rv = str(rev.get("version") or rev.get("at") or "").strip()
+                        rs = str(rev.get("summary") or rev.get("statement") or rev.get("note") or "").strip()
+                        if rv and rs:
+                            rev_parts.append(f"{rv}: {rs}")
+                        elif rs or rv:
+                            rev_parts.append(rs or rv)
+                if rev_parts:
+                    notes.append("- Asset revision history — " + "; ".join(rev_parts))
+        elif isinstance(history, str) and history.strip():
+            notes.append(f"- Asset history note (background) — {history.strip()}")
+    if asset.get("lineage"):
+        lineage_note = _format_lineage_note(asset["lineage"])
+        if lineage_note:
+            notes.append(lineage_note)
+    if asset.get("sections"):
+        sections = asset["sections"]
+        if isinstance(sections, list):
+            sec_titles = [
+                str(s.get("title") or s.get("name") or s.get("id") or "").strip()
+                for s in sections
+                if isinstance(s, dict) and str(s.get("title") or s.get("name") or s.get("id") or "").strip()
+            ]
+            if sec_titles:
+                notes.append("- Asset sections — " + " · ".join(sec_titles))
+    if asset.get("reading_order"):
+        order = asset["reading_order"]
+        if isinstance(order, list):
+            order_items = [str(x).strip() for x in order if isinstance(x, str) and x.strip()]
+            if order_items:
+                notes.append("- Reading order — " + " → ".join(order_items[:20]))
     if asset.get("kernel"):
         kernel = asset["kernel"]
         _require(_fields(kernel, "purpose foundation_refs"))
@@ -330,7 +424,7 @@ def _asset_notes(
         if kernel["purpose"].get("statement"):
             notes.append(f"- Author's purpose — {_text(kernel['purpose']['statement'])}")
     if asset.get("creator"):
-        _require(_fields(asset["creator"], "id kind name"))
+        _require(_fields(asset["creator"], "affiliation description id kind name role"))
         notes.append(f"- Asset creator — {_text(asset['creator']['name'])} ({asset['creator']['id']}).")
     if asset.get("attributions"):
         attributions = asset["attributions"]
@@ -346,7 +440,7 @@ def _asset_notes(
             if attributions["state"] != "none":
                 notes.append(f"- Asset attributions — author declares {attributions['state']}.")
     for extension in asset.get("extensions", []):
-        notes.append("- Chapter titles and navigation only — " + " · ".join(_navigation_titles(extension)))
+        notes.append(_format_noncritical_extension(extension))
 
 
 def _guardrails(roles: dict[str, list[dict[str, Any]]], notes: list[str]) -> None:
@@ -412,14 +506,23 @@ def _source_notes(roles: dict[str, list[dict[str, Any]]], notes: list[str]) -> N
     judgments = {row["value"]["id"]: row["value"] for row in roles["judgment"]}
     _require(len(sources) == len(roles["source"]) and len(materials) == len(roles["material"]))
     for key, v in sources.items():
-        details = [v[field] for field in ("name", "version", "digest") if v.get(field)]
+        details = [v[field] for field in ("name", "version", "kind", "uri", "url", "digest", "note") if v.get(field)]
         notes.append(f"- Source {key} — " + " · ".join([_text(v["identity"]), *map(_text, details)]))
     for key, v in materials.items():
-        refs = v["source_refs"]
-        _require(all(ref in sources for ref in refs))
+        refs = v.get("source_refs") or []
+        _require(isinstance(refs, list) and all(ref in sources for ref in refs))
         details = f" (sources {', '.join(refs)})" if refs else ""
-        notes.append(f"- Material {key} ({_text(v['kind'])}), applies to {_applies(v['applies_to'])}{details} — "
-                     f"{_text(v['name'])}. {_text(v['statement'])}")
+        label = v.get("name") or v.get("term") or key
+        line = (
+            f"- Material {key} ({_text(v['kind'])}), applies to {_applies(v['applies_to'])}{details} — "
+            f"{_text(label)}. {_text(v['statement'])}"
+        )
+        distinctions = v.get("distinctions")
+        if distinctions:
+            _require(isinstance(distinctions, list))
+            dist_texts = [_text(item) for item in distinctions]
+            line += " Distinctions: " + "; ".join(dist_texts)
+        notes.append(line)
     links: dict[tuple[str, str, str], list[str]] = {}
     for row in roles["source_use"]:
         v = row["value"]
@@ -513,6 +616,7 @@ def _shared_declaration_notes(roles: dict[str, list[dict[str, Any]]], notes: lis
         scope_part = "" if v["applies_to"] == {"kind": "asset"} else f", applies to {applies_text}"
         kind = v["kind"]
         value = v.get("value")
+        name_part = f" [{_text(v['name'])}]" if v.get("name") else ""
         detail = ""
         if kind in ("worldview", "value_order"):
             if value is not None:
@@ -535,7 +639,7 @@ def _shared_declaration_notes(roles: dict[str, list[dict[str, Any]]], notes: lis
             detail = " · " + "; ".join(role_parts)
         else:
             raise UnsupportedHumanRead
-        notes.append(f"- Shared declaration {v['id']} ({kind}{scope_part}) — {_text(v['subject']['statement'])}{detail}")
+        notes.append(f"- Shared declaration {v['id']}{name_part} ({kind}{scope_part}) — {_text(v['subject']['statement'])}{detail}")
 
 
 def _supplements(content: dict[str, Any], roles: dict[str, list[dict[str, Any]]]) -> tuple[list[str], list[str]]:
@@ -635,7 +739,10 @@ def _supplements(content: dict[str, Any], roles: dict[str, list[dict[str, Any]]]
                 notes.append(f"- {key} — author declares {field} {state['state']}.")
             else:
                 values = [r["value"] for r in roles[role] if r["owner_judgment_id"] == key]
-                _require(state.get("value") and all(v in values for v in state["value"]))
+                if "value" in state:
+                    _require(state.get("value") and all(v in values for v in state["value"]))
+                else:
+                    _require(bool(values))
     for row in roles["result_contract"]:
         v = row["value"]
         is_default_text = (
@@ -749,6 +856,20 @@ def _render_verified_body(content: dict[str, Any], roles: dict[str, list[dict[st
     return "\n".join(lines)
 
 
+_RETAINED_HANDLE_RE = re.compile(r"\[retained-handle:[^\]]+\]")
+
+
+def _strip_per_read_handles(text: str, content: dict[str, Any]) -> str:
+    """Replace opaque per-read retained handle IDs so human blocks stay deterministic across turns."""
+    out = _RETAINED_HANDLE_RE.sub("[retained-handle:omitted]", text)
+    for item in content.get("expansion_handles") or ():
+        if isinstance(item, dict):
+            hid = item.get("handle_id")
+            if isinstance(hid, str) and hid:
+                out = out.replace(hid, "omitted")
+    return out
+
+
 def render_human_text(envelope: dict[str, Any]) -> str | None:
     """Return deterministic human text, or leave the binding on its complete representation."""
     try:
@@ -759,6 +880,8 @@ def render_human_text(envelope: dict[str, Any]) -> str | None:
         text = render_exact_read_human(envelope)
         if text is None:
             text = _render_verified_body(content, roles)
+        else:
+            text = _strip_per_read_handles(text, content)
         _require(text)
         visible = _stable_prose(text)
         _require(all(_stable_prose(statement) in visible for statement in must_render))

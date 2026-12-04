@@ -30,7 +30,7 @@ export function IntegrationsView() {
 
   const loadConnCount = useCallback(() => {
     getConnectors()
-      .then((cs) => setConnCount(cs.length))
+      .then((cs) => setConnCount(cs.filter((c) => c.connected || c.available).length))
       .catch(() => {}); // keep the last known count; getConnectors throws on non-2xx
   }, []);
 

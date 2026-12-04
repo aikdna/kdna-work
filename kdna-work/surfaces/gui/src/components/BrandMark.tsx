@@ -8,7 +8,7 @@
 
 import { useEffect, useRef } from "react";
 
-export type BrandMarkMode = "static" | "working" | "finish";
+export type BrandMarkMode = "static" | "working" | "finish" | "ambient";
 // How the symbol is grounded (step 8, D18). "plate" is the brand source's own composition —
 // the mark sits on its dark disc, which is what guarantees white-on-anything contrast on the
 // boot splash. "ink" drops the disc and draws the SAME geometry in `currentColor`, so the mark
@@ -101,12 +101,16 @@ export function BrandMark({
   size = 96,
   mode = "static",
   variant = "plate",
+  cropped = false,
+  accentCore = false,
   className,
   onComplete,
 }: {
   size?: number;
   mode?: BrandMarkMode;
   variant?: BrandMarkVariant;
+  cropped?: boolean;
+  accentCore?: boolean;
   className?: string;
   onComplete?: () => void;
 }) {
@@ -211,7 +215,9 @@ export function BrandMark({
 
     const loop = (now: number) => {
       const elapsed = Math.max(0, (now - started) / 1000);
-      if (mode === "working") {
+      if (mode === "ambient") {
+        judgment(elapsed % T_FULL);
+      } else if (mode === "working") {
         working((now / 1000) % T_WORK);
       } else if (elapsed < BRIDGE_S) {
         const bridgeT = elapsed;
@@ -236,17 +242,27 @@ export function BrandMark({
     return () => cancelAnimationFrame(raf);
   }, [mode]);
 
+  const markClass = [className, accentCore ? "brand-mark-accent-core" : ""].filter(Boolean).join(" ") || undefined;
+  const ringPaint = accentCore ? "#e07438" : paint;
   return (
-    <svg width={size} height={size} viewBox="0 0 1000 1000" className={className} aria-hidden="true" style={{ display: "block" }}>
+    <svg
+      width={size}
+      height={size}
+      viewBox={cropped ? "145 165 680 680" : "0 0 1000 1000"}
+      className={markClass}
+      aria-hidden="true"
+      style={{ display: "block" }}
+    >
       {!ink && <circle cx="500" cy="500" r="420" fill="#211613" />}
       <g ref={ringG}>
         <circle
           ref={ringWhite}
+          className="brand-mark-ring"
           cx="348"
           cy="510"
           r={RING_R}
           fill="none"
-          stroke={paint}
+          stroke={ringPaint}
           strokeWidth={78 - 48}
         />
         <g>
@@ -256,7 +272,7 @@ export function BrandMark({
               ref={(el) => {
                 if (el) chain.current[i] = el;
               }}
-              fill={paint}
+              fill={ringPaint}
               opacity="0"
             />
           ))}

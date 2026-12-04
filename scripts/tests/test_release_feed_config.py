@@ -5,8 +5,8 @@ Verifies:
      YAML, run exclusively on GitHub-hosted runners (zero self-hosted labels),
      declare least-privilege `permissions: contents: read`, and guard
      `KDNAWORK_UPDATE_FEED_BASE_URL` on macOS and Windows release builds.
-  2. `kdna-work/packaging/build_dmg.sh` passes `bash -n`, aligns with `updater.rs`,
-     and stages Apache-2.0 `LICENSE`, `NOTICE`, and `THIRD-PARTY-LICENSES/`.
+  2. `kdna-work/packaging/build_dmg.sh` passes `bash -n` and verifies the assembled DMG.
+     Tauri bundles the original license and attribution resources.
   3. `kdna-work/pyproject.toml`, `tauri.conf.json`, `package.json`, and `Cargo.toml`
      share the exact same release version (`0.1.2`).
   4. `kdna-work/surfaces/gui/src-tauri/Info.plist` parses as valid plist XML with
@@ -49,12 +49,26 @@ def test_updater_rs_and_build_dmg_syntax():
     assert 'option_env!("KDNAWORK_UPDATE_FEED_BASE_URL")' in updater_src
 
     dmg_src = BUILD_DMG_SH.read_text(encoding="utf-8")
-    assert "APACHE_LICENSE_SRC" in dmg_src
-    assert "THIRD-PARTY-LICENSES/OpenWorker-MIT.txt" in dmg_src
-    assert "THIRD-PARTY-LICENSES/Manrope-OFL.txt" in dmg_src
+    assert 'make_macos_dmg.py" "$APP_BUNDLE" "$DMG" --verify' in dmg_src
 
     syntax = subprocess.run(["bash", "-n", str(BUILD_DMG_SH)], capture_output=True, text=True)
     assert syntax.returncode == 0, syntax.stderr
+
+
+def test_macos_app_bundles_original_license_resources():
+    resources = json.loads(TAURI_CONF.read_text(encoding="utf-8"))["bundle"]["resources"]
+    by_destination = {destination: source for source, destination in resources.items()}
+    for destination, original in {
+        "LICENSE": ROOT_LICENSE,
+        "NOTICE": NOTICE_FILE,
+        "TRADEMARK.md": TRADEMARK_FILE,
+        "third-party-licenses/OpenWorker-MIT.txt": ROOT / "kdna-work/LICENSE",
+        "third-party-licenses/Manrope-OFL.txt": TAURI_CONF.parent.parent / "src/fonts/OFL.txt",
+        "third-party-licenses/kdna-reader-notices":
+            TAURI_CONF.parent.parent / "vendor/kdna-reader-browser/distribution-notices",
+    }.items():
+        source = (TAURI_CONF.parent / by_destination[destination]).resolve(strict=True)
+        assert source == original
 
 
 def test_workflows_are_github_hosted_and_least_privilege():
@@ -79,7 +93,7 @@ def test_release_workflow_yaml_forwards_and_guards_update_feed():
     build_job = parsed["jobs"]["build"]
     win_job = parsed["jobs"]["windows"]
     release_job = parsed["jobs"]["release"]
-    assert build_job.get("environment") == "release-signing"
+    assert "'release-signing' || 'release-build'" in build_job["environment"]
     assert release_job.get("environment") == "release-signing"
     assert release_job.get("permissions") == {"contents": "write"}
     assert "${{ github.repository }}" in str((release_job.get("env") or {}).get("RELEASE_REPO", ""))
@@ -96,6 +110,16 @@ def test_release_workflow_yaml_forwards_and_guards_update_feed():
         assert "KDNAWORK_UPDATE_FEED_BASE_URL" in run_script
         assert "refs/tags/" in run_script
     assert '"?" not in raw and "#" not in raw' in str(mac_step.get("run") or "")
+    assert "Tag releases require Apple notarization credentials" in mac_step["run"]
+    stage = next(s for s in build_job["steps"] if s.get("name") == "Stage artifacts (versioned + stable names)")
+    assert 'xcrun stapler validate "${installers[0]}"' in stage["run"]
+    assert set(release_job["needs"]) == {"build", "windows"}
+
+
+def test_first_manual_release_does_not_trigger_automated_packaging():
+    events = yaml.load(RELEASE_YML.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["on"]
+    assert events["push"]["tags"] == ["v*", "!v0.1.2"]
+    assert "workflow_dispatch" in events
 
 
 def test_version_metadata_aligned_across_all_manifests():

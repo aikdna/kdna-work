@@ -7,7 +7,7 @@ const script = fileURLToPath(import.meta.url);
 const gui = path.resolve(path.dirname(script), "..");
 const release = path.join(gui, "vendor/kdna-reader-browser");
 const reader = path.join(gui, "src/kdna-reader-core");
-const sourceSha256 = "30a91a251c5e15365ec4598ad332d0a8fa3b0e464cdc36b116a341171e01fe91";
+const sourceSha256 = "62e036e883ac2c25db09ed435e637fd3253e8f61377fae2d1d05d76e5eda8ec1";
 const ordinary = "public-read.mjs";
 const protectedRead = "public-read-protected.mjs";
 const unlock = "public-unlock.mjs";
@@ -45,6 +45,13 @@ export function verifyReaderRelease(root = release) {
   const sourceBytes = fs.readFileSync(path.join(root, "source.json"));
   if (sha256(sourceBytes) !== sourceSha256) throw new Error("Reader release source record hash mismatch");
   const source = JSON.parse(sourceBytes);
+  const { dependencies } = JSON.parse(fs.readFileSync(path.join(gui, "package.json")));
+  for (const name of ["@aikdna/kdna-core", "@aikdna/kdna-read"]) {
+    const pinned = source.publicSdk.find((unit) => unit.name === name);
+    if (!pinned || pinned.version !== dependencies[name]) {
+      throw new Error("Reader SDK coordinate mismatch: " + name);
+    }
+  }
   const manifestBytes = fs.readFileSync(path.join(root, "manifest.json"));
   if (sha256(manifestBytes) !== source.publishedManifestSha256) {
     throw new Error("Reader published manifest hash mismatch");

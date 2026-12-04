@@ -100,6 +100,8 @@ export function AccountSignIn({
   recoverExistingSession = false,
   initialMode = "signup",
   cloudSignInEnabled = true,
+  accountBase,
+  accountUrls,
   renderEntry,
 }: {
   onSignedIn: (status: WallStatus) => void;
@@ -108,12 +110,18 @@ export function AccountSignIn({
   recoverExistingSession?: boolean;
   initialMode?: AuthMode;
   cloudSignInEnabled?: boolean;
+  accountBase?: string;
+  accountUrls?: { domestic?: string; overseas?: string };
   renderEntry?: (open: (mode: AuthMode) => void) => ReactNode;
 }) {
   const { t, i18n } = useTranslation();
   const lang: "zh" | "en" = i18n.language === "en" ? "en" : "zh";
   const copy = getWallAuthCopy(lang);
   const uid = useId();
+  const [resolvedAccountBase, setResolvedAccountBase] = useState(accountBase || "");
+  const [resolvedAccountUrls, setResolvedAccountUrls] = useState<{ domestic?: string; overseas?: string }>(
+    accountUrls || {},
+  );
 
   // ---- region state (auto IP resolution + one-click manual switch) ----------
   const [region, setRegion] = useState<AccountRegion>(() => readSavedRegion() ?? "overseas");
@@ -271,6 +279,8 @@ export function AccountSignIn({
       try {
         const status = (await wallStatus().catch(() => null)) as NativeWallStatus | null;
         if (!current()) return;
+        if (status?.account_base) setResolvedAccountBase(status.account_base);
+        if (status?.account_urls) setResolvedAccountUrls(status.account_urls);
         if (recoverExistingSession && isActivatedWallStatus(status)) {
           recovered = true;
           callback.current(status as WallStatus);
@@ -848,7 +858,13 @@ export function AccountSignIn({
   // ---- derived presentation helpers -----------------------------------------
   const isDomestic = region === "domestic";
   const altRegion: AccountRegion = isDomestic ? "overseas" : "domestic";
-  const site = isDomestic ? "https://account.aikdna.cn" : "https://account.aikdna.com";
+  const effectiveUrls = accountUrls || resolvedAccountUrls;
+  const effectiveBase = accountBase || resolvedAccountBase;
+  const site = (
+    (isDomestic ? effectiveUrls?.domestic : effectiveUrls?.overseas) ||
+    effectiveBase ||
+    ""
+  ).replace(/\/+$/, "");
   const sitePrefix = !isDomestic && lang === "zh" ? "/zh" : "";
 
   const leadText =

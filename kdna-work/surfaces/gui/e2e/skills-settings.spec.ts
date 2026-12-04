@@ -18,7 +18,7 @@ test("skills-settings: create via the menu → name-first banner; edit persists"
   // (no standing add-surfaces). The chip is on the SkillsTab itself — the session rail
   // (which carries an Artifacts count) isn't mounted on the Settings surface.
   await expect(page.getByText("weekly-report")).toBeVisible();
-  await expect(page.getByText("uploaded")).toBeVisible();
+  await expect(page.getByText("Imported", { exact: true })).toBeVisible();
   await expect(page.getByTitle("Show in folder")).toContainText("2 files");
   await expect(page.getByText("Start a conversation")).toHaveCount(0);
 
@@ -36,7 +36,7 @@ test("skills-settings: create via the menu → name-first banner; edit persists"
   // Name-first teal confirmation (§7) + the new row.
   const status = page.getByRole("status");
   await expect(status).toContainText("greet-warmly");
-  await expect(status).toContainText("can now use it in every conversation");
+  await expect(status).toContainText("is now available in every conversation");
   await expect(page.getByText("Greets people warmly")).toBeVisible();
 
   // Edit: pencil prefills, name locked, save PATCHes through to the re-fetched list.
@@ -51,10 +51,10 @@ test("skills-settings: create via the menu → name-first banner; edit persists"
 test("skills-settings: disable → amber everywhere/clean-slate banner; delete is two-step", async ({ page }) => {
   await openSkills(page);
 
-  await page.getByLabel("weekly-report enabled").click();
+  await page.getByLabel("Enable weekly-report", { exact: true }).click();
   const status = page.getByRole("status");
   await expect(status).toContainText("weekly-report");
-  await expect(status).toContainText("turned off everywhere");
+  await expect(status).toContainText("disabled everywhere");
   await expect(status).toContainText("start a new one for a completely clean slate");
 
   // Two-step delete: arm, confirm, row gone, banner names the skill.

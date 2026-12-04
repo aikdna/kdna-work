@@ -1,10 +1,12 @@
 import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,expect,it,vi} from "vitest";
 import {ConnectorsSection} from "./ConnectorsSection";
+import {SlackDetail} from "./SlackDetail";
+import {GmailDetail} from "./GmailDetail";
 import {PageShell} from "../PageShell";
 import {initI18n} from "../../i18n";
-import {CLOUD_CHANGED} from "../../api";
-const api=vi.hoisted(()=>({getConnectors:vi.fn(),getSlackStatus:vi.fn(async()=>null)}));
+import {CLOUD_CHANGED,type Connector} from "../../api";
+const api=vi.hoisted(()=>({getConnectors:vi.fn(),getSlackStatus:vi.fn(async()=>null),getSubscriptions:vi.fn(async()=>[])}));
 vi.mock("../../api",async original=>({...await original<typeof import("../../api")>(),...api}));
 initI18n();afterEach(()=>{cleanup();vi.clearAllMocks();});
 const connector={name:"test",title:"Test service",connected:false,available:true,auth:"none",tools:[],description:"Synthetic service"};
@@ -20,4 +22,31 @@ it("later failure preserves the opened connector and a way back",async()=>{
  api.getConnectors.mockRejectedValue(new Error("offline"));await act(async()=>window.dispatchEvent(new Event(CLOUD_CHANGED)));
  await screen.findByRole("alert");expect(screen.getByRole("heading",{level:1,name:"Test service"})).toBeTruthy();
  fireEvent.click(screen.getByTestId("connectors-breadcrumb"));await waitFor(()=>expect(screen.getByTestId("connector-test")).toBeTruthy());
+});
+it("hides unavailable placeholder connectors and shows zero dead kdna work Cloud copy when cloud is null",async()=>{
+ const slack={name:"slack",title:"Slack",connected:false,available:true,managed:true,auth:"socket_app",blurb:"Two-way messaging — one-click via kdna work Cloud, or a manual Slack app (Socket Mode).",tools:[],fields:[{key:"bot_token",label:"Bot token",secret:true,required:true,help:"",placeholder:""}],instructions:[],allowed_users:[]};
+ const placeholder={name:"datadog",title:"Datadog",connected:false,available:false,auth:"api_token",blurb:"Coming soon",tools:[],fields:[],instructions:[],allowed_users:[]};
+ api.getConnectors.mockResolvedValue([slack,placeholder]);
+ const view=render(<PageShell><ConnectorsSection/></PageShell>);
+ await screen.findByTestId("connector-slack");
+ expect(view.container.querySelector('[data-testid="connector-datadog"]')).toBeNull();
+ expect(view.container.textContent).not.toContain("kdna work Cloud");
+ expect(view.container.textContent).not.toContain("即将推出");
+ fireEvent.click(screen.getByTestId("connector-slack"));
+ await screen.findByTestId("available-detail");
+ expect(view.container.textContent).not.toContain("kdna work Cloud");
+});
+it("hides dead cloud sign-in prompts in SlackDetail and GmailDetail when cloud is null",()=>{
+ const slack={name:"slack",title:"Slack",connected:false,available:true,managed:true,auth:"socket_app",tools:[],fields:[],instructions:[],allowed_users:[],unauthorized:[]} as unknown as Connector;
+ const slackView=render(<SlackDetail c={slack} cloud={null} slack={null} onChanged={()=>{}}/>);
+ expect(screen.getByTestId("slack-not-connected-note").textContent).toContain("Socket Mode");
+ expect(slackView.container.textContent).not.toContain("kdna work Cloud");
+ expect(slackView.container.textContent).not.toContain("云登录");
+ cleanup();
+ const gmail={name:"gmail",title:"Gmail",connected:false,available:true,managed:true,managed_paused:true,auth:"oauth",tools:[],fields:[],instructions:[],accounts:[]} as unknown as Connector;
+ const gmailView=render(<GmailDetail c={gmail} cloud={null} slack={null} onChanged={()=>{}}/>);
+ expect(screen.queryByTestId("add-account-btn")).toBeNull();
+ expect(gmailView.container.textContent).not.toContain("kdna work Cloud");
+ expect(gmailView.container.textContent).not.toContain("即将推出");
+ expect(gmailView.container.textContent).not.toContain("需要云登录");
 });
