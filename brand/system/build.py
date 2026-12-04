@@ -126,7 +126,7 @@ def main():
     roles['warm_accent'] = {'purpose':'Sparse brand emphasis; not a status color', 'light':{'signal':'#dc6628','text':'#a63e12','soft':'#fff1e8'},'dark':{'signal':'#ff9a61','text':'#ffae7c','soft':'#35261e'},'allowed':['hero core','small palette specimen'],'not_default':['body text','document symbol','large page background','success/error indicators']}
     (HERE/'roles.json').write_text(json.dumps(roles,ensure_ascii=False,indent=2)+'\n')
     (HERE/'source-manifest.json').write_text(json.dumps({'status':'Existing input assets are embedded byte-for-byte; vector candidates generated from geometry.json. Third-party marks excluded.','sources':sorted({i['path']:i for i in INPUTS}.values(),key=lambda i:i['path'])},ensure_ascii=False,indent=2)+'\n')
-    names = ['index.html','README.md','research.md','VALIDATION.md','geometry.json','roles.json','source-manifest.json','system.css','system.js','template.html','build.py']
+    names = ['index.html','README.md','geometry.json','roles.json','source-manifest.json','system.css','system.js','template.html','build.py']
     with zipfile.ZipFile(HERE/'kdna-visual-system.zip','w',zipfile.ZIP_DEFLATED) as archive:
         for path in [HERE/n for n in names] + sorted(exports.glob('*.svg')) + sorted((HERE/'licenses').glob('*')):
             if not path.exists():
