@@ -11,6 +11,12 @@
       "@noble/ciphers": "1.3.0"
     }
   },
+  "pinnedPackages": {
+    "@aikdna/kdna-core": "0.37.13",
+    "@aikdna/kdna-read": "0.13.7",
+    "@noble/hashes": "1.8.0",
+    "@noble/ciphers": "1.3.0"
+  },
   "frozenEnvelopeModule": {
     "path": "kdna-envelope-aead.mjs",
     "sha256": "9eafdad60805f7dbd22c0c957c4091fac562860d9eb9485ccd6f747e1aa46e0f"
