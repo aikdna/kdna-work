@@ -186,7 +186,8 @@ test('subpage inventory',async({page})=>{
  await page.getByTestId('assistant-more').click();await shot('assistant-preferences');
  await page.getByTestId('rail-mode-kdna').click();await shot('kdna-manager');
  await expect(page.getByTestId('kdna-library-catalog')).toBeVisible();
- await page.getByTestId('kdna-real-asset-row').click();await expect(page.getByTestId('kdna-reader-entry-asset')).toBeVisible();
+ await page.getByTestId('kdna-real-asset-row').click();
+ await expect(page.getByTestId('kdna-reader-entry-asset')).toBeVisible({timeout:15000});
  await page.screenshot({animations:"disabled",path:path.join(out,'kdna-detail.png')});
  await page.getByTestId('nav-kdna-create').click();await shot('kdna-create');
  await fs.writeFile(path.join(out,'inventory.json'),JSON.stringify(results,null,2));

@@ -85,7 +85,7 @@ test("search, registered reading and unsent Work and creation input survive navi
   await expect(work).toHaveValue("保留这份还未发送的工作草稿");
   await page.getByTestId("rail-mode-kdna").click();
   await page.getByTestId("nav-kdna-create").click();
-  if (!(await opening.isVisible())) await page.getByTestId("kdna-start-interview").click();
+  await page.getByTestId("kdna-start-interview").click();
   await expect(opening).toHaveValue("保留尚未提交的创作方向");
   const recent = page.getByTestId("kdna-navigation").getByRole("button",{name:sample.title,exact:true});
   await recent.click();
