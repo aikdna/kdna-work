@@ -731,7 +731,7 @@ export const zh = {
 
   mcp: {
     title: "MCP 桥接",
-    subtitle: "连接官方 KDNA MCP server（kdna.workspace-status / resolve / load 三工具）。",
+    subtitle: "配置本地工作区桥接，或验证已添加的 KDNA 连接。",
     readiness: "就绪检查",
     checkOk: "通过",
     checkFail: "未通过",
@@ -739,7 +739,7 @@ export const zh = {
     notInstallable: "暂不可安装",
     connectFailed: "无法连接后端服务。",
     previewNote:
-      "官方三工具 MCP server 目前处于 Development Preview 阶段，尚未发布到 npm（registry 上的 0.4.2 是旧版历史包）。一旦上游发布，这里会立即变为可安装。若你有本地 kdna-skills 源码检出，可设置环境变量 KDNA_MCP_SERVER_BIN 指向 bin/kdna-mcp.mjs 提前连接。",
+      "连接 KDNA MCP 0.8.7 时，请在 MCP 服务器配置中使用文件绑定模板，选定本地 .kdna 文件并在启动时授权读取。使用工作区桥接时，可通过 KDNA_MCP_SERVER_BIN 指定兼容的本地入口。",
     connStatus: "连接状态",
     transport: "传输：{{value}}",
     approvalGate: "审批门：{{value}}",
@@ -747,7 +747,7 @@ export const zh = {
     gateOff: "关闭",
     toolCount: "工具数：{{count}}",
     connError: "错误：{{error}}",
-    verifyBtn: "连接并验证三工具边界",
+    verifyBtn: "验证可用工具",
     verifying: "验证中…",
     boundaryOk: "✓ 工具边界正确",
     boundaryBad: "✗ 工具边界不匹配",

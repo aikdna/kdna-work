@@ -15,12 +15,6 @@ import {
 } from "../api";
 import { BADGE, BADGE_TONES, BTN, BTN_ACCENT, CARD, SKEL, T_CAPTION, T_HEADING } from "./kdna-ui";
 
-// KDNA MCP bridge panel (Phase 8) — the Host-side surface for connecting the
-// official three-tool workspace server. Honest by design: it reports exactly
-// what is ready and what is blocked upstream (the server is a Development
-// Preview), and never fabricates a connection or a consent file.
-
-
 function CheckRow({ label, ok, detail }: { label: string; ok: boolean; detail: string }) {
   const { t } = useTranslation();
   return (

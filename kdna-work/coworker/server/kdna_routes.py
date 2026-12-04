@@ -815,12 +815,8 @@ def register_kdna_routes(app, manager) -> None:
             str(body.get("query", "")), limit=int(body.get("limit") or 15)
         )
 
-    # ── KDNA MCP bridge (Phase 8) ────────────────────────────────────────────
-    # Host-side completeness for the official three-tool workspace server. The
-    # server is a Development Preview (not npm-installable yet) and the consent
-    # document must come from the official CLI `host-consent` broker — so these
-    # endpoints prepare/verify the Host side honestly rather than fabricate a
-    # connection. See coworker/kdna_mcp.py for the normative constraints.
+    # The local workspace bridge uses a consent document from the host-consent broker.
+    # The file-bound MCP server uses the generic MCP configuration.
 
     def _default_host_dir() -> Path:
         return state_dir() / "kdna-host"
@@ -874,7 +870,7 @@ def register_kdna_routes(app, manager) -> None:
             )
 
     @app.post("/v1/kdna/mcp/install")
-    def kdna_mcp_install(body: dict[str, Any]) -> Any:
+    async def kdna_mcp_install(body: dict[str, Any]) -> Any:
         """Build + register the kdna MCP server entry in the global MCP store.
 
         Explicit and user-driven (never auto-copied). Refuses unless the consent
@@ -935,7 +931,7 @@ def register_kdna_routes(app, manager) -> None:
         if not readiness["installable"]:
             return {
                 "ok": False,
-                "error": "the official three-tool MCP server is not installable yet",
+                "error": readiness["checks"]["server_available"]["detail"],
                 "readiness": readiness,
             }
 
@@ -953,10 +949,12 @@ def register_kdna_routes(app, manager) -> None:
                 "expected_consent_file": str(Path(consent_file).expanduser().resolve()),
             }
 
-        server_bin = body.get("server_bin") or readiness.get("server_bin")
+        server_bin = readiness.get("server_bin")
+        if body.get("server_bin") not in (None, "", server_bin):
+            return {"ok": False, "error": "Set the local workspace entry with KDNA_MCP_SERVER_BIN."}
         use_npx = bool(body.get("use_npx", readiness.get("use_npx", False)))
         try:
-            config = _mcp.install(
+            config = await _mcp.install(
                 workspace_root=workspace_root,
                 server_bin=server_bin,
                 consent_file=consent_file,
@@ -987,7 +985,7 @@ def register_kdna_routes(app, manager) -> None:
 
     @app.post("/v1/kdna/mcp/verify")
     async def kdna_mcp_verify(body: dict[str, Any]) -> dict[str, Any]:
-        """Connect the configured kdna server and assert the exact three-tool boundary."""
+        """Verify the exposed tools for the configured KDNA MCP connection."""
         name = body.get("server_name", _mcp.DEFAULT_SERVER_NAME)
         result = await manager.mcp_tools(name)
         if not result.get("ok"):

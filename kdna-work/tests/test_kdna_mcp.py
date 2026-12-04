@@ -1,12 +1,11 @@
 """Standalone smoke test for the KDNA MCP install helper (coworker/kdna_mcp.py).
 
-Runs WITHOUT Node, the real KDNA MCP server, or the OpenWorker MCP/secrets stack: it stubs
-the deferred `put_global_server` import so `install()` can be exercised in isolation. Covers
+Runs without Node or a live server by stubbing MCP discovery and the global store. Covers
 the normative KDNA constraints the helper enforces:
   * workspace-root validation (exists / dir / not symlink / not HOME / not fs-root / absolute)
   * exact three-tool enumeration (never a wildcard)
   * required env vars present
-  * stdio command shape for node vs npx
+  * rejection of the published file-bound server by the workspace bridge
   * install() writes through the (stubbed) global store
   * preset_snippet produces valid, pasteable JSON
 
@@ -15,11 +14,14 @@ Usage: python3 tests/test_kdna_mcp.py
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import sys
 import tempfile
 import types
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 if not (sys.path and str(ROOT) in [str(p) for p in sys.path]):
@@ -29,36 +31,29 @@ from coworker import kdna_mcp as K  # noqa: E402
 from coworker.kdna_mcp import KdnaMcpConfigError  # noqa: E402
 
 
-def _with_global_store_stub(fn):
-    """Run ``fn(captured)`` with ``coworker.mcp.config`` pointed at a stub, then restore.
-
-    The stub is scoped to the standalone run and always restored afterwards, so a pytest
-    collection that imports this module (it holds no ``test_*`` functions, it is a plain
-    smoke script) cannot leak a fake ``coworker.mcp.config`` into other modules' imports.
-    """
+def _with_mcp_stubs(fn):
+    """Keep in-process discovery and registrations local to the smoke run."""
     captured: dict[str, dict] = {}
-    mcp_pkg = types.ModuleType("coworker.mcp")
-    mcp_config = types.ModuleType("coworker.mcp.config")
+    advertised = list(K.KDNA_MCP_TOOLS)
 
-    def put_global_server(name, config):
-        captured[name] = config
+    class FakeManager:
+        async def tools(self, server):
+            assert server.command == "node"
+            return [types.SimpleNamespace(name=name) for name in advertised]
 
-    mcp_config.put_global_server = put_global_server
-    mcp_pkg.config = mcp_config
-    saved = {
-        "coworker.mcp": sys.modules.get("coworker.mcp"),
-        "coworker.mcp.config": sys.modules.get("coworker.mcp.config"),
+        async def aclose(self):
+            pass
+
+    modules = {
+        "coworker.mcp": types.ModuleType("coworker.mcp"),
+        "coworker.mcp.client": types.ModuleType("coworker.mcp.client"),
+        "coworker.mcp.config": types.ModuleType("coworker.mcp.config"),
     }
-    sys.modules["coworker.mcp"] = mcp_pkg
-    sys.modules["coworker.mcp.config"] = mcp_config
-    try:
-        return fn(captured)
-    finally:
-        for name, module in saved.items():
-            if module is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = module
+    modules["coworker.mcp.client"].MCPManager = FakeManager
+    modules["coworker.mcp.config"].MCPServerDef = types.SimpleNamespace
+    modules["coworker.mcp.config"].put_global_server = captured.__setitem__
+    with patch.dict(sys.modules, modules):
+        return fn(captured, advertised)
 
 
 def check(cond: bool, label: str) -> None:
@@ -77,12 +72,12 @@ def expect_error(fn, label: str) -> None:
 
 
 def main() -> None:
-    _with_global_store_stub(_run_checks)
+    _with_mcp_stubs(_run_checks)
     print("\n" + "=" * 50)
     print("ALL CHECKS PASSED ✅")
 
 
-def _run_checks(captured: dict[str, dict]) -> None:
+def _run_checks(captured: dict[str, dict], advertised: list[str]) -> None:
     print("KDNA MCP install-helper smoke test")
     print("=" * 50)
 
@@ -125,24 +120,47 @@ def _run_checks(captured: dict[str, dict]) -> None:
               "CONSENT_FILE set")
         check(cfg["requires_approval"] is True, "approval-gated by default")
 
-        print("\n3. npx variant")
-        cfg_npx = K.build_server_config(
-            workspace_root=ws, server_bin="", consent_file=str(consent), use_npx=True
+        print("\n3. The published file-bound server and legacy workspace bridge")
+        expect_error(
+            lambda: K.build_server_config(
+                workspace_root=ws, server_bin="", consent_file=consent, use_npx=True
+            ),
+            "npm installation rejected by the legacy workspace bridge",
         )
-        check(cfg_npx["command"] == "npx", "npx command")
-        check(cfg_npx["args"] == ["--yes", "@aikdna/kdna-mcp-server"], "npx args")
+        package = server_bin.parent.parent / "package.json"
+        package.write_text(json.dumps({"name": K.MCP_NPM_PACKAGE, "version": "0.8.7"}))
+        expect_error(
+            lambda: K.build_server_config(workspace_root=ws, server_bin=str(server_bin), consent_file=consent),
+            "published 0.8.7 entry requires the file-bound configuration",
+        )
+        with patch.dict(os.environ, {K.ENV_SERVER_BIN: str(server_bin)}), patch.object(
+            K, "_npm_registry_version", return_value="0.8.7"
+        ):
+            readiness = K.assess_readiness(ws)
+        check(not readiness["installable"] and not readiness["use_npx"],
+              "workspace readiness does not offer the published file-bound server")
+        check(K.verify_tools(list(K.ASSET_READ_TOOLS))["ok"], "file-bound tool set verifies")
+        check(not K.verify_tools([*K.ASSET_READ_TOOLS, "extra"])["ok"],
+              "file-bound tool set with an extra tool fails verification")
+        package.unlink()
 
         print("\n4. install() registers through the (stubbed) global store")
         captured.clear()
-        out = K.install(
-            workspace_root=ws,
-            server_bin=str(server_bin),
-            consent_file=str(consent),
-            server_name="kdna",
+        install_options = dict(workspace_root=ws, server_bin=str(server_bin), consent_file=consent)
+        expect_error(lambda: asyncio.run(K.install(**install_options)), "missing processing consent rejected")
+        consent.parent.mkdir()
+        consent.touch()  # Discovery is stubbed. This only tests the presence check.
+        advertised[:] = K.ASSET_READ_TOOLS
+        expect_error(
+            lambda: asyncio.run(K.install(**install_options)),
+            "discovery rejects a file-bound tool set before writing the legacy config",
         )
+        check(not captured, "no server written after failed discovery")
+        advertised[:] = K.KDNA_MCP_TOOLS
+        out = asyncio.run(K.install(**install_options))
         check("kdna" in captured, "server registered under 'kdna'")
         check(captured["kdna"] == out, "returned config == written config")
-        expect_error(lambda: K.install(workspace_root=ws, consent_file=str(consent)),
+        expect_error(lambda: asyncio.run(K.install(workspace_root=ws, consent_file=consent)),
                      "install without server_bin (and no npx) rejected")
 
         print("\n5. preset_snippet is valid, pasteable JSON")

@@ -1,14 +1,15 @@
 {
-  "_comment": "KDNA MCP server entry for KDNA Work. Merge the 'kdna' block into the mcpServers map of ~/.config/coworker/mcp.json (global) or <workspace>/.coworker/mcp.json (trusted workspace). Replace /ABSOLUTE/PATH/TO/asset.kdna with the explicit .kdna file to bind (repeat --asset for additional files). Requires Node.js >=22. Per the KDNA MCP README: configure ONE host, test it, then configure another — do not auto-copy everywhere.",
+  "_comment": "Add this entry to the operator-controlled Host configuration at <state-dir>/mcp.json, outside the agent's writable workspace. Replace the absolute path with your selected .kdna file. Keep --allow-read only when you authorize its reading. Requires Node.js >=22.",
   "mcpServers": {
     "kdna": {
       "type": "stdio",
       "command": "npx",
       "args": [
         "-y",
-        "@aikdna/kdna-mcp-server@0.8.6",
+        "@aikdna/kdna-mcp-server@0.8.7",
         "--asset",
-        "/ABSOLUTE/PATH/TO/asset.kdna"
+        "/ABSOLUTE/PATH/TO/asset.kdna",
+        "--allow-read"
       ],
       "env": {
         "KDNA_MCP_HOST_ID": "kdna-work"

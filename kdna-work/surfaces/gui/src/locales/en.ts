@@ -732,7 +732,7 @@ export const en = {
 
   mcp: {
     title: "MCP Bridge",
-    subtitle: "Connect the official KDNA MCP server (the kdna.workspace-status / resolve / load tools).",
+    subtitle: "Configure a local workspace bridge or verify an existing KDNA connection.",
     readiness: "Readiness",
     checkOk: "passed",
     checkFail: "failed",
@@ -740,7 +740,7 @@ export const en = {
     notInstallable: "Not installable yet",
     connectFailed: "Could not reach the backend service.",
     previewNote:
-      "The official three-tool MCP server is still in Development Preview and not yet published to npm (the 0.4.2 on the registry is an old historical package). Once upstream publishes, this becomes installable immediately. If you have a local kdna-skills checkout, set the KDNA_MCP_SERVER_BIN env var to bin/kdna-mcp.mjs to connect early.",
+      "To connect KDNA MCP 0.8.7, use the file-bound template in the MCP Servers configuration. Select a local .kdna file and authorize reading it at startup. For the workspace bridge, set KDNA_MCP_SERVER_BIN to a compatible local workspace entry.",
     connStatus: "Connection",
     transport: "Transport: {{value}}",
     approvalGate: "Approval gate: {{value}}",
@@ -748,7 +748,7 @@ export const en = {
     gateOff: "off",
     toolCount: "Tools: {{count}}",
     connError: "Error: {{error}}",
-    verifyBtn: "Connect & verify the three-tool boundary",
+    verifyBtn: "Verify available tools",
     verifying: "Verifying…",
     boundaryOk: "✓ Tool boundary correct",
     boundaryBad: "✗ Tool boundary mismatch",
