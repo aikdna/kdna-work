@@ -203,7 +203,7 @@
     "surfaces/gui/src-tauri/icons/tray.rgba": "44b0c93e15adfecbf9296c6862a8d57547ec7a864572de5505f7ded415f54ad5",
     "surfaces/gui/src-tauri/src/lib.rs": "b3b6c382b7707e022286f80dc8f8441246f67baa35d32150369a59b8618a59b8",
     "surfaces/gui/src-tauri/src/main.rs": "096d7113eb66347f3115190fc0993e46a2b4d507ac3fccb8f2cbb73ac2d951c6",
-    "surfaces/gui/src-tauri/tauri.conf.json": "ac4aa4a985a1d410acfcd33180f0b3ff2e248f7ffb5bba77bc9615edb0ec74ad",
+    "surfaces/gui/src-tauri/tauri.conf.json": "37cfdbd4428e9893956c176d6a08c902469e2bef037fbb3c6db9b67178736811",
     "surfaces/gui/src/App.tsx": "60640967ac7983046cb4c91c132ce193867808d5034ebf95c680d6b54e3a19ab",
     "surfaces/gui/src/api.auth.test.ts": "bbfd2e7b75a4a34d09e70eb6621bbbf7bf3b2a8b2f6e0bc4097c75f3e191589b",
     "surfaces/gui/src/api.ts": "3aaafb83af87ced4a26fa41c1f9aad53b3befa896f847ba242b403d8f4cca39e",
