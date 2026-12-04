@@ -123,11 +123,12 @@ for(const host of ['ordinary','assistant','employee','coordinator'] as const) {
     const history=page.locator('.main-chat .main-scroll');
     await expect.soft(history).not.toContainText('Queued assignment without any execution');
     if(host!=='ordinary') {
-      await expect.soft(page.getByTestId('assistant-activity')).toBeVisible();
-      expect.soft(await page.getByText(request,{exact:true}).evaluate(el=>{
-        const activity=document.querySelector('[data-testid="assistant-activity"]');
+      const progressId = host === 'assistant' ? 'assistant-turn-activity' : 'turn-progress';
+      await expect.soft(history.getByTestId(progressId).last()).toBeVisible();
+      expect.soft(await page.getByText(request,{exact:true}).evaluate((el, id)=>{
+        const activity=Array.from(document.querySelectorAll(`[data-testid="${id}"]`)).at(-1);
         return !!activity&&!!(el.compareDocumentPosition(activity)&Node.DOCUMENT_POSITION_FOLLOWING);
-      })).toBe(true);
+      }, progressId)).toBe(true);
     }
     expect.soft(await approval.evaluate(el=>!!el.closest('.main-scroll'))).toBe(false);
     const expectDock=async()=>{
@@ -325,20 +326,28 @@ for(const host of ['ordinary','assistant','employee','coordinator'] as const) {
     await page.getByTestId('composer-wrap').locator('input[type=file]').setInputFiles({name:'retained-note.txt',mimeType:'text/plain',buffer:Buffer.from('Keep the unsent source')});
     await expect(page.getByText('retained-note.txt',{exact:true})).toBeVisible();
     if(host==='assistant') {
-      await page.getByTestId('assistant-tab-plans').click();
+      await page.getByTestId('assistant-card-toggle').click();
+      await page.getByTestId('assistant-nav-plans').click();
       await expect(page.locator('.assistant-session-panel')).toBeVisible();
     }
     // The assistant must use the common entry too; its auxiliary panel may not own the viewer.
     await page.getByTestId('session-action-panel').click();
-    await openRailView(page,'browser');
-    await expect(page.getByTestId('browser-address')).toBeVisible();
+    if (host==='employee'||host==='coordinator') {
+      await openRailView(page,'files');
+      await expect(page.getByTestId('rail-tab-files')).toBeVisible();
+      await expect(page.getByTestId('rail-tab-browser')).toHaveCount(0);
+    } else {
+      await openRailView(page,'browser');
+      await expect(page.getByTestId('browser-address')).toBeVisible();
+    }
     await expectSplit(page);
     if(host==='assistant') {
       // Opening the shared viewer yields auxiliary space. At a genuinely wide center,
       // the user can explicitly reopen that aside without moving the viewer itself.
       await expect(page.locator('.assistant-session-panel')).toBeHidden();
       await expect.poll(()=>page.locator('.main-chat').evaluate(el=>el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(800);
-      await page.getByTestId('assistant-tab-plans').click();
+      await page.getByTestId('assistant-card-toggle').click();
+      await page.getByTestId('assistant-nav-plans').click();
       // Keep the auxiliary aside genuinely open before maximizing, so hiding the chat cannot
       // silently turn its zero-width measurement into an invisible modal over the whole app.
       await expect(page.locator('.assistant-session-panel')).toBeVisible();

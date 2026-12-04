@@ -36,7 +36,7 @@ test("RECENT header group/filter popover: switch grouping + see coworker filters
 }) => {
   await page.goto("/");
   const header = page.getByTestId("recent-header");
-  await expect(header).toContainText("Recent");
+  await expect(header).toContainText("Conversations");
 
   // The sliders control is the ONLY thing in this header besides the fold toggle (step 9 kept it:
   // it is the real group/filter menu, not decoration). It carries both a title and an

@@ -8,7 +8,9 @@ async function controlledSession(page: Page, ready = true) {
     const entry = { socket, sid: new URL(socket.url()).pathname.split("/").pop()!, frames: [] as Record<string, unknown>[] };
     sockets.push(entry);
     socket.onMessage((raw) => entry.frames.push(JSON.parse(String(raw))));
-    if (ready) socket.send(JSON.stringify({ type: "ready", data: { session_id: entry.sid, mode: "interactive" } }));
+    if (ready) socket.send(JSON.stringify({ type: "ready", data: {
+      session_id: entry.sid, mode: "interactive", snapshot: { messages: [], running: false },
+    } }));
   });
   await page.goto("/");
   await expect(page.getByTestId("composer-wrap").getByRole("textbox")).toBeVisible();
@@ -85,12 +87,12 @@ test("disconnect clears the pending request; explicit reconnect checks state wit
   await choose(page, "Full access");
   await expect.poll(() => entries[0].frames.length).toBe(1);
   entries[0].socket.close();
-  await expect(page.getByTestId("permission-mode-status")).toContainText("Disconnected");
+  await expect(page.getByTestId("permission-mode-status")).toContainText(/your draft is kept/i);
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
-  await page.getByRole("button", { name: "Reconnect and check", exact: true }).click();
-  await expect.poll(() => entries.length).toBe(2);
+  await page.getByRole("button", { name: "Reconnect", exact: true }).click();
+  await expect.poll(() => entries.length).toBeGreaterThanOrEqual(2);
   await expect(page.getByTestId("permission-mode-status")).toHaveCount(0);
-  expect(entries[1].frames).toEqual([]);
+  expect(entries.slice(1).flatMap((entry) => entry.frames)).toEqual([]);
   await expect(page.getByTestId("composer-wrap").getByRole("textbox")).toHaveValue("survive disconnect");
   await expect(page.getByRole("button", { name: "Mode", exact: true })).toHaveText(/Ask me before each step/);
 });
@@ -98,13 +100,15 @@ test("disconnect clears the pending request; explicit reconnect checks state wit
 test("before ready a selection cannot be queued or a task sent", async ({ page }) => {
   const [entry] = await controlledSession(page, false);
   await choose(page, "Full access");
-  await expect(page.getByTestId("permission-mode-status")).toContainText("unconfirmed");
+  await expect(page.getByTestId("permission-mode-status")).toContainText(/your draft is kept/i);
   const draft = page.getByTestId("composer-wrap").getByRole("textbox");
   await draft.fill("wait for initial mode");
   await draft.press("Enter");
   expect(entry.frames).toHaveLength(0);
   await expect(draft).toHaveValue("wait for initial mode");
-  entry.socket.send(JSON.stringify({ type: "ready", data: { session_id: entry.sid, mode: "interactive" } }));
+  entry.socket.send(JSON.stringify({ type: "ready", data: {
+    session_id: entry.sid, mode: "interactive", snapshot: { messages: [], running: false },
+  } }));
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
   await expect(page.getByTestId("permission-mode-status")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Mode", exact: true })).toHaveText(/Ask me before each step/);

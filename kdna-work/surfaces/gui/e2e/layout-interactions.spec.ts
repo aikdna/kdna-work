@@ -243,13 +243,15 @@ for(const appearance of [
 
 test('composer menus dismiss with Escape when native-style clicks leave page focus',async({page})=>{
  await page.goto('/');
- const more=page.getByTestId('composer-more');await more.click();
- await expect(page.getByTestId('composer-more-menu')).toBeVisible();
+ const composer=page.getByTestId('composer-wrap');
+ const model=composer.getByRole('button',{name:'Claude Opus 4.8',exact:true});await model.click();
+ const models=composer.getByRole('menu',{name:'Claude Opus 4.8',exact:true});
+ await expect(models).toBeVisible();
  // macOS WebKit can retain body/textarea focus after clicking a button.
  await page.evaluate(()=>{(document.activeElement as HTMLElement)?.blur();});
- await page.keyboard.press('Escape');await expect(page.getByTestId('composer-more-menu')).toHaveCount(0);await expect(more).toBeFocused();
- const space=page.getByTestId('space-menu');await space.click();
- await expect(page.getByTestId('space-popover')).toBeVisible();
+ await page.keyboard.press('Escape');await expect(models).toHaveCount(0);await expect(model).toBeFocused();
+ const mode=composer.getByTestId('permission-menu');await mode.click();
+ await expect(page.getByTestId('mode-menu')).toBeVisible();
  await page.evaluate(()=>{(document.activeElement as HTMLElement)?.blur();});
- await page.keyboard.press('Escape');await expect(page.getByTestId('space-popover')).toHaveCount(0);await expect(space).toBeFocused();
+ await page.keyboard.press('Escape');await expect(page.getByTestId('mode-menu')).toHaveCount(0);await expect(mode).toBeFocused();
 });

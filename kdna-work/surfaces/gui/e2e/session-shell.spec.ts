@@ -3,9 +3,10 @@
 // facts replacing the locked-model pill and the topbar About-persona button), and the model
 // picker's fresh-session-only placement.
 import { expect } from "@playwright/test";
-import { test } from "./fixtures";
+import { test, mockCompanionReady } from "./fixtures";
 
 test("top-left cluster renders only while the sidebar is collapsed", async ({ page }) => {
+  await mockCompanionReady(page);
   await page.goto("/");
 
   // Expanded sidebar owns those actions — no duplicate cluster.

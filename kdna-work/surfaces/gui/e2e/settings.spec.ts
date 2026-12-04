@@ -81,7 +81,7 @@ test("Models: Remove key reverts a configured provider", async ({ page }) => {
   await page.getByRole("button", { name: "Models", exact: true }).click();
 
   await page.getByTestId("set-provider-anthropic").click();
-  await expect(page.getByTestId("set-saved-pill")).toContainText("Tested & saved");
+  await expect(page.getByTestId("set-saved-pill")).toContainText("Verified");
   await page.getByTestId("set-remove-key").click();
 
   // Back on the gallery, the card has forgotten its key.

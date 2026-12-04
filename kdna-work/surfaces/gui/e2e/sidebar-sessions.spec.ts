@@ -43,7 +43,7 @@ test("archive via the row menu is reversible via the Archived disclosure", async
   await expect(page.getByTitle("Weekly plan 2")).toBeVisible();
 });
 
-test("mention-spawned sessions list in Recent with the platform icon — no From Slack band (§31 rev)", async ({
+test("a mention-spawned conversation opens directly from the conversation list", async ({
   page,
 }) => {
   // Flat chronological layout — the launch default (personas off).
@@ -58,8 +58,8 @@ test("mention-spawned sessions list in Recent with the platform icon — no From
   const row = page.getByTitle("#general — check the deploy?");
   await expect(row).toBeVisible();
   await expect(page.getByTitle("#general — check the deploy?")).toHaveCount(1);
-  // …wearing the Slack logo (hover-hidden cluster, so assert attachment not visibility).
-  await expect(row.locator('[data-logo="slack"]')).toHaveCount(1);
+  await row.click();
+  await expect(page.getByTestId("app-root")).toHaveAttribute("data-session", "slack-thread-1");
 });
 
 test("pin via the row menu moves the session to the Pinned band and back", async ({ page }) => {

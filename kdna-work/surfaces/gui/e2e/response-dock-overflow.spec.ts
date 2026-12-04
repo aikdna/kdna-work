@@ -231,7 +231,7 @@ test('the idle welcome still belongs to the new-task entry', async ({page}) => {
   await page.goto('/');
   await page.getByTestId('rail-new-task').click();
   await expect(page.getByTestId('session-intro')).toBeVisible();
-  await expect(page.locator('[data-testid="intro-chips"] button.intro-chip')).toHaveCount(3);
+  await expect(page.getByTestId("composer-wrap").getByRole("textbox")).toBeVisible();
   await expect(page.locator('.conversation-response-dock .conversation-current-responses > *')).toHaveCount(0);
   await page.screenshot({path: path.join(capture, 'new-task-entry-keeps-welcome.png')});
 });

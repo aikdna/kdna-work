@@ -22,6 +22,14 @@ export async function openWorkTool(page: Page, target: string): Promise<void> {
   await more.getByTestId(target).click();
 }
 
+export async function mockCompanionReady(page: Page): Promise<void> {
+  await page.route("**/v1/capabilities", (route) => route.fulfill({ json: {
+    distribution: "official",
+    cloud_identity: { enabled: true },
+    companion_edge: { state: "ready", show_sidebar_entry: true, show_assistant_phone_tab: true, edge_mode: "sealed" },
+  } }));
+}
+
 /**
  * Open the session side panel on a given view (D6 rev, 2026-09-16).
  *
@@ -50,20 +58,6 @@ export async function openRailView(
   }
   await page.getByTestId("rail-add-view").click();
   await page.getByTestId(`rail-add-${view}`).click();
-}
-
-/** Open the KDNA library preview drafts tab folded under "More tools". */
-export async function openKdnaPreviewTab(page: Page): Promise<void> {
-  const details = page.getByTestId("kdna-library-more-tools");
-  await details.waitFor({ state: "visible", timeout: 10000 });
-  const isOpen = await details.evaluate((el) => (el as HTMLDetailsElement).open);
-  if (!isOpen) {
-    await details.locator("> summary").click();
-    await expect(details).toHaveAttribute("open", "");
-  }
-  const tab = page.getByTestId("kdna-library-tab-preview");
-  await tab.waitFor({ state: "visible", timeout: 10000 });
-  await tab.click();
 }
 
 // Hermetic API mock. Every /v1 request the GUI makes is fulfilled from the fixtures below (shapes
@@ -2332,9 +2326,8 @@ export async function mockApi(page: import("@playwright/test").Page) {
 }
 
 // A `test` whose page has the API mocked before navigation.
-export const test = base.extend<{firstKdnaVisit: boolean}>({
-  firstKdnaVisit: [false, {option: true}],
-  page: async ({ page, firstKdnaVisit }, use) => {
+export const test = base.extend({
+  page: async ({ page }, use) => {
     // Locale pin (suite-wide). The product is zh-first by design (d4f0d81):
     // a fresh context with empty localStorage renders Chinese, while this
     // suite's interaction assertions were written against the English chrome.
@@ -2344,13 +2337,6 @@ export const test = base.extend<{firstKdnaVisit: boolean}>({
     // out by setting the key to "zh" themselves.)
     await page.addInitScript(() => localStorage.setItem("openwork-language", "en"));
     await mockApi(page);
-    // Existing suites explicitly postpone the new first-use journey through its
-    // visible control. Journey coverage opts in; no preview state is pre-seeded.
-    if (!firstKdnaVisit) {
-      await page.addLocatorHandler(page.getByTestId("kdna-journey"), async () => {
-        await page.getByTestId("journey-later").click();
-      });
-    }
     await use(page);
   },
 });

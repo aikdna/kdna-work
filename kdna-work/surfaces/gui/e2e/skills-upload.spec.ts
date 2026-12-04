@@ -31,7 +31,7 @@ test("skills-upload: preview installs nothing → confirm → uploaded badge", a
   // Installed: teal name-first banner, a real row with the provenance badge + folder chip.
   const status = page.getByRole("status");
   await expect(status).toContainText("greet");
-  await expect(status).toContainText("can now use it in every conversation");
+  await expect(status).toContainText("is now available in every conversation");
   await expect(page.getByText("greet", { exact: true })).toHaveCount(2); // banner + the new row
-  await expect(page.getByText("uploaded")).toHaveCount(2); // html-to-markdown + greet
+  await expect(page.getByText("Imported", { exact: true })).toHaveCount(2); // html-to-markdown + greet
 });

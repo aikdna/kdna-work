@@ -2014,10 +2014,6 @@
           "kdna-work/surfaces/gui/src/components/KdnaPanel.test.tsx ×7 (handle: <KdnaPanel)",
           "kdna-work/surfaces/gui/src/designTokens.test.ts ×1 (handle: KdnaPanel)"
         ],
-        "e2e": [
-          "kdna-work/surfaces/gui/e2e/kdna-studio.spec.ts ×4 (handle: kdna-manage)",
-          "kdna-work/surfaces/gui/e2e/kdna-workbench.spec.ts ×2 (handle: kdna-manage)"
-        ],
         "visual": [
           "scripts/gui_visual_check.cjs ×3 (handle: data-surface + \"kdna\")"
         ],
@@ -2417,9 +2413,9 @@
           "kdna-work/surfaces/gui/src/designTokens.test.ts ×1 (handle: ScheduledView)"
         ],
         "e2e": [
-          "kdna-work/surfaces/gui/e2e/automations-quickstart.spec.ts ×1 (handle: task-grants)",
-          "kdna-work/surfaces/gui/e2e/sidebar-automations.spec.ts ×1 (handle: run-new)",
-          "kdna-work/surfaces/gui/e2e/standing-approvals.spec.ts ×2 (handle: task-grants)"
+          "kdna-work/surfaces/gui/e2e/automations-manage.spec.ts ×1 (handle: work-home-intro-automations)",
+          "kdna-work/surfaces/gui/e2e/automations-quickstart.spec.ts ×1 (handle: work-home-intro-automations)",
+          "kdna-work/surfaces/gui/e2e/sidebar-automations.spec.ts ×1 (handle: run-new)"
         ]
       },
       "uncovered": false
@@ -2606,9 +2602,9 @@
           "kdna-work/surfaces/gui/src/WaveE.integration.test.tsx ×3 (handle: <SettingsView)"
         ],
         "e2e": [
-          "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×1 (handle: settings-tab-)",
           "kdna-work/surfaces/gui/e2e/compaction.spec.ts ×1 (handle: compaction-card)",
-          "kdna-work/surfaces/gui/e2e/gallery.spec.ts ×3 (handle: gallery-link)"
+          "kdna-work/surfaces/gui/e2e/gallery.spec.ts ×2 (handle: gallery-link)",
+          "kdna-work/surfaces/gui/e2e/layout-interactions.spec.ts ×1 (handle: token-savings-card)"
         ],
         "visual": [
           "scripts/gui_visual_check.cjs ×1 (handle: data-surface + \"settings\")"
@@ -3539,7 +3535,7 @@
       },
       "e2e": {
         "files": 94,
-        "states": 36
+        "states": 35
       },
       "visual": {
         "files": 1,

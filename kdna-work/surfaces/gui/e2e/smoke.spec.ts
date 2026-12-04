@@ -3,9 +3,12 @@ import { test, expect } from "./fixtures";
 test("app loads with the persona nav and composer", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("kdna work").first()).toBeVisible();
-  // New task + Search are the rail's fixed top row (step 3, 2026-09-16).
-  await expect(page.getByRole("button", { name: /New task/i })).toBeVisible();
-  await expect(page.getByTestId("rail-top-search")).toBeVisible();
+  await expect(page.getByTestId("rail-new-task")).toBeVisible();
+  await expect(page.getByTestId("composer-wrap").getByRole("textbox")).toBeVisible();
+  await page.getByTestId("account-row").click();
+  await page.getByTestId("account-menu").getByRole("button", {name:"Search",exact:true}).click();
+  await expect(page.getByPlaceholder("Search chats")).toBeFocused();
+  await page.keyboard.press("Escape");
   // The persona groups render from /v1/personas.
   await expect(page.getByText("Ops", { exact: true })).toBeVisible();
 });

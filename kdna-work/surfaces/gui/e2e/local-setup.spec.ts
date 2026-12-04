@@ -17,6 +17,12 @@ async function openOnboarding(page) {
   await expect(page.getByTestId("ob-step-model")).toBeVisible();
 }
 
+async function openLocalWizard(page) {
+  await page.getByTestId("ob-local-run").click();
+  await page.getByTestId("ob-local-wizard-open").click();
+  await expect(page.getByTestId("local-setup")).toBeVisible();
+}
+
 test("onboarding offers the local-run branch", async ({ page }) => {
   await openOnboarding(page);
   const entry = page.getByTestId("ob-local-run");
@@ -60,7 +66,7 @@ test("the workspace card contains long folder text and keeps Change usable", asy
 
 test("local-run journey: pull → digest pin → activate → judgment working", async ({ page }) => {
   await openOnboarding(page);
-  await page.getByTestId("ob-local-run").click();
+  await openLocalWizard(page);
   await expect(page.getByTestId("local-setup")).toBeVisible();
 
   // Ollama answers → straight to the measured recommendation list (default preselected).
@@ -85,17 +91,16 @@ test("local-run journey: pull → digest pin → activate → judgment working",
   await expect(page.getByTestId("local-demo-reply")).toContainText("选事实");
   await expect(page.getByText(/判断在工作|Judgment is working/)).toBeVisible();
 
-  // Done → onboarding closes (the user lands in the app).
   await page.getByTestId("local-done").click();
-  await expect(page.getByTestId("onboarding")).toHaveCount(0);
+  await expect(page.getByTestId("ob-step-workspace")).toBeVisible();
 });
 
-test("back returns to the provider gallery without losing the frame", async ({ page }) => {
+test("back returns from the wizard to local model setup", async ({ page }) => {
   await openOnboarding(page);
-  await page.getByTestId("ob-local-run").click();
+  await openLocalWizard(page);
   await expect(page.getByTestId("local-setup")).toBeVisible();
   await page.getByTestId("local-back").click();
-  await expect(page.getByTestId("ob-provider-gallery")).toBeVisible();
+  await expect(page.getByTestId("ob-local-panel")).toBeVisible();
 });
 
 // 17q — the local tier is an offer made *about this machine*. These two specs pin the two
@@ -103,7 +108,7 @@ test("back returns to the provider gallery without losing the frame", async ({ p
 // we say so instead of filling your disk".
 test("the offer names this machine's readings and what the download takes", async ({ page }) => {
   await openOnboarding(page);
-  await page.getByTestId("ob-local-run").click();
+  await openLocalWizard(page);
   const machine = page.getByTestId("local-hardware");
   await expect(machine).toBeVisible();
   await expect(page.getByTestId("local-hw-ram")).toHaveAttribute("data-gb", "16");
@@ -129,7 +134,7 @@ test("a machine that cannot take the model gets the honest path and no download 
   // install at all — no download button exists in this state.
   await page.addInitScript(() => localStorage.setItem("openwork-local-setup-nofit", "1"));
   await openOnboarding(page);
-  await page.getByTestId("ob-local-run").click();
+  await openLocalWizard(page);
   await expect(page.getByTestId("local-no-fit")).toBeVisible();
   await expect(page.getByTestId("local-no-fit-detail")).toContainText("headroom");
   // the sentence a user reads is localized and carries the numbers (zh pinned? this spec runs
@@ -137,25 +142,25 @@ test("a machine that cannot take the model gets the honest path and no download 
   await expect(page.getByTestId("local-no-fit-sentence")).toContainText("5.9");
   await expect(page.getByTestId("local-pull")).toHaveCount(0);
   await page.getByTestId("local-honest-path").click();
-  await expect(page.getByTestId("ob-provider-gallery")).toBeVisible();
+  await expect(page.getByTestId("ob-local-panel")).toBeVisible();
 });
 
 test("installed model can be deleted, and the store measurement is reported", async ({ page }) => {
   await openOnboarding(page);
-  await page.getByTestId("ob-local-run").click();
+  await openLocalWizard(page);
   await page.getByTestId("local-pull").click();
   await expect(page.getByTestId("local-digest")).toBeVisible({ timeout: 10_000 });
   await page.getByTestId("local-finish").click();
   await expect(page.getByTestId("local-demo-pane")).toBeVisible();
   await page.getByTestId("local-back").click();
-  await page.getByTestId("ob-local-run").click();
+  await page.getByTestId("ob-local-wizard-open").click();
   await page.getByTestId("local-delete").click();
   await expect(page.getByTestId("local-delete-result")).toHaveAttribute("data-reclaimed-mb", "3390");
 });
 
 test("smoke: one sentence through the local model, with the measured numbers", async ({ page }) => {
   await openOnboarding(page);
-  await page.getByTestId("ob-local-run").click();
+  await openLocalWizard(page);
   await page.getByTestId("local-pull").click();
   await expect(page.getByTestId("local-digest")).toBeVisible({ timeout: 10_000 });
   await page.getByTestId("local-finish").click();

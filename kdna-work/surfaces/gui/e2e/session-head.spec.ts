@@ -199,9 +199,9 @@ test("an empty conversation shows nothing at the top right; history appears with
   await box.press("Enter");
   await expect(page.getByText(/Echo: hello history/)).toBeVisible({ timeout: 10_000 });
 
-  // Session actions contain the three navigation controls; overview has its own header slot.
-  const actions = page.getByTestId("session-actions");
-  await expect(actions.getByRole("button")).toHaveCount(3);
+  // Continuing a conversation keeps these actions in their own header slots.
+  await expect(page.getByTestId("session-temporary-toggle")).toHaveCount(0);
+  await expect(page.getByTestId("work-judgment-panel-toggle")).toBeVisible();
   await expect(page.getByTestId("session-action-search")).toBeVisible();
   await expect(page.getByTestId("session-action-history")).toBeVisible();
   await expect(page.getByTestId("session-action-panel")).toBeVisible();
@@ -275,7 +275,7 @@ for (const theme of ["light", "dark"] as const) {
       const axe = (window as any).axe;
       const r = await axe.run(document, { resultTypes: ["violations"] });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      return r.violations.map((v: any) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length }));
+      return r.violations.map((v: any) => ({ id: v.id, impact: v.impact, nodes: v.nodes.map((node: any) => node.target) }));
     });
     const p0 = result.filter((v: { impact: string }) => v.impact === "critical" || v.impact === "serious");
     expect(p0, `P0 violations over the history popover: ${JSON.stringify(p0)}`).toEqual([]);

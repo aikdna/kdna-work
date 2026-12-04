@@ -214,23 +214,24 @@ describe("i18n ratchet — no literal English UI strings in components", () => {
       (f) => !f.includes("/locales/") && !f.endsWith("i18nRatchet.test.ts"),
     );
     const blob = files.map((f) => readFileSync(f, "utf8")).join("\n");
+    const identifier = /^[\w.-]+$/;
+    const literals = new Set(Array.from(blob.matchAll(/(?=(["'`])([\w.-]+)\1)/g), (match) => match[2]));
+    const dynamic = Array.from(blob.matchAll(/([\w.-]+)[._]\$/g), (match) => match[1]);
+    const hasLiteral = (key: string): boolean => identifier.test(key)
+      ? literals.has(key)
+      : [`"${key}"`, `'${key}'`, "`" + key + "`"].some((value) => blob.includes(value));
 
     const referenced = (k: string): boolean => {
-      if (blob.includes(`"${k}"`) || blob.includes(`'${k}'`) || blob.includes("`" + k + "`"))
-        return true;
+      if (hasLiteral(k)) return true;
       const parts = k.split(".");
       for (let i = 1; i <= parts.length; i++) {
         const p = parts.slice(0, i).join(".");
         // 模板串拼 key：`ns.prefix_${…}` 让整族 key 都算被引用。
-        if ([p + ".${", p + "_${", p + ".$", p + "_$"].some((s) => blob.includes(s))) return true;
+        if (identifier.test(p) ? dynamic.some((value) => value.endsWith(p))
+          : [p + ".$", p + "_$"].some((value) => blob.includes(value))) return true;
       }
       const suffix = PLURAL_SUFFIXES.find((s) => k.endsWith(s));
-      if (suffix) {
-        const base = k.slice(0, -suffix.length);
-        if (blob.includes(`"${base}"`) || blob.includes(`'${base}'`) || blob.includes("`" + base + "`"))
-          return true;
-      }
-      return false;
+      return suffix !== undefined && hasLiteral(k.slice(0, -suffix.length));
     };
 
     const dead = leafKeys(zh).filter((k) => !referenced(k)).sort();
