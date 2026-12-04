@@ -3117,6 +3117,7 @@ export const zh = {
   },
   models: {
     dataRouting: "本机模型在这台电脑上处理任务。选择云端模型后，所选服务商会接收你提交的任务文字、附件和所选判断内容。",
+    titleRouting: "启用自动标题时，标题也由所选模型的服务生成。",
     checklistHelp: "勾选的模型会显示在输入区选择器中；黑色徽标是新会话的默认模型。",
     included: "包含的模型",
     includedHelp: "该服务商提供的精选 agent 级模型——在上方添加 key 即可启用。",

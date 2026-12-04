@@ -151,13 +151,13 @@ function BubbleMeta({
         className={
           // **F-21（第 39 回合）**：这一行是 hover 才出的**动作行**（复制／记住／引用）⇒ 元信息 ⇒
           // 取唯一的更小档 `text-micro`（11px），不再是裸 px 的 10.5。
-          "absolute top-1 flex items-center gap-1.5 text-micro leading-none text-faint whitespace-nowrap transition-opacity " +
+          "absolute top-1 flex items-center gap-1.5 text-micro leading-none text-muted whitespace-nowrap transition-opacity " +
           (alwaysVisible || rememberState !== "idle" ? "opacity-100 " : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 ") +
           (align === "right" ? "right-0" : "left-0")
         }
       >
         <button
-          className="flex items-center cursor-pointer hover:text-muted"
+          className="flex items-center cursor-pointer hover:text-ink"
           data-testid="bubble-copy"
           title={t("transcript.copyMessage")}
           onClick={copy}
@@ -166,7 +166,7 @@ function BubbleMeta({
         </button>
         {onRemember && (
           <button
-            className="flex items-center cursor-pointer hover:text-muted"
+            className="flex items-center cursor-pointer hover:text-ink"
             data-testid="bubble-remember"
             title={t("transcript.rememberThis")}
             onClick={() => void remember()}
@@ -181,7 +181,7 @@ function BubbleMeta({
         {onDistillJudgment && (
           <button
             type="button"
-            className="flex items-center gap-1 cursor-pointer hover:text-muted"
+            className="flex items-center gap-1 cursor-pointer hover:text-ink"
             data-testid="bubble-distill-judgment"
             title={t("transcript.distillJudgmentHint")}
             onClick={onDistillJudgment}
@@ -192,7 +192,7 @@ function BubbleMeta({
         )}
         {onQuote && (
           <button
-            className="flex items-center gap-1 cursor-pointer hover:text-muted"
+            className="flex items-center gap-1 cursor-pointer hover:text-ink"
             data-testid="bubble-quote"
             title={t("transcript.quoteHint")}
             onClick={() => onQuote(text)}

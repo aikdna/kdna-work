@@ -320,7 +320,7 @@ export function SettingsView({
         <section>
           <PanelHead
             title={tr("shell.settingsModels")}
-            sub={tr("shell.modelsSub", { modelData: tr("models.dataRouting") })}
+            sub={tr("shell.modelsSub", { modelData: `${tr("models.dataRouting")} ${tr("models.titleRouting")}` })}
           />
           <ModelsTab />
           {/* Token savings is model-spend behavior, so it lives here (UX-021),

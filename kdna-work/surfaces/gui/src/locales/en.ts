@@ -3140,6 +3140,7 @@ export const en = {
   },
   models: {
     dataRouting: "On-device models process tasks on this computer. If you choose a cloud model, its provider receives your submitted task text, attachments and selected judgment content.",
+    titleRouting: "Automatic titles, when enabled, use the selected model’s service.",
     checklistHelp: "Ticked models show in the composer's picker; the black badge marks the default for new sessions.",
     included: "Included models",
     includedHelp: "Curated, agent-capable models this provider serves — add your key above to enable them.",
