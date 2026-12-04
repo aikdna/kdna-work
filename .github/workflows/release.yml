@@ -29,7 +29,7 @@ jobs:
   build:
     name: Build macOS arm64 installer
     runs-on: macos-15
-    environment: release-signing
+    environment: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'release-signing' || 'release-build' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -57,6 +57,7 @@ jobs:
           "$VPY" -m pip install --upgrade pip
           "$VPY" -m pip install -e "kdna-work/.[bedrock]" pyinstaller typer tzdata
           "$VPY" -m pip install -e "vendor/kdna-python-sdk[argon2]"
+          "$VPY" -m pip install --require-hashes -r kdna-work/packaging/macos-dmg-requirements.txt
           "$VPY" -c "import aisuite, coworker, kdna"
 
       - name: npm ci
@@ -88,6 +89,28 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          if [[ "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            if [[ -z "${APPLE_CERTIFICATE:-}" || "${APPLE_SIGNING_IDENTITY:-}" != "Developer ID Application: "* ]]; then
+              echo "::error::Tag releases require a Developer ID Application certificate."
+              exit 1
+            fi
+            if [[ -z "${APPLE_API_KEY_CONTENT:-}" || -z "${APPLE_API_KEY:-}" || -z "${APPLE_API_ISSUER:-}" ]]; then
+              if [[ -z "${NOTARYTOOL_APPLE_ID:-}" || -z "${NOTARYTOOL_APP_PASSWORD:-}" || -z "${NOTARYTOOL_TEAM_ID:-}" ]]; then
+                echo "::error::Tag releases require Apple notarization credentials."
+                exit 1
+              fi
+            fi
+            if [[ -n "${KDNAWORK_UPDATE_FEED_BASE_URL:-}" && -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+              echo "::error::An update feed requires a signed updater artifact."
+              exit 1
+            fi
+            unset OCW_SKIP_NOTARIZE
+          else
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY
+            unset APPLE_API_KEY_CONTENT APPLE_API_KEY APPLE_API_ISSUER
+            unset NOTARYTOOL_APPLE_ID NOTARYTOOL_APP_PASSWORD NOTARYTOOL_TEAM_ID
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          fi
           if [[ "${GITHUB_REF:-}" == refs/tags/*-test ]]; then
             export KDNAWORK_UPDATE_CHANNEL="test"
           else
@@ -105,7 +128,7 @@ jobs:
           PY
             export KDNAWORK_UPDATE_FEED_BASE_URL
             echo "Baking update feed base URL: $KDNAWORK_UPDATE_FEED_BASE_URL (channel=$KDNAWORK_UPDATE_CHANNEL)"
-          elif [[ "${GITHUB_REF:-}" == refs/tags/* ]] && [ "${KDNAWORK_ALLOW_NO_UPDATE_FEED:-}" != "1" ] && [ "${KDNAWORK_ALLOW_NO_UPDATE_FEED:-}" != "true" ]; then
+          elif [[ "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/tags/* ]] && [ "${KDNAWORK_ALLOW_NO_UPDATE_FEED:-}" != "1" ] && [ "${KDNAWORK_ALLOW_NO_UPDATE_FEED:-}" != "true" ]; then
             echo "::error::KDNAWORK_UPDATE_FEED_BASE_URL is unset for tag release ${GITHUB_REF_NAME:-}. Configure repo variable vars.KDNAWORK_UPDATE_FEED_BASE_URL or explicitly opt out with vars.KDNAWORK_ALLOW_NO_UPDATE_FEED=1."
             exit 1
           else
@@ -113,11 +136,13 @@ jobs:
             echo "::warning::KDNAWORK_UPDATE_FEED_BASE_URL is unset — this build will ship with update_channel_unavailable"
           fi
           for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_KEY APPLE_API_ISSUER; do
-            [ -n "$(eval echo "\${$v:-}")" ] || unset "$v"
+            [ -n "${!v:-}" ] || unset "$v"
           done
           if [ -n "${APPLE_API_KEY_CONTENT:-}" ]; then
-            echo "$APPLE_API_KEY_CONTENT" | base64 -d > "$RUNNER_TEMP/AuthKey.p8"
-            export APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+            key_file="$(mktemp "$RUNNER_TEMP/notary-key.XXXXXX")"
+            trap 'rm -f "$key_file"' EXIT
+            printf '%s' "$APPLE_API_KEY_CONTENT" | base64 -d > "$key_file"
+            export APPLE_API_KEY_PATH="$key_file"
           fi
           unset APPLE_API_KEY_CONTENT
           bash packaging/build_dmg.sh --native-bundle "$COWORKER_KDNA_NATIVE_BUNDLE"
@@ -126,10 +151,19 @@ jobs:
         run: |
           mkdir -p out
           BUNDLE=kdna-work/surfaces/gui/src-tauri/target/release/bundle
-          cp "$BUNDLE"/dmg/*.dmg out/
-          cp "$BUNDLE"/dmg/*.dmg out/kdna-work-macos-arm64.dmg
-          UPDATER_APP=$(ls "$BUNDLE"/macos/*.app.tar.gz 2>/dev/null | head -1 || true)
-          if [ -n "$UPDATER_APP" ]; then
+          shopt -s nullglob
+          installers=("$BUNDLE"/dmg/*.dmg)
+          [[ "${#installers[@]}" == 1 ]] || { echo "::error::Expected exactly one macOS installer."; exit 1; }
+          if [[ "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            codesign --verify --strict "${installers[0]}"
+            xcrun stapler validate "${installers[0]}"
+          fi
+          cp "${installers[0]}" out/
+          cp "${installers[0]}" out/kdna-work-macos-arm64.dmg
+          updaters=("$BUNDLE"/macos/*.app.tar.gz)
+          [[ "${#updaters[@]}" -le 1 ]] || { echo "::error::Expected at most one macOS updater."; exit 1; }
+          if [ "${#updaters[@]}" -eq 1 ]; then
+            UPDATER_APP="${updaters[0]}"
             cp "$UPDATER_APP" out/kdna-work-macos-aarch64.app.tar.gz
             cp "$UPDATER_APP.sig" out/kdna-work-macos-aarch64.app.tar.gz.sig
           fi
@@ -149,7 +183,7 @@ jobs:
           if-no-files-found: error
 
       - name: Optional mirror upload to R2
-        if: ${{ vars.R2_BUCKET != '' }}
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.R2_BUCKET != ''
         env:
           R2_BUCKET: ${{ vars.R2_BUCKET }}
           R2_PREFIX: ${{ vars.R2_PREFIX || 'work' }}
@@ -185,7 +219,7 @@ jobs:
   # Optional Windows release build (off by default until Windows signing is enabled).
   windows:
     name: Build Windows x64 installer
-    if: ${{ vars.ENABLE_WINDOWS_BUILD == 'true' }}
+    if: ${{ vars.ENABLE_WINDOWS_BUILD == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: windows-latest
     environment: release-signing
     timeout-minutes: 60
@@ -250,6 +284,13 @@ jobs:
         run: |
           mkdir out
           $bundle = "kdna-work/surfaces/gui/src-tauri/target/release/bundle"
+          $installers = @(Get-ChildItem "$bundle/nsis/*.exe"; Get-ChildItem "$bundle/msi/*.msi")
+          if ($installers.Count -ne 2) { throw "Expected one EXE and one MSI installer." }
+          foreach ($installer in $installers) {
+            if ((Get-AuthenticodeSignature $installer.FullName).Status -ne 'Valid') {
+              throw "Windows installer requires a valid Authenticode signature."
+            }
+          }
           Copy-Item "$bundle/nsis/*.exe" out/
           Copy-Item "$bundle/nsis/*.exe" "out/kdna-work-windows-x86_64-setup.exe"
           Copy-Item "$bundle/msi/*.msi" out/
@@ -270,8 +311,11 @@ jobs:
 
   release:
     name: Create draft GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    if: >-
+      always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+      && needs.build.result == 'success'
+      && (needs.windows.result == 'success' || needs.windows.result == 'skipped')
+    needs: [build, windows]
     runs-on: ubuntu-latest
     environment: release-signing
     permissions:
@@ -318,4 +362,4 @@ jobs:
         with:
           draft: true
           files: dist/*
-          generate_release_notes: true
+          fail_on_unmatched_files: true

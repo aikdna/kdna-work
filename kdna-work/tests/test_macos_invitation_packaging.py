@@ -56,8 +56,8 @@ def _app_with_python(tmp_path, modules, cpython_notice):
     return app, sidecar
 
 
-@pytest.mark.parametrize("profile, excludes_telegram", [(None, False), ("invitation", True)])
-def test_spec_collects_notices_and_excludes_telegram_only_for_invitation(tmp_path, monkeypatch, cpython_notice, profile, excludes_telegram):
+@pytest.mark.parametrize("profile", [None, "invitation"])
+def test_spec_collects_notices_and_excludes_the_legacy_telegram_wheel(tmp_path, monkeypatch, cpython_notice, profile):
     hooks = pytest.importorskip("PyInstaller.utils.hooks")
     monkeypatch.delenv("COWORKER_KDNA_NATIVE_BUNDLE", raising=False)
     monkeypatch.delenv("COWORKER_KDNA_NATIVE_REQUIRED", raising=False)
@@ -89,9 +89,9 @@ def test_spec_collects_notices_and_excludes_telegram_only_for_invitation(tmp_pat
         "COLLECT": lambda *args, **kwargs: None,
     })
     analysis = spec["a"]
-    assert ("telegram" in analysis.excludes) == excludes_telegram
-    assert ("telegram" in collected) != excludes_telegram
-    assert ("telegram.one" in analysis.hiddenimports) != excludes_telegram
+    assert "telegram" in analysis.excludes
+    assert "telegram" not in collected
+    assert "telegram.one" not in analysis.hiddenimports
     assert "slack_bolt.one" in analysis.hiddenimports
     assert "coworker.one" in analysis.hiddenimports
     assert all(item in analysis.datas for item in license_paths)

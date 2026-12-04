@@ -1,10 +1,7 @@
 //! Self-controlled, strictly one-shot auto-update channel.
 //!
-//! By default stable releases check the official GitHub Releases manifest at
-//! `https://github.com/aikdna/kdna-work/releases/latest/download/latest.json`
-//! (aligned with `tauri.conf.json` `plugins.updater.endpoints`). A custom build
-//! can override the HTTPS manifest directory via `KDNAWORK_UPDATE_FEED_BASE_URL`
-//! (or pass `"none"` / `"disabled"` to disable updates entirely).
+//! Packaged releases select their HTTPS manifest directory at build time via
+//! `KDNAWORK_UPDATE_FEED_BASE_URL`. Source builds can leave it unset.
 //!
 //! Update checks are strictly one-shot: once on startup (after a short settle
 //! delay) or on explicit manual user click. There is NO periodic timer, loop,
@@ -16,15 +13,6 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 use url::Url;
 
 const CHANNEL_UNAVAILABLE: &str = "update_channel_unavailable";
-
-/// Default HTTPS release feed base URL for public open-source builds.
-pub const DEFAULT_RELEASE_FEED_BASE_URL: &str =
-    "https://github.com/aikdna/kdna-work/releases/latest/download";
-
-/// Default stable release manifest URL (mirrors `tauri.conf.json` `plugins.updater.endpoints`).
-#[cfg(test)]
-const DEFAULT_STABLE_ENDPOINT: &str =
-    "https://github.com/aikdna/kdna-work/releases/latest/download/latest.json";
 
 /// The channel this build serves. Build-time value (baked via build.rs) with a
 /// runtime env override so a test channel can be exercised without a rebuild.
@@ -50,13 +38,14 @@ fn resolve_feed_url(channel: &str, configured_base: Option<&str>) -> Result<Url,
     if !is_valid_channel_segment(channel) {
         return Err(CHANNEL_UNAVAILABLE.to_string());
     }
-    let base = match configured_base.map(str::trim).filter(|b| !b.is_empty()) {
-        Some(raw) if raw.eq_ignore_ascii_case("none") || raw.eq_ignore_ascii_case("disabled") => {
-            return Err(CHANNEL_UNAVAILABLE.to_string());
-        }
-        Some(raw) => raw,
-        None => DEFAULT_RELEASE_FEED_BASE_URL,
-    };
+    let base = configured_base
+        .map(str::trim)
+        .filter(|base| {
+            !base.is_empty()
+                && !base.eq_ignore_ascii_case("none")
+                && !base.eq_ignore_ascii_case("disabled")
+        })
+        .ok_or_else(|| CHANNEL_UNAVAILABLE.to_string())?;
     let invalid_feed =
         || "KDNAWORK_UPDATE_FEED_BASE_URL must be an HTTPS manifest directory URL".to_string();
     let mut endpoint = Url::parse(base).map_err(|_| invalid_feed())?;
@@ -233,31 +222,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_stable_feed_matches_github_releases_and_tauri_conf() {
-        let resolved = resolve_feed_url("stable", None).expect("default stable feed should resolve");
-        assert_eq!(resolved.as_str(), DEFAULT_STABLE_ENDPOINT);
-
+    fn source_builds_have_no_default_feed() {
+        assert_eq!(
+            resolve_feed_url("stable", None).unwrap_err(),
+            CHANNEL_UNAVAILABLE
+        );
+        assert_eq!(
+            resolve_feed_url("stable", Some(" ")).unwrap_err(),
+            CHANNEL_UNAVAILABLE
+        );
         let tauri_conf: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json"))
                 .expect("tauri.conf.json must parse");
         let endpoints = tauri_conf["plugins"]["updater"]["endpoints"]
             .as_array()
             .expect("plugins.updater.endpoints must be an array");
-        assert_eq!(endpoints.len(), 1);
-        assert_eq!(endpoints[0].as_str(), Some(DEFAULT_STABLE_ENDPOINT));
+        assert!(endpoints.is_empty());
     }
 
     #[test]
     fn custom_channel_and_override_validation() {
-        let beta = resolve_feed_url("beta", None).expect("beta channel should resolve");
+        let beta = resolve_feed_url("beta", Some("https://updates.example.com/releases"))
+            .expect("beta channel should resolve");
         assert_eq!(
             beta.as_str(),
-            "https://github.com/aikdna/kdna-work/releases/latest/download/latest-beta.json"
+            "https://updates.example.com/releases/latest-beta.json"
         );
 
         let custom = resolve_feed_url("stable", Some("https://updates.example.com/releases/"))
             .expect("custom https feed should resolve");
-        assert_eq!(custom.as_str(), "https://updates.example.com/releases/latest.json");
+        assert_eq!(
+            custom.as_str(),
+            "https://updates.example.com/releases/latest.json"
+        );
 
         assert_eq!(
             resolve_feed_url("stable", Some("none")).unwrap_err(),
@@ -270,7 +267,9 @@ mod tests {
 
         // Reject insecure schemes, credentials, queries, fragments, and unsafe channels.
         assert!(resolve_feed_url("stable", Some("http://example.com/releases")).is_err());
-        assert!(resolve_feed_url("stable", Some("https://user:pass@example.com/releases")).is_err());
+        assert!(
+            resolve_feed_url("stable", Some("https://user:pass@example.com/releases")).is_err()
+        );
         assert!(resolve_feed_url("stable", Some("https://example.com/releases?x=1")).is_err());
         assert!(resolve_feed_url("stable", Some("https://example.com/releases#frag")).is_err());
         assert!(resolve_feed_url("../evil", None).is_err());

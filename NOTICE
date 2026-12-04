@@ -47,11 +47,11 @@ respective licenses:
   Licensed under the SIL Open Font License, Version 1.1.
   Full license text is at kdna-work/surfaces/gui/src/fonts/OFL.txt.
 
-- Slack Bolt for Python — https://github.com/slackapi/bolt-python
+- Slack Bolt for Python (slack_bolt) — https://github.com/slackapi/bolt-python
   Copyright (c) 2020- Slack Technologies, LLC
   Licensed under the MIT License.
 
-- Slack SDK for Python — https://github.com/slackapi/python-slack-sdk
+- Slack SDK for Python (slack_sdk) — https://github.com/slackapi/python-slack-sdk
   Copyright (c) 2015- Slack Technologies, LLC
   Licensed under the MIT License.
 
@@ -60,7 +60,7 @@ respective licenses:
   Packaged macOS releases include the full LICENSE.txt under
   sidecar/_internal/third-party-licenses/CPython in the app resources.
 
-- h11, idna, and Starlette
+- h11, idna, and Starlette (starlette)
   Original copyright and license texts are preserved in their respective
   .dist-info directories under sidecar/_internal in packaged app resources.
 

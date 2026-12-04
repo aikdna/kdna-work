@@ -53,7 +53,11 @@
       "binaries/sidecar": "sidecar",
       "../../../coworker/data/samples/*": "samples/",
       "../../../../NOTICE": "NOTICE",
-      "../../../../kdna-work/LICENSE": "LICENSE"
+      "../../../../LICENSE": "LICENSE",
+      "../../../../TRADEMARK.md": "TRADEMARK.md",
+      "../../../LICENSE": "third-party-licenses/OpenWorker-MIT.txt",
+      "../src/fonts/OFL.txt": "third-party-licenses/Manrope-OFL.txt",
+      "../vendor/kdna-reader-browser/distribution-notices": "third-party-licenses/kdna-reader-notices"
     },
     "macOS": {
       "entitlements": "entitlements.plist",
@@ -71,9 +75,7 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg3OTE0QTZFM0YwMkI0MDMKUldRRHRBSS9ia3FSaHdjWktwZVpYQ1dKZjVRaXZvNVZFNVJneWV6U0IzUzZQelZkZGI4d0dnVisK",
-      "endpoints": [
-        "https://github.com/aikdna/kdna-work/releases/latest/download/latest.json"
-      ],
+      "endpoints": [],
       "windows": {
         "installMode": "passive"
       }

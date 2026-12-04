@@ -23,7 +23,7 @@ Because Tauri v2 provides only `current_version`, `target`, and `arch` built-in 
 
 ## 2. End-to-End Release & Verification Flow
 
-KDNA Work uses **GitHub Releases (`aikdna/kdna-work/releases`)** + a **minisign-signed update manifest** verified against the pinned public key in `tauri.conf.json` (`plugins.updater.pubkey` / [`docs/updater-pubkey.txt`](updater-pubkey.txt), key ID `87914A6E3F02B403`). No update endpoints ever point to upstream repositories, and unsigned or tampered archives are rejected before installation.
+Official builds use **GitHub Releases (`aikdna/kdna-work/releases`)** for the update manifest and installer archives. The manifest carries each archive's minisign signature. The app verifies the downloaded archive against the pinned public key in `tauri.conf.json` (`plugins.updater.pubkey` / [`docs/updater-pubkey.txt`](updater-pubkey.txt), key ID `87914A6E3F02B403`).
 
 ```text
   Build (`tauri build`, createUpdaterArtifacts)
@@ -35,7 +35,7 @@ KDNA Work uses **GitHub Releases (`aikdna/kdna-work/releases`)** + a **minisign-
   GitHub Release on https://github.com/aikdna/kdna-work/releases
       │  feed: https://github.com/aikdna/kdna-work/releases/latest/download/latest[-<ch>].json
       ▼
-  Installed app polls its channel feed → semver check → minisign verify → user confirmation → install
+  Installed app checks its feed at startup or on request → semver check → minisign verify → user confirmation → install
 ```
 
 ### Signing Key Discipline
@@ -57,7 +57,7 @@ KDNA Work uses **GitHub Releases (`aikdna/kdna-work/releases`)** + a **minisign-
 ## 4. Local Verification Commands
 
 ```bash
-# 11-check Python updater & signature harness (includes tamper & wrong-key rejection)
+# Python updater and signature harness, including tamper and wrong-key rejection
 python3 e2e-workspace/verify_updater.py
 
 # Native Rust minisign signature verification tests

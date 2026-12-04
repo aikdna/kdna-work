@@ -197,7 +197,7 @@ if sys.platform == "darwin":
 
 a = Analysis(
     [os.path.join(PACKAGING, "server_entry.py")],
-    pathex=[ROOT],
+    pathex=[ROOT, os.path.join(os.path.dirname(ROOT), "vendor", "kdna-python-sdk")],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,

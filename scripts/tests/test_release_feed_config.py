@@ -79,7 +79,7 @@ def test_release_workflow_yaml_forwards_and_guards_update_feed():
     build_job = parsed["jobs"]["build"]
     win_job = parsed["jobs"]["windows"]
     release_job = parsed["jobs"]["release"]
-    assert build_job.get("environment") == "release-signing"
+    assert "'release-signing' || 'release-build'" in build_job["environment"]
     assert release_job.get("environment") == "release-signing"
     assert release_job.get("permissions") == {"contents": "write"}
     assert "${{ github.repository }}" in str((release_job.get("env") or {}).get("RELEASE_REPO", ""))
@@ -96,6 +96,10 @@ def test_release_workflow_yaml_forwards_and_guards_update_feed():
         assert "KDNAWORK_UPDATE_FEED_BASE_URL" in run_script
         assert "refs/tags/" in run_script
     assert '"?" not in raw and "#" not in raw' in str(mac_step.get("run") or "")
+    assert "Tag releases require Apple notarization credentials" in mac_step["run"]
+    stage = next(s for s in build_job["steps"] if s.get("name") == "Stage artifacts (versioned + stable names)")
+    assert 'xcrun stapler validate "${installers[0]}"' in stage["run"]
+    assert set(release_job["needs"]) == {"build", "windows"}
 
 
 def test_version_metadata_aligned_across_all_manifests():
