@@ -329,4 +329,3 @@ def test_websocket_ready_never_blocks_on_cold_mcp_connect_and_attaches_on_first_
             engine = manager._engines['cold-mcp']
             assert engine.registry.get('mcp__audit__snapshot') is not None
             assert 'mcp__audit__snapshot' in manager.provider.requests[-1]['messages'][0]['content']
-

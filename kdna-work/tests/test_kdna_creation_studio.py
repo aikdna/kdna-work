@@ -1298,5 +1298,3 @@ def test_live_session_manager_seam_session_store_live_engine_and_none_provider(t
     assert fb_resp.status_code == 200
     assert fb_resp.json()["ok"] is True
     assert fb_resp.json()["proposal"]["draft"]["distillation_source"] == "deterministic"
-
-

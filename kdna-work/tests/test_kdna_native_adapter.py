@@ -726,4 +726,3 @@ def test_real_0471_full_surface_draft_compact_section_assets_diff_review_protect
     restored = tmp_path / "restored.kdna"
     unprot = kdna_native.unprotect(str(locked), str(restored), passphrase="local-test-passphrase")
     assert unprot["ok"] is True and restored.is_file(), unprot
-

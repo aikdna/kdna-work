@@ -270,7 +270,7 @@
     "surfaces/gui/src/components/connectors/ui.ts": "ed45f3c3900f6673c5085da1d95a6a8fac93ee3d5192b9d22732f5ffd652821a",
     "surfaces/gui/src/connectors/registry.tsx": "1b63358e71aac34112902383447020187c000482aa8262de5276ba3698b30996",
     "surfaces/gui/src/flags.ts": "33d2cce3d735d1897a0553cc0b6c4cdacbe6eabeba12b4c0823d1b9b1343fd03",
-    "surfaces/gui/src/humanize.ts": "c9d3e435e4815f7f31e2524c5e58035cad5ab213769237ed06659de283b1ee73",
+    "surfaces/gui/src/humanize.ts": "6d7ed8a0333c8e161f520199c4ae51b61bc10f1de67cf7ce3a1db9837de36258",
     "surfaces/gui/src/itemsFromMessages.test.ts": "327876e26bf17fd1db10c18eb77a1a7c5b643d06c393581e60b9d7471c6f067d",
     "surfaces/gui/src/itemsFromMessages.ts": "7c3ad9025087c7711ed260ee7376898f6be85a58e15a0cce5392acf0ef4bc66b",
     "surfaces/gui/src/main.tsx": "d30955ed60ca6a4e775b5bd48bf7a61fc843ccd329bd5260c7eff0aa77dc7d40",

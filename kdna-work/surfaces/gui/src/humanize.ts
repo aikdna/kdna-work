@@ -228,5 +228,3 @@ export function displaySessionTitle(
   }
   return trimmed;
 }
-
-

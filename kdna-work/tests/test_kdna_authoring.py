@@ -1080,4 +1080,3 @@ def test_real_create_lossless_full_060_fields_and_kdna_draft_compile(tmp_path):
     assert created_draft["ok"] is True, created_draft
     val = kdna_native.validate(str(lib2.root / created_draft["file"]), system=True)
     assert val["ok"] is True, val
-
