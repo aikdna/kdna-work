@@ -19,11 +19,13 @@ Verifies:
 from __future__ import annotations
 
 import json
+import os
 import plistlib
 import re
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,6 +49,7 @@ RETIRED_EULA = ROOT / "docs" / "legal" / "EULA-DRAFT.md"
 def test_updater_rs_and_build_dmg_syntax():
     updater_src = UPDATER_RS.read_text(encoding="utf-8")
     assert 'option_env!("KDNAWORK_UPDATE_FEED_BASE_URL")' in updater_src
+    assert 'option_env!("KDNAWORK_UPDATE_TEST_FEED_BASE_URL")' in updater_src
 
     dmg_src = BUILD_DMG_SH.read_text(encoding="utf-8")
     assert 'make_macos_dmg.py" "$APP_BUNDLE" "$DMG" --verify' in dmg_src
@@ -103,17 +106,83 @@ def test_release_workflow_yaml_forwards_and_guards_update_feed():
 
     for step in (mac_step, win_step):
         env = step.get("env") or {}
-        assert "KDNAWORK_UPDATE_FEED_BASE_URL" in env
-        assert "vars.KDNAWORK_UPDATE_FEED_BASE_URL" in str(env["KDNAWORK_UPDATE_FEED_BASE_URL"])
+        for variable in ("KDNAWORK_UPDATE_FEED_BASE_URL", "KDNAWORK_UPDATE_TEST_FEED_BASE_URL"):
+            assert f"vars.{variable}" in env[variable]
         assert "KDNAWORK_ALLOW_NO_UPDATE_FEED" in env
         run_script = str(step.get("run") or "")
         assert "KDNAWORK_UPDATE_FEED_BASE_URL" in run_script
+        assert "KDNAWORK_UPDATE_TEST_FEED_BASE_URL" in run_script
         assert "refs/tags/" in run_script
     assert '"?" not in raw and "#" not in raw' in str(mac_step.get("run") or "")
     assert "Tag releases require Apple notarization credentials" in mac_step["run"]
     stage = next(s for s in build_job["steps"] if s.get("name") == "Stage artifacts (versioned + stable names)")
     assert 'xcrun stapler validate "${installers[0]}"' in stage["run"]
     assert set(release_job["needs"]) == {"build", "windows"}
+
+
+@pytest.mark.parametrize(
+    ("tag_suffix", "stable", "test", "opt_out", "expected"),
+    [
+        ("", "https://stable.example.com", "https://test.example.com", "", ("stable", True, False)),
+        ("-test", "https://stable.example.com", "https://test.example.com", "", ("test", False, True)),
+        ("-test", "https://stable.example.com", "", "", None),
+        ("-test", "https://stable.example.com", "", "1", ("test", False, False)),
+        ("", "", "https://test.example.com", "", None),
+        ("", "", "https://test.example.com", "1", ("stable", False, False)),
+        ("-test", "https://stable.example.com", "http://test.example.com", "", None),
+    ],
+)
+def test_macos_tag_bakes_only_the_requested_update_feed(tag_suffix, stable, test, opt_out, expected):
+    steps = yaml.safe_load(RELEASE_YML.read_text(encoding="utf-8"))["jobs"]["build"]["steps"]
+    build = next(step["run"] for step in steps if step.get("name") == "Build .dmg (macOS)")
+    # Run the workflow's actual feed and signing checks without invoking the build.
+    configure, separator, _ = build.partition("for v in APPLE_CERTIFICATE ")
+    assert separator
+    probe = """python3 -c 'import json, os; print(json.dumps([
+    os.environ["KDNAWORK_UPDATE_CHANNEL"],
+    "KDNAWORK_UPDATE_FEED_BASE_URL" in os.environ,
+    "KDNAWORK_UPDATE_TEST_FEED_BASE_URL" in os.environ
+]))'
+"""
+    tag = f"v0.1.3{tag_suffix}"
+    result = subprocess.run(
+        ["bash", "-e", "-c", configure + probe],
+        env={
+            "PATH": os.environ["PATH"],
+            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_REF": f"refs/tags/{tag}",
+            "GITHUB_REF_NAME": tag,
+            "KDNAWORK_UPDATE_FEED_BASE_URL": stable,
+            "KDNAWORK_UPDATE_TEST_FEED_BASE_URL": test,
+            "KDNAWORK_ALLOW_NO_UPDATE_FEED": opt_out,
+            "APPLE_CERTIFICATE": "fixture",
+            "APPLE_SIGNING_IDENTITY": "Developer ID Application: fixture",
+            "APPLE_API_KEY_CONTENT": "fixture",
+            "APPLE_API_KEY": "fixture",
+            "APPLE_API_ISSUER": "fixture",
+            "TAURI_SIGNING_PRIVATE_KEY": "fixture",
+        },
+        text=True,
+        capture_output=True,
+    )
+    if expected is None:
+        assert result.returncode != 0
+        assert "KDNAWORK_UPDATE_" in result.stdout + result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+        assert tuple(json.loads(result.stdout.splitlines()[-1])) == expected
+
+
+def test_release_stages_test_as_an_independent_draft_prerelease():
+    steps = yaml.safe_load(RELEASE_YML.read_text(encoding="utf-8"))["jobs"]["release"]["steps"]
+    release = next(step["with"] for step in steps if step.get("uses", "").startswith("softprops/"))
+    assert release["draft"] is True
+    assert release["prerelease"] == "${{ endsWith(github.ref_name, '-test') }}"
+    assert release["make_latest"] == "${{ endsWith(github.ref_name, '-test') && 'false' || '' }}"
+    compose = next(step["run"] for step in steps if step.get("name", "").startswith("Compose the auto-update"))
+    assert 'VERSION="${VERSION%-test}"' in compose
+    assert '--channel "$CHANNEL"' in compose
+    assert "/releases/latest/download/" not in compose
 
 
 def test_first_manual_release_does_not_trigger_automated_packaging():

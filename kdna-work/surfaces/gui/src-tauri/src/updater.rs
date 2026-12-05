@@ -1,7 +1,7 @@
 //! Self-controlled, strictly one-shot auto-update channel.
 //!
-//! Packaged releases select their HTTPS manifest directory at build time via
-//! `KDNAWORK_UPDATE_FEED_BASE_URL`. Source builds can leave it unset.
+//! Packaged releases select their HTTPS manifest directory at build time.
+//! Stable and test builds have separate settings. Source builds can leave both unset.
 //!
 //! Update checks are strictly one-shot: once on startup (after a short settle
 //! delay) or on explicit manual user click. There is NO periodic timer, loop,
@@ -46,8 +46,7 @@ fn resolve_feed_url(channel: &str, configured_base: Option<&str>) -> Result<Url,
                 && !base.eq_ignore_ascii_case("disabled")
         })
         .ok_or_else(|| CHANNEL_UNAVAILABLE.to_string())?;
-    let invalid_feed =
-        || "KDNAWORK_UPDATE_FEED_BASE_URL must be an HTTPS manifest directory URL".to_string();
+    let invalid_feed = || "The update feed must be an HTTPS manifest directory URL".to_string();
     let mut endpoint = Url::parse(base).map_err(|_| invalid_feed())?;
     if endpoint.scheme() != "https"
         || !endpoint.has_host()
@@ -70,8 +69,25 @@ fn resolve_feed_url(channel: &str, configured_base: Option<&str>) -> Result<Url,
     Ok(endpoint)
 }
 
+fn resolve_channel_feed(
+    channel: &str,
+    default_feed: Option<&str>,
+    test_feed: Option<&str>,
+) -> Result<Url, String> {
+    let feed = if channel == "test" {
+        test_feed
+    } else {
+        default_feed
+    };
+    resolve_feed_url(channel, feed)
+}
+
 fn feed_url(channel: &str) -> Result<Url, String> {
-    resolve_feed_url(channel, option_env!("KDNAWORK_UPDATE_FEED_BASE_URL"))
+    resolve_channel_feed(
+        channel,
+        option_env!("KDNAWORK_UPDATE_FEED_BASE_URL"),
+        option_env!("KDNAWORK_UPDATE_TEST_FEED_BASE_URL"),
+    )
 }
 
 /// Shape of an available update, relayed to the SPA as the `updater:update-*`
@@ -238,6 +254,33 @@ mod tests {
             .as_array()
             .expect("plugins.updater.endpoints must be an array");
         assert!(endpoints.is_empty());
+    }
+
+    #[test]
+    fn test_channel_uses_only_its_own_feed() {
+        let stable = Some("https://stable.example.com/work/releases/latest/download");
+        let test = Some("https://updates.example.com/work-test/");
+        assert_eq!(
+            resolve_channel_feed("stable", stable, test)
+                .unwrap()
+                .as_str(),
+            "https://stable.example.com/work/releases/latest/download/latest.json"
+        );
+        assert_eq!(
+            resolve_channel_feed("test", stable, test).unwrap().as_str(),
+            "https://updates.example.com/work-test/latest-test.json"
+        );
+        for (channel, default_feed, test_feed) in [
+            ("test", stable, None),
+            ("test", stable, Some("disabled")),
+            ("stable", None, test),
+        ] {
+            assert_eq!(
+                resolve_channel_feed(channel, default_feed, test_feed).unwrap_err(),
+                CHANNEL_UNAVAILABLE
+            );
+        }
+        assert!(resolve_channel_feed("test", stable, Some("http://localhost")).is_err());
     }
 
     #[test]
