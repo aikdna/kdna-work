@@ -2430,6 +2430,18 @@ class SessionManager:
         again. The resume still claims the session through the same running/idle guard, so it
         never overlaps another turn and never runs twice."""
         item = self.inbox.get(item_id)
+        if (item is not None and item.state == "pending" and item.data.get("companion_write_approval") is True
+                and resolution not in ("deny", "denied", "no", "reject", "rejected") and via != "mobile"
+                and self.requires_verified_mobile_account()):
+            offer = self._companion_write_approvals.get(item_id)
+            device = self.devices.get(offer.device_id) if offer is not None else None
+            if device is None or await asyncio.to_thread(self.authorize_companion_account, device):
+                return False
+            task = self._mobile_origin_task(item.session_id)
+            receipt = ((task.judgment_binding if task else None) or {}).get("protected_authorization") or {}
+            digest = receipt.get("protected_asset_sha256")
+            if digest and not await asyncio.to_thread(self._companion_asset_active, device, digest):
+                return False
         if item is not None and self.assistant_project_runtime.protected_session(item.session_id):
             self.assistant_project_runtime.check_reply(item, via=via, device_id=device_id)
         elif item is not None and self.assistant_tasks.for_session(item.session_id):
@@ -7029,8 +7041,11 @@ class SessionManager:
         refusal = self._verify_online_companion_session(session)
         if refusal:
             return refusal
-        registered = self.devices.get(device.device_id)
-        return "" if registered is device and registered.state == STATE_ACTIVE else "device_revoked"
+        link_state = self._companion_access_state(session, device)
+        if link_state == "revoked":
+            self._retire_companion_devices([device.device_id], reason="companion_unpaired")
+            return "device_revoked"
+        return "" if link_state == "active" else "work_account_check_unavailable"
 
     @staticmethod
     def _companion_device_matches_session(device, session) -> bool:
@@ -7043,20 +7058,23 @@ class SessionManager:
             return
         revoked = [device.device_id for device in self.devices.active_devices()
                    if device.work_account_binding == binding]
-        for device_id in revoked:
-            self.devices.revoke(device_id, reason="work_account_session_ended")
+        self._retire_companion_devices(revoked, reason="work_account_session_ended")
+
+    def _retire_companion_devices(self, device_ids: list[str], *, reason: str) -> None:
+        for device_id in device_ids:
+            self.devices.revoke(device_id, reason=reason)
         self.notify_data_changed("devices")
         loop = self._event_loop
-        if revoked and loop is not None and not loop.is_closed():
+        if device_ids and loop is not None and not loop.is_closed():
             try:
-                loop.call_soon_threadsafe(lambda: loop.create_task(self._settle_retired_companion_devices(revoked)))
+                loop.call_soon_threadsafe(lambda: loop.create_task(self._settle_retired_companion_devices(device_ids, reason)))
             except RuntimeError:
                 if not loop.is_closed():
                     raise
 
-    async def _settle_retired_companion_devices(self, device_ids: list[str]) -> None:
+    async def _settle_retired_companion_devices(self, device_ids: list[str], reason: str) -> None:
         for device_id in device_ids:
-            await self.revoke_device(device_id, reason="work_account_session_ended")
+            await self.revoke_device(device_id, reason=reason)
 
     def device_snapshot(self) -> dict[str, Any]:
         """The desktop's device surface: registry + pending pairing requests + relay health.
@@ -7808,6 +7826,10 @@ class SessionManager:
         if offer.remaining() <= 0:
             return refuse("write_approval_expired")
         if decision == "once" and item.state == "pending":
+            receipt = (task.judgment_binding or {}).get("protected_authorization") or {}
+            digest = receipt.get("protected_asset_sha256")
+            if digest and not await asyncio.to_thread(self._companion_asset_active, device, digest):
+                return refuse("mobile_judgment_authorization_unavailable")
             engine = self._engines.get(item.session_id)
             if (engine is None or FileCreateSnapshot.capture(engine.permissions, item.data.get("arguments"))
                     != offer.snapshot):
@@ -8497,6 +8519,8 @@ class SessionManager:
         account_epoch = self.assistant_access.runtime_epoch
         device = self._mobile_judgment_device(device_id)
         self._require_available_mobile_judgment_slot(device_id)
+        if not await asyncio.to_thread(self._companion_asset_active, device, protected_authorization.get("asset_sha256")):
+            raise KdnaTaskBindingError("mobile_judgment_authorization_unavailable", "Cannot verify the phone's permission for this file.")
         selected_workspace = self.desktop_task_workspace(workspace)
         if selected_workspace is None:
             raise KdnaTaskBindingError("mobile_judgment_workspace_invalid", "Choose an available Work folder.")
@@ -8542,6 +8566,9 @@ class SessionManager:
             # again and move the in-memory context into the run without another unlock.
             if not self._verify_mobile_judgment_asset(authorization):
                 raise KdnaTaskBindingError("KDNA_TASK_BINDING_ASSET_CHANGED", "The authorized judgment is unavailable or changed.")
+            receipt = authorization.binding["protected_authorization"]
+            if not self._companion_asset_active(self.devices.get(record.device_id), receipt["protected_asset_sha256"]):
+                raise KdnaTaskBindingError("mobile_judgment_authorization_unavailable", "Cannot verify the phone's permission for this file.")
             self._check_mobile_judgment_authorization(authorization)
             context = authorization.take_context()
             if not context:
@@ -9320,18 +9347,7 @@ class SessionManager:
         digest = hint.get("file_sha256")
         if digest is not None and (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
             return
-        base = self._relay_base()
-        if urlsplit(base).scheme != "https":
-            return
-        path = f"/devices/{quote(device_id, safe='')}/authorization"
-        if digest:
-            path += "?" + urlencode({"file_sha256": digest})
-        status, proof = await asyncio.to_thread(self._relay_http, path, base=base)
-        if (status != 200 or proof.get("ok") is not True or proof.get("state") != "revoked"
-                or proof.get("scope") != ("asset" if digest else "pairing")
-                or proof.get("file_sha256") != digest or proof.get("device_id") != device_id
-                or proof.get("desktop_session_id") != session.session_id or proof.get("account_id") != session.account_id
-                or self.devices.get(device_id) is not device or self._companion_account_session() != session):
+        if await asyncio.to_thread(self._companion_access_state, session, device, digest) != "revoked":
             return
         if digest:
             try:
@@ -9340,6 +9356,33 @@ class SessionManager:
                 return  # A concurrent unpair already removed this device's authority.
         else:
             await self.revoke_device(device_id, reason="companion_unpaired")
+
+    def _companion_access_state(self, session, device, digest: str | None = None) -> str:
+        base = self._relay_base()
+        if urlsplit(base).scheme != "https":
+            return ""
+        device_id = device.device_id
+        path = f"/devices/{quote(device_id, safe='')}/authorization"
+        if digest:
+            path += "?" + urlencode({"file_sha256": digest})
+        status, proof = self._relay_http(path, base=base)
+        if (status != 200 or proof.get("ok") is not True or proof.get("state") not in ("active", "revoked")
+                or proof.get("scope") != ("asset" if digest else "pairing")
+                or proof.get("file_sha256") != digest or proof.get("device_id") != device_id
+                or proof.get("desktop_session_id") != session.session_id or proof.get("account_id") != session.account_id
+                or self.devices.get(device_id) is not device or device.state != STATE_ACTIVE
+                or self._companion_account_session() != session):
+            return ""
+        return proof["state"]
+
+    def _companion_asset_active(self, device, file_sha256: Any) -> bool:
+        if not self.requires_verified_mobile_account():
+            return True
+        session = self._companion_account_session()
+        if (not self._companion_device_matches_session(device, session) or not isinstance(file_sha256, str)
+                or not re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}", file_sha256)):
+            return False
+        return self._companion_access_state(session, device, file_sha256.removeprefix("sha256:")) == "active"
 
     # -- employee roster (阶段 1 ② GUI read surface) ----------------------------
     def _employee_session_rollup(self) -> dict[str, dict[str, Any]]:

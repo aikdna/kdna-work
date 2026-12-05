@@ -919,9 +919,45 @@ async def test_independent_work_session_revoke_unpair_and_reconnect(tmp_path, mo
     waiting_task, _ = manager.tasks.accept(task_id=new_task_id(), text="Task from backup", device_id=second_phone.device_id, source=TASK_SOURCE_MOBILE)
     saved = tmp_path / "local.md"
     saved.write_text("Previous local work\n", encoding="utf-8")
+    link_states = {phone.device_id: "active", second_phone.device_id: "active"}
+    asset_sha = "a" * 64
+    asset_state = "active"
+    asset_revocations = []
+    monkeypatch.setattr(manager, "_relay_base", lambda: "https://relay.example.invalid")
+
+    def relay_http(path, *, base):
+        assert base == "https://relay.example.invalid"
+        device_id = path.split("/")[2]
+        if "?file_sha256=" in path:
+            assert path.endswith(asset_sha)
+            scope, digest, permission = "asset", asset_sha, asset_state
+        else:
+            scope, digest, permission = "pairing", None, link_states[device_id]
+        return 200, {"ok": True, "device_id": device_id, "desktop_session_id": first_session.session_id,
+                     "scope": scope, "file_sha256": digest, "state": permission, "account_id": account}
+
+    async def revoke_asset(device_id, file_sha256):
+        asset_revocations.append((device_id, file_sha256))
+
+    monkeypatch.setattr(manager, "_relay_http", relay_http)
+    monkeypatch.setattr(manager, "revoke_mobile_asset_authorization", revoke_asset)
 
     assert manager.authorize_companion_account(legacy_phone) == "work_account_session_changed"
-    assert (await manager.revoke_device(phone.device_id))["ok"] is True
+    access_hint = {"kind": "companion_access_changed", "device_id": phone.device_id}
+    assert manager._companion_asset_active(phone, asset_sha)
+    await manager._on_mobile_frame({**access_hint, "file_sha256": asset_sha})
+    assert asset_revocations == []
+    asset_state = "revoked"
+    await manager._on_mobile_frame({**access_hint, "file_sha256": asset_sha})
+    assert asset_revocations == [(phone.device_id, asset_sha)]
+    assert not manager._companion_asset_active(phone, asset_sha) and manager.devices.is_active(phone.device_id)
+    # Reconnect can discover a missed unpair notice without discarding the account.
+    link_states[phone.device_id] = "revoked"
+    assert await asyncio.to_thread(manager.authorize_companion_account, phone) == "device_revoked"
+    for _ in range(20):
+        if manager.tasks.get(unpaired_task.task_id).state == STATE_CANCELLED:
+            break
+        await asyncio.sleep(0.01)
     assert current == first_session and manager.tasks.get(unpaired_task.task_id).state == STATE_CANCELLED
     assert manager.tasks.get(waiting_task.task_id).state == STATE_QUEUED
     assert manager.authorize_companion_account(second_phone) == ""
