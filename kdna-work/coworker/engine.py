@@ -25,7 +25,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any, AsyncGenerator, AsyncIterator, Awaitable, Callable, Optional
+from typing import TYPE_CHECKING, Any, AsyncGenerator, AsyncIterator, Awaitable, Callable, Optional
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -43,6 +43,9 @@ from .providers.errors import friendly_model_error
 from .tools import ToolRegistry
 from .tools.files import FullTextRead, capture_full_text_read
 from .tools.registry import ToolExecutionError, current_tool_cancellation
+
+if TYPE_CHECKING:
+    from .edge.write_approval import WriteApproval
 
 logger = logging.getLogger("coworker.engine")
 
@@ -271,6 +274,7 @@ class PermissionRequest:
     provenance: tuple[dict[str, Any], ...] = ()  # our records for the files the action names
     reconfirmation: Optional[str] = None
     external_sources: tuple[dict[str, Any], ...] = ()
+    companion_write: Optional[WriteApproval] = None  # Set only by the host's paired approval callback.
 
 
 Approver = Callable[[PermissionRequest], Awaitable[ApprovalOutcome]]
@@ -5377,6 +5381,7 @@ class TurnEngine:
         # that refuses to run this session (unattended, no isolation) is discovered — that
         # refusal is loud, and the command never reaches a local process.
         reviewed: Optional[Any] = None
+        request: Optional[PermissionRequest] = None
         approved_by_user = False
         approval_denied = False
         if self.approvals is not None and (allowed or decision.needs_user):
@@ -5459,18 +5464,17 @@ class TurnEngine:
                 "approval_request", tool_call,
                 reason=decision.reason, category=getattr(metadata, "category", ""),
             )
+            request = PermissionRequest(
+                tool_name=tool_call.name,
+                arguments=tool_call.arguments,
+                metadata=metadata,
+                reason=decision.reason,
+                tool_call_id=tool_call.id,
+                review=review_note,
+                provenance=tuple(entry.to_dict() for entry in provenance),
+            )
             outcome = await self._interruptible(
-                self.approver(
-                    PermissionRequest(
-                        tool_name=tool_call.name,
-                        arguments=tool_call.arguments,
-                        metadata=metadata,
-                        reason=decision.reason,
-                        tool_call_id=tool_call.id,
-                        review=review_note,
-                        provenance=tuple(entry.to_dict() for entry in provenance),
-                    )
-                ),
+                self.approver(request),
                 interrupted=ApprovalOutcome.DENY,
             )
             from .permissions import EXPLICIT_PROJECT_APPROVAL_TOOLS
@@ -5640,18 +5644,16 @@ class TurnEngine:
         # Every allowed shell action carries a binding — whether the human approved it in
         # the prompt or a policy path (auto / allowlist / session grant / standing rule)
         # allowed it — so the execution boundary always has one exact action to check.
-        if allowed and self.approvals is not None and reviewed is not None:
+        refusal = None
+        if allowed and request is not None and request.companion_write is not None:
+            refusal = self._mint_companion_file_binding(tool_call, request.companion_write)
+        elif allowed and self.approvals is not None and reviewed is not None:
             refusal = self._mint_action_binding(
-                tool_call,
-                reviewed,
-                approved_by="user" if approved_by_user else f"policy: {reason}",
+                tool_call, reviewed, approved_by="user" if approved_by_user else f"policy: {reason}",
             )
-            if refusal is not None:
-                allowed, reason = False, refusal
-                self._audit(
-                    tool_call, stage="refused", status="denied",
-                    reason=f"action_binding: {refusal}",
-                )
+        if refusal is not None:
+            allowed, reason = False, refusal
+            self._audit(tool_call, stage="refused", status="denied", reason=f"action_binding: {refusal}")
 
         if not allowed:
             if spec is None:
@@ -6054,6 +6056,21 @@ class TurnEngine:
         if entry is not None and self.approvals is not None:
             self.approvals.revoke(entry[1])
 
+    def _mint_companion_file_binding(self, tool_call: ToolCall, approval: WriteApproval) -> Optional[str]:
+        from .permissions import ActionBindingError
+
+        if self.approvals is None:
+            return "The companion file approval is unavailable."
+        try:
+            self._discard_action_binding(tool_call)
+            binding = self.approvals.approve_file_create(
+                approval.snapshot, binding_id=approval.binding_id, remaining=approval.remaining(),
+            )
+        except ActionBindingError as exc:
+            return f"The file creation could not be bound ({exc.reason})."
+        self._action_bindings[id(tool_call)] = (tool_call, binding)
+        return None
+
     def _execute_sync(self, tool_call: ToolCall) -> tuple[Any, str]:
         """Execute one authorized call (runs in a worker thread)."""
         from .permissions import current_action_approval
@@ -6161,6 +6178,17 @@ class TurnEngine:
                     "memory": [],
                     "note": "Ephemeral turn: memory reads are disabled.",
                 }
+        from .edge.write_approval import FileCreateSnapshot
+        from .permissions import current_action_approval
+
+        store, binding = current_action_approval.get() or (None, None)
+        if binding is not None and isinstance(binding.snapshot, FileCreateSnapshot):
+            spec = self.registry.get(tool_call.name)
+            if tool_call.name != binding.snapshot.tool or not FileCreateSnapshot.supports_tool(spec):
+                return {"refused": True, "error": "The approved file tool changed."}
+            snapshot = FileCreateSnapshot.capture(self.permissions, tool_call.arguments)
+            approved = store.verify_file_create(binding, snapshot)
+            return approved.create(tool_call.arguments["content"])
         self._note_shell_scope_before_execution(tool_call)
         if self.registry.get(tool_call.name) is not None:
             return self.registry.execute(tool_call.name, tool_call.arguments)

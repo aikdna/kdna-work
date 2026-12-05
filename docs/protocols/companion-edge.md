@@ -74,6 +74,18 @@ A sealed frame is a flat JSON object whose top-level keys are restricted to an e
 3. Content-bearing frames (`kind ∈ {"inbox_item", "answer"}`) travel exclusively inside `ct`. Desktop never silently downgrades a `sealed/1` frame to plaintext or falls back to plaintext for a device lacking a published edge bundle.
 4. For dispatched tasks, desktop freezes `.kdna` judgment provenance at dispatch time (`TaskJudgmentIsolationRegistry`) and signs `ask_user` consumption receipts with its Ed25519 identity.
 
+### Single-file approval
+
+For a live task started from a paired companion, desktop can include `item.write_approval` inside a sealed `inbox_item` of kind `approval`. It contains `binding_id`, `relative_path`, `operation: "create_file"`, `file_count: 1`, `reversible: true`, and the UTC `expires_at`. This approval creates one new Markdown file of up to 64 KiB directly in the task workspace. The only change is the new file, which the owner can remove. File content and absolute paths stay on desktop.
+
+The same device sends a sealed `answer` with the exact `item_id` and `revision`. The `resolution` string contains a JSON object with exactly these fields.
+
+```json
+{"schema":"kdna.write-approval/1","binding_id":"<binding_id>","decision":"once"}
+```
+
+Use `deny` in place of `once` to refuse the write. The offer expires after five minutes or when the original turn stops waiting. A repeated decision cannot execute the action twice. Desktop verifies the file path and bytes again before creating the file and preserves any file that appeared at the same path while approval was pending.
+
 ---
 
 ## 4. Operating Modes & Self-Hosted Setup
@@ -117,8 +129,11 @@ To run your own companion relay with KDNA Work:
    ```
 4. Once `mobile_relay_ws_url` is configured (or `KDNWORK_COMPANION_EDGE=enabled` is set, or a device is paired), `GET /v1/capabilities` resolves `companion_edge.state = "ready"`, surfacing companion pairing controls directly in the desktop UI.
 
-### LAN Direct Mode (No Relay Required)
-When desktop and companion share a trusted local network (or a user-managed VPN/tunnel such as Tailscale or WireGuard), companion clients can pair locally and connect directly to the desktop's narrow LAN direct-body listener (`coworker/server/direct_body.py`) without operating any external relay.
+### Direct result readback
+
+Pairing, dispatch, and responses to approvals use the configured relay. Result content travels directly between an authenticated companion and the desktop. `KDNWORK_MOBILE_DIRECT_BIND=lan` enables the separate listener for `GET /mobile/inbox/items/{item_id}/body` on a trusted local network. The iOS app requires an HTTPS address for the desktop in release builds.
+
+With `include_delivery=1`, the dispatching device may receive a `delivery` object for a completed result that links to a single Markdown file. Work checks the write record for that dispatch and verifies the saved bytes. `delivery` contains `name`, `sha256`, `markdown`, and `citations`. When a paragraph contains an explicit `[judgment:…]` citation to a judgment recorded for the run, its entry includes `start_line`, `end_line`, and `judgment_ids`. Line numbers start at 1. The `judgment` object provides the asset version and judgment coordinates when recorded. The body response remains `Cache-Control: no-store`.
 
 ---
 

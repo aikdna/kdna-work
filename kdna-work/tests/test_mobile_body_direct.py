@@ -31,8 +31,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from coworker.devices import DeviceRegistry, STATE_REVOKED
+from coworker.provenance import ProvenanceLedger
 from coworker.providers import ModelCapabilities, ProviderClient
+from coworker.secrets import state_dir
 from coworker.server import SessionManager, create_app
+from coworker.sessions import SessionRecord
 from coworker.tasks import new_task_id, task_item_id, task_session_id
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -79,8 +82,8 @@ class StubCloud:
         return True
 
 
-def _manager(tmp_path, *, clock=None) -> SessionManager:
-    manager = SessionManager(data_dir=tmp_path / "data", provider=NoTurnsProvider())
+def _manager(tmp_path, *, clock=None, workspace=None) -> SessionManager:
+    manager = SessionManager(data_dir=tmp_path / "data", provider=NoTurnsProvider(), workspace=workspace)
     manager.devices = DeviceRegistry(
         tmp_path / "data" / "devices.json", clock=clock or (lambda: BEFORE_EXPIRY)
     )
@@ -159,13 +162,81 @@ def test_a_task_result_is_visible_only_to_the_dispatching_device(tmp_path):
     assert own_result.json()["body"] == CANARY_BODY
     assert "judgment" not in own_result.json()
 
-    for url in (result_url, result_url + "?include_judgment=1"):
+    for url in (result_url, result_url + "?include_judgment=1", result_url + "?include_delivery=1"):
         refused = client.get(url, headers=other_phone_headers)
         assert refused.status_code == 404
         assert refused.json()["code"] == "unknown_item"
     ordinary = client.get(_body_url(ordinary_item.id) + "?include_judgment=1", headers=other_phone_headers)
     assert ordinary.status_code == 200
     assert "judgment" not in ordinary.json()
+
+
+@pytest.mark.parametrize("write_in_run", [True, False])
+def test_mobile_delivery_reopens_only_the_markdown_written_during_that_dispatch(tmp_path, write_in_run):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    manager, client, _ = _paired(tmp_path)
+    headers = {"Authorization": f"Bearer {CLAIM['token']}"}
+    other_headers = _pair_second_phone(manager)
+    task_id = _register_dispatched_task(manager)
+    session_id = task_session_id(task_id)
+    manager.session_store.save(SessionRecord(session_id=session_id, workspace=str(workspace),
+                                             model="", mode="unattended", agent="code"))
+    report = workspace / "review.md"
+    markdown = ("# 代码审查\n\n结论需要实跑记录。\n依据 [judgment:fresh-evidence]。\n\n"
+                "引用错误编号 [judgment:fresh-evidence-extra]。\n\n"
+                "```md\n代码示例 [judgment:fresh-evidence]\n```\n\n"
+                "描述格式 `[judgment:fresh-evidence]`。\n")
+    response_text = "[审查记录](artifact:review.md)"
+    if write_in_run:
+        manager.tasks.mark_running(task_id, session_id=session_id)
+    report.write_text(markdown, encoding="utf-8")
+    ledger = ProvenanceLedger(session_id=session_id, root=state_dir() / "provenance")
+    write = ledger.record_write(tool="write_file", path=report.name, target=str(report),
+                               step=1, existed_before=False)
+    assert write is not None
+    if write_in_run:
+        manager._retain_task_artifact_write(session_id, write)
+    else:
+        manager.tasks.mark_running(task_id, session_id=session_id)
+    manager.tasks.record_workspace_judgment(task_id, {
+        "asset_id": "asset:review", "version": "1.0.2", "adopted": [
+            {"section": "judgments", "index": 1, "digest": "123456789abc",
+             "judgment_id": "judgment:fresh-evidence"},
+        ],
+    }, session_id=session_id)
+    manager.tasks.mark_answered(task_id, result_text=response_text, answered_via="task")
+    asyncio.run(manager._publish_task_result(task_id))
+    url = _body_url(task_item_id(task_id))
+    assert "delivery" not in client.get(url, headers=headers).json()
+    assert client.get(url + "?include_delivery=1", headers=other_headers).status_code == 404
+
+    report.write_text("Later manual revision", encoding="utf-8")
+    reopened = _manager(tmp_path, workspace=workspace)
+    reopened.install_relay_trust(ISSUER_KEY, source="ws://127.0.0.1:9/relay")
+    result = TestClient(create_app(reopened)).get(url + "?include_delivery=1", headers=headers)
+    assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
+    data = result.json()
+    assert data["judgment"]["asset_version"] == "1.0.2"
+    if write_in_run:
+        assert data["delivery"] == {
+            "name": "review.md", "markdown": markdown, "sha256": hashlib.sha256(markdown.encode()).hexdigest(),
+            "citations": [{"start_line": 3, "end_line": 4, "judgment_ids": ["judgment:fresh-evidence"]}],
+        }
+        assert str(workspace) not in result.text
+        assert markdown not in json.dumps(reopened.list_inbox_audit(action="body"), ensure_ascii=False)
+    else:
+        assert "delivery" not in data
+    assert report.read_text(encoding="utf-8") == "Later manual revision"
+
+
+def test_companion_write_approval_body_is_desktop_only(tmp_path):
+    manager, client, _ = _paired(tmp_path)
+    item = manager.inbox.add_approval("s1", "Save a review?", body=CANARY_BODY,
+                                     data={"companion_write_approval": True})
+    for headers in ({"Authorization": f"Bearer {CLAIM['token']}"}, _pair_second_phone(manager)):
+        response = client.get(_body_url(item.id), headers=headers)
+        assert response.status_code == 404 and CANARY_BODY not in response.text
 
 
 def test_legacy_task_body_just_below_the_phone_limit_keeps_its_bytes(tmp_path):

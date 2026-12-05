@@ -38,7 +38,7 @@ from ..connections import (
     SessionConnectionStore,
     effective as effective_connections,
 )
-from ..inbox import KIND_NOTIFICATION, STATE_RESOLVED, InboxItem, InboxStore, args_preview
+from ..inbox import KIND_APPROVAL, KIND_NOTIFICATION, STATE_RESOLVED, InboxItem, InboxStore, args_preview
 from ..inbox_routing import InboxRouting
 from ..inbox_transport import SOURCE_MOBILE, SOURCE_ORIGIN, InboxTransport, TransportRoute
 from ..interactions import choice_question
@@ -108,6 +108,7 @@ from ..tasks import (
 from ..edge.keys import EdgeKeyError
 from ..edge.service import EdgeService
 from ..edge.sealed import SealedRefused
+from ..edge.write_approval import FileCreateSnapshot, WriteApproval, write_approval_payload
 from ..edge.wire import is_sealed
 from ..personas.registry import set_registry as set_persona_registry
 from ..selfwake import WakeStore
@@ -562,6 +563,7 @@ class SessionManager:
         # Built here but *not* exercised unless `KDNWORK_EDGE_MODE=sealed`: the ring is created
         # lazily, so a plain-mode desktop mints no edge key at all.
         self.edge = EdgeService(registry=self.devices)
+        self._companion_write_approvals: dict[str, WriteApproval] = {}
         # R2: the pairing pre-channel's rate cap. A pairing hint is a prompt to a human, so the
         # cap is about how often the owner can be asked, not about a protocol limit.
         self._pairing_limiter = PairingHintLimiter()
@@ -2146,23 +2148,70 @@ class SessionManager:
         async def approve(request):
             if self.assistant_project_runtime.protected_session(session_id):
                 self.assistant_project_runtime.check_prompt(session_id)
+            task = None
+            if (self.edge.enabled and request.tool_name == "write_file"
+                    and not getattr(request, "reconfirmation", None)):
+                task = self._mobile_origin_task(session_id)
+            data = self.approval_prompt_data(session_id, request)
+            if task is not None:
+                data["companion_write_approval"] = True
             item = self.inbox.add_approval(
                 session_id,
                 f"Run `{request.tool_name}`?",
                 body=_approval_body(request),
                 inbox=self.inbox_routing.route_for(session_id, agent),
                 tool_call_id=getattr(request, "tool_call_id", None),
-                data=self.approval_prompt_data(session_id, request),
+                data=data,
             )
-            if item.state == "pending":
-                self.persist_session(session_id)
-                await self.publish_prompt(item)
-                self.notify_data_changed("inbox")
-                await self.mirror_inbox_item(item)
-            resolution = await self._wait_owned_inbox(item)
+            offer = self._offer_companion_write(item, request, task)
+            try:
+                if item.state == "pending":
+                    self.persist_session(session_id)
+                    await self.publish_prompt(item)
+                    self.notify_data_changed("inbox")
+                    await self.mirror_inbox_item(item)
+                resolution = await self._wait_owned_inbox(item)
+            finally:
+                if offer is not None and self._companion_write_approvals.get(item.id) is offer:
+                    self._companion_write_approvals.pop(item.id)
+            if item.resolved_via == "mobile" and item.data.get("companion_write_approval") is True:
+                if (resolution != "once" or offer is None or offer.remaining() <= 0
+                        or item.resolved_by_device != offer.device_id or item.revision != offer.revision
+                        or not self.devices.is_active(offer.device_id)):
+                    return ApprovalOutcome.DENY
+                request.companion_write = offer
             return self.approval_outcome(resolution, request, session_id)
 
         return approve
+
+    def _mobile_origin_task(self, session_id: str) -> TaskRecord | None:
+        if not session_id.startswith(TASK_SESSION_PREFIX):
+            return None
+        task_id = session_id.removeprefix(TASK_SESSION_PREFIX)
+        task = self.tasks.get(task_id)
+        if (task is not None and task.session_id == session_id and task.source == TASK_SOURCE_MOBILE
+                and task.device_id and not self.tasks.is_assistant(task_id)):
+            return task
+        return None
+
+    def _offer_companion_write(self, item: InboxItem, request, task: TaskRecord | None) -> WriteApproval | None:
+        if (task is None or task.state != STATE_RUNNING or task.task_id not in self.task_runner.running()
+                or item.state != "pending" or not item.tool_call_id
+                or item.data.get("companion_write_approval") is not True
+                or item.id in self._companion_write_approvals):
+            return None
+        device = self.devices.get(task.device_id)
+        engine = self._engines.get(item.session_id)
+        if (device is None or device.state != STATE_ACTIVE or device.account_id != self._wall_account_id()
+                or self.edge.peer_bundle(device.device_id) is None or engine is None or engine.approvals is None
+                or not FileCreateSnapshot.supports_tool(engine.registry.get(request.tool_name))):
+            return None
+        snapshot = FileCreateSnapshot.capture(engine.permissions, request.arguments)
+        if snapshot is None:
+            return None
+        offer = WriteApproval.issue(device.device_id, item.revision, snapshot)
+        self._companion_write_approvals[item.id] = offer
+        return offer
 
     def inbox_directory_requester(self, session_id: str, agent: str):
         async def request(args, tool_call_id=None):
@@ -2391,7 +2440,8 @@ class SessionManager:
             ok = self.inbox.resolve(item_id, resolution, actor=actor, via=via, device_id=device_id)
             if item is not None:
                 self._record_inbox_audit(
-                    action=self._inbox_action(resolution), item_id=str(item_id or ""),
+                    action=("approve" if item.data.get("companion_write_approval") is True and resolution == "once"
+                            else self._inbox_action(resolution)), item_id=str(item_id or ""),
                     session_id=sid, resolution=str(resolution or ""),
                     device_id=str(device_id or ""), device_name=str(actor or "") if via == "mobile" else "",
                     via=str(via or "in_app"), result="ok" if ok else "lost_race",
@@ -3992,7 +4042,9 @@ class SessionManager:
             }
         return sorted(out.values(), key=lambda row: row["modified_at"] or 0, reverse=True)[:80]
 
-    def checked_task_artifact(self, session_id: str, path: str) -> dict[str, Any]:
+    def checked_task_artifact(
+        self, session_id: str, path: str, *, dispatch_write_window: tuple[float, float] | None = None,
+    ) -> dict[str, Any]:
         unavailable = {
             "ok": False, "code": "task_artifact_version_unknown",
             "error": "This task's file version could not be verified. Open Files to view the current workspace.",
@@ -4004,6 +4056,8 @@ class SessionManager:
         if source is None:
             return unavailable
         record, root, roots, candidates = source
+        if dispatch_write_window is not None:
+            roots = (root,)
         target = history_target(root, path, roots)
         if target is None:
             return unavailable
@@ -4011,6 +4065,12 @@ class SessionManager:
             write = candidate.write
             if write is None or write.target != str(target):
                 continue
+            if dispatch_write_window is not None:
+                start, finish = dispatch_write_window
+                # Companion readback is limited to the small Markdown file this dispatch wrote.
+                if (write.tool != "write_file" or not start <= write.at <= finish
+                        or write.length is None or write.length > 64 * 1024):
+                    break
             raw = historical_artifact_bytes(target=target, write=write, roots=roots,
                                             recovery=self.recovery, messages=record.messages)
             if raw is not None:
@@ -6804,6 +6864,12 @@ class SessionManager:
         """
         if self.assistant_project_runtime.protected_session(item.session_id):
             return []
+        if item.data.get("companion_write_approval") is True:
+            offer = self._companion_write_approvals.get(item.id)
+            if offer is None or offer.remaining() <= 0 or not self.devices.is_active(offer.device_id):
+                return []
+            return [TransportRoute(channel="mobile", target=offer.device_id, source=SOURCE_MOBILE,
+                                   inbox=item.inbox)]
         bound = self.assistant_tasks.for_session(item.session_id)
         if bound:
             try:
@@ -7360,7 +7426,7 @@ class SessionManager:
                 voided += 1
         return voided
 
-    async def accept_mobile_frame(self, frame: dict[str, Any]) -> dict[str, Any]:
+    async def accept_mobile_frame(self, frame: dict[str, Any], *, _sealed_answer: bool = False) -> dict[str, Any]:
         """Admit one cloud → desktop mobile frame, or refuse it with the reason recorded.
 
         The registry is re-read here, per frame (design §3.6 rule 1), so a revoked device is
@@ -7453,6 +7519,13 @@ class SessionManager:
                 )
                 return {"ok": False, "code": "unknown_item", "error": "条目不存在"}
             claimed = frame.get("revision")
+            write_approval = write_approval_payload(resolution)
+            if (item.data.get("companion_write_approval") is True or write_approval is not None
+                    or (self.edge.enabled and item.kind == KIND_APPROVAL and item.data.get("tool") == "write_file"
+                        and self._mobile_origin_task(item.session_id) is not None)):
+                return await self._accept_companion_write(
+                    item, device, write_approval, revision=claimed, sealed=_sealed_answer,
+                )
             if isinstance(claimed, int) and not isinstance(claimed, bool):
                 current = int(getattr(item, "revision", 1) or 1)
                 if claimed < current:
@@ -7500,6 +7573,42 @@ class SessionManager:
             reason=kind,
         )
         return {"ok": False, "code": "unknown_kind", "error": f"未知的移动帧类型：{kind or '(空)'}"}
+
+    async def _accept_companion_write(self, item, device, payload, *, revision: int | None,
+                                      sealed: bool) -> dict[str, Any]:
+        """Validate the original live file proposal, then use the one Inbox resolution path."""
+        def refuse(code: str) -> dict[str, Any]:
+            self._record_inbox_audit(action="answer", item_id=item.id, session_id=item.session_id,
+                                     device_id=device.device_id, via="mobile", result=code)
+            return {"ok": False, "code": code}
+
+        if not sealed or payload is None or set(payload) != {"schema", "binding_id", "decision"}:
+            return refuse("invalid_write_approval")
+        decision = payload["decision"]
+        if decision not in ("once", "deny"):
+            return refuse("invalid_write_approval")
+        task = self._mobile_origin_task(item.session_id)
+        offer = self._companion_write_approvals.get(item.id)
+        if (item.kind != KIND_APPROVAL or offer is None or task is None or task.state != STATE_RUNNING
+                or not self.is_running(item.session_id) or task.task_id not in self.task_runner.running()):
+            return refuse("write_approval_unavailable")
+        if (device.device_id != task.device_id or device.device_id != offer.device_id
+                or device.account_id != self._wall_account_id()):
+            return refuse("write_approval_unavailable")
+        if revision != offer.revision or revision != item.revision:
+            return refuse(CODE_STALE_REVISION)
+        if payload["binding_id"] != offer.binding_id:
+            return refuse("invalid_write_approval")
+        if offer.remaining() <= 0:
+            return refuse("write_approval_expired")
+        if decision == "once" and item.state == "pending":
+            engine = self._engines.get(item.session_id)
+            if (engine is None or FileCreateSnapshot.capture(engine.permissions, item.data.get("arguments"))
+                    != offer.snapshot):
+                return refuse("write_approval_changed")
+        resolved = await self.resolve_inbox(item.id, decision, via="mobile", device_id=device.device_id,
+                                            actor=device.display_name or device.device_id)
+        return {"ok": True, "resolved": resolved, "state": item.state, "resolution": item.resolution}
 
     async def _admit_pairing_hint(self, frame: dict[str, Any]) -> dict[str, Any]:
         """R2: the controlled channel that lets a *first* ``pair_request`` reach the owner.
@@ -7584,6 +7693,12 @@ class SessionManager:
         and ``None`` when the device has published no edge key -- which the transport reports as
         "not sent", never as "sent in the clear".
         """
+        item = frame.get("item")
+        if self.edge.enabled and isinstance(item, dict):
+            offer = self._companion_write_approvals.get(str(item.get("item_id") or ""))
+            if (offer is not None and offer.device_id == device_id and offer.revision == item.get("revision")
+                    and offer.remaining() > 0 and item.get("state") == "pending"):
+                frame = {**frame, "item": {**item, "write_approval": offer.view()}}
         return self.edge.seal_content(frame, device_id)
 
     # -- dispatched tasks (阶段 9) ------------------------------------------------
@@ -8732,7 +8847,9 @@ class SessionManager:
             return {"ok": False, "code": exc.code, "error": exc.reason, "kind": kind}
         if inner is None:  # pragma: no cover - the caller only routes sealed frames here
             return {"ok": False, "code": "malformed_frame", "error": "不是封缄帧", "kind": kind}
-        return await self.accept_mobile_frame(inner)
+        return await self.accept_mobile_frame(
+            inner, _sealed_answer=kind == KIND_ANSWER and frame.get("revision") is not None,
+        )
 
     async def _on_mobile_frame(self, frame: dict) -> None:
         """Relay dispatch entry for provider ``mobile`` (registered on the shared hub)."""

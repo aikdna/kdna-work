@@ -37,6 +37,7 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import PurePosixPath
 from typing import Any, Mapping, Optional
 
 from fastapi import FastAPI, Request
@@ -44,6 +45,7 @@ from fastapi.responses import JSONResponse
 
 from ..devices import DeviceAuthError
 from ..inbox import KIND_NOTIFICATION, InboxItem
+from ..projects.delivery import DeliveryError, _declarations
 from ..tasks import (
     MODE_WORKSPACE_ACTIVE,
     STATE_ANSWERED,
@@ -230,8 +232,71 @@ def _completed_task_judgment(task: TaskRecord) -> Optional[dict[str, Any]]:
     }
 
 
+_JUDGMENT_MARKER = re.compile(r"(?<![\\\[])\[(judgment:[a-zA-Z0-9][a-zA-Z0-9._:-]{1,127})\](?![\[\](])")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+
+
+def _paragraph_citations(markdown: str, judgment: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Locate explicit citations to judgments recorded for this run."""
+    if not judgment:
+        return []
+    known = {item.get("judgment_id") for item in judgment["items"]}
+    found: list[dict[str, Any]] = []
+    paragraph: list[str] = []
+    fence = ""
+    for number, line in enumerate([*markdown.splitlines(), ""], start=1):
+        marker = _FENCE.match(line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+            continue
+        if line.strip() and not marker and not line.startswith(("    ", "\t")):
+            paragraph.append(line)
+            continue
+        if paragraph:
+            prose = re.sub(r"(`+)(?!`)(.*?)\1(?!`)", "", "\n".join(paragraph), flags=re.S)
+            ids = list(dict.fromkeys(jid for jid in _JUDGMENT_MARKER.findall(prose) if jid in known))
+            if ids:
+                found.append({"start_line": number - len(paragraph), "end_line": number - 1,
+                              "judgment_ids": ids})
+            paragraph.clear()
+        if marker:
+            fence = marker[1]
+    return found
+
+
+def _completed_markdown_delivery(
+    manager: Any, task: TaskRecord, judgment: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    if (task.state != STATE_ANSWERED or task.answered_via != "task"
+            or not task.attempts or task.file_operation_denied):
+        return None
+    try:
+        start, finish = map(datetime.fromisoformat, (task.started_at, task.finished_at))
+        paths = _declarations(task.result_text)
+    except (DeliveryError, TypeError, ValueError):
+        return None
+    if start.tzinfo is None or finish.tzinfo is None or start > finish or len(paths) != 1:
+        return None
+    path = PurePosixPath(paths[0])
+    if path.is_absolute() or ".." in path.parts or path.suffix.lower() != ".md":
+        return None
+    try:
+        artifact = manager.checked_task_artifact(
+            task.session_id, path.as_posix(), dispatch_write_window=(start.timestamp(), finish.timestamp()),
+        )
+        if not artifact.get("ok"):
+            return None
+        markdown = artifact["bytes"].decode("utf-8")
+    except (OSError, UnicodeError):
+        return None
+    return {"name": path.name, "sha256": artifact["sha256"], "markdown": markdown,
+            "citations": _paragraph_citations(markdown, judgment)}
+
+
 def serve_item_body(
     manager: Any, item_id: str, authorization: str, *, include_judgment: bool = False,
+    include_delivery: bool = False,
 ) -> JSONResponse:
     """The body route's single implementation, shared by the loopback app and the LAN listener.
 
@@ -269,6 +334,9 @@ def serve_item_body(
             {"ok": False, "code": exc.code, "error": exc.reason}, status_code=401
         )
     item = manager.inbox.get(item_id)
+    if item is not None and item.data.get("companion_write_approval") is True:
+        # These cards have a dedicated sealed device projection. The Inbox body is desktop-only.
+        item = None
     task = None
     access = getattr(manager, "assistant_access", None)
     if item is not None and access is not None and access.binding(item.session_id):
@@ -302,8 +370,12 @@ def serve_item_body(
         "body": item.body,
         "source": "desktop",
     }
-    if include_judgment and task is not None and (judgment := _completed_task_judgment(task)) is not None:
-        payload["judgment"] = judgment
+    if task is not None and (include_judgment or include_delivery):
+        judgment = _completed_task_judgment(task)
+        if judgment is not None:
+            payload["judgment"] = judgment
+        if include_delivery and (delivery := _completed_markdown_delivery(manager, task, judgment)) is not None:
+            payload["delivery"] = delivery
     return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
 
@@ -316,6 +388,7 @@ def attach_direct_body_route(app: FastAPI, manager: Any) -> None:
         return serve_item_body(
             manager, item_id, request.headers.get("authorization", ""),
             include_judgment=request.query_params.get("include_judgment") == "1",
+            include_delivery=request.query_params.get("include_delivery") == "1",
         )
 
 
