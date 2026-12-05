@@ -159,10 +159,10 @@ _NAVIGATION_INDEX_KEYS = {
 }
 _ATTEMPT_KEYS = {
     "n", "at", "session_id", "mode", "content_sha256", "prepared_block_sha256",
-    "bytes", "read",
+    "bytes", "read", "judgment_item",
 }
 _ATTEMPT_READ_KEYS = {
-    "channel", "status", "snapshot_id", "receipt_id", "budget", "diagnostics",
+    "channel", "status", "snapshot_id", "receipt_id", "budget", "diagnostics", "asset_sha256",
 }
 
 
@@ -2376,6 +2376,9 @@ def validate_binding(binding: Any) -> None:
                 raise ValueError("invalid_task_judgment_binding")
             if isinstance(attempt.get("read"), dict) and not set(attempt["read"]) <= _ATTEMPT_READ_KEYS:
                 raise ValueError("invalid_task_judgment_binding")
+            if ("judgment_item" in attempt
+                    and not _valid_protected_judgment_item(attempt["judgment_item"], binding)):
+                raise ValueError("invalid_task_judgment_binding")
     else:
         raise ValueError("invalid_task_judgment_binding")
     if binding.get("schema") != SCHEMA_VERSION:
@@ -2384,9 +2387,37 @@ def validate_binding(binding: Any) -> None:
         raise ValueError("invalid_task_judgment_binding")
 
 
+def _valid_protected_judgment_item(item: Any, binding: dict[str, Any]) -> bool:
+    return bool(
+        binding.get("protected_authorization") and isinstance(item, dict)
+        and set(item) == {"section", "index", "digest", "judgment_id"}
+        and item["section"] == "selection" and type(item["index"]) is int and item["index"] == 1
+        and _sha(item["digest"]) and _sha(item["digest"]) == item["digest"]
+        and isinstance(item["judgment_id"], str) and bool(item["judgment_id"])
+        and binding["selection"]["judgment_ids"] == [item["judgment_id"]]
+    )
+
+
+def _protected_judgment_item(read: dict[str, Any], binding: dict[str, Any]) -> Optional[dict[str, Any]]:
+    ids = binding["selection"]["judgment_ids"]
+    if not binding.get("protected_authorization") or len(ids) != 1:
+        return None
+    judgment_id, = ids
+    content = read["content"]
+    target = {"kind": "judgment", "id": judgment_id}
+    judgments = [row["value"] for row in content["closure"] if isinstance(row, dict)
+                 and row.get("role") == "judgment" and row.get("target") == target
+                 and isinstance(row.get("value"), dict) and row["value"].get("id") == judgment_id]
+    if len(judgments) != 1:
+        return None
+    # Exact reads can filter the catalog to the selected scope. The formal ID
+    # is the source coordinate and the index describes the one-item projection.
+    return {"section": "selection", "index": 1, "digest": _digest(judgments[0]), "judgment_id": judgment_id}
+
+
 def _attempt_from_read(read: dict[str, Any], binding: dict[str, Any]) -> dict[str, Any]:
     receipt = read.get("receipt") if isinstance(read.get("receipt"), dict) else {}
-    return {
+    attempt = {
         "mode": MODE_SELECTED,
         "content_sha256": binding["hashes"]["content_sha256"],
         "prepared_block_sha256": binding["hashes"]["prepared_block_sha256"],
@@ -2400,6 +2431,10 @@ def _attempt_from_read(read: dict[str, Any], binding: dict[str, Any]) -> dict[st
             "diagnostics": copy.deepcopy(read.get("diagnostics")),
         },
     }
+    if item := _protected_judgment_item(read, binding):
+        attempt["judgment_item"] = item
+        attempt["read"]["asset_sha256"] = read["asset_sha256"]
+    return attempt
 
 
 def verify_selected(

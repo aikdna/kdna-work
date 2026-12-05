@@ -1481,9 +1481,8 @@ def register_library_routes(app, manager) -> None:
 
     # ------------------------------------------------------------------ #
     # POST /v1/library/protected-import — inspect, verify credential before
-    # installing; imports recovery-slot backups or re-wraps external single-
-    # slot password .kdna files into Work's two-slot vault (device + recovery)
-    # with zero plaintext written to disk.
+    # installing. Keep the encrypted original on request, or re-wrap a password
+    # file into Work's two-slot vault (device + recovery) without writing plaintext.
     #   body: {path, recovery_code?, password?, slot_index?, visibility?,
     #          label?, kdf_profile?, rewrap_to_vault?}
     # ------------------------------------------------------------------ #

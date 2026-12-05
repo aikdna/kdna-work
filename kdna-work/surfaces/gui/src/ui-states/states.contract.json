@@ -2502,6 +2502,9 @@
           "settings-advanced-summary"
         ],
         [
+          "settings-connect-phone"
+        ],
+        [
           "companion-edge-signin-card"
         ],
         [
@@ -2774,10 +2777,16 @@
           "tasks-create-open"
         ],
         [
+          "tasks-phone-create-open"
+        ],
+        [
           "remote-channels"
         ],
         [
           "tasks-created-note"
+        ],
+        [
+          "tasks-phone-authorization"
         ],
         [
           "tasks-empty"

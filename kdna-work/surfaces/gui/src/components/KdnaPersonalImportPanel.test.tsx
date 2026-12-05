@@ -32,13 +32,24 @@ const inspected = {
   has_recovery: true,
 };
 
-const entry = {
+const inspectedPassword = {
+  ok: true,
+  protected: true,
+  manifest: { asset_id: "asset:external-pwd", version: "1.0.0" },
+  slots: [{ index: 0, slot: "primary", kdf_profile: "scrypt-sha256" }],
+  has_recovery: false,
+};
+
+const entry: api.LibraryAssetEntry = {
   asset_id: "asset:imported",
   version: "1.0.0",
   title: "个人加密资产",
   summary: "",
   domain: "",
+  language: "zh-CN",
+  keywords: [],
   state: "enabled",
+  source: "work-protected",
   added_at: "",
   file: "assets/x.kdna",
   protected: true,
@@ -70,6 +81,7 @@ describe("personal import panel", () => {
     await waitFor(() => expect(api.libraryProtectedInspect).toHaveBeenCalledWith("/tmp/chosen.kdna"));
     const submit = (await screen.findByTestId("kdna-personal-import-submit")) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
+    expect(screen.queryByRole("checkbox", { name: "保留加密原件，供手机引用" })).toBeNull();
 
     fireEvent.change(screen.getByTestId("kdna-personal-import-code"), { target: { value: "RECOVERY-CODE" } });
     fireEvent.change(screen.getByTestId("kdna-personal-import-label"), { target: { value: "本机标签" } });
@@ -133,13 +145,7 @@ describe("personal import panel", () => {
 
   it("allows single-slot external password .kdna to re-wrap into the dual-slot vault", async () => {
     (tauri.pickAssetFile as any).mockResolvedValue("/tmp/single-password.kdna");
-    (api.libraryProtectedInspect as any).mockResolvedValue({
-      ok: true,
-      protected: true,
-      manifest: { asset_id: "asset:external-pwd", version: "1.0.0" },
-      slots: [{ index: 0, slot: "password", kdf_profile: "scrypt-sha256" }],
-      has_recovery: false,
-    });
+    (api.libraryProtectedInspect as any).mockResolvedValue(inspectedPassword);
     (api.libraryProtectedImport as any).mockResolvedValue({
       ok: true,
       asset_id: "asset:external-pwd",
@@ -152,6 +158,7 @@ describe("personal import panel", () => {
 
     fireEvent.click(screen.getByTestId("kdna-personal-import-pick"));
     await screen.findByTestId("kdna-personal-import-rewrap-note");
+    expect((screen.getByRole("checkbox", { name: "保留加密原件，供手机引用" }) as HTMLInputElement).checked).toBe(false);
 
     fireEvent.change(screen.getByTestId("kdna-personal-import-code"), { target: { value: "EXT-PWD-123" } });
     const submit = screen.getByTestId("kdna-personal-import-submit") as HTMLButtonElement;
@@ -170,5 +177,41 @@ describe("personal import panel", () => {
     expect(document.body.textContent).toContain("NEW-VAULT-RECOVERY-CODE");
     expect(document.body.textContent).not.toContain("EXT-PWD-123");
     expect(onImported).toHaveBeenCalledTimes(1);
+  });
+
+  it("imports the original ciphertext with its unchanged password when explicitly selected", async () => {
+    vi.mocked(tauri.pickAssetFile)
+      .mockResolvedValueOnce("/tmp/other-password.kdna")
+      .mockResolvedValueOnce("/tmp/single-password.kdna");
+    vi.mocked(api.libraryProtectedInspect).mockResolvedValue(inspectedPassword);
+    vi.mocked(api.libraryProtectedImport).mockResolvedValue({ ok: true, asset_id: entry.asset_id, version: entry.version, entry });
+    const { onImported, onOpenReader } = renderPanel();
+
+    fireEvent.click(screen.getByTestId("kdna-personal-import-pick"));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "保留加密原件，供手机引用" }));
+    fireEvent.click(screen.getByTestId("kdna-personal-import-pick"));
+    await screen.findByTestId("kdna-personal-import-rewrap-note");
+    const preserve = await screen.findByRole("checkbox", { name: "保留加密原件，供手机引用" });
+    expect((preserve as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(preserve);
+    expect(screen.queryByTestId("kdna-personal-import-rewrap-note")).toBeNull();
+    expect(screen.getByText("在本机需要解锁这份资产时，请使用原文件口令。")).toBeTruthy();
+    const password = " fixture file password ";
+    fireEvent.change(screen.getByTestId("kdna-personal-import-code"), { target: { value: password } });
+    fireEvent.click(screen.getByRole("button", { name: "核对并导入" }));
+
+    await screen.findByTestId("kdna-personal-import-receipt");
+    expect(api.libraryProtectedImport).toHaveBeenCalledExactlyOnceWith({
+      path: "/tmp/single-password.kdna",
+      password,
+      slot_index: 0,
+      label: undefined,
+      rewrap_to_vault: false,
+    });
+    expect(screen.queryByTestId("kdna-personal-import-rewrap-recovery")).toBeNull();
+    expect(document.body.textContent).not.toContain(password);
+    expect(onImported).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId("kdna-personal-import-open"));
+    expect(onOpenReader).toHaveBeenCalledWith(entry);
   });
 });

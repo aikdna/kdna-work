@@ -121,7 +121,7 @@ test("the header sits at the content column's left edge; the top strip keeps no 
   await expect(search).toHaveAttribute("title", /conversation|会话/);
 });
 
-test("the answer starts without an identity label, with measured timing and visible actions", async ({
+test("the answer starts without an identity label, with measured timing and a message menu", async ({
   page,
 }) => {
   await page.goto("/");
@@ -132,24 +132,19 @@ test("the answer starts without an identity label, with measured timing and visi
 
   const answer = page.getByTestId("assistant-answer").last();
   await expect(answer).toBeVisible({ timeout: 10_000 });
-  const context = answer.getByTestId("message-context");
-  await expect(context).toBeVisible();
   await expect(answer.getByTestId("message-identity")).toHaveCount(0);
-  await expect(context).not.toContainText(/assistant|助手/i);
-  await expect(context.locator("svg")).toHaveCount(0);
+  await expect(answer.getByTestId("message-context")).toHaveCount(0);
+  const turn = page.getByTestId("completed-turn").last();
 
   // The turn that just finished states how long it took — on the MESSAGE, where that number
   // belongs. (The inline progress line is live-only now; it used to keep the frozen duration.)
-  const completed = context.getByTestId("message-completed");
+  const completed = turn.getByTestId("message-completed");
   await expect(completed).toHaveText(/\d+s/, { timeout: 10_000 });
   await expect(completed).toHaveAttribute("title", /.+/);
 
-  // The action bar is standing (opacity 1 at rest), not a hover reveal: the answer is the thing
-  // people come back to act on. The user's own bubble keeps its hover strip — the negative
-  // control is asserted in the same breath.
-  const answerStrip = answer.getByTestId("bubble-quote");
-  await expect(answerStrip).toBeVisible();
-  await expect(answerStrip.locator("xpath=..")).toHaveCSS("opacity", "1");
+  const menu = turn.getByTestId("message-actions");
+  await expect(menu.locator("summary")).toBeVisible();
+  await expect(menu.getByTestId("bubble-quote")).toBeHidden();
   const userStrip = page.locator(".group.self-end").last().getByTestId("bubble-copy").locator("xpath=..");
   await expect(userStrip).toHaveCSS("opacity", "0");
 });
@@ -163,7 +158,9 @@ test("引用 hands the message back to the input box — nothing is sent", async
 
   const answer = page.getByTestId("assistant-answer").last();
   await expect(answer).toBeVisible({ timeout: 10_000 });
-  await answer.getByTestId("bubble-quote").click();
+  const menu = page.getByTestId("completed-turn").last().getByTestId("message-actions");
+  await menu.locator("summary").press("Enter");
+  await menu.getByTestId("bubble-quote").click();
 
   // The quoted line lands in the box as a markdown quote, with an empty line under it to type on.
   await expect(box).toHaveValue(/^> .*Echo: hello quote/);

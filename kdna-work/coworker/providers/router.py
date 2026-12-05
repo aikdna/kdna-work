@@ -420,11 +420,12 @@ class ProviderRouter(ProviderClient):
         model: str,
         messages: list[dict[str, Any]],
         tools: Optional[list[dict[str, Any]]] = None,
+        allow_fallback: bool = True,
         **settings: Any,
     ):
         scope_info = _usage.current_scope()
         self._usage_gate(scope_info)
-        fallback = self._resolve_fallback_model(model)
+        fallback = self._resolve_fallback_model(model) if allow_fallback else None
         active_model = model
         try:
             inner, call_id, observation, retry_factory = self._prepare_stream(

@@ -116,6 +116,20 @@ export interface ProtectedTaskVerifyResult {
   };
 }
 
+export interface MobileJudgmentAuthorization {
+  permit_id: string;
+  device_id: string;
+  device_name?: string;
+  text: string;
+  workspace: string;
+  expires_at: string;
+  selection: TaskJudgmentSelection;
+  target_provider: string;
+  target_model: string;
+}
+
+const mobileAuthorizationRoute = "/v1/tasks/mobile-judgment-authorization";
+
 const KNOWN_PROVIDER_PREFIXES = new Set([
   "openai",
   "anthropic",
@@ -313,6 +327,37 @@ async function postJson<T>(path: string, body: Record<string, unknown>): Promise
   });
   const data = await res.json().catch(() => ({ ok: false, error: "invalid_response" }));
   return data as T;
+}
+
+export function authorizeMobileJudgment(params: {
+  device_id: string;
+  text: string;
+  workspace?: string;
+  selection: TaskJudgmentSelection;
+  protected_authorization: ProtectedTaskAuthorizationRequest;
+}): Promise<{ ok: boolean; authorization?: MobileJudgmentAuthorization; code?: string }> {
+  return postJson(mobileAuthorizationRoute, params);
+}
+
+export async function getPendingMobileJudgmentAuthorizations(): Promise<MobileJudgmentAuthorization[]> {
+  const response = await authedFetch(`${httpBase()}${mobileAuthorizationRoute}/pending`, { cache: "no-store" });
+  if (!response.ok) throw new Error("mobile_judgment_authorizations_unavailable");
+  const body = await response.json();
+  if (body?.ok !== true || !Array.isArray(body.authorizations)) {
+    throw new Error("mobile_judgment_authorizations_unavailable");
+  }
+  return body.authorizations;
+}
+
+export async function cancelMobileJudgmentAuthorization(permitId: string): Promise<boolean> {
+  const response = await authedFetch(`${httpBase()}${mobileAuthorizationRoute}/${encodeURIComponent(permitId)}`, {
+    method: "DELETE",
+  });
+  const body = await response.json();
+  if (!response.ok || body?.ok !== true || typeof body.cancelled !== "boolean") {
+    throw new Error("mobile_judgment_authorization_cancel_failed");
+  }
+  return body.cancelled;
 }
 
 export async function listProtectedPersonalAssets(): Promise<{

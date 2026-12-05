@@ -34,7 +34,7 @@ from .context_block import (
 from .engine import Approver, TurnEngine
 from .environment import environment_context
 from .inject_budget import fit_injections
-from .kdna_injection import active_asset_meta, active_capsule_block, rendering_for_model
+from .kdna_injection import active_capsule_context, rendering_for_model
 from .memory import MemoryStore, Scope, format_memories, memory_tools
 from .memory.personal_asset import PersonalMemoryStore, format_memory_asset
 from .memory.bounded import BoundedMemoryStore, bounded_memory_block
@@ -769,6 +769,7 @@ def build_engine(
     # **开了 `config.inject_budget` 才走硬预算**（默认关 ⇒ 逐字照今天那样按装配顺序拼）。
     injected: dict[str, str] = {}
     kdna_block = ""
+    kdna_meta = None
     if ws is not None:
         instructions = f"{instructions}\n\n{environment_context(ws)}"
         conventions = load_agents_md(ws)
@@ -784,7 +785,7 @@ def build_engine(
         # F3-1: a task with its own binding never reads the workspace's current
         # active asset. The legacy block is used only when there is no task context.
         if kdna_task_context is None:
-            kdna_block = active_capsule_block(
+            kdna_block, kdna_meta = active_capsule_context(
                 ws, compact=rendering_for_model(model) == "compact"
             )
             if kdna_block:
@@ -827,6 +828,8 @@ def build_engine(
         return f"{base_instructions}\n\n{body}" if body else base_instructions
 
     instructions = with_injections(injected)
+    if kdna_meta and kdna_block not in instructions:
+        kdna_meta.pop("file_sha256", None)
     work_base_instructions = (with_injections({key: value for key, value in injected.items() if key != "capsule"})
                               if kdna_block else instructions)
 
@@ -1098,6 +1101,7 @@ def build_engine(
         )
     )
 
+    protected_task_context = bool(((kdna_task_context or {}).get("meta") or {}).get("protected"))
     engine = TurnEngine(
         provider=provider,
         hook_registry=hook_registry,
@@ -1163,6 +1167,7 @@ def build_engine(
         # **C2（第 175 件）**：上下文侧 prune（旧工具输出清理）；**默认关** ⇒ 逐字今天。
         context_prune=bool(getattr(config, "context_prune", False)),
         messages=messages,
+        persist_initial_instructions=not protected_task_context,
         audit_sink=audit_sink,
         checkpoint_callback=checkpoint_callback,
         context_provider=context_provider,
@@ -1271,11 +1276,7 @@ def build_engine(
             else None
         )
     else:
-        engine.kdna_active = (
-            active_asset_meta(ws)
-            if ws is not None and kdna_block
-            else None  # type: ignore[attr-defined]
-        )
+        engine.kdna_active = kdna_meta if kdna_block else None
     engine.skill_loader = skill_loader  # type: ignore[attr-defined]
     _engine_box.append(engine)  # late-bind for the countermand (see context_provider)
     _result_sink_box.append(engine)  # late-bind for emit_result_card's message sink

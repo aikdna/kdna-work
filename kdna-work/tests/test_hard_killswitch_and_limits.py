@@ -406,6 +406,12 @@ def test_builtin_price_table_matches_mainstream_models_without_env(monkeypatch, 
     assert price.input_per_mtok > 0 and price.output_per_mtok > 0
 
 
+def test_hydrogen_prices_only_the_direct_gemini_model():
+    price = usage.resolve_price("gemini:gemini-4-hydrogen", env={})
+    assert price == usage.Price(1.5, 7.5, 0.075)
+    assert usage.resolve_price("vertex:gemini/gemini-4-hydrogen", env={}) is None
+
+
 def test_builtin_price_excludes_unknown_and_ollama_and_respects_coworker_pricing_file(tmp_path, monkeypatch):
     monkeypatch.delenv("COWORKER_PRICING_FILE", raising=False)
     monkeypatch.delenv("KDNWORK_USAGE_PRICING_FILE", raising=False)

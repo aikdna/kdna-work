@@ -41,7 +41,7 @@ export interface MobilePairingPanelProps {
   className?: string;
 }
 
-interface ActiveInvite {
+interface ManualInvite {
   pairing_id: string;
   code: string;
   origin: "relay" | "local";
@@ -50,6 +50,18 @@ interface ActiveInvite {
   fallbackReason?: string;
   expiresAtMs: number | null;
 }
+
+interface QrInvite {
+  pairing_id: string;
+  origin: "account";
+  account: string;
+  image: string;
+  expiresAtMs: number;
+}
+
+type ActiveInvite = ManualInvite | QrInvite;
+
+const MAX_PAIRING_QR_LENGTH = "data:image/png;base64,".length + 4 * Math.ceil(65_536 / 3);
 
 function interpolate(template: string, vars?: Record<string, string | number>): string {
   if (!vars) return template;
@@ -67,6 +79,17 @@ function parseExpiryMs(res: PairingCodeResponse): number | null {
     if (Number.isFinite(parsed)) return parsed;
   }
   return null;
+}
+
+function readPairingQr(res: PairingCodeResponse, account: string): QrInvite | null {
+  const { pairing_id, pairing_qr_image: image } = res;
+  const expiresAtMs = Date.parse(res.expires_at ?? "");
+  if (!res.ok || res.origin !== "relay" || !pairing_id?.trim() || !(expiresAtMs > Date.now()) ||
+    typeof image !== "string" || image.length > MAX_PAIRING_QR_LENGTH ||
+    !/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(image)) {
+    return null;
+  }
+  return { pairing_id, origin: "account", account, image, expiresAtMs };
 }
 
 function formatCountdown(remainingSec: number): string {
@@ -132,6 +155,8 @@ export function MobilePairingPanel({
     },
     [i18n, i18nT, isEn, tProp],
   );
+  const qrUnavailable = copy("mobilePairing.qrUnavailable", "暂时无法提供手机配对二维码。请稍后重试。",
+    "A phone pairing QR code isn’t available right now. Try again later.");
 
   const client = useMemo<MobilePairingApi>(
     () => ({ ...DEFAULT_API, ...apiOverrides }),
@@ -141,9 +166,15 @@ export function MobilePairingPanel({
   const active = useRef(false);
   const sequence = useRef(0);
   const accountEpoch = useRef(0);
+  const wallSequence = useRef(0);
 
   const [snapshot, setSnapshot] = useState<MobileDevicesSnapshot | null>(null);
   const [wall, setWall] = useState<WallStatus | null>(null);
+  const [wallLoading, setWallLoading] = useState(true);
+  const accountBoundPairing = snapshot?.requires_verified_account === true || cloudIdentityEnabled === true
+    || wall?.cloud_signin_enabled === true || wall?.capabilities?.cloud_identity?.enabled === true;
+  const account = wall?.signed_in && wall.user_id?.trim() && !wall.vault_unavailable ? wall.user_id : "";
+  const accountScope = account ? JSON.stringify([wall?.region ?? "overseas", account]) : "";
   const [relaySignInNeeded, setRelaySignInNeeded] = useState(false);
   const [readError, setReadError] = useState(false);
   const [actionError, setActionError] = useState("");
@@ -171,19 +202,24 @@ export function MobilePairingPanel({
     }
   }, [client]);
 
+  const readWall = useCallback(async () => {
+    const ticket = ++wallSequence.current;
+    const current = () => active.current && wallSequence.current === ticket;
+    setWallLoading(true);
+    try {
+      const status = await wallStatus();
+      if (current()) setWall(status?.vault_unavailable ? null : status);
+    } catch {
+      if (current()) setWall(null);
+    } finally {
+      if (current()) setWallLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     active.current = true;
     void load();
-    const readWall = () => {
-      if (typeof wallStatus === "function") {
-        void wallStatus()
-          .then((s) => {
-            if (active.current) setWall(s ?? null);
-          })
-          .catch(() => {});
-      }
-    };
-    readWall();
+    void readWall();
     const clearOnAccountChange = () => {
       accountEpoch.current += 1;
       sequence.current += 1;
@@ -195,8 +231,9 @@ export function MobilePairingPanel({
       setActionNotice("");
       setConfirmRevokeId(null);
       setRelaySignInNeeded(false);
+      setWall(null);
       setReadError(true);
-      readWall();
+      void readWall();
     };
     const refreshOnDevicesChange = () => {
       void load();
@@ -207,10 +244,11 @@ export function MobilePairingPanel({
       active.current = false;
       accountEpoch.current += 1;
       sequence.current += 1;
+      wallSequence.current += 1;
       window.removeEventListener(WALL_CHANGED, clearOnAccountChange);
       window.removeEventListener(DEVICES_CHANGED, refreshOnDevicesChange);
     };
-  }, [load]);
+  }, [load, readWall]);
 
   useEffect(() => {
     if (!invite || invite.expiresAtMs === null) {
@@ -239,17 +277,30 @@ export function MobilePairingPanel({
   };
 
   const handleGenerateCode = async () => {
-    if (busyKey) return;
+    if (busyKey || (accountBoundPairing && (!account || wallLoading))) return;
     const epoch = accountEpoch.current;
     const current = () => active.current && accountEpoch.current === epoch;
     setBusyKey("generate-code");
     setActionError("");
     setActionNotice("");
+    setInvite(null);
+    setCountdownSec(null);
     try {
       let relayFailureReason = "";
+      let relayFailureCode = "";
       try {
         const relayRes = await client.requestRelayCode();
         if (!current()) return;
+        if (accountBoundPairing && relayRes.ok) {
+          const pairingQr = readPairingQr(relayRes, accountScope);
+          if (pairingQr) {
+            setInvite(pairingQr);
+            void load();
+          } else {
+            setActionError(qrUnavailable);
+          }
+          return;
+        }
         if (relayRes.ok && relayRes.code && relayRes.pairing_id) {
           setInvite({
             pairing_id: relayRes.pairing_id,
@@ -265,13 +316,13 @@ export function MobilePairingPanel({
           void load();
           return;
         }
-        const relayCode = String(relayRes.error_code || "").trim().toLowerCase();
-        if (relayCode === "sign_in_required_for_relay") {
+        relayFailureCode = String(relayRes.error_code || "").trim().toLowerCase();
+        if (relayFailureCode === "sign_in_required_for_relay") {
           setRelaySignInNeeded(true);
           relayFailureReason = copy(
             "mobilePairing.relaySignInRequiredShort",
-            "云中继需要登录 KDNA ID",
-            "Cloud relay requires KDNA ID sign-in",
+            "请在两端登录同一个 AIKDNA ID",
+            "Sign in to the same AIKDNA ID on both devices",
           );
         } else {
           relayFailureReason = relayRes.error || relayRes.error_code || "";
@@ -280,6 +331,15 @@ export function MobilePairingPanel({
         relayFailureReason = copy("mobilePairing.relayUnavailable", "云中继暂不可达", "Relay unreachable");
       }
       if (!current()) return;
+      if (accountBoundPairing || relayFailureCode === "pairing_account_verification_required") {
+        if (relayFailureCode === "sign_in_required_for_relay") setActionError(relayFailureReason);
+        else if (relayFailureCode === "pairing_account_verification_required") {
+          setActionError(copy("mobilePairing.accountVerificationUnavailable",
+            "暂时无法核验手机与电脑的 AIKDNA ID。请稍后再试。",
+            "We can’t verify the phone and computer’s AIKDNA ID right now. Try again shortly."));
+        } else setActionError(qrUnavailable);
+        return;
+      }
 
       const localRes = await client.requestLocalCode();
       if (!current()) return;
@@ -321,8 +381,8 @@ export function MobilePairingPanel({
       if (normCode === "sign_in_required_for_relay") {
         return copy(
           "mobilePairing.relayErrorSignInRequired",
-          "云中继与跨设备任务分发需要先登录 KDNA ID；本机局域网配对可继续使用。",
-          "Sign in with KDNA ID to use the cloud relay and remote mobile dispatch. Local LAN pairing remains available.",
+          "请在手机和电脑上登录同一个 AIKDNA ID 后再配对。",
+          "Sign in to the same AIKDNA ID on the phone and computer to pair them.",
         );
       }
       if (normCode === "unwired") {
@@ -419,21 +479,30 @@ export function MobilePairingPanel({
         );
         return;
       }
+      setInvite(previous => previous?.pairing_id === pairingId ? null : previous);
       setPendingIdentityPairing(previous =>
         res.identity_notice === "pending" ? pairingId : previous === pairingId ? null : previous,
       );
       if (res.identity_notice === "sent") {
-        setActionNotice(copy("mobilePairing.identitySent",
+        setActionNotice(accountBoundPairing
+          ? copy("mobilePairing.accountRequestApproved", "已批准配对请求。请在手机上查看结果。",
+              "Pairing request approved. Check the result on your phone.")
+          : copy("mobilePairing.identitySent",
           "核对消息已发往中继。请在手机上核对这台电脑的指纹。",
           "Verification message sent to the relay. Check this computer's fingerprint on your phone."));
       } else if (res.identity_notice === "pending" || res.identity_notice === "unavailable") {
-        setActionError(res.identity_notice === "pending"
-          ? copy("mobilePairing.identityPending",
-              "手机已登记。核对消息暂未发出，可以重试。",
-              "Phone registered. You can retry sending the verification message.")
-          : copy("mobilePairing.identityUnavailable",
-              "手机已登记。请检查中继加密设置，然后重新配对。",
-              "Phone registered. Check relay encryption settings, then pair again."));
+        if (accountBoundPairing) {
+          setActionError(copy("mobilePairing.accountConfirmationUnavailable",
+            "暂时无法向手机确认这次配对。请稍后重试。", "We couldn’t confirm this pairing to your phone. Try again later."));
+        } else {
+          setActionError(res.identity_notice === "pending"
+            ? copy("mobilePairing.identityPending",
+                "手机已登记。核对消息暂未发出，可以重试。",
+                "Phone registered. You can retry sending the verification message.")
+            : copy("mobilePairing.identityUnavailable",
+                "手机已登记。请检查中继加密设置，然后重新配对。",
+                "Phone registered. Check relay encryption settings, then pair again."));
+        }
       } else {
         setActionNotice(approve
           ? copy("mobilePairing.approvedNotice", "已批准该手机配对并登记到本机设备表。", "Approved mobile pairing and registered device.")
@@ -453,12 +522,14 @@ export function MobilePairingPanel({
 
   const handleRevoke = async (deviceId: string) => {
     if (busyKey) return;
+    const epoch = accountEpoch.current;
+    const current = () => active.current && accountEpoch.current === epoch;
     setBusyKey(`revoke:${deviceId}`);
     setActionError("");
     setActionNotice("");
     try {
       const res = await client.revokeDevice(deviceId);
-      if (!active.current) return;
+      if (!current()) return;
       if (!res.ok) {
         setActionError(
           res.error ||
@@ -468,17 +539,19 @@ export function MobilePairingPanel({
       }
       setConfirmRevokeId(null);
       setActionNotice(
-        copy("mobilePairing.revokedNotice", "已撤销该设备，本机旧令牌已立即失效。", "Device revoked and local tokens invalidated immediately."),
+        accountBoundPairing
+          ? copy("mobilePairing.accountUnpaired", "这台电脑已解除与该手机的配对。", "This computer is no longer paired to this phone.")
+          : copy("mobilePairing.revokedNotice", "已撤销该设备，本机旧令牌已立即失效。", "Device revoked and local tokens invalidated immediately."),
       );
       await load();
-      onChanged?.();
+      if (current()) onChanged?.();
     } catch {
-      if (!active.current) return;
+      if (!current()) return;
       setActionError(
         copy("mobilePairing.revokeFailed", "撤销设备失败，请稍后重试。", "Could not revoke device."),
       );
     } finally {
-      if (active.current) setBusyKey(null);
+      if (current()) setBusyKey(null);
     }
   };
 
@@ -495,8 +568,10 @@ export function MobilePairingPanel({
       relayStateNorm === "connected" ||
       relayStateNorm === "online" ||
       relayStateNorm === "ready");
-  const pendingPairings = snapshot?.pending_pairings ?? [];
-  const devices = snapshot?.devices ?? [];
+  const pendingPairings = (snapshot?.pending_pairings ?? []).filter(request =>
+    !accountBoundPairing || Boolean(account && request.account_id === account));
+  const devices = (snapshot?.devices ?? []).filter(device =>
+    !accountBoundPairing || Boolean(account && device.account_id === account));
   const activeDevices = devices.filter((d) => d.state === "active");
   const revokedDevices = devices.filter((d) => d.state !== "active");
   const cloudIdentityAvailable =
@@ -508,41 +583,51 @@ export function MobilePairingPanel({
   const relayNeedsSignIn =
     cloudIdentityAvailable &&
     (relaySignInNeeded ||
-      Boolean(
+      Boolean(accountBoundPairing && !wallLoading && wall?.signed_in === false) ||
+      Boolean(!accountBoundPairing &&
         wall &&
           !wall.signed_in &&
           Boolean(wall.auth_available ?? wall.enabled) &&
           relayConfigured &&
           !relayReady,
       ));
+  const heading = accountBoundPairing
+    ? copy("mobilePairing.connectPhone", "连接手机", "Connect phone")
+    : copy("mobilePairing.title", "伴侣设备配对与审批（Companion Edge · sealed/1）",
+        "Companion Device Pairing (Companion Edge · sealed/1)");
+  const refresh = () => {
+    void load();
+    if (accountBoundPairing) {
+      setRelaySignInNeeded(false);
+      void readWall();
+    }
+  };
+  const qrInvite = accountBoundPairing && !wallLoading && invite?.origin === "account" && invite.account === accountScope
+    ? invite
+    : null;
+  const pendingQr = qrInvite && pendingPairings.some(request => request.pairing_id === qrInvite.pairing_id);
+  const qrExpired = qrInvite && qrInvite.expiresAtMs <= Date.now();
 
   return (
     <section
       className={`mpp-panel ${className}`.trim()}
       data-testid="mobile-pairing-panel"
-      aria-label={copy(
-        "mobilePairing.aria",
-        "伴侣设备配对与审批（Companion Edge · sealed/1）",
-        "Companion Device Pairing (Companion Edge · sealed/1)",
-      )}
+      aria-label={accountBoundPairing ? heading : copy("mobilePairing.aria",
+        "伴侣设备配对与审批（Companion Edge · sealed/1）", "Companion Device Pairing (Companion Edge · sealed/1)")}
     >
       <div className="mpp-head">
         <div className="mpp-head-text">
           <div className="mpp-title-row">
             <Icon name="phone" size={16} />
             <h2 className="mpp-title">
-              {copy(
-                "mobilePairing.title",
-                "伴侣设备配对与审批（Companion Edge · sealed/1）",
-                "Companion Device Pairing (Companion Edge · sealed/1)",
-              )}
+              {heading}
             </h2>
           </div>
           <p className="mpp-sub">
             {copy(
               "mobilePairing.subtitle",
-              "本机设备表是唯一裁决方：配对码只用于发起请求，必须在此处点击「批准」后伴侣设备才会获得凭据。",
-              "This desktop owns the device registry: a pairing code only opens a request, and credentials are issued only after you approve it here.",
+              "请在这台电脑上确认手机配对。需要许可的操作仍会单独询问。",
+              "Confirm phone pairing on this computer. You’ll still be asked to approve individual actions that need permission.",
             )}
           </p>
         </div>
@@ -553,23 +638,23 @@ export function MobilePairingPanel({
             className="mpp-btn mpp-btn-ghost"
             disabled={busyKey !== null}
             data-testid="mobile-pairing-refresh"
-            onClick={() => void load()}
+            onClick={refresh}
           >
             <Icon name="refresh" size={12} />
             <span>{copy("mobilePairing.refresh", "刷新", "Refresh")}</span>
           </button>
 
-          <button
+          {snapshot && (!accountBoundPairing || Boolean(account && !wallLoading && !relayNeedsSignIn)) && <button
             type="button"
             className="mpp-btn mpp-btn-primary"
             disabled={busyKey !== null}
             data-testid="mobile-generate-code-btn"
             onClick={() => void handleGenerateCode()}
           >
-            {busyKey === "generate-code"
-              ? copy("mobilePairing.generating", "正在出码…", "Issuing…")
+            {busyKey === "generate-code" ? copy("mobilePairing.generating", "正在出码…", "Issuing…") : accountBoundPairing
+              ? copy("mobilePairing.useSameAccount", "使用同一账号配对", "Pair using the same account")
               : copy("mobilePairing.generateCode", "生成配对邀请码", "Generate pairing code")}
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -579,14 +664,14 @@ export function MobilePairingPanel({
           <button
             type="button"
             className="mpp-btn mpp-btn-ghost"
-            onClick={() => void load()}
+            onClick={refresh}
           >
             {copy("mobilePairing.refresh", "刷新", "Refresh")}
           </button>
         </p>
       ) : snapshot === null ? (
         <p className="mpp-empty">
-          {copy("mobilePairing.loading", "正在读取本机设备与身份指纹…", "Loading devices and desktop fingerprint…")}
+          {copy("mobilePairing.loading", "正在读取手机配对状态…", "Loading phone pairing status…")}
         </p>
       ) : (
         <>
@@ -607,8 +692,26 @@ export function MobilePairingPanel({
             </button>
           )}
 
-          {/* 1. Desktop stable identity fingerprint & relay health */}
-          <div className="mpp-section" data-testid="mobile-identity-section">
+          {accountBoundPairing && !relayNeedsSignIn && (
+            <div className="mpp-section" data-testid="mobile-pairing-account" role="status">
+              {wallLoading ? copy("account.loading", "正在读取账号状态…", "Loading account status…")
+                : !account && !cloudIdentityAvailable ? copy("mobilePairing.accountPairingUnavailable",
+                    "此版本暂未提供 AIKDNA ID 手机配对。你可以继续在本机使用 Work。",
+                    "This edition doesn’t currently offer AIKDNA ID phone pairing. You can keep using Work on this device.")
+                : !account ? copy("mobilePairing.accountStatusUnavailable", "暂时无法确认当前 AIKDNA ID。请刷新后重试。",
+                    "The current AIKDNA ID couldn’t be confirmed. Refresh and try again.")
+                : <>
+                  <h3 className="mpp-section-title">{wall?.email_masked
+                    ? copy("mobilePairing.currentAccount", "当前 AIKDNA ID（{{account}}）", "Current AIKDNA ID ({{account}})", { account: wall.email_masked })
+                    : copy("mobilePairing.currentAccountTitle", "当前 AIKDNA ID", "Current AIKDNA ID")}</h3>
+                  <p className="mpp-empty">{copy("mobilePairing.retainAccount",
+                    "Work 会保留当前登录。请在 aikdna App 使用同一个账号。",
+                    "Work keeps you signed in. Use the same account in the aikdna app.")}</p>
+                </>}
+            </div>
+          )}
+
+          {!accountBoundPairing && <div className="mpp-section" data-testid="mobile-identity-section">
             <h3 className="mpp-section-title">
               {copy("mobilePairing.fingerprintTitle", "本机稳定身份指纹", "Desktop identity fingerprint")}
             </h3>
@@ -688,40 +791,45 @@ export function MobilePairingPanel({
               )}
             </div>
 
-            {relayNeedsSignIn && (
-              <div className="mpp-signin-card" data-testid="mobile-relay-signin-card" role="note">
-                <div className="mpp-signin-body">
-                  <strong className="mpp-signin-title">
-                    {copy(
-                      "mobilePairing.signInCardTitle",
-                      "跨设备配对与远程协同需要 KDNA ID",
-                      "KDNA ID required for cross-device pairing & relay",
-                    )}
-                  </strong>
-                  <p className="mpp-signin-desc">
-                    {copy(
-                      "mobilePairing.signInCardDesc",
-                      "登录可选的 KDNA ID 即可通过加密中继配对伴侣设备（Companion Edge · sealed/1）并远程分发任务。单机本地工作与局域网配对无需登录。",
-                      "Sign in with an optional KDNA ID to pair companion devices over the encrypted Companion Edge (sealed/1) relay and dispatch remote work. Single-machine local work and LAN pairing need no sign-in.",
-                    )}
-                  </p>
-                </div>
-                {onOpenAccountSettings && (
-                  <button
-                    type="button"
-                    className="mpp-btn mpp-btn-primary"
-                    data-testid="mobile-relay-signin-btn"
-                    onClick={onOpenAccountSettings}
-                  >
-                    {copy("mobilePairing.signInCardAction", "前往登录 KDNA ID", "Sign in with KDNA ID")}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+          </div>}
 
-          {/* 2. Active one-time pairing code (rendered in <code>, ZERO textbox inputs) */}
-          {invite && (
+          {relayNeedsSignIn && (
+            <div className="mpp-signin-card" data-testid="mobile-relay-signin-card" role="note">
+              <div className="mpp-signin-body">
+                <strong className="mpp-signin-title">
+                  {copy("mobilePairing.signInCardTitle", "手机配对需要 AIKDNA ID", "AIKDNA ID required for phone pairing")}
+                </strong>
+                <p className="mpp-signin-desc">
+                  {copy("mobilePairing.signInCardDesc",
+                    "即使在同一个 Wi-Fi 下，手机和电脑也须登录同一个 AIKDNA ID。本机使用 Work 可以免登录。",
+                    "Sign in to the same AIKDNA ID on your phone and computer, even when they share Wi-Fi. You can use Work on this computer without signing in.")}
+                </p>
+              </div>
+              {onOpenAccountSettings && (
+                <button type="button" className="mpp-btn mpp-btn-primary"
+                  data-testid="mobile-relay-signin-btn" onClick={onOpenAccountSettings}>
+                  {copy("mobilePairing.signInCardAction", "登录 AIKDNA ID", "Sign in with AIKDNA ID")}
+                </button>
+              )}
+            </div>
+          )}
+          {qrInvite && <div className="mpp-section" data-testid="mobile-pairing-qr-section">
+            {pendingQr ? <p role="status">{copy("mobilePairing.qrApprovalPending", "已收到手机请求，请在下方确认。",
+              "Phone request received. Confirm it below.")}</p> : !qrExpired ? <>
+              <h3 className="mpp-section-title">{copy("mobilePairing.qrTitle", "用 aikdna App 扫码配对", "Scan with the aikdna app to pair")}</h3>
+              <img className="mpp-pairing-qr" data-testid="mobile-pairing-qr" src={qrInvite.image}
+                width={176} height={176} alt={copy("mobilePairing.qrAlt", "手机配对二维码", "Phone pairing QR code")}
+                onError={() => {
+                  setInvite(previous => previous === qrInvite ? null : previous);
+                  setActionError(qrUnavailable);
+                }} />
+              {countdownSec !== null && <p className="mpp-row-meta" data-testid="mobile-pairing-qr-countdown">
+                {copy("mobilePairing.expiresIn", "剩余有效：{{time}}", "Expires in {{time}}", { time: formatCountdown(countdownSec) })}
+              </p>}
+            </> : <p role="status">{copy("mobilePairing.expired", "已过期，请重新生成", "Expired — generate a new code")}</p>}
+          </div>}
+
+          {!accountBoundPairing && invite && invite.origin !== "account" && (
             <div className="mpp-section" data-testid="mobile-pairing-code-section">
               <div className="mpp-code-card">
                 <div className="mpp-code-top">
@@ -835,7 +943,7 @@ export function MobilePairingPanel({
                         <div className="mpp-row-name">
                           <span>{req.device_name || copy("mobilePairing.unnamedDevice", "未命名设备", "Unnamed device")}</span>
                           {req.platform && <span className="mpp-pill">{req.platform}</span>}
-                          {req.origin && (
+                          {!accountBoundPairing && req.origin && (
                             <span className="mpp-pill">
                               {req.origin === "relay"
                                 ? copy("mobilePairing.viaRelay", "经云中继", "Via relay")
@@ -843,11 +951,11 @@ export function MobilePairingPanel({
                             </span>
                           )}
                         </div>
-                        <span className="mpp-row-meta">
+                        {!accountBoundPairing && <span className="mpp-row-meta">
                           {copy("mobilePairing.requestIdMeta", "请求单号：{{id}}", "Request: {{id}}", {
                             id: req.pairing_id,
                           })}
-                        </span>
+                        </span>}
                       </div>
 
                       <div className="mpp-row-actions">
@@ -904,17 +1012,24 @@ export function MobilePairingPanel({
                     >
                       <div className="mpp-row-main">
                         <div className="mpp-row-name">
-                          <span>{dev.display_name || dev.device_id}</span>
+                          <span>{dev.display_name || (accountBoundPairing
+                            ? copy("mobilePairing.unnamedDevice", "未命名设备", "Unnamed device") : dev.device_id)}</span>
                           {dev.platform && <span className="mpp-pill">{dev.platform}</span>}
                           <span className="mpp-pill mpp-pill-ok">
-                            {copy("mobilePairing.statePaired", "已配对", "Paired")}
+                            {accountBoundPairing ? copy("mobilePairing.accountRegistered", "已登记", "Registered")
+                              : copy("mobilePairing.statePaired", "已配对", "Paired")}
                           </span>
                         </div>
-                        <span className="mpp-row-meta">
+                        {!accountBoundPairing && <span className="mpp-row-meta">
                           {copy("mobilePairing.deviceIdMeta", "设备标识：{{id}}", "Device ID: {{id}}", {
                             id: dev.device_id,
                           })}
-                        </span>
+                        </span>}
+                        {accountBoundPairing && isConfirming && <p className="mpp-row-meta">
+                          {copy("mobilePairing.accountUnpairHint",
+                            "解除后，手机将无法通过这次配对访问此电脑。Work 会保持登录，你可以继续使用本地文件和资产。",
+                            "This phone will lose access through this pairing. Work will stay signed in, and you can keep using local files and assets.")}
+                        </p>}
                       </div>
 
                       <div className="mpp-row-actions">
@@ -937,7 +1052,9 @@ export function MobilePairingPanel({
                             >
                               {isBusy
                                 ? copy("mobilePairing.revoking", "撤销中…", "Revoking…")
-                                : copy("mobilePairing.confirmRevoke", "确认撤销", "Confirm revoke")}
+                                : accountBoundPairing
+                                  ? copy("mobilePairing.accountUnpairConfirm", "确认解除配对", "Confirm unpairing")
+                                  : copy("mobilePairing.confirmRevoke", "确认撤销", "Confirm revoke")}
                             </button>
                           </>
                         ) : (
@@ -948,7 +1065,8 @@ export function MobilePairingPanel({
                             data-testid={`mobile-revoke-${dev.device_id}`}
                             onClick={() => setConfirmRevokeId(dev.device_id)}
                           >
-                            {copy("mobilePairing.revoke", "撤销", "Revoke")}
+                            {accountBoundPairing ? copy("mobilePairing.accountUnpair", "解除配对", "Unpair")
+                              : copy("mobilePairing.revoke", "撤销", "Revoke")}
                           </button>
                         )}
                       </div>
@@ -964,12 +1082,14 @@ export function MobilePairingPanel({
                   >
                     <div className="mpp-row-main">
                       <div className="mpp-row-name">
-                        <span>{dev.display_name || dev.device_id}</span>
+                        <span>{dev.display_name || (accountBoundPairing
+                          ? copy("mobilePairing.unnamedDevice", "未命名设备", "Unnamed device") : dev.device_id)}</span>
                         <span className="mpp-pill">
-                          {copy("mobilePairing.stateRevoked", "已撤销", "Revoked")}
+                          {accountBoundPairing ? copy("mobilePairing.accountUnpairedState", "已解除配对", "Unpaired")
+                            : copy("mobilePairing.stateRevoked", "已撤销", "Revoked")}
                         </span>
                       </div>
-                      <span className="mpp-row-meta">{dev.device_id}</span>
+                      {!accountBoundPairing && <span className="mpp-row-meta">{dev.device_id}</span>}
                     </div>
                   </li>
                 ))}

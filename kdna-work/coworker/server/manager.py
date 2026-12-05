@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 import contextlib
-from copy import copy, deepcopy
 import hashlib
 import json
 import logging
@@ -23,13 +22,15 @@ import subprocess
 import threading
 import time
 import uuid
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import replace
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
+from sqlite3 import Error as ConversationStoreError
 from types import SimpleNamespace
 from typing import Any, Optional
+from urllib.parse import quote, urlencode, urlsplit
 
 from ..agent import build_engine
 from ..agents import get_agent
@@ -38,7 +39,7 @@ from ..connections import (
     SessionConnectionStore,
     effective as effective_connections,
 )
-from ..inbox import KIND_NOTIFICATION, STATE_RESOLVED, InboxItem, InboxStore, args_preview
+from ..inbox import KIND_APPROVAL, KIND_NOTIFICATION, STATE_RESOLVED, InboxItem, InboxStore, args_preview
 from ..inbox_routing import InboxRouting
 from ..inbox_transport import SOURCE_MOBILE, SOURCE_ORIGIN, InboxTransport, TransportRoute
 from ..interactions import choice_question
@@ -85,6 +86,7 @@ from ..task_judgment import (
 from ..task_runner import TaskRunner
 from ..tasks import (
     FILE_OPERATION_DENIED_NOTE,
+    CODE_DUPLICATE_TASK,
     CODE_MALFORMED_TASK,
     STATE_CANCELLED,
     STATE_RUNNING,
@@ -105,11 +107,19 @@ from ..tasks import (
     task_result_view,
     task_session_id,
 )
+from ..edge.judgment_authorization import (
+    MobileJudgmentAuthorization,
+    MobileJudgmentProvider,
+    has_mobile_judgment_authorization,
+    workspace_identity,
+)
 from ..edge.keys import EdgeKeyError
 from ..edge.service import EdgeService
 from ..edge.sealed import SealedRefused
+from ..edge.write_approval import FileCreateSnapshot, WriteApproval, write_approval_payload
 from ..edge.wire import is_sealed
 from ..personas.registry import set_registry as set_persona_registry
+from ..product_config import packaged_companion_disabled
 from ..selfwake import WakeStore
 from ..mentions import MentionSessionStore
 from ..subscriptions import ChannelBuffer, SubscriptionStore
@@ -474,6 +484,9 @@ class SessionManager:
         # personal .kdna assets — strictly in-memory, never persisted or logged,
         # popped on first consumption or task cancellation.
         self._ephemeral_task_credentials: dict[str, dict[str, Any]] = {}
+        self._mobile_judgment_authorizations: dict[str, MobileJudgmentAuthorization] = {}
+        self._mobile_judgment_executions: dict[str, MobileJudgmentAuthorization] = {}
+        self._detach_mobile_account_listener = self.assistant_access.listen(self._discard_stale_mobile_authorizations)
         # 阶段 11 recoverability: one store per home, shared by every engine this manager
         # builds (snapshots + trash live under the state dir, never in a workspace). The
         # store is lazy — nothing is written until the first snapshot/delete.
@@ -562,6 +575,7 @@ class SessionManager:
         # Built here but *not* exercised unless `KDNWORK_EDGE_MODE=sealed`: the ring is created
         # lazily, so a plain-mode desktop mints no edge key at all.
         self.edge = EdgeService(registry=self.devices)
+        self._companion_write_approvals: dict[str, WriteApproval] = {}
         # R2: the pairing pre-channel's rate cap. A pairing hint is a prompt to a human, so the
         # cap is about how often the owner can be asked, not about a protocol limit.
         self._pairing_limiter = PairingHintLimiter()
@@ -1037,11 +1051,13 @@ class SessionManager:
         # with the workspace's current active capsule. The runner precomputes it on a
         # worker thread; direct opens resolve it here. Legacy tasks (no binding) pass
         # None and keep the old activation behavior.
-        if task_kdna_context is None and session_id.startswith(TASK_SESSION_PREFIX):
-            task_id = session_id[len(TASK_SESSION_PREFIX):]
-            task_record = self.tasks.get(task_id)
-            if task_record is not None and task_record.judgment_binding is not None:
-                task_kdna_context = self.prepare_task_kdna_context(task_id)
+        task_record = (self.tasks.get(session_id[len(TASK_SESSION_PREFIX):])
+                       if session_id.startswith(TASK_SESSION_PREFIX) else None)
+        mobile_judgment = task_record is not None and has_mobile_judgment_authorization(task_record)
+        if task_kdna_context is None and task_record is not None and task_record.judgment_binding is not None:
+            if mobile_judgment and task_record.state not in TERMINAL_STATES:
+                return None  # Only the owning TaskRunner can construct the selected live engine.
+            task_kdna_context = self.prepare_task_kdna_context(task_record.task_id)
 
         record = self.session_store.load(session_id)
         is_new_session = record is None
@@ -1206,9 +1222,15 @@ class SessionManager:
             or self.assistant_tasks.for_session(session_id)
         )
         from ..hooks import HookRegistry
+        provider = (self.assistant_project_runtime.provider(_project_permit) if _project_permit else
+                    self.assistant_runtime.provider(_assistant_permit) if _assistant_permit else self.provider)
+        selected_meta = (task_kdna_context or {}).get("meta") or {}
+        if mobile_judgment and selected_meta.get("protected"):
+            provider = MobileJudgmentProvider(provider, selected_meta["target_provider"], selected_meta["target_model"])
         engine = build_engine(
             agent=ag,
             **({"hook_registry": HookRegistry()} if private_actor else {}),
+            **({"small_model": "", "vision_model": ""} if isinstance(provider, MobileJudgmentProvider) else {}),
             **(
                 {
                     "dual_model_routing": False,
@@ -1223,8 +1245,7 @@ class SessionManager:
             workspace=ws,
             model=model,
             mode=mode,
-            provider=(self.assistant_project_runtime.provider(_project_permit) if _project_permit else
-                      self.assistant_runtime.provider(_assistant_permit) if _assistant_permit else self.provider),
+            provider=provider,
             unattended=bool(_assistant_permit),
             # 阶段 17j: the desktop "Unattended" toggle already routes this session's prompts to
             # the Inbox (app.py passes the mode-aware approver). The permission engine needs the
@@ -2146,23 +2167,70 @@ class SessionManager:
         async def approve(request):
             if self.assistant_project_runtime.protected_session(session_id):
                 self.assistant_project_runtime.check_prompt(session_id)
+            task = None
+            if (self.edge.enabled and request.tool_name == "write_file"
+                    and not getattr(request, "reconfirmation", None)):
+                task = self._mobile_origin_task(session_id)
+            data = self.approval_prompt_data(session_id, request)
+            if task is not None:
+                data["companion_write_approval"] = True
             item = self.inbox.add_approval(
                 session_id,
                 f"Run `{request.tool_name}`?",
                 body=_approval_body(request),
                 inbox=self.inbox_routing.route_for(session_id, agent),
                 tool_call_id=getattr(request, "tool_call_id", None),
-                data=self.approval_prompt_data(session_id, request),
+                data=data,
             )
-            if item.state == "pending":
-                self.persist_session(session_id)
-                await self.publish_prompt(item)
-                self.notify_data_changed("inbox")
-                await self.mirror_inbox_item(item)
-            resolution = await self._wait_owned_inbox(item)
+            offer = self._offer_companion_write(item, request, task)
+            try:
+                if item.state == "pending":
+                    self.persist_session(session_id)
+                    await self.publish_prompt(item)
+                    self.notify_data_changed("inbox")
+                    await self.mirror_inbox_item(item)
+                resolution = await self._wait_owned_inbox(item)
+            finally:
+                if offer is not None and self._companion_write_approvals.get(item.id) is offer:
+                    self._companion_write_approvals.pop(item.id)
+            if item.resolved_via == "mobile" and item.data.get("companion_write_approval") is True:
+                if (resolution != "once" or offer is None or offer.remaining() <= 0
+                        or item.resolved_by_device != offer.device_id or item.revision != offer.revision
+                        or not self.devices.is_active(offer.device_id)):
+                    return ApprovalOutcome.DENY
+                request.companion_write = offer
             return self.approval_outcome(resolution, request, session_id)
 
         return approve
+
+    def _mobile_origin_task(self, session_id: str) -> TaskRecord | None:
+        if not session_id.startswith(TASK_SESSION_PREFIX):
+            return None
+        task_id = session_id.removeprefix(TASK_SESSION_PREFIX)
+        task = self.tasks.get(task_id)
+        if (task is not None and task.session_id == session_id and task.source == TASK_SOURCE_MOBILE
+                and task.device_id and not self.tasks.is_assistant(task_id)):
+            return task
+        return None
+
+    def _offer_companion_write(self, item: InboxItem, request, task: TaskRecord | None) -> WriteApproval | None:
+        if (task is None or task.state != STATE_RUNNING or task.task_id not in self.task_runner.running()
+                or item.state != "pending" or not item.tool_call_id
+                or item.data.get("companion_write_approval") is not True
+                or item.id in self._companion_write_approvals):
+            return None
+        device = self.devices.get(task.device_id)
+        engine = self._engines.get(item.session_id)
+        if (device is None or device.state != STATE_ACTIVE or device.account_id != self._wall_account_id()
+                or self.edge.peer_bundle(device.device_id) is None or engine is None or engine.approvals is None
+                or not FileCreateSnapshot.supports_tool(engine.registry.get(request.tool_name))):
+            return None
+        snapshot = FileCreateSnapshot.capture(engine.permissions, request.arguments)
+        if snapshot is None:
+            return None
+        offer = WriteApproval.issue(device.device_id, item.revision, snapshot)
+        self._companion_write_approvals[item.id] = offer
+        return offer
 
     def inbox_directory_requester(self, session_id: str, agent: str):
         async def request(args, tool_call_id=None):
@@ -2363,6 +2431,18 @@ class SessionManager:
         again. The resume still claims the session through the same running/idle guard, so it
         never overlaps another turn and never runs twice."""
         item = self.inbox.get(item_id)
+        if (item is not None and item.state == "pending" and item.data.get("companion_write_approval") is True
+                and resolution not in ("deny", "denied", "no", "reject", "rejected") and via != "mobile"
+                and self.requires_verified_mobile_account()):
+            offer = self._companion_write_approvals.get(item_id)
+            device = self.devices.get(offer.device_id) if offer is not None else None
+            if device is None or await asyncio.to_thread(self.authorize_companion_account, device):
+                return False
+            task = self._mobile_origin_task(item.session_id)
+            receipt = ((task.judgment_binding if task else None) or {}).get("protected_authorization") or {}
+            digest = receipt.get("protected_asset_sha256")
+            if digest and not await asyncio.to_thread(self._companion_asset_active, device, digest):
+                return False
         if item is not None and self.assistant_project_runtime.protected_session(item.session_id):
             self.assistant_project_runtime.check_reply(item, via=via, device_id=device_id)
         elif item is not None and self.assistant_tasks.for_session(item.session_id):
@@ -2391,7 +2471,8 @@ class SessionManager:
             ok = self.inbox.resolve(item_id, resolution, actor=actor, via=via, device_id=device_id)
             if item is not None:
                 self._record_inbox_audit(
-                    action=self._inbox_action(resolution), item_id=str(item_id or ""),
+                    action=("approve" if item.data.get("companion_write_approval") is True and resolution == "once"
+                            else self._inbox_action(resolution)), item_id=str(item_id or ""),
                     session_id=sid, resolution=str(resolution or ""),
                     device_id=str(device_id or ""), device_name=str(actor or "") if via == "mobile" else "",
                     via=str(via or "in_app"), result="ok" if ok else "lost_race",
@@ -3992,7 +4073,9 @@ class SessionManager:
             }
         return sorted(out.values(), key=lambda row: row["modified_at"] or 0, reverse=True)[:80]
 
-    def checked_task_artifact(self, session_id: str, path: str) -> dict[str, Any]:
+    def checked_task_artifact(
+        self, session_id: str, path: str, *, dispatch_write_window: tuple[float, float] | None = None,
+    ) -> dict[str, Any]:
         unavailable = {
             "ok": False, "code": "task_artifact_version_unknown",
             "error": "This task's file version could not be verified. Open Files to view the current workspace.",
@@ -4004,6 +4087,8 @@ class SessionManager:
         if source is None:
             return unavailable
         record, root, roots, candidates = source
+        if dispatch_write_window is not None:
+            roots = (root,)
         target = history_target(root, path, roots)
         if target is None:
             return unavailable
@@ -4011,6 +4096,12 @@ class SessionManager:
             write = candidate.write
             if write is None or write.target != str(target):
                 continue
+            if dispatch_write_window is not None:
+                start, finish = dispatch_write_window
+                # Companion readback is limited to the small Markdown file this dispatch wrote.
+                if (write.tool != "write_file" or not start <= write.at <= finish
+                        or write.length is None or write.length > 64 * 1024):
+                    break
             raw = historical_artifact_bytes(target=target, write=write, roots=roots,
                                             recovery=self.recovery, messages=record.messages)
             if raw is not None:
@@ -5914,6 +6005,7 @@ class SessionManager:
         from ..config import load_config
 
         cloud_config = load_config()
+        phone_disabled = packaged_companion_disabled()
 
         def _relay_token() -> str:
             prof = self.secrets.get("relay:default") or {}
@@ -5925,10 +6017,11 @@ class SessionManager:
             from ..connectors.relay_client import RelayHub
 
             relay_hub = RelayHub(relay_ws_url, _relay_token)
-            relay_hub.register("mobile", self._on_mobile_frame)
+            if not phone_disabled:
+                relay_hub.register("mobile", self._on_mobile_frame)
         mobile_ws_url = getattr(cloud_config, "mobile_relay_ws_url", "") or None
         mobile_relay_hub = None
-        if mobile_ws_url:
+        if mobile_ws_url and not phone_disabled:
             from ..connectors.relay_client import RelayHub
 
             mobile_relay_hub = RelayHub(mobile_ws_url, self._mobile_relay_token)
@@ -6337,6 +6430,11 @@ class SessionManager:
         })
 
     async def aclose(self) -> None:
+        self._detach_mobile_account_listener()
+        for authorization in (*self._mobile_judgment_authorizations.values(), *self._mobile_judgment_executions.values()):
+            authorization.discard()
+        self._mobile_judgment_authorizations.clear()
+        self._mobile_judgment_executions.clear()
         self.stop_library_watcher()
         await self.assistant_project_runtime.close()
         await self.assistant_runtime.close()
@@ -6804,6 +6902,12 @@ class SessionManager:
         """
         if self.assistant_project_runtime.protected_session(item.session_id):
             return []
+        if item.data.get("companion_write_approval") is True:
+            offer = self._companion_write_approvals.get(item.id)
+            if offer is None or offer.remaining() <= 0 or not self.devices.is_active(offer.device_id):
+                return []
+            return [TransportRoute(channel="mobile", target=offer.device_id, source=SOURCE_MOBILE,
+                                   inbox=item.inbox)]
         bound = self.assistant_tasks.for_session(item.session_id)
         if bound:
             try:
@@ -6895,6 +6999,86 @@ class SessionManager:
         except Exception:  # noqa: BLE001 — an unreadable wall is "no account", not a crash
             return ""
 
+    @staticmethod
+    def requires_verified_mobile_account() -> bool:
+        """Product phone pairing uses the account-bound relay even on the same Wi-Fi."""
+        from ..account_wall import cloud_signin_enabled
+        from ..product_config import load_product_config
+
+        return cloud_signin_enabled() or load_product_config()["companionEdge"]["mode"] in {
+            "enabled", "account_gated",
+        }
+
+    @staticmethod
+    def _unverified_pairing() -> dict[str, Any]:
+        return {"ok": False, "code": "pairing_account_verification_required",
+                "error": "Pairing requires a relay that verifies the same AIKDNA ID on both devices."}
+
+    @staticmethod
+    def _companion_account_session():
+        from ..account_wall import companion_account_session
+
+        return companion_account_session()
+
+    def _verify_online_companion_session(self, expected) -> str:
+        from ..account_wall import refresh
+
+        if expected is None or self._companion_account_session() != expected:
+            return "work_account_session_changed"
+        checked = refresh("manual")
+        if checked.get("error") == "session_revoked":
+            self.retire_companion_session(expected.binding)
+            self.assistant_access.invalidate()
+            self.notify_data_changed("wall")
+            return "work_account_session_revoked"
+        if self._companion_account_session() != expected:
+            return "work_account_session_changed"
+        return "" if checked.get("ok") is True and checked.get("refreshed") is True else "work_account_check_unavailable"
+
+    def authorize_companion_account(self, device) -> str:
+        if not self.requires_verified_mobile_account():
+            return ""
+        session = self._companion_account_session()
+        if not self._companion_device_matches_session(device, session):
+            return "work_account_session_changed"
+        refusal = self._verify_online_companion_session(session)
+        if refusal:
+            return refusal
+        link_state = self._companion_access_state(session, device)
+        if link_state == "revoked":
+            self._retire_companion_devices([device.device_id], reason="companion_unpaired")
+            return "device_revoked"
+        return "" if link_state == "active" else "work_account_check_unavailable"
+
+    @staticmethod
+    def _companion_device_matches_session(device, session) -> bool:
+        return (device is not None and session is not None and device.state == STATE_ACTIVE
+                and device.work_account_binding == session.binding and device.account_id == session.account_id)
+
+    def retire_companion_session(self, binding: str) -> None:
+        """Deny this Work session's devices before cancelling its unfinished remote tasks."""
+        if not binding:
+            return
+        revoked = [device.device_id for device in self.devices.active_devices()
+                   if device.work_account_binding == binding]
+        self._retire_companion_devices(revoked, reason="work_account_session_ended")
+
+    def _retire_companion_devices(self, device_ids: list[str], *, reason: str) -> None:
+        for device_id in device_ids:
+            self.devices.revoke(device_id, reason=reason)
+        self.notify_data_changed("devices")
+        loop = self._event_loop
+        if device_ids and loop is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(lambda: loop.create_task(self._settle_retired_companion_devices(device_ids, reason)))
+            except RuntimeError:
+                if not loop.is_closed():
+                    raise
+
+    async def _settle_retired_companion_devices(self, device_ids: list[str], reason: str) -> None:
+        for device_id in device_ids:
+            await self.revoke_device(device_id, reason=reason)
+
     def device_snapshot(self) -> dict[str, Any]:
         """The desktop's device surface: registry + pending pairing requests + relay health.
 
@@ -6906,6 +7090,7 @@ class SessionManager:
             **self.devices.snapshot(),
             "relay": self.mobile_relay.status(),
             "edge": self.edge.status(),
+            "requires_verified_account": self.requires_verified_mobile_account(),
         }
 
     def capabilities(self, *, auth_status: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -6959,6 +7144,8 @@ class SessionManager:
     def _outbound_hub(self) -> Any:
         """Where mobile frames go: the dedicated mobile relay socket when one is configured,
         else the shared Slack/GitHub socket (development and tests), else nothing."""
+        if packaged_companion_disabled():
+            return None
         return self._mobile_relay_hub or self._relay_hub
 
     def _mobile_relay_token(self) -> str:
@@ -7080,8 +7267,15 @@ class SessionManager:
         token = self._mobile_relay_token()
         if token:
             request.add_header("Authorization", f"Bearer {token}")
+        class NoRelayRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *_args, **_kwargs):
+                return None
+
+        open_request = urllib.request.urlopen
+        if self.requires_verified_mobile_account():
+            open_request = urllib.request.build_opener(NoRelayRedirect).open
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with open_request(request, timeout=timeout) as response:
                 body = json.loads(response.read().decode("utf-8") or "{}")
                 return int(response.status), body if isinstance(body, dict) else {}
         except urllib.error.HTTPError as exc:
@@ -7103,13 +7297,33 @@ class SessionManager:
         """
         account_id = self._wall_account_id()
         relay_url = self._relay_base()
+        require_verified_account = self.requires_verified_mobile_account()
+        account_session = self._companion_account_session() if require_verified_account else None
+        if require_verified_account and (account_session is None or account_session.account_id != account_id
+                                         or urlsplit(relay_url).scheme != "https"):
+            return self._unverified_pairing()
+        challenge: dict[str, Any] = {"account_id": account_id}
+        if account_session is not None:
+            if await asyncio.to_thread(self._verify_online_companion_session, account_session):
+                return self._unverified_pairing()
+            challenge["require_verified_account"] = True
+            challenge["desktop_session_id"] = account_session.session_id
         status, payload = await asyncio.to_thread(
             self._relay_http,
             "/pairing/challenges",
-            payload={"account_id": account_id},
+            payload=challenge,
             base=relay_url,
         )
         ok = status == 200 and bool(payload.get("ok"))
+        if require_verified_account:
+            if (not ok or payload.get("account_verification") != "required"
+                    or payload.get("account_id") != account_id or self._companion_account_session() != account_session):
+                return self._unverified_pairing()
+            invite = await self._verified_pairing_qr(relay_url, payload)
+            if invite is None or self._companion_account_session() != account_session:
+                return self._unverified_pairing()
+            self.notify_data_changed("devices")
+            return invite
         self._record_inbox_audit(
             action="pair",
             pairing_id=str(payload.get("pairing_id") or ""),
@@ -7121,6 +7335,57 @@ class SessionManager:
             self.notify_data_changed("devices")
             return {**payload, "ok": True, "relay_url": relay_url, "account_id": account_id}
         return {**payload, "ok": False}
+
+    async def _verified_pairing_qr(self, relay_url: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+        """Bring the verified relay's short-lived QR image into the local WebView."""
+        import base64
+        import httpx
+        from ..edge.pairing import classify_pairing_id, PAIRING_FORMAT_HEX32
+
+        pairing_id = payload.get("pairing_id")
+        expires_at = payload.get("expires_at")
+        remote_image = payload.get("pairing_qr_url")
+        if (classify_pairing_id(pairing_id) != PAIRING_FORMAT_HEX32
+                or not isinstance(expires_at, str) or not isinstance(remote_image, str)):
+            return None
+        try:
+            deadline = datetime.fromisoformat(expires_at)
+            remaining = (deadline - datetime.now(timezone.utc)).total_seconds()
+            base = urlsplit(relay_url)
+            target = urlsplit(remote_image)
+            if (not 0 < remaining <= 600 or target.scheme != "https" or "@" in target.netloc
+                    or target.netloc.lower() != base.netloc.lower() or target.fragment):
+                return None
+            image = bytearray()
+            async with httpx.AsyncClient(follow_redirects=False, timeout=5) as http:
+                async with http.stream("GET", remote_image, headers={"Accept": "image/png"}) as response:
+                    if response.status_code != 200 or response.headers.get("content-type", "").split(";")[0] != "image/png":
+                        return None
+                    async for chunk in response.aiter_bytes():
+                        if len(image) + len(chunk) > 65_536:
+                            return None
+                        image.extend(chunk)
+            if deadline <= datetime.now(timezone.utc) or not image.startswith(b"\x89PNG\r\n\x1a\n"):
+                return None
+        except (httpx.HTTPError, ValueError, TypeError):
+            return None
+        return {"ok": True, "pairing_id": pairing_id, "expires_at": expires_at,
+                "pairing_qr_image": "data:image/png;base64," + base64.b64encode(image).decode("ascii")}
+
+    async def _pending_pairing_account_verified(self, pairing_id: str, account_id: str, public_key: str) -> bool:
+        relay_url = self._relay_base()
+        session = self._companion_account_session()
+        if session is None or session.account_id != account_id or not public_key or urlsplit(relay_url).scheme != "https":
+            return False
+        status, proof = await asyncio.to_thread(
+            self._relay_http,
+            f"/pairing/requests/{quote(pairing_id, safe='')}/account",
+            base=relay_url,
+        )
+        return (status == 200 and proof.get("ok") is True and proof.get("account_verified") is True
+                and proof.get("pairing_id") == pairing_id and proof.get("account_id") == account_id
+                and proof.get("desktop_session_id") == session.session_id and proof.get("public_key") == public_key
+                and not await asyncio.to_thread(self._verify_online_companion_session, session))
 
     async def start_mobile_relay(self) -> dict[str, Any]:
         """Open the mobile relay socket and install its trust anchor (R4/R5 minimal).
@@ -7137,6 +7402,10 @@ class SessionManager:
                 "code": "unwired",
                 "error": "移动中继未配置（mobile_relay_ws_url 为空）",
             }
+        if self.requires_verified_mobile_account() and await asyncio.to_thread(
+            self._verify_online_companion_session, self._companion_account_session(),
+        ):
+            return self._unverified_pairing()
         opened = await hub.start()
         if not opened:
             return {
@@ -7161,6 +7430,8 @@ class SessionManager:
     def begin_device_pairing(self) -> dict[str, Any]:
         """Mint a pairing challenge the desktop displays (QR / short code). The code is returned
         once and never stored — only its salted hash is."""
+        if self.requires_verified_mobile_account():
+            return self._unverified_pairing()
         out = self.devices.begin_pairing(account_id=self._wall_account_id())
         if out.get("ok"):
             self._record_inbox_audit(
@@ -7187,6 +7458,8 @@ class SessionManager:
         approve. That is the design's "只有配对码拿不到 token" (A6), enforced here rather than
         promised in prose.
         """
+        if self.requires_verified_mobile_account():
+            return self._unverified_pairing()
         out = self.devices.submit_pairing(
             pairing_id=pairing_id,
             code=code,
@@ -7213,19 +7486,28 @@ class SessionManager:
         """The owner's decision. Approval registers the device locally and tells the cloud."""
         pairing = self.devices.get_pairing(pairing_id)
         relay_pairing = pairing if pairing and pairing["origin"] == ORIGIN_RELAY else None
-        if relay_pairing and relay_pairing["account_id"] != self._wall_account_id():
+        account_id = self._wall_account_id()
+        if relay_pairing and relay_pairing["account_id"] != account_id:
             return {"ok": False, "code": "account_mismatch", "error": "配对申请属于另一账号"}
-        out = self.devices.decide_pairing(pairing_id, approve=approve, reason=reason)
+        account_binding = ""
+        if approve and self.requires_verified_mobile_account():
+            session = self._companion_account_session()
+            if (session is None or not relay_pairing or not await self._pending_pairing_account_verified(
+                    pairing_id, account_id, relay_pairing["public_key"],
+            ) or self._companion_account_session() != session):
+                return self._unverified_pairing()
+            account_binding = session.binding
+        out = self.devices.decide_pairing(pairing_id, approve=approve, reason=reason, work_account_binding=account_binding)
         replay = False
         if approve and out.get("code") == "pairing_approved" and relay_pairing:
             registered = self.devices.get(relay_pairing["device_id"])
-            if registered and registered.state == STATE_ACTIVE:
+            if registered and registered.state == STATE_ACTIVE and registered.work_account_binding == account_binding:
                 replay = True
                 out = {
                     "ok": True,
                     "state": relay_pairing["state"],
                     "pairing": relay_pairing,
-                    "device": registered.to_dict(),
+                    "device": registered.view(),
                     "issuer": ORIGIN_RELAY,
                     "credentials": None,
                 }
@@ -7305,6 +7587,15 @@ class SessionManager:
         out = self.devices.revoke(device_id, reason=reason)
         if not out.get("ok"):
             return out
+        authorization = self._mobile_judgment_authorizations.pop(device_id, None)
+        if authorization is not None:
+            authorization.discard()
+        for authorization in self._mobile_judgment_executions.copy().values():
+            if authorization.device.device_id == device_id:
+                authorization.discard()
+        for task in self.tasks.list():
+            if task.source == TASK_SOURCE_MOBILE and task.device_id == device_id and task.state not in TERMINAL_STATES:
+                await self.cancel_task(task.task_id)
         device = dict(out.get("device") or {})
         voided = self._void_undelivered_mobile_deliveries(str(device_id or ""))
         record = await self.mobile_relay.send(
@@ -7360,7 +7651,7 @@ class SessionManager:
                 voided += 1
         return voided
 
-    async def accept_mobile_frame(self, frame: dict[str, Any]) -> dict[str, Any]:
+    async def accept_mobile_frame(self, frame: dict[str, Any], *, _sealed_answer: bool = False) -> dict[str, Any]:
         """Admit one cloud → desktop mobile frame, or refuse it with the reason recorded.
 
         The registry is re-read here, per frame (design §3.6 rule 1), so a revoked device is
@@ -7391,6 +7682,8 @@ class SessionManager:
         a way around gate 1 -- a hint registers nothing, resolves nothing, and every other kind
         still starts here.
         """
+        if packaged_companion_disabled():
+            return {"ok": False, "code": "companion_disabled"}
         kind = frame_text(frame, "kind") or ""
         # Phase 8: a sealed frame is opened *before* the ordinary gates, so everything below this
         # line still sees exactly the frame it has always seen. The open is what replaces the
@@ -7411,7 +7704,6 @@ class SessionManager:
                 reason=exc.reason,
             )
             return {**exc.to_dict(), "kind": kind}
-        self.devices.touch(device.device_id)
         device_name = device.display_name or device.device_id
 
         admitted, code, reason = check_inbound_frame(frame)
@@ -7427,6 +7719,13 @@ class SessionManager:
             )
             return {"ok": False, "code": code, "error": reason, "kind": kind}
 
+        if self.requires_verified_mobile_account():
+            account_refusal = await asyncio.to_thread(self.authorize_companion_account, device)
+            if account_refusal:
+                self._record_inbox_audit(action="frame", device_id=device.device_id, via="mobile", result=account_refusal)
+                return {"ok": False, "code": account_refusal, "kind": kind}
+        self.devices.touch(device.device_id)
+
         if kind == KIND_ANSWER:
             item_id = frame_text(frame, "item_id") or ""
             resolution = frame_text(frame, "resolution") or ""
@@ -7440,6 +7739,7 @@ class SessionManager:
                     device_name=device_name,
                     item_id=item_id,
                     resolution=resolution,
+                    sealed=_sealed_answer,
                 )
             item = self.inbox.get(item_id)
             if item is None:
@@ -7453,6 +7753,13 @@ class SessionManager:
                 )
                 return {"ok": False, "code": "unknown_item", "error": "条目不存在"}
             claimed = frame.get("revision")
+            write_approval = write_approval_payload(resolution)
+            if (item.data.get("companion_write_approval") is True or write_approval is not None
+                    or (self.edge.enabled and item.kind == KIND_APPROVAL and item.data.get("tool") == "write_file"
+                        and self._mobile_origin_task(item.session_id) is not None)):
+                return await self._accept_companion_write(
+                    item, device, write_approval, revision=claimed, sealed=_sealed_answer,
+                )
             if isinstance(claimed, int) and not isinstance(claimed, bool):
                 current = int(getattr(item, "revision", 1) or 1)
                 if claimed < current:
@@ -7500,6 +7807,46 @@ class SessionManager:
             reason=kind,
         )
         return {"ok": False, "code": "unknown_kind", "error": f"未知的移动帧类型：{kind or '(空)'}"}
+
+    async def _accept_companion_write(self, item, device, payload, *, revision: int | None,
+                                      sealed: bool) -> dict[str, Any]:
+        """Validate the original live file proposal, then use the one Inbox resolution path."""
+        def refuse(code: str) -> dict[str, Any]:
+            self._record_inbox_audit(action="answer", item_id=item.id, session_id=item.session_id,
+                                     device_id=device.device_id, via="mobile", result=code)
+            return {"ok": False, "code": code}
+
+        if not sealed or payload is None or set(payload) != {"schema", "binding_id", "decision"}:
+            return refuse("invalid_write_approval")
+        decision = payload["decision"]
+        if decision not in ("once", "deny"):
+            return refuse("invalid_write_approval")
+        task = self._mobile_origin_task(item.session_id)
+        offer = self._companion_write_approvals.get(item.id)
+        if (item.kind != KIND_APPROVAL or offer is None or task is None or task.state != STATE_RUNNING
+                or not self.is_running(item.session_id) or task.task_id not in self.task_runner.running()):
+            return refuse("write_approval_unavailable")
+        if (device.device_id != task.device_id or device.device_id != offer.device_id
+                or device.account_id != self._wall_account_id()):
+            return refuse("write_approval_unavailable")
+        if revision != offer.revision or revision != item.revision:
+            return refuse(CODE_STALE_REVISION)
+        if payload["binding_id"] != offer.binding_id:
+            return refuse("invalid_write_approval")
+        if offer.remaining() <= 0:
+            return refuse("write_approval_expired")
+        if decision == "once" and item.state == "pending":
+            receipt = (task.judgment_binding or {}).get("protected_authorization") or {}
+            digest = receipt.get("protected_asset_sha256")
+            if digest and not await asyncio.to_thread(self._companion_asset_active, device, digest):
+                return refuse("mobile_judgment_authorization_unavailable")
+            engine = self._engines.get(item.session_id)
+            if (engine is None or FileCreateSnapshot.capture(engine.permissions, item.data.get("arguments"))
+                    != offer.snapshot):
+                return refuse("write_approval_changed")
+        resolved = await self.resolve_inbox(item.id, decision, via="mobile", device_id=device.device_id,
+                                            actor=device.display_name or device.device_id)
+        return {"ok": True, "resolved": resolved, "state": item.state, "resolution": item.resolution}
 
     async def _admit_pairing_hint(self, frame: dict[str, Any]) -> dict[str, Any]:
         """R2: the controlled channel that lets a *first* ``pair_request`` reach the owner.
@@ -7551,12 +7898,21 @@ class SessionManager:
                 reason=shape_reason,
             )
             return {"ok": False, "code": shape_code, "error": shape_reason, "kind": KIND_PAIR_REQUEST}
+        account_id = frame_text(frame, "account_id") or ""
+        public_key = frame_text(frame, "public_key") or ""
+        if self.requires_verified_mobile_account() and (
+            account_id != self._wall_account_id()
+            or not await self._pending_pairing_account_verified(pairing_id, account_id, public_key)
+        ):
+            self._record_inbox_audit(action="pair", pairing_id=pairing_id, via="mobile",
+                                     result="pairing_account_verification_required")
+            return {**self._unverified_pairing(), "kind": KIND_PAIR_REQUEST}
         noted = self.devices.note_relay_pairing(
             pairing_id=pairing_id,
             device_name=frame_text(frame, "device_name") or "",
             platform=frame_text(frame, "platform") or "",
-            public_key=frame_text(frame, "public_key") or "",
-            account_id=frame_text(frame, "account_id") or "",
+            public_key=public_key,
+            account_id=account_id,
         )
         self._record_inbox_audit(
             action="pair",
@@ -7584,6 +7940,16 @@ class SessionManager:
         and ``None`` when the device has published no edge key -- which the transport reports as
         "not sent", never as "sent in the clear".
         """
+        if self.requires_verified_mobile_account() and not self._companion_device_matches_session(
+            self.devices.get(device_id), self._companion_account_session(),
+        ):
+            return None
+        item = frame.get("item")
+        if self.edge.enabled and isinstance(item, dict):
+            offer = self._companion_write_approvals.get(str(item.get("item_id") or ""))
+            if (offer is not None and offer.device_id == device_id and offer.revision == item.get("revision")
+                    and offer.remaining() > 0 and item.get("state") == "pending"):
+                frame = {**frame, "item": {**item, "write_approval": offer.view()}}
         return self.edge.seal_content(frame, device_id)
 
     # -- dispatched tasks (阶段 9) ------------------------------------------------
@@ -7594,6 +7960,7 @@ class SessionManager:
         device_name: str,
         item_id: str,
         resolution: str,
+        sealed: bool = False,
     ) -> dict[str, Any]:
         """Admit one dispatched task -- after the same gates an answer passes, never before.
 
@@ -7651,14 +8018,50 @@ class SessionManager:
             return refuse(code, reason)
 
         assert payload is not None  # check_task_payload only passes an object
+        existing = self.tasks.get(task_id)
+        authorization = None
+        if existing is None and sealed:
+            pending = self._mobile_judgment_authorizations.get(device.device_id)
+            if pending is not None and pending.text == payload["text"].strip():
+                try:
+                    self._check_mobile_judgment_authorization(pending)
+                    checked = await asyncio.to_thread(self._verify_mobile_judgment_asset, pending)
+                    existing = self.tasks.get(task_id)
+                    if existing is None:
+                        if self._mobile_judgment_authorizations.get(device.device_id) is not pending:
+                            return refuse("mobile_judgment_authorization_unavailable", "The phone task authorization ended.")
+                        self._check_mobile_judgment_authorization(pending)
+                        if not checked:
+                            return refuse("KDNA_TASK_BINDING_ASSET_CHANGED", "The authorized judgment is unavailable or changed.")
+                        authorization = pending
+                except KdnaTaskBindingError as exc:
+                    return refuse(exc.code, exc.message)
+        judgment_binding = (existing.judgment_binding if existing is not None else
+                            deepcopy(authorization.binding) if authorization is not None else None)
+        seed_id = ""
         try:
+            if authorization is not None:
+                session_id = task_session_id(task_id)
+                if self.session_store.load(session_id) is not None or self._engines.get(session_id) is not None:
+                    return refuse(CODE_DUPLICATE_TASK, "The task session is already reserved.")
+                self.session_store.save(SessionRecord(
+                    session_id=session_id, workspace=authorization.workspace, model=self.model, mode=self.mode.value,
+                ))
+                seed_id = session_id
             record, created = self.tasks.accept(
                 task_id=task_id, text=payload["text"], device_id=device.device_id,
                 device_name=device_name, nonce=payload.get("nonce", ""),
-                source=TASK_SOURCE_MOBILE,
+                source=TASK_SOURCE_MOBILE, judgment_binding=judgment_binding,
             )
-        except TaskRefused as exc:
-            return refuse(exc.code, exc.reason)
+        except (TaskRefused, OSError, ValueError, ConversationStoreError) as exc:
+            if seed_id:
+                try:
+                    self.session_store.delete(seed_id)
+                except (OSError, ConversationStoreError):
+                    logger.warning("could not remove the unstarted phone task session")
+            if isinstance(exc, TaskRefused):
+                return refuse(exc.code, exc.reason)
+            return refuse("task_create_unavailable", "The task could not be saved.")
         self._record_inbox_audit(
             action="task",
             item_id=item_id,
@@ -7668,6 +8071,10 @@ class SessionManager:
             result="accepted" if created else "duplicate",
         )
         if created:
+            if authorization is not None:
+                # Matching, saving, and moving authority to the run are one event-loop step.
+                self._mobile_judgment_authorizations.pop(device.device_id)
+                self._mobile_judgment_executions[record.task_id] = authorization
             self._start_task(record.task_id)
         return {
             "ok": True,
@@ -7696,6 +8103,9 @@ class SessionManager:
 
         def _settle(finished: "asyncio.Task[Any]", key: str = task_id) -> None:
             self._task_jobs.pop(key, None)
+            pending = self._mobile_judgment_executions.pop(key, None)
+            if pending is not None:
+                pending.discard()
             try:
                 finished.result()
             except BaseException:  # noqa: BLE001 -- recorded on the task; never a silent crash
@@ -8001,7 +8411,185 @@ class SessionManager:
             )
         return target_provider, target_model
 
-    def prepare_task_kdna_context(self, task_id: str) -> Optional[dict[str, Any]]:
+    def _mobile_judgment_device(self, device_id: str):
+        device = self.devices.get(device_id)
+        if (not self.edge.enabled or device is None or device.state != STATE_ACTIVE
+                or device.account_id != self._wall_account_id() or self.edge.peer_bundle(device_id) is None):
+            raise KdnaTaskBindingError("mobile_judgment_device_unavailable", "Choose an active paired phone.")
+        if self.requires_verified_mobile_account() and not self._companion_device_matches_session(
+            device, self._companion_account_session(),
+        ):
+            raise KdnaTaskBindingError("mobile_judgment_device_unavailable", "Reconnect the phone to this Work session.")
+        return device
+
+    def _discard_stale_mobile_authorizations(self) -> None:
+        # Account invalidation can arrive on the sidecar's login worker thread.
+        epoch = self.assistant_access.runtime_epoch
+        for grants in (self._mobile_judgment_authorizations, self._mobile_judgment_executions):
+            for authorization in grants.copy().values():
+                if authorization.account_epoch is not epoch:
+                    authorization.discard()
+
+    def _check_mobile_judgment_authorization(self, authorization: MobileJudgmentAuthorization) -> None:
+        if authorization.is_expired():
+            authorization.discard()
+            raise KdnaTaskBindingError("mobile_judgment_authorization_expired", "The phone task authorization expired.")
+        if authorization.account_epoch is not self.assistant_access.runtime_epoch:
+            raise KdnaTaskBindingError("mobile_judgment_device_unavailable", "The authorized account changed.")
+        original = authorization.device
+        device = self._mobile_judgment_device(original.device_id)
+        if device.public_key != original.public_key or device.account_id != original.account_id:
+            raise KdnaTaskBindingError("mobile_judgment_device_unavailable", "The authorized phone has changed.")
+        try:
+            same_workspace = workspace_identity(authorization.workspace) == authorization.workspace_key
+        except (OSError, ValueError, RuntimeError):
+            same_workspace = False
+        if not same_workspace:
+            raise KdnaTaskBindingError("mobile_judgment_workspace_invalid", "The authorized workspace changed.")
+        receipt = authorization.binding["protected_authorization"]
+        if self._resolve_active_target() != (receipt["target_provider"], receipt["target_model"]):
+            raise KdnaTaskBindingError("KDNA_TASK_PROTECTED_TARGET_MISMATCH", "The authorized model changed.")
+
+    def _verify_mobile_judgment_asset(self, authorization: MobileJudgmentAuthorization) -> bool:
+        from ..tools.kdna_protection import KdnaProtectionService
+
+        asset = authorization.binding["asset"]
+        verified, _ = KdnaProtectionService(self.kdna_library()).verify_task_asset(
+            asset["asset_id"], asset["version"], asset["asset_sha256"],
+        )
+        return verified is not None
+
+    def pending_mobile_judgment_authorizations(self) -> list[dict[str, Any]]:
+        pending = []
+        for authorization in self._mobile_judgment_authorizations.values():
+            try:
+                self._check_mobile_judgment_authorization(authorization)
+            except KdnaTaskBindingError:
+                continue
+            pending.append(authorization.view())
+        return pending
+
+    def cancel_mobile_judgment_authorization(self, permit_id: str) -> bool:
+        for device_id, authorization in self._mobile_judgment_authorizations.items():
+            if authorization.permit_id == permit_id and authorization.device.account_id == self._wall_account_id():
+                self._mobile_judgment_authorizations.pop(device_id)
+                authorization.discard()
+                return True
+        return False
+
+    async def revoke_mobile_asset_authorization(self, device_id: Any, file_sha256: Any) -> dict[str, Any]:
+        if (not isinstance(device_id, str) or not isinstance(file_sha256, str)
+                or not re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}", file_sha256)):
+            raise KdnaTaskBindingError("mobile_judgment_authorization_invalid", "Choose a phone and an encrypted file.")
+        self._mobile_judgment_device(device_id)
+        digest = file_sha256.removeprefix("sha256:")
+
+        def matches(binding):
+            receipt = (binding or {}).get("protected_authorization") or {}
+            return str(receipt.get("protected_asset_sha256") or "").removeprefix("sha256:") == digest
+
+        pending = self._mobile_judgment_authorizations.get(device_id)
+        cancelled = int(bool(pending and matches(pending.binding)
+                             and self.cancel_mobile_judgment_authorization(pending.permit_id)))
+        for task in self.tasks.list():
+            if (task.source == TASK_SOURCE_MOBILE and task.device_id == device_id
+                    and task.state not in TERMINAL_STATES and matches(task.judgment_binding)):
+                execution = self._mobile_judgment_executions.get(task.task_id)
+                if execution is not None:
+                    execution.discard()
+                await self.cancel_task(task.task_id)
+                cancelled += 1
+        return {"ok": True, "cancelled": cancelled}
+
+    def _require_available_mobile_judgment_slot(self, device_id: str) -> None:
+        existing = self._mobile_judgment_authorizations.get(device_id)
+        if existing is None:
+            return
+        try:
+            self._check_mobile_judgment_authorization(existing)
+        except KdnaTaskBindingError:
+            return  # A fresh desktop authorization can replace an unusable one.
+        raise KdnaTaskBindingError("mobile_judgment_authorization_pending",
+                                   "This phone already has a pending judgment authorization.")
+
+    async def authorize_mobile_judgment(
+        self, *, device_id: Any, text: Any, workspace: Any, selection: Any, protected_authorization: Any,
+    ) -> dict[str, Any]:
+        """Authorize one matching sealed dispatch without storing a key, password, or plaintext."""
+        if not isinstance(device_id, str) or not device_id or len(device_id) > 128:
+            raise KdnaTaskBindingError("mobile_judgment_authorization_invalid", "Choose a paired phone.")
+        valid_text, _, _ = check_task_payload({"v": 1, "task_id": new_task_id(), "text": text})
+        if not valid_text:
+            raise KdnaTaskBindingError("mobile_judgment_authorization_invalid", "Enter the exact phone task text.")
+        mode, spec = check_task_selection(selection)
+        if (mode != MODE_SELECTED or not spec or len(spec.get("judgment_ids", [])) != 1
+                or spec["judgment_ids"] == ["*"] or not isinstance(protected_authorization, dict)):
+            raise KdnaTaskBindingError("mobile_judgment_authorization_invalid",
+                                       "Select and authorize one protected judgment on this desktop.")
+        account_epoch = self.assistant_access.runtime_epoch
+        device = self._mobile_judgment_device(device_id)
+        self._require_available_mobile_judgment_slot(device_id)
+        if not await asyncio.to_thread(self._companion_asset_active, device, protected_authorization.get("asset_sha256")):
+            raise KdnaTaskBindingError("mobile_judgment_authorization_unavailable", "Cannot verify the phone's permission for this file.")
+        selected_workspace = self.desktop_task_workspace(workspace)
+        if selected_workspace is None:
+            raise KdnaTaskBindingError("mobile_judgment_workspace_invalid", "Choose an available Work folder.")
+        try:
+            workspace_key = workspace_identity(selected_workspace)
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise KdnaTaskBindingError("mobile_judgment_workspace_invalid", "The Work folder is unavailable.") from exc
+        target_provider, target_model = self._require_protected_target(*self._resolve_active_target())
+        binding, context = await asyncio.to_thread(
+            prepare_selected_binding, spec, self.kdna_library(), protected_authorization=protected_authorization,
+            target_provider=target_provider, target_model=target_model,
+        )
+        if "protected_authorization" not in binding:
+            raise KdnaTaskBindingError("mobile_judgment_authorization_invalid", "Choose a protected judgment.")
+        authorization = MobileJudgmentAuthorization.issue(
+            device, text.strip(), selected_workspace, workspace_key, binding, account_epoch, context,
+        )
+        self._check_mobile_judgment_authorization(authorization)
+        self._require_available_mobile_judgment_slot(device_id)
+        previous = self._mobile_judgment_authorizations.get(device_id)
+        if previous is not None:
+            previous.discard()
+        self._mobile_judgment_authorizations[device_id] = authorization
+        asyncio.get_running_loop().call_later(max(0, authorization.deadline - time.monotonic()), authorization.discard)
+        return authorization.view()
+
+    def _prepare_authorized_mobile_judgment(self, record: TaskRecord) -> dict[str, Any]:
+        authorization = self._mobile_judgment_executions.pop(record.task_id, None)
+        if authorization is None:
+            raise KdnaTaskBindingError("mobile_judgment_authorization_unavailable",
+                                       "The one-time judgment authorization is unavailable.")
+        try:
+            if (record.device_id != authorization.device.device_id or record.text != authorization.text
+                    or record.judgment_binding != authorization.binding):
+                raise KdnaTaskBindingError("mobile_judgment_authorization_unavailable",
+                                           "The one-time judgment authorization is unavailable.")
+            self._check_mobile_judgment_authorization(authorization)
+            session = self.session_store.load(task_session_id(record.task_id))
+            if session is None or session.workspace != authorization.workspace or session.model != self.model:
+                raise KdnaTaskBindingError("mobile_judgment_authorization_unavailable",
+                                           "The phone task's authorized workspace or model changed.")
+            # The desktop already read the context on authorization. Verify its exact ciphertext
+            # again and move the in-memory context into the run without another unlock.
+            if not self._verify_mobile_judgment_asset(authorization):
+                raise KdnaTaskBindingError("KDNA_TASK_BINDING_ASSET_CHANGED", "The authorized judgment is unavailable or changed.")
+            receipt = authorization.binding["protected_authorization"]
+            if not self._companion_asset_active(self.devices.get(record.device_id), receipt["protected_asset_sha256"]):
+                raise KdnaTaskBindingError("mobile_judgment_authorization_unavailable", "Cannot verify the phone's permission for this file.")
+            self._check_mobile_judgment_authorization(authorization)
+            context = authorization.take_context()
+            if not context:
+                raise KdnaTaskBindingError("mobile_judgment_authorization_unavailable",
+                                           "The one-time judgment authorization is unavailable.")
+            record_binding_usage(self.kdna_library(), record.judgment_binding)
+            return context
+        finally:
+            authorization.discard()
+
+    def prepare_task_kdna_context(self, task_id: str, *, mobile_execution: bool = False) -> Optional[dict[str, Any]]:
         """Build the engine context for one task, re-reading and verifying a selection.
 
         Returns ``None`` for a legacy task (no binding) so the build keeps its old
@@ -8012,6 +8600,11 @@ class SessionManager:
         record = self.tasks.get(str(task_id or ""))
         if record is None:
             raise KdnaTaskBindingError("KDNA_TASK_BINDING_MISSING", "task not found")
+        if has_mobile_judgment_authorization(record):
+            if mobile_execution:
+                return self._prepare_authorized_mobile_judgment(record)
+            # Opening the historic desktop thread must not disclose the scoped selection again.
+            return context_from_binding(none_binding(), self.kdna_library())
         target_provider, target_model = self._resolve_active_target()
         if (
             isinstance(record.judgment_binding, dict)
@@ -8732,13 +9325,74 @@ class SessionManager:
             return {"ok": False, "code": exc.code, "error": exc.reason, "kind": kind}
         if inner is None:  # pragma: no cover - the caller only routes sealed frames here
             return {"ok": False, "code": "malformed_frame", "error": "不是封缄帧", "kind": kind}
-        return await self.accept_mobile_frame(inner)
+        return await self.accept_mobile_frame(
+            inner, _sealed_answer=kind == KIND_ANSWER and frame.get("revision") is not None,
+        )
 
     async def _on_mobile_frame(self, frame: dict) -> None:
         """Relay dispatch entry for provider ``mobile`` (registered on the shared hub)."""
+        if frame.get("kind") == "desktop_session_changed":
+            session = self._companion_account_session() if self.requires_verified_mobile_account() else None
+            if session is not None and frame.get("desktop_session_id") == session.session_id:
+                await asyncio.to_thread(self._verify_online_companion_session, session)
+            return
+        if frame.get("kind") == "companion_access_changed":
+            await self._recheck_companion_access(frame)
+            return
         result = await self.accept_mobile_frame(frame)
         if not result.get("ok"):
             logger.info("mobile frame refused: %s", result.get("code"))
+
+    async def _recheck_companion_access(self, hint: dict[str, Any]) -> None:
+        """A relay hint wakes a control-plane read; it never authorizes a local change."""
+        if not self.requires_verified_mobile_account():
+            return
+        session = self._companion_account_session()
+        device_id = hint.get("device_id")
+        if not isinstance(device_id, str) or not device_id or len(device_id) > 128:
+            return
+        device = self.devices.get(device_id)
+        if not self._companion_device_matches_session(device, session):
+            return
+        digest = hint.get("file_sha256")
+        if digest is not None and (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+            return
+        if await asyncio.to_thread(self._companion_access_state, session, device, digest) != "revoked":
+            return
+        if digest:
+            try:
+                await self.revoke_mobile_asset_authorization(device_id, digest)
+            except KdnaTaskBindingError:
+                return  # A concurrent unpair already removed this device's authority.
+        else:
+            await self.revoke_device(device_id, reason="companion_unpaired")
+
+    def _companion_access_state(self, session, device, digest: str | None = None) -> str:
+        base = self._relay_base()
+        if urlsplit(base).scheme != "https":
+            return ""
+        device_id = device.device_id
+        path = f"/devices/{quote(device_id, safe='')}/authorization"
+        if digest:
+            path += "?" + urlencode({"file_sha256": digest})
+        status, proof = self._relay_http(path, base=base)
+        if (status != 200 or proof.get("ok") is not True or proof.get("state") not in ("active", "revoked")
+                or proof.get("scope") != ("asset" if digest else "pairing")
+                or proof.get("file_sha256") != digest or proof.get("device_id") != device_id
+                or proof.get("desktop_session_id") != session.session_id or proof.get("account_id") != session.account_id
+                or self.devices.get(device_id) is not device or device.state != STATE_ACTIVE
+                or self._companion_account_session() != session):
+            return ""
+        return proof["state"]
+
+    def _companion_asset_active(self, device, file_sha256: Any) -> bool:
+        if not self.requires_verified_mobile_account():
+            return True
+        session = self._companion_account_session()
+        if (not self._companion_device_matches_session(device, session) or not isinstance(file_sha256, str)
+                or not re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}", file_sha256)):
+            return False
+        return self._companion_access_state(session, device, file_sha256.removeprefix("sha256:")) == "active"
 
     # -- employee roster (阶段 1 ② GUI read surface) ----------------------------
     def _employee_session_rollup(self) -> dict[str, dict[str, Any]]:

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { LibraryAssetEntry } from "../api";
+import { passwordSlot } from "./KdnaPersonalCopy";
 import {
   isZhLocale,
   protectedTaskErrorMessage,
@@ -25,6 +26,7 @@ export interface ProtectedTaskAuthModalProps {
   hasRecovery?: boolean;
   recoverySlotIndex?: number | null;
   initialRecoveryCode?: string;
+  initialPassword?: string;
   verifying?: boolean;
   errorCode?: string;
   errorMessage?: string;
@@ -93,6 +95,7 @@ export function ProtectedTaskAuthModal({
   hasRecovery,
   recoverySlotIndex,
   initialRecoveryCode,
+  initialPassword,
   verifying = false,
   errorCode,
   errorMessage,
@@ -117,6 +120,7 @@ export function ProtectedTaskAuthModal({
     recoverySlotIndex !== undefined
       ? recoverySlotIndex
       : asset.protection?.recovery_slot_index;
+  const originalPasswordSlot = passwordSlot(asset.protection?.slots);
 
   const defaultMethod: ProtectedUnlockMethod = inferredDeviceKey
     ? "device_key"
@@ -138,14 +142,17 @@ export function ProtectedTaskAuthModal({
     }
     setDisclosureAcknowledged(false);
     setLocalError(null);
-    if (initialRecoveryCode && !inferredDeviceKey) {
+    if (initialPassword) {
+      setUnlockMethod("password");
+      setSecretInput(initialPassword);
+    } else if (initialRecoveryCode && !inferredDeviceKey) {
       setUnlockMethod("recovery_code");
       setSecretInput(initialRecoveryCode);
     } else {
       setUnlockMethod(defaultMethod);
       setSecretInput(initialRecoveryCode || "");
     }
-  }, [open, asset.asset_id, asset.version, initialRecoveryCode]);
+  }, [open, asset.asset_id, asset.version, initialRecoveryCode, initialPassword]);
 
   // If authoritative server preview updates deviceKeyAvailable or target while open,
   // re-evaluate disclosure / unlock method cleanly without silently leaving an unavailable slot selected.
@@ -238,7 +245,7 @@ export function ProtectedTaskAuthModal({
   const hasValidSha = /^sha256:[0-9a-f]{64}$/.test(assetSha);
   const judgmentIds = selectedJudgments.map((item) => item.judgment_id).filter(Boolean);
   const needsSecret = unlockMethod !== "device_key";
-  const secretValue = secretInput.trim();
+  const secretValue = unlockMethod === "password" ? secretInput : secretInput.trim();
 
   const canConfirm =
     !verifying &&
@@ -273,6 +280,7 @@ export function ProtectedTaskAuthModal({
       }
     } else if (unlockMethod === "password") {
       payload.password = secretValue;
+      if (originalPasswordSlot) payload.slot_index = originalPasswordSlot.index;
     }
     void onConfirm(payload);
   };

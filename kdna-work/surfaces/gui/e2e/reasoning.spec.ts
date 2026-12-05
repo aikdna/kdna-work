@@ -1,10 +1,10 @@
 // Model-layer roadmap item 4 (2026-07-22): reasoning traces. Live turn shows a quiet
 // pulsing "Thinking…" disclosure that streams the trace; once the message finalizes the
-// trace folds into a collapsed "Thought process" disclosure on the answer bubble.
+// trace folds into the sources of the completed turn.
 import { expect } from "@playwright/test";
-import { test } from "./fixtures";
+import { openTurnSources, test } from "./fixtures";
 
-test("thinking streams live, then persists as a collapsed disclosure on the answer", async ({
+test("thinking streams live, then persists inside the completed turn's process", async ({
   page,
 }) => {
   await page.goto("/");
@@ -18,9 +18,11 @@ test("thinking streams live, then persists as a collapsed disclosure on the answ
   await page.getByTestId("thinking-toggle").click();
   await expect(page.getByTestId("thinking-body")).toContainText("Weighing options.");
 
-  // Finalized: the answer bubble carries a collapsed "Thought process" disclosure.
+  // Finalized: the main reply is visible while the thought process is inside the sources.
   await expect(page.getByText("Decision made.").first()).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText("Thinking…")).toHaveCount(0);
+  await expect(page.getByTestId("thinking-toggle")).toHaveCount(0);
+  await openTurnSources(page.getByTestId("completed-turn").last());
   const toggle = page.getByTestId("thinking-toggle");
   await expect(toggle).toHaveText(/Thought process/);
   await expect(page.getByTestId("thinking-body")).toHaveCount(0); // collapsed by default

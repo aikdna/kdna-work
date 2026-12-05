@@ -37,13 +37,18 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import PurePosixPath
 from typing import Any, Mapping, Optional
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from ..devices import DeviceAuthError
+from ..edge.judgment_authorization import has_mobile_judgment_authorization
 from ..inbox import KIND_NOTIFICATION, InboxItem
+from ..product_config import packaged_companion_disabled
+from ..projects.delivery import DeliveryError, _declarations
+from ..task_judgment import MODE_SELECTED, validate_binding
 from ..tasks import (
     MODE_WORKSPACE_ACTIVE,
     STATE_ANSWERED,
@@ -202,36 +207,135 @@ def _task_for_device(manager: Any, item: InboxItem, task_id: str, device_id: str
 
 def _completed_task_judgment(task: TaskRecord) -> Optional[dict[str, Any]]:
     """Return coordinates from this execution, without looking at the current workspace."""
-    snapshot = task.workspace_judgment
-    if (
-        task.state != STATE_ANSWERED
-        or task.answered_via != "task"
-        or task.attempts < 1
-        or not task.result_text.strip()
-        or not snapshot
-        or snapshot.get("session_id") != task.session_id
-        or not snapshot.get("asset_id")
-        or not snapshot.get("version")
-    ):
+    if (task.state != STATE_ANSWERED or task.answered_via != "task"
+            or task.attempts < 1 or not task.result_text.strip()):
         return None
-    try:
-        started = datetime.fromisoformat(task.started_at)
-        captured = datetime.fromisoformat(snapshot.get("captured_at", ""))
-        finished = datetime.fromisoformat(task.finished_at)
-        if captured.tzinfo is None or not started <= captured <= finished:
-            return None
-    except (TypeError, ValueError):
+    if has_mobile_judgment_authorization(task):
+        return _completed_authorized_judgment(task)
+    snapshot = task.workspace_judgment
+    if (not snapshot or snapshot.get("session_id") != task.session_id
+            or not snapshot.get("asset_id") or not snapshot.get("version")):
+        return None
+    if not _within_task_run(task, snapshot.get("captured_at", "")):
         return None
     return {
         "mode": MODE_WORKSPACE_ACTIVE,
         "asset_id": snapshot["asset_id"],
         "asset_version": snapshot["version"],
+        **({"file_sha256": snapshot["file_sha256"]} if snapshot.get("file_sha256") else {}),
         "items": snapshot.get("adopted") or [],
     }
 
 
+def _within_task_run(task: TaskRecord, timestamp: str) -> bool:
+    try:
+        started = datetime.fromisoformat(task.started_at)
+        captured = datetime.fromisoformat(timestamp)
+        finished = datetime.fromisoformat(task.finished_at)
+        return captured.tzinfo is not None and started <= captured <= finished
+    except (TypeError, ValueError):
+        return False
+
+
+def _completed_authorized_judgment(task: TaskRecord) -> Optional[dict[str, Any]]:
+    binding = task.judgment_binding
+    if task.attempts != 1 or not binding:
+        return None
+    try:
+        validate_binding(binding)
+    except (TypeError, ValueError):
+        return None
+    if binding["mode"] != MODE_SELECTED or len(binding["attempts"]) != 1:
+        return None
+    attempt, = binding["attempts"]
+    selection, hashes = binding["selection"], binding["hashes"]
+    file_sha256 = binding["asset"]["asset_sha256"]
+    if (not isinstance(file_sha256, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", file_sha256)
+            or file_sha256 != binding["protected_authorization"]["protected_asset_sha256"]
+            or not attempt.get("judgment_item")
+            or attempt.get("mode") != MODE_SELECTED or attempt.get("session_id") != task.session_id
+            or attempt.get("n") != 1 or not _within_task_run(task, attempt.get("at", ""))
+            or not isinstance(attempt.get("read"), dict) or attempt["read"].get("channel") != "protected"
+            or attempt["read"].get("status") != "ready" or attempt["read"].get("asset_sha256") != file_sha256
+            or any(attempt.get(key) != hashes[key] for key in ("bytes", "content_sha256", "prepared_block_sha256"))):
+        return None
+    # Existing companion versions recognize this mode as a desktop-origin judgment.
+    # The additional scope distinguishes this receipt from a default workspace activation.
+    return {
+        "mode": MODE_WORKSPACE_ACTIVE,
+        "authorization_scope": "task",
+        "asset_id": selection["asset_id"],
+        "asset_version": selection["asset_version"],
+        "file_sha256": file_sha256.removeprefix("sha256:"),
+        "items": [attempt["judgment_item"]],
+    }
+
+
+_JUDGMENT_MARKER = re.compile(r"(?<![\\\[])\[(judgment:[a-zA-Z0-9][a-zA-Z0-9._:-]{1,127})\](?![\[\](])")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+
+
+def _paragraph_citations(markdown: str, judgment: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Locate explicit citations to judgments recorded for this run."""
+    if not judgment:
+        return []
+    known = {item.get("judgment_id") for item in judgment["items"]}
+    found: list[dict[str, Any]] = []
+    paragraph: list[str] = []
+    fence = ""
+    for number, line in enumerate([*markdown.splitlines(), ""], start=1):
+        marker = _FENCE.match(line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+            continue
+        if line.strip() and not marker and not line.startswith(("    ", "\t")):
+            paragraph.append(line)
+            continue
+        if paragraph:
+            prose = re.sub(r"(`+)(?!`)(.*?)\1(?!`)", "", "\n".join(paragraph), flags=re.S)
+            ids = list(dict.fromkeys(jid for jid in _JUDGMENT_MARKER.findall(prose) if jid in known))
+            if ids:
+                found.append({"start_line": number - len(paragraph), "end_line": number - 1,
+                              "judgment_ids": ids})
+            paragraph.clear()
+        if marker:
+            fence = marker[1]
+    return found
+
+
+def _completed_markdown_delivery(
+    manager: Any, task: TaskRecord, judgment: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    if (task.state != STATE_ANSWERED or task.answered_via != "task"
+            or not task.attempts or task.file_operation_denied):
+        return None
+    try:
+        start, finish = map(datetime.fromisoformat, (task.started_at, task.finished_at))
+        paths = _declarations(task.result_text)
+    except (DeliveryError, TypeError, ValueError):
+        return None
+    if start.tzinfo is None or finish.tzinfo is None or start > finish or len(paths) != 1:
+        return None
+    path = PurePosixPath(paths[0])
+    if path.is_absolute() or ".." in path.parts or path.suffix.lower() != ".md":
+        return None
+    try:
+        artifact = manager.checked_task_artifact(
+            task.session_id, path.as_posix(), dispatch_write_window=(start.timestamp(), finish.timestamp()),
+        )
+        if not artifact.get("ok"):
+            return None
+        markdown = artifact["bytes"].decode("utf-8")
+    except (OSError, UnicodeError):
+        return None
+    return {"name": path.name, "sha256": artifact["sha256"], "markdown": markdown,
+            "citations": _paragraph_citations(markdown, judgment)}
+
+
 def serve_item_body(
     manager: Any, item_id: str, authorization: str, *, include_judgment: bool = False,
+    include_delivery: bool = False,
 ) -> JSONResponse:
     """The body route's single implementation, shared by the loopback app and the LAN listener.
 
@@ -268,7 +372,15 @@ def serve_item_body(
         return JSONResponse(
             {"ok": False, "code": exc.code, "error": exc.reason}, status_code=401
         )
+    refusal = manager.authorize_companion_account(device)
+    if refusal:
+        manager._record_inbox_audit(action="body", via="mobile", item_id=item_id,
+                                    device_id=device.device_id, result=refusal)
+        return JSONResponse({"ok": False, "code": refusal}, status_code=403, headers={"Cache-Control": "no-store"})
     item = manager.inbox.get(item_id)
+    if item is not None and item.data.get("companion_write_approval") is True:
+        # These cards have a dedicated sealed device projection. The Inbox body is desktop-only.
+        item = None
     task = None
     access = getattr(manager, "assistant_access", None)
     if item is not None and access is not None and access.binding(item.session_id):
@@ -302,8 +414,12 @@ def serve_item_body(
         "body": item.body,
         "source": "desktop",
     }
-    if include_judgment and task is not None and (judgment := _completed_task_judgment(task)) is not None:
-        payload["judgment"] = judgment
+    if task is not None and (include_judgment or include_delivery):
+        judgment = _completed_task_judgment(task)
+        if judgment is not None:
+            payload["judgment"] = judgment
+        if include_delivery and (delivery := _completed_markdown_delivery(manager, task, judgment)) is not None:
+            payload["delivery"] = delivery
     return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
 
@@ -316,6 +432,7 @@ def attach_direct_body_route(app: FastAPI, manager: Any) -> None:
         return serve_item_body(
             manager, item_id, request.headers.get("authorization", ""),
             include_judgment=request.query_params.get("include_judgment") == "1",
+            include_delivery=request.query_params.get("include_delivery") == "1",
         )
 
 
@@ -383,6 +500,8 @@ def start_direct_lan_listener(
     Returning ``None`` is the normal, default outcome: with the switch closed there is no second
     socket, no second thread, and nothing a phone could connect to.
     """
+    if packaged_companion_disabled():
+        return None
     if log is None:
         # Flushed on purpose: a launch decision must land in the server log even when stdout is a
         # file or a pipe (the desktop shell captures it), not wait in a block buffer.

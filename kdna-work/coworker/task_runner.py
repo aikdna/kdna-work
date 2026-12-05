@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .automation.models import classify_failure
+from .edge.judgment_authorization import has_mobile_judgment_authorization
 from .events import EventType
 from .projects.delivery import _declarations
 from .recovery import DELIVERY_WRITE_TOOLS
@@ -153,7 +154,13 @@ class TaskRunner:
         try:
             return await self._run_once(record, session_id)
         finally:
-            self._manager.mark_idle(session_id, run_idle_hooks=False)
+            try:
+                if has_mobile_judgment_authorization(record):
+                    engine = self._manager._engines.pop(session_id, None)
+                    if engine is not None:
+                        engine.release_task_judgment()
+            finally:
+                self._manager.mark_idle(session_id, run_idle_hooks=False)
 
     # -- the run ----------------------------------------------------------------
     async def _run_once(self, record: TaskRecord, session_id: str) -> TaskRecord:
@@ -164,8 +171,9 @@ class TaskRunner:
         task_kdna_context = None
         if record.judgment_binding is not None:
             try:
+                kwargs = {"mobile_execution": True} if has_mobile_judgment_authorization(record) else {}
                 task_kdna_context = await asyncio.to_thread(
-                    self._manager.prepare_task_kdna_context, record.task_id
+                    self._manager.prepare_task_kdna_context, record.task_id, **kwargs,
                 )
             except KdnaTaskBindingError as exc:
                 return self._fail(
@@ -191,6 +199,10 @@ class TaskRunner:
                 failure_kind="no_workspace",
                 error="这条任务没有可用的工作目录：对话类员工需要一个文件夹才能执行",
             )
+        if has_mobile_judgment_authorization(record) and (
+                not task_kdna_context or engine.kdna_active != task_kdna_context.get("meta")):
+            return self._fail(record.task_id, failure_kind="kdna_binding_unavailable",
+                              error="The phone task's authorized judgment was not loaded.")
         attempt = task_kdna_context.get("attempt") if task_kdna_context else None
         self._store.mark_running(record.task_id, session_id=session_id, attempt=attempt)
         # E4: when a task runs without an explicit task-level judgment binding (such as a mobile

@@ -1562,6 +1562,30 @@ def status() -> dict:
         return _status_locked()
 
 
+@dataclasses.dataclass(frozen=True)
+class CompanionAccountSession:
+    account_id: str
+    session_id: str
+    binding: str
+
+
+def companion_account_session() -> CompanionAccountSession | None:
+    """Locate this Work login without returning its access or renewal credential."""
+    with _pending_lock:
+        state = _status_locked()
+        if state.get("signed_in") is not True:
+            return None
+        session = WallVault().load()
+        if (not session or session.get("user_id") != state.get("user_id")
+                or (session.get("region") or "overseas") != state.get("region")):
+            return None
+        session_id = session.get("session_id")
+        if not isinstance(session_id, str) or not session_id:
+            return None
+        digest = hashlib.sha256(_fingerprint(_with_account_route(session)).encode()).hexdigest()
+        return CompanionAccountSession(state["user_id"], session_id, digest)
+
+
 def _auth_status_fields(signed_in: bool) -> dict[str, Any]:
     req = wall_enabled()
     return {

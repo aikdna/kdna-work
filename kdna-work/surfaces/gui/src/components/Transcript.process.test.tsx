@@ -20,7 +20,7 @@ it("keeps operation disclosure scoped to the selected conversation",()=>{
   expect(screen.queryByTestId('turn-step')).toBeNull();
 });
 
-it("keeps public progress visible in chronological order while tool details stay folded", () => {
+it("keeps the completed turn compact and public progress in order inside the process", () => {
   const items: Item[] = [
     {kind:"user",text:"整理活动说明"},
     {kind:"assistant",text:"我先核对笔记里的时间和费用。"},
@@ -29,22 +29,18 @@ it("keeps public progress visible in chronological order while tool details stay
     {kind:"tool",id:"write",name:"write_file",args:{path:"活动修订稿.md"},status:"ok"},
     {kind:"assistant",text:"修订稿已保存，旧稿保持原样。"},
   ];
-  const {container}=render(<Transcript items={items} onApprove={vi.fn()}/>);
-  expect(screen.getByText("我先核对笔记里的时间和费用。")).toBeTruthy();
-  expect(screen.getByText("费用已经核对，接下来单独保存修订稿。")).toBeTruthy();
+  render(<Transcript items={items} onApprove={vi.fn()}/>);
+  expect(screen.queryByText("我先核对笔记里的时间和费用。")).toBeNull();
+  expect(screen.queryByText("费用已经核对，接下来单独保存修订稿。")).toBeNull();
   expect(screen.getAllByText("修订稿已保存，旧稿保持原样。")).toHaveLength(1);
+  const process=screen.getByTestId("completed-turn-process");
+  fireEvent.click(process.querySelector("summary")!);
+  const sequence=screen.getAllByTestId("turn-process-step").map(step=>step.querySelector("summary")!.textContent);
+  expect(sequence).toEqual(["我先核对笔记里的时间和费用。","费用已经核对，接下来单独保存修订稿。"]);
   expect(screen.queryAllByTestId("turn-step")).toHaveLength(0);
-  const sequence=[...container.querySelectorAll('[data-testid="turn-narration"],summary.stepgroup-head,[data-testid="assistant-answer"]')]
-    .map(node=>node.textContent);
-  expect(sequence).toHaveLength(5);
-  expect(sequence[0]).toContain("我先核对");
-  expect(sequence[1]).toContain("读取文件");
-  expect(sequence[2]).toContain("接下来");
-  expect(sequence[3]).toContain("写入文件");
-  expect(sequence[4]).toContain("修订稿已保存");
 });
 
-it("keeps failure visible when folded and raw commands behind an accessible detail control", () => {
+it("keeps the reported failure clear and raw commands behind an accessible detail control", () => {
   const items: Item[] = [
     {kind:"user",text:"核对旧文件"},
     {kind:"tool",id:"read",name:"read_file",args:{path:"旧稿.md"},status:"ok"},
@@ -53,13 +49,15 @@ it("keeps failure visible when folded and raw commands behind an accessible deta
   ];
   const {container}=render(<Transcript items={items} onApprove={vi.fn()}/>);
   const summary=container.querySelector("summary.stepgroup-head")!;
-  expect(summary.textContent).toContain("读取文件");
-  expect(summary.textContent).toContain("运行命令");
-  expect(summary.textContent).toContain("失败");
+  expect(screen.getByTestId("assistant-answer").textContent).toContain("核对失败");
   expect(summary.textContent).not.toContain("run_shell");
   expect(container.textContent).not.toContain("private-command-sentinel");
   fireEvent.click(summary);
+  const step=screen.getByTestId("turn-process-step").querySelector("summary")!;
+  expect(step.textContent).toBe("读取文件 · 运行命令");
+  fireEvent.click(step);
   expect(screen.getByText("核对旧稿是否保留")).toBeTruthy();
+  expect(screen.getByText("执行失败")).toBeTruthy();
   expect(container.textContent).not.toContain("private-command-sentinel");
   const details=screen.getAllByRole("button",{name:/查看操作详情/});
   expect(details).toHaveLength(2);

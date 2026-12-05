@@ -18,17 +18,18 @@ it("keeps consecutive declined approvals and intervening narration in original o
     {kind:"assistant",text:"Stopped without executing any of them."},
   ];
   const {container}=render(<Transcript items={items} onApprove={vi.fn()}/>);
-  expect(screen.getByTestId("turn-narration").textContent).toContain("Changed the approach");
+  expect(screen.queryByText("Changed the approach after those decisions.")).toBeNull();
   expect(container.textContent).not.toContain("first-declined-step");
-  container.querySelectorAll("summary.stepgroup-head").forEach(summary=>fireEvent.click(summary));
+  fireEvent.click(screen.getByTestId("completed-turn-process").querySelector("summary")!);
+  screen.getAllByTestId("turn-process-step").forEach(step=>fireEvent.click(step.querySelector("summary")!));
   screen.getAllByRole("button",{name:/查看操作详情/}).forEach(button=>fireEvent.click(button));
   const asks=screen.getAllByTestId("turn-ask").map(node=>node.textContent);
   expect(asks[0]).toContain("first-declined-step");
   expect(asks[1]).toContain("second-declined-step");
   expect(asks[2]).toContain("third-declined-step");
-  const rows=[...container.querySelectorAll('[data-testid="turn-ask"], [data-testid="turn-narration"]')]
-    .map(node=>node.textContent);
-  expect(rows).toHaveLength(4);
-  expect(rows[2]).toContain("Changed the approach after those decisions.");
+  const [first, second]=screen.getAllByTestId("turn-process-step");
+  expect(first.textContent).toContain("second-declined-step");
+  expect(second.querySelector("summary")!.textContent).toBe("Changed the approach after those decisions.");
+  expect(second.textContent).toContain("third-declined-step");
   expect(container.textContent).not.toContain("Synthetic private reasoning");
 });

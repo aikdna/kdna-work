@@ -224,6 +224,57 @@ describe("local library recovery", () => {
 });
 
 describe("account handoff safety", () => {
+  it("offers optional product update emails while keeping local use first", () => {
+    render(<LoginWall onEntered={() => {}} onSkipLocal={() => {}} />);
+    const local = screen.getByTestId("auth-entry-skip-local");
+    const signup = screen.getByTestId("auth-entry-signup");
+    const login = screen.getByTestId("auth-entry-login");
+
+    expect(within(local.parentElement!).getAllByRole("button")).toEqual([local, signup, login]);
+    expect(signup.classList.contains("is-primary")).toBe(true);
+    expect(screen.getByTestId("welcome-account-note").textContent).toContain("下载软件更新也无需登录");
+    expect(screen.getByTestId("welcome-registration-note").textContent).toContain("可选接收产品更新邮件");
+
+    fireEvent.click(signup);
+    const dialog = screen.getByRole("dialog", { name: "免费注册" });
+    expect(within(dialog).getByText("AIKDNA ID")).toBeTruthy();
+    expect(within(dialog).getByRole("checkbox", { name: /接收产品更新邮件/ })).toHaveProperty("checked", false);
+  });
+
+  it("makes account availability and update downloads clear on the local-only edition", async () => {
+    await i18n.changeLanguage("en");
+    render(<LoginWall onEntered={() => {}} onSkipLocal={() => {}} cloudSignInEnabled={false} />);
+    const local = screen.getByTestId("auth-entry-skip-local");
+    const signup = screen.getByTestId("auth-entry-signup");
+    const login = screen.getByTestId("auth-entry-login");
+
+    expect(within(local.parentElement!).getAllByRole("button")).toEqual([local, signup, login]);
+    expect(local.classList.contains("is-primary")).toBe(true);
+    expect(signup).toHaveProperty("disabled", true);
+    expect(login).toHaveProperty("disabled", true);
+    expect(screen.getByTestId("welcome-account-note").textContent).toContain("Download software updates without signing in");
+    expect(screen.getByRole("status").textContent).toContain("Sign-up and sign-in are unavailable");
+    expect(screen.queryByTestId("welcome-registration-note")).toBeNull();
+    expect(screen.queryByTestId("welcome-connect-phone")).toBeNull();
+  });
+
+  it("uses normal password sign-in when the user chooses Connect phone", async () => {
+    const entered = vi.fn();
+    vi.mocked(wallPasswordLogin).mockResolvedValueOnce({ ok: true, status: ACTIVATED });
+    render(<LoginWall onEntered={entered} />);
+    const connect = screen.getByTestId("welcome-connect-phone");
+    fireEvent.click(within(connect).getByText("连接手机"));
+    expect(within(connect).getByText(/扫码登录暂不可用/)).toBeTruthy();
+    expect(screen.queryByRole("img", { name: /二维码/ })).toBeNull();
+    fireEvent.click(within(connect).getByRole("button", { name: "使用同一个账号登录 Work" }));
+    const dialog = screen.getByRole("dialog", { name: "登录" });
+    fireEvent.change(within(dialog).getByTestId("auth-login-identifier"), { target: { value: "owner@example.com" } });
+    fireEvent.change(within(dialog).getByTestId("auth-login-password"), { target: { value: "PassWord123" } });
+    fireEvent.click(within(dialog).getByTestId("wall-signin"));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(entered).toHaveBeenCalledWith(ACTIVATED, "phone");
+  });
+
   it("holds account fields until an entry is chosen and returns to the welcome after closing", async () => {
     render(<LoginWall onEntered={() => {}} />);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("你的思考、判断与品味，");

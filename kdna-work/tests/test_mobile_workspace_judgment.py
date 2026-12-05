@@ -20,8 +20,10 @@ Verifies:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
+import re
 import stat
 import time
 from pathlib import Path
@@ -39,6 +41,7 @@ from coworker.kdna_injection import (
     _MAX_CHARS,
     active_asset_meta,
     active_capsule_block,
+    active_capsule_context,
     render_compact_block,
 )
 from coworker.mobile_relay import encode_task_payload
@@ -263,8 +266,9 @@ def test_mobile_dispatch_persists_runtime_workspace_judgment_across_deactivation
     ws.mkdir()
     activation = KdnaActivationStore(ws).activate(str(STANDIN_SAMPLE), confirmed=True)
     assert activation["ok"] is True, activation
-    expected_meta = active_asset_meta(ws)
+    _, expected_meta = active_capsule_context(ws)
     assert expected_meta and expected_meta["adopted"]
+    assert expected_meta["file_sha256"] == hashlib.sha256(STANDIN_SAMPLE.read_bytes()).hexdigest()
 
     provider = _StubProvider()
     manager = _manager(tmp_path, monkeypatch, workspace=ws, provider=provider)
@@ -312,6 +316,7 @@ def test_mobile_dispatch_persists_runtime_workspace_judgment_across_deactivation
         "mode": MODE_WORKSPACE_ACTIVE,
         "asset_id": expected_meta["asset_id"],
         "asset_version": expected_meta["version"],
+        "file_sha256": expected_meta["file_sha256"],
         "items": expected_meta["adopted"],
     }
 
@@ -327,6 +332,14 @@ def test_mobile_dispatch_persists_runtime_workspace_judgment_across_deactivation
     assert TestClient(create_app(restarted)).get(
         item_url + "?include_judgment=1", headers=device_headers,
     ).json() == payload
+
+
+def test_capsule_omits_file_sha256_for_mixed_native_reads() -> None:
+    first = {"attested": {"A": "sha256:" + "a" * 64}}
+    second = {"attested": {"A": "sha256:" + "b" * 64}}
+    assert kdna_core._project_native_capsule("compact", first, first, {})["file_sha256"] == "a" * 64
+    assert "file_sha256" not in kdna_core._project_native_capsule("compact", first, second, {})
+    assert "file_sha256" not in kdna_core._project_native_capsule("compact", {"attested": {"C": "sha256:" + "c" * 64}}, None, {})
 
 
 def test_task_runner_captures_turn_start_kdna_even_without_prepopulated_engine_attr(tmp_path: Path) -> None:
@@ -595,7 +608,7 @@ def test_real_0460_cli_status_mcp_and_mobile_dispatch_end_to_end(
     assert readiness["cli_version"] == kdna_native.CLI_VERSION
     assert readiness["checks"]["kdna_cli"]["ok"] is True
 
-    # Mobile task dispatched into this workspace captures the 0.6.0 asset + all 22+ adopted coords.
+    # The mobile task receipts describe the judgments in its bounded model prompt.
     device, creds = _pair_mobile(manager)
     task_id = new_task_id()
 
@@ -620,8 +633,11 @@ def test_real_0460_cli_status_mcp_and_mobile_dispatch_end_to_end(
     assert detail["judgment"]["asset"]["asset_id"] == "asset:human-writing-system"
     assert detail["judgment"]["asset"]["title"] == "「活人感写作」判断系统"
     assert detail["judgment"]["asset"]["digest"].startswith("sha256:")
+    assert detail["judgment"]["workspace_active"]["file_sha256"] == hashlib.sha256(asset_path.read_bytes()).hexdigest()
+    rendered_ids = re.findall(r"^\d+\. \[(judgment:[^\]\n]+)\] ", sys_prompt, flags=re.MULTILINE)
     judgment_coords = [c for c in detail["judgment"]["adopted"] if c["section"] == "judgments"]
-    assert len(judgment_coords) == 22
+    assert 0 < len(rendered_ids) < 22
+    assert [c["judgment_id"] for c in judgment_coords] == rendered_ids
     assert not ({"content", "body", "envelope"} & _all_keys(detail["judgment"]))
 
     assert not canary.exists(), "global PATH kdna (0.36.0) must NEVER be invoked!"

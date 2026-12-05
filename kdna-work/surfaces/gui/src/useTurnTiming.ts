@@ -13,6 +13,15 @@ type Timing = {
 };
 const sameOwner = (a: Owner, b: Owner) =>
   a.account === b.account && a.sessionId === b.sessionId && a.agent === b.agent;
+const observedAnswerSources = new WeakMap<Answer, Answer>();
+
+// A final engine event can attach evidence to the already-observed answer. Keep that
+// local measurement attached to this exact message, including after the immutable update.
+export function withTurnEvidence(answer: Answer, evidence: Pick<Answer, "readTrace" | "personalContextTrace">): Answer {
+  const updated = { ...answer, ...evidence };
+  observedAnswerSources.set(updated, observedAnswerSources.get(answer) ?? answer);
+  return updated;
+}
 
 /** A local observation of one turn, never a duration inferred from stored history. */
 export function useTurnTiming(owner: Owner) {
@@ -65,7 +74,10 @@ export function useTurnTiming(owner: Owner) {
   return {
     connect, clear, disconnect,
     startedAt: owned && owned.finishedMs === null ? owned.startedAt : null,
-    completedFor: (items: Item[]) => owned && owned.finishedMs !== null && owned.answer &&
-      items[items.length - 1] === owned.answer ? owned.finishedMs : null,
+    completedFor: (items: Item[]) => {
+      const tail = items[items.length - 1];
+      if (!owned?.answer || tail?.kind !== "assistant") return null;
+      return (observedAnswerSources.get(tail) ?? tail) === owned.answer ? owned.finishedMs : null;
+    },
   };
 }

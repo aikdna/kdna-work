@@ -451,7 +451,8 @@ class AnthropicProvider(ProviderClient):
             kwargs["system"] = system
         if tools:
             kwargs["tools"] = convert_tools(tools)
-        _add_cache_breakpoints(kwargs)
+        if settings.get("cache_prompt", True):
+            _add_cache_breakpoints(kwargs)
         return kwargs
 
     def complete(

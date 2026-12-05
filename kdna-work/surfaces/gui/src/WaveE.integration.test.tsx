@@ -155,7 +155,9 @@ describe("Wave E frontend integration contracts", () => {
       />,
     );
 
-    // Top JudgmentChip preserved
+    const process = screen.getByTestId("completed-turn-process");
+    fireEvent.click(process.querySelector("summary")!);
+    fireEvent.click(screen.getByTestId("turn-process-sources").querySelector("summary")!);
     expect(screen.getAllByTestId("message-kdna")).toHaveLength(1);
     // Bottom single-line attribution bar only on judged turn
     const bars = screen.getAllByTestId("turn-attribution-bar");
@@ -181,7 +183,9 @@ describe("Wave E frontend integration contracts", () => {
       }),
     );
 
-    // Pillar E3 Compare / Restore inline bar only on turn 1
+    // Pillar E3 Compare / Restore remains tied to the first turn's exact checkpoint.
+    expect(screen.queryByTestId("turn-changes-bar")).toBeNull();
+    fireEvent.click(screen.getByText("文件变更", { exact: true }).closest("summary")!);
     expect(screen.getAllByTestId("turn-changes-bar")).toHaveLength(1);
     expect(screen.getByTestId("turn-changes-compare").textContent).toContain("3");
     fireEvent.click(screen.getByTestId("turn-changes-compare"));
@@ -276,10 +280,9 @@ describe("Wave E frontend integration contracts", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 
     cleanup();
-    // Default OSS (developer_only): collapsed disclosure at bottom, pairing panel not mounted until expanded.
+    // A packaged or missing capability never opens phone pairing.
     render(<SettingsView initialTab="channels" />);
-    const disclosure = screen.getByTestId("companion-edge-dev-disclosure") as HTMLDetailsElement;
-    expect(disclosure.open).toBe(false);
+    expect(screen.queryByTestId("settings-connect-phone")).toBeNull();
     expect(screen.queryByTestId("mobile-pairing-panel")).toBeNull();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 
@@ -607,6 +610,8 @@ describe("Wave E frontend integration contracts", () => {
       />,
     );
 
+    fireEvent.click(screen.getByTestId("completed-turn-process").querySelector("summary")!);
+    fireEvent.click(screen.getByTestId("turn-process-sources").querySelector("summary")!);
     expect(screen.getByTestId("turn-attribution-bar").textContent).toContain("0.6 审阅规范");
     fireEvent.click(screen.getByTestId("turn-attribution-correct"));
     expect(onCorrectJudgment).toHaveBeenCalledWith(

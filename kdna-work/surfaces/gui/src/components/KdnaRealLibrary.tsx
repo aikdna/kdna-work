@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "./Icon";
 import { Spinner } from "./AutomationQuickstart";
@@ -36,6 +36,7 @@ import {
   displayPersonalTitle,
   personalErrorKey,
   protectedEntry,
+  passwordSlot,
   recoverySlotIndex,
 } from "./KdnaPersonalCopy";
 import { KdnaPersonalRecoveryPanel } from "./KdnaPersonalRecoveryPanel";
@@ -205,6 +206,7 @@ type ProtectedImportModalState = {
   inspection: ProtectedInspectResult;
   code: string;
   label: string;
+  keepEncryptedOriginal: boolean;
   busy: boolean;
   error: string;
   result: ProtectedCreateResult | null;
@@ -283,6 +285,7 @@ export function KdnaRealLibrarySection({
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<LibraryInstallFailure | "picker" | null>(null);
   const [protectedImport, setProtectedImport] = useState<ProtectedImportModalState | null>(null);
+  const importFormatNote = useId();
 
   // Built-in Bilingual KDNA Whitepaper 1.0.2 state
   const [whitepaperLang, setWhitepaperLang] = useState<"zh-CN" | "en">(isZh ? "zh-CN" : "en");
@@ -613,6 +616,7 @@ export function KdnaRealLibrarySection({
               inspection: inspected,
               code: "",
               label: "",
+              keepEncryptedOriginal: false,
               busy: false,
               error: "",
               result: null,
@@ -640,24 +644,18 @@ export function KdnaRealLibrarySection({
   const submitProtectedImport = async () => {
     if (!protectedImport || protectedImport.busy || !protectedImport.code.trim()) return;
     const { path, inspection, code, label } = protectedImport;
-    const slots: ProtectedSlot[] = inspection.slots || [];
-    const hasRecovery =
-      inspection.has_recovery === true ||
-      (inspection.has_recovery !== false && slots.some((slot) => slot.slot === "recovery"));
-    const passwordSlot = slots.find((slot) => slot.slot === "password");
-    const isPasswordRewrap = !hasRecovery && Boolean(passwordSlot);
-    if (!hasRecovery && !isPasswordRewrap) return;
+    if (!protectedHasRecovery && !protectedIsPasswordImport) return;
 
     setProtectedImport((prev) => (prev ? { ...prev, busy: true, error: "" } : null));
     try {
       const out = await libraryProtectedImport(
-        isPasswordRewrap
+        protectedIsPasswordImport
           ? {
               path,
               password: code,
-              slot_index: passwordSlot?.index,
+              slot_index: protectedPasswordSlot?.index,
               label: label.trim() || undefined,
-              rewrap_to_vault: true,
+              rewrap_to_vault: protectedRewrapToVault,
             }
           : {
               path,
@@ -810,8 +808,10 @@ export function KdnaRealLibrarySection({
     protectedImport?.inspection.has_recovery === true ||
     (protectedImport?.inspection.has_recovery !== false &&
       protectedSlots.some((slot) => slot.slot === "recovery"));
-  const protectedPasswordSlot = protectedSlots.find((slot) => slot.slot === "password");
-  const protectedIsPasswordRewrap = !protectedHasRecovery && Boolean(protectedPasswordSlot);
+  const protectedPasswordSlot = passwordSlot(protectedSlots);
+  const protectedIsPasswordImport = !protectedHasRecovery && Boolean(protectedPasswordSlot);
+  const protectedRewrapToVault = protectedIsPasswordImport && !protectedImport?.keepEncryptedOriginal;
+  const showPasswordReminder = protectedIsPasswordImport && protectedImport?.keepEncryptedOriginal && protectedSlots.length === 1;
 
   return (
     <section className="kdna-real-library" data-testid="kdna-real-library-section">
@@ -1512,7 +1512,7 @@ export function KdnaRealLibrarySection({
                 <label className="kdna-personal-field">
                   <span>
                     {t(
-                      protectedIsPasswordRewrap
+                      protectedIsPasswordImport
                         ? "kdnaPersonal.importPasswordLabel"
                         : "kdnaPersonal.importCodeLabel",
                     )}
@@ -1524,7 +1524,7 @@ export function KdnaRealLibrarySection({
                     spellCheck={false}
                     disabled={protectedImport.busy}
                     placeholder={t(
-                      protectedIsPasswordRewrap
+                      protectedIsPasswordImport
                         ? "kdnaPersonal.importPasswordPlaceholder"
                         : "kdnaPersonal.importCodePlaceholder",
                     )}
@@ -1536,6 +1536,27 @@ export function KdnaRealLibrarySection({
                     data-testid="kdna-protected-import-code"
                   />
                 </label>
+                {protectedIsPasswordImport && (
+                  <div>
+                    <label className="flex min-h-6 items-center gap-t2 text-caption">
+                      <input
+                        type="checkbox"
+                        className="shrink-0 appearance-auto accent-accent"
+                        checked={protectedImport.keepEncryptedOriginal}
+                        aria-describedby={showPasswordReminder ? importFormatNote : undefined}
+                        disabled={protectedImport.busy}
+                        onChange={(event) => {
+                          const keepEncryptedOriginal = event.target.checked;
+                          setProtectedImport((prev) => prev ? { ...prev, keepEncryptedOriginal, error: "" } : null);
+                        }}
+                      />
+                      {t("kdnaPersonal.importKeepOriginal")}
+                    </label>
+                    {showPasswordReminder && (
+                      <p id={importFormatNote} className="kdna-personal-muted">{t("kdnaPersonal.importKeepOriginalPasswordHint")}</p>
+                    )}
+                  </div>
+                )}
                 <label className="kdna-personal-field">
                   <span>{t("kdnaPersonal.labelLabel")}</span>
                   <input
@@ -1556,7 +1577,7 @@ export function KdnaRealLibrarySection({
                     {protectedImport.error}
                   </p>
                 )}
-                {protectedIsPasswordRewrap && (
+                {protectedIsPasswordImport && (
                   <p
                     className="kdna-offline-password-warning"
                     role="note"
@@ -1573,14 +1594,14 @@ export function KdnaRealLibrarySection({
                     disabled={
                       protectedImport.busy ||
                       !protectedImport.code.trim() ||
-                      (!protectedHasRecovery && !protectedIsPasswordRewrap)
+                      (!protectedHasRecovery && !protectedIsPasswordImport)
                     }
                     data-testid="kdna-protected-import-submit"
                   >
                     {protectedImport.busy
                       ? t("kdnaPersonal.importBusy")
                       : t(
-                          protectedIsPasswordRewrap
+                          protectedRewrapToVault
                             ? "kdnaPersonal.importRewrapButton"
                             : "kdnaPersonal.importButton",
                         )}

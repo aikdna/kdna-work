@@ -1,7 +1,7 @@
 // Settings ▸ Account — KDNA ID activation & native sign-in status:
 //   · loading / service-not-live / signed-out / signed-in (or ACTIVATED_LOCAL)
 //     are four DISTINCT honest states
-//   · ACTIVATED_LOCAL and offline_permanent display calm "KDNA ID 已激活"
+//   · ACTIVATED_LOCAL and offline_permanent display calm "AIKDNA ID 已激活"
 //     with region, masked email, and sign-out — NEVER a 7-day expiry scare banner
 //   · sign-out revokes the wall session and announces WALL_CHANGED
 //   · the red line is visible: core features never locked, at any tier
@@ -184,7 +184,7 @@ describe("signed-in and locally activated identity", () => {
     expect(announceWallChanged).toHaveBeenCalledWith(true);
   });
 
-  it("calmly displays KDNA ID activated, region, and masked email for ACTIVATED_LOCAL with offline_permanent", async () => {
+  it("calmly displays AIKDNA ID activated, region, and masked email for ACTIVATED_LOCAL with offline_permanent", async () => {
     vi.mocked(wallStatus).mockResolvedValue({
       enabled: true,
       signed_in: true,
@@ -198,7 +198,7 @@ describe("signed-in and locally activated identity", () => {
       offline: true,
     } as any);
     render(<AccountSection />);
-    expect((await screen.findByTestId("account-signed-in-badge")).textContent).toBe("KDNA ID 已激活");
+    expect((await screen.findByTestId("account-signed-in-badge")).textContent).toBe("AIKDNA ID 已激活");
     expect(screen.getByTestId("account-region").textContent).toContain("中国大陆");
     expect(screen.getByTestId("account-email-display").textContent).toBe("z***g@example.cn");
     expect(screen.getByTestId("account-offline-note").textContent).toContain("离线永久使用");
@@ -219,7 +219,7 @@ describe("signed-in and locally activated identity", () => {
       email: "a***b@example.com",
     });
     render(<AccountSection />);
-    expect((await screen.findByTestId("account-signed-in-badge")).textContent).toBe("KDNA ID 已激活");
+    expect((await screen.findByTestId("account-signed-in-badge")).textContent).toBe("AIKDNA ID 已激活");
     expect(screen.queryByText(i18n.t("account.sessionGrace"))).toBeNull();
     expect(screen.queryByText(i18n.t("account.sessionGraceNote"))).toBeNull();
     expect(screen.queryByText(/7 天/)).toBeNull();

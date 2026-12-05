@@ -104,7 +104,8 @@ def test_every_admission_hook_routes_through_accept_mobile_frame():
     # And the sealed path is only a wrapper: it opens the envelope and hands the inner frame back
     # to the same admission function instead of judging it itself.
     _, sealed_body = _body_of(MANAGER_SRC, "async def _accept_sealed_frame(")
-    assert "accept_mobile_frame(inner)" in sealed_body
+    forwards_inner = re.findall(r"^\s*return await self\.accept_mobile_frame\(\s*inner\b\s*[,)]", sealed_body, re.M)
+    assert len(forwards_inner) == 1
 
 
 # --------------------------------------------------------------------------- #

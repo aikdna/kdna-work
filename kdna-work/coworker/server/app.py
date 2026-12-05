@@ -298,6 +298,7 @@ from ..attachments import (
 from ..engine import ApprovalOutcome
 from ..inbox import VIS_INBOX, VIS_INLINE, args_preview
 from ..permissions import EXPLICIT_PROJECT_APPROVAL_TOOLS, Mode
+from ..product_config import packaged_companion_disabled
 from ..providers import AssistantTurn
 from .direct_body import DIRECT_BODY_PATH_RE, attach_direct_body_route
 from .manager import ARTIFACT_MEDIA_TYPES, MemberConversationError, SessionManager
@@ -337,6 +338,8 @@ def create_app(manager: SessionManager) -> FastAPI:
 
     app = FastAPI(title="coworker", version="0.0.0", lifespan=lifespan)
     api_token = os.environ.get("COWORKER_API_TOKEN", "")
+    phone_disabled = packaged_companion_disabled()
+    from .protected_task_routes import MOBILE_JUDGMENT_AUTHORIZATION_ROUTE, register_protected_task_routes
     from .wall_auth_routes import register_wall_auth_routes
     if os.environ.get("KDNWORK_LOCAL_DEV_COORDINATION") == "1":
         from . import local_development
@@ -390,19 +393,28 @@ def create_app(manager: SessionManager) -> FastAPI:
 
     @app.middleware("http")
     async def require_sidecar_token(request: Request, call_next):
+        request_path = request.scope["path"]
+        if phone_disabled and (
+            request_path in {"/v1/devices", MOBILE_JUDGMENT_AUTHORIZATION_ROUTE}
+            or request_path.startswith(("/v1/devices/", MOBILE_JUDGMENT_AUTHORIZATION_ROUTE + "/"))
+            or _device_token_paths.fullmatch(request_path)
+        ):
+            return JSONResponse({"error": "Not Found"}, status_code=404)
         # Preflights carry the requested header name, not its value. CORS checks the
         # Origin; the actual state-changing request still must authenticate.
         if (
             not api_token
             or request.method == "OPTIONS"
-            or request.url.path in tokenless_paths
-            or _device_token_paths.match(request.url.path)
+            or request_path in tokenless_paths
+            or _device_token_paths.match(request_path)
             or _request_authenticated(request)
         ):
             return await call_next(request)
         return JSONResponse(
             {"error": "missing or invalid kdna work sidecar token"},
             status_code=401,
+            headers=({"Cache-Control": "no-store"}
+                     if request.url.path.startswith(MOBILE_JUDGMENT_AUTHORIZATION_ROUTE) else None),
         )
 
     @app.middleware("http")
@@ -3114,6 +3126,7 @@ def create_app(manager: SessionManager) -> FastAPI:
     def wall_refresh(body: dict = Body(default={})):
         from .. import account_wall
 
+        session = account_wall.companion_account_session() if manager.requires_verified_mobile_account() else None
         reason = body.get("reason")
         if reason is None:
             result = account_wall.refresh()
@@ -3121,6 +3134,9 @@ def create_app(manager: SessionManager) -> FastAPI:
             result = account_wall.refresh(reason)
         else:
             return JSONResponse({"ok": False, "error": "invalid_revalidation_reason"}, status_code=400)
+        if session is not None and result.get("error") == "session_revoked":
+            manager.retire_companion_session(session.binding)
+            manager.notify_data_changed("wall")
         access.refresh()
         return result
 
@@ -3128,8 +3144,11 @@ def create_app(manager: SessionManager) -> FastAPI:
     def wall_logout() -> dict[str, Any]:
         from .. import account_wall
 
+        session = account_wall.companion_account_session() if manager.requires_verified_mobile_account() else None
         result = account_wall.logout()
         if result.get("ok") or not account_wall.status().get("signed_in"):
+            if session is not None:
+                manager.retire_companion_session(session.binding)
             access.invalidate()
         return result
 
@@ -3277,7 +3296,7 @@ def create_app(manager: SessionManager) -> FastAPI:
             {
                 "ok": False,
                 "code": "sign_in_required_for_relay",
-                "error": "Sign in to KDNA ID to pair or connect via the cross-device cloud relay.",
+                "error": "Sign in to your AIKDNA ID to pair or connect your phone.",
             },
             status_code=401,
         )
@@ -3932,9 +3951,7 @@ def create_app(manager: SessionManager) -> FastAPI:
     register_project_deliverable_routes(app, manager)
 
     # ---- Single-task explicit authorization for personal encrypted .kdna --- #
-    from .protected_task_routes import register_protected_task_routes
-
-    register_protected_task_routes(app, manager)
+    register_protected_task_routes(app, manager, desktop_authenticated=_request_authenticated)
 
     # ---- Lightweight zero-dependency Office (.docx/.pptx) preview ---------- #
     from .office_preview_routes import register_office_preview_routes

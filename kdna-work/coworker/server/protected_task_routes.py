@@ -19,8 +19,9 @@ Security guarantees:
 from __future__ import annotations
 
 import threading
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
+from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from ..task_judgment import (
@@ -37,6 +38,7 @@ from ..tools.kdna_protection import KdnaProtectionService
 
 SCOPE_DESKTOP_TASK = "desktop_task"
 SCOPE_SESSION_TURN = "session_turn"
+MOBILE_JUDGMENT_AUTHORIZATION_ROUTE = "/v1/tasks/mobile-judgment-authorization"
 _ALLOWED_SCOPES = frozenset({SCOPE_DESKTOP_TASK, SCOPE_SESSION_TURN})
 
 
@@ -359,6 +361,7 @@ def register_protected_task_routes(
     *,
     library: Optional[KdnaLibrary] = None,
     protection_service: Optional[KdnaProtectionService] = None,
+    desktop_authenticated: Optional[Callable[[Request], bool]] = None,
 ) -> None:
     """Attach the single-task protected authorization endpoints to the FastAPI app."""
     cache: dict[str, Any] = {}
@@ -427,6 +430,72 @@ def register_protected_task_routes(
             return JSONResponse(result, status_code=200)
         except KdnaTaskBindingError as exc:
             return JSONResponse(exc.as_dict(), status_code=400)
+
+    if desktop_authenticated is not None:
+        _register_mobile_judgment_authorization(app, manager, desktop_authenticated)
+
+
+def _register_mobile_judgment_authorization(app, manager: Any, authenticated: Callable[[Request], bool]) -> None:
+    """Desktop sidecar only. Device bearer credentials never authorize this control surface."""
+    base = MOBILE_JUDGMENT_AUTHORIZATION_ROUTE
+
+    def respond(body: dict[str, Any], status: int = 200) -> JSONResponse:
+        return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
+
+    def auth_required() -> JSONResponse:
+        return respond({"ok": False, "code": "desktop_authorization_required",
+                        "error": "An authenticated Work desktop session is required."}, 401)
+
+    @app.post(base)
+    async def authorize_mobile_task(request: Request) -> JSONResponse:
+        if not authenticated(request):
+            return auth_required()
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or set(body) - {
+            "device_id", "text", "workspace", "selection", "protected_authorization",
+        }:
+            return respond({"ok": False, "code": "mobile_judgment_authorization_invalid",
+                            "error": "Unsupported authorization field."}, 400)
+        try:
+            authorization = await manager.authorize_mobile_judgment(
+                device_id=body.get("device_id"), text=body.get("text"), workspace=body.get("workspace"),
+                selection=body.get("selection"), protected_authorization=body.get("protected_authorization"),
+            )
+        except KdnaTaskBindingError as exc:
+            status = 409 if exc.code == "mobile_judgment_authorization_pending" else 400
+            return respond(exc.as_dict(), status)
+        return respond({"ok": True, "authorization": authorization})
+
+    @app.get(base + "/pending")
+    async def pending_mobile_task_authorizations(request: Request) -> JSONResponse:
+        if not authenticated(request):
+            return auth_required()
+        return respond({"ok": True, "authorizations": manager.pending_mobile_judgment_authorizations()})
+
+    @app.post(base + "/revoke-asset")
+    async def revoke_asset_authorization(request: Request) -> JSONResponse:
+        if not authenticated(request):
+            return auth_required()
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or set(body) != {"device_id", "file_sha256"}:
+            return respond({"ok": False, "code": "mobile_judgment_authorization_invalid"}, 400)
+        try:
+            result = await manager.revoke_mobile_asset_authorization(body["device_id"], body["file_sha256"])
+        except KdnaTaskBindingError as exc:
+            return respond(exc.as_dict(), 400)
+        return respond(result)
+
+    @app.delete(base + "/{permit_id}")
+    async def cancel_mobile_task_authorization(request: Request, permit_id: str) -> JSONResponse:
+        if not authenticated(request):
+            return auth_required()
+        return respond({"ok": True, "cancelled": manager.cancel_mobile_judgment_authorization(permit_id)})
 
 
 __all__ = [

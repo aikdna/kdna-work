@@ -6903,7 +6903,7 @@ const ACCOUNT_POST = (body: unknown): RequestInit => ({
 });
 
 export interface CompanionEdgeCapability {
-  state: "developer_only" | "sign_in_required" | "ready" | "unavailable";
+  state: "disabled" | "developer_only" | "sign_in_required" | "ready" | "unavailable";
   show_sidebar_entry: boolean;
   show_assistant_phone_tab: boolean;
   edge_mode: "sealed" | "plain";
@@ -6921,7 +6921,7 @@ export const DEFAULT_PRODUCT_CAPABILITIES: ProductCapabilities = {
   distribution: "oss",
   cloud_identity: { enabled: false },
   companion_edge: {
-    state: "developer_only",
+    state: "disabled",
     show_sidebar_entry: false,
     show_assistant_phone_tab: false,
     edge_mode: "sealed",
@@ -6930,6 +6930,7 @@ export const DEFAULT_PRODUCT_CAPABILITIES: ProductCapabilities = {
 };
 
 const VALID_COMPANION_STATES: ReadonlySet<CompanionEdgeCapability["state"]> = new Set([
+  "disabled",
   "developer_only",
   "sign_in_required",
   "ready",
@@ -6970,14 +6971,14 @@ export function normalizeProductCapabilities(raw: unknown): ProductCapabilities 
     ? (rawState as CompanionEdgeCapability["state"])
     : DEFAULT_PRODUCT_CAPABILITIES.companion_edge.state;
   const edgeMode: "sealed" | "plain" = edgeRaw?.edge_mode === "plain" ? "plain" : "sealed";
-  const showSidebarEntry =
+  const showSidebarEntry = state !== "disabled" && (
     typeof edgeRaw?.show_sidebar_entry === "boolean"
       ? edgeRaw.show_sidebar_entry
-      : state === "ready";
-  const showAssistantPhoneTab =
+      : state === "ready");
+  const showAssistantPhoneTab = state !== "disabled" && (
     typeof edgeRaw?.show_assistant_phone_tab === "boolean"
       ? edgeRaw.show_assistant_phone_tab
-      : state === "ready";
+      : state === "ready");
   const protocolDoc =
     typeof edgeRaw?.protocol_doc === "string" && edgeRaw.protocol_doc.trim()
       ? edgeRaw.protocol_doc.trim()

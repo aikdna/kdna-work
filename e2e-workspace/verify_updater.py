@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Updater channel e2e (A1) — proves the self-controlled update contract, no network.
+"""Updater channel checks against a loopback fixture server.
 
 The REAL updater path is `tauri-plugin-updater` verifying a minisign signature
 with `minisign-verify` (`PublicKey::verify(data, signature, allow_legacy=true)`).
-This script mirrors that EXACT semantics in Python (Ed25519 over BLAKE2b-512 for
-prehashed "ED" signatures, plus the trusted-comment global signature), so a
-green here means a shipped kdna work app would take the same decisions.
+This script mirrors the signature checks in Python (Ed25519 over BLAKE2b-512 for
+prehashed "ED" signatures, plus the trusted-comment global signature). It tests
+the manifest, HTTP transfer and signatures without running the desktop installer.
 
 Proves:
   1. manifest composition (the real packaging/make_update_manifest.py) on a
      test channel yields a schema Tauri accepts, with TAG-pinned URLs;
   2. the consumer (a v0.1.0 build on the test channel) sees v0.1.1 and the
      artifact's signature verifies — the auto-upgrade decision;
-  3. negative controls: tampered artifact rejected, wrong pubkey rejected,
-     equal/older version NOT offered;
+  3. negative controls: tampered artifact rejected, wrong pubkey rejected, an
+     interrupted transfer aborted and retried, equal/older version NOT offered;
   4. live sign→verify round-trip with `tauri signer` when available (the same
      tool the release pipeline signs with);
   5. repo sweep: no upstream (download.openworker.com / OpenWorker artifact)
@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import http.server
 import json
 import os
@@ -214,10 +215,11 @@ def stage_fixtures(dist: Path, version: str) -> None:
 def compose_manifest(dist: Path, version: str, channel: str) -> Path:
     """Run the REAL manifest composer against the staged dist."""
     out = dist / (f"latest-{channel}.json" if channel != "stable" else "latest.json")
+    tag = f"v{version}-test" if channel == "test" else f"v{version}"
     subprocess.run(
         [
             sys.executable, str(MANIFEST_SCRIPT),
-            "--version", version, "--tag", f"v{version}",
+            "--version", version, "--tag", tag,
             "--repo", "aikdna/kdna-work", "--channel", channel,
             "--dist", str(dist), "--out", str(out),
             "--notes", f"kdna work {version} ({channel})",
@@ -227,9 +229,18 @@ def compose_manifest(dist: Path, version: str, channel: str) -> Path:
     return out
 
 
-class QuietHandler(http.server.SimpleHTTPRequestHandler):
+class FixtureHandler(http.server.SimpleHTTPRequestHandler):
+    truncate_archive = False
+
     def log_message(self, *args):  # silence per-request noise
         pass
+
+    def copyfile(self, source, outputfile):
+        if self.truncate_archive and self.path.endswith(".app.tar.gz"):
+            # SimpleHTTPRequestHandler already advertised the complete file length.
+            outputfile.write(source.read(8))
+            return
+        super().copyfile(source, outputfile)
 
 
 # -- consumer (simulates a v0.1.0 app on the test channel) --------------------
@@ -240,6 +251,7 @@ def run_consumer(feed_url: str, origin: str, pubkey: str, current_version: str) 
     manifest URLs to, so the download step hits the fixture server, not GitHub.
     """
     import urllib.request
+    from urllib.parse import urlsplit
 
     with urllib.request.urlopen(feed_url, timeout=10) as resp:
         manifest = json.loads(resp.read())
@@ -256,7 +268,7 @@ def run_consumer(feed_url: str, origin: str, pubkey: str, current_version: str) 
 
     # 3. download + signature verify (the install gate). The production URL is
     # TAG-pinned on GitHub; the e2e rewrites only the ORIGIN to the local server.
-    asset = next(name for name, pl in ARTIFACTS.items() if pl == "darwin-aarch64")
+    asset = Path(urlsplit(platform["url"]).path).name
     with urllib.request.urlopen(f"{origin}/{asset}", timeout=10) as resp:
         artifact = resp.read()
     verified = verify_artifact(artifact, pubkey, platform["signature"])
@@ -314,7 +326,7 @@ def main() -> int:
         manifest_path = compose_manifest(dist, "0.1.1", "test")
 
         # serve the staged dist over HTTP (the test-channel feed endpoint)
-        handler = lambda *a, **kw: QuietHandler(*a, directory=str(dist), **kw)  # noqa: E731
+        handler = lambda *a, **kw: FixtureHandler(*a, directory=str(dist), **kw)  # noqa: E731
         with socketserver.TCPServer(("127.0.0.1", 0), handler) as httpd:
             port = httpd.server_address[1]
             thread = threading.Thread(target=httpd.serve_forever, daemon=True)
@@ -332,7 +344,7 @@ def main() -> int:
             )
             check(
                 "manifest URLs are TAG-pinned (never /latest/)",
-                all("/releases/download/v0.1.1/" in u for u in urls),
+                all("/releases/download/v0.1.1-test/" in u for u in urls),
                 "; ".join(urls),
             )
 
@@ -341,17 +353,32 @@ def main() -> int:
             check("test channel offers v0.1.1 over v0.1.0", decision.get("available"))
             check("v0.1.1 artifact signature verifies (install gate passes)", decision.get("verified"))
 
-            # 2. signature error rejects install: tamper the artifact bytes
-            tampered = (FIX / "artifact-v0.1.1.bin").read_bytes() + b"TAMPER"
-            sig_text = (FIX / "artifact-v0.1.1.bin.sig").read_text().strip()
-            check("tampered artifact rejected", not verify_artifact(tampered, pubkey, sig_text))
+            # Keep the manifest signature intact while the server returns changed bytes.
+            archive = dist / "kdna-work-macos-aarch64.app.tar.gz"
+            original = archive.read_bytes()
+            archive.write_bytes(original + b"TAMPER")
+            try:
+                check("tampered download rejected", not run_consumer(feed, origin, pubkey, "0.1.0")["verified"])
+            finally:
+                archive.write_bytes(original)
 
             # 3. wrong pubkey rejects install
             other_pub = fake_pubkey(secrets.token_bytes(32))
             check(
-                "signature from a DIFFERENT key rejected",
-                not verify_artifact((FIX / "artifact-v0.1.1.bin").read_bytes(), other_pub, sig_text),
+                "downloaded signature from a different key rejected",
+                not run_consumer(feed, origin, other_pub, "0.1.0")["verified"],
             )
+
+            FixtureHandler.truncate_archive = True
+            try:
+                run_consumer(feed, origin, pubkey, "0.1.0")
+            except http.client.IncompleteRead as exc:
+                check("interrupted download rejected", exc.partial == original[:8])
+            else:
+                check("interrupted download rejected", False)
+            finally:
+                FixtureHandler.truncate_archive = False
+            check("retry after interruption verifies", run_consumer(feed, origin, pubkey, "0.1.0")["verified"])
 
             # 4. equal/older version NOT offered (phantom-update guard)
             for cur, label in [("0.1.1", "equal"), ("0.1.2", "newer-than-feed")]:

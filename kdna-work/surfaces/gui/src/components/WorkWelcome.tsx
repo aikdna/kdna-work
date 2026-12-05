@@ -133,11 +133,13 @@ function WelcomeMark({ animated = false }: { animated?: boolean }) {
 
 export function WorkWelcome({
   onChoose,
+  onConnectPhone,
   onRescue,
   onSkipLocal,
   cloudSignInEnabled = true,
 }: {
   onChoose: (mode: "signup" | "login") => void;
+  onConnectPhone?: () => void;
   onRescue: () => void;
   onSkipLocal?: () => void;
   cloudSignInEnabled?: boolean;
@@ -181,6 +183,7 @@ export function WorkWelcome({
             type="button"
             className={!cloudGated ? "is-primary" : undefined}
             aria-haspopup="dialog"
+            aria-describedby={cloudGated ? undefined : "work-welcome-registration-note"}
             disabled={cloudGated}
             data-testid="auth-entry-signup"
             onClick={() => onChoose("signup")}
@@ -197,10 +200,23 @@ export function WorkWelcome({
             {t("wall.welcomeLogin")}
           </button>
         </div>
-        {cloudGated && (
+        {cloudGated ? (
           <p className="work-welcome-gated-note" role="status" data-testid="welcome-cloud-gated-note">
             {t("wall.welcomeCloudGated")}
           </p>
+        ) : (
+          <p className="work-welcome-account-note" id="work-welcome-registration-note" data-testid="welcome-registration-note">
+            {t("wall.welcomeRegistrationNote")}
+          </p>
+        )}
+        {!cloudGated && onConnectPhone && (
+          <details className="work-welcome-phone" data-testid="welcome-connect-phone">
+            <summary className="work-welcome-rescue">{t("mobilePairing.connectPhone")}</summary>
+            <p className="work-welcome-account-note">{t("wall.welcomePhoneDesc")}</p>
+            <button type="button" className="work-welcome-rescue" aria-haspopup="dialog" onClick={onConnectPhone}>
+              {t("wall.welcomePhoneSignIn")}
+            </button>
+          </details>
         )}
         <button type="button" className="work-welcome-rescue" onClick={onRescue}>{t("wall.rescue")}</button>
       </div>

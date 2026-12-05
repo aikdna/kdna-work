@@ -16,11 +16,13 @@ export function LoginWall({
   onRescueEntered,
   onSkipLocal,
   cloudSignInEnabled = true,
+  phonePairingEnabled = true,
 }: {
-  onEntered: (status: WallStatus) => void;
+  onEntered: (status: WallStatus, destination?: "phone") => void;
   onRescueEntered?: () => void;
   onSkipLocal?: () => void;
   cloudSignInEnabled?: boolean;
+  phonePairingEnabled?: boolean;
 }) {
   const { t } = useTranslation();
   const [rescue, setRescue] = useState(false);
@@ -30,6 +32,7 @@ export function LoginWall({
   const [deleteKey, setDeleteKey] = useState("");
   const [removingAsset, setRemovingAsset] = useState(false);
   const [exports, setExports] = useState<Record<string, ExportFeedback>>({});
+  const connectPhone = useRef(false);
   const active = useRef(true);
   const assetRead = useRef(0);
   const rescueVisit = useRef(0);
@@ -88,9 +91,21 @@ export function LoginWall({
   };
   return <main className="wall-shell" data-tauri-drag-region data-testid="login-wall">
     <div className="wall-card">
-      {!rescue && <AccountSignIn recoverExistingSession cloudSignInEnabled={cloudSignInEnabled} onSignedIn={onEntered} renderEntry={onChoose => (
+      {!rescue && <AccountSignIn recoverExistingSession cloudSignInEnabled={cloudSignInEnabled}
+        onDialogClosed={() => { connectPhone.current = false; }}
+        onSignedIn={status => {
+          if (connectPhone.current) onEntered(status, "phone");
+          else onEntered(status);
+        }} renderEntry={onChoose => (
         <WorkWelcome
-          onChoose={onChoose}
+          onChoose={mode => {
+            connectPhone.current = false;
+            onChoose(mode);
+          }}
+          onConnectPhone={phonePairingEnabled ? () => {
+            connectPhone.current = true;
+            onChoose("login");
+          } : undefined}
           onRescue={() => void openLocalAssets()}
           onSkipLocal={onSkipLocal}
           cloudSignInEnabled={cloudSignInEnabled}

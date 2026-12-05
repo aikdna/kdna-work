@@ -114,7 +114,7 @@ def key_for(store: FakeKeyStore, asset_id: str, version: str) -> str:
     return value
 
 
-def external_protected(tmp_path: Path, service: KdnaProtectionService):
+def external_protected(tmp_path: Path, service: KdnaProtectionService, *, password_only: bool = False):
     """A protected file whose manifest carries sensitive external metadata."""
     authored = authoring_from_draft(
         draft("1.0", sensitive=True), language="zh", now=NOW
@@ -133,15 +133,15 @@ def external_protected(tmp_path: Path, service: KdnaProtectionService):
     device = protection_module._token()
     recovery = protection_module._recovery_code()
     protected = tmp_path / "external-protected.kdna"
+    slots = [{"slot": "password" if password_only else "device", "kdf_profile": "scrypt-sha256", "password": device}]
+    if not password_only:
+        slots.append({"slot": "recovery", "kdf_profile": "scrypt-sha256", "password": recovery})
     result = service._run_host({
         "op": "create",
         "input": str(normal),
         "output": str(protected),
         "asset_uid": manifest["asset_uid"],
-        "slots": [
-            {"slot": "device", "kdf_profile": "scrypt-sha256", "password": device},
-            {"slot": "recovery", "kdf_profile": "scrypt-sha256", "password": recovery},
-        ],
+        "slots": slots,
     })
     assert result["ok"] is True, result
     return protected, recovery, manifest, device
@@ -227,6 +227,29 @@ def test_passwordless_inspect_matches_admitted_and_exposes_no_secrets(tmp_path):
     assert rejected["ok"] is False
     assert rejected["input_error"] is True
     assert rejected["code"] == "KDNA_PROTECTION_PATH_INVALID"
+
+
+def test_password_import_can_keep_the_exact_encrypted_original(tmp_path):
+    library, store, service = make(tmp_path)
+    source, _, _, password = external_protected(tmp_path, service, password_only=True)
+    expected = source.read_bytes()
+    refused = service.import_protected(str(source), password="synthetic wrong password", rewrap_to_vault=False)
+    assert refused["code"] == "KDNA_PROTECTION_AUTHENTICATION_FAILED"
+    assert library.assets(include_hidden=True) == []
+
+    result = service.import_protected(str(source), password=password, rewrap_to_vault=False)
+    assert result["ok"] is True, result
+    entry = result["entry"]
+    assert (library.root / entry["file"]).read_bytes() == expected == source.read_bytes()
+    assert entry["asset_sha256"] == _sha256(source)
+    assert entry["protection"]["has_recovery"] is False
+    assert entry["protection"]["key_ref"] is None
+    assert store.get(SERVICE, f"{entry['asset_id']}@{entry['version']}:slot0") is None
+    assert password not in index_text(library)
+    assert_no_forbidden_keys(result)
+    read = service.read_protected(entry["asset_id"], version=entry["version"], mode="catalog", password=password)
+    assert read["ok"] is True
+    assert read["digests"]["A"]["observed"] == entry["asset_sha256"]
 
 
 def test_import_reads_before_install_and_neutralizes_external_metadata(tmp_path):

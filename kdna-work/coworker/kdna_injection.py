@@ -152,6 +152,10 @@ def active_asset_meta(workspace: str | Path) -> Optional[dict[str, Any]]:
     record = _find_active(ledger)
     if record is None:
         return None
+    return _asset_meta(ledger, record)
+
+
+def _asset_meta(ledger: dict[str, Any], record: dict[str, Any]) -> Optional[dict[str, Any]]:
     identity = record.get("identity") or {}
     asset_id = identity.get("asset_id") or record.get("asset_id") or None
     version = identity.get("version") or record.get("version") or None
@@ -159,6 +163,10 @@ def active_asset_meta(workspace: str | Path) -> Optional[dict[str, Any]]:
     if asset_id is None and title is None:
         return None
     meta: dict[str, Any] = {"asset_id": asset_id, "title": title, "version": version}
+    capsule = record.get("capsule_summary")
+    if record.get("engine") == "kdna-native" and isinstance(capsule, dict):
+        if isinstance(file_sha256 := capsule.get("file_sha256"), str):
+            meta["file_sha256"] = file_sha256
     active_path = ledger.get("active")
     if isinstance(active_path, str) and active_path:
         meta["path"] = active_path
@@ -166,6 +174,22 @@ def active_asset_meta(workspace: str | Path) -> Optional[dict[str, Any]]:
     if adopted:
         meta["adopted"] = adopted
     return meta
+
+
+def active_capsule_context(
+    workspace: str | Path, *, compact: bool = False,
+) -> tuple[str, Optional[dict[str, Any]]]:
+    """Freeze the rendered capsule and its source from the same activation record."""
+    ledger = _load_ledger(workspace)
+    record = _find_active(ledger) if ledger else None
+    if record is None:
+        return "", None
+    block = render_compact_block(record) if compact else _format_block(record)
+    meta = _asset_meta(ledger, record)
+    if meta and meta.get("file_sha256") and meta.get("adopted"):
+        meta["adopted"] = [item for item in meta["adopted"]
+                           if not item.get("judgment_id") or f"[{item['judgment_id']}]" in block]
+    return block, meta
 
 
 def active_capsule_block(

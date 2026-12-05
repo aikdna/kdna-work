@@ -351,6 +351,8 @@ BUILTIN_PRICE_TABLE: dict[str, Price] = {
     "glm-4": Price(0.6, 2.2, 0.15),
     "glm": Price(0.6, 2.2, 0.15),
     # -- Google Gemini ---------------------------------------------------------
+    # Developer API standard paid rates: https://aistudio.google.com/docs/pricing#gemini-4-hydrogen
+    "gemini:gemini-4-hydrogen": Price(1.5, 7.5, 0.075),
     "gemini-3.1-pro": Price(1.25, 10.0, 0.3125),
     "gemini-2.5-pro": Price(1.25, 10.0, 0.3125),
     "gemini-2.0-pro": Price(1.25, 10.0, 0.3125),

@@ -110,6 +110,8 @@ html[data-theme="dark"] .wall-shell {
   cursor: pointer;
 }
 
+.work-welcome-phone > summary { width: fit-content; }
+
 .work-welcome-art { display: grid; justify-items: center; gap: 26px; }
 .work-welcome-art > svg { width: min(100%, 392px); aspect-ratio: 1; }
 .work-welcome-art .work-welcome-ring { stroke: var(--welcome-orange); }

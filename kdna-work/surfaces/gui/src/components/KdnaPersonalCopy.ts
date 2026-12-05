@@ -24,6 +24,11 @@ export function recoverySlotIndex(
   return named ? named.index : null;
 }
 
+export function passwordSlot(slots: ProtectedSlot[] | undefined): ProtectedSlot | undefined {
+  const named = slots?.find(row => row.slot === "password");
+  return named ?? (slots?.length === 1 && slots[0].slot === "primary" ? slots[0] : undefined);
+}
+
 export function nextPersonalVersion(version: string): string {
   const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version.trim());
   if (!match) return "1.0.1";

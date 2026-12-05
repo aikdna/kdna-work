@@ -56,7 +56,7 @@ def _public_attempt(client, project, task):
 def test_explicit_none_is_recorded_without_inheriting_into_other_tasks(tmp_path, monkeypatch):
     provider = RecordingProvider()
     manager = _manager(tmp_path, monkeypatch, provider)
-    monkeypatch.setattr(agent_module, "active_capsule_block", lambda *a, **k: "LEGACY-CAPSULE-MARKER")
+    monkeypatch.setattr(agent_module, "active_capsule_context", lambda *a, **k: ("LEGACY-CAPSULE-MARKER", None))
     project, author, reviewer = _project(manager, tmp_path / "ws")
     with TestClient(create_app(manager)) as client:
         result = _run(client, project, author, selection="none")
@@ -99,7 +99,7 @@ def test_author_and_reviewer_get_separate_verified_attempts(tmp_path, monkeypatc
     _library, created = _library_asset(tmp_path)
     provider = RecordingProvider()
     manager = _manager(tmp_path, monkeypatch, provider)
-    monkeypatch.setattr(agent_module, "active_capsule_block", lambda *a, **k: "LEGACY-CAPSULE-MARKER")
+    monkeypatch.setattr(agent_module, "active_capsule_context", lambda *a, **k: ("LEGACY-CAPSULE-MARKER", None))
     project, author, reviewer = _project(manager, tmp_path / "ws")
     author_selection = _selection(created, ["opening"])
     reviewer_selection = _selection(created, ["second"])

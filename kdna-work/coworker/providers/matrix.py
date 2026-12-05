@@ -71,8 +71,11 @@ MATRIX: dict[str, ModelEntry] = {
     "anthropic:claude-haiku-4-5": ModelEntry(
         "Claude Haiku 4.5 · Anthropic", _AGENTIC_VISION, 200_000
     ),
-    # Gemini 3 (thought signatures required in tool loops — carried via the `_gemini`
-    # message sidecar, see gemini_provider.py; ids from the vendor catalog 2026-07-22).
+    # Gemini thought signatures travel with tool calls in the `_gemini` message sidecar.
+    # The Developer API catalog reports Hydrogen's input limit as 1,048,576 tokens.
+    "gemini:gemini-4-hydrogen": ModelEntry(
+        "Gemini 4 Hydrogen · Google", _AGENTIC_VISION, 1_048_576
+    ),
     "gemini:gemini-3.1-pro-preview": ModelEntry(
         "Gemini 3.1 Pro · Google", _AGENTIC_VISION, 1_048_576
     ),

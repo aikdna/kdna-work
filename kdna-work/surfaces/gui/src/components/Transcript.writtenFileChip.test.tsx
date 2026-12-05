@@ -27,6 +27,7 @@ describe("a file this turn wrote is clickable in the conversation", () => {
     });
     const { container } = render(<Transcript items={items} onApprove={vi.fn()} />);
     fireEvent.click(container.querySelector("summary.stepgroup-head")!);
+    fireEvent.click(screen.getByTestId("turn-process-step").querySelector("summary")!);
 
     const chips = screen.getAllByTestId("artifact-chip");
     expect(chips).toHaveLength(1);
@@ -51,6 +52,7 @@ describe("a file this turn wrote is clickable in the conversation", () => {
     });
     const { container } = render(<Transcript items={items} onApprove={vi.fn()} />);
     fireEvent.click(container.querySelector("summary.stepgroup-head")!);
+    fireEvent.click(screen.getByTestId("turn-process-step").querySelector("summary")!);
     const labels = screen.getAllByTestId("artifact-chip").map((c) => c.textContent);
     expect(labels).toHaveLength(2);
     expect(labels.join(" ")).toContain("练习册.md");
@@ -139,7 +141,7 @@ describe("a file this turn wrote is clickable in the conversation", () => {
     { name: "interrupted", files: [report], answer: "", matches: [], expected: [report] },
     { name: "answer with ordinary text", files: [report], answer: "周报已经写好。", matches: [], expected: [report] },
     { name: "same version actually linked", files: [report], answer: reportLink, matches: [report], expected: [report] },
-    { name: "one of two deliveries linked", files: [report, detail], answer: reportLink, matches: [report], expected: [detail, report] },
+    { name: "one of two deliveries linked", files: [report, detail], answer: reportLink, matches: [report], expected: [report, detail] },
     { name: "a Markdown code example", files: [report], answer: "`" + reportLink + "`", matches: [report], expected: [report] },
     { name: "a bare artifact address", files: [report], answer: `artifact:${report}`, matches: [report], expected: [report] },
     { name: "a Markdown comment", files: [report], answer: `<!-- ${reportLink} -->`, matches: [report], expected: [report] },
@@ -176,7 +178,7 @@ describe("a file this turn wrote is clickable in the conversation", () => {
       const chips = screen.getAllByTestId("artifact-chip");
       expect(chips).toHaveLength(2);
       chips.forEach(chip => fireEvent.click(chip));
-      expect(open.mock.calls.map(([event]) => event.detail.replyId)).toEqual([firstWrite, answerReply]);
+      expect(open.mock.calls.map(([event]) => event.detail.replyId)).toEqual([answerReply, firstWrite]);
     } finally {
       window.removeEventListener(OPEN_ARTIFACT_EVENT, open);
     }
@@ -246,6 +248,7 @@ describe("a file this turn wrote is clickable in the conversation", () => {
     });
     const { container } = render(<Transcript items={failed} onApprove={vi.fn()} />);
     fireEvent.click(container.querySelector("summary.stepgroup-head")!);
+    fireEvent.click(screen.getByTestId("turn-process-step").querySelector("summary")!);
     expect(screen.queryAllByTestId("artifact-chip")).toHaveLength(0);
     cleanup();
 
@@ -254,6 +257,7 @@ describe("a file this turn wrote is clickable in the conversation", () => {
     });
     const second = render(<Transcript items={readOnly} onApprove={vi.fn()} />);
     fireEvent.click(second.container.querySelector("summary.stepgroup-head")!);
+    fireEvent.click(screen.getByTestId("turn-process-step").querySelector("summary")!);
     expect(screen.queryAllByTestId("artifact-chip")).toHaveLength(0);
     cleanup();
 

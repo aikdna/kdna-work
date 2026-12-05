@@ -119,6 +119,7 @@ _WORKSPACE_JUDGMENT_KEYS = frozenset({
     "title",
     "version",
     "digest",
+    "file_sha256",
     "path",
     "adopted",
     "captured_at",
@@ -126,6 +127,7 @@ _WORKSPACE_JUDGMENT_KEYS = frozenset({
 })
 _ADOPTED_ITEM_KEYS = frozenset({"section", "index", "digest", "judgment_id"})
 _WJ_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+_WJ_FILE_SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _WJ_SCALAR_LIMITS: dict[str, int] = {
     "asset_id": 256,
     "title": 256,
@@ -182,6 +184,10 @@ def validate_workspace_judgment(value: Any) -> None:
                 raise ValueError("invalid_workspace_judgment")
     if not (value.get("asset_id") or value.get("title")):
         raise ValueError("invalid_workspace_judgment")
+    if "file_sha256" in value and (
+        not isinstance(value["file_sha256"], str) or not _WJ_FILE_SHA256_RE.fullmatch(value["file_sha256"])
+    ):
+        raise ValueError("invalid_workspace_judgment")
     adopted = value.get("adopted")
     if adopted is not None:
         if not isinstance(adopted, list) or len(adopted) > _WJ_MAX_ADOPTED_ITEMS:
@@ -224,6 +230,9 @@ def sanitize_workspace_judgment(
     digest = _clean_wj_str(meta.get("digest"), max_len=_WJ_SCALAR_LIMITS["digest"])
     if digest:
         out["digest"] = digest
+    file_sha256 = meta.get("file_sha256")
+    if isinstance(file_sha256, str) and _WJ_FILE_SHA256_RE.fullmatch(file_sha256):
+        out["file_sha256"] = file_sha256
     path = _clean_wj_str(meta.get("path"), max_len=_WJ_SCALAR_LIMITS["path"])
     if path:
         out["path"] = path

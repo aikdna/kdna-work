@@ -1,7 +1,7 @@
 import { useMemberConversation } from "./useMemberConversation";
 import {useSessionUnread} from "./useSessionUnread";
 import { useConversationReading } from "./useConversationReading";
-import { useTurnTiming } from "./useTurnTiming";
+import { useTurnTiming, withTurnEvidence } from "./useTurnTiming";
 import { revealResponseError } from "./responseDock";
 import { conversationVoiceOwner, voiceConversation, VOICE_TEST_OWNER } from "./dictationDraft";
 import {applyToolProposal, applyToolStarted, applyToolCompletion, settleUnfinishedTools, RECONNECT_DELAYS} from "./sessionRecovery";
@@ -565,13 +565,17 @@ export function App() {
   // Which Settings section the full-page Settings surface opens on (§ Settings-as-page).
   const [settingsTab, setSettingsTab] = useState<SetTab>("appearance");
   const [settingsFromPhone, setSettingsFromPhone] = useState(false);
+  const [settingsFocusPhone, setSettingsFocusPhone] = useState(false);
+  const [pendingPhoneAccount, setPendingPhoneAccount] = useState<string | null>(null);
   const [modelSettingsDraft, setModelSettingsDraft] = useState<{ owner: string; sessionId: string }>();
   const openSettings = (
     tab: SetTab = "appearance",
     fromPhone = false,
+    options?: { focusPhone?: boolean },
   ) => {
     assistantModelSetup.discardReturn();
     setSettingsFromPhone(fromPhone);
+    setSettingsFocusPhone(options?.focusPhone === true);
     setModelSettingsDraft(undefined);
     setSettingsTab(tab);
     setSurface("settings");
@@ -2925,11 +2929,10 @@ export function App() {
                 const next = [...settled];
                 const target = next[idx];
                 if (target.kind === "assistant") {
-                  next[idx] = {
-                    ...target,
+                  next[idx] = withTurnEvidence(target, {
                     ...(endReadTrace ? { readTrace: endReadTrace } : {}),
                     ...(endPersonalTrace ? { personalContextTrace: endPersonalTrace } : {}),
-                  };
+                  });
                 }
                 return next;
               }
@@ -3684,6 +3687,8 @@ export function App() {
           refreshSessions();
         } else if (scope === "devices") {
           announceDevicesChanged();
+        } else if (scope === "wall") {
+          announceWallChanged(true);
         }
         return;
       }
@@ -3795,6 +3800,16 @@ export function App() {
     // Route entry, not a polling loop; failures remain visible for explicit retry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accountReady, sessionRestoring, surface, assistant.snapshot?.context, assistant.snapshot?.identity?.id]);
+
+  // This destination belongs to the account that completed the welcome's phone flow.
+  useEffect(() => {
+    if (!pendingPhoneAccount || !accountReady || sessionRestoring || !uiReady || bootFinale || onboarding || assistantNeedsName) return;
+    setPendingPhoneAccount(null);
+    if (!wallStatusSnapshot?.signed_in || wallAccountSubject(wallStatusSnapshot) !== pendingPhoneAccount) return;
+    assistantNavigation.current += 1;
+    openSettings("channels", false, { focusPhone: true });
+  }, [pendingPhoneAccount, accountReady, sessionRestoring, uiReady, bootFinale, onboarding, assistantNeedsName, wallStatusSnapshot, openSettings]);
+
   // This doorway uses the real assistant identity; an ordinary task has no project tools.
   useEffect(() => {
     if (!accountReady || sessionRestoring || !projectAssistantSurface) return;
@@ -4457,6 +4472,7 @@ export function App() {
     return <LoginWall
       key={wallCheckEpoch}
       cloudSignInEnabled={wallStatusSnapshot?.cloud_signin_enabled}
+      phonePairingEnabled={productCapabilities.companion_edge.state !== "disabled"}
       onSkipLocal={canSkipLocal ? () => {
         dismissWelcome();
         wallIdentity.current = "local:default";
@@ -4471,10 +4487,11 @@ export function App() {
           setAssistantContext();
         }
       }}
-      onEntered={status => {
+      onEntered={(status, destination) => {
         if (status?.signed_in !== true || typeof status.enabled !== "boolean" || status.vault_unavailable) return;
         const identity = wallAccountSubject(status);
         if (wallIdentity.current && !identity) return;
+        if (destination === "phone" && identity) setPendingPhoneAccount(identity);
         const wallRequired = Boolean(status.wall_required ?? status.enabled);
         const fromLocal = !wallRequired && wallIdentity.current === "local:default";
         if (identity && wallIdentity.current && identity !== wallIdentity.current && !fromLocal) {
@@ -5155,6 +5172,7 @@ export function App() {
         <SettingsView
           key={settingsTab}
           initialTab={settingsTab}
+          focusPhone={settingsFocusPhone}
           returnAction={settingsReturnAction}
           companionEdge={productCapabilities.companion_edge}
           cloudIdentityEnabled={productCapabilities.cloud_identity.enabled}
@@ -5794,7 +5812,7 @@ export function App() {
                     // prefill channel the KDNA panel and the starter chips use — no new
                     // mechanism, and nothing is sent until the user says so.
                     onQuote={(text) => prefillComposer(quotePrefill(text))}
-                    // …and the finished turn's duration rides the last answer's identity row.
+                    // The conversation shows the measured duration on that turn's process.
                     lastTurnMs={lastTurnMs}
                     // Step 12 (D22): …and the bubble the history popover just jumped to.
                     flashItem={flashItem}
@@ -5891,14 +5909,10 @@ export function App() {
               </div>
             )}
 
-            {/* 进度 (D6 rev): one collapsible line INSIDE the conversation — the plan, how long
-                the turn has been running, and whether a subagent is still out. It renders only
-                when there is something to say (a plan, a running/finished turn clock, a live
-                subagent); otherwise it takes no space at all. */}
-            {/* Ordinary conversation progress uses the same input boundary as the response dock. */}
-            {surface === "session" && !assistantConversation && !employeeSurface && !idle && (
+            {/* The composer shows live progress. Saved plan steps belong to the finished turn. */}
+            {surface === "session" && !assistantConversation && !employeeSurface && !idle && (running || subagentsRunning > 0) && (
               <TurnProgress
-                todo={todo}
+                todo={running ? todo : []}
                 running={running}
                 subagents={subagentsRunning}
                 startedAt={turnStartedAt}
@@ -5934,8 +5948,10 @@ export function App() {
                 portal target stays mounted even when the current conversation has no prompt. */}
             <section id="conversation-responses" className="conversation-response-dock" tabIndex={-1}
               aria-label={t("assistantDesk.responses")} data-testid="conversation-response-dock">
-              {hasCurrentResponse && <div className="conversation-current-responses" data-session-id={sessionId}>{responseSlot}</div>}
-              <div ref={setRecordResponseTarget} className="conversation-record-responses" data-testid="conversation-record-responses" />
+              <div className="conversation-response-column mx-auto w-full max-w-3xl">
+                {hasCurrentResponse && <div className="conversation-current-responses" data-session-id={sessionId}>{responseSlot}</div>}
+                <div ref={setRecordResponseTarget} className="conversation-record-responses" data-testid="conversation-record-responses" />
+              </div>
             </section>
             {assistantQuestionOpen && running && <div className="assistant-question-actions">
               <button type="button" className="assistant-text-button" onClick={() => void interrupt()}

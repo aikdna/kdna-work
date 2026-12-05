@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   libraryProtectedImport,
@@ -9,15 +9,15 @@ import {
   type ProtectedSlot,
 } from "../api";
 import { pickAssetFile } from "../tauri";
-import { personalErrorKey, recoverySlotIndex } from "./KdnaPersonalCopy";
+import { passwordSlot, personalErrorKey, recoverySlotIndex } from "./KdnaPersonalCopy";
 import "./KdnaPersonal.css";
 
 /**
  * Import a protected `.kdna` into this device's library (F4-2b2b).
  *
  * Order is the contract: pick → inspect (identity and slots, no title or
- * summary) → recovery code → copy-first import that reads before installing.
- * The recovery code is only ever held in component state, is cleared the
+ * summary) → verify the unlock input → copy into the local library.
+ * The unlock input is only ever held in component state, is cleared the
  * moment the import succeeds, and is never rendered back.
  */
 export function KdnaPersonalImportPanel({
@@ -34,6 +34,8 @@ export function KdnaPersonalImportPanel({
   const [inspection, setInspection] = useState<ProtectedInspectResult | null>(null);
   const [code, setCode] = useState("");
   const [label, setLabel] = useState("");
+  const [keepEncryptedOriginal, setKeepEncryptedOriginal] = useState(false);
+  const importFormatNote = useId();
   const [busy, setBusy] = useState<"pick" | "inspect" | "import" | "">("");
   const [error, setError] = useState("");
   const [result, setResult] = useState<ProtectedCreateResult | null>(null);
@@ -52,6 +54,7 @@ export function KdnaPersonalImportPanel({
     setBusy("inspect");
     setError("");
     setInspection(null);
+    setKeepEncryptedOriginal(false);
     try {
       const out = await libraryProtectedInspect(chosen);
       if (!alive.current) return;
@@ -82,25 +85,27 @@ export function KdnaPersonalImportPanel({
 
   const slots: ProtectedSlot[] = inspection?.slots || [];
   const hasRecovery = inspection?.has_recovery === true || (inspection?.has_recovery !== false && slots.some((slot) => slot.slot === "recovery"));
-  const passwordSlot = slots.find((slot) => slot.slot === "password");
-  const isPasswordRewrap = !hasRecovery && Boolean(passwordSlot);
+  const originalPasswordSlot = passwordSlot(slots);
+  const isPasswordImport = !hasRecovery && Boolean(originalPasswordSlot);
+  const rewrapToVault = isPasswordImport && !keepEncryptedOriginal;
+  const showPasswordReminder = keepEncryptedOriginal && slots.length === 1;
   const inspectedVersion = inspection?.manifest?.version || "";
   const readOnlyVersion = /^\d+\.\d+\.\d+$/.test(inspectedVersion) ? "" : inspectedVersion;
-  const canImport = !!inspection?.ok && (hasRecovery || isPasswordRewrap) && !!code.trim() && busy !== "import";
+  const canImport = !!inspection?.ok && (hasRecovery || isPasswordImport) && !!code.trim() && busy !== "import";
 
   const runImport = async () => {
-    if (!inspection?.ok || (!hasRecovery && !isPasswordRewrap)) return;
+    if (!inspection?.ok || (!hasRecovery && !isPasswordImport)) return;
     setBusy("import");
     setError("");
     try {
       const out = await libraryProtectedImport(
-        isPasswordRewrap
+        isPasswordImport
           ? {
               path,
               password: code,
-              slot_index: passwordSlot?.index,
+              slot_index: originalPasswordSlot?.index,
               label: label.trim() || undefined,
-              rewrap_to_vault: true,
+              rewrap_to_vault: rewrapToVault,
             }
           : {
               path,
@@ -212,12 +217,7 @@ export function KdnaPersonalImportPanel({
                   </li>
                 ))}
               </ul>
-              {isPasswordRewrap && (
-                <p className="kdna-personal-boundary" data-testid="kdna-personal-import-rewrap-note">
-                  {t("kdnaPersonal.importRewrapNote")}
-                </p>
-              )}
-              {!hasRecovery && !isPasswordRewrap && (
+              {!hasRecovery && !isPasswordImport && (
                 <p className="kdna-personal-error" role="alert">{t("kdnaPersonal.errors.KDNA_PROTECTION_NO_RECOVERY_SLOT")}</p>
               )}
             </div>
@@ -228,21 +228,45 @@ export function KdnaPersonalImportPanel({
               </p>
             )}
             <label className="kdna-personal-field">
-              <span>{t(isPasswordRewrap ? "kdnaPersonal.importPasswordLabel" : "kdnaPersonal.importCodeLabel")}</span>
+              <span>{t(isPasswordImport ? "kdnaPersonal.importPasswordLabel" : "kdnaPersonal.importCodeLabel")}</span>
               <input
                 type="password"
                 value={code}
                 autoComplete="off"
                 spellCheck={false}
                 disabled={busy === "import"}
-                placeholder={t(isPasswordRewrap ? "kdnaPersonal.importPasswordPlaceholder" : "kdnaPersonal.importCodePlaceholder")}
+                placeholder={t(isPasswordImport ? "kdnaPersonal.importPasswordPlaceholder" : "kdnaPersonal.importCodePlaceholder")}
                 onChange={(event) => setCode(event.target.value)}
                 data-testid="kdna-personal-import-code"
               />
-              <small className="kdna-personal-muted">
-                {t(isPasswordRewrap ? "kdnaPersonal.importPasswordHint" : "kdnaPersonal.importCodeHint")}
-              </small>
+              {!isPasswordImport && <small className="kdna-personal-muted">{t("kdnaPersonal.importCodeHint")}</small>}
             </label>
+            {isPasswordImport && (
+              <div>
+                <label className="flex min-h-6 items-center gap-t2 text-caption">
+                  <input
+                    type="checkbox"
+                    className="shrink-0 appearance-auto accent-accent"
+                    checked={keepEncryptedOriginal}
+                    aria-describedby={rewrapToVault || showPasswordReminder ? importFormatNote : undefined}
+                    disabled={busy === "import"}
+                    onChange={(event) => {
+                      setKeepEncryptedOriginal(event.target.checked);
+                      setError("");
+                    }}
+                  />
+                  {t("kdnaPersonal.importKeepOriginal")}
+                </label>
+                {rewrapToVault && (
+                  <p id={importFormatNote} className="kdna-personal-muted" data-testid="kdna-personal-import-rewrap-note">
+                    {t("kdnaPersonal.importRewrapNote")}
+                  </p>
+                )}
+                {showPasswordReminder && (
+                  <p id={importFormatNote} className="kdna-personal-muted">{t("kdnaPersonal.importKeepOriginalPasswordHint")}</p>
+                )}
+              </div>
+            )}
             <label className="kdna-personal-field">
               <span>{t("kdnaPersonal.labelLabel")}</span>
               <input
@@ -266,7 +290,7 @@ export function KdnaPersonalImportPanel({
             <button type="button" className="kdna-personal-primary" disabled={!canImport} onClick={() => void runImport()} data-testid="kdna-personal-import-submit">
               {busy === "import"
                 ? t("kdnaPersonal.importBusy")
-                : t(isPasswordRewrap ? "kdnaPersonal.importRewrapButton" : "kdnaPersonal.importButton")}
+                : t(rewrapToVault ? "kdnaPersonal.importRewrapButton" : "kdnaPersonal.importButton")}
             </button>
           )}
           <button type="button" className="kdna-personal-text" disabled={busy === "import"} onClick={onClose} data-testid="kdna-personal-import-cancel">

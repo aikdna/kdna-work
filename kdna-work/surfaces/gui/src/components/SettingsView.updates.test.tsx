@@ -40,6 +40,27 @@ afterEach(() => {
 });
 
 describe("Settings ▸ 检查更新 (D30)", () => {
+  it("shows the install failure and keeps the update available to retry", async () => {
+    const install = vi.fn().mockRejectedValueOnce(new Error("connection closed")).mockResolvedValueOnce(null);
+    (globalThis as any).__TAURI__ = {
+      core: {
+        invoke: async (command: string) => {
+          if (command === "check_for_update") return { version: "0.1.3", channel: "test" };
+          if (command === "apply_update") return install();
+          return null;
+        },
+      },
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({}) }) as Response));
+    render(<SettingsView />);
+    fireEvent.click(await screen.findByRole("button", { name: "检查更新" }));
+    fireEvent.click(await screen.findByRole("button", { name: "下载并安装" }));
+    expect(await screen.findByText("更新失败 — 请稍后重试")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "下载并安装" }));
+    await waitFor(() => expect(install).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText("更新失败 — 请稍后重试")).toBeNull();
+  });
+
   it("a desktop build with no configured source reports the unavailable channel", async () => {
     (globalThis as any).__TAURI__ = {
       core: {

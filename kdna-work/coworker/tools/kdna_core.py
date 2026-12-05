@@ -256,6 +256,14 @@ def _extract_native_digest(digests_or_attested: Any) -> Optional[str]:
     return None
 
 
+def _attested_container_sha256(read: dict[str, Any]) -> Optional[str]:
+    digests = read.get("attested") or (read.get("envelope") or {}).get("digests")
+    digest = _extract_native_digest(digests)
+    if digest and re.fullmatch(r"sha256:[0-9a-f]{64}", digest.lower()):
+        return digest[7:].lower()
+    return None
+
+
 def _human_native_error(operation: str, native_res: dict[str, Any]) -> str:
     code = str(
         native_res.get("error")
@@ -745,6 +753,9 @@ def _project_native_capsule(
     if catalog:
         context["catalog"] = catalog
 
+    file_sha256 = _attested_container_sha256(whole_read)
+    if detail_read is not None and _attested_container_sha256(detail_read) != file_sha256:
+        file_sha256 = None
     return {
         "type": "kdna.runtime-capsule",
         "format_version": manifest.get("format_version") or "0.6.0",
@@ -758,6 +769,7 @@ def _project_native_capsule(
             "summary": summary,
         },
         "digest": digest_a,
+        **({"file_sha256": file_sha256} if file_sha256 else {}),
         "digests": digests,
         "context": context,
         "native_read": {

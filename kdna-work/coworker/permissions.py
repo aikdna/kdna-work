@@ -39,7 +39,10 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
+
+if TYPE_CHECKING:
+    from .edge.write_approval import FileCreateSnapshot
 
 # Shell metacharacters that turn one "allowlisted" command into several. Any of these in a
 # command disqualifies it from allowlist auto-run — approval is required instead. Covers
@@ -1067,7 +1070,7 @@ class ActionBindingError(RuntimeError):
 @dataclass
 class ApprovalBinding:
     token: str
-    snapshot: ActionSnapshot
+    snapshot: ActionSnapshot | FileCreateSnapshot
     approved_by: str
     approved_at: float
     ttl_seconds: Optional[float]
@@ -1105,7 +1108,8 @@ class ActionApprovalStore:
     The store is the approve-side of the plan's §4.5 requirement: the surface (GUI / CLI)
     calls :meth:`approve` when the human says yes, the execution boundary calls
     :meth:`verify` (via ``shell_tools(..., approvals=store)``) before spawning anything.
-    An approval is retired after it is used once; a replay of the same action is reported
+    A companion file-creation approval binds a separate exact file snapshot. An approval
+    is retired after it is used once; a replay of the same action is reported
     as ``already_used``, and any change to the bound identity is reported precisely.
     """
 
@@ -1145,12 +1149,26 @@ class ActionApprovalStore:
             )
         if snapshot is None:
             snapshot = ActionSnapshot.capture(tool, command, cwd=cwd, env=env)
+        return self._issue(snapshot, approved_by, self.ttl_seconds)
+
+    def approve_file_create(
+        self, snapshot: FileCreateSnapshot, *, binding_id: str, remaining: float,
+    ) -> ApprovalBinding:
+        if remaining <= 0:
+            raise ActionBindingError("expired", "the companion approval expired")
+        ttl = remaining if self.ttl_seconds is None else min(self.ttl_seconds, remaining)
+        return self._issue(snapshot, "mobile", ttl, token=binding_id)
+
+    def _issue(
+        self, snapshot: ActionSnapshot | FileCreateSnapshot, approved_by: str, ttl_seconds: float | None,
+        *, token: str | None = None,
+    ) -> ApprovalBinding:
         binding = ApprovalBinding(
-            token=uuid.uuid4().hex,
+            token=token if token is not None else uuid.uuid4().hex,
             snapshot=snapshot,
             approved_by=approved_by,
             approved_at=self.clock(),
-            ttl_seconds=self.ttl_seconds,
+            ttl_seconds=ttl_seconds,
         )
         with self._lock:
             self.bindings.append(binding)
@@ -1161,6 +1179,16 @@ class ActionApprovalStore:
                 "binding": snapshot.to_dict(),
             })
         return binding
+
+    def verify_file_create(self, binding: ApprovalBinding, snapshot: FileCreateSnapshot | None) -> FileCreateSnapshot:
+        """Spend one named binding for precisely the file creation that was approved."""
+        with self._lock:
+            if not any(candidate is binding for candidate in self.bindings):
+                raise ActionBindingError("foreign_approval", "the approval does not belong to this turn")
+            if snapshot is None or binding.snapshot != snapshot:
+                raise ActionBindingError("action_changed", "the approved file creation changed")
+            self._consume(binding, command="")
+            return snapshot
 
     def pending(self, tool: Optional[str] = None) -> list[ApprovalBinding]:
         with self._lock:
@@ -1186,9 +1214,10 @@ class ActionApprovalStore:
         command = proposed_command(tool, arguments)
         if command is None:
             raise ActionBindingError("no_command", f"{tool} proposes no shell command")
-        candidates = [b for b in self.bindings if b.snapshot.tool == tool]
+        candidates = [b for b in self.bindings
+                      if isinstance(b.snapshot, ActionSnapshot) and b.snapshot.tool == tool]
         if binding is not None:
-            if not any(b is binding for b in self.bindings) or binding.snapshot.tool != tool:
+            if not any(b is binding for b in candidates):
                 self._record_refusal(tool, command, "foreign_approval", "")
                 raise ActionBindingError("foreign_approval", "the approval does not belong to this store and tool")
         elif len(candidates) > 1:
@@ -1210,6 +1239,10 @@ class ActionApprovalStore:
         if reason:
             self._record_refusal(tool, command, reason, binding.token, detail)
             raise ActionBindingError(reason, detail, token=binding.token)
+        return self._consume(binding, command=command)
+
+    def _consume(self, binding: ApprovalBinding, *, command: str) -> ApprovalBinding:
+        tool = binding.snapshot.tool
         now = self.clock()
         if binding.is_expired(now):
             self._record_refusal(tool, command, "expired", binding.token)

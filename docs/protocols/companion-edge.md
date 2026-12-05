@@ -74,6 +74,18 @@ A sealed frame is a flat JSON object whose top-level keys are restricted to an e
 3. Content-bearing frames (`kind ∈ {"inbox_item", "answer"}`) travel exclusively inside `ct`. Desktop never silently downgrades a `sealed/1` frame to plaintext or falls back to plaintext for a device lacking a published edge bundle.
 4. For dispatched tasks, desktop freezes `.kdna` judgment provenance at dispatch time (`TaskJudgmentIsolationRegistry`) and signs `ask_user` consumption receipts with its Ed25519 identity.
 
+### Single-file approval
+
+For a live task started from a paired companion, desktop can include `item.write_approval` inside a sealed `inbox_item` of kind `approval`. It contains `binding_id`, `relative_path`, `operation: "create_file"`, `file_count: 1`, `reversible: true`, and the UTC `expires_at`. This approval creates one new Markdown file of up to 64 KiB directly in the task workspace. The only change is the new file, which the owner can remove. File content and absolute paths stay on desktop.
+
+The same device sends a sealed `answer` with the exact `item_id` and `revision`. The `resolution` string contains a JSON object with exactly these fields.
+
+```json
+{"schema":"kdna.write-approval/1","binding_id":"<binding_id>","decision":"once"}
+```
+
+Use `deny` in place of `once` to refuse the write. The offer expires after five minutes or when the original turn stops waiting. A repeated decision cannot execute the action twice. Desktop verifies the file path and bytes again before creating the file and preserves any file that appeared at the same path while approval was pending.
+
 ---
 
 ## 4. Operating Modes & Self-Hosted Setup
@@ -117,8 +129,21 @@ To run your own companion relay with KDNA Work:
    ```
 4. Once `mobile_relay_ws_url` is configured (or `KDNWORK_COMPANION_EDGE=enabled` is set, or a device is paired), `GET /v1/capabilities` resolves `companion_edge.state = "ready"`, surfacing companion pairing controls directly in the desktop UI.
 
-### LAN Direct Mode (No Relay Required)
-When desktop and companion share a trusted local network (or a user-managed VPN/tunnel such as Tailscale or WireGuard), companion clients can pair locally and connect directly to the desktop's narrow LAN direct-body listener (`coworker/server/direct_body.py`) without operating any external relay.
+### Direct result readback
+
+Pairing, dispatch, and responses to approvals use the configured relay. Result content travels directly between an authenticated companion and the desktop. `KDNWORK_MOBILE_DIRECT_BIND=lan` enables the separate listener for `GET /mobile/inbox/items/{item_id}/body` on a trusted local network. The iOS app requires an HTTPS address for the desktop in release builds.
+
+Product phone pairing requires the relay to verify both devices belong to the same account, including when the desktop body address is on the same Wi-Fi. Work requests `require_verified_account: true` and identifies its current `desktop_session_id` when creating the challenge. A compatible relay returns `account_verification: "required"`, the desktop account ID, and the one-time pairing QR image URL and expiration. Work accepts only a small PNG served on the configured HTTPS relay host. The authenticated relay route `GET /pairing/requests/{pairing_id}/account` attests the verified account, desktop session, pairing ID, and submitted phone public key using `account_verified: true`. Work checks the attestation at admission and again before approval. The desktop still confirms the device and decides each operation that needs permission.
+
+Work checks the account authority and the relay’s `GET /devices/{device_id}/authorization` before accepting new managed companion operations or returning task contents. For a protected file, Work also checks that route with `file_sha256` before using the grant. Authorization reads identify the account, desktop session, device, scope (`pairing` or `asset`), optional file SHA-256, and state (`active` or `revoked`). Relay events `companion_access_changed` and `desktop_session_changed` ask Work to recheck current authority. A pairing change affects that link and its unfinished work. An asset change affects only the file grant. An account session ends only after the account authority confirms the revocation of that session. Loss of connectivity leaves the local session and workspace available while authority checks are unavailable.
+
+With `include_delivery=1`, the dispatching device may receive a `delivery` object for a completed result that links to a single Markdown file. Work checks the write record for that dispatch and verifies the saved bytes. `delivery` contains `name`, `sha256`, `markdown`, and `citations`. When a paragraph contains an explicit `[judgment:…]` citation to a judgment recorded for the run, its entry includes `start_line`, `end_line`, and `judgment_ids`. Line numbers start at 1. The `judgment` object provides the asset version and judgment coordinates when recorded. The body response remains `Cache-Control: no-store`.
+
+### A protected judgment for one phone task
+
+Import a protected `.kdna` into the desktop Library. Preserve the original encrypted file to link the receipt back to that file on the phone. In Tasks, select one judgment, the paired phone, a Work folder, and the exact task text. Confirm the target model and unlock the file on the desktop with its password, recovery code, or device key. The first matching sealed dispatch uses the authorization within five minutes. The desktop can cancel it while it is pending. Work holds the verified judgment in memory for that task and sends it to the selected model and provider.
+
+On direct readback, an executed selection has `judgment.authorization_scope` set to `"task"`. Existing companion readers recognize `judgment.mode: "workspace_active"` as a desktop-origin judgment. The receipt ties the selected asset version and judgment ID to the SHA-256 of the exact encrypted file. An item's `digest` covers that one judgment. Its `selection` index refers to the single-item read and its `judgment_id` identifies the judgment in the source file. Work serves result Markdown on the authenticated direct channel.
 
 ---
 

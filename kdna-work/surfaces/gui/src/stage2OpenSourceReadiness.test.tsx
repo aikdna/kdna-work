@@ -252,7 +252,7 @@ describe("Stage 2 optional-login welcome UX & cloud gate", () => {
     expect(await screen.findByTestId("account-cloud-gated")).toBeTruthy();
   });
 
-  it("shows KDNA ID relay sign-in card on sign_in_required_for_relay while keeping local LAN fallback", async () => {
+  it("shows AIKDNA ID sign-in guidance without an unsigned fallback in the account edition", async () => {
     vi.spyOn(api, "wallStatus").mockResolvedValue({
       enabled: false,
       auth_mode: "optional",
@@ -307,9 +307,10 @@ describe("Stage 2 optional-login welcome UX & cloud gate", () => {
     fireEvent.click(screen.getByTestId("mobile-relay-signin-btn"));
     expect(onOpenAccount).toHaveBeenCalledTimes(1);
 
-    // Local LAN pairing code still works when unsigned-in
-    fireEvent.click(screen.getByTestId("mobile-generate-code-btn"));
-    expect((await screen.findByTestId("mobile-pairing-code")).textContent).toBe("123456");
+    expect(screen.queryByTestId("mobile-generate-code-btn")).toBeNull();
+    expect(screen.queryByTestId("mobile-pairing-code")).toBeNull();
+    expect(mockApi.requestRelayCode).not.toHaveBeenCalled();
+    expect(mockApi.requestLocalCode).not.toHaveBeenCalled();
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(container.textContent || "").not.toContain("已连接");
@@ -359,7 +360,7 @@ describe("Phase C OSS asset hygiene, capabilities client, and legacy string purg
     expect(existsSync(path.resolve(__dirname, "assets/illustrations/line/gallery.html"))).toBe(false);
   });
 
-  it("getCapabilities() reads /v1/capabilities and falls back safely to OSS developer_only on 404", async () => {
+  it("getCapabilities() reads /v1/capabilities and hides phone pairing on 404", async () => {
     const fetchSpy = vi
       .fn()
       .mockResolvedValueOnce({

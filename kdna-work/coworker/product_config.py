@@ -38,6 +38,7 @@ DEFAULT_PRODUCT_CONFIG: dict[str, Any] = {
     },
     "companionEdge": {
         "mode": "developer_only",
+        "packagedEnabled": False,
         "defaultEdgeMode": EDGE_MODE_SEALED,
         "managedRelayUrl": None,
         "protocolDoc": DEFAULT_PROTOCOL_DOC,
@@ -99,6 +100,7 @@ def _merge_product_config(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         raw_mode = str(raw_edge.get("mode") or "").strip().lower()
         if raw_mode in COMPANION_EDGE_MODES:
             cfg["companionEdge"]["mode"] = raw_mode
+        cfg["companionEdge"]["packagedEnabled"] = raw_edge.get("packagedEnabled") is True
         raw_default_edge = raw_edge.get("defaultEdgeMode")
         if isinstance(raw_default_edge, str) and raw_default_edge.strip():
             cfg["companionEdge"]["defaultEdgeMode"] = (
@@ -134,6 +136,15 @@ def load_product_config(
         logger.warning("Invalid product config %s (expected JSON object); using OSS defaults", target)
         return copy.deepcopy(DEFAULT_PRODUCT_CONFIG)
     return _merge_product_config(loaded)
+
+
+def packaged_companion_disabled() -> bool:
+    """Only the product config bundled in the installer can enable phone pairing."""
+    bundle = getattr(sys, "_MEIPASS", None)
+    if bundle is None:
+        return False
+    config = load_product_config(Path(bundle) / "product.json")
+    return not config["companionEdge"]["packagedEnabled"]
 
 
 def product_cloud_identity_enabled(
@@ -182,6 +193,7 @@ def resolve_capabilities(
     """Resolve the pure-local ``/v1/capabilities`` contract (zero network calls).
 
     Companion edge resolution order:
+    0. Phone pairing disabled in the packaged product -> ``disabled``.
     1. ``KDNWORK_COMPANION_EDGE=enabled`` (or ``KDNWORK_MOBILE_PAIRING_MODE=enabled``),
        OR ``mobile_relay_ws_url`` configured, OR ``paired_device_count > 0`` -> ``ready``.
     2. ``product.json`` ``companionEdge.mode == "enabled"`` -> ``ready``.
@@ -233,7 +245,11 @@ def resolve_capabilities(
     }
 
     notice: str | None = None
-    if explicit_env_enabled or relay_configured or has_paired:
+    if packaged_companion_disabled():
+        state = "disabled"
+        show_sidebar_entry = False
+        show_assistant_phone_tab = False
+    elif explicit_env_enabled or relay_configured or has_paired:
         state = "ready"
         show_sidebar_entry = True
         show_assistant_phone_tab = True

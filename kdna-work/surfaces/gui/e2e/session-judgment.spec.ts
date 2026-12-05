@@ -1,5 +1,4 @@
-// Step 6 (D7 ①, owner direction 2026-09-16): "判断生效" must be VISIBLE in the conversation —
-// each answer states which judgment the turn that produced it actually had injected.
+// The completed turn's sources show the judgment the turn actually had injected.
 //
 // The fact is the backend's own per-turn attribution (`turn_start.kdna`, coworker/engine.py:322
 // fed by coworker/agent.py:567) — the identity the ENGINE was built with, not the activation
@@ -9,7 +8,7 @@
 //   · the quiet turn's answer wears nothing — no "无判断" placeholder, no inherited claim;
 //   · the chip opens the judgment version from that turn.
 import { expect } from "@playwright/test";
-import { test } from "./fixtures";
+import { openTurnSources, test } from "./fixtures";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -34,7 +33,10 @@ test("the answer states the judgment ITS turn carried — and the quiet turn sta
   const judged = page.getByTestId("assistant-answer").last();
   await expect(judged).toContainText("Echo: hello with a judgment", { timeout: 10_000 });
 
-  const chip = judged.getByTestId("message-kdna");
+  const turn = page.getByTestId("completed-turn").last();
+  await expect(turn.getByTestId("message-kdna")).toHaveCount(0);
+  const sources = await openTurnSources(turn);
+  const chip = sources.getByTestId("message-kdna");
   await expect(chip).toBeVisible();
   // Name AND version: the turn was built with THIS identity, not "some" judgment.
   await expect(chip).toContainText("契约评审私规");
@@ -42,9 +44,6 @@ test("the answer states the judgment ITS turn carried — and the quiet turn sta
   // The row is a named button, not a decorative string.
   await expect(chip).toHaveAttribute("aria-label", /契约评审私规/);
   await expect(chip).toHaveAttribute("title", /1\.2\.0/);
-  // It sits in the optional context line, so it reads as a qualification
-  // of the answer rather than a new control in the chrome.
-  await expect(judged.getByTestId("message-context").getByTestId("message-kdna")).toBeVisible();
   await shot(page, "judged-turn.png");
 
   // Second turn, same conversation, NOTHING injected (the field is absent, like the real
@@ -53,11 +52,11 @@ test("the answer states the judgment ITS turn carried — and the quiet turn sta
   await box.press("Enter");
   await expect(page.getByTestId("assistant-answer")).toHaveCount(2, { timeout: 10_000 });
 
-  const answers = page.getByTestId("assistant-answer");
-  await expect(answers.nth(0).getByTestId("message-kdna")).toHaveCount(1);
-  await expect(answers.nth(1).getByTestId("message-kdna")).toHaveCount(0);
+  const turns = page.getByTestId("completed-turn");
+  await expect(turns.nth(0).getByTestId("message-kdna")).toHaveCount(1);
+  await expect(turns.nth(1).getByTestId("message-kdna")).toHaveCount(0);
   // The latest answer keeps its measured timing, without a repeated author label.
-  await expect(answers.nth(1).getByTestId("message-context")).toBeVisible();
+  await expect(turns.nth(1).getByTestId("message-completed")).toBeVisible();
   await shot(page, "quiet-turn.png");
 });
 
@@ -80,7 +79,8 @@ test("an older turn never opens a different version of its judgment asset", asyn
   await box.fill("hello with a judgment");
   await box.press("Enter");
 
-  const chip = page.getByTestId("assistant-answer").last().getByTestId("message-kdna");
+  const sources = await openTurnSources(page.getByTestId("completed-turn").last());
+  const chip = sources.getByTestId("message-kdna");
   await expect(chip).toBeVisible({ timeout: 10_000 });
   await chip.click();
   await expect(page.getByTestId("kdna-reader-jump-unavailable")).toBeVisible();
@@ -155,10 +155,10 @@ for (const mode of ["declared", "silent", "broken"] as const) {
     await box.fill("hello with a judgment");
     await box.press("Enter");
 
-    const answer = page.getByTestId("assistant-answer").last();
-    const chip = answer.getByTestId("message-kdna");
+    const sources = await openTurnSources(page.getByTestId("completed-turn").last());
+    const chip = sources.getByTestId("message-kdna");
     await expect(chip).toBeVisible({ timeout: 10_000 });
-    const scope = answer.getByTestId("message-kdna-scope");
+    const scope = sources.getByTestId("message-kdna-scope");
 
     if (mode === "declared") {
       // Wait for the declaration to land BEFORE touching the chip: it arrives one round-trip
@@ -187,7 +187,7 @@ for (const mode of ["declared", "silent", "broken"] as const) {
       await expect(scope).toHaveCount(0);
       await expect(chip).toBeVisible();
       await expect(chip).not.toHaveAttribute("aria-describedby", /.+/);
-      await expect(answer.getByTestId("message-context")).not.toContainText("declares about itself");
+      await expect(sources).not.toContainText("declares about itself");
     }
   });
 }
@@ -203,17 +203,18 @@ test("a turn that carried no judgment shows no attribution and no declared scope
   const box = page.getByTestId("composer-wrap").getByRole("textbox");
   await box.fill("hello with a judgment");
   await box.press("Enter");
-  await expect(page.getByTestId("assistant-answer").last().getByTestId("message-kdna")).toBeVisible({ timeout: 10_000 });
+  const sources = await openTurnSources(page.getByTestId("completed-turn").last());
+  await expect(sources.getByTestId("message-kdna")).toBeVisible({ timeout: 10_000 });
 
   await box.fill("hello plain");
   await box.press("Enter");
   await expect(page.getByTestId("assistant-answer")).toHaveCount(2, { timeout: 10_000 });
 
-  const quiet = page.getByTestId("assistant-answer").nth(1);
+  const quiet = page.getByTestId("completed-turn").nth(1);
   await quiet.hover();
   await expect(quiet.getByTestId("message-kdna")).toHaveCount(0);
   await expect(quiet.getByTestId("message-kdna-scope")).toHaveCount(0);
-  await expect(quiet.getByTestId("message-context")).not.toContainText("资深合同审阅人");
+  await expect(quiet).not.toContainText("资深合同审阅人");
 });
 
 // The owner reads screenshots, not assertions. This block produces the pictures of the one page
@@ -230,8 +231,9 @@ test.describe("owner screenshots: the conversation page wears the judgment (both
       const box = page.getByTestId("composer-wrap").getByRole("textbox");
       await box.fill("把这三份材料整理成一份可继续编辑的培训筹备说明 with a judgment");
       await box.press("Enter");
-      const judged = page.getByTestId("assistant-answer").last();
-      await expect(judged.getByTestId("message-kdna")).toBeVisible({ timeout: 10_000 });
+      const judged = page.getByTestId("completed-turn").last();
+      const sources = await openTurnSources(judged);
+      await expect(sources.getByTestId("message-kdna")).toBeVisible({ timeout: 10_000 });
       await expect(judged).toContainText("Echo:", { timeout: 10_000 });
       await shot(page, `judgment-${theme}-1-conversation.png`);
 
@@ -240,7 +242,7 @@ test.describe("owner screenshots: the conversation page wears the judgment (both
       await expect(page.getByTestId("assistant-answer")).toHaveCount(2, { timeout: 10_000 });
       await shot(page, `judgment-${theme}-2-quiet-turn.png`);
 
-      await page.getByTestId("assistant-answer").nth(0).getByTestId("message-kdna").click();
+      await page.getByTestId("completed-turn").nth(0).getByTestId("message-kdna").click();
       await expect(page.getByTestId("kdna-manager")).toBeVisible();
       await shot(page, `judgment-${theme}-3-door.png`);
     });
@@ -262,12 +264,13 @@ test.describe("owner screenshots: the scope the asset declares about itself (bot
       const box = page.getByTestId("composer-wrap").getByRole("textbox");
       await box.fill("按这份判断审一下合同 with a judgment");
       await box.press("Enter");
-      const answer = page.getByTestId("assistant-answer").last();
-      await expect(answer.getByTestId("message-kdna")).toBeVisible({ timeout: 10_000 });
+      const answer = page.getByTestId("completed-turn").last();
+      const sources = await openTurnSources(answer);
+      await expect(sources.getByTestId("message-kdna")).toBeVisible({ timeout: 10_000 });
       await expect(answer).toContainText("Echo:", { timeout: 10_000 });
 
-      const chip = answer.getByTestId("message-kdna");
-      const scope = answer.getByTestId("message-kdna-scope");
+      const chip = sources.getByTestId("message-kdna");
+      const scope = sources.getByTestId("message-kdna-scope");
       await expect(scope).toHaveCount(1);
       await chip.hover();
       await expect(scope).toBeVisible();
@@ -303,10 +306,10 @@ for (const theme of ["light", "dark"] as const) {
     await box.fill("hello with a judgment");
     await box.press("Enter");
 
-    const answer = page.getByTestId("assistant-answer").last();
-    const chip = answer.getByTestId("message-kdna");
+    const sources = await openTurnSources(page.getByTestId("completed-turn").last());
+    const chip = sources.getByTestId("message-kdna");
     await expect(chip).toBeVisible({ timeout: 10_000 });
-    const scope = answer.getByTestId("message-kdna-scope");
+    const scope = sources.getByTestId("message-kdna-scope");
     // Same reason as the assertion test above: let the async declaration land, then hover a
     // node that is no longer being re-rendered.
     await expect(scope).toHaveCount(1);
