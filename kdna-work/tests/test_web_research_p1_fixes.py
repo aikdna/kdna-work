@@ -406,15 +406,19 @@ def test_auto_research_after_grouped_clarification_respects_actual_context(tmp_p
     assert engine.permissions.mode is Mode.AUTO
 
 
-def test_public_search_budget_and_repeated_terms_stop_before_network(tmp_path):
-    batch = [f"official source {n}" for n in range(7)]
+def test_public_search_keeps_new_official_followups_and_skips_fully_repeated_batches(tmp_path):
+    batch = [f"general source {n}" for n in range(8)]
+    official = [f"official source {n}" for n in range(4)]
+    verify = [f"verify official schedule {n}" for n in range(3)]
+    mixed = ["GENERAL   SOURCE 0", "official dates appendix"]
     engine, executed = _build_research_engine(
         tmp_path,
         [
             AssistantTurn(tool_calls=[ToolCall("first", "web_search", {"query": batch})]),
-            AssistantTurn(tool_calls=[ToolCall("repeat", "web_search", {"query": "OFFICIAL   SOURCE 0"})]),
-            AssistantTurn(tool_calls=[ToolCall("digest", "research", {"query": "official archive"})]),
-            AssistantTurn(tool_calls=[ToolCall("extra", "web_search", {"query": "more sources"})]),
+            AssistantTurn(tool_calls=[ToolCall("official", "web_search", {"query": official})]),
+            AssistantTurn(tool_calls=[ToolCall("verify", "web_search", {"query": verify})]),
+            AssistantTurn(tool_calls=[ToolCall("mixed", "web_search", {"query": mixed})]),
+            AssistantTurn(tool_calls=[ToolCall("repeat", "web_search", {"query": [mixed[0], official[0]]})]),
             AssistantTurn(text="Enough evidence."),
         ],
         mode=Mode.AUTO,
@@ -422,14 +426,15 @@ def test_public_search_budget_and_repeated_terms_stop_before_network(tmp_path):
     )
     events = _run_turn(engine)
     assert [(name, args["query"]) for name, args in executed] == [
-        ("web_search", batch), ("research", "official archive"),
+        ("web_search", queries) for queries in (batch, official, verify, mixed)
     ]
-    assert [event.data["reason"] for event in events if event.data.get("reason") in {
-        "public_search_repeated", "public_search_budget_reached",
-    }] == ["public_search_repeated", "public_search_budget_reached"]
+    refused = [event.data for event in events if event.type == EventType.TOOL_FINISHED
+               and event.data.get("status") == "refused"]
+    assert [(entry["tool_call_id"], entry["reason"]) for entry in refused] == [
+        ("repeat", "public_search_repeated"),
+    ]
     advertised_names = {tool["function"]["name"] for tool in engine._outbound_tools()}
-    assert {"web_search", "research"}.isdisjoint(advertised_names)
-    assert {"web_fetch", "todo_write"} <= advertised_names
+    assert {"web_search", "research", "web_fetch", "todo_write"} <= advertised_names
     engine.provider.turns.extend([
         AssistantTurn(tool_calls=[ToolCall("new-turn", "web_search", {"query": batch[0]})]),
         AssistantTurn(text="Refreshed."),

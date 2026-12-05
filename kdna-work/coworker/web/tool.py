@@ -25,7 +25,6 @@ from .providers import (
 
 _MAX_BATCH_QUERIES = 8
 _MAX_BATCH_QUERY_CHARS = 160
-MAX_TURN_SEARCH_QUERIES = _MAX_BATCH_QUERIES
 _SEARCH_BATCH_WORKERS = 3
 _WIKIPEDIA_FALLBACK_NOTE = (
     "Wikipedia fallback provides discovery leads. Confirm dates, hours, prices, and availability "

@@ -4260,16 +4260,7 @@ class TurnEngine:
 
         review = self._work_artifact_review
         if review is None:
-            tools = self.outbound_tools()
-            if self._turn_search_queries and tools:
-                from .web.tool import MAX_TURN_SEARCH_QUERIES
-
-                if len(self._turn_search_queries) >= MAX_TURN_SEARCH_QUERIES:
-                    tools = [
-                        tool for tool in tools
-                        if tool.get("function", {}).get("name") not in {"web_search", "research"}
-                    ]
-            return tools or None
+            return self.outbound_tools()
         if review.finishing:
             return None
         # The normal lazy catalog can omit both. Only expose the existing registered
@@ -5217,7 +5208,6 @@ class TurnEngine:
         if call.name not in PUBLIC_READONLY_WEB_TOOLS:
             return None
         from .memory.bitemporal import detect_secret_leak
-        from .web.tool import MAX_TURN_SEARCH_QUERIES
 
         args = call.arguments or {}
         query = args.get("query")
@@ -5235,15 +5225,10 @@ class TurnEngine:
                 "reason": "public_research_waits_for_answer",
                 "error": "Use the answer from this batch before preparing any public research.",
             }
-        if queries & self._turn_search_queries:
+        if queries and queries.issubset(self._turn_search_queries):
             return {
                 "reason": "public_search_repeated",
                 "error": "Reuse the earlier search results. For an unresolved fact, ask only a distinct, targeted query.",
-            }
-        if len(self._turn_search_queries | queries) > MAX_TURN_SEARCH_QUERIES:
-            return {
-                "reason": "public_search_budget_reached",
-                "error": "This request exceeds the public search limit for this turn. Use the sources already available and identify any remaining gaps.",
             }
         return None
 
