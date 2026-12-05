@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "./Icon";
 import { claimKdnaDialog, decodeBase64ToBytes, isTauri, saveKdnaOriginal, startWindowDrag } from "../tauri";
@@ -17,9 +17,12 @@ import {
   ignoreSoulCandidate,
   mineSoulConversations,
   mineSoulNotes,
+  normalizeSoulStatus,
   readSoulRawBytes,
   snoozeSoulCandidate,
+  soulAccessErrorKey,
   undoSoulCandidate,
+  unlockSoul,
   updateSoulSettings,
   type SoulCandidate,
   type SoulConfirmCandidateRequest,
@@ -116,7 +119,18 @@ export function SoulKdnaScreen({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [bootstrapping, setBootstrapping] = useState(false);
+  const [accessPending, setAccessPending] = useState(false);
+  const [accessError, setAccessError] = useState<string | null>(null);
+  const [legacyKeyAvailable, setLegacyKeyAvailable] = useState(false);
+  const statusRequest = useRef(0);
+  const accessRequest = useRef(false);
+  const accessRevoked = useRef(false);
+  const accessHelpId = useId();
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const focusAccessResult = useRef(false);
+  const onStatusChangedRef = useRef(onStatusChanged);
+  onStatusChangedRef.current = onStatusChanged;
+  const soulReady = status?.initialized && !status.locked;
   const [openingReader, setOpeningReader] = useState(false);
 
   // Trinity navigation & highlight state
@@ -184,7 +198,17 @@ export function SoulKdnaScreen({
     }
   }, []);
 
-  useEffect(() => () => clearUndoTimer(), [clearUndoTimer]);
+  useEffect(() => () => {
+    clearUndoTimer();
+    statusRequest.current += 1;
+  }, [clearUndoTimer]);
+
+  useEffect(() => {
+    if (active && (soulReady || status?.locked) && focusAccessResult.current) {
+      focusAccessResult.current = false;
+      surfaceRef.current?.focus();
+    }
+  }, [active, soulReady, status?.locked]);
 
   // Apply external jump-to-topic requests (e.g., clicking a Soul citation from Chat)
   useEffect(() => {
@@ -210,23 +234,27 @@ export function SoulKdnaScreen({
   }, [reviewOnly]);
 
   const load = useCallback(async () => {
+    if (accessRequest.current) return;
+    const request = ++statusRequest.current;
     setLoading(true);
     try {
       const res = await getSoulStatus();
+      if (request !== statusRequest.current) return;
       if (res.ok) {
+        accessRevoked.current = res.locked;
         setStatus(res);
         setError(null);
-        selectSmartDefaultTab(res);
-        onStatusChanged?.(res);
+        if (res.initialized && !res.locked) selectSmartDefaultTab(res);
+        onStatusChangedRef.current?.(res);
       } else {
-        setError(res.error || t("soulScreen.loadFailed"));
+        setError(t("soulScreen.loadFailed"));
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("soulScreen.loadFailed"));
+    } catch {
+      if (request === statusRequest.current) setError(t("soulScreen.loadFailed"));
     } finally {
-      setLoading(false);
+      if (request === statusRequest.current) setLoading(false);
     }
-  }, [onStatusChanged, selectSmartDefaultTab, t]);
+  }, [selectSmartDefaultTab, t]);
 
   useEffect(() => {
     if (active) void load();
@@ -274,38 +302,88 @@ export function SoulKdnaScreen({
 
   const applyReturnedStatus = useCallback(
     (next?: SoulStatus) => {
-      if (next && next.ok) {
+      if (next?.ok && (!accessRevoked.current || next.locked)) {
+        accessRevoked.current = next.locked;
         setStatus(next);
-        onStatusChanged?.(next);
+        onStatusChangedRef.current?.(next);
         return true;
       }
       return false;
     },
-    [onStatusChanged],
+    [],
   );
+
+  const recoverLockedSoul = (code?: string) => {
+    if (code !== "SOUL_LOCKED") return false;
+    if (accessRevoked.current && accessRequest.current) return true;
+    // Discard any status read in flight when the sidecar refused this action.
+    statusRequest.current += 1;
+    setLoading(false);
+    setLegacyKeyAvailable(false);
+    setAccessError(t("soulScreen.accessLocked"));
+    setError(null);
+    setNotice(null);
+    setEditingLabel(false);
+    setMenuOpen(false);
+    setTechModalOpen(false);
+    setConfirmDelete(null);
+    setImportModalOpen(false);
+    resetForkModal();
+    focusAccessResult.current = true;
+    applyReturnedStatus(normalizeSoulStatus({ initialized: true, locked: true }, true));
+    return true;
+  };
+
+  const reportSoulFailure = (
+    result: { code?: string; error?: string },
+    fallback = "soulScreen.actionFailed",
+    showError = setError,
+  ) => {
+    if (!recoverLockedSoul(result.code)) showError(result.error || t(fallback));
+  };
 
   const switchTab = (tab: TrinityTab) => {
     userPickedTabRef.current = true;
     setActiveTab(tab);
   };
 
-  const handleBootstrap = async () => {
-    if (bootstrapping) return;
-    setBootstrapping(true);
+  const handleSoulAccess = async (legacyKey = false) => {
+    if (!active || !status || soulReady || accessRequest.current || importModalOpen) return;
+    if (legacyKey && (!status.locked || !legacyKeyAvailable)) return;
+    const wantsUnlock = status.locked;
+    const fallbackError = wantsUnlock ? "soulScreen.unlockFailed" : "soulScreen.bootstrapFailed";
+    const request = ++statusRequest.current;
+    accessRequest.current = true;
+    setAccessPending(true);
+    setLoading(false);
+    setAccessError(null);
     setError(null);
     setNotice(null);
     try {
-      const res = await bootstrapSoul();
-      if (!res.ok) {
-        setError(res.error || t("soulScreen.bootstrapFailed"));
+      const res = wantsUnlock ? await unlockSoul(legacyKey) : await bootstrapSoul();
+      if (request !== statusRequest.current) return;
+      let next = res.status;
+      if ((res.ok && !next) || (!wantsUnlock && res.code === "SOUL_LOCKED" && !next?.locked)) {
+        next = await getSoulStatus().catch(() => undefined);
+      }
+      if (request !== statusRequest.current) return;
+      if (!res.ok || !next?.ok || !next.initialized || next.locked) {
+        if (next?.locked) applyReturnedStatus(next);
+        if (res.code === "SOUL_LEGACY_KEY_AVAILABLE") setLegacyKeyAvailable(true);
+        setAccessError(t(soulAccessErrorKey(res.code) || fallbackError));
         return;
       }
-      if (!applyReturnedStatus(res.status)) await load();
-      setNotice(t("soulScreen.bootstrapSuccess"));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("soulScreen.bootstrapFailed"));
+      focusAccessResult.current = true;
+      setLegacyKeyAvailable(false);
+      accessRevoked.current = false;
+      applyReturnedStatus(next);
+      selectSmartDefaultTab(next);
+      if (!wantsUnlock) setNotice(t("soulScreen.bootstrapSuccess"));
+    } catch {
+      if (request === statusRequest.current) setAccessError(t(fallbackError));
     } finally {
-      setBootstrapping(false);
+      accessRequest.current = false;
+      if (request === statusRequest.current) setAccessPending(false);
     }
   };
 
@@ -317,7 +395,7 @@ export function SoulKdnaScreen({
     try {
       const res = await updateSoulSettings({ terminal_label: trimmed });
       if (!res.ok) {
-        setError(res.error || t("soulScreen.actionFailed"));
+        reportSoulFailure(res);
         return;
       }
       if (!applyReturnedStatus(res.status)) {
@@ -340,7 +418,7 @@ export function SoulKdnaScreen({
     try {
       const res = await confirmSoulCandidate(candidateId, payload);
       if (!res.ok) {
-        setError(res.error || t("soulScreen.actionFailed"));
+        reportSoulFailure(res);
         return;
       }
       if (refiningId === candidateId) {
@@ -365,7 +443,7 @@ export function SoulKdnaScreen({
     try {
       const res = await ignoreSoulCandidate(candidateId);
       if (!res.ok) {
-        setError(res.error || t("soulScreen.actionFailed"));
+        reportSoulFailure(res);
         return;
       }
       if (refiningId === candidateId) {
@@ -396,7 +474,7 @@ export function SoulKdnaScreen({
     try {
       const res = await undoSoulCandidate(targetId);
       if (!res.ok) {
-        setError(res.error || t("soulScreen.actionFailed"));
+        reportSoulFailure(res);
         return;
       }
       setUndoToast(null);
@@ -417,7 +495,7 @@ export function SoulKdnaScreen({
     try {
       const res = await snoozeSoulCandidate(candidateId);
       if (!res.ok) {
-        setError(res.error || t("soulScreen.actionFailed"));
+        reportSoulFailure(res);
         return;
       }
       if (refiningId === candidateId) {
@@ -442,7 +520,7 @@ export function SoulKdnaScreen({
     try {
       const res = await updateSoulSettings({ auto_extract: nextValue });
       if (!res.ok) {
-        setError(res.error || t("soulScreen.actionFailed"));
+        reportSoulFailure(res);
         return;
       }
       if (!applyReturnedStatus(res.status)) {
@@ -465,7 +543,7 @@ export function SoulKdnaScreen({
     try {
       const res = await updateSoulSettings({ muted: nextMuted });
       if (!res.ok) {
-        setError(res.error || t("soulScreen.actionFailed"));
+        reportSoulFailure(res);
         return;
       }
       if (!applyReturnedStatus(res.status)) {
@@ -487,9 +565,10 @@ export function SoulKdnaScreen({
     try {
       const res = await readSoulRawBytes();
       if (!res.ok || !res.bytes) {
-        setError(res.error || t("soulScreen.openReaderFailed"));
+        reportSoulFailure(res, "soulScreen.openReaderFailed");
         return;
       }
+      if (accessRevoked.current) return;
       onOpenInReader({
         kind: "bytes",
         fileName: res.filename || "soul.kdna",
@@ -535,7 +614,7 @@ export function SoulKdnaScreen({
           ? await deleteSoulTopic(confirmDelete.topic.id)
           : await deleteSoulJudgment(confirmDelete.judgment.id);
       if (!res.ok) {
-        setError(res.error || t("soulScreen.actionFailed"));
+        reportSoulFailure(res);
         return;
       }
       setConfirmDelete(null);
@@ -599,7 +678,7 @@ export function SoulKdnaScreen({
         });
       }
       if (!res.ok) {
-        setError(res.error || t("soulScreen.actionFailed"));
+        reportSoulFailure(res);
         return;
       }
       setCorpusTitle("");
@@ -622,7 +701,7 @@ export function SoulKdnaScreen({
     try {
       const res = await growSoulCorpusNextChunk(jobId);
       if (!res.ok) {
-        setError(res.error || t("soulScreen.actionFailed"));
+        reportSoulFailure(res);
         return;
       }
       setCorpusSummaryCount(res.candidates_added);
@@ -641,7 +720,7 @@ export function SoulKdnaScreen({
     try {
       const res = await deleteSoulCorpusJob(jobId);
       if (!res.ok) {
-        setError(res.error || t("soulScreen.actionFailed"));
+        reportSoulFailure(res);
         return;
       }
       if (!applyReturnedStatus(res.status)) await load();
@@ -659,7 +738,7 @@ export function SoulKdnaScreen({
     try {
       const res = await mineSoulNotes();
       if (!res.ok) {
-        setError(res.error || t("soulScreen.actionFailed"));
+        reportSoulFailure(res);
         return;
       }
       setMineNotesResult(res);
@@ -678,7 +757,7 @@ export function SoulKdnaScreen({
     try {
       const res = await mineSoulConversations();
       if (!res.ok) {
-        setError(res.error || t("soulScreen.actionFailed"));
+        reportSoulFailure(res);
         return;
       }
       setMineConvResult(res);
@@ -705,12 +784,16 @@ export function SoulKdnaScreen({
     setForkOpen(true);
   };
 
-  const closeForkModal = () => {
-    if (forkBusy) return;
+  const resetForkModal = () => {
     setForkOpen(false);
     setForkPassphrase("");
     setForkPassphraseConfirm("");
     setForkLocalPassphrase("");
+    setForkResult(null);
+  };
+
+  const closeForkModal = () => {
+    if (!forkBusy) resetForkModal();
   };
 
   const forkStep1Valid =
@@ -725,9 +808,10 @@ export function SoulKdnaScreen({
       ...payload,
     });
     if (!res.ok || !res.bytes_b64) {
-      setForkError(res.error || t("soulScreen.forkExportFailed"));
+      reportSoulFailure(res, "soulScreen.forkExportFailed", setForkError);
       return;
     }
+    if (accessRevoked.current) return;
     setForkResult(res);
     setForkError(null);
     await triggerForkDownload(res.bytes_b64, res.filename || "soul-fork.kdna").catch(() => {});
@@ -1014,7 +1098,8 @@ export function SoulKdnaScreen({
   };
 
   return (
-    <div className={"soul-surface"+(reviewOnly?" soul-insight-review":"")} data-testid="soul-kdna-screen">
+    <div ref={surfaceRef} tabIndex={-1} role="region" aria-label={t("soulScreen.title")}
+      className={"soul-surface"+(reviewOnly?" soul-insight-review":"")} data-testid="soul-kdna-screen">
       {/* Unified 48px Top Bar — identical chrome grammar to Embedded Reader */}
       {!reviewOnly && <div className="kdna-reader-surface soul-topbar-surface">
         <div
@@ -1055,16 +1140,16 @@ export function SoulKdnaScreen({
           >
             <div className="kdna-reader-tab is-active is-single">
               <span className="kdna-reader-tab-select is-static">
-                {status?.encrypted !== false && <Icon name="shield" size={12} />}
+                {status?.initialized && status.encrypted && <Icon name="shield" size={12} />}
                 <span className="kdna-reader-tab-title" data-testid="soul-topbar-title">
                   {t("soulScreen.topbarTitle")}
                 </span>
-                {status?.initialized && status.version && (
+                {soulReady && status.version && (
                   <span className="kdna-reader-tab-ver" data-testid="soul-topbar-version">
                     v{status.version}
                   </span>
                 )}
-                {status?.encrypted !== false && (
+                {status?.initialized && status.encrypted && (
                   <span className="kdna-reader-tab-badge" data-testid="soul-topbar-badge">
                     {t("soulScreen.encryptedBadge")}
                   </span>
@@ -1089,6 +1174,54 @@ export function SoulKdnaScreen({
 
       <div className="soul-screen-scroll hairline-scroll">
         <section className="soul-screen">
+          {!soulReady ? (
+            <header className="soul-hero" data-testid="soul-access-state">
+              <h1 className="soul-hero-title">{t(status?.locked ? "soulScreen.lockedTitle" : "soulScreen.title")}</h1>
+              {status && (
+                <p className="soul-hero-subtitle" id={accessHelpId}>
+                  {t(status.locked ? "soulScreen.unlockHelp" : "soulScreen.bootstrapHelp")} {t("soulScreen.keychainHelp")}
+                </p>
+              )}
+              {(accessError || error) && (
+                <p className="soul-banner is-error" role="alert" data-testid="soul-access-error">{accessError || error}</p>
+              )}
+              {status ? (
+                <div className="soul-access-actions">
+                  <button type="button" className="soul-btn is-primary" aria-describedby={accessHelpId}
+                    disabled={accessPending || loading || importModalOpen}
+                    data-testid={status.locked ? "soul-unlock-btn" : "soul-bootstrap-btn"}
+                    onClick={(event) => { if (event.detail <= 1) void handleSoulAccess(); }}>
+                    {t(status.locked ? "soulScreen.unlockAction" : "soulScreen.bootstrapAction")}
+                  </button>
+                  {status.locked && legacyKeyAvailable && (
+                    <button type="button" className="soul-btn" aria-describedby={accessHelpId}
+                      disabled={accessPending || loading}
+                      data-testid="soul-legacy-unlock-btn"
+                      onClick={(event) => { if (event.detail <= 1) void handleSoulAccess(true); }}>
+                      {t("soulScreen.unlockLegacyAction")}
+                    </button>
+                  )}
+                  {!status.locked && !reviewOnly && (
+                    <button type="button" className="soul-btn" disabled={accessPending || loading}
+                      data-testid="soul-restore-btn" onClick={() => setImportModalOpen(true)}>
+                      {t("soulScreen.restoreAction")}
+                    </button>
+                  )}
+                  {accessPending && (
+                    <span className="soul-access-progress soul-section-hint" role="status">
+                      <span className="spinner" aria-hidden="true" />{t("soulScreen.accessWorking")}
+                    </span>
+                  )}
+                </div>
+              ) : loading ? (
+                <p className="soul-section-hint" role="status">{t("common.loading")}</p>
+              ) : (
+                <div className="soul-access-actions">
+                  <button type="button" className="soul-btn" onClick={() => void load()}>{t("common.retry")}</button>
+                </div>
+              )}
+            </header>
+          ) : <>
           {/* Compact Terminal-Sovereign Header */}
           {!reviewOnly && <><header className="soul-hero" data-testid="soul-hero-card">
             <div className="soul-hero-head">
@@ -1282,18 +1415,6 @@ export function SoulKdnaScreen({
                   >
                     <Icon name="book" size={14} />
                     {openingReader ? t("soulScreen.openingReader") : t("soulScreen.openInReader")}
-                  </button>
-                )}
-                {!loading && status && !status.initialized && (
-                  <button
-                    type="button"
-                    className="soul-btn is-primary"
-                    data-testid="soul-bootstrap-btn"
-                    disabled={bootstrapping}
-                    onClick={() => void handleBootstrap()}
-                  >
-                    <Icon name="sparkle" size={14} />
-                    {bootstrapping ? t("soulScreen.bootstrapping") : t("soulScreen.bootstrapAction")}
                   </button>
                 )}
               </div>
@@ -1939,23 +2060,6 @@ export function SoulKdnaScreen({
             </section>
           )}
 
-          {/* Cross-Device Import & Semantic Diff Modal */}
-          <SoulImportMergeModal
-            open={importModalOpen}
-            onClose={() => setImportModalOpen(false)}
-            onApplied={(result: SoulImportApplyResponse, nextStatus?: SoulStatus) => {
-              if (!applyReturnedStatus(nextStatus)) void load();
-              setNotice(
-                t("soulScreen.importApplyReceipt", {
-                  applied: result.applied,
-                  queued: result.queued,
-                  skipped: result.skipped,
-                }),
-              );
-            }}
-            onJumpToTab={(tab) => switchTab(tab)}
-          />
-
           {/* Confirmation-Gated Revoke Judgment / Remove Topic Dialog */}
           {confirmDelete && (
             <div className="soul-modal-backdrop" onClick={() => !deleting && setConfirmDelete(null)}>
@@ -2403,6 +2507,26 @@ export function SoulKdnaScreen({
                 </div>
               </div>
             </div>
+          )}
+          </>}
+          {status && !status.locked && importModalOpen && (
+            <SoulImportMergeModal
+              open
+              initializeIfMissing={!status.initialized}
+              onClose={() => setImportModalOpen(false)}
+              onAccessFailure={recoverLockedSoul}
+              onApplied={(result: SoulImportApplyResponse, nextStatus?: SoulStatus) => {
+                statusRequest.current += 1;
+                setLoading(false);
+                if (!applyReturnedStatus(nextStatus)) void load();
+                setNotice(t("soulScreen.importApplyReceipt", {
+                  applied: result.applied,
+                  queued: result.queued,
+                  skipped: result.skipped,
+                }));
+              }}
+              onJumpToTab={switchTab}
+            />
           )}
         </section>
       </div>

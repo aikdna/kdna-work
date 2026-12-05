@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import i18n, { initI18n } from "../i18n";
 import { SoulKdnaScreen } from "./SoulKdnaScreen";
 import type { SoulStatus } from "../api/soulMemoryNotes";
@@ -9,6 +9,7 @@ initI18n();
 const BASE_SOUL_STATUS: SoulStatus = {
   ok: true,
   initialized: true,
+  locked: false,
   asset_id: "aikdna-soul-9f2a1c04",
   vault_id: "vault-mac-88aa11",
   terminal_label: "本机工作端",
@@ -136,6 +137,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 beforeEach(async () => {
   await i18n.changeLanguage("zh");
   delete (globalThis as Record<string, unknown>).__TAURI__;
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Unexpected test request")));
 });
 
 afterEach(() => {
@@ -512,6 +514,7 @@ describe("SoulKdnaScreen Phase B Trinity UX", () => {
         }),
       ]),
     });
+    expect(applyPayload).not.toHaveProperty("initialize_if_missing");
   });
 
   it("jumps straight to Read tab and highlights target topic when initialTopicId is passed from Chat", async () => {
@@ -684,7 +687,219 @@ describe("SoulKdnaScreen Phase B Trinity UX", () => {
 
     render(<SoulKdnaScreen active />);
     const bootBtn = await screen.findByTestId("soul-bootstrap-btn");
+    expect(screen.getByTestId("soul-access-state").textContent).toContain(i18n.t("soulScreen.keychainHelp"));
+    expect(initialized).toBe(false);
     fireEvent.click(bootBtn);
     await screen.findByTestId("soul-version-badge");
+  });
+});
+
+describe("Soul KDNA access", () => {
+  const lockedStatus = { ok: true, initialized: true, locked: true };
+
+  it.each([
+    {
+      name: "confirming a candidate",
+      path: "/candidates/cand-1/confirm",
+      method: "POST",
+      act: () => fireEvent.click(screen.getByTestId("soul-candidate-confirm")),
+    },
+    {
+      name: "changing the device label",
+      path: "/settings",
+      method: "PATCH",
+      act: () => {
+        fireEvent.click(screen.getByTestId("soul-terminal-label-edit-btn"));
+        fireEvent.change(screen.getByTestId("soul-terminal-label-input"), { target: { value: "New label" } });
+        fireEvent.click(screen.getByTestId("soul-terminal-label-save-btn"));
+      },
+    },
+    {
+      name: "opening the original",
+      path: "/raw-read",
+      method: "GET",
+      act: () => fireEvent.click(screen.getByTestId("soul-open-reader-btn")),
+    },
+  ])("offers manual unlock when the sidecar relocks before $name", async ({ path, method, act: perform }) => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/status")) return jsonResponse(BASE_SOUL_STATUS);
+      if (url.endsWith(path) && (init?.method || "GET") === method) {
+        return jsonResponse({ ok: false, code: "SOUL_LOCKED", error: "raw lock explanation" }, 423);
+      }
+      throw new Error("Unexpected test request");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onOpenInReader = vi.fn();
+    render(<SoulKdnaScreen active onOpenInReader={onOpenInReader} />);
+
+    await screen.findByTestId("soul-candidate-card");
+    perform();
+    expect(await screen.findByTestId("soul-unlock-btn")).toBeTruthy();
+    expect(screen.getByTestId("soul-access-error").textContent).toBe(i18n.t("soulScreen.accessLocked"));
+    expect(screen.queryByTestId("soul-candidate-card")).toBeNull();
+    expect(screen.queryByTestId("soul-open-reader-btn")).toBeNull();
+    expect(onOpenInReader).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+      "/v1/soul/status", `/v1/soul${path}`,
+    ]);
+  });
+
+  it("ignores a pre-restart status reply after the sidecar reports a lock", async () => {
+    let complete: (reply: Response) => void = () => {};
+    const oldStatus = new Promise<Response>((resolve) => { complete = resolve; });
+    let reads = 0;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/status")) return ++reads === 1 ? jsonResponse(BASE_SOUL_STATUS) : oldStatus;
+      if (url.endsWith("/raw-read")) return jsonResponse({ ok: false, code: "SOUL_LOCKED" }, 423);
+      throw new Error("Unexpected test request");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SoulKdnaScreen active onOpenInReader={vi.fn()} />);
+    const open = await screen.findByTestId("soul-open-reader-btn");
+    await act(async () => window.dispatchEvent(new Event("coworker:soul-candidates-updated")));
+    expect(reads).toBe(2);
+    fireEvent.click(open);
+    const unlock = await screen.findByTestId("soul-unlock-btn");
+    await act(async () => complete(jsonResponse(BASE_SOUL_STATUS)));
+    expect(screen.getByTestId("soul-unlock-btn")).toBe(unlock);
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/unlock"))).toHaveLength(0);
+  });
+
+  it("keeps a different action failure on the current screen", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/status")
+      ? jsonResponse(BASE_SOUL_STATUS)
+      : jsonResponse({ ok: false, code: "SOUL_OTHER_FAILURE", error: "Original action error" }, 423)));
+    render(<SoulKdnaScreen active onOpenInReader={vi.fn()} />);
+    fireEvent.click(await screen.findByTestId("soul-open-reader-btn"));
+    expect((await screen.findByTestId("soul-error-banner")).textContent).toContain("Original action error");
+    expect(screen.getByTestId("soul-open-reader-btn")).toBeTruthy();
+    expect(screen.queryByTestId("soul-unlock-btn")).toBeNull();
+  });
+
+  it.each([false, true])("unlocks only after an explicit click (review only: %s)", async (reviewOnly) => {
+    let finishDenied: (reply: Response) => void = () => {};
+    const denied = new Promise<Response>((resolve) => { finishDenied = resolve; });
+    const unlock = vi.fn<(init?: RequestInit) => Promise<Response>>()
+      .mockReturnValueOnce(denied).mockResolvedValue(jsonResponse({ ok: true, status: BASE_SOUL_STATUS }));
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/v1/soul/status")) return jsonResponse(lockedStatus);
+      if (url.endsWith("/v1/soul/unlock")) return unlock(init);
+      throw new Error("Unexpected test request");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SoulKdnaScreen active reviewOnly={reviewOnly} />);
+
+    const unlockButton = await screen.findByTestId("soul-unlock-btn");
+    expect(screen.getByTestId("soul-access-state").textContent).toContain(i18n.t("soulScreen.keychainHelp"));
+    expect(screen.queryByTestId("soul-candidate-card")).toBeNull();
+    expect(screen.queryByTestId("soul-bootstrap-btn")).toBeNull();
+    expect(screen.queryByTestId("soul-restore-btn")).toBeNull();
+    await act(async () => window.dispatchEvent(new Event("coworker:soul-candidates-updated")));
+    expect(unlock).not.toHaveBeenCalled();
+
+    fireEvent.click(unlockButton, { detail: 1 });
+    fireEvent.click(unlockButton, { detail: 2 });
+    expect(unlock).toHaveBeenCalledTimes(1);
+    expect(unlock.mock.calls[0][0]).toMatchObject({ method: "POST" });
+    expect(unlock.mock.calls[0][0]?.body).toBeUndefined();
+    await act(async () => finishDenied(jsonResponse({ ok: false, code: "SOUL_KEY_UNAVAILABLE", error: "raw OS failure" }, 503)));
+    const error = await screen.findByTestId("soul-access-error");
+    expect(error.textContent).toContain(i18n.t("soulScreen.keyUnavailable"));
+    expect(error.textContent).not.toContain("raw OS failure");
+    expect(screen.queryByTestId("soul-legacy-unlock-btn")).toBeNull();
+    fireEvent.click(unlockButton, { detail: 2 });
+    expect(unlock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(unlockButton, { detail: 0 });
+    await screen.findByTestId("soul-candidate-card");
+    expect(screen.queryByTestId("soul-access-state")).toBeNull();
+    expect(unlock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["SOUL_KEY_BUSY", "accessBusy"],
+    ["SOUL_KEY_TIMEOUT", "accessTimeout"],
+    ["SOUL_LOCKED", "accessLocked"],
+  ])("explains %s without exposing the error body", async (code, message) => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/status")
+      ? jsonResponse(lockedStatus)
+      : jsonResponse({ ok: false, code, error: "raw OS failure" }, 503)));
+    render(<SoulKdnaScreen active />);
+    fireEvent.click(await screen.findByTestId("soul-unlock-btn"));
+    expect((await screen.findByTestId("soul-access-error")).textContent).toBe(i18n.t(`soulScreen.${message}`));
+    expect(screen.getByTestId("soul-unlock-btn")).toBeTruthy();
+    expect(screen.queryByTestId("soul-legacy-unlock-btn")).toBeNull();
+  });
+
+  it("tries a legacy key only after the user selects the offered retry", async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/status")) return jsonResponse(lockedStatus);
+      if (!url.endsWith("/unlock")) throw new Error("Unexpected test request");
+      return init?.body
+        ? jsonResponse({ ok: true, status: BASE_SOUL_STATUS })
+        : jsonResponse({ ok: false, code: "SOUL_LEGACY_KEY_AVAILABLE" }, 409);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SoulKdnaScreen active />);
+    fireEvent.click(await screen.findByTestId("soul-unlock-btn"));
+    const legacyButton = await screen.findByTestId("soul-legacy-unlock-btn");
+    await act(async () => window.dispatchEvent(new Event("coworker:soul-candidates-updated")));
+    fireEvent.click(legacyButton, { detail: 2 });
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/unlock"))).toHaveLength(1);
+
+    fireEvent.click(legacyButton);
+    await screen.findByTestId("soul-candidate-card");
+    const requests = fetchMock.mock.calls.filter(([url]) => url.endsWith("/unlock"));
+    expect(requests).toHaveLength(2);
+    expect(JSON.parse(String(requests[1][1]?.body))).toEqual({ legacy_key: true });
+  });
+
+  it("shares one unlock request across multiple Soul entries in the same window", async () => {
+    let finish: (reply: Response) => void = () => {};
+    const hold = new Promise<Response>((resolve) => { finish = resolve; });
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/status")) return jsonResponse(lockedStatus);
+      if (url.endsWith("/unlock")) return hold;
+      throw new Error("Unexpected test request");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<><SoulKdnaScreen active /><SoulKdnaScreen active reviewOnly /></>);
+    const [first, second] = await screen.findAllByTestId("soul-unlock-btn");
+    fireEvent.click(first);
+    fireEvent.click(second);
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/unlock"))).toHaveLength(1);
+    await act(async () => finish(jsonResponse({ ok: true, status: BASE_SOUL_STATUS })));
+    expect(screen.queryAllByTestId("soul-access-state")).toHaveLength(0);
+  });
+
+  it("makes the initial restore write explicit and keeps preview read-only", async () => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url.endsWith("/status")) return jsonResponse({ ok: true, initialized: false, locked: false });
+      if (url.endsWith("/import/preview")) return jsonResponse({
+        ok: true,
+        preview_id: "restore-preview",
+        items: [{ item_id: "judgment", bucket: "added", topic_title: "Restored topic" }],
+      });
+      if (url.endsWith("/import/apply")) return jsonResponse({ ok: true, applied: 1, status: BASE_SOUL_STATUS });
+      throw new Error("Unexpected test request");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SoulKdnaScreen active />);
+    fireEvent.click(await screen.findByTestId("soul-restore-btn"));
+    fireEvent.change(screen.getByTestId("soul-import-file-input"), {
+      target: { files: [new File(["synthetic fixture"], "soul.kdna")] },
+    });
+    fireEvent.click(screen.getByTestId("soul-import-preview-btn"));
+    const apply = await screen.findByTestId("soul-import-apply-btn");
+    expect(apply.textContent).toBe(i18n.t("soulScreen.importInitializeAction"));
+    const description = document.getElementById(apply.getAttribute("aria-describedby") || "");
+    expect(description?.textContent).toContain(i18n.t("soulScreen.keychainHelp"));
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/import/apply"))).toHaveLength(0);
+
+    fireEvent.click(apply);
+    await screen.findByTestId("soul-import-receipt");
+    const applied = fetchMock.mock.calls.filter(([url]) => url.endsWith("/import/apply"));
+    expect(applied).toHaveLength(1);
+    expect(JSON.parse(String(applied[0][1]?.body))).toMatchObject({ initialize_if_missing: true });
   });
 });

@@ -161,32 +161,44 @@ def test_keychain_vault_id_migration_and_folder_relocation(tmp_path: Path) -> No
         encoding="utf-8",
     )
 
-    # Opening on old_dir transparently loads via legacy key and re-binds to stable vault_id!
+    # The old vault is recognized from disk and opens with one explicit legacy key lookup.
     svc_old = SoulKdnaService(old_dir, key_store=ks, debounce_seconds=0.05)
-    st_old = svc_old.status()
+    original = svc_old.state_path.read_bytes()
+    assert svc_old.status()["locked"]
+    st_old = svc_old.unlock()["status"]
     assert st_old["initialized"] is True
     assert st_old["topic_count"] == 1
     assert st_old["vault_id"] and st_old["vault_id"].startswith("vault-")
     migrated_vid = st_old["vault_id"]
 
-    # Verify meta.json now stores vault_id and Keychain holds device-master-key:<vault_id>
+    # Keep the old entry and record its account for future folder relocation.
     meta_after = json.loads((soul_dir / "meta.json").read_text(encoding="utf-8"))
     assert meta_after["vault_id"] == migrated_vid
-    assert ks.get(KEYCHAIN_SERVICE, f"device-master-key:{migrated_vid}") == encoded_key
+    assert meta_after["legacy_keychain_account"] == legacy_acct
+    assert ks.values == {(KEYCHAIN_SERVICE, legacy_acct): encoded_key}
+    assert svc_old.state_path.read_bytes() == original
 
-    # Now relocate the entire folder to a completely different path (simulating rename / new Mac copy)
-    # and delete the old path-dependent Keychain entry to prove path independence!
+    # Relocation changes the computed legacy account, but retains the verified account hint.
     new_dir = tmp_path / "renamed-user-home"
     shutil.copytree(old_dir, new_dir)
-    ks.delete(KEYCHAIN_SERVICE, legacy_acct)
 
     svc_new = SoulKdnaService(new_dir, key_store=ks, debounce_seconds=0.05)
-    st_new = svc_new.status()
+    assert svc_new.status()["locked"]
+    st_new = svc_new.unlock()["status"]
     assert st_new["initialized"] is True
     assert st_new["vault_id"] == migrated_vid
     assert st_new["asset_id"] == "aikdna-soul-deadbeef"
     assert st_new["topic_count"] == 1
     assert "核心主链路的技术债" in st_new["topics"][0]["judgments"][0]["statement"]
+
+    # An older partial migration may have added a stable ID without saving the stable entry.
+    del meta_after["legacy_keychain_account"]
+    svc_old.meta_path.write_text(json.dumps(meta_after), encoding="utf-8")
+    partial = SoulKdnaService(old_dir, key_store=ks)
+    assert partial.unlock()["code"] == "SOUL_LEGACY_KEY_AVAILABLE"
+    assert partial.status()["locked"]
+    assert partial.unlock(legacy_key=True)["status"]["vault_id"] == migrated_vid
+    assert partial.state_path.read_bytes() == original
 
 
 # --------------------------------------------------------------------------- #
@@ -367,6 +379,7 @@ def test_calibration_deck_confirm_edits_snooze_undo_and_settings(
 ) -> None:
     manager, client, headers = _make_manager_and_client(tmp_path, monkeypatch)
     with client:
+        assert client.post("/v1/soul/bootstrap", headers=headers).status_code == 200
         st = client.get("/v1/soul/status", headers=headers).json()
         assert st["candidate_cap"] == 24
         assert st["terminal_label"] == "本机工作端"
@@ -456,6 +469,7 @@ def test_corpus_chunking_cursor_formats_and_ssrf_guard(
     )
 
     with client:
+        assert client.post("/v1/soul/bootstrap", headers=headers).status_code == 200
         # 1. Paste Markdown -> zero-token chunking + immediate chunk 1 extraction!
         r1 = client.post(
             "/v1/soul/grow/corpus",
@@ -627,6 +641,7 @@ def test_mine_notes_and_mine_conversations_deduplication(
     )
 
     with client:
+        assert client.post("/v1/soul/bootstrap", headers=headers).status_code == 200
         # First mine-notes scans ONLY the 2 eligible notes (skips protected & withdrawn)
         mn1 = client.post("/v1/soul/grow/mine-notes", headers=headers)
         assert mn1.status_code == 200
@@ -913,10 +928,17 @@ def test_encrypted_kdna_import_4_bucket_diff_and_apply_modes(
     )
     assert mig_prev["ok"] is True
     assert mig_prev["counts"]["added"] >= 4
+    decisions = [{"item_id": it["item_id"], "action": "accept"} for it in mig_prev["items"]]
+    absent_opt_in = new_mac_svc.apply_import(
+        preview_id=mig_prev["preview_id"], mode="direct_restore", decisions=decisions,
+    )
+    assert absent_opt_in["code"] == "SOUL_NOT_INITIALIZED"
+    assert not new_mac_svc.soul_dir.exists()
     mig_apply = new_mac_svc.apply_import(
         preview_id=mig_prev["preview_id"],
         mode="direct_restore",
-        decisions=[{"item_id": it["item_id"], "action": "accept"} for it in mig_prev["items"]],
+        decisions=decisions,
+        initialize_if_missing=True,
     )
     assert mig_apply["ok"] is True
     assert mig_apply["applied"] == len(mig_prev["items"])

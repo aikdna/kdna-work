@@ -1,9 +1,10 @@
-import { useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "./Icon";
 import {
   applySoulImport,
   previewSoulImport,
+  soulAccessErrorKey,
   type SoulImportApplyResponse,
   type SoulImportDecision,
   type SoulImportDecisionAction,
@@ -64,19 +65,25 @@ function bucketLabelKey(bucket: SoulImportDiffBucket): string {
 
 export interface SoulImportMergeModalProps {
   open: boolean;
+  initializeIfMissing: boolean;
   onClose: () => void;
+  onAccessFailure: (code?: string) => boolean;
   onApplied: (result: SoulImportApplyResponse, nextStatus?: SoulStatus) => void;
   onJumpToTab?: (tab: "confirm" | "read") => void;
 }
 
 export function SoulImportMergeModal({
   open,
+  initializeIfMissing,
   onClose,
+  onAccessFailure,
   onApplied,
   onJumpToTab,
 }: SoulImportMergeModalProps) {
   const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const applyRequest = useRef(false);
+  const initializeHelpId = useId();
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [passphrase, setPassphrase] = useState("");
@@ -86,6 +93,8 @@ export function SoulImportMergeModal({
   const [decisions, setDecisions] = useState<Record<string, DecisionDraft>>({});
   const [applyMode, setApplyMode] = useState<"calibration_deck" | "direct_restore">("calibration_deck");
   const [receipt, setReceipt] = useState<SoulImportApplyResponse | null>(null);
+
+  useEffect(() => () => { applyRequest.current = false; }, []);
 
   if (!open) return null;
 
@@ -108,6 +117,12 @@ export function SoulImportMergeModal({
     event.target.value = "";
   };
 
+  const reportFailure = (code?: string, message?: string) => {
+    if (onAccessFailure(code)) return;
+    const key = soulAccessErrorKey(code);
+    setError(key ? t(key) : message || t("soulScreen.actionFailed"));
+  };
+
   const handlePreview = async () => {
     if (!selectedFile || busy) return;
     setBusy(true);
@@ -120,7 +135,7 @@ export function SoulImportMergeModal({
         ...(passphrase ? { passphrase } : {}),
       });
       if (!res.ok) {
-        setError(res.error || t("soulScreen.actionFailed"));
+        reportFailure(res.code, res.error);
         return;
       }
       const nextDecisions: Record<string, DecisionDraft> = {};
@@ -148,7 +163,8 @@ export function SoulImportMergeModal({
   };
 
   const handleApply = async () => {
-    if (!preview || busy) return;
+    if (!preview || busy || applyRequest.current) return;
+    applyRequest.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -171,16 +187,19 @@ export function SoulImportMergeModal({
         preview_id: preview.preview_id,
         mode: applyMode,
         decisions: payloadDecisions,
+        ...(initializeIfMissing ? { initialize_if_missing: true } : {}),
       });
+      if (!applyRequest.current) return;
       if (!res.ok) {
-        setError(res.error || t("soulScreen.actionFailed"));
+        reportFailure(res.code, initializeIfMissing ? undefined : res.error);
         return;
       }
       setReceipt(res);
       onApplied(res, res.status);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("soulScreen.actionFailed"));
+      setError(!initializeIfMissing && err instanceof Error ? err.message : t("soulScreen.actionFailed"));
     } finally {
+      applyRequest.current = false;
       setBusy(false);
     }
   };
@@ -540,6 +559,11 @@ export function SoulImportMergeModal({
               </div>
             )}
 
+            {initializeIfMissing && (
+              <p id={initializeHelpId} className="soul-section-hint">
+                {t("soulScreen.importInitializeHelp")} {t("soulScreen.keychainHelp")}
+              </p>
+            )}
             <div className="soul-modal-footer">
               <button
                 type="button"
@@ -553,10 +577,13 @@ export function SoulImportMergeModal({
                 type="button"
                 className="soul-btn is-primary"
                 disabled={busy || actionableItems.length === 0}
+                aria-describedby={initializeIfMissing ? initializeHelpId : undefined}
+                aria-busy={busy}
                 data-testid="soul-import-apply-btn"
-                onClick={() => void handleApply()}
+                onClick={(event) => { if (event.detail <= 1) void handleApply(); }}
               >
-                {busy ? t("soulScreen.importApplying") : t("soulScreen.importApplyBtn")}
+                {busy ? <span className="spinner" aria-hidden="true" /> : null}
+                {t(initializeIfMissing ? "soulScreen.importInitializeAction" : "soulScreen.importApplyBtn")}
               </button>
             </div>
           </div>

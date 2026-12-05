@@ -138,6 +138,7 @@ export interface SoulExportReceipt {
 export interface SoulStatus {
   ok: boolean;
   initialized: boolean;
+  locked: boolean;
   asset_id: string;
   version: string;
   topic_count: number;
@@ -269,6 +270,7 @@ export interface SoulImportApplyRequest {
   preview_id: string;
   mode: "calibration_deck" | "direct_restore";
   decisions: SoulImportDecision[];
+  initialize_if_missing?: true;
 }
 
 export interface SoulImportApplyResponse {
@@ -441,6 +443,7 @@ export function normalizeSoulStatus(data: Record<string, unknown>, ok: boolean, 
   return {
     ok,
     initialized: Boolean(data.initialized),
+    locked: data.locked === true,
     asset_id: typeof data.asset_id === "string" ? data.asset_id : "",
     version: typeof data.version === "string" ? data.version : "1.0.0",
     topic_count: typeof data.topic_count === "number" ? data.topic_count : topics.length,
@@ -468,31 +471,61 @@ export function normalizeSoulStatus(data: Record<string, unknown>, ok: boolean, 
 }
 
 export async function getSoulStatus(): Promise<SoulStatus> {
-  const res = await authedFetch("/v1/soul/status");
+  const res = await authedFetch("/v1/soul/status", { cache: "no-store" });
   const data = await parseJsonSafe<Record<string, unknown>>(res);
-  const ok = res.ok && data.ok !== false;
-  return normalizeSoulStatus(data, ok, errFrom(res, data, ok));
+  return normalizeSoulStatus(data, res.ok && data.ok === true && typeof data.initialized === "boolean");
 }
 
-export async function bootstrapSoul(): Promise<SoulActionResponse> {
-  const res = await authedFetch("/v1/soul/bootstrap", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({}),
-  });
+type SoulAccessAction = "bootstrap" | "unlock" | "legacy";
+let pendingSoulAccess: { action: SoulAccessAction; response: Promise<SoulActionResponse> } | undefined;
+
+async function sendSoulAccess(action: SoulAccessAction): Promise<SoulActionResponse> {
+  const init: RequestInit = { method: "POST", cache: "no-store" };
+  if (action !== "unlock") {
+    init.headers = { "Content-Type": "application/json" };
+    init.body = JSON.stringify(action === "legacy" ? { legacy_key: true } : {});
+  }
+  const res = await authedFetch(action === "bootstrap" ? "/v1/soul/bootstrap" : "/v1/soul/unlock", init);
   const data = await parseJsonSafe<Record<string, unknown>>(res);
-  const ok = res.ok && data.ok !== false;
-  const statusObj =
-    data.status && typeof data.status === "object"
-      ? normalizeSoulStatus(data.status as Record<string, unknown>, ok)
-      : normalizeSoulStatus(data, ok, errFrom(res, data, ok));
+  const status = data.status && typeof data.status === "object" ? data.status as Record<string, unknown> : data;
   return {
-    ok,
+    ok: res.ok && data.ok === true,
     bootstrapped: Boolean(data.bootstrapped),
-    status: statusObj,
+    status: typeof status.initialized === "boolean" && status.ok !== false
+      ? normalizeSoulStatus(status, true)
+      : undefined,
     code: typeof data.code === "string" ? data.code : undefined,
-    error: errFrom(res, data, ok),
   };
+}
+
+function requestSoulAccess(action: SoulAccessAction): Promise<SoulActionResponse> {
+  if (pendingSoulAccess) {
+    return pendingSoulAccess.action === action
+      ? pendingSoulAccess.response
+      : Promise.resolve({ ok: false, code: "SOUL_KEY_BUSY" });
+  }
+  const response = sendSoulAccess(action).finally(() => { pendingSoulAccess = undefined; });
+  pendingSoulAccess = { action, response };
+  return response;
+}
+
+export function bootstrapSoul(): Promise<SoulActionResponse> {
+  return requestSoulAccess("bootstrap");
+}
+
+export function unlockSoul(legacyKey = false): Promise<SoulActionResponse> {
+  return requestSoulAccess(legacyKey ? "legacy" : "unlock");
+}
+
+export function soulAccessErrorKey(code?: string): string | undefined {
+  switch (code) {
+    case "SOUL_KEY_BUSY": return "soulScreen.accessBusy";
+    case "SOUL_KEY_TIMEOUT": return "soulScreen.accessTimeout";
+    case "SOUL_KEY_UNAVAILABLE": return "soulScreen.keyUnavailable";
+    case "SOUL_LOCKED": return "soulScreen.accessLocked";
+    case "SOUL_LEGACY_KEY_AVAILABLE": return "soulScreen.legacyKeyAvailable";
+    default: return undefined;
+  }
 }
 
 export async function confirmSoulCandidate(

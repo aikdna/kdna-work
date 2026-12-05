@@ -477,6 +477,7 @@ class SessionManager:
         self._work_turn_preparations: dict[str, tuple[object, TurnEngine]] = {}
         self._bitemporal_memory = None
         self._soul_service = None
+        self._soul_service_lock = threading.Lock()
         self._notes_store = None
         self._personal_learning_tasks: set[asyncio.Task] = set()
         self._last_learned_turn: dict[str, str] = {}
@@ -8685,14 +8686,15 @@ class SessionManager:
 
     def soul_service(self):
         """Account-free encrypted Soul KDNA cognitive mirror service."""
-        if self._soul_service is None:
-            from ..soul_kdna import SoulKdnaService
+        with self._soul_service_lock:
+            if self._soul_service is None:
+                from ..soul_kdna import SoulKdnaService
 
-            self._soul_service = SoulKdnaService(
-                self.data_dir,
-                on_candidates_changed=self.notify_soul_candidates_updated,
-            )
-        return self._soul_service
+                self._soul_service = SoulKdnaService(
+                    self.data_dir,
+                    on_candidates_changed=self.notify_soul_candidates_updated,
+                )
+            return self._soul_service
 
     def notes_store(self):
         """Fragmented Notes & NoteDomains atomic store."""
