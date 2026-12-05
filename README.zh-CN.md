@@ -2,11 +2,12 @@
   <img src="brand/svg-sources/kdnawork-logo-full.svg" width="84" height="84" alt="KDNA Work" />
   <h1>KDNA Work</h1>
   <p><strong>本地优先的 AI 桌面工作台，用于处理文件和推进项目。</strong></p>
+  <p><strong><a href="https://github.com/aikdna/kdna-work/releases/download/v0.1.2/kdna-work_0.1.2_aarch64.dmg">下载 KDNA Work 0.1.2 Mac 版</a></strong><br />Apple Silicon · macOS 13.5 或更新版本</p>
   <p>接入自己的模型，打开本地文件夹即可开始任务。需要沿用作者的标准时，授权挂入可携带的 <code>.kdna</code>。Work 会带入相关判断、适用条件和边界，并保留回看原文的入口。</p>
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
     <a href="https://github.com/aikdna/kdna"><img src="https://img.shields.io/badge/.kdna%20Container-0.6.0-1f6feb.svg" alt=".kdna Container 0.6.0" /></a>
-    <a href="#从源码运行"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon-black.svg" alt="macOS Apple Silicon 源码上手" /></a>
+    <a href="#在-macos-上安装"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon-black.svg" alt="macOS Apple Silicon 安装包" /></a>
     <a href="https://github.com/aikdna/kdna-work/actions/workflows/ci.yml"><img src="https://github.com/aikdna/kdna-work/actions/workflows/ci.yml/badge.svg?branch=main" alt="main 分支 CI" /></a>
   </p>
   <p>
@@ -15,6 +16,22 @@
 </div>
 
 KDNA Work 源于吴恩达（Andrew Ng）团队以 MIT 开源的 OpenWorker `0.1.7`。独立分叉后的 120 天里，私有开发主线累计纳入 2,153 次提交。以 2026 年 12 月 2 日公开的源码为准，忽略空白变化后，核心源码中 **82.1%** 的行相对冻结上游为新增或改写，**17.9%** 保留了上游文本。这段开发把 `.kdna` 判断文件的精确选读与溯源、项目协作和成果回溯带进桌面工作流程。感谢 OpenWorker 和 aisuite 的贡献。 [分叉沿革与复算规则](docs/source-history.md) · [上游出处](UPSTREAM.md) · [第三方声明](NOTICE)
+
+## 在 macOS 上安装
+
+这是初期发行版，DMG 已通过 Apple 公证。应用使用 Apple 向 **Gaoqing Shang Goutong (Shenzhen) Technology Co., Ltd.** 签发的 Developer ID Application 证书签名。
+
+将校验文件与 DMG 保存在同一目录，再进入该目录运行以下命令。 [下载 SHA-256 校验文件](https://github.com/aikdna/kdna-work/releases/download/v0.1.2/kdna-work_0.1.2_aarch64.dmg.sha256)
+
+```sh
+shasum -a 256 -c kdna-work_0.1.2_aarch64.dmg.sha256
+```
+
+DMG 的 SHA-256 应为 `7be9884e793fd876daa3d64efd753247d8bc46503f2dacb5d54883482c774877`。
+
+校验通过后，打开 DMG，把 KDNA Work 拖入「应用程序」。0.1.2 采用手动升级。升级时下载新版 DMG，再替换「应用程序」中的 KDNA Work。 [GitHub 发行页](https://github.com/aikdna/kdna-work/releases)
+
+在访达中右键点击已安装的应用并选择「显示包内容」，即可在 `Contents/Resources` 查看许可和署名。
 
 ## 从源码运行
 
@@ -45,10 +62,6 @@ COWORKER_STATE_DIR="$PWD/.build/local-state" npm --prefix kdna-work/surfaces/gui
 从公开《代码审查》判断系统选读两条判断，回看出处。同一个修复，在测试证据齐备或缺失时会得到怎样的结论？示例附带免 API Key 的本地复现。 [查看复现步骤](docs/examples/code-review/README.md#简体中文)
 
 [![在 KDNA Work 里复开 Markdown 审查记录，会话中保留本轮判断出处](docs/examples/code-review/reopened-work-file.png)](docs/examples/code-review/README.md#简体中文)
-
-### 安装包状态
-
-可按上面的步骤从源码运行，也可到发行页查看适用于 macOS 13.5 或更新版本的 Apple Silicon 签名公证安装包。打开 DMG 后，将 KDNA Work 拖进「应用程序」。在访达右键点击已安装的应用并选择「显示包内容」，可在 `Contents/Resources` 查阅许可和署名。 [GitHub Releases](https://github.com/aikdna/kdna-work/releases)
 
 ## 为什么做 KDNA Work
 

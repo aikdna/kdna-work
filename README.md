@@ -2,11 +2,12 @@
   <img src="brand/svg-sources/kdnawork-logo-full.svg" width="84" height="84" alt="KDNA Work" />
   <h1>KDNA Work</h1>
   <p><strong>A local-first AI desktop app for working with files and coordinating projects.</strong></p>
+  <p><strong><a href="https://github.com/aikdna/kdna-work/releases/download/v0.1.2/kdna-work_0.1.2_aarch64.dmg">Download KDNA Work 0.1.2 for Mac</a></strong><br />Apple Silicon · macOS 13.5 or later</p>
   <p>Open a local folder and start a task with your own model. To reuse an author's standards, authorize a portable <code>.kdna</code> file. Work brings the relevant judgments, conditions, and limits into the task and lets you trace them back to the source.</p>
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
     <a href="https://github.com/aikdna/kdna"><img src="https://img.shields.io/badge/.kdna%20Container-0.6.0-1f6feb.svg" alt=".kdna Container 0.6.0" /></a>
-    <a href="#run-from-source"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon-black.svg" alt="macOS Apple Silicon source setup" /></a>
+    <a href="#install-on-macos"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon-black.svg" alt="macOS Apple Silicon installer" /></a>
     <a href="https://github.com/aikdna/kdna-work/actions/workflows/ci.yml"><img src="https://github.com/aikdna/kdna-work/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main" /></a>
   </p>
   <p>
@@ -15,6 +16,22 @@
 </div>
 
 KDNA Work began as an independent fork of Andrew Ng’s MIT-licensed OpenWorker, from its `0.1.7` desktop codebase. In the 120 days after the fork, 2,153 commits reached the private development mainline. In the public source snapshot dated December 2, 2026, **82.1%** of measured core source lines were added or changed relative to the pinned upstream snapshot, and **17.9%** carried over unchanged when whitespace differences are ignored. This work integrated `.kdna` judgment selection and provenance, project collaboration, and artifact history into a desktop workflow. We credit OpenWorker and aisuite for the foundation. [Source history and reproducible comparison](docs/source-history.md) · [Upstream](UPSTREAM.md) · [Notices](NOTICE)
+
+## Install on macOS
+
+For this early release, Apple notarized the DMG and the app is signed with the Developer ID Application certificate for **Gaoqing Shang Goutong (Shenzhen) Technology Co., Ltd.**
+
+Save the checksum file beside the DMG and run this command from that directory. [Download the SHA-256 checksum](https://github.com/aikdna/kdna-work/releases/download/v0.1.2/kdna-work_0.1.2_aarch64.dmg.sha256)
+
+```sh
+shasum -a 256 -c kdna-work_0.1.2_aarch64.dmg.sha256
+```
+
+The expected DMG SHA-256 is `7be9884e793fd876daa3d64efd753247d8bc46503f2dacb5d54883482c774877`.
+
+Once verified, open the DMG and drag KDNA Work to Applications. Version 0.1.2 uses manual upgrades. To upgrade, download a newer DMG and replace the app in Applications. [GitHub Releases](https://github.com/aikdna/kdna-work/releases)
+
+For licenses and notices, Control-click the installed app in Finder, choose **Show Package Contents**, and open `Contents/Resources`.
 
 ## Run from source
 
@@ -45,10 +62,6 @@ Open the local address Vite prints. Run the first-use setup and connect an Ollam
 Pick two judgments from the public Code Review System and trace their sources. The example shows how missing test records can change the decision for the same proposed fix. It includes a local replay without an API key. [Follow the example](docs/examples/code-review/README.md#english)
 
 [![A Markdown review reopened in KDNA Work, with the judgment recorded in the task](docs/examples/code-review/reopened-work-file.png)](docs/examples/code-review/README.md#english)
-
-### Installer status
-
-Use the source setup above or check for a signed, notarized DMG for Apple Silicon on macOS 13.5 or later. To install from the DMG, drag KDNA Work to Applications. For licenses and notices, Control-click the installed app in Finder, choose **Show Package Contents**, and open `Contents/Resources`. [GitHub Releases](https://github.com/aikdna/kdna-work/releases)
 
 ## Why KDNA Work Exists
 
