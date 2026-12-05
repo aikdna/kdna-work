@@ -61,7 +61,7 @@ _SCHEMA = {
 class _TextExtractor(HTMLParser):
     """Collect visible text, skipping script/style/etc."""
 
-    _SKIP = {"script", "style", "noscript", "svg", "head"}
+    _SKIP = {"script", "style", "noscript", "svg", "head", "template"}
 
     def __init__(self) -> None:
         super().__init__()
@@ -216,4 +216,5 @@ def make_web_fetch_tool(
         requires_approval=False,
     )
     web_fetch.__coworker_schema__ = _SCHEMA
+    web_fetch.__coworker_public_source_read__ = True
     return web_fetch

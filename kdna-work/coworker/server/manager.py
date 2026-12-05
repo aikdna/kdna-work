@@ -14598,6 +14598,7 @@ class SessionManager:
             for key in ("_artifact_turn_id", "_artifact_steering", "_artifact_write_uncertain", "_artifact_reply",
                         "_artifact_readback", "_artifact_review_attempted", "_artifact_review_dispatch",
                         "_artifact_review_evidence", "_artifact_review_accounting",
+                        "_decision_source", "_decision_review", "_decision_review_dispatch",
                         "_ephemeral", "_soul_muted"):
                 message.pop(key, None)
             if reply is not None:

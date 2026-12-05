@@ -30,9 +30,11 @@ from urllib.parse import quote, unquote
 from uuid import uuid4
 
 from . import compaction as _compaction
+from . import decision_review as _decision_review
 from . import request_observation as _request_observation
 from . import usage as _usage
 from . import work_artifact_review as _artifact_review
+from .decision_claims import decision_intent
 from .events import Event, EventType
 from .hooks import registry as _hook_registry
 from .permissions import Mode, PermissionEngine, PUBLIC_READONLY_WEB_TOOLS
@@ -43,6 +45,7 @@ from .providers.errors import friendly_model_error
 from .tools import ToolRegistry
 from .tools.files import FullTextRead, capture_full_text_read
 from .tools.registry import ToolExecutionError, current_tool_cancellation
+from .web.decision_sources import SourceRead, source_read
 
 if TYPE_CHECKING:
     from .edge.write_approval import WriteApproval
@@ -1027,6 +1030,8 @@ class TurnEngine:
         self._tool_evidence_user: Optional[dict[str, Any]] = None
         self.reply_artifact_history = False
         self._work_artifact_review: Optional[_WorkArtifactReview] = None
+        self._decision_draft: _decision_review.ReviewDraft | None = None
+        self._decision_edit: tuple[ToolCall, WriteRecord, bytes] | None = None
         # Host-only identity of the canonical request; steering is not a new turn.
         self._project_delivery_user: Optional[dict[str, Any]] = None
         self._project_delivery_execution_failed = False
@@ -2781,7 +2786,7 @@ class TurnEngine:
                     out.append(
                         ToolCall(id=tc.get("id"), name=fn.get("name"), arguments=args,
                                  parse_error=parse_error or tc.get("id") in parse_errors,
-                                 incomplete=tc.get("id") in incomplete)
+                                 incomplete=tc.get("id") in incomplete or msg.get("_decision_review_dispatch") is True)
                     )
                 return out
         return []
@@ -2893,6 +2898,8 @@ class TurnEngine:
         finally:
             self._pending_worker_handback_draft = None
             self._work_artifact_review = None
+            self._decision_draft = None
+            self._decision_edit = None
             self._finish_recovery_turn()
             self._budget_started = False
 
@@ -2943,6 +2950,8 @@ class TurnEngine:
             )
             if tripped is not None:
                 code, detail = tripped
+                if self._decision_draft is not None and not self._steering:
+                    yield self._decision_pending_message(self._decision_draft)
                 # **不健康时自动收紧**（第 100 回合）：被闸停住 ⇒（若开了钩子）把上限收一档，
                 # **并把改前／改后写进审计**（`turn_limits_tightened`）与退出记录（`tightened`）。
                 if self.turn_limits_autotighten:
@@ -3012,7 +3021,7 @@ class TurnEngine:
             # COMPACTING signal precedes the (multi-second) summarizer call so surfaces
             # can show progress instead of a silent stall.
             notice = None
-            if self._work_artifact_review is None and self._compaction_due():
+            if self._work_artifact_review is None and self._decision_draft is None and self._compaction_due():
                 yield Event(EventType.COMPACTING, {})
                 notice = await self._compact_now()
             if self._cancel.is_set():
@@ -3075,13 +3084,15 @@ class TurnEngine:
                 primary_model=self.model,
             )
             work_review = self._work_artifact_review
+            decision_draft = self._decision_draft
             review_candidate = self._work_review_candidate() if work_review is None else None
             artifact_turn = self._selected_work_artifact_turn() if work_review is None else None
             has_work_draft = bool(artifact_turn and (
                 artifact_turn.get("_artifact_write_uncertain")
                 or self._work_artifact_writes(artifact_turn["_artifact_turn_id"])
             ))
-            hold_review_stream = work_review is not None or has_work_draft
+            decision_turn = self._decision_turn()
+            hold_review_stream = work_review is not None or has_work_draft or decision_turn is not None
             buffered_stream_events: list[Event] = []
 
             try:
@@ -3245,6 +3256,18 @@ class TurnEngine:
                                 turn = chunk.turn
             except Exception as exc:  # provider failure
                 prev_model_error = True
+                if decision_draft is not None and not self._cancel.is_set():
+                    if self._steering:
+                        self._decision_draft = None
+                        self._work_artifact_review = None
+                        self._inject_steering()
+                        prev_final_synthesis = True
+                        continue
+                    self._audit_turn_event(stage="decision_review", status="pending",
+                                           reason="review request ended before a report was received")
+                    yield self._decision_pending_message(decision_draft)
+                    yield self._completed_turn(iterations)
+                    return
                 if self._work_artifact_review is not None and not self._cancel.is_set():
                     self._audit_turn_event(stage="work_artifact_review", status="pending",
                                            reason="optional review request ended early")
@@ -3454,10 +3477,10 @@ class TurnEngine:
                             and not self._cancel.is_set() and not self._steering else None)
             review_pending = has_work_draft and not turn.tool_calls and not self._cancel.is_set() and not self._steering
             starts_review = (review_write is not None and not self._turn_truncated
-                             and self._work_review_candidate() == review_write
+                             and decision_draft is None and self._work_review_candidate() == review_write
                              and self._work_review_budget(iterations))
             request_review_repair = False
-            if work_review is not None:
+            if work_review is not None and decision_draft is None:
                 review_pending, request_review_repair = self._assess_work_review(work_review, turn, iterations)
                 if not review_pending:
                     turn.text = self._work_review_summary(work_review)
@@ -3465,6 +3488,69 @@ class TurnEngine:
                 if review_pending or not turn.tool_calls:
                     turn.extras.clear()
                 buffered_stream_events.clear()
+            starts_decision_review = False
+            decision_evidence: dict[str, Any] | None = None
+            if decision_draft is not None:
+                self._decision_draft = None
+                buffered_stream_events.clear()
+                if self._cancel.is_set():
+                    self._append_notice("interrupted")
+                    yield Event(EventType.INTERRUPTED, {"iterations": iterations})
+                    return
+                if not self._steering:
+                    checked = _decision_review.verify_review(
+                        (turn.text or "") if not turn.tool_calls and not self._turn_truncated else "",
+                        decision_draft,
+                    )
+                    applied = False
+                    saved_paths: list[str] = []
+                    if checked.complete:
+                        try:
+                            _decision_review.handoff(decision_draft, checked, applied=True)
+                            revisions = [(surface, _decision_review.revised_surface(surface, checked))
+                                         for surface in decision_draft.surfaces if surface.write]
+                            async for event in self._apply_decision_review(revisions):
+                                yield event
+                            saved_paths = [surface.path for surface, updated in revisions
+                                           if self._decision_revision_saved(surface, updated)]
+                            applied = len(saved_paths) == len(revisions)
+                        except (OSError, ValueError):
+                            applied = False
+                    if self._cancel.is_set():
+                        self._append_notice("interrupted")
+                        yield Event(EventType.INTERRUPTED, {"iterations": iterations})
+                        return
+                    if not self._steering:
+                        turn.text = _decision_review.handoff(decision_draft, checked, applied=applied)
+                        decision_evidence = {"applied": applied, "verified": checked.verified if applied else 0,
+                                             "pending": checked.pending, "sources": len(decision_draft.sources),
+                                             "saved_paths": saved_paths}
+                        self._audit_turn_event(stage="decision_review", status="applied" if applied else "pending",
+                                               reason="saved version and source checks assessed")
+                if self._steering:
+                    turn.text = ""
+                turn.tool_calls = []
+                turn.reasoning = None
+                turn.extras.clear()
+                self._turn_truncated = False
+                review_pending = False
+            elif (decision_turn is not None and not turn.tool_calls and not starts_review
+                  and not request_review_repair and not self._cancel.is_set() and not self._steering):
+                draft = self._decision_review_candidate(decision_turn, turn.text or "")
+                if draft is not None:
+                    buffered_stream_events.clear()
+                    turn.reasoning = None
+                    turn.extras.clear()
+                    review_pending = False
+                    if (not self._turn_truncated and draft.evidence_packet() and not draft.has_unreadable_artifact
+                            and self._work_review_budget(iterations, allow_dual_routing=True)):
+                        self._decision_draft = draft
+                        starts_decision_review = True
+                        self._audit_turn_event(stage="decision_review", status="compare",
+                                               reason=f"{len(draft.surfaces)} surfaces and {len(draft.sources)} direct reads")
+                    else:
+                        unchecked = _decision_review.verify_review("", draft)
+                        turn.text = _decision_review.handoff(draft, unchecked, applied=False)
             if review_pending:
                 # Keep unverified prose off the final surface. The write reply still
                 # carries its version and the normal message path accounts for usage.
@@ -3477,7 +3563,8 @@ class TurnEngine:
                 yield buffered_ev
             buffered_stream_events.clear()
             raw_final_text = turn.text or ""
-            continues_review = (starts_review or (request_review_repair and self._work_review_budget(iterations))
+            continues_review = (starts_decision_review or starts_review
+                                or (request_review_repair and self._work_review_budget(iterations))
                                 or (work_review is not None and bool(turn.tool_calls)))
             if continues_review:
                 turn.text = ""
@@ -3509,7 +3596,10 @@ class TurnEngine:
                 # Display/audit sidecar (stripped from the provider feed with the other
                 # sidecars): the machine record of the disk check behind the appended block.
                 message["artifact_claim_check"] = claim_check
-            if work_review is not None and not review_pending and work_review.findings:
+            if decision_evidence is not None:
+                message["_decision_review"] = decision_evidence
+            if (work_review is not None and not review_pending and work_review.findings
+                    and (decision_draft is None or self._work_review_version_unchanged(work_review.write))):
                 turn_id, target_digest, step, content_digest = _work_readback_key(work_review.write)
                 message["_artifact_review_evidence"] = {
                     "turn_id": turn_id, "target_sha256": target_digest, "write_step": step,
@@ -3569,6 +3659,7 @@ class TurnEngine:
                 self._pull_background_output()
                 if self._steering:
                     self._work_artifact_review = None
+                    self._decision_draft = None
                     self._inject_steering()
                     prev_final_synthesis = True
                     continue
@@ -3587,6 +3678,9 @@ class TurnEngine:
                         "error": error, "error_type": "OutputTokenLimit",
                     })
                     return
+                if starts_decision_review:
+                    prev_final_synthesis = True
+                    continue
                 if request_review_repair and self._work_review_budget(iterations):
                     work_review.repair_requested = True
                     self._audit_turn_event(stage="work_artifact_review", status="repair",
@@ -4258,6 +4352,8 @@ class TurnEngine:
     def _outbound_tools(self) -> Optional[list[dict]]:
         """`_astream` 用的那个入口（保持一个名字，方便 test/探针两边都用同一处）。"""
 
+        if self._decision_draft is not None:
+            return None
         review = self._work_artifact_review
         if review is None:
             return self.outbound_tools()
@@ -4719,7 +4815,8 @@ class TurnEngine:
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
         tools = self._outbound_tools()
-        await self._ensure_image_captions()
+        if self._decision_draft is None:
+            await self._ensure_image_captions()
         if self._cancel.is_set():
             return
         messages = self._outbound_messages()
@@ -6206,7 +6303,37 @@ class TurnEngine:
             # callback cannot bind this read to a write that happened in between.
             readback_token = capture_full_text_read.set(self._provenance_ledger().high_step)
         try:
-            if guarded is not None and guarded[1] in _EDIT_TOOL_NAMES:
+            decision_edit = self._decision_edit
+            if decision_edit is not None and decision_edit[0] is tool_call:
+                from .projects.delivery import checked_digest
+                from .tools.docx_inplace import replace_file_in_place
+                from .tools.docx_revision import DocxRevisionError
+                from .tools.edit_guard import process_path_lock
+
+                write = decision_edit[1]
+                target = Path(write.target)
+                spec = self.registry.get(tool_call.name)
+                roots = [root for root, writable in self.permissions.resolved_roots()
+                         if target.is_relative_to(root)]
+                if (spec is None or spec.func.__module__ != "aisuite.toolkits.files" or not roots
+                        or max(roots, key=lambda root: len(root.parts)) not in self.permissions.writable_roots()):
+                    return {"error": "The reviewed file is no longer writable."}, "refused"
+                with process_path_lock(target):
+                    if not self._work_review_version_unchanged(write):
+                        return {"error": "The reviewed file changed or is no longer readable."}, "refused"
+                    try:
+                        replace_file_in_place(
+                            target, decision_edit[2],
+                            expected_sha256=checked_digest(write.sha256.removeprefix("sha256:")),
+                            cancelled=lambda: self._cancel.is_set() or bool(self._steering),
+                        )
+                    except DocxRevisionError as exc:
+                        failure: dict[str, Any] = {"error": "The checked edit could not safely be applied."}
+                        if (retained := getattr(exc, "retained_path", None)) is not None:
+                            failure["retained_path"] = str(retained)
+                        return failure, "refused"
+                result = {"path": tool_call.arguments["path"], "replacements": 1}
+            elif guarded is not None and guarded[1] in _EDIT_TOOL_NAMES:
                 # **同路径串行**（验收 (d)）：同一路径的写在这里排队。
                 # **第 156 件**：① 锁改成**进程级**（原来每引擎一把 ⇒ 两个执行体不互排，实测丢更新）；
                 #              ② 一次调用涉及**全部**路径一起上锁（原来只锁 `guarded[2]`＝第一个，
@@ -6682,10 +6809,155 @@ class TurnEngine:
         text = (turn.text or "").rstrip()
         turn.text = f"{text}\n\n{note}" if text else note
 
-    def _work_review_budget(self, iterations: int) -> bool:
+    def _decision_turn(self) -> dict[str, Any] | None:
+        if not self._work_artifact_review_enabled():
+            return None
+        turn = self._artifact_turn()
+        if turn is None:
+            return None
+        if decision_intent(self._plain_user_text(turn.get("content"))):
+            return turn
+        # The request can become decision-sensitive after the user answers a
+        # question, or when the task starts to rely on current public research.
+        for message in reversed(self.messages):
+            if message is turn:
+                break
+            if (message.get("_artifact_steering")
+                    and decision_intent(self._plain_user_text(message.get("content")))):
+                return turn
+            if message.get("role") == "assistant" and any(
+                (call.get("function") or {}).get("name") in PUBLIC_READONLY_WEB_TOOLS
+                for call in message.get("tool_calls") or []
+            ):
+                return turn
+        return None
+
+    def _decision_review_candidate(
+        self, turn: dict[str, Any], reply: str,
+    ) -> _decision_review.ReviewDraft | None:
+        from .projects.delivery import DeliveryError, _declarations, read_checked_snapshot
+        from .session_artifacts import history_target
+
+        surfaces = [_decision_review.surface_from_text(reply, prefix="R")]
+        root = self.permissions.workspace_root
+        uncertain = bool(turn.get("_artifact_write_uncertain"))
+        turn_id = turn["_artifact_turn_id"]
+        if root:
+            writes = {write.target: write for write in self._provenance_ledger().records()
+                      if write.source_turn_id == turn_id and Path(write.target).is_relative_to(root)}
+            try:
+                declarations = _declarations(reply)
+            except DeliveryError:
+                declarations = []
+                uncertain = True
+            linked = [history_target(root, path, (root,)) for path in declarations]
+            selected = [writes[str(target)] for target in linked if target is not None and str(target) in writes]
+            if declarations:
+                uncertain |= len(selected) != len(declarations)
+            if not declarations:
+                selected = [write for write in writes.values()
+                            if Path(write.target).suffix.lower() in _decision_review.TEXT_SUFFIXES]
+            if len(selected) > 6:
+                uncertain = True
+            for index, write in enumerate(selected[:6], 1):
+                target = Path(write.target)
+                relative = target.relative_to(root).as_posix()
+                try:
+                    if (target.suffix.lower() not in _decision_review.TEXT_SUFFIXES
+                            or write.length is None or not 0 < write.length <= _decision_review.MAX_ARTIFACT_BYTES
+                            or self._compaction_file_resolver(relative) != target):
+                        raise DeliveryError("decision_artifact_unavailable")
+                    data = read_checked_snapshot(target, sha256=write.sha256.removeprefix("sha256:"), readable_roots=(root,),
+                                                 size_bytes=write.length)
+                    surface = _decision_review.surface_from_text(
+                        data.decode(), prefix=f"F{index}-", path=relative, write=write,
+                    )
+                    if not surface.blocks:
+                        uncertain = True
+                except (OSError, UnicodeError, ValueError):
+                    uncertain = True
+                    surface = _decision_review.DecisionSurface("", False, (), relative, write)
+                surfaces.append(surface)
+        if not uncertain and not any(block.requires_check for surface in surfaces for block in surface.blocks):
+            return None
+        reads = []
+        choices = []
+        for message in self.messages:
+            if message is turn:
+                choices.clear()
+            if message.get("role") == "tool":
+                display = message.get("_display")
+                answer = message.get("content")
+                if isinstance(display, dict) and display.get("early_question_choice") and isinstance(answer, str):
+                    choices.append(answer)
+            receipt = message.get("_decision_source")
+            if (message.get("role") == "tool" and isinstance(receipt, dict) and receipt.get("turn_id") == turn_id
+                    and (source := source_read(receipt.get("id"), receipt)) is not None):
+                reads.append(source)
+        request = self._plain_user_text(turn.get("content"))
+        return _decision_review.ReviewDraft(
+            request, tuple(surfaces), _decision_review.bound_sources(reads), uncertain,
+            clarifications="\n".join(choices)[-2_000:],
+        )
+
+    async def _apply_decision_review(
+        self, revisions: list[tuple[_decision_review.DecisionSurface, str]],
+    ) -> AsyncIterator[Event]:
+        if any(surface.write is None or not self._work_review_version_unchanged(surface.write)
+               for surface, _ in revisions):
+            return
+        for surface, updated in revisions:
+            if updated == surface.text:
+                continue
+            if self._cancel.is_set() or self._steering or self.registry.get("replace_in_file") is None:
+                return
+            write = surface.write
+            if write is None or not self._work_review_version_unchanged(write):
+                return
+            if self.edit_guard is not None:
+                self.edit_guard.note_read(write.target)
+            data = updated.encode()
+            # The approval and tool history identify the exact versions without
+            # including the whole file in a prompt or forwarded approval preview.
+            call = ToolCall(id=f"call_{uuid4().hex}", name="replace_in_file", arguments={
+                "path": surface.path, "old": write.sha256,
+                "new": "sha256:" + hashlib.sha256(data).hexdigest(), "expected_replacements": 1,
+            })
+            message = _assistant_message(AssistantTurn(tool_calls=[call]))
+            # A resumed turn must get a fresh comparison, even if its old prompt was
+            # approved. The checked file version exists only in this running turn.
+            message["_decision_review_dispatch"] = True
+            self.messages.append(message)
+            self._decision_edit = call, write, data
+            try:
+                async for event in self._handle_tool_calls([call]):
+                    yield event
+            finally:
+                self._decision_edit = None
+            if not self._decision_revision_saved(surface, updated):
+                return
+
+    def _decision_revision_saved(self, surface: _decision_review.DecisionSurface, updated: str) -> bool:
+        write = self._provenance_ledger().lookup(surface.write.target) if surface.write else None
+        data = updated.encode()
+        return bool(write and write.source_turn_id == surface.write.source_turn_id
+                    and write.length == len(data) and write.sha256 == "sha256:" + hashlib.sha256(data).hexdigest()
+                    and self._work_review_version_unchanged(write))
+
+    def _decision_pending_message(self, draft: _decision_review.ReviewDraft) -> Event:
+        checked = _decision_review.verify_review("", draft)
+        turn = AssistantTurn(text=_decision_review.handoff(draft, checked, applied=False))
+        message = _assistant_message(turn)
+        reply_id = self._mark_artifact_reply(message)
+        self.messages.append(message)
+        return Event(EventType.ASSISTANT_MESSAGE, {
+            "text": turn.text, "tool_calls": [], **({"artifact_reply_id": reply_id} if reply_id else {}),
+        })
+
+    def _work_review_budget(self, iterations: int, *, allow_dual_routing: bool = False) -> bool:
         return (
             not self._cancel.is_set() and not self._steering and self.stop_reason is None
-            and not self._dual_router.config.enabled
+            and (allow_dual_routing or not self._dual_router.config.enabled)
             and iterations < self.max_iterations
             and (not self.attempt_round_limit or self._rounds_without_progress < self.attempt_round_limit)
             and self._budget.exceeded(steps=iterations, session_cost_usd=self._session_cost_usd) is None
@@ -7032,6 +7304,13 @@ class TurnEngine:
             display = result.get("_display") or None
             result = {k: v for k, v in result.items() if k != "_display"}
         message = self._tool_result_message(tool_call, result)
+        if status == "ok" and tool_call.name == "web_fetch" and self._work_artifact_review_enabled():
+            turn = self._artifact_turn()
+            spec = self.registry.get(tool_call.name)
+            if turn is not None and spec and getattr(spec.func, "__coworker_public_source_read__", False):
+                source = source_read(f"S{self._session_step() + 1}", result)
+                if source is not None:
+                    message["_decision_source"] = {**asdict(source), "turn_id": turn["_artifact_turn_id"]}
         if readback is not None:
             self._note_work_artifact_readback(message, readback)
         # Persist runtime status in the existing display-only sidecar. Replay must
@@ -7533,6 +7812,10 @@ class TurnEngine:
         `split_cache_prefix`). Never mutates `self.messages`, so neither the strip nor the
         block is persisted/replayed.
         """
+        if self._decision_draft is not None:
+            # The reviewer gets only the relevant draft and the bounded excerpts it
+            # can cite. No history, attachments, connectors, or callable tools.
+            return self._decision_draft.messages()
         self._refresh_tool_directory()
         # Strip the display-only sidecars — `source` (connector cards), `_display`
         # (e.g. filter-hidden counts), `ts` (append-time timestamps), `reasoning`
@@ -7547,6 +7830,7 @@ class TurnEngine:
             "_artifact_turn_id", "_artifact_steering", "_artifact_write_uncertain", "_artifact_reply",
             "_artifact_readback",  # host receipt from the existing read tool
             "_artifact_review_attempted", "_artifact_review_dispatch", "_artifact_review_evidence",
+            "_decision_source", "_decision_review", "_decision_review_dispatch",
             "_tool_parse_errors", "_tool_incomplete",
             "_spill",  # W33（第 94 回合）：外溢记账；**只在盘上/审计里**，不进 provider 那份
             "_host_shell_invocation",  # Host wrapper metadata; only bounded projected facts leave the host.
