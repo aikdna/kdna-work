@@ -207,6 +207,12 @@ def _build_research_engine(
         requires_approval=False,
         result={"ok": True},
     )
+    _reg(
+        "browser_read_url",
+        category="connector",
+        requires_approval=False,
+        result={"ok": True},
+    )
 
     perms = PermissionEngine(
         workspace_root=tmp_path,
@@ -695,6 +701,41 @@ def test_real_external_sends_and_shell_egress_always_reconfirmed_without_private
     assert [name for name, _ in executed] == ["web_search"]
     reconfirms = [p["tool"] for p in prompts_seen if p["reason"] == EXTERNAL_SOURCE_RECONFIRM_REASON]
     assert reconfirms == ["send_message", "run_shell", "browser_open_url"]
+
+
+def test_work_does_not_reask_for_same_site_via_another_connected_browser_tool(tmp_path):
+    approvals = []
+
+    async def decline_connected_browser(req):
+        if req.reconfirmation == EXTERNAL_SOURCE_RECONFIRMATION_TAG:
+            approvals.append(req.tool_call_id)
+            return ApprovalOutcome.DENY
+        return ApprovalOutcome.ONCE
+
+    def response(call_id, name, **arguments):
+        return AssistantTurn(tool_calls=[ToolCall(call_id, name, arguments)])
+
+    engine, executed = _build_research_engine(tmp_path, [
+        response("public", "web_fetch", url="https://museum.example/visit"),
+        response("first", "browser_open_url", url="https://museum.example/visit"),
+        response("same", "browser_read_url", url="https://MUSEUM.EXAMPLE./exhibitions"),
+        response("other", "browser_read_url", url="https://other.example/visit"),
+        response("follow-up", "web_fetch", url="https://museum.example/another"),
+        AssistantTurn(text="Done."),
+        response("new-public", "web_fetch", url="https://museum.example/visit"),
+        response("new-turn", "browser_read_url", url="https://museum.example/visit"),
+        AssistantTurn(text="Done."),
+    ], approver=decline_connected_browser, mode=Mode.AUTO)
+    engine.agent_name = "cowork"
+    engine.reply_artifact_history = True
+
+    events = _run_turn(engine, "Read the gallery page.")
+    assert any(event.type == EventType.TOOL_FINISHED and event.data.get("tool_call_id") == "same"
+               and event.data.get("reason") == "browser_connection_declined" for event in events)
+    assert approvals == ["first", "other"]
+    assert [name for name, _ in executed] == ["web_fetch", "web_fetch"]
+    _run_turn(engine, "Read the gallery page again.")
+    assert approvals == ["first", "other", "new-turn"]
 
 
 def test_unattended_session_never_exempts_public_web_research(tmp_path):

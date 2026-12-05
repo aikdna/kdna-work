@@ -32,12 +32,15 @@ import urllib.request
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass
+from hashlib import sha256
 from html.parser import HTMLParser
+from time import monotonic
 from typing import Any, Callable, Iterable, Optional
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 _TIMEOUT = 20.0
 _SINGLE_SOURCE_TIMEOUT = 8.0
+_SEARCH_COOLDOWN_SECONDS = 45.0
 _UNSET = object()
 
 _CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
@@ -131,6 +134,45 @@ class SearchFallbackError(RuntimeError):
     def __init__(self, message: str, *, fallback_errors: list[dict[str, str]]) -> None:
         super().__init__(message)
         self.fallback_errors = list(fallback_errors)
+
+
+def _cooldown_reason(exc: Exception) -> str:
+    if isinstance(exc, AntiBotBlockedError):
+        return "access challenge or rate limit"
+    import httpx
+
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+        return "transport timeout"
+    if isinstance(exc, (ConnectionError, httpx.NetworkError, httpx.ProxyError)):
+        return "network failure"
+    if type(exc).__module__ == "ddgs.exceptions":
+        from ddgs.exceptions import RatelimitException, TimeoutException
+
+        if isinstance(exc, TimeoutException):
+            return "transport timeout"
+        if isinstance(exc, RatelimitException):
+            return "access challenge or rate limit"
+    return ""
+
+
+class _SearchCooldown:
+    """Short-lived availability for one automatic search tool configuration."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._outcomes: dict[tuple[str, bool], tuple[float, float, str]] = {}
+
+    def reason(self, route: tuple[str, bool], started: float) -> str:
+        with self._lock:
+            _previous_start, until, reason = self._outcomes.get(route, (0.0, 0.0, ""))
+        return reason if started < until else ""
+
+    def observe(self, route: tuple[str, bool], started: float, reason: str = "") -> None:
+        until = monotonic() + _SEARCH_COOLDOWN_SECONDS if reason else 0.0
+        with self._lock:
+            previous = self._outcomes.get(route)
+            if previous is None or started >= previous[0]:
+                self._outcomes[route] = (started, until, reason)
 
 
 def is_cjk_query(query: str) -> bool:
@@ -893,6 +935,17 @@ class AutoFallbackProvider(WebSearchProvider):
             self._extras = tuple(extras or ())
         self._local = threading.local()
 
+    def _cooldown_configuration(self) -> bytes:
+        try:
+            proxies = sorted(urllib.request.getproxies().items())
+        except Exception:
+            proxies = []
+        configuration = (
+            self.timeout, type(self._exa), getattr(self._exa, "api_key", None),
+            getattr(self._ddg, "_proxy", None), os.environ.get("DDGS_PROXY"), proxies,
+        )
+        return sha256(repr(configuration).encode()).digest()
+
     def _order_for(self, query: str) -> list[WebSearchProvider]:
         order: list[WebSearchProvider] = []
         if self._exa is not None:
@@ -928,7 +981,7 @@ class AutoFallbackProvider(WebSearchProvider):
         return list(getattr(self._local, "last_fallback_errors", []))
 
     def search_with_meta(
-        self, query: str, max_results: int = 5
+        self, query: str, max_results: int = 5, *, cooldown: _SearchCooldown | None = None,
     ) -> tuple[list[SearchResult], dict[str, Any]]:
         order = self._order_for(query)
         fallback_errors: list[dict[str, str]] = []
@@ -936,9 +989,16 @@ class AutoFallbackProvider(WebSearchProvider):
         last_empty_provider = order[0].name
 
         for idx, prov in enumerate(order):
+            route = (prov.name, is_cjk_query(query) if prov.name in {"bing", "wikipedia"} else False)
+            started = monotonic()
+            if cooldown and (reason := cooldown.reason(route, started)):
+                fallback_errors.append({"provider": prov.name, "error": f"temporarily skipped after {reason}"})
+                continue
             try:
                 rows = self._run_with_timeout(prov, query, max_results)
             except Exception as exc:
+                if cooldown and (reason := _cooldown_reason(exc)):
+                    cooldown.observe(route, started, reason)
                 secrets_to_scrub = [
                     getattr(prov, "api_key", None),
                     *(os.environ.get(var) for var in _KEY_ENV_VARS),
@@ -948,6 +1008,8 @@ class AutoFallbackProvider(WebSearchProvider):
                 )
                 fallback_errors.append({"provider": prov.name, "error": safe_err})
                 continue
+            if cooldown:
+                cooldown.observe(route, started)
             if rows:
                 self._local.last_provider = prov.name
                 self._local.last_fallback_errors = list(fallback_errors)

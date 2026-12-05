@@ -24,6 +24,7 @@ import aisuite as ai
 from ..tools.registry import current_tool_execution
 from ..tools.spill import TOOL_OUTPUT_MAX_CHARS
 from .guard import get_checked
+from .result_preview import register_preview_producer
 
 logger = logging.getLogger(__name__)
 
@@ -217,4 +218,5 @@ def make_web_fetch_tool(
     )
     web_fetch.__coworker_schema__ = _SCHEMA
     web_fetch.__coworker_public_source_read__ = True
+    register_preview_producer(web_fetch, "fetch")
     return web_fetch

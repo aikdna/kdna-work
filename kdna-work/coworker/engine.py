@@ -26,7 +26,7 @@ from dataclasses import asdict, dataclass
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, AsyncGenerator, AsyncIterator, Awaitable, Callable, Optional
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlsplit
 from uuid import uuid4
 
 from . import compaction as _compaction
@@ -4719,11 +4719,14 @@ class TurnEngine:
             "runtime": self._budget.detail(),
         })
 
-    def _tool_result_message(self, tool_call: ToolCall, result: Any, *, status: str = "ok") -> dict[str, Any]:
+    def _tool_result_message(
+        self, tool_call: ToolCall, result: Any, *, status: str = "ok", public_preview: bool = False,
+    ) -> dict[str, Any]:
         """**工具结果 ⇒ 进上下文的那条 `role:tool` 消息**（W33 第 94 回合在这里包一层外溢）。
 
         * **默认（`tool_spill_root is None`）**：逐字就是 `_tool_result_message(...)` 今天那份；
-        * **开了外溢**：结果超过 `TOOL_OUTPUT_MAX_CHARS` ⇒ 落盘、进上下文的只有"定位符＋取回指引"；
+        * **开了外溢**：结果超过 `TOOL_OUTPUT_MAX_CHARS` ⇒ 落盘、进上下文提供定位符与取回指引；
+          已成功执行的内建公开网页工具可以附有界预览。
           **落盘失败 ⇒ 原样返回原文**（内容永不丢）。
         """
 
@@ -4791,19 +4794,22 @@ class TurnEngine:
         # Keep Unicode pages and loaded KDNA blocks inline; turn/context budgets apply separately.
         if tool_call.name in {"read_tool_output", "kdna_library_load", "kdna_library_search"} and status == "ok":
             return message
+        original = str(message.get("content") or "")
         # **W33 补半件（第 109 回合）**：**截断层在最外层**（先判"极端长"）——
         # 撞到就"留头 200 行 ＋ 全文落盘"；没撞到再走 W33 那层"单条 2,000 字符"。
         if self.truncate_layer and self.tool_spill_root is not None:
             from .tools.truncate import spill_if_too_big
 
-            content, trunc_meta = spill_if_too_big(str(message.get("content") or ""),
-                                                   root=self.tool_spill_root)
+            content, trunc_meta = spill_if_too_big(original, root=self.tool_spill_root)
             if trunc_meta is not None:
                 if str(tool_call.name or "").strip().lower() in _NON_PRIVATE_TOOLS:
                     loc = str(trunc_meta.get("locator") or "").strip()
                     if loc:
                         self._non_private_spill_locators.add(loc)
-                message["content"] = content + self._spill_evidence_id_note(tool_call)
+                message["content"] = self._inline_spilled_result(
+                    tool_call, result, content, public_preview=public_preview and status == "ok",
+                    truncated=(trunc_meta["locator"], original),
+                )
                 trunc_meta.update(tool_call_id=tool_call.id, inline_chars=len(message["content"]))
                 message["_truncated"] = trunc_meta
                 self._audit_turn_event(
@@ -4816,13 +4822,15 @@ class TurnEngine:
             return message
         from .tools.spill import maybe_spill
 
-        content, meta = maybe_spill(str(message.get("content") or ""), root=self.tool_spill_root)
+        content, meta = maybe_spill(original, root=self.tool_spill_root)
         if meta is not None:
             if str(tool_call.name or "").strip().lower() in _NON_PRIVATE_TOOLS:
                 loc = str(meta.get("locator") or "").strip()
                 if loc:
                     self._non_private_spill_locators.add(loc)
-            message["content"] = content + self._spill_evidence_id_note(tool_call)
+            message["content"] = self._inline_spilled_result(
+                tool_call, result, content, public_preview=public_preview and status == "ok",
+            )
             meta.update(tool_call_id=tool_call.id, inline_chars=len(message["content"]))
             # **记账放在专属 sidecar `_spill`**：`_display` 会被调用方**整体覆盖**
             # （`_handle_tool_calls` 那一处用工具自己的 `_display` ＋ `tool_status` 重建），
@@ -4834,6 +4842,23 @@ class TurnEngine:
                 reason=f"{meta['total_chars']} chars -> {meta['locator']}",
             )
         return message
+
+    def _inline_spilled_result(
+        self, tool_call: ToolCall, result: Any, content: str, *, public_preview: bool,
+        truncated: tuple[str, str] | None = None,
+    ) -> str:
+        evidence = self._spill_evidence_id_note(tool_call)
+        if public_preview and self._work_artifact_review_enabled():
+            from .tools.spill import TOOL_OUTPUT_MAX_CHARS, spill_note
+            from .web.result_preview import public_web_result_preview
+
+            spec = self.registry.get(tool_call.name)
+            if spec is not None:
+                note = (spill_note(*truncated) if truncated is not None else content) + evidence
+                preview = public_web_result_preview(spec.func, result, TOOL_OUTPUT_MAX_CHARS - len(note))
+                if preview:
+                    return note + preview
+        return content + evidence
 
     @staticmethod
     def _spill_evidence_id_note(tool_call: ToolCall) -> str:
@@ -5354,9 +5379,36 @@ class TurnEngine:
             if isinstance(term, str) and term.strip()
         }
 
+    def _connected_browser_host(self, call: ToolCall) -> str:
+        if (not self._work_artifact_review_enabled()
+                or call.name not in {"browser_open_url", "browser_read_url"}):
+            return ""
+        url = (call.arguments or {}).get("url")
+        if not isinstance(url, str):
+            return ""
+        try:
+            parts = urlsplit(url)
+            return (parts.hostname or "").rstrip(".") if parts.scheme in {"http", "https"} else ""
+        except ValueError:
+            return ""
+
     def _public_research_refusal(
         self, call: ToolCall, queries: set[tuple[str, str]], includes_question: bool
     ) -> Optional[dict[str, str]]:
+        host = self._connected_browser_host(call)
+        if host:
+            for message in reversed(self.messages):
+                if message.get("role") == "user" and not message.get("_artifact_steering"):
+                    break
+                display = message.get("_display")
+                if isinstance(display, dict) and display.get("declined_browser_host") == host:
+                    return {
+                        "reason": "browser_connection_declined",
+                        "error": (
+                            "The user declined connected browser access to this site for this task. "
+                            "Use the public research already available or give a practical fallback."
+                        ),
+                    }
         if call.name not in PUBLIC_READONLY_WEB_TOOLS:
             return None
         from .memory.bitemporal import detect_secret_leak
@@ -5899,7 +5951,10 @@ class TurnEngine:
         if not allowed:
             if spec is None:
                 reason = _unknown_tool_reason(tool_call.name)
-            self.messages.append(_tool_error_message(tool_call, reason, status="denied"))
+            denied = _tool_error_message(tool_call, reason, status="denied")
+            if approval_denied and (host := self._connected_browser_host(tool_call)):
+                denied["_display"]["declined_browser_host"] = host
+            self.messages.append(denied)
             yield Event(
                 EventType.TOOL_FINISHED,
                 {"tool_call_id": tool_call.id, "name": tool_call.name, "status": "denied", "reason": reason,
@@ -7367,7 +7422,9 @@ class TurnEngine:
         if isinstance(result, dict) and "_display" in result:
             display = result.get("_display") or None
             result = {k: v for k, v in result.items() if k != "_display"}
-        message = self._tool_result_message(tool_call, result)
+        message = self._tool_result_message(
+            tool_call, result, public_preview=status == "ok" and tool_call.name in {"web_search", "web_fetch"},
+        )
         if empty_listing and message.get("content") == "[]":
             # The built-in default workspace listing exposed no file names. Keep
             # this proof with the result so reopening the turn makes the same decision.
