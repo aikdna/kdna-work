@@ -14,6 +14,7 @@ from coworker.permissions import Mode
 from coworker.providers import AssistantTurn, ModelCapabilities, ProviderClient, ToolCall
 from coworker.providers.base import StreamChunk
 from coworker.server.manager import SessionManager
+from coworker.sessions import SessionRecord
 from coworker.tools.kdna_protection import KeyringKeyStore
 from coworker.web import fetch
 from coworker.web.providers import SearchResult, WebSearchProvider
@@ -88,7 +89,7 @@ def isolated_native_keys(monkeypatch):
 
 
 @asynccontextmanager
-async def _cowork(tmp_path, provider):
+async def _cowork(tmp_path, provider, *, history=()):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     manager = SessionManager(
@@ -100,6 +101,11 @@ async def _cowork(tmp_path, provider):
         pytest.fail(f"Full access unexpectedly prompted for {request.tool_name}")
 
     try:
+        if history:
+            manager.session_store.save(SessionRecord(
+                session_id="decision-review", agent="cowork", model="local:fixture",
+                mode=Mode.AUTO.value, workspace=str(workspace), messages=list(history),
+            ))
         engine = manager.get_engine("decision-review", agent="cowork", approver=unexpected_prompt)
         assert engine.reply_artifact_history
         yield engine, workspace
@@ -241,3 +247,31 @@ async def test_cowork_office_task_keeps_its_normal_model_requests(tmp_path):
         assert len(provider.requests) == 2
         assert paragraph in [item.text for item in Document(workspace / name).paragraphs]
         assert f"artifact:{name}" in _view(events)
+
+
+@pytest.mark.asyncio
+async def test_cowork_does_not_replay_a_pending_decision_write_after_reopening(tmp_path):
+    name = "visit.md"
+    original = "Working draft.\n"
+    history = [
+        {"role": "user", "content": "Prepare the memo.", "_artifact_turn_id": "saved-turn"},
+        {"role": "assistant", "_decision_review_dispatch": True, "tool_calls": [{
+            "id": "stale-revision", "type": "function", "function": {
+                "name": "replace_in_file",
+                "arguments": json.dumps({"path": name, "old": original, "new": "Reviewed.\n"}),
+            },
+        }]},
+    ]
+    provider = ScriptedProvider([AssistantTurn(text="I kept the saved draft.")])
+    async with _cowork(tmp_path, provider, history=history) as (engine, workspace):
+        path = workspace / name
+        path.write_text(original, encoding="utf-8")
+        events = [event async for event in engine.resume()]
+        assert events[-1].type == EventType.TURN_END
+        matching = [event for event in events if event.data.get("tool_call_id") == "stale-revision"]
+        assert not any(event.type == EventType.TOOL_STARTED for event in matching)
+        finished, = [event for event in matching if event.type == EventType.TOOL_FINISHED]
+        assert finished.data["status"] == "error"
+        assert "did not finish generating this tool call" in finished.data["reason"]
+        assert path.read_bytes() == original.encode()
+        assert len(provider.requests) == 1
