@@ -352,5 +352,6 @@ def test_outbound_messages_strip_usage_sidecar(tmp_path):
 def test_model_context_windows_covers_verified_entries_only():
     windows = model_context_windows()
     assert windows["anthropic:claude-fable-5"] == 1_000_000
+    assert windows["gemini:gemini-4-hydrogen"] == 1_048_576
     assert "together:thinkingmachines/Inkling" not in windows  # unverified stays absent
     assert all(isinstance(v, int) and v > 0 for v in windows.values())
