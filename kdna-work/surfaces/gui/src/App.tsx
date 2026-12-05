@@ -7,7 +7,7 @@ import { conversationVoiceOwner, voiceConversation, VOICE_TEST_OWNER } from "./d
 import {applyToolProposal, applyToolStarted, applyToolCompletion, settleUnfinishedTools, RECONNECT_DELAYS} from "./sessionRecovery";
 import { displaySessionTitle, turnInputText } from "./humanize";
 import { MODELS_CHANGED } from "./modelEvents";
-import {AssistantActivity, assistantActivity, type AssistantPending} from "./components/AssistantActivity";
+import {AssistantActivity, type AssistantPending} from "./components/AssistantActivity";
 import {AssistantProjectUpdates} from "./components/AssistantProjectUpdates";
 import { AssistantEntryState, AssistantSessionPanel } from "./components/AssistantWorkspace";
 import {
@@ -136,7 +136,7 @@ import { isTauri, platformOS, startWindowDrag, takePendingOpenKdna, type Claimed
 import { Icon } from "./components/Icon";
 import { BRAND_FINISH_DURATION_MS, BrandMark } from "./components/BrandMark";
 import { NotificationBellMenu, Sidebar } from "./components/Sidebar";
-import { ThinkingBlock, Transcript } from "./components/Transcript";
+import { ConversationProgress, Transcript } from "./components/Transcript";
 import { Composer, type ComposerDraft } from "./components/Composer";
 import { setComposerTextDraftOwner, WorkTextDraft } from "./composerTextDraft";
 import { WorkJudgmentControl } from "./components/WorkJudgmentControl";
@@ -168,7 +168,7 @@ import { HudPanel } from "./components/HudPanel";
 import { ResidentHead } from "./components/ResidentHead";
 import { HudFactsProvider } from "./hudFacts";
 import { TurnHistoryMenu, buildTurnIndex } from "./components/TurnHistoryMenu";
-import { SUBAGENT_TOOL, TurnProgress } from "./components/TurnProgress";
+import { SUBAGENT_TOOL } from "./components/TurnProgress";
 import { getSessionLimits } from "./api/routingAndLimits";
 import { useKdnaFact } from "./useKdnaFact";
 import { IntegrationsView } from "./components/IntegrationsView";
@@ -1417,17 +1417,17 @@ export function App() {
   const [sessionInbox, setSessionInbox] = useState<InboxItem[]>([]);
   const [inboxLoading,setInboxLoading]=useState(true);
   const [promptError, setPromptError] = useState<string | null>(null);
-  const [submittingApproval, setSubmittingApproval] = useState<PromptIdentity>();
-  const approvalReply = useRef<{ prompt: PromptIdentity; timer: number }>();
-  const clearApprovalReply = useCallback((prompt?: PromptIdentity) => {
-    const pending = approvalReply.current;
+  const [submittingPrompt, setSubmittingPrompt] = useState<PromptIdentity>();
+  const promptReply = useRef<{ prompt: PromptIdentity; timer: number }>();
+  const clearPromptReply = useCallback((prompt?: PromptIdentity) => {
+    const pending = promptReply.current;
     if (!pending || (prompt && !samePrompt(prompt, pending.prompt))) return;
     window.clearTimeout(pending.timer);
-    approvalReply.current = undefined;
-    setSubmittingApproval(undefined);
+    promptReply.current = undefined;
+    setSubmittingPrompt(undefined);
   }, []);
-  useEffect(() => { clearApprovalReply(); }, [sessionId, clearApprovalReply]);
-  useEffect(() => () => window.clearTimeout(approvalReply.current?.timer), []);
+  useEffect(() => { clearPromptReply(); }, [sessionId, clearPromptReply]);
+  useEffect(() => () => window.clearTimeout(promptReply.current?.timer), []);
   const rejectedPrompt = useRef<PromptIdentity | undefined>(undefined);
   const acceptedPrompts = useRef({ sessionId, ids: new Set<string>() });
   if (acceptedPrompts.current.sessionId !== sessionId)
@@ -2795,6 +2795,7 @@ export function App() {
             if (msgReadTrace) setTurnReadTrace(msgReadTrace);
             if (msgPersonalTrace) setTurnPersonalContextTrace(msgPersonalTrace);
             const traceFields = {
+              hasToolCalls: Array.isArray(d.tool_calls) && d.tool_calls.length > 0,
               ...(msgReadTrace ? { readTrace: msgReadTrace } : {}),
               ...(msgPersonalTrace ? { personalContextTrace: msgPersonalTrace } : {}),
             };
@@ -3028,7 +3029,7 @@ export function App() {
           if (d.code === "prompt_response_rejected") {
             if (d.session_id === sessionId) {
               const identity = readPromptIdentity(d, d.prompt_kind, sessionId);
-              if (identity) clearApprovalReply(identity);
+              if (identity) clearPromptReply(identity);
               rejectedPrompt.current = identity;
               if (d.prompt_unavailable === true && identity) {
                 setItems(items => items.filter(item =>
@@ -3069,7 +3070,7 @@ export function App() {
         case "prompt_response_accepted": {
           const identity = readPromptIdentity(d, d.prompt_kind, sessionId);
           if (!identity) break;
-          clearApprovalReply(identity);
+          clearPromptReply(identity);
           acceptedPrompts.current.ids.add(promptKey(identity));
           inboxLoad.current++;
           const currentPlan = [...promptItemsRef.current].reverse().find((item) => item.kind === "planreq" && !item.resolved);
@@ -3294,16 +3295,16 @@ export function App() {
       if (!prompt || !socket || socket !== sessionRef.current ||
           prompt.session_id !== currentSessionId.current)
         throw new Error(t("composer.promptStale"));
-      if (samePrompt(approvalReply.current?.prompt, prompt)) return;
+      if (samePrompt(promptReply.current?.prompt, prompt)) return;
       respond(socket, prompt);
-      if (prompt.prompt_kind === "approval") {
-        clearApprovalReply();
+      if (prompt.prompt_kind === "approval" || prompt.prompt_kind === "question") {
+        clearPromptReply();
         const timer = window.setTimeout(() => {
-          clearApprovalReply(prompt);
+          clearPromptReply(prompt);
           void refreshPending();
         }, MESSAGE_ACK_TIMEOUT_MS);
-        approvalReply.current = { prompt, timer };
-        setSubmittingApproval(prompt);
+        promptReply.current = { prompt, timer };
+        setSubmittingPrompt(prompt);
       }
       // Only the exact server acknowledgement may remove the request.
     } catch (error) {
@@ -4427,8 +4428,8 @@ export function App() {
   const pendingQuestion = [...items].reverse().find((i) => i.kind === "question" && !isResolvedPrompt(i));
   const restoredPending=sessionInbox.find(item=>item.session_id===sessionId&&item.state==="pending");
   const restoredPendingKind=({question:"question",plan:"planreq",directory:"dirreq",approval:"approval"} as Record<string,AssistantPending>)[restoredPending?.kind||""];
-  const assistantPending:AssistantPending = pendingQuestion ? "question" : pendingPlan ? "planreq" : pendingDirReq ? "dirreq" : pendingApproval ? "approval" : restoredPendingKind;
-  const currentToolActivity = assistantActivity(items);
+  const assistantPending: AssistantPending = unattended ? restoredPendingKind : pendingPlan ? "planreq"
+    : pendingDirReq ? "dirreq" : pendingApproval ? "approval" : pendingQuestion ? "question" : restoredPendingKind;
   // Capture the socket and the displayed item in this render, never look up a newer prompt on click.
   const promptSession = sessionRef.current;
   // Step 13 (D24, 2026-09-17). The head no longer carries a facts SUBTITLE. Audit first, then
@@ -4646,7 +4647,7 @@ export function App() {
                       (socket, identity) => socket.respondDirectory(granted, path, writable, identity))} />
                 ) : !unattended && pendingApproval?.kind === "approval" ? (
                   <ApprovalCard key={promptKey(pendingApproval.prompt)} item={pendingApproval}
-                    submitting={!!pendingApproval.prompt && samePrompt(submittingApproval, pendingApproval.prompt)}
+                    submitting={!!pendingApproval.prompt && samePrompt(submittingPrompt, pendingApproval.prompt)}
                     onChooseJudgment={target=>
                       respondToPrompt(pendingApproval.prompt,promptSession,(socket,identity)=>{
                         socket.approve("deny",identity);
@@ -4658,6 +4659,7 @@ export function App() {
                   // Live ask_user in an attended session — answer inline (reuses the Inbox card UI).
                   <InboxItemCard
                     key={promptKey(pendingQuestion.prompt)}
+                    submitting={!!pendingQuestion.prompt && samePrompt(submittingPrompt, pendingQuestion.prompt)}
                     item={{
                       id: pendingQuestion.prompt?.prompt_id || "",
                       session_id: sessionId,
@@ -4753,6 +4755,19 @@ export function App() {
     !projectAssistantSurface &&
     !employeeSurface;
   const canChooseTemporary = regularWorkSessionSurface && firstScreenActive && !running;
+  const compactWorkTurn = regularWorkSessionSurface && (running || !!assistantPending);
+  const lastConversationItem = items[items.length - 1];
+  const showingLiveWorkAnswer = compactWorkTurn && !assistantPending && (liveStreamMode === "answer" ||
+    (lastConversationItem?.kind === "assistant" && lastConversationItem.hasToolCalls === false && !!lastConversationItem.text.trim()));
+  const autoJudgmentTrace = workJudgment?.started && liveReadTrace?.mode === "auto" ? liveReadTrace : undefined;
+  const showAutoJudgmentTrace = !!autoJudgmentTrace && !workJudgment?.receipt;
+  const currentStopInConversation = surface === "session" && (railHidden || !railMaximized) && running &&
+    (!employeeSurface || (employeeSessionReady && !managedEmployee));
+  const currentStopInStrip = !!sessionId && running && !currentStopInConversation;
+  const stripSessions = currentStopInStrip ? otherRunningSessions.filter(row => row.session_id !== sessionId) : otherRunningSessions;
+  const stripStopTarget = currentStopInStrip ? sessionId : stripSessions[0]?.session_id;
+  const stripStopBusy = !!stripStopTarget && (stoppingSessionId === stripStopTarget || stoppingSessionId === "__all__");
+  const stripRunningCount = stripSessions.length + (currentStopInStrip ? 1 : 0);
   const composerNode = (
             <Composer
               key={JSON.stringify([composerSlotKey, restoredDraftRevision])}
@@ -5028,7 +5043,7 @@ export function App() {
         // nothing is fetched until the first session is actually connected.
         enabled={sessionConnectionReady}
       >
-      {(otherRunningSessions.length > 0 || disconnectedCurrentRunning || !!stopError) && (
+      {(stripStopTarget || (disconnectedCurrentRunning && !compactWorkTurn) || !!stopError) && (
         <div
           className="global-kill-strip"
           role={stopError ? "alert" : "status"}
@@ -5037,43 +5052,35 @@ export function App() {
           <span className="truncate flex-1">
             {stopError
               ? stopError
-              : disconnectedCurrentRunning
+              : disconnectedCurrentRunning && (currentStopInStrip || !stripStopTarget)
                 ? t("composer.globalRunningDisconnected")
-                : otherRunningSessions.length === 1
+                : currentStopInStrip
+                  ? t("composer.globalRunningOne", {title: sessions.find(row => row.session_id === sessionId)?.title || t("composer.globalUntitledTask")})
+                : stripSessions.length === 1
                   ? t("composer.globalRunningOne", {
                       title:
-                        (otherRunningSessions[0].title || "").trim() ||
+                        (stripSessions[0].title || "").trim() ||
                         t("composer.globalUntitledTask"),
                     })
-                  : t("composer.globalRunningMany", { count: otherRunningSessions.length })}
+                  : t("composer.globalRunningMany", { count: stripSessions.length })}
           </span>
-          {(disconnectedCurrentRunning || otherRunningSessions.length > 0) && (
+          {stripStopTarget && (
             <button
               type="button"
               className="global-kill-strip-btn"
               data-testid="global-kill-btn"
-              aria-busy={
-                stoppingSessionId ===
-                  (disconnectedCurrentRunning ? sessionId : otherRunningSessions[0]?.session_id) ||
-                undefined
-              }
-              onClick={() => {
-                const targetSid = disconnectedCurrentRunning
-                  ? sessionId
-                  : otherRunningSessions[0]?.session_id;
-                if (targetSid) void interrupt(targetSid);
-              }}
+              aria-busy={stripStopBusy || undefined}
+              onClick={() => void interrupt(stripStopTarget)}
             >
               <Icon name="stop" size={12} />
               <span>
-                {stoppingSessionId ===
-                (disconnectedCurrentRunning ? sessionId : otherRunningSessions[0]?.session_id)
+                {stripStopBusy
                   ? t("composer.stopping")
-                  : t("composer.hardStop")}
+                  : t(currentStopInStrip ? "composer.hardStop" : "composer.hardStopBackground")}
               </span>
             </button>
           )}
-          {otherRunningSessions.length > 1 && (
+          {stripRunningCount > 1 && (
             <button
               type="button"
               className="global-kill-strip-btn"
@@ -5793,6 +5800,7 @@ export function App() {
                       promptSession, (socket, identity) => socket.approve(decision, identity))}
                     running={running}
                     activity={assistantConversation ? { pending: assistantPending, compacting, streaming: !!streaming } : undefined}
+                    workProgress={regularWorkSessionSurface ? { pending: !!assistantPending } : undefined}
                     onRetry={retry}
                     sessionId={sessionId}
                     replyArtifacts={!!replyArtifactSession}
@@ -5854,7 +5862,7 @@ export function App() {
                     // §33 ref #3: sub-threshold streamed text renders INSIDE the live turn
                     // group (header when collapsed, quiet line when expanded) — never as a
                     // floating paragraph.
-                    streamingText={liveStreamMode === "quiet" ? streaming : undefined}
+                    streamingText={!compactWorkTurn && liveStreamMode === "quiet" ? streaming : undefined}
                   />
                   )}
                   {assistantConversation && <AssistantProjectUpdates key={assistant.snapshot?.context} connected={connected}
@@ -5863,24 +5871,7 @@ export function App() {
                       setSourceArtifact({sessionId:attemptId, path, key:Date.now(), context:railContextKey});
                       setRailOpen(true);
                     }} />}
-                  {/* Live thinking (reasoning models): a quiet collapsed block that streams the
-                      trace for anyone who expands it; folds into the answer's disclosure when
-                      the message finalizes. */}
-                  {!assistantConversation && running && reasoningStream && !streaming && (
-                    <div className="transcript">
-                      <ThinkingBlock text={reasoningStream} live />
-                    </div>
-                  )}
-                  {/* Compaction runs between provider turns (nothing streams during it), so
-                      the transient takes over the waiting slot with a specific label. */}
-                  {!assistantConversation && running && compacting && !assistantPending && <WaitingForAgent label={t("app.compacting")} />}
-                  {!assistantConversation && running && !assistantPending &&
-                    !compacting &&
-                    !reasoningStream &&
-                    (!streaming || liveStreamMode === "hold") &&
-                    !currentToolActivity.current && !currentToolActivity.proposed &&
-                    !lastItemIsAssistant(items) && <WaitingForAgent />}
-                  {streaming && liveStreamMode === "answer" && (
+                  {(!compactWorkTurn || showingLiveWorkAnswer) && streaming && liveStreamMode === "answer" && (
                     <div className="transcript">
                       <div className="bubble-assistant">
                         <Markdown text={streaming} artifactReply={replyArtifactSession
@@ -5909,17 +5900,26 @@ export function App() {
               </div>
             )}
 
-            {/* The composer shows live progress. Saved plan steps belong to the finished turn. */}
-            {surface === "session" && !assistantConversation && !employeeSurface && !idle && (running || subagentsRunning > 0) && (
-              <TurnProgress
+            {regularWorkSessionSurface && !showingLiveWorkAnswer && (compactWorkTurn || subagentsRunning > 0) && (
+              <ConversationProgress key={`${sessionId}:${turnStartedAt ?? "restored"}`}
+                items={items}
+                pending={assistantPending}
+                compacting={compacting}
+                streaming={liveStreamMode === "hold" ? "" : streaming}
+                reasoning={reasoningStream}
                 todo={running ? todo : []}
                 running={running}
                 subagents={subagentsRunning}
                 startedAt={turnStartedAt}
-                /* **F-06（2026-09-27）**：同上——断开后这一段的时长不再涨（停或隐藏，复用既有词条）。 */
                 connected={connected}
-                onInterrupt={() => void interrupt()}
-                stopping={stoppingSessionId === sessionId || stoppingSessionId === "__all__"}
+                replySessionId={replyArtifactSession || undefined}
+                onOpenBrowser={() => focusRailTab("browser")}
+                readTrace={liveReadTrace}
+                personalContextTrace={livePersonalContextTrace}
+                onOpenCitation={openCitationInReader}
+                onOpenSoulTopic={openSoulScreen}
+                soulMuted={soulMuted}
+                onToggleSoulMuted={toggleSoulMuted}
               />
             )}
 
@@ -5953,7 +5953,7 @@ export function App() {
                 <div ref={setRecordResponseTarget} className="conversation-record-responses" data-testid="conversation-record-responses" />
               </div>
             </section>
-            {assistantQuestionOpen && running && <div className="assistant-question-actions">
+            {assistantQuestionOpen && currentStopInConversation && <div className="assistant-question-actions">
               <button type="button" className="assistant-text-button" onClick={() => void interrupt()}
                 disabled={stoppingSessionId === sessionId || stoppingSessionId === "__all__"}>{t("composer.stop")}</button>
             </div>}
@@ -6026,8 +6026,16 @@ export function App() {
                     aria-label={t("common.close")} onClick={closeJudgmentPanel}>×</button>
                 </header>
                 <div className="session-judgment-content">
-                  {(!workJudgment || (running && !workJudgment.receipt)) && (
+                  {!connected && !workJudgment && !showAutoJudgmentTrace && (
                     <p className="session-judgment-status" role="status">{t("workJudgment.panelLoading")}</p>
+                  )}
+                  {showAutoJudgmentTrace && <p className="session-judgment-status" role="status" data-testid="work-judgment-auto-outcome">
+                    {autoJudgmentTrace.assets.length === 0 ? t("workJudgment.autoReceiptEmpty") : autoJudgmentTrace.assets.length === 1
+                      ? t("workJudgment.autoReceiptOne", { title: autoJudgmentTrace.assets[0].title || autoJudgmentTrace.assets[0].asset_id })
+                      : t("workJudgment.autoReceiptMulti", { count: autoJudgmentTrace.assets.length })}
+                  </p>}
+                  {connected && !showAutoJudgmentTrace && (!workJudgment || (running && !workJudgment.receipt)) && (
+                    <p className="session-judgment-status" role="status">{t("workJudgment.panelWaitingEvidence")}</p>
                   )}
                   {workJudgment && composerDraft && (
                     <WorkJudgmentControl key={sessionId} draft={composerDraft.current.judgment} receipt={workJudgment.receipt}
@@ -6434,27 +6442,6 @@ export function App() {
           onClose={() => setWorkspaceTrustRequest(null)}
         />
       )}
-    </div>
-  );
-}
-
-function lastItemIsAssistant(items: Item[]): boolean {
-  for (let i = items.length - 1; i >= 0; i--) {
-    const item = items[i];
-    if (item.kind === "notice") continue;
-    return item.kind === "assistant";
-  }
-  return false;
-}
-
-function WaitingForAgent({ label }: { label?: string }) {
-  const { t } = useTranslation();
-  return (
-    <div className="waiting-transcript">
-      <div className="waiting-row" aria-live="polite">
-        <span className="waiting-spinner" />
-        <span>{label || t("transcript.waitingAgent")}</span>
-      </div>
     </div>
   );
 }

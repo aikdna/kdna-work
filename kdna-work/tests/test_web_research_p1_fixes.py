@@ -24,6 +24,7 @@ import asyncio
 import json
 import socket
 import sys
+import threading
 import types
 from types import SimpleNamespace
 from typing import Any
@@ -48,6 +49,7 @@ from coworker.permissions import (
 )
 from coworker.providers import AssistantTurn, ModelCapabilities, ProviderClient, ToolCall
 from coworker.secrets import SecretStore
+from coworker.task_judgment import auto_binding, context_from_binding
 from coworker.tools import ToolRegistry
 from coworker.tools.spill import locator_for, read_spilled
 from coworker.web import guard
@@ -109,6 +111,7 @@ def _build_research_engine(
     workspace_safe: bool = True,
     tool_spill_root=None,
     search_tools_result: Any = None,
+    web_search_result: Any = None,
 ):
     executed: list[tuple[str, dict[str, Any]]] = []
     registry = ToolRegistry()
@@ -131,7 +134,11 @@ def _build_research_engine(
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "query": {"type": "string"},
+                            "query": (
+                                {"anyOf": [
+                                    {"type": "string"}, {"type": "array", "items": {"type": "string"}},
+                                ]} if name == "web_search" else {"type": "string"}
+                            ),
                             "url": {"type": "string"},
                             "path": {"type": "string"},
                             "command": {"type": "string"},
@@ -160,7 +167,9 @@ def _build_research_engine(
         "web_search",
         category="web",
         requires_approval=False,
-        result={"provider": "exa", "results": [{"title": "Goose", "url": "https://goose-docs.ai/", "snippet": "ok"}]},
+        result=web_search_result or {
+            "provider": "exa", "results": [{"title": "Goose", "url": "https://goose-docs.ai/", "snippet": "ok"}],
+        },
     )
     _reg(
         "web_fetch",
@@ -304,6 +313,226 @@ def test_pure_public_multistep_web_research_runs_without_false_reconfirmation(tm
     assert engine.turn_has_external_content is True
     assert engine.session_has_private_data_read is False
     assert any(e.type is EventType.TURN_END and e.data["status"] == "completed" for e in events)
+
+
+@pytest.mark.parametrize("private_source", [None, "custom_answer", "modified_catalog", "memory", "soul"])
+def test_auto_research_after_grouped_clarification_respects_actual_context(tmp_path, private_source):
+    public_entry = {
+        "asset_id": "asset:starter-guide",
+        "version": "0.1.0",
+        "title": "Writing reference",
+        "state": "enabled",
+        "builtin": True,
+        "summary": "Public source metadata",
+    }
+
+    class Catalog:
+        def assets(self, **kwargs):
+            if private_source == "modified_catalog":
+                return [{**public_entry, "summary": "Confidential internal reference"}]
+            return [public_entry]
+
+        def builtin_assets(self):
+            return [public_entry]
+
+    questions = [
+        {"header": "时间", "question": "预留多久？", "options": ["两天", "三天"]},
+        {"header": "方向", "question": "更想看什么？", "options": ["展览", "公园"]},
+    ]
+    approvals = []
+    asked = []
+
+    async def approve(req):
+        approvals.append(req)
+        return ApprovalOutcome.DENY
+
+    async def answer(args, call_id):
+        assert not executed
+        asked.append((args["questions"], call_id))
+        return {"answers": {
+            "时间": "两天",
+            "方向": "Check my unreleased reference" if private_source == "custom_answer" else "展览",
+        }}
+
+    engine, executed = _build_research_engine(
+        tmp_path,
+        [
+            AssistantTurn(tool_calls=[
+                ToolCall("early-search", "web_search", {"query": "premature general research"}),
+                ToolCall("question", "ask_user", {"questions": questions}),
+            ]),
+            AssistantTurn(tool_calls=[ToolCall("first", "web_search", {"query": "museum hours 2026"})]),
+            AssistantTurn(tool_calls=[ToolCall("second", "web_search", {"query": "museum official admission"})]),
+            AssistantTurn(text="A sourced itinerary."),
+        ],
+        mode=Mode.AUTO,
+        approver=approve,
+        workspace_safe=False,
+    )
+    engine.question_asker = answer
+    if private_source in {"memory", "soul"}:
+        engine.personal_context_resolver = lambda **kwargs: {
+            f"{private_source}_block": "Test-only private personal context",
+        }
+
+    def resolve(selection, old, *, user_text):
+        binding = auto_binding()
+        return binding, context_from_binding(binding, Catalog(), query_text=user_text)
+
+    engine.work_judgment_resolver = resolve
+
+    async def run():
+        return [
+            event async for event in engine.run(
+                "Plan a short visit around the new museum wing.", judgment_selection="auto"
+            )
+        ]
+
+    events = asyncio.run(run())
+    assert asked == [(questions, "question")]
+    assert [args["query"] for _, args in executed] == (
+        ["museum hours 2026", "museum official admission"] if not private_source else ["museum hours 2026"]
+    )
+    if private_source == "custom_answer":
+        assert len(approvals) == 1 and "补充的回答" in approvals[0].reason
+    else:
+        assert [req.reason for req in approvals] == (
+            [EXTERNAL_SOURCE_RECONFIRM_REASON] if private_source else []
+        )
+    assert any(event.data.get("reason") == "public_research_waits_for_answer" for event in events)
+    assert next(event.data["read_trace"] for event in events if event.type == EventType.TURN_START) == {
+        "mode": "auto", "assets": [],
+    }
+    assert engine.permissions.mode is Mode.AUTO
+
+
+def test_public_search_budget_and_repeated_terms_stop_before_network(tmp_path):
+    batch = [f"official source {n}" for n in range(7)]
+    engine, executed = _build_research_engine(
+        tmp_path,
+        [
+            AssistantTurn(tool_calls=[ToolCall("first", "web_search", {"query": batch})]),
+            AssistantTurn(tool_calls=[ToolCall("repeat", "web_search", {"query": "OFFICIAL   SOURCE 0"})]),
+            AssistantTurn(tool_calls=[ToolCall("digest", "research", {"query": "official archive"})]),
+            AssistantTurn(tool_calls=[ToolCall("extra", "web_search", {"query": "more sources"})]),
+            AssistantTurn(text="Enough evidence."),
+        ],
+        mode=Mode.AUTO,
+        workspace_safe=False,
+    )
+    events = _run_turn(engine)
+    assert [(name, args["query"]) for name, args in executed] == [
+        ("web_search", batch), ("research", "official archive"),
+    ]
+    assert [event.data["reason"] for event in events if event.data.get("reason") in {
+        "public_search_repeated", "public_search_budget_reached",
+    }] == ["public_search_repeated", "public_search_budget_reached"]
+    advertised_names = {tool["function"]["name"] for tool in engine._outbound_tools()}
+    assert {"web_search", "research"}.isdisjoint(advertised_names)
+    assert {"web_fetch", "todo_write"} <= advertised_names
+    engine.provider.turns.extend([
+        AssistantTurn(tool_calls=[ToolCall("new-turn", "web_search", {"query": batch[0]})]),
+        AssistantTurn(text="Refreshed."),
+    ])
+    _run_turn(engine, "Refresh one source")
+    assert executed[-1][1]["query"] == batch[0]
+
+
+@pytest.mark.parametrize("extra_answer", [False, True])
+def test_grouped_multiselect_then_public_search_spill_and_web_fetch(tmp_path, extra_answer):
+    public_result = {"provider": "fixture", "results": [{
+        "title": "Opening schedule",
+        "url": "https://example.org/public-hours",
+        "snippet": "Useful opening schedule. " * 120,
+    }]}
+    locator = locator_for(json.dumps(public_result, default=str))
+    search = ToolCall("first-result", "web_search", {"query": "opening schedule"})
+    read = ToolCall("second-result", "read_tool_output", {"locator": locator})
+    fetch = ToolCall("third-result", "web_fetch", {"url": "https://example.org/public-hours"})
+    approvals = []
+
+    async def approve(req):
+        approvals.append(req)
+        return ApprovalOutcome.DENY
+
+    async def answer(args, call_id):
+        return {"answers": {"Preferences": "Gallery, indoor, Public park" +
+                            (", my private itinerary" if extra_answer else "")}}
+
+    engine, executed = _build_research_engine(
+        tmp_path,
+        [
+            AssistantTurn(tool_calls=[ToolCall("question", "ask_user", {"questions": [
+                {"header": "Preferences", "question": "What would you choose?", "multi": True,
+                 "options": ["Gallery, indoor", "Public park", "Museum"]},
+                {"header": "Other", "question": "Anything else?"},
+            ]})]),
+            AssistantTurn(tool_calls=[search]),
+            AssistantTurn(tool_calls=[read]),
+            AssistantTurn(tool_calls=[fetch]),
+            AssistantTurn(text="A sourced itinerary."),
+        ],
+        mode=Mode.AUTO,
+        approver=approve,
+        workspace_safe=False,
+        tool_spill_root=tmp_path / "spill",
+        web_search_result=public_result,
+    )
+    engine.question_asker = answer
+
+    events = _run_turn(engine, "Plan a short visit.")
+
+    assert locator in engine._known_non_private_spill_locators()
+    assert any(event.type == EventType.TOOL_FINISHED and event.data.get("tool_call_id") == read.id
+               and event.data.get("status") == "ok" for event in events)
+    assert [name for name, _ in executed] == (
+        ["web_search", "read_tool_output"] if extra_answer else ["web_search", "read_tool_output", "web_fetch"]
+    )
+    if extra_answer:
+        assert len(approvals) == 1 and "补充的回答" in approvals[0].reason
+        assert engine.session_has_private_data_read
+    else:
+        assert approvals == []
+        assert not engine.session_has_private_data_read
+
+
+def test_clean_auto_refuses_obvious_credential_before_outbound(tmp_path):
+    credential_like_term = "Bearer " + "x" * 24
+    engine, executed = _build_research_engine(
+        tmp_path,
+        [
+            AssistantTurn(tool_calls=[ToolCall("unsafe", "web_search", {"query": credential_like_term})]),
+            AssistantTurn(text="Use the public subject only."),
+        ],
+        mode=Mode.AUTO,
+        workspace_safe=False,
+    )
+    events = _run_turn(engine)
+    assert executed == []
+    proposed = next(event.data for event in events if event.type == EventType.TOOL_PROPOSED)
+    assert proposed["arguments"] == {}
+    assert any(event.data.get("reason") == "public_research_sensitive_input" for event in events)
+
+
+def test_web_search_batch_runs_distinct_terms_concurrently_and_preserves_result_order():
+    barrier = threading.Barrier(2, timeout=2)
+    queried = []
+
+    class Search(WebSearchProvider):
+        name = "scripted"
+
+        def search(self, query, max_results=5):
+            queried.append(query)
+            barrier.wait()
+            return [SearchResult(title=query, url="https://example.org", snippet=query)]
+
+    requested = ["Public museum", "public  MUSEUM", "Official hours"]
+    output = make_web_search_tool(provider=Search())(requested)
+    assert sorted(queried) == ["Official hours", "Public museum"]
+    assert [row["query"] for row in output["searches"]] == requested
+    assert [row["results"][0]["title"] for row in output["searches"]] == [
+        "Public museum", "Public museum", "Official hours",
+    ]
 
 
 def test_lethal_trifecta_blocks_web_egress_after_local_private_file_read(tmp_path):

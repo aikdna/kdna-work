@@ -109,16 +109,17 @@ export function KdnaRailSection({
   }, [readTrace, workJudgment]);
 
   const lastNonce = useRef(turnNonce);
+  const pulseTimer = useRef<number>();
+  useEffect(() => () => window.clearTimeout(pulseTimer.current), []);
   useEffect(() => {
     if (turnNonce === lastNonce.current) return;
     lastNonce.current = turnNonce;
     const activeTurn = kdnaPerTurnKnown
       ? Boolean(turnKdna || domainAssets.length > 0 || personalContextTrace?.soul_active)
       : Boolean(domainAssets.length > 0 || personalContextTrace?.soul_active);
-    if (!activeTurn) return;
-    setPulse(true);
-    const id = window.setTimeout(() => setPulse(false), 2500);
-    return () => window.clearTimeout(id);
+    window.clearTimeout(pulseTimer.current);
+    setPulse(activeTurn);
+    if (activeTurn) pulseTimer.current = window.setTimeout(() => setPulse(false), 2500);
   }, [turnNonce, turnKdna, kdnaPerTurnKnown, domainAssets.length, personalContextTrace?.soul_active]);
 
   const isEphemeral = ephemeral || Boolean(personalContextTrace?.ephemeral);
@@ -222,7 +223,8 @@ export function KdnaRailSection({
             </div>
           ) : (
             <p className="rail-muted" data-testid="active-context-domain-status">
-              {isPureMode ? t("railKdna.layerDomainPure") : t("railKdna.layerDomainAuto")}
+              {isPureMode ? t("railKdna.layerDomainPure") : readTrace?.mode === "auto"
+                ? t("workJudgment.autoReceiptEmpty") : t("railKdna.layerDomainAuto")}
             </p>
           )}
         </div>

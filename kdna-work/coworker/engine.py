@@ -26,7 +26,7 @@ from dataclasses import asdict, dataclass
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, AsyncGenerator, AsyncIterator, Awaitable, Callable, Optional
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 from uuid import uuid4
 
 from . import compaction as _compaction
@@ -35,7 +35,7 @@ from . import usage as _usage
 from . import work_artifact_review as _artifact_review
 from .events import Event, EventType
 from .hooks import registry as _hook_registry
-from .permissions import Mode, PermissionEngine
+from .permissions import Mode, PermissionEngine, PUBLIC_READONLY_WEB_TOOLS
 from .provenance import WriteRecord
 from .providers import AssistantTurn, ProviderClient, ToolCall
 from .providers.base import parse_tool_arguments
@@ -185,6 +185,10 @@ _NON_PRIVATE_TOOLS: frozenset[str] = frozenset(
         "current_time",
         "emit_result_card",
     }
+)
+
+_PUBLIC_WEB_ANSWER_RECONFIRM_REASON = (
+    "需要你确认：本轮有你补充的回答，也读取了外部信息。请核对即将发送的查询或网址。"
 )
 
 
@@ -838,7 +842,7 @@ class TurnEngine:
         self.compaction_state: Optional[_compaction.CompactionState] = None
         self.compaction_settings: Optional[Callable[[], dict[str, Any]]] = None
         # **W32（第 86 回合）· 工具装载档**：`"eager"`（默认＝今天的行为：**全量工具表**）或
-        # `"codemode"`（**常驻 5 ＋ 目录 ＋ 永远可调的 search_tools**）。**默认 eager ⇒ 行为逐字不变**。
+        # `"codemode"` includes the registered resident tools, the catalog, and search_tools.
         self.tool_loading: str = str(tool_loading or "eager")
         if self._routing_isolated and self.tool_loading.strip().lower() == "gateway":
             self.tool_loading = "codemode" if str(tool_directory or "") else "eager"
@@ -1064,6 +1068,7 @@ class TurnEngine:
         #: "交替型重读"要补的盲区）；**返回内容变了 ⇒ 这条签名从 1 重数**（合法轮询不该被停）；
         #: **一次成功的写入（推进）把整张表清空**。
         self.repeat_calls: dict[tuple[str, str], tuple[int, str]] = {}
+        self._turn_search_queries: set[tuple[str, str]] = set()
         #: **第 60 回合**：这一轮**最后一次尝试**的读数 `(工具, 目标, 状态)` —— 只用来让
         #: "我卡住了"那句能说出**卡在哪**（不参与任何判定）。
         self.last_attempt: tuple[str, str, str] = ("", "", "")
@@ -1196,6 +1201,8 @@ class TurnEngine:
                             loc = str(meta.get("locator") or "").strip()
                             if loc:
                                 non_private_locators.add(loc)
+                    continue
+                if name == "ask_user" and display.get("early_question_choice") is True:
                     continue
                 if name == "read_tool_output":
                     args = call_args.get(cid) or {}
@@ -1988,11 +1995,13 @@ class TurnEngine:
             mem_block = str(resolved.get("memory_block") or "").strip()
             if mem_block:
                 base = f"{base}\n\n{mem_block}" if base else mem_block
+                self.has_preloaded_private_context = True
 
         if not self._turn_soul_muted:
             soul_block = str(resolved.get("soul_block") or "").strip()
             if soul_block:
                 base = f"{base}\n\n{soul_block}" if base else soul_block
+                self.has_preloaded_private_context = True
 
         if base != (self._directory_base_instructions or ""):
             self._directory_base_instructions = base
@@ -2231,7 +2240,7 @@ class TurnEngine:
             self.kdna_active = context["meta"] if context["meta"].get("loaded_assets") else None
         else:
             self.kdna_active = None
-        if isinstance(block, str) and block.strip():
+        if block and context.get("contains_private_context", True):
             self.has_preloaded_private_context = True
         self._turn_read_trace = build_read_trace(binding, meta=context.get("meta"))
         return binding if selection is not None else None
@@ -2621,6 +2630,7 @@ class TurnEngine:
         self.tool_run = ("", 0)
         # **930（J2 归因 §7-2）**：跨工具重复签名的计数**生命周期同样是"这一轮"**。
         self.repeat_calls = {}
+        self._turn_search_queries.clear()
         self.last_attempt = ("", "", "")
         self._rounds_without_progress = 0
         self._round_progressed = False
@@ -4163,7 +4173,7 @@ class TurnEngine:
         """**发给模型的工具表**（W32 第 86 回合）。
 
         * `tool_loading == "eager"`（**默认**）⇒ **逐字**就是今天那一份：`registry.schemas()`；
-        * `tool_loading == "codemode"` ⇒ **常驻 5 件的完整签名 ＋ `search_tools`（永远可调）
+        * `tool_loading == "codemode"` ⇒ **已注册常驻工具的完整签名 ＋ `search_tools`（永远可调）
           ＋ 本轮已搜出来的那些签名的完整定义**。**工具池一件不删**（池还是 94 件，只是"何时装载"变了）。
         """
 
@@ -4187,10 +4197,10 @@ class TurnEngine:
             return deduped
 
         if loading.strip().lower() == "gateway" and gateway_on:
-            from .tools.tool_directory import RESIDENT_TOOLS
+            from .tools.tool_directory import GATEWAY_RESIDENT_TOOLS
 
             loaded = set(getattr(self, "_turn_tool_loads", set()) or set())
-            wanted = set(RESIDENT_TOOLS) | loaded
+            wanted = set(GATEWAY_RESIDENT_TOOLS) | loaded
             if self.tool_spill_root is not None:
                 wanted.add("read_tool_output")
             schemas = [s.schema for s in self.registry._tools.values() if s.name in wanted]  # noqa: SLF001
@@ -4250,7 +4260,16 @@ class TurnEngine:
 
         review = self._work_artifact_review
         if review is None:
-            return self.outbound_tools()
+            tools = self.outbound_tools()
+            if self._turn_search_queries and tools:
+                from .web.tool import MAX_TURN_SEARCH_QUERIES
+
+                if len(self._turn_search_queries) >= MAX_TURN_SEARCH_QUERIES:
+                    tools = [
+                        tool for tool in tools
+                        if tool.get("function", {}).get("name") not in {"web_search", "research"}
+                    ]
+            return tools or None
         if review.finishing:
             return None
         # The normal lazy catalog can omit both. Only expose the existing registered
@@ -4439,12 +4458,8 @@ class TurnEngine:
         return None
 
     def _guard_refused_tool(self, tool_call: ToolCall, refusal: dict[str, Any]) -> Event:
-        """**把"校验拒绝"作为一条可自恢复的错误回给模型**（不是审批、不出卡）。
-
-        与 `_mangled_tool` 同形：**落一条 tool 结果**（内容里带那句"先读再改"的下一步）＋
-        **一条回合级审计**（审计已由 `_edit_guard_refusal` 落），**不产生任何审批**。
-        """
-        reason = str(refusal.get("error") or refusal.get("reason") or "edit guard refused the call")
+        """Record a preflight refusal and the next action for the model."""
+        reason = str(refusal.get("error") or refusal.get("reason") or "tool preflight refused the call")
         self.messages.append(_tool_error_message(tool_call, reason, status="refused"))
         return Event(
             EventType.TOOL_FINISHED,
@@ -4846,6 +4861,7 @@ class TurnEngine:
         approval prompts are interactive), then execute. Low-risk calls (reads, searches)
         run concurrently; everything else runs one at a time in call order."""
         cleared: list[ToolCall] = []
+        includes_question = any(call.name == "ask_user" for call in tool_calls)
         # **W42b**：这一批里"被读到的路径"——读先于写执行，所以同一批的"先读再写"不算未读。
         sibling_read_paths: set[str] = set()
         for _tc in tool_calls:
@@ -4857,11 +4873,21 @@ class TurnEngine:
                 # Stopped: every remaining call still gets an answer (no orphans).
                 yield self._interrupted_tool(tool_call)
                 continue
+            search_queries = self._search_queries(tool_call)
+            research_refusal = self._public_research_refusal(tool_call, search_queries, includes_question)
+            arguments = tool_call.arguments
+            if research_refusal and research_refusal["reason"] == "public_research_sensitive_input":
+                arguments = {}
             yield Event(
                 EventType.TOOL_PROPOSED,
-                {"tool_call_id": tool_call.id, "name": tool_call.name, "arguments": tool_call.arguments},
+                {"tool_call_id": tool_call.id, "name": tool_call.name, "arguments": arguments},
             )
-            self._audit(tool_call, stage="proposed")
+            self._audit(tool_call, stage="proposed", arguments=arguments)
+            if research_refusal is not None:
+                self._audit(tool_call, stage="public_research_refused", status="refused",
+                            reason=research_refusal["reason"], arguments=arguments)
+                yield self._guard_refused_tool(tool_call, research_refusal)
+                continue
             if self._is_mangled(tool_call):
                 yield self._mangled_tool(tool_call)
                 continue
@@ -4898,6 +4924,7 @@ class TurnEngine:
                 else:
                     allowed = item
             if allowed:
+                self._turn_search_queries.update(search_queries)
                 cleared.append(tool_call)
 
         # W10.6 pre_tool_call hook: machine-rule interception AFTER authorization
@@ -5170,6 +5197,56 @@ class TurnEngine:
             f"下一步建议：先查这条错误本身，再决定换一条路——先别重复同样的试法。"
         )
 
+    @staticmethod
+    def _search_queries(tool_call: ToolCall) -> set[tuple[str, str]]:
+        if tool_call.name not in {"web_search", "research"}:
+            return set()
+        from .web.tool import search_query_key
+
+        raw = (tool_call.arguments or {}).get("query")
+        queries = raw if isinstance(raw, list) and tool_call.name == "web_search" else [raw]
+        return {
+            (tool_call.name, search_query_key(term))
+            for term in queries
+            if isinstance(term, str) and term.strip()
+        }
+
+    def _public_research_refusal(
+        self, call: ToolCall, queries: set[tuple[str, str]], includes_question: bool
+    ) -> Optional[dict[str, str]]:
+        if call.name not in PUBLIC_READONLY_WEB_TOOLS:
+            return None
+        from .memory.bitemporal import detect_secret_leak
+        from .web.tool import MAX_TURN_SEARCH_QUERIES
+
+        args = call.arguments or {}
+        query = args.get("query")
+        payload = [*(query if isinstance(query, list) else [query]), args.get("url")]
+        if any(
+            isinstance(value, str) and (detect_secret_leak(value) or detect_secret_leak(unquote(value)))
+            for value in payload
+        ):
+            return {
+                "reason": "public_research_sensitive_input",
+                "error": "The public research input resembles a credential. Use only the public facts relevant to the task.",
+            }
+        if includes_question:
+            return {
+                "reason": "public_research_waits_for_answer",
+                "error": "Use the answer from this batch before preparing any public research.",
+            }
+        if queries & self._turn_search_queries:
+            return {
+                "reason": "public_search_repeated",
+                "error": "Reuse the earlier search results. For an unresolved fact, ask only a distinct, targeted query.",
+            }
+        if len(self._turn_search_queries | queries) > MAX_TURN_SEARCH_QUERIES:
+            return {
+                "reason": "public_search_budget_reached",
+                "error": "This request exceeds the public search limit for this turn. Use the sources already available and identify any remaining gaps.",
+            }
+        return None
+
     def _external_source_reconfirmation_reason(
         self, tool_call: ToolCall, metadata: Any
     ) -> str:
@@ -5212,9 +5289,25 @@ class TurnEngine:
         if (
             not getattr(self.permissions, "unattended", False)
             and is_public_readonly_web_call(tool_call.name, args, metadata, overrides)
-            and not self.session_has_private_data_read
+            and all(
+                isinstance(source, dict) and source.get("tool") in PUBLIC_READONLY_WEB_TOOLS
+                for source in self.turn_external_content
+            )
         ):
-            return ""
+            if not self.session_has_private_data_read:
+                return ""
+            for message in reversed(self.messages):
+                if not isinstance(message, dict):
+                    continue
+                if message.get("role") == "user":
+                    break
+                display = message.get("_display")
+                if (
+                    message.get("role") == "tool"
+                    and isinstance(display, dict)
+                    and display.get("additional_question_answer") is True
+                ):
+                    return _PUBLIC_WEB_ANSWER_RECONFIRM_REASON
         return EXTERNAL_SOURCE_RECONFIRM_REASON
 
     def _interrupted_tool(self, tool_call: ToolCall) -> Event:
@@ -7325,7 +7418,17 @@ class TurnEngine:
             and any(isinstance(value, str) and value.strip() for value in answers.values())
         )
         status = "ok" if answered and not result.get("error") else "denied"
-        self.messages.append(self._tool_result_message(tool_call, result, status=status))
+        message = self._tool_result_message(tool_call, result, status=status)
+        if status == "ok" and self.turn_origin is None and not self.permissions.unattended:
+            from .tools.ask import is_offered_choice
+
+            # An attended selection of an existing choice brings in no new text.
+            # Free-text replies and choices after external reads remain private.
+            if not is_offered_choice(args, result):
+                message["_display"]["additional_question_answer"] = True
+            elif not self.turn_has_external_content:
+                message["_display"]["early_question_choice"] = True
+        self.messages.append(message)
         self._audit(
             tool_call,
             stage="finished",

@@ -11,7 +11,7 @@
 // evidence §红→绿). It asserts the negative first — "must not say 已是最新" — because that is the
 // defect; the positive (an honest failure line) follows.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SettingsView } from "./SettingsView";
 import { initI18n } from "../i18n";
 
@@ -41,9 +41,10 @@ afterEach(() => {
 
 describe("Settings ▸ 检查更新 (D30)", () => {
   it("shows the install failure and keeps the update available to retry", async () => {
-    const install = vi.fn().mockRejectedValueOnce(new Error("connection closed")).mockResolvedValueOnce(null);
+    const install = vi.fn().mockRejectedValueOnce(new Error("connection closed")).mockResolvedValueOnce("up_to_date");
     (globalThis as any).__TAURI__ = {
       core: {
+        Channel: class {},
         invoke: async (command: string) => {
           if (command === "check_for_update") return { version: "0.1.3", channel: "test" };
           if (command === "apply_update") return install();
@@ -53,12 +54,15 @@ describe("Settings ▸ 检查更新 (D30)", () => {
     };
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({}) }) as Response));
     render(<SettingsView />);
-    fireEvent.click(await screen.findByRole("button", { name: "检查更新" }));
-    fireEvent.click(await screen.findByRole("button", { name: "下载并安装" }));
-    expect(await screen.findByText("更新失败 — 请稍后重试")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "下载并安装" }));
+    const updates = within(await screen.findByTestId("settings-update-controls"));
+    fireEvent.click(await updates.findByRole("button", { name: "检查更新" }));
+    fireEvent.click(await updates.findByRole("button", { name: "下载并安装" }));
+    expect(await updates.findByText("更新失败。")).toBeTruthy();
+    fireEvent.click(updates.getByRole("button", { name: "重试" }));
     await waitFor(() => expect(install).toHaveBeenCalledTimes(2));
-    expect(screen.queryByText("更新失败 — 请稍后重试")).toBeNull();
+    expect(await updates.findByText("已是最新版本")).toBeTruthy();
+    expect(updates.queryByText("更新失败。")).toBeNull();
+    expect(updates.queryByRole("button", { name: "下载并安装" })).toBeNull();
   });
 
   it("a desktop build with no configured source reports the unavailable channel", async () => {

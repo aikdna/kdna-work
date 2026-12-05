@@ -251,7 +251,7 @@ export type Item =
   | { kind: "connector"; source: MessageSource }
   // A satellite delivery result (W-7 T2), rendered as a ResultCard (pure presentation).
   | { kind: "result"; result: ResultData }
-  | { kind: "assistant"; text: string; ts?: number; reasoning?: string; kdna?: TurnKdna; readTrace?: ReadTrace; personalContextTrace?: PersonalContextTrace; artifactReplyId?: string; artifactLinkedWrites?: LinkedArtifactWrite[] }
+  | { kind: "assistant"; text: string; ts?: number; reasoning?: string; kdna?: TurnKdna; readTrace?: ReadTrace; personalContextTrace?: PersonalContextTrace; artifactReplyId?: string; artifactLinkedWrites?: LinkedArtifactWrite[]; hasToolCalls?: boolean }
   // `hidden` = results the user's privacy filters removed before the agent saw them
   // (from the tool message's `_display` sidecar; the agent-visible content has no trace).
   // `standingRule` = the task-scoped rule that auto-allowed this call ("tool → target").

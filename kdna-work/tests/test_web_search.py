@@ -64,7 +64,7 @@ def test_batch_sends_only_the_displayed_queries_and_validates_before_searching()
     queries = ["writing course design", "职场写作练习", "assessment rubrics"]
     result = tool(query=queries, max_results=99)
     assert [search["query"] for search in result["searches"]] == queries
-    assert fake.calls == [(query, 5) for query in queries]
+    assert sorted(fake.calls) == sorted((query, 5) for query in queries)
     fake.calls.clear()
     for invalid in ([], ["good", 1], ["valid", " "], ["x" * 161], queries * 3):
         assert "error" in tool(query=invalid)

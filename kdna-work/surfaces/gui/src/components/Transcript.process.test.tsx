@@ -1,11 +1,60 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { initI18n } from "../i18n";
-import { Transcript } from "./Transcript";
+import { ConversationProgress, Transcript } from "./Transcript";
 import type { Item } from "../types";
 
 initI18n();
 afterEach(cleanup);
+
+it("shows one current Work state, then a final answer and a bound delivery with history collapsed", () => {
+  const items: Item[] = [
+    { kind: "user", text: "整理青岛短途行程" },
+    { kind: "assistant", text: "旧进度：先确认哪些信息缺失。" },
+    { kind: "tool", id: "read", name: "read_file", args: { path: "本地说明.md" }, status: "ok" },
+    { kind: "question", question: "需要几天？", options: ["三天", "四天"] },
+  ];
+  const onApprove = vi.fn();
+  const view = render(<>
+    <Transcript items={items} onApprove={onApprove} sessionId="trip-qa" replyArtifacts running workProgress={{ pending: true }} />
+    <ConversationProgress items={items} pending="question" compacting={false} streaming="" reasoning="折叠的思考"
+      todo={[{content:"整理路线", status:"in_progress"}]} running subagents={0} startedAt={null} connected
+      readTrace={{ mode: "auto", assets: [] }} />
+  </>);
+  const current = screen.getByTestId("turn-progress");
+  expect(within(current).getByRole("status").textContent).toContain("需要你补充信息");
+  expect(screen.queryByText("旧进度：先确认哪些信息缺失。")).toBeNull();
+  expect(screen.queryByText("折叠的思考")).toBeNull();
+  expect(screen.queryByTestId("turn-step")).toBeNull();
+  fireEvent.click(screen.getByTestId("turn-progress-toggle"));
+  expect(within(current).getByTestId("turn-read-trace").textContent).toContain("本轮未使用领域判断");
+  expect(screen.queryByText("正在读取判断资产…")).toBeNull();
+  const write: Item = { kind: "tool", id: "save", name: "write_file", args: { path: "三日行程.md" },
+    status: "ok", artifactReplyId: "a".repeat(32), artifactPaths: ["三日行程.md"] };
+  const finished: Item[] = [...items.slice(0, -1), { ...items[3], answered: true } as Item,
+    write, { kind: "assistant", text: "三日行程已经保存。" }];
+  view.rerender(<Transcript items={finished} onApprove={onApprove} sessionId="trip-qa" replyArtifacts workProgress={{ pending: false }} />);
+  expect(screen.getAllByTestId("assistant-answer")).toHaveLength(1);
+  expect(screen.getByTestId("assistant-answer").textContent).toContain("三日行程已经保存。");
+  expect(screen.getByTestId("artifact-chip").textContent).toContain("三日行程.md");
+  expect(screen.getByTestId("completed-turn-process")).toHaveProperty("open", false);
+  expect(screen.queryByTestId("turn-progress")).toBeNull();
+});
+
+it("shows a readable live state for tool discovery and retains the actual query in details", () => {
+  const items: Item[] = [{ kind: "user", text: "做行程" },
+    { kind: "tool", id: "search", name: "search_tools", args: { query: "current_time" }, status: "…", phase: "started" }];
+  const { container } = render(<ConversationProgress items={items} compacting={false} streaming="" reasoning=""
+    todo={[]} running subagents={0} startedAt={null} connected />);
+  expect(screen.getByRole("status").textContent).toContain("准备");
+  expect(container.textContent).not.toContain("current_time");
+  fireEvent.click(screen.getByTestId("turn-progress-toggle"));
+  fireEvent.click(screen.getByTestId("turn-process-step").querySelector("summary")!);
+  fireEvent.click(screen.getByRole("button", { name: /查看操作详情/ }));
+  const details = container.querySelector("pre.operation-details")!;
+  expect(details.textContent).toContain("search_tools");
+  expect(details.textContent).toContain("current_time");
+});
 
 it("keeps operation disclosure scoped to the selected conversation",()=>{
   const task=(name:string):Item[]=>[{kind:'user',text:'Check this task'},
@@ -18,6 +67,22 @@ it("keeps operation disclosure scoped to the selected conversation",()=>{
   expect(container.textContent).not.toContain('only-task-a-command');
   expect(container.textContent).not.toContain('only-task-b-command');
   expect(screen.queryByTestId('turn-step')).toBeNull();
+});
+
+it("keeps a Work failure and retry visible while the preceding process is collapsed", () => {
+  const items: Item[] = [
+    { kind: "user", text: "整理行程" },
+    { kind: "assistant", text: "先核对公交路线。" },
+    { kind: "tool", id: "search", name: "web_search", args: { query: "公交路线" }, status: "error" },
+    { kind: "notice", tone: "warn", text: "路线服务暂不可用", retriable: true },
+  ];
+  const onRetry = vi.fn();
+  render(<Transcript items={items} workProgress={{ pending: false }} onApprove={vi.fn()} onRetry={onRetry} />);
+  expect(screen.queryByText("先核对公交路线。")).toBeNull();
+  expect(screen.getByText("路线服务暂不可用")).toBeTruthy();
+  expect(screen.getByTestId("completed-turn-process")).toHaveProperty("open", false);
+  fireEvent.click(screen.getByTestId("notice-retry"));
+  expect(onRetry).toHaveBeenCalledOnce();
 });
 
 it("keeps the completed turn compact and public progress in order inside the process", () => {

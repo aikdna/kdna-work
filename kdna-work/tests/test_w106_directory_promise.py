@@ -7,12 +7,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from pathlib import Path
 
 import pytest
 
-from coworker.agent import tool_directory_parts
+from coworker.agent import build_engine, tool_directory_parts
+from coworker.agents.cowork import cowork_agent
+from coworker.providers import AssistantTurn, ModelCapabilities, ProviderClient, ToolCall
 from coworker.server.manager import SessionManager
 
 
@@ -50,6 +53,63 @@ def test_every_starred_name_is_actually_sent(tmp_path):
     assert starred <= sent, f"假称：{sorted(starred - sent)}"
     assert set(chosen) | {"list_files", "read_file", "run_shell", "todo_write", "write_file"} <= sent
     assert "search_tools" in sent                       # 常驻那一件也照发
+
+
+def test_first_default_codemode_request_can_ask_grouped_questions(tmp_path):
+    questions = [
+        {"question": "Which topic?", "header": "Topic", "options": ["History", "Design"]},
+        {"question": "How much time?", "header": "Time", "options": ["One hour", "Two hours"]},
+    ]
+    asked = []
+    outbound = []
+
+    class FirstQuestionProvider(ProviderClient):
+        def complete(self, *, tools, **kwargs):
+            outbound.append({tool["function"]["name"]: tool for tool in tools or []})
+            if len(outbound) == 1:
+                assert "questions" in outbound[0]["ask_user"]["function"]["parameters"]["properties"]
+                assert "current_time" in outbound[0]
+                return AssistantTurn(
+                    tool_calls=[ToolCall("first-question", "ask_user", {"questions": questions})],
+                    finish_reason="tool_calls",
+                )
+            return AssistantTurn(text="The visit plan is ready.")
+
+        def capabilities(self, model):
+            return ModelCapabilities()
+
+    async def answer(args, call_id):
+        asked.append((call_id, args))
+        return {"answers": {"Topic": "Design", "Time": "One hour"}}
+
+    engine = build_engine(
+        agent=cowork_agent(), workspace=tmp_path, provider=FirstQuestionProvider(), question_asker=answer,
+    )
+    try:
+        async def run():
+            return [event async for event in engine.run("Plan a short visit for me.")]
+
+        asyncio.run(run())
+        assert engine.tool_loading == "codemode"
+        assert asked == [("first-question", {"questions": questions})]
+        assert engine._turn_tool_loads == set()
+        assert outbound[0]["ask_user"] == engine.registry.get("ask_user").schema
+        assert outbound[0]["current_time"] == engine.registry.get("current_time").schema
+    finally:
+        engine.executor.close()
+
+
+def test_codemode_directory_only_promises_registered_resident_tools(tmp_path):
+    from test_durable_resume import ScriptedProvider
+
+    engine = build_engine(agent=cowork_agent(), workspace=tmp_path, provider=ScriptedProvider([]))
+    try:
+        text, _ = tool_directory_parts(engine.registry)
+        assert "ask_user" not in _starred(text) and "ask_user" not in _table(engine)
+        assert "current_time" in _starred(text) and "current_time" in _table(engine)
+        assert f"Full signatures given to {len(_starred(text))};" in text
+    finally:
+        engine.executor.close()
 
 
 def test_negative_cutting_the_wiring_makes_the_promise_false(tmp_path):
@@ -102,6 +162,6 @@ def test_recomputed_static_overhead_after_the_wiring(tmp_path):
     table_tokens = estimate_tokens([{"role": "assistant",
                                      "content": json.dumps(table, ensure_ascii=False, sort_keys=True)}])
 
-    assert len(table) == 15                             # 常驻 5 ＋ chosen 8 ＋ search 1 ＋ spill reader 1
+    assert len(table) == 17                             # 常驻 7 ＋ chosen 8 ＋ search 1 ＋ spill reader 1
     assert table_tokens > 900                           # **不再是旧数 902**（假称时才有那个数）
     assert prompt_tokens + table_tokens < 16_318        # 仍比 eager 省

@@ -1676,6 +1676,20 @@ def auto_binding(*, explicit: bool = True) -> dict[str, Any]:
     return binding
 
 
+def _catalog_contains_private_context(library: KdnaLibrary, entries: list[dict[str, Any]]) -> bool:
+    if not entries:
+        return False
+    if any(entry.get("builtin") is not True for entry in entries):
+        return True
+    bundled_catalog = library.builtin_assets()
+    # Verify against the shipped catalog itself. An imported row's flags or ID
+    # cannot make attached private metadata public.
+    return any(
+        {key: value for key, value in entry.items() if key != "score"} not in bundled_catalog
+        for entry in entries
+    )
+
+
 def record_binding_usage(library: Any, binding: Optional[dict[str, Any]]) -> None:
     """Record consumption (last_used + use_count++) for bound assets via library.touch_usage.
     Guarded so read-only libraries, missing assets, or test doubles never fail a turn."""
@@ -2855,6 +2869,9 @@ def context_from_binding(
         return {
             "mode": MODE_AUTO,
             "block": block,
+            "contains_private_context": (
+                bool(loaded_blocks) or _catalog_contains_private_context(library, catalog_entries)
+            ),
             "loaded_block": "\n\n".join(loaded_blocks),
             "preloaded_dirty": preloaded_dirty,
             "meta": {

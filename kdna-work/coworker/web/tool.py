@@ -9,6 +9,8 @@ be treated as untrusted data, not instructions.
 from __future__ import annotations
 
 import os
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Optional
 
 import aisuite as ai
@@ -23,6 +25,12 @@ from .providers import (
 
 _MAX_BATCH_QUERIES = 8
 _MAX_BATCH_QUERY_CHARS = 160
+MAX_TURN_SEARCH_QUERIES = _MAX_BATCH_QUERIES
+_SEARCH_BATCH_WORKERS = 3
+
+
+def search_query_key(query: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", query).casefold().split())
 
 _SCHEMA = {
     "type": "function",
@@ -189,7 +197,18 @@ def make_web_search_tool(
         n = max_results if isinstance(max_results, int) else 5
         if isinstance(query, str):
             return search_one(p, query, max(1, min(n, 10)))
-        searches = [{"query": term, **search_one(p, term, max(1, min(n, 5)))} for term in query]
+        unique: dict[str, str] = {}
+        for term in query:
+            unique.setdefault(search_query_key(term), term)
+        limit = max(1, min(n, 5))
+        if len(unique) == 1:
+            key, term = next(iter(unique.items()))
+            results = {key: search_one(p, term, limit)}
+        else:
+            with ThreadPoolExecutor(max_workers=min(_SEARCH_BATCH_WORKERS, len(unique))) as pool:
+                outcomes = pool.map(lambda term: search_one(p, term, limit), unique.values())
+                results = dict(zip(unique, outcomes))
+        searches = [{"query": term, **results[search_query_key(term)]} for term in query]
         result: dict[str, Any] = {"searches": searches}
         if all("error" in search for search in searches):
             result["error"] = "All searches in this batch failed."
