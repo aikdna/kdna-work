@@ -195,6 +195,44 @@ async def test_cowork_revises_saved_html_and_reply_with_the_operator_read(tmp_pa
 
 
 @pytest.mark.asyncio
+async def test_cowork_repairs_an_omitted_passage_before_delivering_the_file(tmp_path, fetched_urls):
+    name = "visit.html"
+    missed = "Go to the East Branch at 14:00 on Thursday and ask for a discounted ticket."
+    original = f"<h1>Gallery visit</h1><p>{missed}</p>"
+    reply = "The East Branch is open on Thursday."
+
+    def audit(messages, tools):
+        packet = _review_packet(messages, tools)
+        source, = packet["public_reads"]
+        block = next(block for block in packet["draft"] if block["surface"] == "reply" and block["required"])
+        return _review_reply([{"id": block["id"], "status": "verified", "source_id": source["id"],
+                               "quote": POSTED_RULE, "replacement": POSTED_RULE}])
+
+    def repair(messages, tools):
+        packet = _review_packet(messages, tools)
+        source, = packet["public_reads"]
+        block, = packet["draft"]
+        assert block["text"] == missed
+        return _review_reply([{"id": block["id"], "status": "verified", "source_id": source["id"],
+                               "quote": POSTED_RULE, "replacement": POSTED_RULE}])
+
+    provider = ScriptedProvider([
+        _tool("direct", "web_fetch", url=OPERATOR_URL),
+        _tool("write", "write_file", path=name, content=original),
+        AssistantTurn(text=f"{reply}\n\n[Open](artifact:{name})"),
+        audit,
+        repair,
+    ])
+    async with _cowork(tmp_path, provider) as (engine, workspace):
+        events = await _run(engine, "Can I go to the East Branch on Thursday? Save an HTML note.")
+        assert len(provider.requests) == 5, _view(events)
+        saved = _saved_replacement(engine, workspace, events, name)
+        assert f"<p>{POSTED_RULE}</p>" in saved
+        assert missed not in saved and POSTED_RULE in _view(events)
+        assert fetched_urls == [OPERATOR_URL]
+
+
+@pytest.mark.asyncio
 async def test_cowork_marks_saved_advice_pending_without_current_successful_reads(tmp_path, fetched_urls):
     name = "visit.md"
     unconfirmed = "The West Branch has free admission on Friday."

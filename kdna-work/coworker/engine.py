@@ -3551,9 +3551,16 @@ class TurnEngine:
                         (turn.text or "") if not turn.tool_calls and not self._turn_truncated else "",
                         decision_draft,
                     )
+                    repair = decision_draft.repair_draft(checked)
+                    if (repair is not None and repair.evidence_packet()
+                            and self._work_review_budget(iterations, allow_dual_routing=True)):
+                        self._decision_draft = repair
+                        starts_decision_review = True
+                        self._audit_turn_event(stage="decision_review", status="repair",
+                                               reason=f"{len(checked.unchecked)} unresolved passages")
                     applied = False
                     saved_paths: list[str] = []
-                    if checked.complete:
+                    if checked.complete and not starts_decision_review:
                         try:
                             _decision_review.handoff(decision_draft, checked, applied=True)
                             revisions = [(surface, _decision_review.revised_surface(surface, checked))
@@ -3569,7 +3576,7 @@ class TurnEngine:
                         self._append_notice("interrupted")
                         yield Event(EventType.INTERRUPTED, {"iterations": iterations})
                         return
-                    if not self._steering:
+                    if not self._steering and not starts_decision_review:
                         turn.text = _decision_review.handoff(decision_draft, checked, applied=applied)
                         decision_evidence = {"applied": applied, "verified": checked.verified if applied else 0,
                                              "pending": checked.pending, "sources": len(decision_draft.sources),

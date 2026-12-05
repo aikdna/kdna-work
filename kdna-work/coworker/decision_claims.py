@@ -32,6 +32,8 @@ _ACCESS = re.compile(
     r"\b(?:admission|entry|(?:get|let) in|tickets?|opening hours?|business hours?|eligibility|reservations?)\b"
     r"|开放|关闭|营业|入[场园馆境]|入座|检票|门票|车票|购票|买票|票价|预约|报[名考]资格", re.IGNORECASE,
 )
+OFFER_RATE = r"(?:\d+(?:\.\d+)?\s*%|[一二三四五六七八九十\d]+\s*折)"
+_OFFER = re.compile(r"[一二三四五六七八九十\d]+\s*折|\d+\s*%\s*(?:off|discount)|\bdiscount\b|折扣|优惠", re.I)
 _PRICE = re.compile(
     r"[$¥￥€£]\s*\d|\b(?:USD|CNY|RMB|EUR|GBP|HKD|JPY)\s*\d"
     r"|(?<!\w)\d[\d,.]*\s*(?:dollars?|euros?|pounds?)\b|\d\s*[万千百]?(?:元|块钱|美元|欧元)"
@@ -84,7 +86,7 @@ def decision_intent(text: str, *, has_read_judgment: bool = False) -> bool:
             and not _EXTERNAL_CHECK_REQUEST.search(text)):
         return False
     return bool(_REFUND.search(text) or _REQUEST.search(text) and (
-        _ACCESS_RULE.search(text) or _ACCESS.search(text) or _PRICE.search(text) or _COST.search(text)
+        _ACCESS_RULE.search(text) or _ACCESS.search(text) or _PRICE.search(text) or _COST.search(text) or _OFFER.search(text)
         or _TRAVEL.search(text)
         or _DATE.search(text) and _ACTION.search(text)
     ))
@@ -93,7 +95,7 @@ def decision_intent(text: str, *, has_read_judgment: bool = False) -> bool:
 def _needs_evidence(text: str, context: str = "", *, label: bool = False) -> bool:
     access = _ACCESS.search(text)
     if label or len(text) < 48 and text.endswith((":", "：")):
-        return bool(_ACCESS_RULE.search(text) or access and _PRICE.search(text)
+        return bool(_ACCESS_RULE.search(text) or _OFFER.search(text) or access and _PRICE.search(text)
                     or _OPERATIVE_TERMS.search(text) and (access or _REFUND.search(text) or _COST.search(text)))
     rule_value = (_FEE_CELL.fullmatch(text) or _DATE.fullmatch(text)) and (
         _ACCESS.search(context) or _COST.search(context)
@@ -101,7 +103,7 @@ def _needs_evidence(text: str, context: str = "", *, label: bool = False) -> boo
     if _DATE.search(text) and _DATE_LABEL.fullmatch(text):
         return bool(rule_value)
     return bool(
-        _ACCESS_RULE.search(text) or _PRICE.search(text)
+        _ACCESS_RULE.search(text) or _PRICE.search(text) or _OFFER.search(text)
         or _TERM.search(text) and (access or _COST.search(text) or _REFUND.search(text))
         or _DATE.search(text) and (access or _ACTION.search(text))
         or _ACTION.search(text) and _DATE.search(context)

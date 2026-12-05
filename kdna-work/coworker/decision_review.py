@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from html import escape
 from typing import TYPE_CHECKING
 from urllib.parse import quote, urlsplit
 
-from .decision_claims import DecisionBlock, collect_blocks, render_changes
+from .decision_claims import OFFER_RATE, DecisionBlock, collect_blocks, render_changes
 from .web.decision_sources import SourceRead, matches_quote, pack_sources
 
 if TYPE_CHECKING:
@@ -67,8 +67,17 @@ _PROMPT = (
     "audit labels, generic notices, markup, links, or code. "
     "Do not call tools. Finish with the complete JSON object."
 )
+_REPAIR_PROMPT = (
+    "This is a follow-up on unresolved passages only. Keep the parts that help the user act "
+    "if the source supports them, even when another clause in the same passage needs to go. "
+    "For a recommendation with limits, write an actionable sentence that names the condition, "
+    "the step to take and a practical fallback if the condition is not met. When an entry is "
+    "a heading, keep it short and remove the unconfirmed promise. For a table, retain useful "
+    "budget estimates and give the provider's next step in a cell whose actual price or access "
+    "cannot be confirmed. Use only the listed block IDs."
+)
 _NEUTRAL_ESTIMATE = re.compile(
-    r"\b(?:estimate|estimates|estimated|approximate|budget)\b|预算|估[算计]|预留|大概",
+    r"\b(?:estimate|estimates|estimated|approximate|budget)\b|预算|预估|估[算计]|预留|大概|参考金额",
     re.IGNORECASE,
 )
 _EXTERNAL_RULE = re.compile(
@@ -94,7 +103,7 @@ _ADDITIONAL_ACCESS = re.compile(
     r"(?P<name>[\u3400-\u9fff]{1,18}(?:展厅|展览|展|馆|园区|项目|服务))(?=$|[，。；）)！？、])"
 )
 _NAMED_TITLE = re.compile(r"《([^《》\n]{1,90})》")
-_DISCOUNT = re.compile(r"\d+(?:\.\d+)?\s*%|[一二三四五六七八九十\d]+\s*折")
+_DISCOUNT = re.compile(OFFER_RATE)
 _DISCOUNT_CLAIM = re.compile(r"discount|\boff\b|折扣|优惠|[一二三四五六七八九十\d]+\s*折", re.I)
 _LIMITED_STOCK = re.compile(r"限量|少量余票|售完即止|数量有限|limited (?:quantity|stock)|while supplies last", re.I)
 _WHILE_AVAILABLE = re.compile(r"限量|余票|售完|售罄|有票|有余位|查.*票|能买到|available|availability|sold out|limited", re.I)
@@ -116,6 +125,16 @@ class ReviewDraft:
     sources: dict[str, SourceRead]
     has_unreadable_artifact: bool = False
     clarifications: str = ""
+    earlier: CheckedDraft | None = None
+
+    def blocks_to_review(self) -> tuple[DecisionBlock, ...]:
+        return tuple(block for surface in self.surfaces for block in surface.blocks
+                     if self.earlier is None or block.id in self.earlier.unchecked)
+
+    def repair_draft(self, checked: CheckedDraft) -> ReviewDraft | None:
+        if self.earlier is not None or not checked.complete or not checked.unchecked or not self.sources:
+            return None
+        return replace(self, earlier=checked)
 
     def evidence_packet(self) -> str:
         contexts: dict[str, str] = {}
@@ -129,6 +148,7 @@ class ReviewDraft:
              **({"context": context_reference(block.context)} if block.context else {})}
             for surface in self.surfaces
             for block in surface.blocks
+            if self.earlier is None or block.id in self.earlier.unchecked
         ]
         visible_chars = sum(len(part["text"]) for part in parts) + sum(map(len, contexts))
         if len(parts) > 240 or visible_chars > _MAX_VISIBLE_CHARS:
@@ -140,7 +160,8 @@ class ReviewDraft:
         return json.dumps(packet, ensure_ascii=False).replace("<", "\\u003c")
 
     def messages(self) -> list[dict[str, str]]:
-        return [{"role": "system", "content": _PROMPT},
+        prompt = f"{_PROMPT} {_REPAIR_PROMPT}" if self.earlier is not None else _PROMPT
+        return [{"role": "system", "content": prompt},
                 {"role": "user", "content": self.evidence_packet()}]
 
 
@@ -153,6 +174,7 @@ class CheckedDraft:
     complete: bool
     evidence: dict[str, tuple[SourceRead, ...]] = field(default_factory=dict)
     issue: str = ""
+    unchecked: frozenset[str] = frozenset()
 
 
 def surface_from_text(
@@ -231,8 +253,12 @@ def _plain(value: object, limit: int = _MAX_REPLACEMENT) -> str:
 
 def _legitimate_context(block: DecisionBlock) -> bool:
     return (not block.requires_check or
-            bool(_NEUTRAL_ESTIMATE.search(block.text) and re.search(r"\d", block.text)
-                 and not _EXTERNAL_RULE.search(block.text)))
+            _is_budget_estimate(block))
+
+
+def _is_budget_estimate(block: DecisionBlock) -> bool:
+    return bool(_NEUTRAL_ESTIMATE.search(f"{block.text}\n{block.context}") and re.search(r"\d", block.text)
+                and not _EXTERNAL_RULE.search(block.text) and not _DISCOUNT_CLAIM.search(block.text))
 
 
 def _remove_unsupported_asides(text: str, excerpt: str) -> str | None:
@@ -286,21 +312,23 @@ def _checked_references(
 
 
 def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
-    blocks = {block.id: block for surface in draft.surfaces for block in surface.blocks}
-    required = {block.id for block in blocks.values() if block.requires_check}
+    blocks = {block.id: block for block in draft.blocks_to_review()}
+    required = {block.id for block in blocks.values() if block.requires_check and not _is_budget_estimate(block)}
     rows = _report_rows(raw)
     if rows is None:
-        return CheckedDraft({}, (), len(required), 0, False, issue="invalid_report")
+        return draft.earlier or CheckedDraft({}, (), len(required), 0, False, issue="invalid_report")
     seen: set[str] = set()
     invalid: set[str] = set()
-    replacements: dict[str, str] = {}
-    citations: dict[str, SourceRead] = {}
-    evidence: dict[str, tuple[SourceRead, ...]] = {}
-    pending, verified = 0, 0
+    earlier = draft.earlier
+    replacements = {key: value for key, value in earlier.replacements.items() if key not in blocks} if earlier else {}
+    citations = {source.id: source for source in earlier.cited_sources} if earlier else {}
+    evidence = dict(earlier.evidence) if earlier else {}
+    pending = earlier.pending - len(earlier.unchecked) if earlier else 0
+    verified = earlier.verified if earlier else 0
     for row in rows:
         key = row.get("id")
         if not isinstance(key, str) or key not in blocks or key in seen:
-            return CheckedDraft({}, (), len(required), 0, False, issue="invalid_block_id")
+            return earlier or CheckedDraft({}, (), len(required), 0, False, issue="invalid_block_id")
         seen.add(key)
         block = blocks[key]
         status = row.get("status")
@@ -327,7 +355,9 @@ def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
                 replacements[key] = replacement
                 pending += 1
                 continue
-        if status == "omit":
+        if status == "omit" and key not in required:
+            if _is_budget_estimate(block):
+                continue
             replacements[key] = ""
             pending += 1
             continue
@@ -339,7 +369,7 @@ def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
     # A missing citation cannot turn into advice. Leave the checked material in place.
     replacements.update(dict.fromkeys(unchecked, ""))
     return CheckedDraft(replacements, tuple(citations.values()), pending + len(unchecked), verified, True,
-                        evidence, "unchecked_blocks_omitted" if unchecked else "")
+                        evidence, "unchecked_blocks_omitted" if unchecked else "", frozenset(unchecked))
 
 
 def handoff(draft: ReviewDraft, review: CheckedDraft, *, applied: bool) -> str:

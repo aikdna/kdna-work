@@ -24,6 +24,25 @@ def test_saved_table_shares_repeated_context_without_dropping_visible_blocks():
     assert "Course 0" in packet["contexts"][fee["context"]]
 
 
+def test_course_budget_keeps_estimates_when_published_fee_needs_correction():
+    reply = surface_from_text("The application fee is $20.", prefix="R")
+    page = surface_from_text(
+        "<h2>Course budget estimate</h2><table><tr><td>Supplies</td><td>$35–$60</td></tr>"
+        "<tr><td>Shared transport</td><td>$10–$25</td></tr></table>", prefix="F-", path="budget.html",
+    )
+    rule = "The application fee is $25."
+    source = SourceRead("S1", "https://classes.example/enrollment", rule)
+    draft = ReviewDraft("Check the application fee. Show my estimated budget separately.", (reply, page), {source.id: source})
+    checks = [{"id": reply.blocks[0].id, "status": "verified", "source_id": source.id,
+               "quote": rule, "replacement": rule}]
+    checks.extend({"id": block.id, "status": "omit"} for block in page.blocks if "$" in block.text)
+
+    review = verify_review(json.dumps({"checks": checks}), draft)
+    assert review.complete and not review.unchecked
+    assert handoff(draft, review, applied=True).startswith(rule)
+    assert revised_surface(page, review) == page.text
+
+
 def test_branch_and_date_corrections_reach_the_schedule_budget_and_checklist():
     reply = surface_from_text("建议 3月12日参观桂桥博物馆东馆。", prefix="reply-")
     itinerary = surface_from_text(
