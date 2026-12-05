@@ -660,6 +660,15 @@ def kdna_library_tools(
             }
         return None
 
+    def _auto_scope() -> dict[str, Any] | None:
+        if engine_resolver is None:
+            return None
+        try:
+            scope = getattr(engine_resolver(), "_work_auto_scope", None)
+        except Exception:
+            return None
+        return scope if isinstance(scope, dict) else None
+
     def kdna_library_search(
         query: str = "",
         domain: str = "",
@@ -668,16 +677,24 @@ def kdna_library_tools(
         blocked = _disabled_in_pure_llm_mode()
         if blocked is not None:
             return blocked
-        from ..task_judgment import confirmed_library_assets
+        from ..task_judgment import confirmed_library_assets, route_auto_assets
 
-        lib = library_resolver()
-        confirmed = confirmed_library_assets(lib)
-        if not confirmed:
+        scope = _auto_scope()
+        if scope is not None and scope["disabled"]:
             return {"ok": True, "count": 0, "assets": []}
+        lib = library_resolver()
         max_rows = max(1, min(int(limit or 10), 25))
-        confirmed_keys = {(e.get("asset_id"), e.get("version")) for e in confirmed}
         rows: list[dict[str, Any]] = []
-        if (query or "").strip() or (domain or "").strip():
+        if scope is not None:
+            lookup = (query or domain or "").strip()
+            if lookup:
+                rows = [row for row in route_auto_assets(lib, lookup, max_preload=max_rows)["matched_entries"]
+                        if (row.get("asset_id"), row.get("version")) not in scope["excluded"]
+                        and (not domain or row.get("domain") == domain)]
+            scope["available"].update((row["asset_id"], row["version"]) for row in rows)
+        elif (query or "").strip() or (domain or "").strip():
+            confirmed = confirmed_library_assets(lib)
+            confirmed_keys = {(entry.get("asset_id"), entry.get("version")) for entry in confirmed}
             try:
                 ranked = lib.search(
                     q=(query or "").strip(),
@@ -694,8 +711,10 @@ def kdna_library_tools(
                     include_disabled=False,
                 )
             rows = [r for r in ranked if (r.get("asset_id"), r.get("version")) in confirmed_keys]
-        if not rows and not (domain or "").strip():
-            rows = confirmed[:max_rows]
+            if not rows and not (domain or "").strip():
+                rows = confirmed[:max_rows]
+        else:
+            rows = confirmed_library_assets(lib)[:max_rows]
         return {
             "ok": True,
             "count": len(rows),
@@ -722,6 +741,14 @@ def kdna_library_tools(
             return blocked
         from ..task_judgment import KdnaTaskBindingError, load_library_asset_for_auto
 
+        scope = _auto_scope()
+        if scope is not None:
+            versions = {version for aid, version in scope["available"] - scope["excluded"]
+                        if aid == asset_id and (not asset_version or version == asset_version)}
+            if scope["disabled"] or len(versions) != 1:
+                return {"ok": False, "code": "KDNA_OUTSIDE_TASK_SCOPE",
+                        "message": "Use a confirmed asset found for this request, or proceed with the supplied materials."}
+            asset_version = versions.pop()
         lib = library_resolver()
         try:
             binding, context = load_library_asset_for_auto(

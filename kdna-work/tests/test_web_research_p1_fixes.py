@@ -390,14 +390,16 @@ def test_auto_research_after_grouped_clarification_respects_actual_context(tmp_p
 
     events = asyncio.run(run())
     assert asked == [(questions, "question")]
+    # A changed catalog entry unrelated to the task never reached the model.
+    has_private_context = private_source not in {None, "modified_catalog"}
     assert [args["query"] for _, args in executed] == (
-        ["museum hours 2026", "museum official admission"] if not private_source else ["museum hours 2026"]
+        ["museum hours 2026"] if has_private_context else ["museum hours 2026", "museum official admission"]
     )
     if private_source == "custom_answer":
         assert len(approvals) == 1 and "补充的回答" in approvals[0].reason
     else:
         assert [req.reason for req in approvals] == (
-            [EXTERNAL_SOURCE_RECONFIRM_REASON] if private_source else []
+            [EXTERNAL_SOURCE_RECONFIRM_REASON] if has_private_context else []
         )
     assert any(event.data.get("reason") == "public_research_waits_for_answer" for event in events)
     assert next(event.data["read_trace"] for event in events if event.type == EventType.TURN_START) == {

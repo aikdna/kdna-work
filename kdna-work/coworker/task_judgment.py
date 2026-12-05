@@ -89,6 +89,53 @@ _MECHANICAL_PATTERNS = (
     re.compile(r"^\s*\d+(?:\.\d+)?\s*[+\-*/^%]\s*\d+(?:\.\d+)?\s*=?\s*[?？]?\s*$"),
     re.compile(r"^\s*(?:git\s+status|git\s+log|ls|pwd|date|whoami|echo\b|cat\b|wc\b)\b.*$", re.IGNORECASE),
     re.compile(r"^\s*(?:what\s+time\s+is\s+it|what\s+day\s+is\s+it|现在几点|今天几号|今天星期几)\s*[?？]?\s*$", re.IGNORECASE),
+    re.compile(r"^\s*(?:请|帮我)?\s*(?:把|将)?\s*[-+]?\d+(?:\.\d+)?\s*[^\W\d_]{1,10}"
+               r"\s*(?:怎么)?\s*(?:换算(?:为|成)?|换成|转换(?:成|为)|转为|等于|是(?=几|多少))"
+               r"\s*[\w\s]{1,20}[。？?]?\s*$"),
+    re.compile(r"^\s*(?:please\s+)?convert\s+[-+]?\d+(?:\.\d+)?\s+[a-z]+\s+(?:to|into)\s+"
+               r"[a-z]+(?:\s+and\s+[a-z]+)?[.?]?\s*$", re.IGNORECASE),
+)
+_AUTO_CLAUSE = re.compile(
+    r'(?P<quoted>《[^》\n]*》|「[^」\n]*」|『[^』\n]*』|“[^”\n]*”|"[^"\n]*")'
+    r"|(?P<switch>改用|改为参考|而是|\binstead of\b|\brather than\b)"
+    r"|[\n,，;；。!?！？]+|\.(?=\s|$)|\bbut\b", re.IGNORECASE,
+)
+_AUTO_DECLINE = re.compile(
+    r"不(?:用|再用|使用|读|引用|参考|加载|采纳|采用)"
+    r"|(?:不(?:要|必|需要)|无需|别)\s*再?\s*(?:用|使用|读|引用|参考|加载|采用|打开|看|按|结合|查|任何判断)"
+    r"|排除|跳过|忽略|\b(?:(?:do not|don['’]t|no need to|must not|never)\s+"
+    r"(?:use|read|open|refer to|consult|load|apply|reference)|without|exclude|skip|ignore|no need for|"
+    r"instead of|rather than|not needed)\b", re.IGNORECASE,
+)
+_AUTO_PRIVATE_DATA = re.compile(
+    r"任何(?:判断|资料|本地文件)|判断库|个人判断|本地资料|\b(?:any (?:judg(?:e)?ments?|assets?|local files?)"
+    r"|(?:personal|local) (?:judg(?:e)?ments?|library|files)|kdna library)\b"
+    r"|(?<![./])\bkdna(?=\s*(?:$|，|this time|for this (?:turn|task)))", re.IGNORECASE,
+)
+_AUTO_GIVEN_ONLY = re.compile(
+    r"只(?:需|要)?(?:按|用|根据|依据)\s*(?:题面|题目|本题|这条消息|当前消息|已给条件|上面(?:的)?条件)"
+    r"|\b(?:use|rely on) only (?:the (?:prompt|given information|provided (?:facts|materials))|what I provided)\b",
+    re.IGNORECASE,
+)
+_AUTO_PREVIOUS_REFERENCE = re.compile(
+    r"(?:不用|不再用|不要(?:再)?用|别(?:再)?用|无需(?:再)?用|不参考|不采用)\s*"
+    r"(?:它|(?:刚才|上一轮|之前)(?:那份|的判断|的资料))"
+    r"|\b(?:use|read|open|refer to|consult|load|reference)\s+"
+    r"(?:it|that (?:asset|file|document|guide)|the previous (?:one|asset|file))\b", re.IGNORECASE,
+)
+_AUTO_CONTINUATION = re.compile(
+    r"^(?:(?:请|麻烦|帮我|please)\s*)?(?:"
+    r"(?:继续|接着)(?:$|[\s,，。:：]|[用按参照修完善补写做读看沿讲改回答处])"
+    r"|再(?:举|给我?|写)(?:一|两|个)|再(?:修订|修改|润色|补充)"
+    r"|(?:沿用|照用|仍按|仍用|还用|再用|按|用)\s*(?:刚才|上(?:一)?[轮次条]|前面|此前|同一|原来)"
+    r"|(?:把|将)(?:刚才|上一[轮条次]).{1,80}(?:改|补|缩|扩|续)"
+    r"|\b(?:keep using|carry forward|reuse|stick with|apply) (?:the )?(?:same|previous|earlier)\b"
+    r"|\b(?:continue|keep going|go on|revise (?:it|that)|(?:give|show) (?:me )?another example)\b)",
+    re.IGNORECASE,
+)
+_AUTO_NEW_TOPIC = re.compile(
+    r"另(?:一)?(?:个)?(?:问题|话题|任务)|换(?:一)?个(?:问题|话题|任务)|换题|新(?:的)?(?:问题|话题|任务)"
+    r"|\b(?:new|different|unrelated) (?:question|topic|task)\b", re.IGNORECASE,
 )
 _GENERIC_TITLE_NOISE = frozenset({
     "system", "judgment", "judgments", "asset", "assets", "kdna", "guide", "standard",
@@ -1377,8 +1424,8 @@ def is_casual_or_mechanical_query(query_text: str) -> bool:
     return any(pat.match(raw) for pat in _MECHANICAL_PATTERNS)
 
 
-def _asset_distinctive_aliases(entry: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """Return ``(strong_phrases, stem_tokens)`` for explicit asset-name matching."""
+def _asset_distinctive_aliases(entry: dict[str, Any]) -> list[str]:
+    """Asset names, coordinates, and their customary forms, without word stems."""
     title = _normalize_match_surface(str(entry.get("title") or ""))
     aid = str(entry.get("asset_id") or "").strip().lower()
     slug = aid.split(":")[-1] if ":" in aid else aid
@@ -1399,117 +1446,71 @@ def _asset_distinctive_aliases(entry: dict[str, Any]) -> tuple[list[str], list[s
     stripped_slug = " ".join(tok for tok in slug_spaced.split() if tok not in _GENERIC_TITLE_NOISE)
     if stripped_slug and len(stripped_slug) >= 2:
         phrases.append(stripped_slug)
-    # Also split CJK/ASCII boundary in title (e.g. "kdna白皮书" -> "kdna", "白皮书")
-    stem_tokens: list[str] = []
-    for part in _WORD_RE.findall(f"{title} {slug_spaced}"):
-        if len(part) >= 2 and part not in _GENERIC_TITLE_NOISE:
-            stem_tokens.append(part)
-    for run in _CJK_RUN_RE.findall(stripped_title):
-        if len(run) >= 2 and run not in _GENERIC_TITLE_NOISE:
-            stem_tokens.append(run)
     # Explicit KDNA whitepaper recognition: "kdna" in title/slug should match queries like "你怎么看 kdna"
     if "whitepaper" in slug or "白皮书" in title:
-        phrases.extend(["kdna 白皮书", "kdna白皮书", "白皮书", "kdna whitepaper"])
-        stem_tokens.append("kdna")
-    return list(dict.fromkeys(phrases)), list(dict.fromkeys(stem_tokens))
+        phrases.extend(["kdna 白皮书", "kdna白皮书", "白皮书", "kdna whitepaper", "kdna"])
+    return list(dict.fromkeys(_normalize_match_surface(phrase) for phrase in phrases))
+
+
+def _mentions_phrase(normalized_query: str, phrase: str) -> bool:
+    if phrase.isascii():
+        return bool(re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", normalized_query))
+    return phrase.replace(" ", "") in normalized_query.replace(" ", "")
+
+
+def _asset_coordinate(entry: dict[str, Any]) -> tuple[str, str]:
+    return _text(entry.get("asset_id")), _text(entry.get("version"))
 
 
 def match_explicitly_named_assets(
     entries: list[dict[str, Any]],
     query_text: str,
 ) -> list[dict[str, Any]]:
-    """Explicit asset-name & distinctive-token matching (aligned with mobile companion).
-
-    Ensures prompts directly naming an asset (e.g. 'KDNA 白皮书', 'code review',
-    '活人感写作', '你怎么看 kdna') always match even when IDF down-weights common tokens.
-    """
+    """Match a named asset, without treating one shared word as its name."""
     q_norm = _normalize_match_surface(query_text)
-    if not q_norm or not entries:
-        return []
-    q_compact = q_norm.replace(" ", "")
-    q_words = set(_WORD_RE.findall(q_norm))
-
-    # Count document frequency of stem tokens across the library so we know which tokens are distinctive.
-    aliases_by_idx: list[tuple[list[str], list[str]]] = []
-    token_df: dict[str, int] = {}
-    for entry in entries:
-        phrases, stems = _asset_distinctive_aliases(entry)
-        aliases_by_idx.append((phrases, stems))
-        for tok in set(stems):
-            token_df[tok] = token_df.get(tok, 0) + 1
-
-    matched: list[tuple[int, int, dict[str, Any]]] = []
-    for idx, entry in enumerate(entries):
-        phrases, stems = aliases_by_idx[idx]
-        best_tier = 0
-        for phrase in phrases:
-            p_compact = phrase.replace(" ", "")
-            if len(p_compact) >= 3 and (phrase in q_norm or p_compact in q_compact):
-                best_tier = max(best_tier, 3)
-            elif len(phrase) >= 2 and phrase in q_words:
-                best_tier = max(best_tier, 3)
-        if best_tier == 0:
-            for tok in stems:
-                if token_df.get(tok, 0) > 2:
-                    continue
-                if tok.isascii():
-                    if tok in q_words and len(tok) >= 3:
-                        best_tier = max(best_tier, 2)
-                elif len(tok) >= 2 and tok in q_compact:
-                    best_tier = max(best_tier, 2)
-        if best_tier > 0:
-            matched.append((best_tier, idx, entry))
-    matched.sort(key=lambda item: (-item[0], item[1]))
-    return [entry for _, _, entry in matched]
+    return [entry for entry in entries if q_norm and any(
+        _mentions_phrase(q_norm, alias) for alias in _asset_distinctive_aliases(entry)
+    )]
 
 
-def _hybrid_auto_score(entry: dict[str, Any], q_tokens: list[str], q_norm: str) -> tuple[int, int]:
-    """Score one confirmed asset across real domain + keywords + title + summary.
-    Returns ``(total_score, distinct_strong_hits)``."""
-    if not q_tokens:
-        return 0, 0
-    raw_domain = entry.get("domain")
+def _hybrid_auto_score(entry: dict[str, Any], q_norm: str) -> tuple[int, int]:
+    """Count independent matches to declared domains and keywords."""
     domains = entry.get("domains") if isinstance(entry.get("domains"), list) else []
-    domain_text = " ".join(
-        [str(raw_domain or ""), *[str(d) for d in domains if d]]
-    ).lower()
-    # Ignore literal placeholder "domain" so untagged assets don't get bogus matches.
-    if domain_text.strip() == "domain":
-        domain_text = ""
-    kw_list = [str(k).strip().lower() for k in (entry.get("keywords") or []) if str(k).strip()]
-    kw_text = " ".join(kw_list)
-    title_text = _normalize_match_surface(str(entry.get("title") or ""))
-    summary_text = _normalize_match_surface(str(entry.get("summary") or ""))
+    keywords = entry.get("keywords") if isinstance(entry.get("keywords"), list) else []
+    matched: dict[str, int] = {}
+    signals = [(value, 5) for value in (entry.get("domain"), *domains)] + [(value, 6) for value in keywords]
+    for value, weight in signals:
+        term = _normalize_match_surface(re.sub(r"[-_.]+", " ", _text(value)))
+        if len(term) >= 2 and term not in _GENERIC_TITLE_NOISE and term != "domain" and _mentions_phrase(q_norm, term):
+            matched[term] = max(weight, matched.get(term, 0))
+    distinct: list[str] = []
+    for term in sorted(matched, key=len, reverse=True):
+        if not any(_mentions_phrase(other, term) for other in distinct):
+            distinct.append(term)
+    return sum(matched[term] for term in distinct), len(distinct)
 
-    score = 0
-    strong_hits = 0
-    # Whole keyword phrase exact hit in query is a high-confidence signal.
-    for kw in kw_list:
-        kw_norm = _normalize_match_surface(kw)
-        if len(kw_norm) >= 2 and (kw_norm in q_norm or kw_norm.replace(" ", "") in q_norm.replace(" ", "")):
-            score += 6
-            strong_hits += 1
-    if domain_text and len(domain_text.strip()) >= 2:
-        for d_part in _normalize_match_surface(domain_text).split():
-            if len(d_part) >= 2 and d_part != "domain" and d_part in q_norm:
-                score += 5
-                strong_hits += 1
-    for tok in q_tokens:
-        hit_strong = False
-        if tok in kw_text:
-            score += 3
-            hit_strong = True
-        if domain_text and tok in domain_text:
-            score += 3
-            hit_strong = True
-        if tok in title_text:
-            score += 2
-            hit_strong = True
-        if tok in summary_text:
-            score += 1
-        if hit_strong:
-            strong_hits += 1
-    return score, strong_hits
+
+def _auto_query_parts(query_text: str) -> tuple[str, str]:
+    positive: list[str] = []
+    declined: list[str] = []
+
+    def add(clause: str) -> None:
+        clause = clause.strip()
+        if clause:
+            (declined if _AUTO_DECLINE.search(_auto_command_text(clause)) else positive).append(clause)
+
+    start = 0
+    for marker in _AUTO_CLAUSE.finditer(query_text):
+        if marker.lastgroup != "quoted":
+            add(query_text[start:marker.start()])
+            start = marker.start() if marker.lastgroup == "switch" else marker.end()
+    add(query_text[start:])
+    return "，".join(positive), "，".join(declined)
+
+
+def _auto_command_text(value: str) -> str:
+    # Quoted asset names and examples can contain directive-like words.
+    return _AUTO_CLAUSE.sub(lambda marker: " " if marker.lastgroup == "quoted" else marker[0], value).strip()
 
 
 def route_auto_assets(
@@ -1517,63 +1518,56 @@ def route_auto_assets(
     query_text: str,
     *,
     max_preload: int = MAX_AUTO_PRELOAD_ASSETS,
+    previous_keys: tuple[tuple[str, str], ...] = (),
+    resume_existing: bool = False,
 ) -> dict[str, Any]:
-    """Pre-turn Auto-mode fast-path router:
-    1. Casual/mechanical turn bypass (zero unnecessary catalog overhead).
-    2. Explicit asset-name / distinctive-token match (`explicitlyNamedAssets`).
-    3. Conservative hybrid matching across real `domain` + `keywords` + `title` + `summary`
-       -> top 1..max_preload high-confidence assets for direct Turn-1 preloading.
-    """
-    if is_casual_or_mechanical_query(query_text):
-        return {
-            "bypassed": True,
-            "reason": "casual_or_mechanical",
-            "explicit_entries": [],
-            "matched_entries": [],
-        }
+    """Resolve scope for one request using only local, enabled manifest metadata."""
+    positive, declined = _auto_query_parts(_text(query_text))
+    command = _auto_command_text(positive)
+    decline_command = _auto_command_text(declined)
+    mechanical = is_casual_or_mechanical_query(positive)
+    declined_all = bool(_AUTO_PRIVATE_DATA.search(decline_command) or _AUTO_GIVEN_ONLY.search(command))
+    if declined_all or mechanical and not resume_existing or not positive and not (declined or resume_existing):
+        return dict(bypassed=True, reason="declined" if declined_all else "casual_or_mechanical",
+                    explicit_entries=[], matched_entries=[], excluded_keys=(), query_text=positive,
+                    tools_disabled=True)
     confirmed = confirmed_library_assets(library)
-    if not confirmed or not (query_text or "").strip():
-        return {
-            "bypassed": False,
-            "reason": "empty",
-            "explicit_entries": [],
-            "matched_entries": [],
-        }
+    excluded = dict.fromkeys(_asset_coordinate(e) for e in match_explicitly_named_assets(confirmed, declined))
+    if _AUTO_PREVIOUS_REFERENCE.search(decline_command):
+        excluded.update(dict.fromkeys(previous_keys))
+    available = {_asset_coordinate(e): e for e in confirmed if _asset_coordinate(e) not in excluded}
+    explicit = match_explicitly_named_assets(list(available.values()), positive)
+    selected = {_asset_coordinate(entry): entry for entry in explicit}
+    continues = resume_existing or (_AUTO_CONTINUATION.search(command) and not _AUTO_NEW_TOPIC.search(command))
+    scope_limit = max_preload
+    if continues:
+        for key in previous_keys:
+            if key in available:
+                selected.setdefault(key, available[key])
+        scope_limit = max(max_preload, min(len(selected), MAX_SELECTED_ASSETS))
 
-    explicit = match_explicitly_named_assets(confirmed, query_text)
-    selected: list[dict[str, Any]] = []
-    seen: set[tuple[str, str]] = set()
-    for entry in explicit:
-        key = (str(entry.get("asset_id") or ""), str(entry.get("version") or ""))
-        if key not in seen:
-            seen.add(key)
-            selected.append(entry)
-
-    q_norm = _normalize_match_surface(query_text)
-    q_tokens = _tokenize_relevance(query_text)
+    q_norm = _normalize_match_surface(positive)
     hybrid_scored: list[tuple[int, int, int, dict[str, Any]]] = []
-    for idx, entry in enumerate(confirmed):
-        key = (str(entry.get("asset_id") or ""), str(entry.get("version") or ""))
-        if key in seen:
+    for idx, (key, entry) in enumerate(available.items()):
+        if key in selected:
             continue
-        score, strong_hits = _hybrid_auto_score(entry, q_tokens, q_norm)
-        # Conservative high-confidence bar: NO KDNA is better than the WRONG KDNA.
-        if score >= 8 and strong_hits >= 2:
+        score, strong_hits = _hybrid_auto_score(entry, q_norm)
+        if strong_hits >= 2:
             hybrid_scored.append((score, strong_hits, idx, entry))
     hybrid_scored.sort(key=lambda item: (-item[0], -item[1], item[2]))
     for _, _, _, entry in hybrid_scored:
-        if len(selected) >= max_preload:
+        if len(selected) >= scope_limit:
             break
-        key = (str(entry.get("asset_id") or ""), str(entry.get("version") or ""))
-        if key not in seen:
-            seen.add(key)
-            selected.append(entry)
+        selected[_asset_coordinate(entry)] = entry
 
     return {
         "bypassed": False,
-        "reason": "matched" if selected else "catalog_only",
+        "reason": "matched" if selected else "no_match",
         "explicit_entries": explicit[:max_preload],
-        "matched_entries": selected[:max_preload],
+        "matched_entries": list(selected.values())[:scope_limit],
+        "excluded_keys": tuple(excluded),
+        "query_text": positive,
+        "tools_disabled": not positive and not resume_existing,
     }
 
 
@@ -1583,48 +1577,16 @@ def build_auto_discovery_block(
     query_text: str = "",
     limit: int = 20,
     preloaded_keys: Optional[set[tuple[str, str]]] = None,
+    scoped_entries: Optional[list[dict[str, Any]]] = None,
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Build a compact, protocol-safe Auto-mode discovery index for the Agent.
-
-    Returns ``("", [])`` when the user has zero confirmed non-protected assets,
-    avoiding unnecessary prompt overhead. Never decodes asset bodies directly —
-    preloaded high-confidence assets arrive in their own verified ``<task-judgment-context>``
-    blocks, and the Agent may call ``kdna_library_search`` / ``kdna_library_load`` for
-    mid-turn discovery.
-    """
-    confirmed = confirmed_library_assets(library)
+    """Render a discovery index within the caller's already resolved asset scope."""
+    if scoped_entries is not None:
+        confirmed = scoped_entries
+    else:
+        confirmed = route_auto_assets(library, query_text, max_preload=limit)["matched_entries"]
     if not confirmed:
         return "", []
-
-    confirmed_keys = {(e.get("asset_id"), e.get("version")) for e in confirmed}
-    ordered: list[dict[str, Any]] = []
-    seen: set[tuple[str, str]] = set()
-    if query_text and query_text.strip():
-        for row in match_explicitly_named_assets(confirmed, query_text):
-            key = (row.get("asset_id"), row.get("version"))
-            if key in confirmed_keys and key not in seen:
-                seen.add(key)
-                ordered.append(row)
-        try:
-            try:
-                ranked = library.search(
-                    q=query_text, limit=limit, include_disabled=False, include_builtin=True
-                )
-            except TypeError:
-                ranked = library.search(q=query_text, limit=limit, include_disabled=False)
-        except Exception:
-            ranked = []
-        for row in ranked:
-            key = (row.get("asset_id"), row.get("version"))
-            if key in confirmed_keys and key not in seen:
-                seen.add(key)
-                ordered.append(row)
-    for entry in confirmed:
-        key = (entry.get("asset_id"), entry.get("version"))
-        if key not in seen:
-            seen.add(key)
-            ordered.append(entry)
-    catalog_entries = ordered[: max(1, int(limit))]
+    catalog_entries = list({_asset_coordinate(e): e for e in confirmed}.values())[:max(1, int(limit))]
     preloaded_set = preloaded_keys or set()
 
     lines = [
@@ -1639,7 +1601,7 @@ def build_auto_discovery_block(
         "5. Once loaded, treat the asset's statements, formation rules, methods, and boundaries as binding evaluation standards and verify your deliverable against them before reporting completion.",
         "6. If none of the assets fit this task, skip KDNA and complete the task directly without mentioning KDNA.",
         "",
-        f"Confirmed local judgment assets ({len(catalog_entries)} of {len(confirmed)}):",
+        f"Relevant confirmed local judgment assets ({len(catalog_entries)}):",
     ]
     for idx, item in enumerate(catalog_entries, 1):
         aid = _text(item.get("asset_id"))
@@ -1674,20 +1636,6 @@ def auto_binding(*, explicit: bool = True) -> dict[str, Any]:
     }
     validate_binding(binding)
     return binding
-
-
-def _catalog_contains_private_context(library: KdnaLibrary, entries: list[dict[str, Any]]) -> bool:
-    if not entries:
-        return False
-    if any(entry.get("builtin") is not True for entry in entries):
-        return True
-    bundled_catalog = library.builtin_assets()
-    # Verify against the shipped catalog itself. An imported row's flags or ID
-    # cannot make attached private metadata public.
-    return any(
-        {key: value for key, value in entry.items() if key != "score"} not in bundled_catalog
-        for entry in entries
-    )
 
 
 def record_binding_usage(library: Any, binding: Optional[dict[str, Any]]) -> None:
@@ -1808,6 +1756,65 @@ def _combine_multi_blocks(items: list[tuple[dict[str, Any], dict[str, Any]]]) ->
             f"({asset['asset_id']}@{asset['version']})\n{sub_context['block']}"
         )
     return "\n\n".join(parts)
+
+
+def _multi_binding(items: list[dict[str, Any]], combined_block: str) -> dict[str, Any]:
+    binding = {
+        "schema": SCHEMA_VERSION,
+        "mode": MODE_SELECTED,
+        "explicit": True,
+        "created_at": _now_iso(),
+        "multi": True,
+        "items": items,
+        "selection": copy.deepcopy(items[0]["selection"]),
+        "asset": copy.deepcopy(items[0]["asset"]),
+        "hashes": {
+            "content_sha256": _digest([item["hashes"]["content_sha256"] for item in items]),
+            "prepared_block_sha256": _hash_text(combined_block),
+            "bytes": len(combined_block.encode("utf-8")),
+        },
+        "attempts": [],
+    }
+    validate_binding(binding)
+    return binding
+
+
+def _multi_context(
+    binding: dict[str, Any], verified_pairs: list[tuple[dict[str, Any], dict[str, Any]]], combined_block: str,
+) -> dict[str, Any]:
+    assets = [
+        {
+            "asset_id": item["asset"]["asset_id"],
+            "title": item["asset"].get("title") or "",
+            "version": item["asset"]["version"],
+            "asset_sha256": item["asset"].get("asset_sha256") or "",
+            "protected": "protected_authorization" in item,
+            "judgment_ids": list(item["selection"]["judgment_ids"]),
+            "truncated_total": int(item["read"].get("truncated_total") or 0),
+        }
+        for item, _ in verified_pairs
+    ]
+    first = assets[0]
+    return {
+        "mode": MODE_SELECTED,
+        "block": combined_block,
+        "meta": {
+            "selection_mode": MODE_SELECTED,
+            "multi": True,
+            "protected": any(asset["protected"] for asset in assets),
+            "asset_count": len(assets),
+            "asset_id": first["asset_id"],
+            "title": first["title"],
+            "version": first["version"],
+            "asset_sha256": first["asset_sha256"],
+            "assets": assets,
+            "judgment_ids": [jid for asset in assets for jid in asset["judgment_ids"]],
+        },
+        "attempt": {"mode": MODE_SELECTED, **binding["hashes"]},
+        "review_boundaries": tuple(
+            boundary for _, context in verified_pairs for boundary in context.get("review_boundaries") or ()
+        ),
+    }
 
 
 def _extract_required_bytes(detail: Optional[dict[str, Any]]) -> Optional[int]:
@@ -1992,66 +1999,8 @@ def prepare_selected_binding(
                 "the combined selected judgments exceed the task context limit",
                 detail={"bytes": combined_bytes, "limit_bytes": effective_max_context, "assets": len(prepared_pairs)},
             )
-        sub_bindings = [pair[0] for pair in prepared_pairs]
-        sub_contexts = [pair[1] for pair in prepared_pairs]
-        all_boundaries: list[dict[str, Any]] = []
-        for ctx in sub_contexts:
-            all_boundaries.extend(ctx.get("review_boundaries") or ())
-        any_protected = any("protected_authorization" in b for b in sub_bindings)
-        binding = {
-            "schema": SCHEMA_VERSION,
-            "mode": MODE_SELECTED,
-            "explicit": True,
-            "created_at": _now_iso(),
-            "multi": True,
-            "items": sub_bindings,
-            "selection": copy.deepcopy(sub_bindings[0]["selection"]),
-            "asset": copy.deepcopy(sub_bindings[0]["asset"]),
-            "hashes": {
-                "content_sha256": _digest([b["hashes"]["content_sha256"] for b in sub_bindings]),
-                "prepared_block_sha256": _hash_text(combined_block),
-                "bytes": combined_bytes,
-            },
-            "attempts": [],
-        }
-        validate_binding(binding)
-        meta = {
-            "selection_mode": MODE_SELECTED,
-            "multi": True,
-            "protected": any_protected,
-            "asset_count": len(sub_bindings),
-            "asset_id": sub_bindings[0]["asset"]["asset_id"],
-            "title": sub_bindings[0]["asset"].get("title") or "",
-            "version": sub_bindings[0]["asset"]["version"],
-            "asset_sha256": sub_bindings[0]["asset"].get("asset_sha256") or "",
-            "assets": [
-                {
-                    "asset_id": b["asset"]["asset_id"],
-                    "title": b["asset"].get("title") or "",
-                    "version": b["asset"]["version"],
-                    "asset_sha256": b["asset"].get("asset_sha256") or "",
-                    "protected": "protected_authorization" in b,
-                    "judgment_ids": list(b["selection"]["judgment_ids"]),
-                    "truncated_total": int((b.get("read") or {}).get("truncated_total") or 0),
-                }
-                for b in sub_bindings
-            ],
-            "judgment_ids": [
-                jid for b in sub_bindings for jid in b["selection"]["judgment_ids"]
-            ],
-        }
-        return binding, {
-            "mode": MODE_SELECTED,
-            "block": combined_block,
-            "meta": meta,
-            "attempt": {
-                "mode": MODE_SELECTED,
-                "content_sha256": binding["hashes"]["content_sha256"],
-                "prepared_block_sha256": binding["hashes"]["prepared_block_sha256"],
-                "bytes": combined_bytes,
-            },
-            "review_boundaries": tuple(all_boundaries),
-        }
+        binding = _multi_binding([item for item, _ in prepared_pairs], combined_block)
+        return binding, _multi_context(binding, prepared_pairs, combined_block)
 
     # Resolve wildcard ["*"] on a single non-protected asset into relevance-ranked catalog IDs
     # with honest truncation tracking and budget-shrink retry.
@@ -2534,43 +2483,7 @@ def _verified_selected_context(
                 "KDNA_TASK_BINDING_HASH_MISMATCH",
                 "the combined prepared judgment context no longer matches its recorded hash",
             )
-        all_boundaries: list[dict[str, Any]] = []
-        for _, sub_ctx in verified_pairs:
-            all_boundaries.extend(sub_ctx.get("review_boundaries") or ())
-        return {
-            "mode": MODE_SELECTED,
-            "block": combined_block,
-            "meta": {
-                "selection_mode": MODE_SELECTED,
-                "multi": True,
-                "protected": protected_count > 0,
-                "asset_count": len(items),
-                "asset_id": items[0]["asset"]["asset_id"],
-                "title": items[0]["asset"].get("title") or "",
-                "version": items[0]["asset"]["version"],
-                "asset_sha256": items[0]["asset"].get("asset_sha256") or "",
-                "assets": [
-                    {
-                        "asset_id": b["asset"]["asset_id"],
-                        "title": b["asset"].get("title") or "",
-                        "version": b["asset"]["version"],
-                        "asset_sha256": b["asset"].get("asset_sha256") or "",
-                        "protected": "protected_authorization" in b,
-                        "judgment_ids": list(b["selection"]["judgment_ids"]),
-                        "truncated_total": int((b.get("read") or {}).get("truncated_total") or 0),
-                    }
-                    for b in items
-                ],
-                "judgment_ids": [jid for b in items for jid in b["selection"]["judgment_ids"]],
-            },
-            "attempt": {
-                "mode": MODE_SELECTED,
-                "content_sha256": binding["hashes"]["content_sha256"],
-                "prepared_block_sha256": combined_sha,
-                "bytes": combined_bytes,
-            },
-            "review_boundaries": tuple(all_boundaries),
-        }
+        return _multi_context(binding, verified_pairs, combined_block)
     spec = binding["selection"]
     protected_receipt = binding.get("protected_authorization")
     entry = _entry_for(
@@ -2759,6 +2672,7 @@ def task_context(
         target_provider=target_provider,
         target_model=target_model,
         credential=credential,
+        query_text=getattr(record, "text", ""),
     )
 
 
@@ -2771,6 +2685,7 @@ def context_from_binding(
     target_model: Optional[str] = None,
     credential: Optional[Any] = None,
     query_text: str = "",
+    resume_existing: bool = False,
 ) -> Optional[dict[str, Any]]:
     if binding is None:
         return None
@@ -2784,28 +2699,20 @@ def context_from_binding(
         }
     if binding["mode"] == MODE_AUTO:
         existing_loaded = list(binding.get("loaded_assets") or [])
-        routing = route_auto_assets(library, query_text, max_preload=MAX_AUTO_PRELOAD_ASSETS)
-        if routing["bypassed"] and not existing_loaded:
-            return {
-                "mode": MODE_AUTO,
-                "block": "",
-                "loaded_block": "",
-                "meta": {
-                    "selection_mode": MODE_AUTO,
-                    "explicit": bool(binding.get("explicit")),
-                    "fast_bypass": True,
-                    "confirmed_count": 0,
-                    "loaded_assets": [],
-                },
-                "attempt": {"mode": MODE_AUTO},
-                "review_boundaries": (),
-            }
-
+        prior = {
+            _asset_coordinate(sub["asset"]): sub for sub in existing_loaded
+            if "protected_authorization" not in sub
+        }
+        routing = route_auto_assets(library, query_text, previous_keys=tuple(prior), resume_existing=resume_existing)
+        eligible = {_asset_coordinate(entry): entry for entry in routing["matched_entries"]}
         loaded_blocks: list[str] = []
         loaded_metas: list[dict[str, Any]] = []
         all_boundaries: list[dict[str, Any]] = []
-        loaded_coords: set[tuple[str, str]] = set()
-        for sub in existing_loaded:
+        loaded: dict[tuple[str, str], dict[str, Any]] = {}
+        for coord in eligible:
+            sub = prior.get(coord)
+            if sub is None:
+                continue
             try:
                 sub_ctx = _verified_selected_context(
                     sub,
@@ -2820,64 +2727,56 @@ def context_from_binding(
             loaded_blocks.append(sub_ctx["block"])
             loaded_metas.append(sub_ctx["meta"])
             all_boundaries.extend(sub_ctx.get("review_boundaries") or ())
-            loaded_coords.add((sub["asset"]["asset_id"], sub["asset"]["version"]))
+            loaded[coord] = sub
 
-        # Pre-turn fast-path preload: load top 1-3 high-confidence / explicitly named
-        # confirmed assets directly into Turn-1 system context with graceful budget-shrink.
-        preloaded_dirty = False
-        matched_entries = [
-            entry for entry in (routing.get("matched_entries") or [])
-            if (str(entry.get("asset_id") or ""), str(entry.get("version") or "")) not in loaded_coords
-        ]
-        if matched_entries:
+        # A pinned version that fails verification cannot silently become a new binding.
+        new_coords = [coord for coord in eligible if coord not in prior]
+        if new_coords:
             remaining_bytes = max(
                 24_000,
                 MAX_CONTEXT_BYTES - sum(len(b.encode("utf-8")) for b in loaded_blocks) - 12_000,
             )
-            per_preload_budget = max(24_000, remaining_bytes // len(matched_entries))
-            for entry in matched_entries:
-                aid = _text(entry.get("asset_id"))
-                ver = _text(entry.get("version"))
+            per_preload_budget = max(24_000, remaining_bytes // len(new_coords))
+            for aid, ver in new_coords:
                 if not aid or not ver:
                     continue
-                if len(binding["loaded_assets"]) >= MAX_SELECTED_ASSETS:
-                    break
                 try:
                     sub_binding, sub_ctx = prepare_selected_binding(
                         {"asset_id": aid, "asset_version": ver, "judgment_ids": [ALL_JUDGMENTS_SENTINEL]},
                         library,
-                        query_text=query_text,
+                        query_text=routing["query_text"],
                         max_context_bytes=per_preload_budget,
                         allow_budget_shrink=True,
                     )
                 except KdnaTaskBindingError:
                     continue
-                binding["loaded_assets"].append(sub_binding)
                 record_binding_usage(library, sub_binding)
                 _mark_auto_preloaded_usage(library, aid, ver)
+                loaded[(aid, ver)] = sub_binding
                 loaded_blocks.append(sub_ctx["block"])
                 loaded_metas.append(sub_ctx["meta"])
                 all_boundaries.extend(sub_ctx.get("review_boundaries") or ())
-                loaded_coords.add((aid, ver))
-                preloaded_dirty = True
 
+        binding["loaded_assets"] = list(loaded.values())
         discovery_block, catalog_entries = build_auto_discovery_block(
-            library, query_text=query_text, preloaded_keys=loaded_coords
+            library, preloaded_keys=set(loaded), scoped_entries=[eligible[coord] for coord in loaded],
         )
+        failed_pins = tuple(coord for coord in eligible if coord in prior and coord not in loaded)
         parts = [p for p in (discovery_block, *loaded_blocks) if p]
         block = "\n\n".join(parts)
         return {
             "mode": MODE_AUTO,
             "block": block,
-            "contains_private_context": (
-                bool(loaded_blocks) or _catalog_contains_private_context(library, catalog_entries)
-            ),
+            "contains_private_context": bool(loaded_blocks),
             "loaded_block": "\n\n".join(loaded_blocks),
-            "preloaded_dirty": preloaded_dirty,
+            "preloaded_dirty": existing_loaded != binding["loaded_assets"],
+            "auto_scope": tuple(coord for coord in eligible if coord not in failed_pins),
+            "auto_excluded": (*routing["excluded_keys"], *failed_pins),
+            "auto_tools_disabled": routing["tools_disabled"],
             "meta": {
                 "selection_mode": MODE_AUTO,
                 "explicit": bool(binding.get("explicit")),
-                "fast_bypass": False,
+                "fast_bypass": routing["bypassed"],
                 "confirmed_count": len(catalog_entries),
                 "loaded_assets": [
                     {
@@ -2913,6 +2812,40 @@ def context_from_binding(
         target_model=target_model,
         credential=credential,
     )
+
+
+def project_unprotected_work_binding(
+    binding: dict[str, Any], library: KdnaLibrary,
+) -> Optional[tuple[dict[str, Any], dict[str, Any]]]:
+    """For a new user turn, retire historical single-task protected authority.
+
+    Return None when there is no historical protected selection to remove.
+    The retained selections still have to pass their original exact-read pins.
+    """
+    validate_binding(binding)
+    if binding["mode"] != MODE_SELECTED:
+        return None
+    items = binding["items"] if binding.get("multi") else [binding]
+    retained = [item for item in items if "protected_authorization" not in item]
+    if len(retained) == len(items):
+        return None
+    if not retained:
+        projected = none_binding(explicit=False)
+        context = context_from_binding(projected, library)
+        assert context is not None
+        return projected, context
+
+    verified_pairs = [
+        (copy.deepcopy(item), _verified_selected_context(
+            item, library, protection_service=None, target_provider=None, target_model=None, credential=None,
+        ))
+        for item in retained
+    ]
+    if len(verified_pairs) == 1:
+        return verified_pairs[0]
+    combined = _combine_multi_blocks(verified_pairs)
+    projected = _multi_binding([item for item, _ in verified_pairs], combined)
+    return projected, _multi_context(projected, verified_pairs, combined)
 
 
 def conversation_binding(messages):

@@ -54,6 +54,10 @@ _PROMPT = (
     "that does not tell the user to pay, or other text that makes no external operational claim. "
     "If one block mixes independent actions, only retain facts the cited evidence supports, "
     "and turn the rest into a clearly conditional choice or give the supported alternative. "
+    "For a block with multiple numbered alternatives, include a separate quote for each "
+    "in references (an array of source_id and quote objects in addition to the primary source). "
+    "A general admission page does not establish that a second named event, room, service, "
+    "or benefit is included. Verify the specific inclusion or leave it out. "
     "Keep the useful choices in the draft. Where an external condition is already explicitly "
     "unconfirmed and has a usable alternative, preserve that meaning in a compact pending item. "
     "Allow the fallback to use flexible timing, an already verified option, or a next step that "
@@ -81,6 +85,11 @@ _GENERALIZATION = re.compile(
     r"|(?:一般来说|通常|多数|大多|往往|普遍|较难|极难|大概率)[^，。；！？）\n]{0,28}"
     r"(?:退款|退货|退票|取消|入场|入馆|入园|资格|预约|售罄|有票)",
     re.IGNORECASE,
+)
+_NUMBERED_OPTIONS = re.compile(r"[①-⑳]|\b(?:option|choice)\s+[A-Z\d]\b|(?:方案|选项)\s*[A-Za-z\d]", re.I)
+_ADDITIONAL_ACCESS = re.compile(
+    r"(?:以及|和|及|与|另含|还可(?:参观|进入)|还包括)(?P<name>[\u3400-\u9fff]{1,18}"
+    r"(?:展厅|展览|展|馆|园区|项目|服务))(?=$|[，。；）)！？、])"
 )
 
 
@@ -127,7 +136,7 @@ class CheckedDraft:
     pending: int
     verified: int
     complete: bool
-    evidence: dict[str, SourceRead] = field(default_factory=dict)
+    evidence: dict[str, tuple[SourceRead, ...]] = field(default_factory=dict)
     issue: str = ""
 
 
@@ -160,23 +169,29 @@ def revised_surface(surface: DecisionSurface, review: CheckedDraft) -> str:
     claims = list(dict.fromkeys((claim[:144].rstrip(), source) for claim, source in claims))
     if surface.html:
         items = "\n".join(
-            f'<li>{escape(claim)} · <a href="{escape(source.url, quote=True)}">{escape(source.id)}</a></li>'
-            for claim, source in claims
+            f'<li>{escape(claim)} · {" · ".join(_html_source(source) for source in sources)}</li>'
+            for claim, sources in claims
         )
         section = f'\n<section aria-label="{heading}"><h2>{heading}</h2><ul>\n{items}\n</ul></section>\n'
         end = _BODY_END.search(text) or _HTML_END.search(text)
         position = end.start() if end else len(text)
         return text[:position] + section + text[position:]
     if surface.path.lower().endswith(".txt"):
-        items = "\n".join(f"- {claim} · {source.url}" for claim, source in claims)
+        items = "\n".join(f"- {claim} · {' · '.join(source.url for source in sources)}"
+                          for claim, sources in claims)
     else:
-        items = "\n".join(f"- {_markdown_text(claim)} · {_source_link(source)}" for claim, source in claims)
+        items = "\n".join(f"- {_markdown_text(claim)} · {' · '.join(map(_source_link, sources))}"
+                          for claim, sources in claims)
     return f"{text.rstrip()}\n\n{heading}\n\n{items}\n"
 
 
 def _source_link(source: SourceRead) -> str:
     url = source.url.replace("(", "%28").replace(")", "%29").replace("<", "%3C").replace(">", "%3E")
     return f"[{source.id}]({url})"
+
+
+def _html_source(source: SourceRead) -> str:
+    return f'<a href="{escape(source.url, quote=True)}">{escape(source.id)}</a>'
 
 
 def _markdown_text(text: str) -> str:
@@ -234,6 +249,32 @@ def _remove_unsupported_asides(text: str, excerpt: str) -> str | None:
     return None if unsupported(adjusted) else _plain(adjusted) or None
 
 
+def _checked_references(
+    row: dict, sources: dict[str, SourceRead], claim: str,
+) -> tuple[tuple[SourceRead, ...], str] | None:
+    additional = row.get("references", [])
+    if not isinstance(additional, list) or len(additional) > 8:
+        return None
+    references: dict[tuple[str, str], SourceRead] = {}
+    for entry in (row, *additional):
+        if not isinstance(entry, dict):
+            return None
+        source_id, excerpt = entry.get("source_id"), entry.get("quote")
+        source = sources.get(source_id) if isinstance(source_id, str) else None
+        if (source is None or not isinstance(excerpt, str)
+                or len("".join(excerpt.split())) < (6 if _LANGUAGE_ZH.search(excerpt) else 12)
+                or not matches_quote(source, excerpt)):
+            return None
+        references[(source.id, " ".join(excerpt.split()))] = source
+    options = set(_NUMBERED_OPTIONS.findall(claim))
+    if len(options) > len(references):
+        return None
+    quotes = "\n".join(excerpt for _, excerpt in references)
+    if any(match["name"] not in quotes for match in _ADDITIONAL_ACCESS.finditer(claim)):
+        return None
+    return tuple(dict.fromkeys(references.values())), quotes
+
+
 def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
     blocks = {block.id: block for surface in draft.surfaces for block in surface.blocks}
     required = {block.id for block in blocks.values() if block.requires_check}
@@ -244,7 +285,7 @@ def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
     invalid: set[str] = set()
     replacements: dict[str, str] = {}
     citations: dict[str, SourceRead] = {}
-    evidence: dict[str, SourceRead] = {}
+    evidence: dict[str, tuple[SourceRead, ...]] = {}
     pending, verified = 0, 0
     for row in rows:
         key = row.get("id")
@@ -256,20 +297,15 @@ def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
         if status == "context" and _legitimate_context(block):
             continue
         if status == "verified":
-            source_id = row.get("source_id")
-            source = draft.sources.get(source_id) if isinstance(source_id, str) else None
-            excerpt = row.get("quote")
             proposed = row.get("replacement")
             replacement = _plain(proposed)
-            if (source is not None and isinstance(excerpt, str)
-                    and len("".join(excerpt.split())) >= (6 if _LANGUAGE_ZH.search(excerpt) else 12)
-                    and matches_quote(source, excerpt)
-                    and (not proposed or replacement)):
-                claim = replacement or block.text
-                checked_claim = _remove_unsupported_asides(claim, excerpt)
+            claim = replacement or block.text
+            if (not proposed or replacement) and (refs := _checked_references(row, draft.sources, claim)):
+                sources, quotes = refs
+                checked_claim = _remove_unsupported_asides(claim, quotes)
                 if checked_claim is not None:
-                    citations[source.id] = source
-                    evidence[key] = source
+                    citations.update((source.id, source) for source in sources)
+                    evidence[key] = sources
                     verified += 1
                     pending += checked_claim != claim
                     if replacement or checked_claim != claim:
@@ -282,7 +318,8 @@ def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
                 replacements[key] = _pending_text(draft, block, subject, fallback)
                 pending += 1
                 continue
-        invalid.add(key)
+        if block.requires_check or not block.label:
+            invalid.add(key)
     unchecked = (required - seen) | invalid
     if draft.has_unreadable_artifact or (unchecked and not verified):
         return CheckedDraft({}, (), len(required), 0, False, issue="required_checks_unavailable")
@@ -292,8 +329,8 @@ def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
     for key in unchecked:
         block = blocks[key]
         if _LANGUAGE_ZH.search(block.text or draft.request):
-            subject = "这一项的条件"
-            fallback = "先按成品里有明确依据的安排执行，将这一项留作机动。"
+            subject = "这一项"
+            fallback = "先用本页已有依据的安排。"
         else:
             subject = "this condition"
             fallback = "start with the options that have a checked source and keep this one flexible."

@@ -180,6 +180,26 @@ def test_one_sellers_policy_does_not_verify_an_aside_about_other_sellers():
     assert "待向负责机构确认" in result and aside not in result
 
 
+def test_numbered_alternatives_and_extra_admission_need_their_own_evidence():
+    east = SourceRead("S1", "https://museum.example/east", "海堤馆周二正常开放，购票参观潮汐特展。")
+    west = SourceRead("S2", "https://museum.example/west", "河湾馆周二开放，17:00停止入场。")
+    sources = {source.id: source for source in (east, west)}
+    supported = "① 海堤馆周二可购票参观潮汐特展；② 河湾馆周二开放，17:00停止入场。"
+    for text, refs, expected in (
+        (supported, [], False),
+        (supported.replace("潮汐特展", "潮汐特展及望海展厅"), [{"source_id": "S2", "quote": west.text}], False),
+        (supported, [{"source_id": "S2", "quote": west.text}], True),
+    ):
+        reply = surface_from_text(text, prefix="reply-")
+        draft = ReviewDraft("给我周二的参观备选。", (reply,), sources)
+        row = {"id": reply.blocks[0].id, "status": "verified", "source_id": "S1",
+               "quote": east.text, "references": refs}
+        checked = verify_review(json.dumps({"checks": [row]}), draft)
+        assert checked.complete is expected
+        if expected:
+            assert checked.cited_sources == (east, west)
+
+
 @pytest.mark.parametrize(
     "result_type",
     ["malformed", "omitted", "false-context", "false-context-with-reference", "no-alternative"],

@@ -171,6 +171,7 @@ _WORK_REVIEW_REPAIR = (
 #      `strip_tool_results` pref, default on) — its own docstring already records that it
 #      limits cache hits to the prefix before the newest stripped loop.
 EPHEMERAL_CONTEXT_TAG = "<system-context>"
+_TURN_SCOPED_JUDGMENT_TOOLS = frozenset({"kdna_library_search", "kdna_library_load"})
 
 # Narrow fail-closed allowlist of tools that NEVER expose local private workspace files,
 # credentials, shell output, or connected private user data into the model's context.
@@ -2142,12 +2143,27 @@ class TurnEngine:
         if block:
             self.has_preloaded_private_context = True
 
+    def _judgment_request_text(self, user_input: "str | list", display: Any = None) -> str:
+        if isinstance(display, dict) and display.get("kind") == "user_attachments":
+            return self._plain_user_text(display.get("text"))
+        if isinstance(display, str) and display.startswith("/"):
+            return display
+        if isinstance(user_input, list):
+            user_input = [part for part in user_input if isinstance(part, dict)
+                          and not str(part.get("text") or "").startswith("[Attached text file:")]
+        return self._plain_user_text(user_input)
+
+    def _last_judgment_user(self) -> dict[str, Any]:
+        return next((message for message in reversed(self.messages)
+                     if message.get("role") == "user" and message.get("_artifact_steering") is not True), {})
+
     async def _prepare_work_judgment(
         self,
         selection=None,
         *,
         protected_authorization: Any = None,
         user_text: str = "",
+        resume_existing: bool = False,
     ):
         import inspect
         from .task_judgment import (
@@ -2163,6 +2179,7 @@ class TurnEngine:
         self._work_judgment_mode = None
         self._work_judgment_dirty = False
         self._work_judgment_active_binding = None
+        self._work_auto_scope = None
         existing = conversation_binding(self.messages)
         if selection is None and existing is None:
             # Reset base instructions cleanly on turns without explicit work judgment binding
@@ -2181,6 +2198,8 @@ class TurnEngine:
         # Mid-session switching (Turn 2+): when a new `selection` is supplied, resolve it as a fresh
         # turn delta instead of locking on Turn 1; earlier user messages keep their immutable bindings.
         effective_existing = None if selection is not None else existing
+        if isinstance(effective_existing, dict) and effective_existing.get("mode") == MODE_AUTO:
+            effective_existing = deepcopy(effective_existing)
         resolver = self.work_judgment_resolver
         existing_protected = (
             isinstance(effective_existing, dict)
@@ -2194,11 +2213,13 @@ class TurnEngine:
         )
         accepts_target_model = False
         accepts_user_text = False
+        accepts_resume = False
         try:
             sig = inspect.signature(resolver)
             has_varkw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
             accepts_target_model = "target_model" in sig.parameters or has_varkw
             accepts_user_text = "user_text" in sig.parameters or has_varkw
+            accepts_resume = "resume_existing" in sig.parameters or has_varkw
         except (TypeError, ValueError):
             accepts_target_model = False
             accepts_user_text = False
@@ -2209,6 +2230,8 @@ class TurnEngine:
             kwargs["target_model"] = self.model
         if accepts_user_text and user_text:
             kwargs["user_text"] = user_text
+        if accepts_resume and resume_existing:
+            kwargs["resume_existing"] = True
         if kwargs:
             prepared = await self._interruptible(
                 asyncio.to_thread(resolver, selection, effective_existing, **kwargs),
@@ -2224,6 +2247,12 @@ class TurnEngine:
         mode = binding.get("mode")
         self._work_judgment_mode = mode
         self._work_judgment_active_binding = binding
+        if mode == MODE_AUTO and "auto_scope" in context:
+            self._work_auto_scope = {
+                "available": set(context["auto_scope"]),
+                "excluded": frozenset(context.get("auto_excluded", ())),
+                "disabled": bool(context.get("auto_tools_disabled")),
+            }
         if context.get("preloaded_dirty"):
             self._work_judgment_dirty = True
         block = context["block"]
@@ -2251,7 +2280,16 @@ class TurnEngine:
         if block and context.get("contains_private_context", True):
             self.has_preloaded_private_context = True
         self._turn_read_trace = build_read_trace(binding, meta=context.get("meta"))
-        return binding if selection is not None else None
+        return binding if selection is not None or mode == MODE_AUTO or binding != effective_existing else None
+
+    async def _continue_work_judgment(self) -> None:
+        request = self._last_judgment_user()
+        binding = await self._prepare_work_judgment(
+            user_text=self._judgment_request_text(request.get("content"), request.get("_display")),
+            resume_existing=True,
+        )
+        if request and binding is not None:
+            request["_work_judgment"] = binding
 
     def _requires_pre_persist_work_judgment(self, selection: Any) -> bool:
         """True when judgment preparation must fail closed before persisting the user message.
@@ -2310,13 +2348,14 @@ class TurnEngine:
             ephemeral = existing_temporary
         self._cancel.clear()
         plain_user_text = self._plain_user_text(user_input)
+        judgment_user_text = self._judgment_request_text(user_input, display)
         work_judgment: Optional[dict[str, Any]] = None
         work_judgment_prepared = False
         if self._requires_pre_persist_work_judgment(judgment_selection):
             work_judgment = await self._prepare_work_judgment(
                 judgment_selection,
                 protected_authorization=protected_authorization,
-                user_text=plain_user_text,
+                user_text=judgment_user_text,
             )
             work_judgment_prepared = True
         source = _persistable_source(source)
@@ -2385,7 +2424,7 @@ class TurnEngine:
             work_judgment = await self._prepare_work_judgment(
                 judgment_selection,
                 protected_authorization=protected_authorization,
-                user_text=plain_user_text,
+                user_text=judgment_user_text,
             )
             if work_judgment is not None:
                 message["_work_judgment"] = work_judgment
@@ -2670,7 +2709,7 @@ class TurnEngine:
         if not self._continue_project_delivery():
             return
         self._cancel.clear()
-        await self._prepare_work_judgment()
+        await self._continue_work_judgment()
         ephemeral_flag, soul_muted_flag = self._last_user_turn_flags()
         self._prepare_personal_context(ephemeral=ephemeral_flag, soul_muted=soul_muted_flag)
         # 阶段 13 (audit fix P0-3①): a retry re-drives the tool loop, so it is a new
@@ -2723,7 +2762,7 @@ class TurnEngine:
         if not self._continue_project_delivery():
             return
         self._cancel.clear()
-        await self._prepare_work_judgment()
+        await self._continue_work_judgment()
         ephemeral_flag, soul_muted_flag = self._last_user_turn_flags()
         self._prepare_personal_context(ephemeral=ephemeral_flag, soul_muted=soul_muted_flag)
         # 阶段 13 (audit fix P0-3①): a resume executes the pending tool-calls (including
@@ -4059,21 +4098,31 @@ class TurnEngine:
             except Exception:  # diagnostics must not change compaction policy
                 pass
 
+        def _summary_checkpoint():
+            messages = self.messages
+            if self._work_judgment_mode is not None:
+                messages = _compaction.strip_consumed_tool_results(
+                    messages, active_user_message=self._tool_evidence_user,
+                    only_tools=_TURN_SCOPED_JUDGMENT_TOOLS, preserve_slots=True,
+                )
+            return messages, self.compaction_state
+
         def _build() -> Optional[_compaction.CompactionState]:
             if self._cancel.is_set():
                 return None
+            messages, prior = _summary_checkpoint()
             return _compaction.build_state(
-                self.messages,
+                messages,
                 provider=self.provider,
                 model=model,
                 keep_tokens=keep,
-                prior=self.compaction_state,
+                prior=prior,
                 file_resolver=self._compaction_file_resolver,
                 max_tokens=summary_limit,
                 context_window=summary_window,
                 is_cancelled=self._cancel.is_set,
                 draft=draft,
-                current_checkpoint_getter=lambda: (self.messages, self.compaction_state),
+                current_checkpoint_getter=_summary_checkpoint,
             )
 
         async def _build_once() -> Optional[_compaction.CompactionState]:
@@ -7879,6 +7928,11 @@ class TurnEngine:
                 ]
         # Clear old requests' tool payloads only. All evidence within the active
         # user request survives until normal token-threshold compaction handles it.
+        if self._work_judgment_mode is not None:
+            source_messages = _compaction.strip_consumed_tool_results(
+                source_messages, active_user_message=self._tool_evidence_user,
+                only_tools=_TURN_SCOPED_JUDGMENT_TOOLS,
+            )
         if self._compaction_config().get("strip_tool_results", True):
             source_messages = _compaction.strip_consumed_tool_results(
                 source_messages, active_user_message=self._tool_evidence_user,

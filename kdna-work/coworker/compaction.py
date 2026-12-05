@@ -2091,6 +2091,8 @@ def is_context_overflow(exc: BaseException) -> bool:
 def strip_consumed_tool_results(
     messages: list[dict[str, Any]],
     *, active_user_message: dict[str, Any] | None = None,
+    only_tools: frozenset[str] | None = None,
+    preserve_slots: bool = False,
 ) -> list[dict[str, Any]]:
     """Clear previous requests' tool payloads, preserving the active request's evidence.
 
@@ -2126,22 +2128,31 @@ def strip_consumed_tool_results(
     if not assistant_idx:
         return messages
     newest = assistant_idx[-1]
-    if messages[newest].get("tool_calls"):
+    if only_tools is None and messages[newest].get("tool_calls"):
         keep_from = min(keep_from, newest)
-    kept_ids: set[str] = set()
+    kept_ids: dict[str, bool] = {}
     out: list[dict[str, Any]] = []
     for i, msg in enumerate(messages):
         role = msg.get("role")
-        if role == "assistant" and msg.get("tool_calls") and i < keep_from:
-            # Copy without the calls — the text (if any) survives.
-            out.append({k: v for k, v in msg.items() if k != "tool_calls"})
-            continue
         if role == "assistant":
-            for tc in msg.get("tool_calls") or []:
+            calls = msg.get("tool_calls") or []
+            retained = []
+            for tc in calls:
                 tid = tc.get("id")
+                name = (tc.get("function") or {}).get("name")
+                keep = i >= keep_from or (only_tools is not None and name not in only_tools)
                 if tid:
-                    kept_ids.add(str(tid))
-        out.append(msg)
-    if not kept_ids:
-        return [m for m in out if m.get("role") != "tool"]
-    return [m for m in out if m.get("role") != "tool" or str(m.get("tool_call_id")) in kept_ids]
+                    # Some providers reuse ids. Bind a result to its latest call,
+                    # so a new call with the same id never revives an older body.
+                    kept_ids[str(tid)] = keep
+                if keep:
+                    retained.append(tc)
+            if len(retained) != len(calls):
+                msg = {**msg, "tool_calls": retained} if retained else {
+                    key: value for key, value in msg.items() if key != "tool_calls"
+                }
+        if role != "tool" or kept_ids.get(str(msg.get("tool_call_id")), False):
+            out.append(msg)
+        elif preserve_slots:
+            out.append({"role": "notice", "kind": "previous_tool_result"})
+    return out
