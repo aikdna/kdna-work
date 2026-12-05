@@ -5445,7 +5445,7 @@ describe("Phase 2 regressions: hard stop recovery, wallGate shortcuts, and en se
     return socket;
   }
 
-  it("gives Work one current stop and retargets it to the same run when KDNA hides the composer", async () => {
+  it("keeps the current task shortcut when KDNA hides the single conversation stop", async () => {
     api.realSidebar = true;
     const onStop = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }) as Response);
     stubControlFetch(onStop);
@@ -5458,8 +5458,78 @@ describe("Phase 2 regressions: hard stop recovery, wallGate shortcuts, and en se
     expect(screen.queryByTestId("global-kill-btn")).toBeNull();
     fireEvent.click(screen.getByTestId("rail-mode-kdna"));
     expect(screen.getByTestId("composer-stop").closest(".main.mode-hidden")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("global-kill-btn"));
+    expect(screen.queryByTestId("global-kill-strip")).toBeNull();
+    fireEvent.keyDown(window, {key: ".", metaKey: true});
     await waitFor(() => expect(onStop).toHaveBeenCalledExactlyOnceWith(socket.id));
+  });
+
+  it("keeps parallel task status and stopping with the right conversation after switching and starting a new task", async () => {
+    api.realSidebar = true;
+    api.realTranscript = true;
+    api.realMarkdown = true;
+    api.saved = [
+      { session_id: "parallel-a", title: "Background report", workspace: "/ws", agent: "cowork",
+        updated_at: "2026-11-30T10:02:00Z", liveness: "working" },
+      { session_id: "parallel-b", title: "Independent brief", workspace: "/ws", agent: "cowork",
+        updated_at: "2026-11-30T10:01:00Z", liveness: "idle" },
+    ];
+    const onStop = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }) as Response);
+    stubControlFetch(onStop);
+    await enter();
+    const a = await readyRunning(true);
+    expect(a.id).toBe("parallel-a");
+    await act(async () => a.callbacks.onEvent({ type: "turn_start", data: { input: "Collect report findings" } }));
+    expect(screen.getAllByTestId("composer-stop")).toHaveLength(1);
+
+    fireEvent.click(screen.getByText("Independent brief"));
+    await waitFor(() => expect(lastItem(api.sockets)?.id).toBe("parallel-b"));
+    const b = await readyRunning(false);
+    expect(screen.queryByTestId("global-kill-strip")).toBeNull();
+    expect(screen.queryByTestId("composer-stop")).toBeNull();
+    expect(screen.getByTestId("session-activity-parallel-a").getAttribute("data-state")).toBe("running");
+    fireEvent.keyDown(window, { key: ".", metaKey: true });
+    expect(onStop).not.toHaveBeenCalled();
+    expect(a.interrupt).not.toHaveBeenCalled();
+
+    const composer = within(screen.getByTestId("composer-dock-full"));
+    fireEvent.change(composer.getByRole("textbox"), { target: { value: "Draft a separate brief" } });
+    fireEvent.click(composer.getByRole("button", { name: "Send" }));
+    await act(async () => b.callbacks.onEvent({ type: "turn_start", data: {
+      input: "Draft a separate brief", client_message_id: api.send.mock.calls[0][4],
+    } }));
+    api.saved = api.saved.map(row => row.session_id === b.id ? { ...row, liveness: "working" } : row);
+    await announce(SESSIONS_CHANGED);
+    expect(screen.getAllByTestId("composer-stop")).toHaveLength(1);
+    expect(screen.queryByTestId("global-kill-strip")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("rail-new-task"));
+    await waitFor(() => expect(lastItem(api.sockets)?.id).not.toBe(b.id));
+    await readyRunning(false);
+    expect(screen.queryByTestId("global-kill-strip")).toBeNull();
+    expect(screen.queryByTestId("composer-stop")).toBeNull();
+    expect(screen.getByTestId("session-activity-parallel-a").getAttribute("data-state")).toBe("running");
+    expect(screen.getByTestId("session-activity-parallel-b").getAttribute("data-state")).toBe("running");
+
+    fireEvent.click(screen.getByText("Background report"));
+    await waitFor(() => expect(lastItem(api.sockets)?.id).toBe(a.id));
+    const returned = lastItem(api.sockets)!;
+    await act(async () => returned.callbacks.onEvent({ type: "ready", data: {
+      session_id: returned.id, mode: "interactive", accepted_client_message_ids: [],
+      snapshot: { running: true, messages: [
+        { role: "user", content: "Collect report findings" },
+        { role: "assistant", content: "I found two relevant notes while preparing the report.", tool_calls: [
+          { id: "report-check", function: { name: "read_file", arguments: '{"path":"notes.md"}' } },
+        ] },
+        { role: "tool", tool_call_id: "report-check", content: "checked", _display: { tool_status: "ok" } },
+      ] },
+    } }));
+    expect(screen.getByTestId("turn-progress-updates").textContent).toContain("I found two relevant notes");
+    expect(screen.queryByTestId("global-kill-strip")).toBeNull();
+    expect(screen.getAllByTestId("composer-stop")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("composer-stop"));
+    await waitFor(() => expect(onStop).toHaveBeenCalledExactlyOnceWith(a.id));
+    expect(returned.interrupt).toHaveBeenCalledOnce();
+    expect(b.interrupt).not.toHaveBeenCalled();
   });
 
   it("sends a reviewed Work question once and waits for its exact server acknowledgement", async () => {
@@ -5588,8 +5658,10 @@ describe("Phase 2 regressions: hard stop recovery, wallGate shortcuts, and en se
 
     fireEvent.click(stopBtn);
 
-    const alert = await screen.findByTestId("global-kill-strip");
+    const alert = await screen.findByTestId("conversation-stop-status");
     expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.closest(".main-column")).toBeTruthy();
+    expect(screen.queryByTestId("global-kill-strip")).toBeNull();
     expect(alert.textContent).toContain("Internal stop error (500)");
     expect(onStop).toHaveBeenCalledTimes(1);
     expect(onStop).toHaveBeenCalledWith(socket.id);
@@ -5620,7 +5692,7 @@ describe("Phase 2 regressions: hard stop recovery, wallGate shortcuts, and en se
 
     fireEvent.click(stopBtn);
 
-    const alert = await screen.findByTestId("global-kill-strip");
+    const alert = await screen.findByTestId("conversation-stop-status");
     expect(alert.getAttribute("role")).toBe("alert");
     expect(alert.textContent).toContain(i18n.t("composer.stopFailed"));
 
@@ -5656,14 +5728,14 @@ describe("Phase 2 regressions: hard stop recovery, wallGate shortcuts, and en se
 
     // Trigger stop error on stop-sess-a.
     fireEvent.click(await screen.findByTestId("composer-stop"));
-    await screen.findByTestId("global-kill-strip");
+    await screen.findByTestId("conversation-stop-status");
 
     // Switch to stop-sess-b -> stopError clears immediately.
     fireEvent.click(await screen.findByText("Stop Session B"));
     await waitFor(() => {
       expect(screen.getByTestId("app-root").getAttribute("data-session")).toBe("stop-sess-b");
     });
-    expect(screen.queryByTestId("global-kill-strip")).toBeNull();
+    expect(screen.queryByTestId("conversation-stop-status")).toBeNull();
 
     // Start an accepted stop on stop-sess-b (sets stoppingSessionId = "stop-sess-b").
     await readyRunning(true);
@@ -5678,6 +5750,32 @@ describe("Phase 2 regressions: hard stop recovery, wallGate shortcuts, and en se
     });
     await readyRunning(true);
     expect((await screen.findByTestId("composer-stop")).getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("does not show the old task's delayed stop failure in the newly selected conversation", async () => {
+    api.realSidebar = true;
+    api.saved = [
+      { session_id: "delayed-stop-a", title: "Earlier task", workspace: "/ws", agent: "cowork", updated_at: "2026-11-30T10:02:00Z" },
+      { session_id: "delayed-stop-b", title: "Selected task", workspace: "/ws", agent: "cowork", updated_at: "2026-11-30T10:01:00Z" },
+    ];
+    const response = deferred<Response>();
+    const onStop = vi.fn(() => response.promise);
+    stubControlFetch(onStop);
+    await enter();
+    const a = await readyRunning(true);
+    expect(a.id).toBe("delayed-stop-a");
+    fireEvent.click(screen.getByTestId("composer-stop"));
+    await waitFor(() => expect(onStop).toHaveBeenCalledExactlyOnceWith(a.id));
+    fireEvent.click(screen.getByText("Selected task"));
+    await waitFor(() => expect(lastItem(api.sockets)?.id).toBe("delayed-stop-b"));
+    await readyRunning(true);
+
+    await act(async () => response.resolve({
+      ok: false, status: 500, json: async () => ({ ok: false, error: "The earlier stop failed" }),
+    } as Response));
+    expect(screen.queryByText("The earlier stop failed")).toBeNull();
+    expect(screen.queryByTestId("conversation-stop-status")).toBeNull();
+    expect(screen.getByTestId("composer-stop").getAttribute("aria-busy")).toBeNull();
   });
 
   it("P2-5: does not call preventDefault() on palette or quick-capture shortcuts while wallGate is active", async () => {

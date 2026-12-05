@@ -512,7 +512,8 @@ def test_full_access_looks_up_public_topics_without_sending_open_ended_answers(t
     public = "https://docs.example/resources/policy"
     unicode_page = "https://docs.example/handbook/2026/%E9%80%80%E8%AE%A2%E8%AF%B4%E6%98%8E"
     listed = "https://docs.example/catalog?edition=standard"
-    private_path = "https://docs.example/resources/tulip-note"
+    public_api = "https://docs.example/api/availability?area=city-center&date=2026-12-07"
+    private_path = "https://docs.example/resources?reference=tulip%2Dnote"
     approvals = []
 
     async def approve(req):
@@ -532,6 +533,7 @@ def test_full_access_looks_up_public_topics_without_sending_open_ended_answers(t
             AssistantTurn(tool_calls=[ToolCall("read-localized", "web_fetch", {"url": unicode_page})]),
             AssistantTurn(tool_calls=[ToolCall("find-more", "web_search", {"query": "catalogue dates"})]),
             AssistantTurn(tool_calls=[ToolCall("listed", "web_fetch", {"url": listed})]),
+            AssistantTurn(tool_calls=[ToolCall("public-parameters", "web_fetch", {"url": public_api})]),
             AssistantTurn(tool_calls=[ToolCall("private", "web_fetch", {"url": private_path})]),
             AssistantTurn(text="The published rules are available."),
         ],
@@ -546,7 +548,7 @@ def test_full_access_looks_up_public_topics_without_sending_open_ended_answers(t
     assert [(name, args.get("query") or args.get("url")) for name, args in executed] == [
         ("web_search", "published eligibility"), ("web_fetch", public),
         ("web_fetch", unicode_page),
-        ("web_search", "catalogue dates"), ("web_fetch", listed),
+        ("web_search", "catalogue dates"), ("web_fetch", listed), ("web_fetch", public_api),
     ]
 
 

@@ -8,6 +8,22 @@ from coworker.decision_review import ReviewDraft, handoff, revised_surface, surf
 from coworker.web.decision_sources import SourceRead
 
 
+def test_saved_table_shares_repeated_context_without_dropping_visible_blocks():
+    label = "The verified dates and published eligibility rules for each of the available courses"
+    rows = "".join(f"<tr><td>Course {index}</td><td>USD 25</td><td>Book online before Friday</td>"
+                   "<td>The designated course location is shown in the operator's enrollment form.</td></tr>"
+                   for index in range(40))
+    page = surface_from_text(f"<h1>{label}</h1><table>{rows}</table>", prefix="F-", path="courses.html")
+    draft = ReviewDraft("Compare current course fees", (page,), {})
+
+    packet = json.loads(draft.evidence_packet())
+
+    assert len(packet["draft"]) == len(page.blocks)
+    assert sum(len(block.context) for block in page.blocks) > 18_000
+    fee = next(row for row in packet["draft"] if row["text"] == "USD 25")
+    assert "Course 0" in packet["contexts"][fee["context"]]
+
+
 def test_branch_and_date_corrections_reach_the_schedule_budget_and_checklist():
     reply = surface_from_text("建议 3月12日参观桂桥博物馆东馆。", prefix="reply-")
     itinerary = surface_from_text(

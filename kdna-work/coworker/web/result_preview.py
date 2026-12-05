@@ -50,25 +50,6 @@ def is_public_web_producer(func: object, kind: str) -> bool:
     return isinstance(func, FunctionType) and _producers.get(func) == kind
 
 
-def public_result_links(func: object, kind: str, result: object) -> list[str]:
-    """Return exact URLs from a successful built-in lookup, before any spill."""
-    if not is_public_web_producer(func, kind) or _failed(result):
-        return []
-    if kind == "fetch":
-        detail = result.get("detail_pages")
-        if not isinstance(detail, list):
-            return []
-        return [hit["url"] for hit in detail[:6] if isinstance(hit, dict) and _public_url(hit.get("url"))]
-    if kind != "search":
-        return []
-    searches = result.get("searches")
-    pages = searches[:8] if isinstance(searches, list) else [result]
-    links = [hit["url"] for page in pages if not _failed(page) and isinstance(page.get("results"), list)
-             for hit in page["results"][:10]
-             if isinstance(hit, dict) and _public_url(hit.get("url"))]
-    return list(dict.fromkeys(links))
-
-
 def _search_preview(result: dict, budget: int) -> str:
     searches = result.get("searches")
     batch = isinstance(searches, list)

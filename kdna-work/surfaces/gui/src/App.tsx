@@ -98,7 +98,6 @@ import {
   getSessionPreview,
   stopSessionPreview,
   hardStopSession,
-  hardStopAll,
   type SessionPreview,
 } from "./api";
 import type {
@@ -1015,7 +1014,8 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [stoppingSessionId, setStoppingSessionId] = useState<string | null>(null);
-  const [stopError, setStopError] = useState("");
+  const [stopFailure, setStopFailure] = useState<{ sessionId: string; message: string } | null>(null);
+  const stopError = stopFailure?.sessionId === sessionId ? stopFailure.message : "";
   const stopRequestedAt = useRef<number>(0);
   const [paletteProjects, setPaletteProjects] = useState<CommandPaletteProject[]>([]);
   const [latestTurnCheckpoint, setLatestTurnCheckpoint] = useState<TurnCheckpoint | null>(null);
@@ -2268,7 +2268,7 @@ export function App() {
     setPaletteOpen(false);
     setQuickCaptureOpen(false);
     setStoppingSessionId(null);
-    setStopError("");
+    setStopFailure(null);
     setItems([]); setStreaming(""); setSessions([]); setTodo([]);
     setSessionId(newId()); setWorkspace(null); setSurface("super-assistant");
   }, [clearReading, supersedeTranscriptHistory]);
@@ -3397,8 +3397,8 @@ export function App() {
   useEffect(() => {
     if (prevStopSessionId.current !== sessionId) {
       prevStopSessionId.current = sessionId;
-      setStoppingSessionId((cur) => (cur === "__all__" ? cur : null));
-      setStopError("");
+      setStoppingSessionId(null);
+      setStopFailure(null);
     }
   }, [sessionId]);
 
@@ -3408,81 +3408,49 @@ export function App() {
     }
   }, [running, sessionId, stoppingSessionId]);
 
-  const otherRunningSessions = useMemo(
-    () =>
-      sessions.filter(
-        (s) =>
-          s.liveness === "working" &&
-          (surface !== "session" || s.session_id !== sessionId),
-      ),
-    [sessions, surface, sessionId],
-  );
   const disconnectedCurrentRunning = surface === "session" && running && !connected;
   const hasBrowserActivity = useMemo(
     () => items.some((it) => it.kind === "tool" && it.name.startsWith("browser_")),
     [items],
   );
 
-  const interrupt = async (targetSessionId?: string) => {
-    const sid = targetSessionId || sessionId;
-    if (!sid) return;
-    if (!targetSessionId && rawSurface === "employee" && !employeeSessionReady) return;
+  const interrupt = async () => {
+    const sid = sessionId;
+    const access = accountAccess.current;
+    if (!access.ready || !sid || sid !== currentSessionId.current || !running) return;
+    if (rawSurface === "employee" && !employeeSessionReady) return;
     const now = Date.now();
     // Prevent accidental rapid double-clicks within 1.5s, while allowing a forced retry after 3s.
     if (stoppingSessionId === sid && now - stopRequestedAt.current < 1500) return;
     setStoppingSessionId(sid);
     stopRequestedAt.current = now;
-    setStopError("");
+    setStopFailure(null);
 
-    const targetingCurrent = sid === currentSessionId.current;
-    if (targetingCurrent) {
-      sessionRef.current?.interrupt();
-    }
+    sessionRef.current?.interrupt();
     let failed = false;
+    const reportFailure = (message: string) => {
+      failed = true;
+      if (accountAccess.current === access && currentSessionId.current === sid) {
+        setStopFailure({ sessionId: sid, message });
+      }
+    };
     try {
       const res = await hardStopSession(sid);
       if (res && res.ok === false) {
-        failed = true;
-        setStopError(res.error || t("composer.stopFailed"));
-      } else {
+        reportFailure(res.error || t("composer.stopFailed"));
+      } else if (accountAccess.current === access) {
         refreshSessions();
       }
     } catch {
-      failed = true;
-      setStopError(t("composer.stopFailed"));
+      reportFailure(t("composer.stopFailed"));
     } finally {
-      if (failed || !targetingCurrent || !connected) {
+      if (accountAccess.current === access && (failed || !connected)) {
         setStoppingSessionId((cur) => (cur === sid ? null : cur));
       }
     }
   };
 
-  const hardStopAllNow = async () => {
-    setStopError("");
-    setStoppingSessionId("__all__");
-    stopRequestedAt.current = Date.now();
-    if (running) sessionRef.current?.interrupt();
-    try {
-      const res = await hardStopAll();
-      if (res && res.ok === false) {
-        setStopError(res.error || t("composer.stopFailed"));
-      } else {
-        refreshSessions();
-      }
-    } catch {
-      setStopError(t("composer.stopFailed"));
-    } finally {
-      setStoppingSessionId((cur) => (cur === "__all__" ? null : cur));
-    }
-  };
-
-  interruptRef.current = () => {
-    if (running && sessionId) {
-      void interrupt(sessionId);
-    } else if (otherRunningSessions.length > 0) {
-      void interrupt(otherRunningSessions[0].session_id);
-    }
-  };
+  interruptRef.current = () => void interrupt();
   // WF-33 (V's `assistant-pending` run, 2026-09-25): with a request still waiting on a person, the
   // running-state button was *stop* and `Composer.submit()` returned silently — so "send this
   // message" silently acted as "abandon the pending request", and the message needed a second
@@ -4774,11 +4742,6 @@ export function App() {
   const showAutoJudgmentTrace = !!autoJudgmentTrace && !workJudgment?.receipt;
   const currentStopInConversation = surface === "session" && (railHidden || !railMaximized) && running &&
     (!employeeSurface || (employeeSessionReady && !managedEmployee));
-  const currentStopInStrip = !!sessionId && running && !currentStopInConversation;
-  const stripSessions = currentStopInStrip ? otherRunningSessions.filter(row => row.session_id !== sessionId) : otherRunningSessions;
-  const stripStopTarget = currentStopInStrip ? sessionId : stripSessions[0]?.session_id;
-  const stripStopBusy = !!stripStopTarget && (stoppingSessionId === stripStopTarget || stoppingSessionId === "__all__");
-  const stripRunningCount = stripSessions.length + (currentStopInStrip ? 1 : 0);
   const composerNode = (
             <Composer
               key={JSON.stringify([composerSlotKey, restoredDraftRevision])}
@@ -4805,7 +4768,7 @@ export function App() {
               models={models}
               modelLabels={modelLabels}
               running={!projectAssistantSurface && (!employeeSurface || employeeSessionReady) && running}
-              stopping={!projectAssistantSurface && (stoppingSessionId === (employeeSurface ? employeeSessionId : sessionId) || stoppingSessionId === "__all__")}
+              stopping={!projectAssistantSurface && stoppingSessionId === (employeeSurface ? employeeSessionId : sessionId)}
               connected={connected && (!employeeSurface || employeeSessionReady) && (!projectAssistantSurface || (projectAssistantReady && !activeOpeningHistory && !running && !assistantPendingCount))}
               modelReady={modelReady}
               onConnectModel={openModelSetup}
@@ -5054,67 +5017,6 @@ export function App() {
         // nothing is fetched until the first session is actually connected.
         enabled={sessionConnectionReady}
       >
-      {(stripStopTarget || (disconnectedCurrentRunning && !compactWorkTurn) || !!stopError) && (
-        <div
-          className="global-kill-strip"
-          role={stopError ? "alert" : "status"}
-          data-testid="global-kill-strip"
-        >
-          <span className="truncate flex-1">
-            {stopError
-              ? stopError
-              : disconnectedCurrentRunning && (currentStopInStrip || !stripStopTarget)
-                ? t("composer.globalRunningDisconnected")
-                : currentStopInStrip
-                  ? t("composer.globalRunningOne", {title: sessions.find(row => row.session_id === sessionId)?.title || t("composer.globalUntitledTask")})
-                : stripSessions.length === 1
-                  ? t("composer.globalRunningOne", {
-                      title:
-                        (stripSessions[0].title || "").trim() ||
-                        t("composer.globalUntitledTask"),
-                    })
-                  : t("composer.globalRunningMany", { count: stripSessions.length })}
-          </span>
-          {stripStopTarget && (
-            <button
-              type="button"
-              className="global-kill-strip-btn"
-              data-testid="global-kill-btn"
-              aria-busy={stripStopBusy || undefined}
-              onClick={() => void interrupt(stripStopTarget)}
-            >
-              <Icon name="stop" size={12} />
-              <span>
-                {stripStopBusy
-                  ? t("composer.stopping")
-                  : t(currentStopInStrip ? "composer.hardStop" : "composer.hardStopBackground")}
-              </span>
-            </button>
-          )}
-          {stripRunningCount > 1 && (
-            <button
-              type="button"
-              className="global-kill-strip-btn"
-              data-testid="global-kill-all-btn"
-              aria-busy={stoppingSessionId === "__all__" || undefined}
-              onClick={() => void hardStopAllNow()}
-            >
-              <span>{t("composer.hardStopAll")}</span>
-            </button>
-          )}
-          {stopError && (
-            <button
-              type="button"
-              className="text-muted hover:text-ink px-1"
-              data-testid="global-kill-dismiss"
-              aria-label={t("common.dismiss")}
-              onClick={() => setStopError("")}
-            >
-              <Icon name="x" size={13} />
-            </button>
-          )}
-        </div>
-      )}
       {(kdnaVisited || kdnaMode) && <div className="kdna-workspace-host" hidden={!kdnaMode}>
         <KdnaPanel key={kdnaScope} active={kdnaMode} onViewChange={setKdnaCurrentView}
           journey={kdnaJourney}
@@ -5924,6 +5826,13 @@ export function App() {
 
             {/* Transport/permission state changes the input area, never the coordinates of
                 restored history. Keep both role variants beside the shared composer. */}
+            {(stopError || (disconnectedCurrentRunning && !compactWorkTurn)) && (
+              <div className="assistant-connection shrink-0" role={stopError ? "alert" : "status"} data-testid="conversation-stop-status">
+                <span>{stopError || t("composer.globalRunningDisconnected")}</span>
+                {stopError && <button type="button" className="assistant-text-button" aria-label={t("common.dismiss")}
+                  onClick={() => setStopFailure(null)}><Icon name="x" size={13} /></button>}
+              </div>
+            )}
             {employeeSurface && employeeSessionId === sessionId && !!employeeSessionId && !assistantConversation && sessionConnectionReady && (pendingMode||modeError||modeCheckingSlow)&&<div className="assistant-connection shrink-0" role={modeError?"alert":"status"} data-testid="permission-mode-status" aria-live="polite">
               <span>{modeError||t(pendingMode?"composer.modeWait":"composer.modeChecking")}</span>
               {modeError&&<button className="assistant-text-button" onClick={()=>{reconnectState.current.attempts=0;setModeConnectionEpoch(value=>value+1);}}>{t("composer.modeReconnect")}</button>}
@@ -5943,7 +5852,7 @@ export function App() {
             </section>
             {assistantQuestionOpen && currentStopInConversation && <div className="assistant-question-actions">
               <button type="button" className="assistant-text-button" onClick={() => void interrupt()}
-                disabled={stoppingSessionId === sessionId || stoppingSessionId === "__all__"}>{t("composer.stop")}</button>
+                disabled={stoppingSessionId === sessionId}>{t("composer.stop")}</button>
             </div>}
             <div className="composer-dock" data-testid="composer-dock-full" hidden={assistantQuestionOpen}>
               {employeeSurface && managedEmployee && selectedEmployee && composerDraft instanceof WorkTextDraft

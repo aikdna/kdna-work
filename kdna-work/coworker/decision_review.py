@@ -26,6 +26,7 @@ _MAX_REPLACEMENT = 500
 _LANGUAGE_ZH = re.compile(r"[\u3400-\u9fff]")
 _PROMPT = (
     "Independently review the exact draft reply and the visible content of its saved files. "
+    "Use the contexts table to resolve each block's context reference. "
     "Review current external-world recommendations that would decide a date, a place or branch, "
     "whether someone can enter or qualify, or whether and how much they should pay. "
     "Check the introduction, schedule, budget, checklist and alternate options together. "
@@ -117,18 +118,25 @@ class ReviewDraft:
     clarifications: str = ""
 
     def evidence_packet(self) -> str:
+        contexts: dict[str, str] = {}
+
+        def context_reference(value: str) -> str:
+            return contexts.setdefault(value, f"C{len(contexts) + 1}")
+
         parts = [
             {"id": block.id, "surface": surface.path or "reply", "text": block.text,
              "required": block.requires_check, **({"heading": True} if block.label else {}),
-             **({"context": block.context} if block.context else {})}
+             **({"context": context_reference(block.context)} if block.context else {})}
             for surface in self.surfaces
             for block in surface.blocks
         ]
-        if len(parts) > 240 or sum(len(part["text"]) + len(part.get("context", "")) for part in parts) > _MAX_VISIBLE_CHARS:
+        visible_chars = sum(len(part["text"]) for part in parts) + sum(map(len, contexts))
+        if len(parts) > 240 or visible_chars > _MAX_VISIBLE_CHARS:
             return ""
         sources = [{"id": item.id, "url": item.url, "text": item.text} for item in self.sources.values()]
         packet = {"local_date": date.today().isoformat(), "request": self.request[:2_000],
-                  "user_choices": self.clarifications, "draft": parts, "public_reads": sources}
+                  "user_choices": self.clarifications, "draft": parts,
+                  "contexts": {key: value for value, key in contexts.items()}, "public_reads": sources}
         return json.dumps(packet, ensure_ascii=False).replace("<", "\\u003c")
 
     def messages(self) -> list[dict[str, str]]:

@@ -1579,21 +1579,6 @@ div.turn-progress-line { cursor: default; }
   transition: filter var(--dur-fast) var(--ease);
 }
 .turn-progress-stop:hover { filter: brightness(0.96); }
-.global-kill-strip {
-  position: fixed; top: var(--space-3); left: 50%; transform: translateX(-50%);
-  z-index: 46; max-width: min(560px, calc(100vw - 32px));
-  display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap;
-  padding: var(--space-2) var(--space-3); border-radius: var(--radius-lg);
-  border: 1px solid var(--danger); background: var(--panel); color: var(--ink);
-  box-shadow: var(--shadow-2); font-size: var(--text-caption);
-}
-.global-kill-strip-btn {
-  display: inline-flex; align-items: center; gap: var(--space-1);
-  padding: var(--space-1) var(--space-3); border-radius: var(--radius-sm);
-  border: 1px solid var(--danger); background: var(--danger-soft); color: var(--danger);
-  font: inherit; font-size: var(--text-caption); font-weight: 600; cursor: pointer;
-}
-.global-kill-strip-btn:hover { filter: brightness(0.95); }
 .turn-progress-plan { display: flex; flex-direction: column; gap: 5px; padding: 4px 0 2px 18px; }
 .turn-progress-item {
   display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: flex-start;
