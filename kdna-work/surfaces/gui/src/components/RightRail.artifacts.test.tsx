@@ -331,16 +331,65 @@ describe("task-scoped file workbench", () => {
     render(<RightRail {...p} />); await open();
     await waitFor(() => expect(document.querySelector(kind)?.getAttribute("src")).toContain("/sessions/A/artifacts/stream?"));
   });
-  it("uses static opaque HTML preview with network restrictions and a visible limitation", async () => {
+  it("keeps the HTML preview isolated and confirms only an explicit open of the original", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
     vi.mocked(api.readArtifact).mockResolvedValue({ ok: true, path: "report.txt", kind: "html", content: '<meta http-equiv="refresh" content="0;url=https://bad.test"><script>parent.fetch("/secret")</script><iframe src="https://bad.test"></iframe><h1>hello</h1>' });
     render(<RightRail {...p} />); await open();
     const frame = await screen.findByTitle("File preview");
     expect(frame.getAttribute("sandbox")).toBe("");
+    expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
     const html = frame.getAttribute("srcdoc")!;
+    expect(html).toContain("<h1>hello</h1>");
     expect(html).toContain("connect-src 'none'");
     expect(html).not.toContain("parent.fetch");
     expect(html).not.toContain("https://bad.test");
-    expect(screen.getByText(/does not run scripts/)).toBeTruthy();
+    expect(frame.parentElement?.firstElementChild).toBe(frame);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.revealArtifact).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("preview-file-actions"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open original" }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/scripts.*external resources/));
+    expect(api.revealArtifact).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("preview-file-actions"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open original" }));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(api.revealArtifact).toHaveBeenCalledWith(p.sessionId, "report.txt", "open");
+    await screen.findByText("Open requested. Check the application.");
+  });
+  it("opens a reply HTML straight into its checked preview with file actions in the tab bar", async () => {
+    const path = "drafts/itinerary.html";
+    const replyId = "7".repeat(32);
+    vi.mocked(api.readArtifact).mockResolvedValue({
+      ok: true, path, kind: "html", content: "<h1>Delivered itinerary</h1>", historical: true,
+    });
+    vi.mocked(api.prepareArtifactDownload).mockResolvedValueOnce("blob:checked-itinerary");
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    render(<RightRail {...p} />);
+    act(() => window.dispatchEvent(new CustomEvent(OPEN_ARTIFACT_EVENT, { detail: {
+      path, sessionId: p.sessionId, replyId,
+    } })));
+
+    const frame = await screen.findByTitle("File preview");
+    expect(api.readArtifact).toHaveBeenLastCalledWith(p.sessionId, path, true, replyId);
+    expect(frame.getAttribute("sandbox")).toBe("");
+    expect(frame.getAttribute("srcdoc")).toContain("<h1>Delivered itinerary</h1>");
+    expect(frame.closest(".artifact-viewer")?.querySelector(".artifact-toolbar")).toBeNull();
+    expect(screen.queryByText("Reply version · read-only")).toBeNull();
+    expect(screen.queryByText(/Safe static preview/)).toBeNull();
+    expect(screen.getByTestId("rail-tab-file").textContent).toContain("itinerary.html");
+
+    const actions = screen.getByTestId("preview-file-actions");
+    expect(actions.closest("nav")).toBe(screen.getByTestId("rail-tabbar"));
+    fireEvent.click(actions);
+    expect(screen.getByText(path)).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Open original" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Download reply version" }));
+    await waitFor(() => expect(download).toHaveBeenCalledOnce());
+    expect(api.prepareArtifactDownload).toHaveBeenCalledWith(p.sessionId, path, true, replyId);
+    fireEvent.click(screen.getByRole("button", { name: "Close itinerary.html" }));
+    expect(screen.queryByTitle("File preview")).toBeNull();
   });
   it("honestly falls back for Office and keeps original operations", async () => {
     vi.mocked(api.readArtifact).mockResolvedValue({ ok: true, path: "report.txt", kind: "office" });

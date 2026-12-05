@@ -91,7 +91,10 @@ vi.mock("./components/LoginWall", () => ({ LoginWall: ({ onEntered, onRescueEnte
 vi.mock("./components/Transcript", async (original) => {
   const actual = await original<typeof import("./components/Transcript")>();
   return { ...actual, Transcript: (props: React.ComponentProps<typeof actual.Transcript>) =>
-    api.realTranscript ? <actual.Transcript {...props} /> : api.observeTranscript ? <div data-testid="observed-transcript">{JSON.stringify(props.items)}</div> : null };
+    api.realTranscript ? <actual.Transcript {...props} /> : <>
+      {api.observeTranscript && <div data-testid="observed-transcript">{JSON.stringify(props.items)}</div>}
+      {props.workProgress?.overview}
+    </> };
 });
 vi.mock("./components/Markdown", async (original) => {
   const actual = await original<typeof import("./components/Markdown")>();
@@ -789,6 +792,38 @@ describe("approval tool identity projection",()=>{
 });
 
 describe("ordinary waiting line follows current tool facts",()=>{
+  it("anchors pending and live updates after the sent message until its reply streams",async()=>{
+    api.realTranscript=true;api.realMarkdown=true;api.realInboxCard=true;
+    await enter();await ready();
+    const socket=api.sockets[api.sockets.length-1]!;
+    const event=async(type:string,data:any={})=>act(async()=>socket.callbacks.onEvent({type,data}));
+    const composer=within(screen.getByTestId("composer-dock-full"));
+    const input="Prepare a checklist for tomorrow's meeting";
+    fireEvent.change(composer.getByRole("textbox"),{target:{value:input}});
+    fireEvent.click(composer.getByRole("button",{name:"Send"}));
+    const overview=()=>screen.getByTestId("turn-anchor").nextElementSibling as HTMLElement;
+    const status=()=>within(overview()).getByRole("status").textContent;
+    expect(status()).toBe(i18n.t("tasks.sending"));
+    await event("turn_start",{input,client_message_id:api.send.mock.calls[0][4]});
+    expect(status()).toBe(i18n.t("transcript.waitingAgent"));
+    const prompt={prompt_id:"one-format",prompt_kind:"question",session_id:socket.id};
+    await event("question_requested",{...prompt,question:"Choose a file format",options:["Word"],allow_text:false});
+    expect(status()).toBe(i18n.t("assistantDesk.answerNeeded"));
+    expect(screen.getAllByTestId("composer-stop")).toHaveLength(1);
+    fireEvent.click(within(screen.getByTestId("conversation-response-dock")).getByRole("button",{name:"Word"}));
+    expect(api.respondQuestion).toHaveBeenCalledExactlyOnceWith("Word",prompt);
+    await event("prompt_response_accepted",{...prompt,resolution:"Word"});
+    const answer="The meeting checklist starts with a short review of prior decisions, named owners, explicit deadlines, and a final check that everyone leaves with the same next action and understands which unresolved issues need a separate follow-up later in the week after the working group has met.";
+    await event("assistant_delta",{text:answer});
+    expect(screen.queryByTestId("turn-progress")).toBeNull();
+    expect(screen.getAllByText(answer)).toHaveLength(1);
+    await event("assistant_message",{text:answer,tool_calls:[]});
+    await event("turn_done");
+    expect(screen.getAllByTestId("assistant-answer")).toHaveLength(1);
+    expect(screen.getAllByText(answer)).toHaveLength(1);
+    expect(screen.queryByTestId("composer-stop")).toBeNull();
+  });
+
   it("replaces completed fetches and output reads with preparation until new work actually starts",async()=>{
     api.observeTranscript=true;await enter();await ready();
     const socket=api.sockets[api.sockets.length-1]!;
@@ -799,13 +834,13 @@ describe("ordinary waiting line follows current tool facts",()=>{
     await event("tool_proposed",{tool_call_id:"page-a",name:"web_fetch",arguments:{url:"https://zh.wikipedia.org/wiki/Qingdao"}});
     const queuedLabel=progress();
     await event("tool_started",{tool_call_id:"page-a",name:"web_fetch"});
-    expect(progress()).toContain("zh.wikipedia.org");
+    expect(progress()).toBe(i18n.t("toolPresentation.readWebPage"));
     expect(progress()).not.toContain(i18n.t("toolPresentation.proposed"));
-    await event("tool_proposed",{tool_call_id:"page-b",name:"web_fetch",arguments:{url:"https://example.com/transit"}});
-    await event("tool_started",{tool_call_id:"page-b",name:"web_fetch"});
-    expect(progress()).toContain("example.com");
-    await event("tool_finished",{tool_call_id:"page-b",name:"web_fetch",status:"ok"});
-    expect(progress()).toContain("zh.wikipedia.org"); // The first read is still executing.
+    await event("tool_proposed",{tool_call_id:"page-b",name:"read_file",arguments:{path:"Transit.md"}});
+    await event("tool_started",{tool_call_id:"page-b",name:"read_file"});
+    expect(progress()).toBe(i18n.t("toolPresentation.readFile"));
+    await event("tool_finished",{tool_call_id:"page-b",name:"read_file",status:"ok"});
+    expect(progress()).toBe(i18n.t("toolPresentation.readWebPage")); // The first read is still executing.
     await event("tool_finished",{tool_call_id:"page-a",name:"web_fetch",status:"ok"});
     expect(progress()).toBe(i18n.t("assistantDesk.preparingNext"));
     expect(queuedLabel).toContain(i18n.t("toolPresentation.proposed"));
@@ -815,15 +850,15 @@ describe("ordinary waiting line follows current tool facts",()=>{
     expect(progress()).toBe(i18n.t("assistantDesk.preparingNext"));
 
     await event("assistant_message",{text:"The route is verified. I am putting the note together.",tool_calls:["write_file"]});
-    expect(progress()).toBe("The route is verified. I am putting the note together.");
+    expect(screen.getByTestId("turn-progress-updates").textContent).toContain("The route is verified. I am putting the note together.");
     await event("tool_proposed",{tool_call_id:"delivery",name:"write_file",arguments:{path:"trip.docx"}});
     await event("tool_started",{tool_call_id:"delivery",name:"write_file"});
-    expect(progress()).toContain("trip.docx");
+    expect(progress()).toBe(i18n.t("toolPresentation.writeFile"));
     await event("compacting");
     expect(progress()).toBe(i18n.t("app.compacting"));
     await event("tool_finished",{tool_call_id:"delivery",name:"write_file",status:"error"});
     expect(progress()).toContain(i18n.t("toolPresentation.failed"));
-    expect(progress()).toContain("trip.docx");
+    expect(progress()).toContain(i18n.t("toolPresentation.writeFile"));
   });
   it("does not let an earlier turn's unfinished tool hide the next turn's wait",async()=>{
     api.observeTranscript=true;await enter();await ready();
@@ -3993,8 +4028,7 @@ describe("P0：内容列回到一列（计划行随列宽，不再自成竖条�
 });
 
 // Employee execution progress belongs to its work stream, and only during a running turn.
-// The ordinary conversation's existing progress placement remains unchanged.
-describe("F-28：员工面那条计划不许悬底；普通会话原位不动", () => {
+describe("progress stays in the active employee or ordinary conversation stream", () => {
   async function openEmployeeWithTodo(running: boolean) {
     api.realSidebar = true; api.realRail = true;
     const memberSession = "p1#a2#conversation";
@@ -4044,20 +4078,24 @@ describe("F-28：员工面那条计划不许悬底；普通会话原位不动", 
     expect(screen.getByTestId("turn-progress-toggle").textContent).not.toContain("✓");  // F-05：没做完不带勾
   });
 
-  it("**普通会话**：这一行仍在**输入框正上方**（原位不动），且同屏只有一处", async () => {
-    api.observeTranscript = true;
+  it("anchors restored ordinary progress immediately after the latest user message", async () => {
+    api.realTranscript = true; api.realMarkdown = true;
     await enter(); await ready();
     const socket = api.sockets[api.sockets.length - 1]!;
     await act(async () => socket.callbacks.onEvent({ type: "ready", data: {
-      session_id: socket.id, mode: "interactive", snapshot: { messages: [{ role: "user", content: "做第一章" }], running: true },
+      session_id: socket.id, mode: "interactive", snapshot: { messages: [
+        { role: "user", content: "之前的一题" }, { role: "assistant", content: "之前的回答" },
+        { role: "user", content: "做第一章" },
+      ], running: true },
       accepted_client_message_ids: [] } }));
     await act(async () => socket.callbacks.onEvent({ type: "tool_proposed", data: {
       call_id: "c1", name: "todo_write", arguments: { todos: [{ content: "写第一章", status: "pending" }] } } }));
     const line = await screen.findByTestId("turn-progress");
-    const composer = screen.getByTestId("composer-dock-full");
-    // 位置读数：计划行在**输入框之前**（document order）⇒ 就是"输入框正上方那一行"。
-    expect(line.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(document.querySelectorAll(".turn-progress").length).toBe(1);       // **同一件事同屏只有一处**
+    const [previous, current] = screen.getAllByTestId("turn-anchor");
+    expect(previous.nextElementSibling?.textContent).toContain("之前的回答");
+    expect(current.nextElementSibling?.contains(line)).toBe(true);
+    expect(line.closest(".main-scroll")).toBeTruthy();
+    expect(screen.getAllByTestId("turn-progress")).toHaveLength(1);
   });
 });
 

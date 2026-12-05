@@ -656,6 +656,24 @@ body {
 /* Conversation column — mock's `max-w-3xl mx-auto space-y-5` (the px-6/py-6 gutter is supplied by
    .main-scroll). The user bubble is restyled inline with Tailwind utilities on the element. */
 .transcript { max-width: 768px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+.transcript-turn-overview { min-width: 0; scroll-margin-block: var(--space-3); }
+.conversation-progress { display: grid; gap: var(--space-2); min-width: 0; }
+.conversation-progress-updates {
+  display: grid; gap: var(--space-2); max-width: 68ch; margin: 0; padding-inline-start: var(--space-3);
+  border-inline-start: 1px solid var(--line); list-style: none; color: var(--ink);
+  font-size: var(--text-body); line-height: 1.55;
+}
+.conversation-progress-updates li {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+  overflow-wrap: anywhere; white-space: pre-line;
+}
+.conversation-progress-updates .conversation-progress-milestone {
+  color: var(--muted); font-size: var(--text-caption);
+}
+.conversation-progress .turn-progress { margin: 0; max-width: none; padding: 0; }
+.conversation-progress .turn-progress-line { flex-wrap: wrap; text-align: start; }
+.conversation-progress .turn-progress-label { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.conversation-progress .turn-progress-facts { font-variant-numeric: tabular-nums; }
 .bubble-assistant { font-size: 15px; line-height: 1.55; white-space: pre-wrap; }
 /* **F-08（Owner 2026-09-27）· 用户气泡的宽度基准**：气泡外面那一层是 `group self-end max-w-[78%]`
    （`Transcript.tsx:757`）＝**列方向 flex 里的 fit-content 块**（`max-content` 被 78% 夹住 ⇒ 外层 599），
@@ -1534,7 +1552,7 @@ body.rail-resizing * { cursor: col-resize !important; }
    判断 fact no longer has a chip anywhere: per-turn attribution rides the message identity row
    (D7①) and the standing fact lives in the panel's 判断 view. The visual gate keeps
    `.judgment-chip` as a stop-list selector so the control cannot quietly return. */
-/* Inline turn progress (D6 rev): one collapsible line above the composer. */
+/* Shared progress control for the conversation and project activity. */
 /* **宽度基准（2026-09-27 第 24 回合）**：这一行的父层是**列方向** flex（`.main-chat`／`.main-column`
    都是 `flex-direction: column`）——只有 `margin-inline: auto` 而**没有宽度**时，它不会 stretch，
    于是**退化成内容宽**（实测：`x670 w123 h21` 一条 123px 的居中薄片，与转录列左缘不对齐）。

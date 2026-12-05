@@ -198,15 +198,14 @@ async def test_cowork_revises_saved_html_and_reply_with_the_operator_read(tmp_pa
 async def test_cowork_marks_saved_advice_pending_without_current_successful_reads(tmp_path, fetched_urls):
     name = "visit.md"
     unconfirmed = "The West Branch has free admission on Friday."
-    fallback = "Keep the date flexible and confirm with the box office before booking."
+    fallback = "Call the West Branch box office before booking for Friday. They can confirm whether you need a ticket."
 
     def audit(messages, tools):
         packet = _review_packet(messages, tools)
         assert packet["public_reads"] == []
         assert all(url not in json.dumps(packet) for url in (OPERATOR_URL, FAILED_URL, SEARCH_URL))
         return _review_reply([
-            {"id": block["id"], "status": "pending", "subject": "Friday admission at the West Branch",
-             "fallback": fallback}
+            {"id": block["id"], "status": "pending", "replacement": fallback}
             for block in packet["draft"] if block["required"]
         ])
 
@@ -226,7 +225,7 @@ async def test_cowork_marks_saved_advice_pending_without_current_successful_read
         assert len(provider.requests) == 7, _view(events)
         assert fetched_urls == [OPERATOR_URL, FAILED_URL]
         saved = _saved_replacement(engine, workspace, events, name)
-        assert "Needs confirmation: Friday admission at the West Branch" in saved
+        assert saved.startswith(f"# Museum visit\n\n{fallback}")
         assert fallback in saved and unconfirmed not in saved
         visible = _view(events)
         assert fallback in visible and unconfirmed not in visible

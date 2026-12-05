@@ -43,7 +43,6 @@ _REFUND = re.compile(
     r"\b(?:refund\w*|(?:return|cancellation) polic(?:y|ies)|money back)\b"
     r"|退款|退费|退票|退订|退货政策", re.IGNORECASE,
 )
-_CANCELLATION = re.compile(r"\bcancel(?:ling|lation|lations)?\b|取消|撤销", re.IGNORECASE)
 _REQUEST = re.compile(
     r"[?？]|\b(?:plans?|itinerar(?:y|ies)|plann?ing|recommend\w*|compar\w*|when|whether"
     r"|can I|should I|do I need|what time|how much|verify|check|look up|official|which day)\b"
@@ -120,23 +119,6 @@ class DecisionBlock:
     context: str = ""
     label: bool = False
     markdown_cell: bool = False
-
-
-def decision_topic(block: DecisionBlock, *, chinese: bool) -> str:
-    """Name the kind of unresolved condition without repeating the draft claim."""
-    cues = f"{block.text} {block.context}"
-    for pattern, zh, en in (
-        (_REFUND, "退款条件", "refund terms"),
-        (_CANCELLATION, "取消条件", "cancellation terms"),
-        (_PRICE, "价格或收费条件", "the price or fee"),
-        (_COST, "费用条件", "the cost"),
-        (_ACCESS_RULE, "开放时间", "opening hours"),
-        (_ACCESS, "入场或预约条件", "admission or booking terms"),
-        (_ACTION, "行程安排", "the itinerary"),
-    ):
-        if pattern.search(cues):
-            return zh if chinese else en
-    return "适用条件" if chinese else "the applicable conditions"
 
 
 _HEADINGS = {f"h{level}" for level in range(1, 7)}
@@ -319,6 +301,7 @@ _MARKDOWN_PREFIX = re.compile(r"[ \t]*(?:>[ \t]*)*(?:(?:#{1,6}|[-*+]|\d+[.)])[ \
 _MARKDOWN_HEADING = re.compile(r"#{1,6}[ \t]+$")
 _TABLE_TOKEN = re.compile(r"\\.|(?P<pipe>\|)")
 _TABLE_DIVIDER = re.compile(r":?-{3,}:?")
+_OMIT_HTML_START = re.compile(r"<(p|li|h[1-6])(?:\s+[^<>]*)?>\s*\Z", re.IGNORECASE)
 
 
 def _markdown_cells(line: str) -> tuple[bool, list[tuple[int, int]]]:
@@ -409,7 +392,7 @@ def collect_blocks(text: str, *, html: bool, prefix: str) -> tuple[DecisionBlock
 
 
 def render_changes(text: str, blocks: tuple[DecisionBlock, ...], replacements: dict[str, str], *, html: bool) -> str:
-    """Apply plain-text replacements by block ID, preserving the rest of the source."""
+    """Apply plain-text corrections or omit unchecked blocks, preserving surrounding structure."""
     if replacements.keys() - {block.id for block in blocks}:
         raise ValueError("Decision replacement refers to an unknown block")
     output: list[str] = []
@@ -417,17 +400,28 @@ def render_changes(text: str, blocks: tuple[DecisionBlock, ...], replacements: d
     for block in blocks:
         if block.id not in replacements:
             continue
-        if not previous <= block.start < block.end <= len(text):
+        start, end = block.start, block.end
+        if not previous <= start < end <= len(text):
             raise ValueError("Invalid decision block range")
         value = replacements[block.id].strip()
         if not value:
-            raise ValueError("Decision replacement must contain text")
-        if html:
+            if html:
+                # Remove the wrapper only when this is its entire visible content.
+                window = max(previous, start - 1_024)
+                opening = _OMIT_HTML_START.search(text[window:start])
+                closing = re.match(rf"\s*</{opening[1]}\s*>", text[end:], re.IGNORECASE) if opening else None
+                if opening and closing:
+                    start, end = window + opening.start(), end + closing.end()
+            elif not block.markdown_cell:
+                start = max(previous, text.rfind("\n", 0, start) + 1)
+                newline = text.find("\n", end)
+                end = len(text) if newline == -1 else newline + 1
+        elif html:
             value = escape(value)
         elif len(value.splitlines()) != 1:
             raise ValueError("Decision replacement must fit the original line")
         elif block.markdown_cell:
             value = re.sub(r"[\\|]", lambda match: "\\" + match[0], value)
-        output.extend((text[previous:block.start], value))
-        previous = block.end
+        output.extend((text[previous:start], value))
+        previous = end
     return "".join((*output, text[previous:]))

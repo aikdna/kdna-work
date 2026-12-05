@@ -1,5 +1,5 @@
 import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { summarizeToolActions, toolPresentation } from "../toolPresentation";
+import { summarizeToolActions, toolPresentation, type ToolActionCategory } from "../toolPresentation";
 import { useTranslation } from "react-i18next";
 import type { PersonalMemorySaveResult } from "../api";
 import {
@@ -383,8 +383,8 @@ function OperationDetails({ name, args, preview, action }: { name: string; args:
   </>;
 }
 
-function StepRow({ tool, approval, replySessionId, onOpenBrowser }: {
-  tool: ToolItem; approval?: ApprovalItem; replySessionId?: string; onOpenBrowser?: () => void;
+function StepRow({ tool, approval, replySessionId, onOpenBrowser, publicOnly }: {
+  tool: ToolItem; approval?: ApprovalItem; replySessionId?: string; onOpenBrowser?: () => void; publicOnly?: boolean;
 }) {
   const { t } = useTranslation();
   const presentation = toolPresentation(tool.name, tool.args, tool.status, tool.phase);
@@ -393,13 +393,13 @@ function StepRow({ tool, approval, replySessionId, onOpenBrowser }: {
   const isBrowserTool = tool.name.startsWith("browser_");
   const replyId = artifactReplyIdOf(tool.artifactReplyId);
   const artifactReply = replySessionId ? { sessionId: replySessionId, replyId: replyId ?? null } : undefined;
-  const files = toolArtifactPaths(tool, artifactReply?.replyId);
+  const files = publicOnly && !artifactReply?.replyId ? [] : toolArtifactPaths(tool, artifactReply?.replyId);
   return <div className="operation-row" data-testid="turn-step">
     <span className={"operation-state " + (warning ? "text-danger" : running ? "text-accent" : "text-faint")}>
       {running ? <span className="spinner" data-testid="step-running" /> : <span aria-hidden="true">{presentation.state === "completed" ? "✓" : "·"}</span>}
     </span>
     <div className="operation-content">
-      <LineText line={presentation.action} />
+      <LineText line={publicOnly ? { pre: presentation.categoryLabel } : presentation.action} />
       <span className={"operation-status " + (warning ? "text-danger" : "text-faint")}>{presentation.stateLabel}</span>
       {approval && <ApprovalChip resolved={approval.resolved} />}
       {files.map(path => <ArtifactChip key={path} path={path} title={path.split("/").pop() || path} artifactReply={artifactReply} />)}
@@ -414,20 +414,20 @@ function StepRow({ tool, approval, replySessionId, onOpenBrowser }: {
         </button>
       )}
       {!!tool.standingRule && <span className="text-micro px-1.5 rounded-full bg-tealSoft text-tealInk" data-testid="tool-standing-rule"
-        title={t("transcript.standingRuleTitle", {rule:tool.standingRule})}>{t("transcript.autoAllowed")}</span>}
+        title={publicOnly ? undefined : t("transcript.standingRuleTitle", {rule:tool.standingRule})}>{t("transcript.autoAllowed")}</span>}
       {!!tool.hidden && <span className="text-micro text-warnInk" data-testid="tool-hidden-count"
         title={t("transcript.hiddenTitle")}>{t("transcript.hiddenCount", {count:tool.hidden})}</span>}
     </div>
-    <OperationDetails name={tool.name} args={tool.args} preview={tool.preview} action={presentation.text} />
+    {!publicOnly && <OperationDetails name={tool.name} args={tool.args} preview={tool.preview} action={presentation.text} />}
   </div>;
 }
 
-function AskRow({ approval }: { approval: ApprovalItem }) {
+function AskRow({ approval, publicOnly }: { approval: ApprovalItem; publicOnly?: boolean }) {
   const presentation = toolPresentation(approval.name, approval.args);
   return <div className="operation-row" data-testid="turn-ask">
     <span className="operation-state text-faint">·</span>
-    <div className="operation-content"><LineText line={presentation.action} /><ApprovalChip resolved={approval.resolved} /></div>
-    <OperationDetails name={approval.name} args={approval.args} action={presentation.text} />
+    <div className="operation-content"><LineText line={publicOnly ? { pre: presentation.categoryLabel } : presentation.action} /><ApprovalChip resolved={approval.resolved} /></div>
+    {!publicOnly && <OperationDetails name={approval.name} args={approval.args} action={presentation.text} />}
   </div>;
 }
 
@@ -518,9 +518,17 @@ function isTurnBoundary(item: Item) {
   return item.kind === "user" || item.kind === "connector";
 }
 
+function isUnconfirmedDraft(item: Item) {
+  return item.kind === "user" && item.delivery === "unconfirmed";
+}
+
 function currentTurnStart(items: Item[]) {
   let index = items.length;
-  while (index > 0 && !isTurnBoundary(items[index - 1])) index--;
+  while (index > 0) {
+    const item = items[index - 1];
+    if (isTurnBoundary(item) && !isUnconfirmedDraft(item)) break;
+    index--;
+  }
   return index;
 }
 
@@ -536,7 +544,7 @@ function conversationNotice(item: Item) {
 // Legacy history has no end marker. An anchored reply is final only once the session is
 // settled and there is no later operation, unanswered request or terminal warning in its turn.
 function completedTurns(items: Item[], live: boolean, compactWithoutAnswer: boolean) {
-  const anchors = items.flatMap((item, index) => isTurnBoundary(item) ? [index] : []);
+  const anchors = items.flatMap((item, index) => isTurnBoundary(item) && !(compactWithoutAnswer && isUnconfirmedDraft(item)) ? [index] : []);
   return new Map(anchors.flatMap((start, index): [number, CompletedTurn][] => {
     const end = anchors[index + 1] ?? items.length;
     if (live && end === items.length) return [];
@@ -545,7 +553,8 @@ function completedTurns(items: Item[], live: boolean, compactWithoutAnswer: bool
     let answer = turn.length - 1;
     while (answer >= 0) {
       const item = turn[answer];
-      if (!conversationNotice(item) && !(item.kind === "notice" && item.tone === "info")) break;
+      if (!conversationNotice(item) && !(item.kind === "notice" && item.tone === "info") &&
+          !(compactWithoutAnswer && isUnconfirmedDraft(item))) break;
       answer--;
     }
     const final = turn[answer];
@@ -616,7 +625,7 @@ function ProcessDisclosure({ label, children, step = false, testId, narration }:
   );
 }
 
-function SettledRequestRow({ item }: { item: SettledRequest }) {
+function SettledRequestRow({ item, publicOnly }: { item: SettledRequest; publicOnly?: boolean }) {
   const { t } = useTranslation();
   if (item.kind === "question") {
     const answers = item.questions?.length && item.resolved ? groupedAnswers(item.questions, item.resolved) : undefined;
@@ -636,8 +645,8 @@ function SettledRequestRow({ item }: { item: SettledRequest }) {
   </div>;
   return <div className="turn-process-record">
     <p>{t(item.resolved === "granted" ? "access.grantedFolder" : "access.declinedFolder")}</p>
-    {item.path && <p>{item.path}</p>}
-    {item.reason && <p>{item.reason}</p>}
+    {!publicOnly && item.path && <p>{item.path}</p>}
+    {!publicOnly && item.reason && <p>{item.reason}</p>}
   </div>;
 }
 
@@ -688,11 +697,11 @@ function CompletedTurnProcess({ items, replySessionId, onOpenBrowser, contextOf,
             }
             case "tool": case "approval": return item === firstOperation ? <div key={position}>
               {buildRows(operations, true).map((row, rowIndex) => row.type === "step"
-                ? <StepRow tool={row.tool} approval={row.approval} replySessionId={replySessionId} onOpenBrowser={onOpenBrowser} key={rowIndex} />
-                : <AskRow approval={row.approval} key={rowIndex} />)}
+                ? <StepRow tool={row.tool} approval={row.approval} replySessionId={replySessionId} onOpenBrowser={onOpenBrowser} publicOnly={inline} key={rowIndex} />
+                : <AskRow approval={row.approval} publicOnly={inline} key={rowIndex} />)}
             </div> : null;
-            case "notice": return <NoticeRow key={position} item={item} onRetryAnchor={false} />;
-            default: return <SettledRequestRow key={position} item={item} />;
+            case "notice": return <NoticeRow key={position} item={inline ? { ...item, detail: undefined } : item} onRetryAnchor={false} />;
+            default: return <SettledRequestRow key={position} item={item} publicOnly={inline} />;
           }
         })}
       </ProcessDisclosure>;
@@ -703,14 +712,36 @@ function CompletedTurnProcess({ items, replySessionId, onOpenBrowser, contextOf,
   return inline ? records : <ProcessDisclosure label={<>{t("transcript.completedProcess")}{time}</>}>{records}</ProcessDisclosure>;
 }
 
-export function ConversationProgress({ items, pending, compacting, streaming, reasoning, todo, running,
+const milestoneCategories = new Set<ToolActionCategory>(["readFile", "searchWeb", "readWebPage", "writeFile", "editFiles"]);
+
+function visibleWorkUpdates(turn: Item[], activeCategory?: ToolActionCategory) {
+  const notes = new Map<string, { index: number; text: string; kind: "note" }>();
+  let milestone: { index: number; text: string; kind: "milestone" } | undefined;
+  turn.forEach((item, index) => {
+    if (item.kind === "assistant" && (item.hasToolCalls ?? (turn[index + 1]?.kind === "tool"))) {
+      const text = item.text.trim();
+      if (!text) return;
+      const normalized = text.replace(/\s+/g, " ");
+      notes.delete(normalized);
+      notes.set(normalized, { index, text, kind: "note" });
+    } else if (item.kind === "tool" && item.status === "ok") {
+      const action = toolPresentation(item.name, item.args, item.status, item.phase);
+      if (action.category !== activeCategory && milestoneCategories.has(action.category)) {
+        milestone = { index, text: `${action.categoryLabel} · ${action.stateLabel}`, kind: "milestone" };
+      }
+    }
+  });
+  return [...Array.from(notes.values()).slice(-2), ...(milestone ? [milestone] : [])].sort((a, b) => a.index - b.index);
+}
+
+export function ConversationProgress({ items, pending, compacting, streaming, waitingForStart = false, todo, running,
   subagents, startedAt, connected, replySessionId, onOpenBrowser, readTrace, personalContextTrace,
   onOpenCitation, onOpenSoulTopic, soulMuted, onToggleSoulMuted }: {
   items: Item[];
   pending?: AssistantPending;
   compacting: boolean;
   streaming: string;
-  reasoning: string;
+  waitingForStart?: boolean;
   todo: TodoItem[];
   running: boolean;
   subagents: number;
@@ -726,9 +757,9 @@ export function ConversationProgress({ items, pending, compacting, streaming, re
   onToggleSoulMuted?: () => void;
 }) {
   const { t } = useTranslation();
-  if (!running && !pending && !subagents) return null;
-  const turn = items.slice(currentTurnStart(items));
-  const { current, proposed } = assistantActivity(items);
+  if (!running && !pending && !subagents && !waitingForStart) return null;
+  const turn = items.slice(currentTurnStart(items)).filter(item => !isUnconfirmedDraft(item));
+  const { current, proposed } = assistantActivity(turn);
   const latest = [...turn].reverse().find(item => (item.kind === "assistant" && item.text.trim()) ||
     (item.kind === "tool" && !["…", "unconfirmed"].includes(item.status)));
   const operation = current || proposed || (latest?.kind === "tool" ? latest : undefined);
@@ -737,33 +768,44 @@ export function ConversationProgress({ items, pending, compacting, streaming, re
   let operationLabel: string | undefined;
   if (presentation) {
     const searchingForTools = presentation.category === "searchTools";
-    const action = operation?.name === "todo_write" && plan ? plan.content : presentation.text;
+    const action = operation?.name === "todo_write" && plan ? plan.content : presentation.categoryLabel;
     if (presentation.state === "running" && !searchingForTools) operationLabel = action;
     else if (presentation.state === "proposed" && !searchingForTools) operationLabel = `${presentation.stateLabel} · ${action}`;
     else if (["failed", "declined", "blocked", "interrupted"].includes(presentation.state)) {
-      operationLabel = `${presentation.stateLabel} · ${searchingForTools ? presentation.categoryLabel : presentation.text}`;
+      operationLabel = `${presentation.stateLabel} · ${presentation.categoryLabel}`;
     } else operationLabel = t("assistantDesk.preparingNext");
   }
   const label = pending ? t(pending === "question" ? "assistantDesk.answerNeeded" : pending === "planreq"
     ? "assistantDesk.planDecisionNeeded" : "assistantDesk.permissionNeeded")
     : !connected ? t("composer.globalRunningDisconnected")
+    : waitingForStart ? t("tasks.sending")
     : compacting ? t("app.compacting")
     : ((current || proposed) && operationLabel) || (streaming.trim() ? t("assistantDesk.replying") : "")
-      || (latest?.kind === "assistant" ? latest.text.trim() : operationLabel)
+      || operationLabel || (latest?.kind === "assistant" ? t("assistantDesk.preparingNext") : "")
       || plan?.content || t("transcript.waitingAgent");
   const process = turn.filter((item): item is ProcessItem => !isTurnBoundary(item) && !pendingRequest(item)
     && !conversationNotice(item) && !(item.kind === "notice" && item.tone === "warn")
     && !(item.kind === "tool" && item.name === "todo_write"));
-  const details = (process.length > 0 || reasoning || readTrace || personalContextTrace) ? <>
+  const hasReadEvidence = readTrace && (readTrace.mode === "auto" || readTrace.assets.length > 0);
+  const hasPersonalEvidence = personalContextTrace && (personalContextTrace.memory_count > 0 || personalContextTrace.soul_active ||
+    personalContextTrace.soul_topic_count > 0 || personalContextTrace.ephemeral);
+  const details = (process.length > 0 || hasReadEvidence || hasPersonalEvidence) ? <>
     {process.length > 0 && <CompletedTurnProcess items={process} replySessionId={replySessionId}
       contextOf={() => null} context={null} changes={null} measuredMs={null} onOpenBrowser={onOpenBrowser} inline />}
-    {reasoning && <ThinkingBlock text={reasoning} />}
     <PersonalContextPills trace={personalContextTrace} onOpenSoulTopic={onOpenSoulTopic}
       soulMuted={soulMuted} onToggleSoulMuted={onToggleSoulMuted} />
     <ReadTraceDisclosure trace={readTrace} onOpenCitation={onOpenCitation} />
   </> : undefined;
-  return <TurnProgress todo={todo} running={running} subagents={subagents} startedAt={startedAt}
-    connected={connected} label={label.replace(/\s+/g, " ")} details={details} />;
+  const updates = running ? visibleWorkUpdates(turn, current || proposed ? presentation?.category : undefined) : [];
+  return <div className="conversation-progress">
+    {updates.length > 0 && <ol className="conversation-progress-updates" data-testid="turn-progress-updates">
+      {updates.map(update => <li key={update.index} className={update.kind === "milestone" ? "conversation-progress-milestone" : undefined}>
+        {update.text}
+      </li>)}
+    </ol>}
+    <TurnProgress todo={todo} running={running} subagents={subagents} startedAt={startedAt}
+      connected={connected} label={label.replace(/\s+/g, " ")} details={details} />
+  </div>;
 }
 
 interface Props {
@@ -775,7 +817,7 @@ interface Props {
   // (owner report 2026-07-13). The answer bubble appears once, when the turn ends.
   running?: boolean;
   activity?: { pending?: AssistantPending; compacting: boolean; streaming: boolean };
-  workProgress?: { pending: boolean };
+  workProgress?: { pending: boolean; overview?: ReactNode };
   projectRecord?: boolean;
   // Sub-threshold streamed text (streamGate mode "quiet") — handed to the live turn group.
   streamingText?: string;
@@ -1312,7 +1354,9 @@ export function Transcript({
   const { t } = useTranslation();
   const singleActivity = !!activity || !!projectRecord;
   const workInFlight = !!workProgress && !!running;
-  const liveStart = workInFlight ? currentTurnStart(items) : items.length;
+  const activeTurnStart = currentTurnStart(items);
+  const liveStart = workInFlight ? activeTurnStart : items.length;
+  const overview = workProgress?.overview;
   const tail = items[items.length - 1];
   const showLiveAnswer = workInFlight && !workProgress?.pending && tail?.kind === "assistant"
     && tail.hasToolCalls === false && !!tail.text.trim();
@@ -1321,7 +1365,7 @@ export function Transcript({
   // Project execution records retain their chronological inspection layout.
   const completed = projectRecord ? new Map<number, CompletedTurn>()
     : completedTurns(items, !!running || !!activity?.pending || workInFlight, !!workProgress);
-  const blocks: Array<{ turn: TurnItem[]; turnIndex: number } | { narration: AssistantItem } |
+  const blocks: Array<{ overview: ReactNode } | { turn: TurnItem[]; turnIndex: number } | { narration: AssistantItem } |
     { settled: ProcessItem[]; turnIndex: number } | {
     item: Item; i: number; turnIndex?: number; completed?: CompletedTurn;
   }> = [];
@@ -1331,6 +1375,7 @@ export function Transcript({
   let currentTurn = 0;
   let fallbackTurn = 0;
   let completedTurn: CompletedTurn | undefined;
+  if (overview && activeTurnStart === 0) blocks.push({ overview });
   const turnActivity = () => {
     const existing = activityByTurn.get(currentTurn);
     if (existing) return existing;
@@ -1371,11 +1416,17 @@ export function Transcript({
     }
   };
   items.forEach((item, i) => {
+    if (workProgress && isUnconfirmedDraft(item)) {
+      flush();
+      blocks.push({ item, i });
+      return;
+    }
     if (i >= liveStart && !(showLiveAnswer && item === tail) && !conversationNotice(item)
       && !(item.kind === "notice" && item.tone === "warn")) return;
     if (isTurnBoundary(item)) {
       flush();
       blocks.push({ item, i });
+      if (overview && i + 1 === activeTurnStart) blocks.push({ overview });
       currentTurn += 1;
       completedTurn = completed.get(i);
       if (completedTurn?.answerIndex === -1) blocks.push({ settled: completedTurn.process, turnIndex: currentTurn });
@@ -1473,6 +1524,7 @@ export function Transcript({
   return (
     <div className="transcript" key={sessionId}>
       {blocks.map((block, bi) => {
+        if ("overview" in block) return <div className="transcript-turn-overview" key="work-overview">{block.overview}</div>;
         if ("settled" in block) {
           const deliveries = boundDeliveries(replySessionId ? block.settled : []);
           return <div className="completed-turn" key={bi}>
@@ -1649,7 +1701,7 @@ export function Transcript({
                     </span>
                   )}
                 </div>}
-                {item.reasoning && <ThinkingBlock text={item.reasoning} />}
+                {!workInFlight && item.reasoning && <ThinkingBlock text={item.reasoning} />}
                 <PersonalContextPills
                   trace={item.personalContextTrace}
                   onOpenSoulTopic={onOpenSoulTopic}

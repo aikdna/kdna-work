@@ -474,14 +474,8 @@ export function App() {
     streamingRef.current = typeof value === "function" ? value(streamingRef.current) : value;
     setStreamingState(streamingRef.current);
   };
-  // The turn's live thinking text (reasoning_delta events) — same ref-mirror pattern.
-  // Folded onto the assistant item when the message finalizes; cleared on turn_start.
-  const [reasoningStream, setReasoningStreamState] = useState("");
+  // Keep the streamed reasoning for the terminal message without repainting the running transcript.
   const reasoningRef = useRef("");
-  const setReasoningStream = (value: string) => {
-    reasoningRef.current = value;
-    setReasoningStreamState(value);
-  };
   const [todo, setTodo] = useState<TodoItem[]>([]);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [sessionListOwner, setSessionListOwner] = useState<string | null>(null);
@@ -2612,7 +2606,7 @@ export function App() {
         const thinking = reasoningRef.current;
         if (!partial && !thinking) return;
         setStreaming("");
-        setReasoningStream("");
+        reasoningRef.current = "";
         setItems((p) => [
           ...p,
           withTurnKdna({
@@ -2677,7 +2671,7 @@ export function App() {
             setRenderedConversation({owner:sessionRefreshOwner,sid:sessionId});
             setItems(restored);setUsage(applyCachedSessionLimits(sessionId, usageFromMessages(d.snapshot.messages)));setRunning(d.snapshot.running);
             reading.snapshotReady(draftOwner,sessionId);
-            setStreaming("");setReasoningStream("");setCompacting(false);
+            setStreaming("");reasoningRef.current = "";setCompacting(false);
             const plan=[...restored].reverse().find(item=>item.kind==="tool"&&item.name==="todo_write"&&item.status==="ok");
             setTodo(plan?.kind==="tool"?normalizeTodos(plan.args?.todos??plan.args?.items??[]):[]);
           }
@@ -2721,7 +2715,7 @@ export function App() {
             ? { ...current, started: true, receipt: d.work_judgment ?? current.receipt } : current);
           turnClock.start();
           setStreaming("");
-          setReasoningStream("");
+          reasoningRef.current = "";
           setKdnaTurnNonce((n) => n + 1);
           // Per-turn attribution: the backend tells us exactly which judgment this
           // engine carries (injected at build time). The pulse must NOT fire on a
@@ -2772,7 +2766,7 @@ export function App() {
           setStreaming((s) => s + (d.text || ""));
           break;
         case "reasoning_delta":
-          setReasoningStream(reasoningRef.current + (d.text || ""));
+          reasoningRef.current += d.text || "";
           break;
         case "assistant_message": {
           if (d.usage) setUsage((u) => addTurnUsage(u, d.usage));
@@ -2821,7 +2815,7 @@ export function App() {
             setItems((p) => [...p, answer]);
           }
           setStreaming(""); // finalized into items (or empty tool-only turn)
-          setReasoningStream("");
+          reasoningRef.current = "";
           break;
         }
         case "tool_proposed":
@@ -3731,7 +3725,7 @@ export function App() {
     // start empty together, rather than temporarily borrowing the previous conversation.
     setItems([]); setUsage(emptyUsage()); setSessionInbox([]); setPromptError(null);
     setRenderedConversation(null); setHistoryOpen(false);
-    setReasoningStream(""); setCompacting(false);
+    reasoningRef.current = ""; setCompacting(false);
     turnKdnaRef.current=null; setTurnKdna(null); setKdnaPerTurnKnown(false);
     turnTiming.clear();
     setTodo([]);
@@ -4216,7 +4210,7 @@ export function App() {
     selectSession(task.session_id, task.session_workspace, task.session_agent || "code");
   };
 
-  const idle = items.length === 0 && !streaming;
+  const idle = !running && items.length === 0 && !streaming;
   // The current member/task pointer is the only source for the employee stream.
   // Re-entering a member also reloads their history; a missing pointer is not a
   // license to display or send into the previous person's conversation.
@@ -4759,6 +4753,17 @@ export function App() {
   const lastConversationItem = items[items.length - 1];
   const showingLiveWorkAnswer = compactWorkTurn && !assistantPending && (liveStreamMode === "answer" ||
     (lastConversationItem?.kind === "assistant" && lastConversationItem.hasToolCalls === false && !!lastConversationItem.text.trim()));
+  const waitingForWorkStart = !running && lastConversationItem?.kind === "user" && lastConversationItem.delivery === "sending";
+  const workOverview = regularWorkSessionSurface && !showingLiveWorkAnswer &&
+    (compactWorkTurn || waitingForWorkStart || subagentsRunning > 0) ? (
+      <ConversationProgress key={`${sessionId}:${turnStartedAt ?? "restored"}`}
+        items={items} pending={assistantPending} compacting={compacting} waitingForStart={waitingForWorkStart}
+        streaming={liveStreamMode === "hold" ? "" : streaming} todo={running ? todo : []} running={running}
+        subagents={subagentsRunning} startedAt={turnStartedAt} connected={connected}
+        replySessionId={replyArtifactSession || undefined} onOpenBrowser={() => focusRailTab("browser")}
+        readTrace={liveReadTrace} personalContextTrace={livePersonalContextTrace} onOpenCitation={openCitationInReader}
+        onOpenSoulTopic={openSoulScreen} soulMuted={soulMuted} onToggleSoulMuted={toggleSoulMuted} />
+    ) : undefined;
   const autoJudgmentTrace = workJudgment?.started && liveReadTrace?.mode === "auto" ? liveReadTrace : undefined;
   const showAutoJudgmentTrace = !!autoJudgmentTrace && !workJudgment?.receipt;
   const currentStopInConversation = surface === "session" && (railHidden || !railMaximized) && running &&
@@ -5751,7 +5756,7 @@ export function App() {
                       void selectSession(activeOpeningHistory.ticket.sessionId,activeOpeningHistory.workspace,activeOpeningHistory.agent);
                   }}>{t("common.retry")}</button>}
                 </div>
-              ) : idle && !hasCurrentResponse ? (
+              ) : idle && !hasCurrentResponse && !workOverview ? (
                 assistantConversation ? (
                   <AssistantWelcome
                     name={assistant.snapshot?.identity?.name}
@@ -5800,7 +5805,7 @@ export function App() {
                       promptSession, (socket, identity) => socket.approve(decision, identity))}
                     running={running}
                     activity={assistantConversation ? { pending: assistantPending, compacting, streaming: !!streaming } : undefined}
-                    workProgress={regularWorkSessionSurface ? { pending: !!assistantPending } : undefined}
+                    workProgress={regularWorkSessionSurface ? { pending: !!assistantPending, overview: workOverview } : undefined}
                     onRetry={retry}
                     sessionId={sessionId}
                     replyArtifacts={!!replyArtifactSession}
@@ -5898,29 +5903,6 @@ export function App() {
                   {t("app.jumpToLatest")}
                 </button>
               </div>
-            )}
-
-            {regularWorkSessionSurface && !showingLiveWorkAnswer && (compactWorkTurn || subagentsRunning > 0) && (
-              <ConversationProgress key={`${sessionId}:${turnStartedAt ?? "restored"}`}
-                items={items}
-                pending={assistantPending}
-                compacting={compacting}
-                streaming={liveStreamMode === "hold" ? "" : streaming}
-                reasoning={reasoningStream}
-                todo={running ? todo : []}
-                running={running}
-                subagents={subagentsRunning}
-                startedAt={turnStartedAt}
-                connected={connected}
-                replySessionId={replyArtifactSession || undefined}
-                onOpenBrowser={() => focusRailTab("browser")}
-                readTrace={liveReadTrace}
-                personalContextTrace={livePersonalContextTrace}
-                onOpenCitation={openCitationInReader}
-                onOpenSoulTopic={openSoulScreen}
-                soulMuted={soulMuted}
-                onToggleSoulMuted={toggleSoulMuted}
-              />
             )}
 
             {abandonPending?.sessionId === sessionId && (!employeeSurface || employeeSessionReady) ? (

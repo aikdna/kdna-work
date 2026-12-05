@@ -52,15 +52,16 @@ def test_branch_and_date_corrections_reach_the_schedule_budget_and_checklist():
     assert (review.verified, review.pending) == (4, 0)
     assert set(review.cited_sources) == {east, west}
     changed = revised_surface(itinerary, review)
-    plan, marker, sources = changed.partition('<section aria-label="本轮核对依据">')
+    plan, marker, sources = changed.partition('<details><summary>参考来源</summary>')
     assert marker
     assert '<p class="route">' in changed
     assert "<table><tr><td>费用</td><td>" in changed
     assert "<ul><li>" in changed
     assert plan.count("3月12日桂桥博物馆东馆闭馆。") == 2
     assert west.text in plan
-    assert f'{east.text.splitlines()[0]} · <a href="{east.url}"' in sources
-    assert f'{west.text} · <a href="{west.url}"' in sources
+    assert f'<a href="{east.url}"' in sources
+    assert f'<a href="{west.url}"' in sources
+    assert "3月12日桂桥博物馆东馆闭馆。" not in sources
     assert sources.endswith("</body></html>")
     assert "桂桥博物馆西馆特展免费入场" not in changed
     assert "预订桂桥博物馆东馆门票" not in changed
@@ -99,14 +100,16 @@ def test_verification_requires_a_reviewable_quote_from_the_cited_read(source_id,
     assert review.verified == 0
     assert review.cited_sources == ()
     notice = handoff(draft, review, applied=False)
-    assert "待核" in notice
+    assert "还不能给你一个可靠的建议" in notice
     assert "特展免费入场" not in notice
 
 
 def test_refund_check_preserves_confirmed_store_policy_and_gives_a_seller_alternative():
     store_claim = "Pine Store purchases qualify for a refund within 10 days."
     seller_claim = "The outside retailer's activation code qualifies for a refund."
-    reply = surface_from_text(f"{store_claim}\n{seller_claim}", prefix="reply-")
+    opening = "Start with the order you placed directly with Pine Store."
+    fallback = "For the activation code, ask the seller with your receipt before counting on a refund."
+    reply = surface_from_text(f"{opening}\n\n{store_claim}\n{seller_claim}", prefix="reply-")
     checklist = surface_from_text(
         f"# Order checklist\n- {store_claim}\n- {seller_claim}\n",
         prefix="file-",
@@ -127,8 +130,7 @@ def test_refund_check_preserves_confirmed_store_policy_and_gives_a_seller_altern
                 checks.append({
                     "id": block.id,
                     "status": "pending",
-                    "subject": "the outside retailer's eligibility rules",
-                    "fallback": "contact the seller with the receipt before counting on a refund",
+                    "replacement": fallback,
                 })
 
     review = verify_review(json.dumps({"checks": checks}), draft)
@@ -137,33 +139,33 @@ def test_refund_check_preserves_confirmed_store_policy_and_gives_a_seller_altern
     assert (review.verified, review.pending) == (2, 2)
     changed = revised_surface(checklist, review)
     assert f"- {store_claim}" in changed
-    assert "- Needs confirmation: the outside retailer's eligibility rules." in changed
-    assert "contact the seller with the receipt" in changed
+    assert f"- {fallback}" in changed
     assert seller_claim not in changed
-    assert f"{store_claim} · [S1]({source.url})" in changed
+    assert f"[store.example]({source.url})" in changed
     notice = handoff(draft, review, applied=True)
     assert "https://store.example/refunds" in notice
     assert "artifact:refund%20checklist.md" in notice
     assert seller_claim not in notice
+    assert notice.startswith(opening)
+    assert "Needs confirmation" not in notice
 
 
 def test_invalid_citation_leaves_the_other_checked_decision_usable():
     confirmed = "The ferry operator offers a refund within 14 days."
     unproven = "The outside ticket seller offers free cancellations."
-    artifact = surface_from_text(f"{confirmed}\n{unproven}", prefix="file-", path="bookings.md")
+    artifact = surface_from_text(f"# Your bookings\n\n- {confirmed}\n- {unproven}\n", prefix="file-", path="bookings.md")
     reply = surface_from_text("Open the checklist for both bookings.", prefix="reply-")
     source = SourceRead("S1", "https://ferry.example/refunds", confirmed)
     draft = ReviewDraft("Can I get a refund?", (reply, artifact), {source.id: source})
     report = {"checks": [
-        {"id": artifact.blocks[0].id, "status": "verified", "source_id": "S1", "quote": confirmed},
-        {"id": artifact.blocks[1].id, "status": "verified", "source_id": "S1", "quote": unproven},
+        {"id": artifact.blocks[1].id, "status": "verified", "source_id": "S1", "quote": confirmed},
+        {"id": artifact.blocks[2].id, "status": "verified", "source_id": "S1", "quote": unproven},
     ]}
     checked = verify_review(json.dumps(report), draft)
     assert checked.complete and (checked.verified, checked.pending) == (1, 1)
     saved = revised_surface(artifact, checked)
     assert confirmed in saved and unproven not in saved
-    assert "Needs confirmation: cancellation terms." in saved
-    assert "start with the options that have a checked source" in saved
+    assert saved.startswith(f"# Your bookings\n\n- {confirmed}\n\nSources\n")
 
 
 def test_one_sellers_policy_does_not_verify_an_aside_about_other_sellers():
@@ -178,7 +180,7 @@ def test_one_sellers_policy_does_not_verify_an_aside_about_other_sellers():
     assert checked.complete and checked.pending == 1
     result = handoff(draft, checked, applied=True)
     assert official in result and next_step in result
-    assert "待向负责机构确认" in result and aside not in result
+    assert "待向负责机构确认" not in result and aside not in result
 
 
 def test_numbered_alternatives_and_extra_admission_need_their_own_evidence():
@@ -199,6 +201,21 @@ def test_numbered_alternatives_and_extra_admission_need_their_own_evidence():
         assert checked.complete is expected
         if expected:
             assert checked.cited_sources == (east, west)
+
+
+def test_single_current_offer_does_not_cover_earlier_items_in_a_list():
+    rule = "河湾馆周二购票可参观码头故事。展期内不开放其他展厅。"
+    claim = "周二参观常设的船模馆、木作展厅，以及购票参观《码头故事》。"
+    reply = surface_from_text(claim, prefix="reply-")
+    source = SourceRead("S1", "https://museum.example/current", rule)
+    draft = ReviewDraft("周二可以买票去看哪些展览？", (reply,), {source.id: source})
+    row = {"id": reply.blocks[0].id, "status": "verified", "source_id": source.id, "quote": rule}
+
+    assert not verify_review(json.dumps({"checks": [row]}), draft).complete
+    row["replacement"] = "周二可以买票去河湾馆看《码头故事》。这段时间其他展厅不开放。"
+    checked = verify_review(json.dumps({"checks": [row]}), draft)
+    assert checked.complete
+    assert handoff(draft, checked, applied=True).startswith("周二可以买票去河湾馆看《码头故事》。")
 
 
 @pytest.mark.parametrize(
@@ -223,13 +240,12 @@ def test_incomplete_review_exposes_a_draft_without_repeating_unchecked_advice(re
             checks = [{
                 "id": reply.blocks[0].id,
                 "status": "pending",
-                "subject": "东馆开放时间",
-                "fallback": "先在河边公园散步",
+                "replacement": "东馆的周二开放时间还没查到。想现在定行程，可以先安排河边散步。",
             }]
         elif result_type.startswith("false-context"):
             checks = [{"id": block.id, "status": "context"} for surface in draft.surfaces for block in surface.blocks]
         elif result_type == "no-alternative":
-            checks = [{"id": block.id, "status": "pending", "subject": "东馆开放时间"}
+            checks = [{"id": block.id, "status": "pending"}
                       for surface in draft.surfaces for block in surface.blocks]
         raw = json.dumps({"checks": checks})
 
@@ -239,6 +255,6 @@ def test_incomplete_review_exposes_a_draft_without_repeating_unchecked_advice(re
     assert review.verified == 0
     assert review.cited_sources == ()
     notice = handoff(draft, review, applied=False)
-    assert "打开待核草稿" in notice
+    assert "查看草稿" in notice
     assert "artifact:itinerary.html" in notice
     assert recommendation not in notice
