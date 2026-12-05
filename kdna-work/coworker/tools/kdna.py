@@ -297,7 +297,22 @@ _CREATE_SCHEMA = {
                             "boundaries": {"type": "string"},
                             "exceptions": {"type": "array", "items": {"type": "object"}},
                             "misuse": {"type": "array", "items": {"type": "string"}},
-                            "reasons": {"type": "array"},
+                            "reasons": {
+                                "type": "array",
+                                "items": {
+                                    "anyOf": [
+                                        {"type": "string"},
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "statement": {"type": "string"},
+                                                "role": {"type": "string", "enum": sorted(_authoring.REASON_ROLES)},
+                                            },
+                                            "required": ["statement"],
+                                        },
+                                    ],
+                                },
+                            },
                             "source_refs": {"type": "array", "items": {"type": "string"}},
                             "example": {"type": "object"},
                         },

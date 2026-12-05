@@ -296,6 +296,19 @@ def test_sanitize_schema_strips_unsupported_keys():
     assert cleaned["required"] == ["items"]
 
 
+def test_kdna_create_declares_typed_reason_items_to_gemini():
+    from coworker.tools.kdna import _CREATE_SCHEMA
+
+    declaration, = convert_tools([_CREATE_SCHEMA])[0]["function_declarations"]
+    judgment = declaration["parameters"]["properties"]["judgments"]["items"]
+    reason = judgment["properties"]["reasons"]["items"]
+    plain, structured = reason["anyOf"]
+    assert plain == {"type": "string"}
+    assert structured["type"] == "object"
+    assert structured["required"] == ["statement"]
+    assert structured["properties"]["statement"]["type"] == "string"
+
+
 # -- complete() ----------------------------------------------------------------------
 
 
