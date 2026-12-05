@@ -71,6 +71,43 @@ def test_batch_sends_only_the_displayed_queries_and_validates_before_searching()
     assert fake.calls == []
 
 
+@pytest.mark.parametrize("query", ["public hours", ["public hours", "no matches"]])
+def test_auto_wikipedia_fallback_keeps_results_with_a_leads_only_notice(query):
+    class RegionalSearch(FakeProvider):
+        name = "bing"
+
+        def search(self, query, max_results=5):
+            if query == "official hours":
+                return [SearchResult(title="Official hours", url="https://example.org/hours", snippet="Published notices.")]
+            return []
+
+    class Encyclopedia(FakeProvider):
+        name = "wikipedia"
+
+        def search(self, query, max_results=5):
+            if query == "no matches":
+                return []
+            return [SearchResult(title="Reference", url="https://en.wikipedia.org/wiki/Example", snippet="Background text.")]
+
+    provider = AutoFallbackProvider(
+        exa=None, bing=RegionalSearch(), ddg=RegionalSearch(), extras=(Encyclopedia(),),
+    )
+    tool = make_web_search_tool(provider=provider)
+    result = tool(query)
+    assert next(iter(result)) == "evidence_note"
+    assert "current primary source" in result["evidence_note"]
+    entry = result["searches"][0] if isinstance(query, list) else result
+    assert entry["provider"] == "wikipedia" and entry["requested_provider"] == "auto"
+    assert entry["results"] == [{
+        "title": "Reference", "url": "https://en.wikipedia.org/wiki/Example", "snippet": "Background text.",
+    }]
+    assert entry["fallback_used"]
+    mixed = tool(["public hours", "official hours"])
+    assert "evidence_note" not in mixed
+    assert [entry["provider"] for entry in mixed["searches"]] == ["wikipedia", "bing"]
+    assert "evidence_note" not in make_web_search_tool(provider=Encyclopedia())("public hours")
+
+
 def test_tool_reports_search_errors():
     class Boom(WebSearchProvider):
         name = "boom"

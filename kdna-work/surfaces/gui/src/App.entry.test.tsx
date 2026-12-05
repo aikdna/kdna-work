@@ -789,21 +789,41 @@ describe("approval tool identity projection",()=>{
 });
 
 describe("ordinary waiting line follows current tool facts",()=>{
-  it("keeps one live status and retains the latest meaningful tool result between calls",async()=>{
+  it("replaces completed fetches and output reads with preparation until new work actually starts",async()=>{
     api.observeTranscript=true;await enter();await ready();
     const socket=api.sockets[api.sockets.length-1]!;
     const event=async(type:string,data:any={})=>act(async()=>socket.callbacks.onEvent({type,data}));
+    const progress=()=>within(screen.getByTestId("turn-progress")).getByRole("status").textContent;
     await event("turn_start",{input:"Prepare a note"});
-    expect(screen.getByText(i18n.t("transcript.waitingAgent"))).toBeTruthy();
-    await event("tool_proposed",{tool_call_id:"read-note",name:"read_file",arguments:{path:"note.txt"}});
-    expect(screen.queryByText(i18n.t("transcript.waitingAgent"))).toBeNull();
-    await event("tool_started",{tool_call_id:"read-note",name:"read_file"});
-    expect(screen.queryByText(i18n.t("transcript.waitingAgent"))).toBeNull();
+    expect(progress()).toBe(i18n.t("transcript.waitingAgent"));
+    await event("tool_proposed",{tool_call_id:"page-a",name:"web_fetch",arguments:{url:"https://zh.wikipedia.org/wiki/Qingdao"}});
+    const queuedLabel=progress();
+    await event("tool_started",{tool_call_id:"page-a",name:"web_fetch"});
+    expect(progress()).toContain("zh.wikipedia.org");
+    expect(progress()).not.toContain(i18n.t("toolPresentation.proposed"));
+    await event("tool_proposed",{tool_call_id:"page-b",name:"web_fetch",arguments:{url:"https://example.com/transit"}});
+    await event("tool_started",{tool_call_id:"page-b",name:"web_fetch"});
+    expect(progress()).toContain("example.com");
+    await event("tool_finished",{tool_call_id:"page-b",name:"web_fetch",status:"ok"});
+    expect(progress()).toContain("zh.wikipedia.org"); // The first read is still executing.
+    await event("tool_finished",{tool_call_id:"page-a",name:"web_fetch",status:"ok"});
+    expect(progress()).toBe(i18n.t("assistantDesk.preparingNext"));
+    expect(queuedLabel).toContain(i18n.t("toolPresentation.proposed"));
+    await event("tool_proposed",{tool_call_id:"spill",name:"read_tool_output",arguments:{locator:"work-output:synthetic"}});
+    await event("tool_started",{tool_call_id:"spill",name:"read_tool_output"});
+    await event("tool_finished",{tool_call_id:"spill",name:"read_tool_output",status:"ok"});
+    expect(progress()).toBe(i18n.t("assistantDesk.preparingNext"));
+
+    await event("assistant_message",{text:"The route is verified. I am putting the note together.",tool_calls:["write_file"]});
+    expect(progress()).toBe("The route is verified. I am putting the note together.");
+    await event("tool_proposed",{tool_call_id:"delivery",name:"write_file",arguments:{path:"trip.docx"}});
+    await event("tool_started",{tool_call_id:"delivery",name:"write_file"});
+    expect(progress()).toContain("trip.docx");
     await event("compacting");
-    expect(screen.getByText(i18n.t("app.compacting"))).toBeTruthy();
-    await event("tool_finished",{tool_call_id:"read-note",name:"read_file",status:"ok"});
-    expect(within(screen.getByTestId("turn-progress")).getByRole("status").textContent).toContain("note.txt");
-    expect(screen.queryByText(i18n.t("transcript.waitingAgent"))).toBeNull();
+    expect(progress()).toBe(i18n.t("app.compacting"));
+    await event("tool_finished",{tool_call_id:"delivery",name:"write_file",status:"error"});
+    expect(progress()).toContain(i18n.t("toolPresentation.failed"));
+    expect(progress()).toContain("trip.docx");
   });
   it("does not let an earlier turn's unfinished tool hide the next turn's wait",async()=>{
     api.observeTranscript=true;await enter();await ready();

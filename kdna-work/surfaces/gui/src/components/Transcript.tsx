@@ -734,10 +734,16 @@ export function ConversationProgress({ items, pending, compacting, streaming, re
   const operation = current || proposed || (latest?.kind === "tool" ? latest : undefined);
   const plan = todo.find(item => item.status === "in_progress");
   const presentation = operation && toolPresentation(operation.name, operation.args, operation.status, operation.phase);
-  const operationLabel = operation?.name === "todo_write" && plan ? plan.content : presentation &&
-    (presentation.category === "searchTools"
-      ? presentation.state === "failed" ? `${presentation.stateLabel} · ${presentation.categoryLabel}` : t("assistantDesk.preparingNext")
-      : presentation.state === "failed" ? `${presentation.stateLabel} · ${presentation.text}` : presentation.text);
+  let operationLabel: string | undefined;
+  if (presentation) {
+    const searchingForTools = presentation.category === "searchTools";
+    const action = operation?.name === "todo_write" && plan ? plan.content : presentation.text;
+    if (presentation.state === "running" && !searchingForTools) operationLabel = action;
+    else if (presentation.state === "proposed" && !searchingForTools) operationLabel = `${presentation.stateLabel} · ${action}`;
+    else if (["failed", "declined", "blocked", "interrupted"].includes(presentation.state)) {
+      operationLabel = `${presentation.stateLabel} · ${searchingForTools ? presentation.categoryLabel : presentation.text}`;
+    } else operationLabel = t("assistantDesk.preparingNext");
+  }
   const label = pending ? t(pending === "question" ? "assistantDesk.answerNeeded" : pending === "planreq"
     ? "assistantDesk.planDecisionNeeded" : "assistantDesk.permissionNeeded")
     : !connected ? t("composer.globalRunningDisconnected")
