@@ -71,7 +71,7 @@
     "coworker/roots.py": "c35f925fa4067d30aa463831558114353c7799db13272bbad136812d3728ae6e",
     "coworker/secrets.py": "0cc47e28c89aa703e9da7b9e6ce51ad9a9892f0efecb7b2621763b2a70a3394d",
     "coworker/server/app.py": "cd28994ea37c27525e3645c5b15abca71f49f511dc2f7c0c4495f85bbfbe608f",
-    "coworker/server/manager.py": "397c07330f16cd6ed7b25791c171d2967cc7abf0a887b66f61ecaa17dda5aa12",
+    "coworker/server/manager.py": "3bf3e2c04e8dd3094ea45f67893cadb21df409ed80128c426bb41813df1d9803",
     "coworker/server/run.py": "4dd6010d97627b91dc204c42e1e3de7716ad19d72bc09d5795fc81d642443ce3",
     "coworker/sessions.py": "d830658e81eab73c50e57cdfa51fa64def683c7eb49120d57790067b43522151",
     "coworker/skills/__init__.py": "8d8ee02554c1df73a7fb7978fa450a76fa96ad78a814ed5eafbb3ed0d0a96b34",

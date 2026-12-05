@@ -7719,10 +7719,11 @@ class SessionManager:
             )
             return {"ok": False, "code": code, "error": reason, "kind": kind}
 
-        account_refusal = await asyncio.to_thread(self.authorize_companion_account, device)
-        if account_refusal:
-            self._record_inbox_audit(action="frame", device_id=device.device_id, via="mobile", result=account_refusal)
-            return {"ok": False, "code": account_refusal, "kind": kind}
+        if self.requires_verified_mobile_account():
+            account_refusal = await asyncio.to_thread(self.authorize_companion_account, device)
+            if account_refusal:
+                self._record_inbox_audit(action="frame", device_id=device.device_id, via="mobile", result=account_refusal)
+                return {"ok": False, "code": account_refusal, "kind": kind}
         self.devices.touch(device.device_id)
 
         if kind == KIND_ANSWER:
