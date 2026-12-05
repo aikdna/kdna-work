@@ -151,6 +151,14 @@ test('a saved Word turn keeps its final response, exact delivery and two levels 
   await expect(page.getByTestId('turn-step')).toHaveCount(0);
   await page.screenshot({path:info.outputPath('02-steps.png'),animations:'disabled'});
 
+  const write=steps.nth(1);
+  await write.locator(':scope > summary').press('Enter');
+  const writeDetails=write.locator(':scope > .stepgroup-body');
+  await expect(writeDetails.getByText(sample.write,{exact:true})).toBeHidden();
+  await expect(writeDetails.getByTestId('turn-step')).toContainText(`写入文件 · ${sample.path}`);
+  await page.screenshot({path:info.outputPath('03-write-operations.png'),animations:'disabled'});
+  await write.locator(':scope > summary').press('Enter');
+
   const verify=steps.last().locator(':scope > summary');
   await verify.focus();
   await verify.press('Space');
@@ -179,4 +187,35 @@ test('a saved Word turn keeps its final response, exact delivery and two levels 
   expect(previewReads.some(query=>query.get('path')===sample.path && query.get('session_id')===session && query.get('reply_id')===reply)).toBe(true);
   await page.screenshot({path:info.outputPath('04-word-preview.png'),animations:'disabled'});
 });
+});
+
+test('expanded steps preserve clipped, multiline and formatted narration and its evidence', async ({page}) => {
+  await page.setViewportSize({width:634,height:900});
+  await page.addInitScript(()=>localStorage.setItem('coworker:nav-collapsed:v1','1'));
+  const clipped=`${'核对所有条目及原始材料并标注对应的出处。'.repeat(9)}末尾的出处也须查明。`;
+  const source='读到可核对的来源。';
+  await page.route('**/v1/sessions/pinned-cowork-1/messages', route=>route.fulfill({json:{messages:[
+    {role:'user',content:'核对项目材料。'},
+    {role:'assistant',content:source,read_trace:{mode:'custom',assets:[{
+      asset_id:'asset:guide',asset_version:'1.0.0',title:'核对指南',
+      read_judgment_ids:['judgment:source'],cited_judgment_ids:['judgment:source'],
+    }]}},
+    {role:'assistant',content:clipped},
+    {role:'assistant',content:'第一行。\n\n保留第二行。'},
+    {role:'assistant',content:'参阅[原文](https://example.invalid/source)，保留**加粗文本**。'},
+    {role:'assistant',content:'材料已核对。'},
+  ]}}));
+  await page.goto('/');
+  await page.getByTestId('completed-turn-process').locator(':scope > summary').click();
+  const steps=page.getByTestId('turn-process-step');
+  await expect(steps).toHaveCount(4);
+  for (const step of await steps.all()) await step.locator(':scope > summary').click();
+  const details=steps.locator(':scope > .stepgroup-body');
+  await expect(details.nth(0).getByText(source,{exact:true})).toBeHidden();
+  await expect(details.nth(0).getByTestId('read-trace-citation-card')).toBeVisible();
+  expect(await steps.nth(1).locator('.stepgroup-title').evaluate(label=>label.scrollHeight>label.clientHeight)).toBe(true);
+  await expect(details.nth(1).getByText(clipped,{exact:true})).toBeVisible();
+  await expect(details.nth(2).getByText('保留第二行。',{exact:true})).toBeVisible();
+  await expect(details.nth(3).getByRole('link',{name:'原文'})).toHaveAttribute('href','https://example.invalid/source');
+  await expect(details.nth(3).locator('strong')).toHaveText('加粗文本');
 });

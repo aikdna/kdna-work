@@ -1,10 +1,11 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { summarizeToolActions, toolPresentation } from "../toolPresentation";
 import { useTranslation } from "react-i18next";
 import type { PersonalMemorySaveResult } from "../api";
 import {
   artifactReplyIdOf,
   type ApprovalDecision,
+  type ArtifactReplyReference,
   type Item,
   type PersonalContextTrace,
   type ReadTrace,
@@ -547,18 +548,57 @@ function completedTurns(items: Item[], live: boolean) {
   }));
 }
 
-function ProcessDisclosure({ label, children, step = false, testId }: {
+type ProcessNarrationData = { text: string; artifactReply?: ArtifactReplyReference };
+
+function ProcessNarration({ text, artifactReply, labelRef }: ProcessNarrationData & { labelRef: RefObject<HTMLSpanElement> }) {
+  const record = useRef<HTMLDivElement>(null);
+  const [alreadyVisible, setAlreadyVisible] = useState(false);
+  useLayoutEffect(() => {
+    const label = labelRef.current;
+    const markdown = record.current?.firstElementChild;
+    const paragraph = markdown?.firstChild;
+    // Only an identical plain paragraph can be omitted. The rendered Markdown keeps links,
+    // formatting and multiline source available without trying to recognize their syntax here.
+    if (!label || text !== text.replace(/\s+/g, " ").trim() || markdown?.childNodes.length !== 1 ||
+        !(paragraph instanceof HTMLParagraphElement) || paragraph.childNodes.length !== 1 ||
+        paragraph.firstChild?.nodeType !== Node.TEXT_NODE || paragraph.textContent !== text) {
+      setAlreadyVisible(false);
+      return;
+    }
+    const checkLabel = () => {
+      const lineHeight = Number.parseFloat(getComputedStyle(label).lineHeight);
+      setAlreadyVisible(label.textContent === text && label.clientHeight > 0 &&
+        label.scrollHeight <= Math.min(label.clientHeight, Math.ceil(lineHeight)) && label.scrollWidth <= label.clientWidth);
+    };
+    checkLabel();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(checkLabel);
+    observer.observe(label);
+    return () => observer.disconnect();
+  }, [labelRef, text]);
+
+  return <div className="turn-process-record" ref={record} hidden={alreadyVisible}>
+    <Markdown text={text} artifactReply={artifactReply} />
+  </div>;
+}
+
+function ProcessDisclosure({ label, children, step = false, testId, narration }: {
   label: ReactNode; children: ReactNode; step?: boolean; testId?: string;
+  narration?: ProcessNarrationData;
 }) {
   const [open, setOpen] = useState(false);
+  const labelRef = useRef<HTMLSpanElement>(null);
   return (
     <details className={step ? "turn-process-step" : "stepgroup completed-turn-process"}
       data-testid={testId || (step ? "turn-process-step" : "completed-turn-process")} open={open}>
       <summary className="stepgroup-head" onClick={event => { event.preventDefault(); setOpen(value => !value); }}>
         <Icon name="chevronRight" size={12} className={"stepgroup-chevron" + (open ? " open" : "")} />
-        <span className="stepgroup-title">{label}</span>
+        <span className="stepgroup-title" ref={labelRef}>{label}</span>
       </summary>
-      {open && <div className="stepgroup-body">{children}</div>}
+      {open && <div className="stepgroup-body">
+        {narration && <ProcessNarration {...narration} labelRef={labelRef} />}
+        {children}
+      </div>}
     </details>
   );
 }
@@ -614,15 +654,17 @@ function CompletedTurnProcess({ items, replySessionId, onOpenBrowser, contextOf,
       const action = summarizeToolActions(operations).text;
       const label = narrated?.text.trim() || action || t("transcript.processRecords");
       const firstOperation = segment.find(isOperation);
-      return <ProcessDisclosure step key={index} label={label}>
+      const narration = narrated?.text ? {
+        text: narrated.text,
+        artifactReply: replySessionId ? { sessionId: replySessionId, replyId: narrated.artifactReplyId ?? null } : undefined,
+      } : undefined;
+      return <ProcessDisclosure step key={index} label={label} narration={narration}>
         {segment.map((item, position) => {
           switch (item.kind) {
-            case "assistant": return <div className="turn-process-record" key={position}>
-              {item.text && <Markdown text={item.text} artifactReply={replySessionId ? {
-                sessionId: replySessionId, replyId: item.artifactReplyId ?? null,
-              } : undefined} />}
-              {contextOf(item)}
-            </div>;
+            case "assistant": {
+              const evidence = contextOf(item);
+              return evidence && <div className="turn-process-record" key={position}>{evidence}</div>;
+            }
             case "tool": case "approval": return item === firstOperation ? <div key={position}>
               {buildRows(operations, true).map((row, rowIndex) => row.type === "step"
                 ? <StepRow tool={row.tool} approval={row.approval} replySessionId={replySessionId} onOpenBrowser={onOpenBrowser} key={rowIndex} />

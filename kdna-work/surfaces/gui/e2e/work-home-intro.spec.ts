@@ -1,4 +1,4 @@
-import {test, expect, openWorkTool } from "./fixtures";
+import {test, expect, openTurnSources, openWorkTool } from "./fixtures";
 import {assertSubpageChrome} from "./subpage-contract";
 import {installRealLibraryMock} from "./real-library-mock";
 
@@ -56,7 +56,8 @@ test("the main new-task entry can bind a judgment without replacing its text or 
   expect(users[0].judgment).toEqual(selection);
   expect(users[0].text).toBe(text.trim());
   expect(users[0].attachments).toEqual([expect.objectContaining(attachment)]);
-  await page.getByTestId("message-kdna").click();
+  const sources = await openTurnSources(page.getByTestId("completed-turn").last());
+  await sources.getByTestId("message-kdna").click();
   const reader = page.getByTestId("kdna-real-reader");
   await expect(reader.getByTestId("kdna-reader-entry-judgment")).toBeVisible();
   await reader.getByTestId("kdna-reader-entry-judgment").click();

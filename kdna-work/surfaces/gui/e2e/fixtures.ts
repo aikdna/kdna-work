@@ -1,4 +1,13 @@
-import { test as base, expect, type Page } from "@playwright/test";
+import { test as base, expect, type Locator, type Page } from "@playwright/test";
+
+export async function openTurnSources(turn: Locator) {
+  const process = turn.getByTestId("completed-turn-process");
+  const sources = turn.getByTestId("turn-process-sources");
+  await expect(process).toBeVisible();
+  if (await process.getAttribute("open") === null) await process.locator(":scope > summary").click();
+  if (await sources.getAttribute("open") === null) await sources.locator(":scope > summary").click();
+  return sources;
+}
 
 // The app-wide /ws/events socket each page opened (UX-026 toast et al.) — specs
 // push server events through it via sendAppEvent below.
