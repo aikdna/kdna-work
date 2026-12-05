@@ -792,6 +792,106 @@ describe("approval tool identity projection",()=>{
 });
 
 describe("ordinary waiting line follows current tool facts",()=>{
+  it("keeps confirmed changes to the task with public narration and leaves routine activity in the process", async () => {
+    api.realTranscript = true;
+    api.realMarkdown = true;
+    api.realInboxCard = true;
+    await enter(); await ready();
+    const socket = api.sockets[api.sockets.length - 1]!;
+    const event = (type: string, data: object = {}) => act(async () => socket.callbacks.onEvent({ type, data }));
+    const input = "Plan a Qingdao weekend";
+    const composer = within(screen.getByTestId("composer-dock-full"));
+    fireEvent.change(composer.getByRole("textbox"), { target: { value: input } });
+    fireEvent.click(composer.getByRole("button", { name: "Send" }));
+    await event("turn_start", { input, client_message_id: api.send.mock.calls[0][4] });
+    const anchor = () => screen.getByTestId("turn-anchor").nextElementSibling as HTMLElement;
+    const inConversation = () => within(anchor());
+    const updates = () => within(inConversation().getByTestId("turn-progress-updates"))
+      .getAllByRole("listitem").map(item => item.textContent);
+    const hasUpdates = () => !!inConversation().queryByTestId("turn-progress-updates");
+    const prompt = { prompt_id: "trip-preferences", prompt_kind: "question", session_id: socket.id };
+    await event("question_requested", { ...prompt, questions: [
+      { header: "Days", question: "How many days?", options: ["Three days"], allow_text: false },
+      { header: "Party", question: "Who is going?", options: ["Two adults"], allow_text: false },
+    ] });
+    expect(inConversation().getByRole("status").textContent).toBe(i18n.t("assistantDesk.answerNeeded"));
+    const dock = within(screen.getByTestId("conversation-response-dock"));
+    fireEvent.click(dock.getByRole("button", { name: "Three days" }));
+    fireEvent.click(dock.getByRole("button", { name: "Skip this question" }));
+    const send = dock.getByRole("button", { name: "Send answers" });
+    fireEvent.click(send);
+    const resolution = JSON.stringify({ Days: "Three days" });
+    expect(api.respondQuestion).toHaveBeenCalledExactlyOnceWith(resolution, prompt);
+    expect(hasUpdates()).toBe(false);
+    await event("prompt_response_accepted", { ...prompt, prompt_id: "different-request", resolution });
+    expect(hasUpdates()).toBe(false);
+    await event("input_rejected", { ...prompt, code: "prompt_response_rejected", message: "Please try again." });
+    expect(hasUpdates()).toBe(false);
+    fireEvent.click(dock.getByRole("button", { name: "Send answers" }));
+    expect(api.respondQuestion).toHaveBeenCalledTimes(2);
+    await event("prompt_response_accepted", { ...prompt, resolution });
+    const received = i18n.t("transcript.progressAnswerReceived");
+    expect(updates()).toEqual([received]);
+
+    const draftPlan = { tool_call_id: "draft-plan", name: "todo_write" };
+    await event("tool_proposed", { ...draftPlan, arguments: { todos: [{ content: "Draft plan never adopted", status: "in_progress" }] } });
+    await event("tool_finished", { ...draftPlan, status: "error" });
+    expect(updates()).toEqual([received]);
+    const firstStep = "Check public transit between the stops";
+    const plan = { tool_call_id: "trip-plan", name: "todo_write" };
+    const todos = [{ content: firstStep, status: "in_progress" }, { content: "Draft the schedule", status: "pending" }];
+    await event("tool_proposed", { ...plan, arguments: { todos } });
+    await event("tool_started", plan);
+    expect(updates()).toEqual([received]);
+    expect(inConversation().queryByText(firstStep)).toBeNull();
+    await event("tool_finished", { ...plan, status: "ok" });
+    const planned = i18n.t("transcript.progressPlanStep", { step: firstStep });
+    expect(updates()).toEqual([received, planned]);
+    expect(inConversation().queryByTestId("turn-progress-plan")).toBeNull();
+
+    const note = "The ferry runs less often on Sundays, so I’ll leave room for the return trip.";
+    await event("assistant_message", { text: note, reasoning: "private-reasoning-sentinel", tool_calls: ["web_fetch"] });
+    const fetch = { tool_call_id: "routine-read", name: "web_fetch" };
+    await event("tool_proposed", { ...fetch, arguments: { url: "https://example.com/private-argument-sentinel" } });
+    await event("tool_started", fetch);
+    await event("tool_finished", { ...fetch, status: "ok" });
+    const checkOff = { ...plan, tool_call_id: "trip-plan-status" };
+    await event("tool_proposed", { ...checkOff, arguments: { todos: todos.map(item => ({ ...item, status: "done" })) } });
+    await event("tool_finished", { ...checkOff, status: "ok" });
+    expect(updates()).toEqual([received, planned, note]);
+    expect(anchor().textContent).not.toMatch(/private-(argument|reasoning)-sentinel/);
+
+    const newStep = "Put the ferry on Saturday";
+    const revisedPlan = { ...plan, tool_call_id: "trip-plan-revision" };
+    await event("tool_proposed", { ...revisedPlan, arguments: { todos: [...todos, { content: newStep, status: "pending" }] } });
+    await event("tool_finished", { ...revisedPlan, status: "ok" });
+    const revised = i18n.t("transcript.progressPlanStep", { step: newStep });
+    expect(updates()).toEqual([received, note, revised]);
+    const write = { tool_call_id: "trip-file", name: "write_file" };
+    await event("tool_proposed", { ...write, arguments: { path: "trip.md" } });
+    await event("tool_finished", { ...write, status: "ok", artifact_reply_id: "a".repeat(32), artifact_paths: ["trip.md"] });
+    const saved = i18n.t("transcript.progressFileSaved");
+    expect(updates()).toEqual([received, note, revised, saved]);
+    expect(inConversation().queryByTestId("turn-step")).toBeNull();
+    fireEvent.click(inConversation().getByTestId("turn-progress-toggle"));
+    expect(inConversation().getByTestId("turn-progress-plan").textContent).toContain(newStep);
+    for (const step of inConversation().getAllByTestId("turn-process-step")) fireEvent.click(step.querySelector("summary")!);
+    expect(inConversation().getAllByTestId("turn-step").some(step =>
+      step.textContent?.includes(i18n.t("toolPresentation.readWebPage")))).toBe(true);
+    expect(anchor().textContent).not.toMatch(/private-(argument|reasoning)-sentinel/);
+
+    const answer = "Here is the weekend itinerary. Saturday pairs the waterfront with the ferry while both are running frequently. Sunday stays near the old town and leaves time for lunch and a short walk before returning. The schedule allows a little extra time between stops.";
+    await event("assistant_delta", { text: answer });
+    expect(updates()).toEqual([received, note, revised, saved]);
+    expect(inConversation().queryByTestId("turn-progress")).toBeNull();
+    await event("assistant_message", { text: answer, tool_calls: [] });
+    await event("turn_done");
+    expect(screen.queryByTestId("turn-progress-updates")).toBeNull();
+    expect(screen.getAllByTestId("assistant-answer")).toHaveLength(1);
+    expect(screen.getAllByText(answer)).toHaveLength(1);
+    expect(screen.getByTestId("completed-turn-process")).toHaveProperty("open", false);
+  });
+
   it("anchors pending and live updates after the sent message until its reply streams",async()=>{
     api.realTranscript=true;api.realMarkdown=true;api.realInboxCard=true;
     await enter();await ready();

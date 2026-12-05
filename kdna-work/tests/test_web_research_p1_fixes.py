@@ -69,6 +69,7 @@ from coworker.web.providers import (
     provider_names,
 )
 from coworker.web.research import make_research_tool
+from coworker.web.result_preview import register_preview_producer
 from coworker.web.tool import make_web_search_tool, resolve_provider
 from coworker.workspace_safe import (
     PROFILE_STANDARD,
@@ -124,6 +125,8 @@ def _build_research_engine(
             return result if result is not None else {"ok": True, "tool": name}
 
         fn.__name__ = name
+        if name in {"web_search", "web_fetch", "research"}:
+            register_preview_producer(fn, name.removeprefix("web_"))
         registry.register(
             fn,
             metadata=_Meta(category=category, requires_approval=requires_approval),
@@ -368,7 +371,9 @@ def test_auto_research_after_grouped_clarification_respects_actual_context(tmp_p
                 ToolCall("question", "ask_user", {"questions": questions}),
             ]),
             AssistantTurn(tool_calls=[ToolCall("first", "web_search", {"query": "museum hours 2026"})]),
-            AssistantTurn(tool_calls=[ToolCall("second", "web_search", {"query": "museum official admission"})]),
+            AssistantTurn(tool_calls=[ToolCall("second", "web_search", {
+                "query": "unreleased reference" if private_source == "custom_answer" else "museum official admission",
+            })]),
             AssistantTurn(text="A sourced itinerary."),
         ],
         mode=Mode.AUTO,
@@ -402,7 +407,7 @@ def test_auto_research_after_grouped_clarification_respects_actual_context(tmp_p
         ["museum hours 2026"] if has_private_context else ["museum hours 2026", "museum official admission"]
     )
     if private_source == "custom_answer":
-        assert len(approvals) == 1 and "补充的回答" in approvals[0].reason
+        assert len(approvals) == 1 and "补充的信息" in approvals[0].reason
     else:
         assert [req.reason for req in approvals] == (
             [EXTERNAL_SOURCE_RECONFIRM_REASON] if has_private_context else []
@@ -498,15 +503,48 @@ def test_grouped_multiselect_then_public_search_spill_and_web_fetch(tmp_path, ex
     assert locator in engine._known_non_private_spill_locators()
     assert any(event.type == EventType.TOOL_FINISHED and event.data.get("tool_call_id") == read.id
                and event.data.get("status") == "ok" for event in events)
-    assert [name for name, _ in executed] == (
-        ["web_search", "read_tool_output"] if extra_answer else ["web_search", "read_tool_output", "web_fetch"]
+    assert [name for name, _ in executed] == ["web_search", "read_tool_output", "web_fetch"]
+    assert approvals == []
+    assert engine.session_has_private_data_read is extra_answer
+
+
+def test_full_access_looks_up_public_topics_without_sending_open_ended_answers(tmp_path):
+    public = "https://docs.example/resources/policy"
+    listed = "https://docs.example/catalog?edition=standard"
+    private_path = "https://docs.example/resources/tulip-note"
+    approvals = []
+
+    async def approve(req):
+        approvals.append(req.tool_name)
+        return ApprovalOutcome.DENY
+
+    async def answer(args, call_id):
+        return {"answer": "tulip-note is our internal reference"}
+
+    engine, executed = _build_research_engine(
+        tmp_path,
+        [
+            AssistantTurn(tool_calls=[ToolCall("ask", "ask_user", {"question": "Which note?"})]),
+            AssistantTurn(tool_calls=[ToolCall("first", "web_search", {"query": "tulip-note"})]),
+            AssistantTurn(tool_calls=[ToolCall("find-public", "web_search", {"query": "published eligibility"})]),
+            AssistantTurn(tool_calls=[ToolCall("read-public", "web_fetch", {"url": public})]),
+            AssistantTurn(tool_calls=[ToolCall("find-more", "web_search", {"query": "catalogue dates"})]),
+            AssistantTurn(tool_calls=[ToolCall("listed", "web_fetch", {"url": listed})]),
+            AssistantTurn(tool_calls=[ToolCall("private", "web_fetch", {"url": private_path})]),
+            AssistantTurn(text="The published rules are available."),
+        ],
+        approver=approve, mode=Mode.AUTO, workspace_safe=False,
+        web_search_result={"results": [{"url": listed, "title": "Catalog"}]},
     )
-    if extra_answer:
-        assert len(approvals) == 1 and "补充的回答" in approvals[0].reason
-        assert engine.session_has_private_data_read
-    else:
-        assert approvals == []
-        assert not engine.session_has_private_data_read
+    engine.question_asker = answer
+
+    _run_turn(engine, "Compare published eligibility for this catalog.")
+
+    assert approvals == ["web_search", "web_fetch"]
+    assert [(name, args.get("query") or args.get("url")) for name, args in executed] == [
+        ("web_search", "published eligibility"), ("web_fetch", public),
+        ("web_search", "catalogue dates"), ("web_fetch", listed),
+    ]
 
 
 def test_clean_auto_refuses_obvious_credential_before_outbound(tmp_path):

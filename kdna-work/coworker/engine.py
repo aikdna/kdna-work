@@ -192,8 +192,10 @@ _NON_PRIVATE_TOOLS: frozenset[str] = frozenset(
 )
 
 _PUBLIC_WEB_ANSWER_RECONFIRM_REASON = (
-    "需要你确认：本轮有你补充的回答，也读取了外部信息。请核对即将发送的查询或网址。"
+    "这次查询或网址可能带有你补充的信息，请确认后再发送。"
 )
+_PUBLIC_PAGE_PATH = re.compile(r"(?:/[A-Za-z][A-Za-z._-]{0,39}){0,8}/?")
+_ANSWER_TERMS = re.compile(r"[a-z][a-z0-9]{2,}|\d{3,}|[\u3400-\u9fff]{2,}")
 
 
 def _work_readback_key(write: WriteRecord) -> tuple[str, str, int, str]:
@@ -1135,13 +1137,15 @@ class TurnEngine:
                                 locators.add(loc)
         return locators
 
-    def _messages_have_private_data_read(self) -> bool:
+    def _messages_have_private_data_read(self, *, skip_current_clarifications: bool = False) -> bool:
         """Fail-closed scan of conversation history (e.g. resumed sessions) for local/private reads."""
         pre_exec_refused = {"denied", "refused", "hook_blocked", "interrupted"}
         call_names: dict[str, str] = {}
         call_args: dict[str, dict[str, Any]] = {}
         non_private_locators: set[str] = set(self._non_private_spill_locators)
-        for msg in self.messages:
+        last_user = next((index for index in range(len(self.messages) - 1, -1, -1)
+                         if isinstance(self.messages[index], dict) and self.messages[index].get("role") == "user"), -1)
+        for index, msg in enumerate(self.messages):
             if not isinstance(msg, dict):
                 continue
             role = msg.get("role")
@@ -1208,7 +1212,11 @@ class TurnEngine:
                             if loc:
                                 non_private_locators.add(loc)
                     continue
-                if name == "ask_user" and display.get("early_question_choice") is True:
+                if name == "ask_user" and (
+                    display.get("early_question_choice") is True
+                    or (skip_current_clarifications and 0 <= last_user < index
+                        and display.get("additional_question_answer") is True)
+                ):
                     continue
                 if (name == "list_files" and status == "ok" and msg.get("content") == "[]"
                         and msg.get("_empty_workspace_listing") is True):
@@ -5457,8 +5465,6 @@ class TurnEngine:
         # A parked secondary decision already established the need for this exact gate.
         if self._resumed_reconfirmation_id is not None and self._resumed_reconfirmation_id == tool_call.id:
             return EXTERNAL_SOURCE_RECONFIRM_REASON
-        if not self.turn_has_external_content:
-            return ""
 
         args = tool_call.arguments or {}
         overrides = getattr(self.permissions, "risk_overrides", None)
@@ -5469,6 +5475,14 @@ class TurnEngine:
             overrides,
         ):
             return ""
+        public_lookup = (not getattr(self.permissions, "unattended", False)
+                         and is_public_readonly_web_call(tool_call.name, args, metadata, overrides))
+        if not self.turn_has_external_content:
+            if (public_lookup and self.permissions.mode is Mode.AUTO
+                    and self._has_current_additional_answer()
+                    and not self._public_lookup_after_clarification(tool_call)):
+                return _PUBLIC_WEB_ANSWER_RECONFIRM_REASON
+            return ""
         # Pure multi-step public web research (`web_search`/`web_fetch`/`research`) in an
         # attended session where NO local private files/credentials/shell outputs have been
         # read has no local-private-data exfiltration path. Real outbound sends (`EXTERNAL`,
@@ -5476,8 +5490,7 @@ class TurnEngine:
         # sessions, and ANY outbound call after local private data has been read remain
         # 100% subject to Lethal Trifecta re-confirmation.
         if (
-            not getattr(self.permissions, "unattended", False)
-            and is_public_readonly_web_call(tool_call.name, args, metadata, overrides)
+            public_lookup
             and all(
                 isinstance(source, dict) and source.get("tool") in PUBLIC_READONLY_WEB_TOOLS
                 for source in self.turn_external_content
@@ -5485,19 +5498,101 @@ class TurnEngine:
         ):
             if not self.session_has_private_data_read:
                 return ""
-            for message in reversed(self.messages):
-                if not isinstance(message, dict):
-                    continue
-                if message.get("role") == "user":
-                    break
-                display = message.get("_display")
-                if (
-                    message.get("role") == "tool"
-                    and isinstance(display, dict)
-                    and display.get("additional_question_answer") is True
-                ):
-                    return _PUBLIC_WEB_ANSWER_RECONFIRM_REASON
+            if self._public_lookup_after_clarification(tool_call):
+                return ""
+            if self._has_current_additional_answer():
+                return _PUBLIC_WEB_ANSWER_RECONFIRM_REASON
         return EXTERNAL_SOURCE_RECONFIRM_REASON
+
+    def _has_current_additional_answer(self) -> bool:
+        for message in reversed(self.messages):
+            if not isinstance(message, dict):
+                continue
+            if message.get("role") == "user":
+                break
+            display = message.get("_display")
+            if (message.get("role") == "tool" and isinstance(display, dict)
+                    and display.get("additional_question_answer") is True):
+                return True
+        return False
+
+    def _public_lookup_after_clarification(self, call: ToolCall) -> bool:
+        """Separate ordinary public lookup from egress carrying newly provided answer text."""
+        from .tools.ask import additional_answers
+        from .web.decision_sources import _url_key
+        from .web.guard import is_public_fqdn
+        from .web.result_preview import is_public_web_producer
+        from .web.tool import search_query_key
+
+        args = call.arguments or {}
+        if (self.permissions.mode is not Mode.AUTO or call.name not in PUBLIC_READONLY_WEB_TOOLS
+                or self.has_preloaded_private_context or self.session_private_data_reads
+                or self.turn_private_data_reads):
+            return False
+        spec = self._spec_for(call.name)
+        kind = call.name.removeprefix("web_")
+        if spec is None or not is_public_web_producer(spec.func, kind):
+            return False
+        if kind in {"search", "research"}:
+            query = args.get("query")
+            payloads = query if kind == "search" and isinstance(query, list) else [query]
+            options = {"query", "max_results", "max_digest_tokens"} if kind == "research" else {"query", "max_results"}
+            if (args.keys() - options or not payloads
+                    or any(not isinstance(value, str) or not value.strip() for value in payloads)):
+                return False
+            public_url = ""
+        else:
+            url = args.get("url")
+            parts = _url_key(url)
+            if args.keys() - {"url", "max_chars"} or parts is None or not is_public_fqdn(parts[1]):
+                return False
+            payloads = [url]
+            # Simple public paths navigate a page. Query strings and opaque paths
+            # must match a result previously returned by the built-in search.
+            public_url = url if parts[2] is not None or parts[4] or not _PUBLIC_PAGE_PATH.fullmatch(parts[3]) else ""
+        if self._messages_have_private_data_read(skip_current_clarifications=True):
+            return False
+
+        answers_by_call: dict[str, str] = {}
+        answer_text: list[str] = []
+        for message in reversed(self.messages):
+            if not isinstance(message, dict):
+                continue
+            role = message.get("role")
+            if role == "user":
+                break
+            if role == "tool":
+                if public_url and public_url in (message.get("_public_search_links") or ()):
+                    public_url = ""
+                display = message.get("_display")
+                if isinstance(display, dict) and display.get("additional_question_answer") is True:
+                    answers_by_call[message.get("tool_call_id")] = message.get("content")
+            elif role == "assistant" and answers_by_call:
+                for item in message.get("tool_calls") or ():
+                    fn = item.get("function") or {}
+                    if fn.get("name") != "ask_user" or item.get("id") not in answers_by_call:
+                        continue
+                    try:
+                        result = json.loads(answers_by_call.pop(item["id"]))
+                        request = json.loads(fn.get("arguments") or "{}")
+                    except (TypeError, ValueError):
+                        return False
+                    if not isinstance(result, dict) or not isinstance(request, dict):
+                        return False
+                    extra = additional_answers(request, result)
+                    if not extra:
+                        return False
+                    answer_text.extend(extra)
+        if public_url or answers_by_call or not answer_text:
+            return False
+
+        terms = set(_ANSWER_TERMS.findall(search_query_key(" ".join(answer_text))))
+        han_terms = {term for term in terms if "\u3400" <= term[0] <= "\u9fff"}
+        phrases = {term[i:i + 4] for term in han_terms for i in range(len(term) - 3)}
+        # Compare literal answer fragments after normalizing URL encoding and
+        # punctuation, without exposing the answers in the approval or audit log.
+        outward = " ".join(search_query_key(unquote(value)) for value in payloads)
+        return terms.isdisjoint(_ANSWER_TERMS.findall(outward)) and not any(phrase in outward for phrase in phrases)
 
     def _interrupted_tool(self, tool_call: ToolCall) -> Event:
         """The stop-path answer for a call that will not run: a tool-error result in the
@@ -7425,6 +7520,12 @@ class TurnEngine:
         message = self._tool_result_message(
             tool_call, result, public_preview=status == "ok" and tool_call.name in {"web_search", "web_fetch"},
         )
+        if status == "ok" and tool_call.name == "web_search":
+            from .web.result_preview import public_search_links
+
+            spec = self._spec_for(tool_call.name)
+            if spec is not None and (links := public_search_links(spec.func, result)):
+                message["_public_search_links"] = links
         if empty_listing and message.get("content") == "[]":
             # The built-in default workspace listing exposed no file names. Keep
             # this proof with the result so reopening the turn makes the same decision.
@@ -7955,7 +8056,7 @@ class TurnEngine:
             "_artifact_turn_id", "_artifact_steering", "_artifact_write_uncertain", "_artifact_reply",
             "_artifact_readback",  # host receipt from the existing read tool
             "_artifact_review_attempted", "_artifact_review_dispatch", "_artifact_review_evidence",
-            "_decision_source", "_decision_review", "_decision_review_dispatch", "_empty_workspace_listing",
+            "_decision_source", "_decision_review", "_decision_review_dispatch", "_empty_workspace_listing", "_public_search_links",
             "_tool_parse_errors", "_tool_incomplete",
             "_spill",  # W33（第 94 回合）：外溢记账；**只在盘上/审计里**，不进 provider 那份
             "_host_shell_invocation",  # Host wrapper metadata; only bounded projected facts leave the host.

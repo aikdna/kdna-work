@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { initI18n } from "../i18n";
+import { itemsFromMessages } from "../itemsFromMessages";
 import { ConversationProgress, Transcript } from "./Transcript";
 import type { Item } from "../types";
 
@@ -27,7 +28,7 @@ it("shows one current Work state, then a final answer and a bound delivery with 
   expect(screen.getByTestId("turn-anchor").nextElementSibling?.contains(current)).toBe(true);
   expect(within(current).getByRole("status").textContent).toContain("需要你补充信息");
   const updates = within(screen.getByTestId("turn-progress-updates")).getAllByRole("listitem");
-  expect(updates.map(update => update.textContent)).toEqual(["读取文件 · 已完成", "已经核对本地说明。", "路线会按交通时间来安排。"]);
+  expect(updates.map(update => update.textContent)).toEqual(["已经核对本地说明。", "路线会按交通时间来安排。"]);
   expect(screen.queryByText("旧进度：先确认哪些信息缺失。")).toBeNull();
   expect(screen.queryByTestId("turn-step")).toBeNull();
   fireEvent.click(screen.getByTestId("turn-progress-toggle"));
@@ -60,6 +61,29 @@ it("shows a readable live state and keeps raw tool discovery parameters out of t
   expect(screen.getByTestId("turn-step").textContent).toContain("查找工具");
   expect(screen.queryByRole("button", { name: /查看操作详情/ })).toBeNull();
   expect(container.textContent).not.toContain("current_time");
+});
+
+it("reopens a running turn with confirmed stages and no guessed acknowledgment", () => {
+  const restored = (status: "ok" | "denied") => itemsFromMessages([
+    { role: "user", content: "核对活动安排" },
+    { role: "assistant", tool_calls: [{ id: "ask", function: { name: "ask_user", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "ask", content: "private-response-sentinel", _display: { tool_status: status } },
+    { role: "assistant", content: "先核对活动日期", tool_calls: [
+      { id: "plan", function: { name: "todo_write", arguments: JSON.stringify({
+        todos: [{ content: "先核对活动日期", status: "in_progress" }],
+      }) } },
+    ] },
+    { role: "tool", tool_call_id: "plan", content: "saved", _display: { tool_status: "ok" } },
+  ]);
+  const progress = (status: "ok" | "denied") => <ConversationProgress items={restored(status)} compacting={false}
+    streaming="" todo={[]} running subagents={0} startedAt={null} connected />;
+  const view = render(progress("denied"));
+  const updates = () => within(screen.getByTestId("turn-progress-updates")).getAllByRole("listitem")
+    .map(update => update.textContent);
+  expect(updates()).toEqual(["计划：先核对活动日期"]);
+  view.rerender(progress("ok"));
+  expect(updates()).toEqual(["收到你的回复，我会继续处理。", "计划：先核对活动日期"]);
+  expect(view.container.textContent).not.toContain("private-response-sentinel");
 });
 
 it("keeps restored progress on the accepted task and still shows an unconfirmed later draft", () => {

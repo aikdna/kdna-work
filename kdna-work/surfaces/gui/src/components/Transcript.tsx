@@ -1,5 +1,6 @@
 import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { summarizeToolActions, toolPresentation, type ToolActionCategory } from "../toolPresentation";
+import { summarizeToolActions, toolPresentation } from "../toolPresentation";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { PersonalMemorySaveResult } from "../api";
 import {
@@ -712,29 +713,70 @@ function CompletedTurnProcess({ items, replySessionId, onOpenBrowser, contextOf,
   return inline ? records : <ProcessDisclosure label={<>{t("transcript.completedProcess")}{time}</>}>{records}</ProcessDisclosure>;
 }
 
-const milestoneCategories = new Set<ToolActionCategory>(["readFile", "searchWeb", "readWebPage", "writeFile", "editFiles"]);
+type WorkUpdate = { index: number; text: string; kind: "note" | "milestone"; subject?: string };
+type WorkMilestone = "input" | "plan" | "outcome";
 
-function visibleWorkUpdates(turn: Item[], activeCategory?: ToolActionCategory) {
-  const notes = new Map<string, { index: number; text: string; kind: "note" }>();
-  let milestone: { index: number; text: string; kind: "milestone" } | undefined;
+function planSteps(item: ToolItem): string[] {
+  const steps: unknown = item.args?.todos ?? item.args?.items;
+  if (!Array.isArray(steps)) return [];
+  return steps.flatMap((step: unknown) => {
+    const text = step && typeof step === "object" && "content" in step ? step.content : step;
+    return typeof text === "string" && text.trim() ? [text.replace(/\s+/g, " ").trim()] : [];
+  });
+}
+
+function decisionUpdate(item: Item, t: TFunction): string | undefined {
+  if (item.kind === "planreq" && item.prompt && item.resolved)
+    return t(item.resolved === "approved" ? "plan.approved" : "plan.sentBack");
+  if (item.kind === "dirreq" && item.prompt && item.resolved)
+    return t(item.resolved === "granted" ? "access.grantedFolder" : "access.declinedFolder");
+  if (item.kind === "approval" && item.prompt && item.resolved === "deny")
+    return t("toolPresentation.declined");
+}
+
+// Main conversation updates need an acknowledged response, a change in the way
+// forward, a deliverable receipt, or an assistant message addressed to the user.
+// Activity like reading another page has a place in the process disclosure.
+function visibleWorkUpdates(turn: Item[], t: TFunction) {
+  const notes = new Map<string, WorkUpdate>();
+  const milestones = new Map<WorkMilestone, WorkUpdate>();
+  let plan: string[] = [];
   turn.forEach((item, index) => {
+    const record = (kind: WorkMilestone, text: string, subject?: string) =>
+      milestones.set(kind, { index, text, subject, kind: "milestone" });
     if (item.kind === "assistant" && (item.hasToolCalls ?? (turn[index + 1]?.kind === "tool"))) {
       const text = item.text.trim();
       if (!text) return;
       const normalized = text.replace(/\s+/g, " ");
       notes.delete(normalized);
       notes.set(normalized, { index, text, kind: "note" });
+    } else if (item.kind === "question" && item.prompt && item.answered) {
+      record("input", t("transcript.progressAnswerReceived"));
     } else if (item.kind === "tool" && item.status === "ok") {
-      const action = toolPresentation(item.name, item.args, item.status, item.phase);
-      if (action.category !== activeCategory && milestoneCategories.has(action.category)) {
-        milestone = { index, text: `${action.categoryLabel} · ${action.stateLabel}`, kind: "milestone" };
+      if (item.name === "ask_user" && !milestones.has("input")) {
+        // A restored turn can have the successful answer result without the live prompt.
+        record("input", t("transcript.progressAnswerReceived"));
+      } else if (item.name === "todo_write") {
+        const next = planSteps(item);
+        const newStep = next.find((step, position) => step !== plan[position]);
+        const step = newStep || (next.length !== plan.length ? next[0] : undefined);
+        if (step) record("plan", t("transcript.progressPlanStep", { step }), step);
+        plan = next;
+      } else if (item.artifactReplyId && item.artifactPaths?.length) {
+        record("outcome", t("transcript.progressFileSaved"));
       }
+    } else {
+      const decision = decisionUpdate(item, t);
+      if (decision) record("outcome", decision);
     }
   });
-  return [...Array.from(notes.values()).slice(-2), ...(milestone ? [milestone] : [])].sort((a, b) => a.index - b.index);
+  const confirmed = [...milestones.values()];
+  const repeated = new Set(confirmed.flatMap(update => [update.text, update.subject]));
+  const narration = [...notes].filter(([text]) => !repeated.has(text)).slice(-2).map(([, update]) => update);
+  return [...confirmed, ...narration].sort((a, b) => a.index - b.index);
 }
 
-export function ConversationProgress({ items, pending, compacting, streaming, waitingForStart = false, todo, running,
+export function ConversationProgress({ items, pending, compacting, streaming, waitingForStart = false, showActivity = true, todo, running,
   subagents, startedAt, connected, replySessionId, onOpenBrowser, readTrace, personalContextTrace,
   onOpenCitation, onOpenSoulTopic, soulMuted, onToggleSoulMuted }: {
   items: Item[];
@@ -742,6 +784,7 @@ export function ConversationProgress({ items, pending, compacting, streaming, wa
   compacting: boolean;
   streaming: string;
   waitingForStart?: boolean;
+  showActivity?: boolean;
   todo: TodoItem[];
   running: boolean;
   subagents: number;
@@ -763,12 +806,11 @@ export function ConversationProgress({ items, pending, compacting, streaming, wa
   const latest = [...turn].reverse().find(item => (item.kind === "assistant" && item.text.trim()) ||
     (item.kind === "tool" && !["…", "unconfirmed"].includes(item.status)));
   const operation = current || proposed || (latest?.kind === "tool" ? latest : undefined);
-  const plan = todo.find(item => item.status === "in_progress");
   const presentation = operation && toolPresentation(operation.name, operation.args, operation.status, operation.phase);
   let operationLabel: string | undefined;
   if (presentation) {
     const searchingForTools = presentation.category === "searchTools";
-    const action = operation?.name === "todo_write" && plan ? plan.content : presentation.categoryLabel;
+    const action = presentation.categoryLabel;
     if (presentation.state === "running" && !searchingForTools) operationLabel = action;
     else if (presentation.state === "proposed" && !searchingForTools) operationLabel = `${presentation.stateLabel} · ${action}`;
     else if (["failed", "declined", "blocked", "interrupted"].includes(presentation.state)) {
@@ -782,7 +824,7 @@ export function ConversationProgress({ items, pending, compacting, streaming, wa
     : compacting ? t("app.compacting")
     : ((current || proposed) && operationLabel) || (streaming.trim() ? t("assistantDesk.replying") : "")
       || operationLabel || (latest?.kind === "assistant" ? t("assistantDesk.preparingNext") : "")
-      || plan?.content || t("transcript.waitingAgent");
+      || t("transcript.waitingAgent");
   const process = turn.filter((item): item is ProcessItem => !isTurnBoundary(item) && !pendingRequest(item)
     && !conversationNotice(item) && !(item.kind === "notice" && item.tone === "warn")
     && !(item.kind === "tool" && item.name === "todo_write"));
@@ -796,15 +838,16 @@ export function ConversationProgress({ items, pending, compacting, streaming, wa
       soulMuted={soulMuted} onToggleSoulMuted={onToggleSoulMuted} />
     <ReadTraceDisclosure trace={readTrace} onOpenCitation={onOpenCitation} />
   </> : undefined;
-  const updates = running ? visibleWorkUpdates(turn, current || proposed ? presentation?.category : undefined) : [];
+  const updates = running ? visibleWorkUpdates(turn, t) : [];
+  if (!showActivity && !updates.length) return null;
   return <div className="conversation-progress">
-    {updates.length > 0 && <ol className="conversation-progress-updates" data-testid="turn-progress-updates">
+    {updates.length > 0 && <ol role="list" className="conversation-progress-updates" data-testid="turn-progress-updates">
       {updates.map(update => <li key={update.index} className={update.kind === "milestone" ? "conversation-progress-milestone" : undefined}>
         {update.text}
       </li>)}
     </ol>}
-    <TurnProgress todo={todo} running={running} subagents={subagents} startedAt={startedAt}
-      connected={connected} label={label.replace(/\s+/g, " ")} details={details} />
+    {showActivity && <TurnProgress todo={todo} running={running} subagents={subagents} startedAt={startedAt}
+      connected={connected} label={label.replace(/\s+/g, " ")} details={details} />}
   </div>;
 }
 

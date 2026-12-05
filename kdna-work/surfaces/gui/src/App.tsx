@@ -4754,10 +4754,11 @@ export function App() {
   const showingLiveWorkAnswer = compactWorkTurn && !assistantPending && (liveStreamMode === "answer" ||
     (lastConversationItem?.kind === "assistant" && lastConversationItem.hasToolCalls === false && !!lastConversationItem.text.trim()));
   const waitingForWorkStart = !running && lastConversationItem?.kind === "user" && lastConversationItem.delivery === "sending";
-  const workOverview = regularWorkSessionSurface && !showingLiveWorkAnswer &&
+  const workOverview = regularWorkSessionSurface &&
     (compactWorkTurn || waitingForWorkStart || subagentsRunning > 0) ? (
       <ConversationProgress key={`${sessionId}:${turnStartedAt ?? "restored"}`}
         items={items} pending={assistantPending} compacting={compacting} waitingForStart={waitingForWorkStart}
+        showActivity={!showingLiveWorkAnswer}
         streaming={liveStreamMode === "hold" ? "" : streaming} todo={running ? todo : []} running={running}
         subagents={subagentsRunning} startedAt={turnStartedAt} connected={connected}
         replySessionId={replyArtifactSession || undefined} onOpenBrowser={() => focusRailTab("browser")}

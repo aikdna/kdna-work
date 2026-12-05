@@ -46,6 +46,22 @@ def _failed(result: object) -> bool:
             or result.get("ok") is False or result.get("success") is False)
 
 
+def is_public_web_producer(func: object, kind: str) -> bool:
+    return isinstance(func, FunctionType) and _producers.get(func) == kind
+
+
+def public_search_links(func: object, result: object) -> list[str]:
+    """Return exact URLs from a successful built-in search, before its output is spilled."""
+    if not is_public_web_producer(func, "search") or _failed(result):
+        return []
+    searches = result.get("searches")
+    pages = searches[:8] if isinstance(searches, list) else [result]
+    links = [hit["url"] for page in pages if not _failed(page) and isinstance(page.get("results"), list)
+             for hit in page["results"][:10]
+             if isinstance(hit, dict) and _public_url(hit.get("url"))]
+    return list(dict.fromkeys(links))
+
+
 def _search_preview(result: dict, budget: int) -> str:
     searches = result.get("searches")
     batch = isinstance(searches, list)
