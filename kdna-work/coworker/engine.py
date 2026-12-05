@@ -6870,7 +6870,9 @@ class TurnEngine:
         turn = self._artifact_turn()
         if turn is None:
             return None
-        if decision_intent(self._plain_user_text(turn.get("content"))):
+        has_read_judgment = any(asset.get("read_judgment_ids")
+                                for asset in (self._turn_read_trace or {}).get("assets", ()))
+        if decision_intent(self._plain_user_text(turn.get("content")), has_read_judgment=has_read_judgment):
             return turn
         # The request can become decision-sensitive after the user answers a
         # question, or when the task starts to rely on current public research.

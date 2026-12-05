@@ -24,6 +24,20 @@ def test_supplied_materials_do_not_trigger_review(message):
     assert not decision_intent(message)
 
 
+@pytest.mark.parametrize("message", [
+    "借阅到期那天阅览室闭馆，文件怎么规定？",
+    "What does the original say about free admission on Friday?",
+])
+def test_reporting_a_read_local_source_does_not_need_public_evidence(message):
+    assert decision_intent(message)
+    assert not decision_intent(message, has_read_judgment=True)
+
+
+def test_local_source_does_not_replace_a_requested_external_check():
+    message = "文件怎么规定闭馆日入场？也核实馆方官网，看看明天能否入场。"
+    assert decision_intent(message, has_read_judgment=True)
+
+
 def test_html_itinerary_budget_and_checklist_can_be_repaired_independently():
     page = """<!DOCTYPE html><html><head><title>周三闭馆</title></head><body>
 <script>let text = '门票 900 元';</script><style>.hero::after {content: '周二闭馆'}</style>

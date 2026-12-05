@@ -130,6 +130,17 @@ async def test_explicitly_naming_an_original_sends_its_body_and_its_own_receipt(
 
 
 @pytest.mark.asyncio
+async def test_local_original_answer_is_not_rewritten_as_unconfirmed_external_advice(tmp_path, monkeypatch):
+    library = _library(tmp_path, monkeypatch, (ASSET_ID,))
+    request = f"请读《{TITLE}》的原件。借阅到期那天阅览室闭馆，文件怎么规定？"
+    reply = f"按原件 {JUDGMENT_ID}，闭馆日到期的借阅可于下一开放日归还。"
+    provider = ScriptedProvider([AssistantTurn(text=reply)])
+    async with _work(tmp_path, library, provider) as (_, engine):
+        messages, trace = await _ask(engine, provider, request, reply, selection="auto")
+    _assert_used_writing_asset(messages, trace)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("first_request", "first_reply", "followup_request", "followup_reply"),
     [

@@ -64,10 +64,25 @@ _OPERATIVE_TERMS = re.compile(
     r"\b(?:must|required|only|cannot|paid|not allowed|deadline)\b|必须|仅限|需凭|须|不可|要先|免预约|截止",
     re.IGNORECASE,
 )
+_LOCAL_SOURCE_QUESTION = re.compile(
+    r"\bwhat (?:does|did) (?:the|this|that) (?:original|file|document|judgment|asset|source) (?:say|specify)\b"
+    r"|(?:原件|原文|文件|条文|准则)(?:里|中)?(?:怎么|如何)(?:说|写|规定)"
+    r"|(?:复述|摘录|引用|转述)(?:这份|该)?(?:原件|原文|文件|条文|准则)",
+    re.IGNORECASE,
+)
+_EXTERNAL_CHECK_REQUEST = re.compile(
+    r"https?://|\b(?:look up|cross-check|verify|current(?:ly)?|latest|official (?:site|website)"
+    r"|still (?:open|available|valid)|can I (?:go|visit|book|enter)|should I (?:go|book|pay))\b"
+    r"|(?:查询|核实|查证|查一下|官网|官方公告|最新|目前|现在|今天|明天|能否(?:入场|退款|去)|是否仍)",
+    re.IGNORECASE,
+)
 
 
-def decision_intent(text: str) -> bool:
-    """Recognize requests for a current rule, timetable, price or practical decision."""
+def decision_intent(text: str, *, has_read_judgment: bool = False) -> bool:
+    """Recognize external rules and practical decisions that need current evidence."""
+    if (has_read_judgment and _LOCAL_SOURCE_QUESTION.search(text)
+            and not _EXTERNAL_CHECK_REQUEST.search(text)):
+        return False
     return bool(_REFUND.search(text) or _REQUEST.search(text) and (
         _ACCESS_RULE.search(text) or _ACCESS.search(text) or _PRICE.search(text) or _COST.search(text)
         or _TRAVEL.search(text)
