@@ -792,6 +792,63 @@ describe("approval tool identity projection",()=>{
 });
 
 describe("ordinary waiting line follows current tool facts",()=>{
+  it("shows the confirmed plan when Gemini reuses a tool id from an earlier assistant batch", async () => {
+    api.realTranscript = true;
+    await enter(); await ready();
+    const socket = api.sockets[api.sockets.length - 1]!;
+    const event = (type: string, data: object = {}) => act(async () => socket.callbacks.onEvent({ type, data }));
+    const overview = () => within(lastItem(screen.getAllByTestId("turn-anchor"))!.nextElementSibling as HTMLElement);
+    await event("turn_start", { input: "Prepare a trip with public transport and meals" });
+    await event("assistant_message", { text: "", tool_calls: ["current_time", "list_files"] });
+    const list = { tool_call_id: "reused-gemini-slot", name: "list_files" };
+    await event("tool_proposed", { ...list, arguments: { path: "." } });
+    await event("tool_started", list);
+    await event("tool_finished", { ...list, status: "ok", result_preview: "[]", display: { tool_status: "ok" } });
+    await event("iteration_end", { iteration: 1 });
+
+    await event("assistant_message", { text: "", tool_calls: ["search_tools", "todo_write"] });
+    const writePlan = { ...list, name: "todo_write" };
+    const firstStep = "1. Check upcoming changes — and verify the timetable, meal options, accessibility and connections.";
+    const todos = [
+      { content: firstStep, status: "pending" },
+      { content: "Group nearby stops.", status: "pending" },
+      { content: "Draft the itinerary.", status: "pending" },
+      { content: "Save the itinerary.", status: "pending" },
+    ];
+    await event("tool_proposed", { ...writePlan, arguments: { todos } });
+    await event("tool_started", writePlan);
+    expect(overview().getByTestId("turn-progress-toggle").textContent).toContain(i18n.t("progress.plan", { done: 0, total: 4 }));
+    await event("tool_finished", { ...list, status: "ok", result_preview: "[]" });
+    expect(overview().queryByTestId("turn-progress-updates")).toBeNull();
+    await event("tool_finished", { ...writePlan, status: "ok", display: { tool_status: "ok" },
+      result_preview: JSON.stringify({ count: todos.length, todos }).slice(0, 297) + "..." });
+    const update = overview().getByTestId("turn-progress-updates");
+    expect(update.textContent).toContain("1. Check upcoming changes — and verify");
+    expect(update.textContent).toMatch(/…$/);
+    expect(update.textContent).not.toContain("Group nearby stops.");
+    expect(overview().queryByTestId("turn-progress-plan")).toBeNull();
+
+    await event("assistant_message", { text: "", tool_calls: ["web_fetch"] });
+    await event("tool_proposed", { ...list, name: "web_fetch", arguments: { url: "https://example.test/" } });
+    expect(overview().getByTestId("turn-progress-updates")).toBe(update);
+    await event("turn_done");
+    await event("turn_start", { input: "Check a different task with no plan" });
+    expect(overview().queryByTestId("turn-progress-updates")).toBeNull();
+    expect(overview().queryByTestId("turn-progress-toggle")).toBeNull();
+    await event("ready", { session_id: socket.id, mode: "interactive", snapshot: { running: true, messages: [
+      { role: "user", content: "Prepare a trip with public transport and meals" },
+      { role: "assistant", tool_calls: [
+        { id: writePlan.tool_call_id, function: { name: writePlan.name, arguments: JSON.stringify({ todos }) } },
+      ] },
+      { role: "tool", tool_call_id: writePlan.tool_call_id, content: JSON.stringify({ count: todos.length, todos }),
+        _display: { tool_status: "ok" } },
+      { role: "assistant", content: "The itinerary is ready." },
+      { role: "user", content: "Check a different task with no plan" },
+    ] } });
+    expect(overview().queryByTestId("turn-progress-updates")).toBeNull();
+    expect(overview().queryByTestId("turn-progress-toggle")).toBeNull();
+  });
+
   it("keeps confirmed changes to the task with public narration and leaves routine activity in the process", async () => {
     api.realTranscript = true;
     api.realMarkdown = true;

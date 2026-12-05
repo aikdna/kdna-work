@@ -5,7 +5,7 @@ import socket
 import pytest
 
 from coworker.web.decision_sources import matches_quote, matches_url, pack_sources, source_read
-from coworker.web.fetch import _html_to_text, make_web_fetch_tool
+from coworker.web.fetch import _detail_links, _html_to_text, _parse_html, make_web_fetch_tool
 
 
 def test_assigned_ids_distinguish_sources_when_provider_reuses_call_id():
@@ -106,3 +106,12 @@ def test_review_excerpt_allocates_short_pages_and_rejects_omitted_text():
     assert not matches_quote(sources["S3"], "Cash only.")
     assert not matches_quote(sources["S3"], "")
     assert pack_sources([long_a], max_chars=0) == {}
+def test_public_page_detail_links_lead_to_the_current_offering():
+    page = _parse_html('<p>Welcome</p><a href="/help/returns?locale=cn"><span>Returns</span></a>'
+                       '<a href="/pricing#details">Fees</a><a href="/pricing">Pricing</a>'
+                       '<a href="https://elsewhere.example/refunds">Refunds</a>'
+                       '<a href="/policy?token=fixture">Private policy link</a>')
+    assert _detail_links(page, "https://retail.example/overview") == [
+        {"title": "Returns", "url": "https://retail.example/help/returns?locale=cn"},
+        {"title": "Fees", "url": "https://retail.example/pricing"},
+    ]

@@ -18,6 +18,7 @@ import logging
 import re
 from html.parser import HTMLParser
 from typing import Any, Callable, Optional
+from urllib.parse import urljoin, urlsplit
 
 import aisuite as ai
 
@@ -31,6 +32,10 @@ logger = logging.getLogger(__name__)
 _INLINE_PREVIEW_CHARS = 1_600
 _DEFAULT_MAX_CHARS = 20_000
 _MAX_CHARS = 100_000
+_DETAIL_LINK = re.compile(
+    r"visit|tickets?|admission|booking|hours|terms|policy|policies|refund|returns?|eligibility|fees?|pricing"
+    r"|参观|到访|预约|票务|购票|开放时间|营业时间|资格|条款|政策|退[款票费货]|价[格目]|收费", re.I,
+)
 
 _SCHEMA = {
     "type": "function",
@@ -68,29 +73,75 @@ class _TextExtractor(HTMLParser):
         super().__init__()
         self._skip = 0
         self.parts: list[str] = []
+        self.links: list[tuple[str, str]] = []
+        self._anchor: tuple[str, list[str]] | None = None
 
     def handle_starttag(self, tag: str, attrs: Any) -> None:
         if tag in self._SKIP:
             self._skip += 1
+        elif tag == "a" and not self._skip:
+            href = dict(attrs).get("href")
+            self._anchor = (href, []) if href else None
 
     def handle_endtag(self, tag: str) -> None:
         if tag in self._SKIP and self._skip:
             self._skip -= 1
+        elif tag == "a" and self._anchor is not None and not self._skip:
+            href, words = self._anchor
+            title = " ".join(words).strip()
+            if title and _DETAIL_LINK.search(f"{title} {href}"):
+                self.links.append((title, href))
+            self._anchor = None
 
     def handle_data(self, data: str) -> None:
         if not self._skip:
             t = data.strip()
             if t:
                 self.parts.append(t)
+                if self._anchor is not None:
+                    self._anchor[1].append(t)
 
 
-def _html_to_text(html: str) -> str:
+def _parse_html(html: str) -> _TextExtractor:
     parser = _TextExtractor()
     try:
         parser.feed(html)
     except Exception:
         pass
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(parser.parts))
+    return parser
+
+
+def _html_to_text(html: str) -> str:
+    return "\n".join(_parse_html(html).parts)
+
+
+def _detail_links(page: _TextExtractor, final_url: str) -> list[dict[str, str]]:
+    from .decision_sources import _url_key
+
+    origin = _url_key(final_url)
+    if origin is None:
+        return []
+    links = []
+    seen = {origin}
+    remaining = 540
+    for title, href in page.links:
+        try:
+            resolved = urlsplit(urljoin(final_url, href))._replace(fragment="").geturl()
+        except ValueError:
+            continue
+        key = _url_key(resolved)
+        if key is None or key[:3] != origin[:3] or key in seen:
+            continue
+        title = title[:60]
+        size = len(title) + len(resolved)
+        if size > remaining:
+            continue
+        seen.add(key)
+        links.append({"title": title, "url": resolved})
+        remaining -= size
+        if len(links) == 6:
+            break
+    return links
 
 
 def _fit_inline_preview(result: dict[str, Any]) -> dict[str, Any]:
@@ -196,7 +247,8 @@ def make_web_fetch_tool(
                 return {"error": f"fetch failed: {exc}"}
         if b7_error is not None:
             return {"error": b7_error}
-        text = _html_to_text(body) if "html" in ctype.lower() else body
+        page = _parse_html(body) if "html" in ctype.lower() else None
+        text = "\n".join(page.parts) if page else body
         out: dict[str, Any] = {
             "url": final_url,
             "content_type": ctype,
@@ -205,6 +257,8 @@ def make_web_fetch_tool(
         }
         if via_proxy_tun:
             out["via_proxy_tun"] = True
+        if page is not None and (links := _detail_links(page, final_url)):
+            out["detail_pages"] = links
         return _fit_inline_preview(out) if preview else out
 
     web_fetch.__name__ = "web_fetch"

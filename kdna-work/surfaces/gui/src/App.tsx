@@ -2672,7 +2672,11 @@ export function App() {
             setItems(restored);setUsage(applyCachedSessionLimits(sessionId, usageFromMessages(d.snapshot.messages)));setRunning(d.snapshot.running);
             reading.snapshotReady(draftOwner,sessionId);
             setStreaming("");reasoningRef.current = "";setCompacting(false);
-            const plan=[...restored].reverse().find(item=>item.kind==="tool"&&item.name==="todo_write"&&item.status==="ok");
+            const fromLatest = [...restored].reverse();
+            const boundary = fromLatest.findIndex(item => item.kind === "connector" ||
+              (item.kind === "user" && item.delivery !== "unconfirmed"));
+            const currentTurn = boundary < 0 ? fromLatest : fromLatest.slice(0, boundary);
+            const plan = currentTurn.find(item => item.kind === "tool" && item.name === "todo_write" && item.status === "ok");
             setTodo(plan?.kind==="tool"?normalizeTodos(plan.args?.todos??plan.args?.items??[]):[]);
           }
           if(pendingSubmission.current?.sessionId===sessionId&&Array.isArray(d.accepted_client_message_ids)&&d.accepted_client_message_ids.includes(pendingSubmission.current.submission.id))confirmSubmission(pendingSubmission.current.submission.id);
@@ -2710,6 +2714,7 @@ export function App() {
           break;
         case "turn_start":
           setRunning(true);
+          setTodo([]);
           wipeDraftProtectedAuth(sessionId);
           setWorkJudgmentSession(current => current?.sessionId === sessionId && current.owner === sessionRefreshOwner
             ? { ...current, started: true, receipt: d.work_judgment ?? current.receipt } : current);

@@ -218,6 +218,20 @@ def test_single_current_offer_does_not_cover_earlier_items_in_a_list():
     assert handoff(draft, checked, applied=True).startswith("周二可以买票去河湾馆看《码头故事》。")
 
 
+def test_recommending_a_discount_preserves_its_availability_condition():
+    rule = "周四的入场券享八折优惠。每场限量，售完即止。"
+    reply = surface_from_text("周四直接到场买八折票。", prefix="reply-")
+    source = SourceRead("S1", "https://theater.example/booking", rule)
+    draft = ReviewDraft("周四的票多少钱？", (reply,), {source.id: source})
+    row = {"id": reply.blocks[0].id, "status": "verified", "source_id": source.id, "quote": rule}
+    assert not verify_review(json.dumps({"checks": [row]}), draft).complete
+
+    row["replacement"] = "周四的票有八折优惠，数量有限，出门前先查余票。"
+    checked = verify_review(json.dumps({"checks": [row]}), draft)
+    assert checked.complete
+    assert handoff(draft, checked, applied=True).startswith(row["replacement"])
+
+
 @pytest.mark.parametrize(
     "result_type",
     ["malformed", "omitted", "false-context", "false-context-with-reference", "no-alternative"],

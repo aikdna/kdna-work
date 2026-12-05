@@ -36,6 +36,10 @@ _PROMPT = (
     "Read the supplied public evidence for the authority, the exact location or seller, "
     "the relevant dates and exceptions, and the part that supports the recommendation. "
     "A real quote about another branch, product, weekday or ticket category is a mismatch. "
+    "An overview, directory, or a navigation label can't confirm an offering is currently available. "
+    "Check the operator's current policy for what a visit or purchase actually includes. "
+    "A price or discount must include its material limits, such as eligible dates, limited "
+    "inventory and cutoff times. Check those limits wherever the offer is recommended. "
     "Check asides about what normally happens, including a different seller's likely "
     "refund, another venue's admission and whether a service usually has availability. "
     "Strip unsupported asides from otherwise sourced advice and direct the user to the "
@@ -89,6 +93,10 @@ _ADDITIONAL_ACCESS = re.compile(
     r"(?P<name>[\u3400-\u9fff]{1,18}(?:展厅|展览|展|馆|园区|项目|服务))(?=$|[，。；）)！？、])"
 )
 _NAMED_TITLE = re.compile(r"《([^《》\n]{1,90})》")
+_DISCOUNT = re.compile(r"\d+(?:\.\d+)?\s*%|[一二三四五六七八九十\d]+\s*折")
+_DISCOUNT_CLAIM = re.compile(r"discount|\boff\b|折扣|优惠|[一二三四五六七八九十\d]+\s*折", re.I)
+_LIMITED_STOCK = re.compile(r"限量|少量余票|售完即止|数量有限|limited (?:quantity|stock)|while supplies last", re.I)
+_WHILE_AVAILABLE = re.compile(r"限量|余票|售完|售罄|有票|有余位|查.*票|能买到|available|availability|sold out|limited", re.I)
 
 
 @dataclass(frozen=True)
@@ -257,7 +265,16 @@ def _checked_references(
     named_items.extend(_NAMED_TITLE.findall(claim))
     if any(name not in quotes for name in named_items):
         return None
-    return tuple(dict.fromkeys(references.values())), quotes
+    checked_sources = tuple(dict.fromkeys(references.values()))
+    if _DISCOUNT_CLAIM.search(claim):
+        discount_terms = {match.replace(" ", "") for match in _DISCOUNT.findall(claim)}
+        quoted_terms = {match.replace(" ", "") for match in _DISCOUNT.findall(quotes)}
+        if discount_terms - quoted_terms:
+            return None
+        if (discount_terms and any(_LIMITED_STOCK.search(source.text) for source in checked_sources)
+                and not _WHILE_AVAILABLE.search(claim)):
+            return None
+    return checked_sources, quotes
 
 
 def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:

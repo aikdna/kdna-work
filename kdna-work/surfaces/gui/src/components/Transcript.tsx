@@ -289,8 +289,8 @@ function buildRows(items: TurnItem[], pairApprovals: boolean): TurnRow[] {
   const paired = new Map<ToolItem, ApprovalItem>();
   for (const item of items) {
     if (!pairApprovals || item.kind !== "approval" || !item.toolCallId || item.resolved === "deny") continue;
-    const tool = tools.find(tool => tool.id === item.toolCallId && tool.name === item.name);
-    if (tool && !paired.has(tool)) paired.set(tool, item);
+    const matches = tools.filter(tool => tool.id === item.toolCallId && tool.name === item.name);
+    if (matches.length === 1 && !paired.has(matches[0])) paired.set(matches[0], item);
   }
   return items.flatMap((item): TurnRow[] => {
     if (item.kind === "tool") return [{ type: "step", tool: item, approval: paired.get(item) }];
@@ -473,7 +473,7 @@ function TurnGroup({items, replySessionId, showCollapsedArtifacts, linkedWrites,
   const hiddenTotal = tools.reduce((total, tool) => total + (tool.hidden || 0), 0);
   const hasBrowser = tools.some(tool => tool.name.startsWith("browser_"));
   const steps = <div className="stepgroup-body">{rows.map((row,i) => row.type === "step"
-    ? <StepRow tool={row.tool} approval={row.approval} replySessionId={replySessionId} onOpenBrowser={onOpenBrowser} key={row.tool.id || i} />
+    ? <StepRow tool={row.tool} approval={row.approval} replySessionId={replySessionId} onOpenBrowser={onOpenBrowser} key={`${row.tool.id}:${i}`} />
     : <AskRow approval={row.approval} key={`approval-${i}`} />)}</div>;
   if (showRecordSteps) return steps;
   const disclosure = <details className={"stepgroup" + (singleActivity ? " stepgroup-assistant" : "") + (collapsedArtifacts.size && open ? " w-full" : "")}
@@ -760,7 +760,11 @@ function visibleWorkUpdates(turn: Item[], t: TFunction) {
         const next = planSteps(item);
         const newStep = next.find((step, position) => step !== plan[position]);
         const step = newStep || (next.length !== plan.length ? next[0] : undefined);
-        if (step) record("plan", t("transcript.progressPlanStep", { step }), step);
+        if (step) {
+          const characters = Array.from(step);
+          const label = characters.length > 96 ? characters.slice(0, 95).join("").trimEnd() + "…" : step;
+          record("plan", t("transcript.progressPlanStep", { step: label }), step);
+        }
         plan = next;
       } else if (item.artifactReplyId && item.artifactPaths?.length) {
         record("outcome", t("transcript.progressFileSaved"));
@@ -1707,11 +1711,14 @@ export function Transcript({
               if (replySessionId && item.artifactReplyId && item.artifactLinkedWrites?.length) {
                 const visible = visibleArtifactPaths(item.text);
                 for (const link of item.artifactLinkedWrites) {
-                  if (visible.has(link.path)) linked.add(toolArtifactKey(link.tool_reply_id, link.tool_path));
+                  if (visible.has(link.path)) linked.add(link.tool_path);
                 }
               }
               const turnIndex = block.turnIndex ?? 1;
-              const deliveries = boundDeliveries(replySessionId ? block.completed.process : [], linked);
+              const deliveries = new Map<string, { path: string; replyId: string }>();
+              for (const delivery of boundDeliveries(replySessionId ? block.completed.process : []).values()) {
+                if (!linked.has(delivery.path)) deliveries.set(delivery.path, delivery);
+              }
               return <div className="completed-turn" data-testid="completed-turn" key={`completed-${block.i}`}>
                 <div className="group bubble-assistant" data-testid="assistant-answer">
                   <Markdown text={item.text} artifactReply={replyOf(item.artifactReplyId)} />

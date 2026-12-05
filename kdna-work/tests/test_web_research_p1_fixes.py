@@ -510,6 +510,7 @@ def test_grouped_multiselect_then_public_search_spill_and_web_fetch(tmp_path, ex
 
 def test_full_access_looks_up_public_topics_without_sending_open_ended_answers(tmp_path):
     public = "https://docs.example/resources/policy"
+    unicode_page = "https://docs.example/handbook/2026/%E9%80%80%E8%AE%A2%E8%AF%B4%E6%98%8E"
     listed = "https://docs.example/catalog?edition=standard"
     private_path = "https://docs.example/resources/tulip-note"
     approvals = []
@@ -528,6 +529,7 @@ def test_full_access_looks_up_public_topics_without_sending_open_ended_answers(t
             AssistantTurn(tool_calls=[ToolCall("first", "web_search", {"query": "tulip-note"})]),
             AssistantTurn(tool_calls=[ToolCall("find-public", "web_search", {"query": "published eligibility"})]),
             AssistantTurn(tool_calls=[ToolCall("read-public", "web_fetch", {"url": public})]),
+            AssistantTurn(tool_calls=[ToolCall("read-localized", "web_fetch", {"url": unicode_page})]),
             AssistantTurn(tool_calls=[ToolCall("find-more", "web_search", {"query": "catalogue dates"})]),
             AssistantTurn(tool_calls=[ToolCall("listed", "web_fetch", {"url": listed})]),
             AssistantTurn(tool_calls=[ToolCall("private", "web_fetch", {"url": private_path})]),
@@ -543,6 +545,7 @@ def test_full_access_looks_up_public_topics_without_sending_open_ended_answers(t
     assert approvals == ["web_search", "web_fetch"]
     assert [(name, args.get("query") or args.get("url")) for name, args in executed] == [
         ("web_search", "published eligibility"), ("web_fetch", public),
+        ("web_fetch", unicode_page),
         ("web_search", "catalogue dates"), ("web_fetch", listed),
     ]
 

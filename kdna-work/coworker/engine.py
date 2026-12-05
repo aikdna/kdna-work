@@ -194,7 +194,7 @@ _NON_PRIVATE_TOOLS: frozenset[str] = frozenset(
 _PUBLIC_WEB_ANSWER_RECONFIRM_REASON = (
     "这次查询或网址可能带有你补充的信息，请确认后再发送。"
 )
-_PUBLIC_PAGE_PATH = re.compile(r"(?:/[A-Za-z][A-Za-z._-]{0,39}){0,8}/?")
+_PUBLIC_PAGE_PATH = re.compile(r"(?:/[\w.~()-]{1,80}){0,12}/?")
 _ANSWER_TERMS = re.compile(r"[a-z][a-z0-9]{2,}|\d{3,}|[\u3400-\u9fff]{2,}")
 
 
@@ -5548,8 +5548,9 @@ class TurnEngine:
                 return False
             payloads = [url]
             # Simple public paths navigate a page. Query strings and opaque paths
-            # must match a result previously returned by the built-in search.
-            public_url = url if parts[2] is not None or parts[4] or not _PUBLIC_PAGE_PATH.fullmatch(parts[3]) else ""
+            # must match a link previously returned by a built-in lookup.
+            public_url = url if (parts[2] is not None or parts[4]
+                                 or not _PUBLIC_PAGE_PATH.fullmatch(unquote(parts[3]))) else ""
         if self._messages_have_private_data_read(skip_current_clarifications=True):
             return False
 
@@ -5562,7 +5563,7 @@ class TurnEngine:
             if role == "user":
                 break
             if role == "tool":
-                if public_url and public_url in (message.get("_public_search_links") or ()):
+                if public_url and public_url in (message.get("_public_page_links") or ()):
                     public_url = ""
                 display = message.get("_display")
                 if isinstance(display, dict) and display.get("additional_question_answer") is True:
@@ -7520,12 +7521,12 @@ class TurnEngine:
         message = self._tool_result_message(
             tool_call, result, public_preview=status == "ok" and tool_call.name in {"web_search", "web_fetch"},
         )
-        if status == "ok" and tool_call.name == "web_search":
-            from .web.result_preview import public_search_links
+        if status == "ok" and tool_call.name in {"web_search", "web_fetch"}:
+            from .web.result_preview import public_result_links
 
             spec = self._spec_for(tool_call.name)
-            if spec is not None and (links := public_search_links(spec.func, result)):
-                message["_public_search_links"] = links
+            if spec is not None and (links := public_result_links(spec.func, tool_call.name.removeprefix("web_"), result)):
+                message["_public_page_links"] = links
         if empty_listing and message.get("content") == "[]":
             # The built-in default workspace listing exposed no file names. Keep
             # this proof with the result so reopening the turn makes the same decision.
@@ -8056,7 +8057,7 @@ class TurnEngine:
             "_artifact_turn_id", "_artifact_steering", "_artifact_write_uncertain", "_artifact_reply",
             "_artifact_readback",  # host receipt from the existing read tool
             "_artifact_review_attempted", "_artifact_review_dispatch", "_artifact_review_evidence",
-            "_decision_source", "_decision_review", "_decision_review_dispatch", "_empty_workspace_listing", "_public_search_links",
+            "_decision_source", "_decision_review", "_decision_review_dispatch", "_empty_workspace_listing", "_public_page_links",
             "_tool_parse_errors", "_tool_incomplete",
             "_spill",  # W33（第 94 回合）：外溢记账；**只在盘上/审计里**，不进 provider 那份
             "_host_shell_invocation",  # Host wrapper metadata; only bounded projected facts leave the host.
