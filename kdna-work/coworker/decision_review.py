@@ -10,7 +10,7 @@ from html import escape
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
-from .decision_claims import DecisionBlock, collect_blocks, render_changes
+from .decision_claims import DecisionBlock, collect_blocks, decision_topic, render_changes
 from .web.decision_sources import SourceRead, matches_quote, pack_sources
 
 if TYPE_CHECKING:
@@ -328,12 +328,12 @@ def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
     # decisions in this draft that were actually checked.
     for key in unchecked:
         block = blocks[key]
-        if _LANGUAGE_ZH.search(block.text or draft.request):
-            subject = "这一项"
-            fallback = "先用本页已有依据的安排。"
-        else:
-            subject = "this condition"
-            fallback = "start with the options that have a checked source and keep this one flexible."
+        chinese = bool(_LANGUAGE_ZH.search(block.text or draft.request))
+        subject = decision_topic(block, chinese=chinese)
+        fallback = (
+            "先选本页已有依据且适合你的安排，作出承诺前向负责方确认这一条件。"
+            if chinese else "start with the options that have a checked source, and confirm this condition before committing."
+        )
         replacements[key] = _pending_text(draft, block, subject, fallback)
     return CheckedDraft(replacements, tuple(citations.values()), pending + len(unchecked), verified, True,
                         evidence, "unchecked_blocks_marked_pending" if unchecked else "")

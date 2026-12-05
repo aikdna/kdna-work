@@ -162,6 +162,7 @@ def test_invalid_citation_leaves_the_other_checked_decision_usable():
     assert checked.complete and (checked.verified, checked.pending) == (1, 1)
     saved = revised_surface(artifact, checked)
     assert confirmed in saved and unproven not in saved
+    assert "Needs confirmation: cancellation terms." in saved
     assert "start with the options that have a checked source" in saved
 
 

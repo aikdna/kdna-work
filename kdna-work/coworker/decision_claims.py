@@ -43,6 +43,7 @@ _REFUND = re.compile(
     r"\b(?:refund\w*|(?:return|cancellation) polic(?:y|ies)|money back)\b"
     r"|退款|退费|退票|退订|退货政策", re.IGNORECASE,
 )
+_CANCELLATION = re.compile(r"\bcancel(?:ling|lation|lations)?\b|取消|撤销", re.IGNORECASE)
 _REQUEST = re.compile(
     r"[?？]|\b(?:plans?|itinerar(?:y|ies)|plann?ing|recommend\w*|compar\w*|when|whether"
     r"|can I|should I|do I need|what time|how much|verify|check|look up|official|which day)\b"
@@ -119,6 +120,23 @@ class DecisionBlock:
     context: str = ""
     label: bool = False
     markdown_cell: bool = False
+
+
+def decision_topic(block: DecisionBlock, *, chinese: bool) -> str:
+    """Name the kind of unresolved condition without repeating the draft claim."""
+    cues = f"{block.text} {block.context}"
+    for pattern, zh, en in (
+        (_REFUND, "退款条件", "refund terms"),
+        (_CANCELLATION, "取消条件", "cancellation terms"),
+        (_PRICE, "价格或收费条件", "the price or fee"),
+        (_COST, "费用条件", "the cost"),
+        (_ACCESS_RULE, "开放时间", "opening hours"),
+        (_ACCESS, "入场或预约条件", "admission or booking terms"),
+        (_ACTION, "行程安排", "the itinerary"),
+    ):
+        if pattern.search(cues):
+            return zh if chinese else en
+    return "适用条件" if chinese else "the applicable conditions"
 
 
 _HEADINGS = {f"h{level}" for level in range(1, 7)}
