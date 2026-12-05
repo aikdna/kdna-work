@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 import pytest
 
 from coworker.server import SessionManager, create_app
+from coworker.soul_kdna import SoulKdnaService
+from coworker.tools.kdna_protection import InMemoryKeyStore
 
 
 ATTACHMENT_NAME = "private-attachment-name.txt"
@@ -115,6 +117,10 @@ def test_background_calls_stay_with_the_foreground_destination(tmp_path, fail_le
         model_endpoint(ollama=False) as (compat, compat_calls),
     ):
         manager = SessionManager(workspace=workspace, data_dir=state, model="ollama:fixture-writer")
+        # Background Soul extraction requires a vault the user has opened.
+        soul = SoulKdnaService(state, key_store=InMemoryKeyStore())
+        assert soul.bootstrap(compile_immediately=False)["ok"]
+        manager._soul_service = soul
         manager.provider._fallback_model = "openai:fixture-cloud-fallback"
         resolve_judgment = manager.resolve_work_judgment
         learn = manager.run_personal_learning_sync
