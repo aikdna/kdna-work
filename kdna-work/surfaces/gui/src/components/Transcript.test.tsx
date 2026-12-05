@@ -21,23 +21,21 @@ const TURN: Item[] = [
 ];
 
 describe("TurnGroup (Transcript §33)", () => {
-  it("keeps narration and the final answer visible around folded human-readable operations", () => {
+  it("keeps the final answer visible while nesting narration and human-readable operations", () => {
     const { container } = render(<Transcript items={TURN} onApprove={vi.fn()} />);
-    const summary = container.querySelector("summary.stepgroup-head")!;
-    expect(summary.textContent).toContain("读取文件 · 发送消息");
-    expect(summary.textContent).toContain("2 步");
-    expect(summary.textContent).not.toMatch(/read_file|send_message|使用了/);
+    const summary = screen.getByTestId("completed-turn-process").querySelector("summary")!;
+    expect(summary.textContent).toBe("本轮过程");
     expect(screen.queryAllByTestId("turn-step")).toHaveLength(0);
-    const narration = screen.getByTestId("turn-narration");
-    expect(narration.textContent).toContain("Checking what merged");
-    expect(narration.closest("details")).toBeNull();
+    expect(screen.queryByText("Checking what merged since yesterday.")).toBeNull();
     const answer = screen.getByTestId("assistant-answer");
     expect(answer.textContent).toContain("Posted to #all-openworker.");
     expect(answer.closest("details")).toBeNull();
-    expect([...container.querySelectorAll('[data-testid="turn-narration"],summary.stepgroup-head,[data-testid="assistant-answer"]')])
-      .toEqual([narration, summary, answer]);
 
     fireEvent.click(summary);
+    const stepSummary = screen.getByTestId("turn-process-step").querySelector("summary")!;
+    expect(stepSummary.textContent).toBe("Checking what merged since yesterday.");
+    expect(screen.queryAllByTestId("turn-step")).toHaveLength(0);
+    fireEvent.click(stepSummary);
     const [read, send] = screen.getAllByTestId("turn-step");
     expect(within(read).getByText("runbook.md")).toBeTruthy();
     expect(within(read).getByText("已完成")).toBeTruthy();
@@ -45,7 +43,6 @@ describe("TurnGroup (Transcript §33)", () => {
     expect(within(send).getByText("发送消息")).toBeTruthy();
     expect(within(send).getByText("✓ 已批准")).toBeTruthy();
     expect(screen.queryByTestId("turn-ask")).toBeNull();
-    expect(screen.getAllByTestId("turn-narration")).toHaveLength(1);
     expect(container.textContent).not.toContain('{"ok": true}');
 
     fireEvent.click(within(send).getByRole("button", { name: "查看操作详情：发送消息" }));
@@ -432,6 +429,7 @@ describe("notice rows that carry an artifact path (窗 35)", () => {
     ];
     const { container } = render(<Transcript items={items} onApprove={vi.fn()} />);
     fireEvent.click(container.querySelector("summary.stepgroup-head")!);
+    fireEvent.click(screen.getByTestId("turn-process-step").querySelector("summary")!);
     const [unconfirmed, denied, refused] = screen.getAllByTestId("turn-step");
     expect(within(unconfirmed).getByText("状态未确认")).toBeTruthy();
     expect(within(denied).getByText("未获允许")).toBeTruthy();

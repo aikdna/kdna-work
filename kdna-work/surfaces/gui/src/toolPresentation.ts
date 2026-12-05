@@ -38,6 +38,11 @@ const TOOL_ACTIONS: Record<string, ToolActionCategory> = {
   browser_type: "fillInput", browser_select: "selectOption", browser_upload_file: "uploadFile",
   browser_wait: "waitPage", browser_close: "closePage",
 };
+const OFFICE_ACTIONS = new Map<string, ToolActionCategory>([
+  ["create_docx", "writeFile"], ["create_xlsx", "writeFile"], ["create_pptx", "writeFile"], ["create_pdf", "writeFile"],
+  ["read_docx", "readFile"], ["read_xlsx", "readFile"], ["read_pptx", "readFile"], ["read_pdf", "readFile"],
+  ["replace_docx_text", "editFiles"],
+]);
 const label = (key: string, fallback: string, options?: Record<string, unknown>) =>
   tr(`toolPresentation.${key}`, fallback, options);
 
@@ -85,9 +90,11 @@ export interface ToolPresentation {
 
 /** Neutral action and object, with execution status kept separate from the wording. */
 export function toolPresentation(name: string, args: unknown, status?: string, phase?: ToolPhase): ToolPresentation {
-  const category = Object.prototype.hasOwnProperty.call(TOOL_ACTIONS, name) ? TOOL_ACTIONS[name] : "other";
-  const categoryLabel = label(category, ACTIONS[category]);
   const a = args && typeof args === "object" && !Array.isArray(args) ? args as Record<string, unknown> : {};
+  const category = name === "office_document" && typeof a.action === "string"
+    ? OFFICE_ACTIONS.get(a.action) ?? "other"
+    : Object.prototype.hasOwnProperty.call(TOOL_ACTIONS, name) ? TOOL_ACTIONS[name] : "other";
+  const categoryLabel = label(category, ACTIONS[category]);
   // An ok background-launch call proves the launch, not completion of the process it started.
   const actionLabel = name === "run_shell" && a.run_in_background === true
     ? label("startBackgroundCommand", "Start background command") : categoryLabel;

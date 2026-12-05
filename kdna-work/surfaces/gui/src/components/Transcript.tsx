@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { summarizeToolActions, toolPresentation } from "../toolPresentation";
 import { useTranslation } from "react-i18next";
 import type { PersonalMemorySaveResult } from "../api";
@@ -74,6 +74,7 @@ function BubbleMeta({
   onDistillJudgment,
   onQuote,
   alwaysVisible,
+  compact = false,
   sessionId,
 }: {
   text: string;
@@ -81,11 +82,10 @@ function BubbleMeta({
   align: "left" | "right";
   onRemember?: (text: string) => Promise<PersonalMemorySaveResult>;
   onDistillJudgment?: () => void;
-  // Step 5 (D15): the answer's action bar stands in the open (WorkBuddy's does) instead of
-  // waiting for a hover. The user's own bubble keeps the hover strip — it is the answer that
-  // people come back to act on.
+  // Quote through the composer's existing prefill action.
   onQuote?: (text: string) => void;
   alwaysVisible?: boolean;
+  compact?: boolean;
   sessionId?: string;
 }) {
   const { t } = useTranslation();
@@ -96,6 +96,23 @@ function BubbleMeta({
   const rememberLock = useRef(false);
   const rememberTimer = useRef<number>();
   const rememberErrorId = useId();
+  const messageActions = useRef<HTMLDetailsElement>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const closeActions = (focus = false) => {
+    const menu = messageActions.current;
+    if (!menu) return;
+    menu.open = false;
+    if (focus) menu.querySelector("summary")?.focus();
+  };
+  useEffect(() => {
+    if (!actionsOpen) return;
+    function dismiss(event: PointerEvent) {
+      const menu = messageActions.current;
+      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+    }
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [actionsOpen]);
   useEffect(() => {
     rememberGeneration.current += 1;
     rememberLock.current = false;
@@ -145,24 +162,17 @@ function BubbleMeta({
       if (generation === rememberGeneration.current) rememberLock.current = false;
     }
   };
-  return (
-    <div className={"relative select-none " + (rememberError ? "w-full pb-1 pt-6" : "h-0")}>
-      <div
-        className={
-          // **F-21（第 39 回合）**：这一行是 hover 才出的**动作行**（复制／记住／引用）⇒ 元信息 ⇒
-          // 取唯一的更小档 `text-micro`（11px），不再是裸 px 的 10.5。
-          "absolute top-1 flex items-center gap-1.5 text-micro leading-none text-muted whitespace-nowrap transition-opacity " +
-          (alwaysVisible || rememberState !== "idle" ? "opacity-100 " : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 ") +
-          (align === "right" ? "right-0" : "left-0")
-        }
-      >
+  const actions = <>
         <button
           className="flex items-center cursor-pointer hover:text-ink"
           data-testid="bubble-copy"
           title={t("transcript.copyMessage")}
           onClick={copy}
         >
-          {copied ? t("transcript.copied") : <Icon name="copy" size={11} />}
+          {copied ? t("transcript.copied") : <>
+            <Icon name="copy" size={11} />
+            {compact && t("transcript.copyMessage")}
+          </>}
         </button>
         {onRemember && (
           <button
@@ -195,7 +205,7 @@ function BubbleMeta({
             className="flex items-center gap-1 cursor-pointer hover:text-ink"
             data-testid="bubble-quote"
             title={t("transcript.quoteHint")}
-            onClick={() => onQuote(text)}
+            onClick={() => { closeActions(true); onQuote(text); }}
           >
             <Icon name="quote" size={11} />
             {t("transcript.quote")}
@@ -206,7 +216,24 @@ function BubbleMeta({
             {when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
           </span>
         )}
-      </div>
+  </>;
+  if (compact) return (
+    <details ref={messageActions} className="message-actions" data-testid="message-actions"
+      onToggle={event => setActionsOpen(event.currentTarget.open)}
+      onKeyDown={event => { if (event.key === "Escape" && messageActions.current?.open) { event.stopPropagation(); closeActions(true); } }}>
+      <summary aria-label={t("transcript.messageActions")} title={t("transcript.messageActions")}>
+        <Icon name="moreHorizontal" size={16} />
+      </summary>
+      <div className="message-action-items">{actions}</div>
+    </details>
+  );
+  return (
+    <div className={"relative select-none " + (rememberError ? "w-full pb-1 pt-6" : "h-0")}>
+      <div className={
+        "absolute top-1 flex items-center gap-1.5 text-micro leading-none text-muted whitespace-nowrap transition-opacity " +
+        (alwaysVisible || rememberState !== "idle" ? "opacity-100 " : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 ") +
+        (align === "right" ? "right-0" : "left-0")
+      }>{actions}</div>
       {rememberError && <p id={rememberErrorId} role="alert" className="whitespace-normal break-words text-caption text-warnInk">{rememberError}</p>}
     </div>
   );
@@ -244,6 +271,8 @@ type ToolItem = Extract<Item, { kind: "tool" }>;
 type ApprovalItem = Extract<Item, { kind: "approval" }>;
 type AssistantItem = Extract<Item, { kind: "assistant" }>;
 type TurnItem = ToolItem | ApprovalItem | AssistantItem;
+type SettledRequest = Extract<Item, { kind: "dirreq" | "planreq" | "question" }>;
+type ProcessItem = TurnItem | SettledRequest | Extract<Item, { kind: "notice" }>;
 
 // Narration stays in reading order. Assistant turns keep their decisions and tool work
 // together, while older presentations can pair a decision with its executed tool.
@@ -401,6 +430,20 @@ function AskRow({ approval }: { approval: ApprovalItem }) {
 
 const toolArtifactKey = (replyId: string, path: string) => JSON.stringify([replyId, path]);
 
+function boundDeliveries(items: readonly Item[], linkedWrites?: ReadonlySet<string>) {
+  const deliveries = new Map<string, { path: string; replyId: string }>();
+  for (const item of items) {
+    if (item.kind !== "tool") continue;
+    const replyId = artifactReplyIdOf(item.artifactReplyId);
+    if (!replyId) continue;
+    for (const path of toolArtifactPaths(item, replyId)) {
+      const key = toolArtifactKey(replyId, path);
+      if (!linkedWrites?.has(key)) deliveries.set(key, { path, replyId });
+    }
+  }
+  return deliveries;
+}
+
 function TurnGroup({items, replySessionId, showCollapsedArtifacts, linkedWrites, onOpenBrowser, singleActivity, showRecordSteps, liveLabel}: {
   items: TurnItem[];
   replySessionId?: string;
@@ -416,17 +459,7 @@ function TurnGroup({items, replySessionId, showCollapsedArtifacts, linkedWrites,
   const tools = items.filter((item): item is ToolItem => item.kind === "tool");
   const [open, setOpen] = useState(false);
   // Only server-bound deliveries earn a shortcut. The open group owns the normal tool-row chip.
-  const collapsedArtifacts = new Map<string, {path: string; replyId: string}>();
-  if (showCollapsedArtifacts && replySessionId) {
-    for (const tool of tools) {
-      const replyId = artifactReplyIdOf(tool.artifactReplyId);
-      if (!replyId) continue;
-      for (const path of toolArtifactPaths(tool, replyId)) {
-        const key = toolArtifactKey(replyId, path);
-        if (!linkedWrites?.has(key)) collapsedArtifacts.set(key, {path, replyId});
-      }
-    }
-  }
+  const collapsedArtifacts = boundDeliveries(showCollapsedArtifacts && replySessionId ? tools : [], linkedWrites);
   const summary = summarizeToolActions(tools.length ? tools : items.filter((item): item is ApprovalItem => item.kind === "approval"));
   const states = tools.map(tool => toolPresentation(tool.name, tool.args, tool.status, tool.phase));
   const active = states.find(state => state.state === "running");
@@ -474,6 +507,136 @@ function TurnGroup({items, replySessionId, showCollapsedArtifacts, linkedWrites,
       <ArtifactChip key={key} path={path} title={path.split("/").pop() || path}
         artifactReply={{sessionId: replySessionId, replyId}} />)}
   </div>;
+}
+
+type CompletedTurn = { answerIndex: number; end: number; process: ProcessItem[] };
+
+function isTurnBoundary(item: Item) {
+  return item.kind === "user" || item.kind === "connector";
+}
+
+function pendingRequest(item: Item) {
+  if (item.kind === "question") return !item.answered && item.resolved === undefined;
+  return (item.kind === "approval" || item.kind === "dirreq" || item.kind === "planreq") && !item.resolved;
+}
+
+function conversationNotice(item: Item) {
+  return item.kind === "result" || (item.kind === "notice" && !!item.copyPath);
+}
+
+// Legacy history has no end marker. An anchored reply is final only once the session is
+// settled and there is no later operation, unanswered request or terminal warning in its turn.
+function completedTurns(items: Item[], live: boolean) {
+  const anchors = items.flatMap((item, index) => isTurnBoundary(item) ? [index] : []);
+  return new Map(anchors.flatMap((start, index): [number, CompletedTurn][] => {
+    const end = anchors[index + 1] ?? items.length;
+    if (live && end === items.length) return [];
+    const turn = items.slice(start + 1, end);
+    if (turn.some(pendingRequest)) return [];
+    let answer = turn.length - 1;
+    while (answer >= 0) {
+      const item = turn[answer];
+      if (!conversationNotice(item) && !(item.kind === "notice" && item.tone === "info")) break;
+      answer--;
+    }
+    const final = turn[answer];
+    if (final?.kind !== "assistant" || !final.text.trim()) return [];
+    const process = turn.filter((item, position): item is ProcessItem =>
+      position !== answer && !conversationNotice(item) && !isTurnBoundary(item));
+    return [[start, { answerIndex: start + 1 + answer, end, process }]];
+  }));
+}
+
+function ProcessDisclosure({ label, children, step = false, testId }: {
+  label: ReactNode; children: ReactNode; step?: boolean; testId?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className={step ? "turn-process-step" : "stepgroup completed-turn-process"}
+      data-testid={testId || (step ? "turn-process-step" : "completed-turn-process")} open={open}>
+      <summary className="stepgroup-head" onClick={event => { event.preventDefault(); setOpen(value => !value); }}>
+        <Icon name="chevronRight" size={12} className={"stepgroup-chevron" + (open ? " open" : "")} />
+        <span className="stepgroup-title">{label}</span>
+      </summary>
+      {open && <div className="stepgroup-body">{children}</div>}
+    </details>
+  );
+}
+
+function SettledRequestRow({ item }: { item: SettledRequest }) {
+  const { t } = useTranslation();
+  if (item.kind === "question") return <div className="turn-process-record">
+    <p>{item.question || item.header}</p>
+    {item.questions?.map((question, index) => <p key={index}>{question.question}</p>)}
+    {item.resolved && <p>{item.resolved}</p>}
+  </div>;
+  if (item.kind === "planreq") return <div className="turn-process-record">
+    <Markdown text={item.plan} />
+    <p>{t(item.resolved === "approved" ? "plan.approved" : "plan.sentBack")}</p>
+  </div>;
+  return <div className="turn-process-record">
+    <p>{t(item.resolved === "granted" ? "access.grantedFolder" : "access.declinedFolder")}</p>
+    {item.path && <p>{item.path}</p>}
+    {item.reason && <p>{item.reason}</p>}
+  </div>;
+}
+
+function CompletedTurnProcess({ items, replySessionId, onOpenBrowser, contextOf, context, changes, measuredMs }: {
+  items: ProcessItem[];
+  replySessionId?: string;
+  onOpenBrowser?: () => void;
+  contextOf: (item: AssistantItem) => ReactNode;
+  context: ReactNode;
+  changes: ReactNode;
+  measuredMs: number | null;
+}) {
+  const { t } = useTranslation();
+  const segments: ProcessItem[][] = [];
+  const isOperation = (item: ProcessItem): item is ToolItem | ApprovalItem => item.kind === "tool" || item.kind === "approval";
+  let active: ProcessItem[] | undefined;
+  for (const item of items) {
+    if (item.kind === "assistant" || !active) {
+      active = [];
+      segments.push(active);
+    }
+    active.push(item);
+    if (item.kind !== "assistant" && !isOperation(item)) active = undefined;
+  }
+  const time = measuredMs !== null && <span className="turn-process-time" data-testid="message-completed"
+    title={t("transcript.completedInHint", { time: formatDuration(measuredMs) })}>
+    {t("progress.elapsed", { time: formatDuration(measuredMs) })}
+  </span>;
+  if (!segments.length && !context && !changes) return time || null;
+  return <ProcessDisclosure label={<>{t("transcript.completedProcess")}{time}</>}>
+    {segments.map((segment, index) => {
+      const operations = segment.filter(isOperation);
+      const narrated = segment[0].kind === "assistant" ? segment[0] : undefined;
+      const action = summarizeToolActions(operations).text;
+      const label = narrated?.text.trim() || action || t("transcript.processRecords");
+      const firstOperation = segment.find(isOperation);
+      return <ProcessDisclosure step key={index} label={label}>
+        {segment.map((item, position) => {
+          switch (item.kind) {
+            case "assistant": return <div className="turn-process-record" key={position}>
+              {item.text && <Markdown text={item.text} artifactReply={replySessionId ? {
+                sessionId: replySessionId, replyId: item.artifactReplyId ?? null,
+              } : undefined} />}
+              {contextOf(item)}
+            </div>;
+            case "tool": case "approval": return item === firstOperation ? <div key={position}>
+              {buildRows(operations, true).map((row, rowIndex) => row.type === "step"
+                ? <StepRow tool={row.tool} approval={row.approval} replySessionId={replySessionId} onOpenBrowser={onOpenBrowser} key={rowIndex} />
+                : <AskRow approval={row.approval} key={rowIndex} />)}
+            </div> : null;
+            case "notice": return <NoticeRow key={position} item={item} onRetryAnchor={false} />;
+            default: return <SettledRequestRow key={position} item={item} />;
+          }
+        })}
+      </ProcessDisclosure>;
+    })}
+    {context && <ProcessDisclosure step testId="turn-process-sources" label={t("transcript.processSources")}>{context}</ProcessDisclosure>}
+    {changes && <ProcessDisclosure step label={t("transcript.processChanges")}>{changes}</ProcessDisclosure>}
+  </ProcessDisclosure>;
 }
 
 interface Props {
@@ -708,10 +871,12 @@ function readTraceModeLabel(mode: ReadTrace["mode"], t: (key: string) => string)
 function ReadTraceDisclosure({
   trace,
   streaming = false,
+  initiallyOpen,
   onOpenCitation,
 }: {
   trace?: ReadTrace | null;
   streaming?: boolean;
+  initiallyOpen?: boolean;
   onOpenCitation?: Props["onOpenCitation"];
 }) {
   const { t } = useTranslation();
@@ -729,6 +894,7 @@ function ReadTraceDisclosure({
       className="read-trace-disclosure"
       data-testid="turn-read-trace"
       data-streaming={streaming ? "true" : undefined}
+      open={initiallyOpen}
     >
       <summary className="read-trace-summary">
         <Icon name="diamond" size={11} />
@@ -1012,16 +1178,17 @@ export function Transcript({
   const singleActivity = !!activity || !!projectRecord;
   const replySessionId = replyArtifacts ? sessionId : undefined;
   const replyOf = (replyId?: string) => replySessionId ? { sessionId: replySessionId, replyId: replyId ?? null } : undefined;
-  // §33 grouping: a turn = the maximal run of assistant/tool/resolved-approval items between
-  // breakers (user, connector, notices, plan/dir requests…). Trailing assistant texts are the
-  // ANSWER and render as bubbles after the group; interior assistant texts are narration and
-  // stay inside. A run with no activity at all is just bubbles (unchanged chat behavior).
-  const blocks: Array<{ turn: TurnItem[]; turnIndex: number } | { narration: AssistantItem } | { item: Item; i: number; turnIndex?: number }> = [];
+  // Project execution records retain their chronological inspection layout.
+  const completed = projectRecord ? new Map<number, CompletedTurn>() : completedTurns(items, !!running || !!activity?.pending);
+  const blocks: Array<{ turn: TurnItem[]; turnIndex: number } | { narration: AssistantItem } | {
+    item: Item; i: number; turnIndex?: number; completed?: CompletedTurn;
+  }> = [];
   const linkedWritesByTurn = new Map<number, Set<string>>();
   const activityByTurn = new Map<number, TurnItem[]>();
   let run: TurnItem[] = [];
   let currentTurn = 0;
   let fallbackTurn = 0;
+  let completedTurn: CompletedTurn | undefined;
   const turnActivity = () => {
     const existing = activityByTurn.get(currentTurn);
     if (existing) return existing;
@@ -1062,6 +1229,19 @@ export function Transcript({
     }
   };
   items.forEach((item, i) => {
+    if (isTurnBoundary(item)) {
+      flush();
+      blocks.push({ item, i });
+      currentTurn += 1;
+      completedTurn = completed.get(i);
+      if (singleActivity && !completedTurn) turnActivity();
+      return;
+    }
+    if (completedTurn && i < completedTurn.end) {
+      if (i === completedTurn.answerIndex) blocks.push({ item, i, turnIndex: currentTurn, completed: completedTurn });
+      else if (conversationNotice(item)) blocks.push({ item, i });
+      return;
+    }
     if (replySessionId && currentTurn > 0 && item.kind === "assistant" && typeof item.text === "string"
         && item.artifactReplyId && item.artifactLinkedWrites?.length) {
       const visiblePaths = visibleArtifactPaths(item.text);
@@ -1077,17 +1257,12 @@ export function Transcript({
       // PENDING interactive items render elsewhere (approval/question → composer head) and
       // nothing here — if they broke the run, the trailing narration would flash into an
       // answer bubble exactly while the user is being asked to decide.
-      (item.kind === "approval" || item.kind === "dirreq" || item.kind === "planreq" || item.kind === "question") &&
-      !item.resolved
+      pendingRequest(item)
     ) {
       return;
     } else {
       flush();
       blocks.push({ item, i });
-      if (item.kind === "user" || item.kind === "connector") {
-        currentTurn += 1;
-        if (singleActivity) turnActivity();
-      }
     }
   });
   flush(!!running);
@@ -1123,6 +1298,32 @@ export function Transcript({
       lastAnswerByTurn.set(b.turnIndex, i);
     }
   });
+  const contextOf = (item: AssistantItem, turnIndex: number, inProcess = true) => {
+    const judgment = item.kdna;
+    const title = judgment?.title || judgment?.asset_id;
+    const count = judgment?.judgment_ids?.length || judgment?.adopted_count || 0;
+    if (!(inProcess && (item.reasoning || item.personalContextTrace)) && !item.readTrace?.assets?.length && !title) return null;
+    return <>
+      {inProcess && title && judgment && <div className="msg-context"><JudgmentChip kdna={judgment} onOpen={onOpenJudgment} /></div>}
+      {inProcess && item.reasoning && <ThinkingBlock text={item.reasoning} />}
+      {inProcess && <PersonalContextPills trace={item.personalContextTrace} onOpenSoulTopic={onOpenSoulTopic}
+        soulMuted={soulMuted} onToggleSoulMuted={onToggleSoulMuted} />}
+      <ReadTraceDisclosure trace={item.readTrace} initiallyOpen={inProcess || undefined} onOpenCitation={onOpenCitation} />
+      {title && judgment && <div className="turn-attribution-bar" data-testid="turn-attribution-bar" aria-label={t("turnAttribution.aria")}>
+        <button type="button" className="turn-attribution-link" data-testid="turn-attribution-open"
+          title={t("turnAttribution.openHint", { title })} onClick={() => onOpenJudgment?.(judgment)}>
+          <Icon name="diamond" size={11} />
+          <span className="turn-attribution-title">{t("turnAttribution.basedOn", { title })}</span>
+          {judgment.version && <span className="turn-attribution-meta">v{judgment.version}</span>}
+          {count > 0 && <span className="turn-attribution-meta">· {t("turnAttribution.itemCount", { count })}</span>}
+        </button>
+        {onCorrectJudgment && <button type="button" className="turn-attribution-correct" data-testid="turn-attribution-correct"
+          title={t("turnAttribution.correctHint")} onClick={() => onCorrectJudgment({ kdna: judgment, text: item.text, turnIndex })}>
+          {t("turnAttribution.correct")}
+        </button>}
+      </div>}
+    </>;
+  };
   return (
     <div className="transcript" key={sessionId}>
       {blocks.map((block, bi) => {
@@ -1226,18 +1427,55 @@ export function Transcript({
                 </div>
               );
             const hasJudgment = Boolean(item.kdna?.title || item.kdna?.asset_id);
-            const completedMs = bi === lastAnswerIndex && typeof lastTurnMs === "number" ? lastTurnMs : null;
-            const attrTitle = item.kdna?.title || item.kdna?.asset_id || "";
-            const attrCount =
-              (item.kdna?.judgment_ids && item.kdna.judgment_ids.length > 0
-                ? item.kdna.judgment_ids.length
-                : item.kdna?.adopted_count) || 0;
+            const completedMs = bi === lastAnswerIndex && typeof lastTurnMs === "number" &&
+              Number.isFinite(lastTurnMs) && lastTurnMs >= 0 ? lastTurnMs : null;
             const turnCheckpoint =
               typeof block.turnIndex === "number" &&
               lastAnswerByTurn.get(block.turnIndex) === bi &&
               checkpointsByTurn
                 ? checkpointsByTurn[block.turnIndex]
                 : undefined;
+            const changes = turnCheckpoint && turnCheckpoint.file_count > 0 && onCompareChanges ? (
+              <div className="turn-changes-bar" data-testid="turn-changes-bar">
+                <button type="button" className="turn-changes-link" data-testid="turn-changes-compare"
+                  onClick={() => onCompareChanges(turnCheckpoint.turn_checkpoint_id)}>
+                  {t("turnChanges.inlineCompare", { count: turnCheckpoint.file_count })}
+                </button>
+                {turnCheckpoint.restorable !== false && <>
+                  <span className="turn-changes-sep" aria-hidden="true">·</span>
+                  <button type="button" className="turn-changes-link" data-testid="turn-changes-restore"
+                    onClick={() => onCompareChanges(turnCheckpoint.turn_checkpoint_id)}>
+                    {t("turnChanges.inlineRestore")}
+                  </button>
+                </>}
+              </div>
+            ) : null;
+            if (block.completed) {
+              const linked = new Set<string>();
+              if (replySessionId && item.artifactReplyId && item.artifactLinkedWrites?.length) {
+                const visible = visibleArtifactPaths(item.text);
+                for (const link of item.artifactLinkedWrites) {
+                  if (visible.has(link.path)) linked.add(toolArtifactKey(link.tool_reply_id, link.tool_path));
+                }
+              }
+              const turnIndex = block.turnIndex ?? 1;
+              const deliveries = boundDeliveries(replySessionId ? block.completed.process : [], linked);
+              return <div className="completed-turn" data-testid="completed-turn" key={`completed-${block.i}`}>
+                <div className="group bubble-assistant" data-testid="assistant-answer">
+                  <Markdown text={item.text} artifactReply={replyOf(item.artifactReplyId)} />
+                </div>
+                {replySessionId && deliveries.size > 0 && <div className="completed-turn-artifacts">
+                  {[...deliveries].map(([key, {path, replyId}]) => <ArtifactChip key={key} path={path}
+                    title={path.split("/").pop() || path} artifactReply={{ sessionId: replySessionId, replyId }} />)}
+                </div>}
+                <div className="completed-turn-footer">
+                  <CompletedTurnProcess items={block.completed.process} replySessionId={replySessionId} onOpenBrowser={onOpenBrowser}
+                    contextOf={entry => contextOf(entry, turnIndex)} context={contextOf(item, turnIndex)}
+                    changes={changes} measuredMs={completedMs} />
+                  <BubbleMeta compact text={item.text} ts={item.ts} align="left" onQuote={onQuote} />
+                </div>
+              </div>;
+            }
             return (
               <div className="group bubble-assistant" key={bi} data-testid="assistant-answer">
                 {/* Replies start with their content. Only measured timing or actual judgment
@@ -1262,80 +1500,8 @@ export function Transcript({
                   onToggleSoulMuted={onToggleSoulMuted}
                 />
                 <Markdown text={item.text} artifactReply={replyOf(item.artifactReplyId)} />
-                <ReadTraceDisclosure
-                  trace={item.readTrace}
-                  onOpenCitation={onOpenCitation}
-                />
-                {hasJudgment && item.kdna && (
-                  <div
-                    className="turn-attribution-bar"
-                    data-testid="turn-attribution-bar"
-                    aria-label={t("turnAttribution.aria")}
-                  >
-                    <button
-                      type="button"
-                      className="turn-attribution-link"
-                      data-testid="turn-attribution-open"
-                      title={t("turnAttribution.openHint", { title: attrTitle })}
-                      onClick={() => onOpenJudgment?.(item.kdna!)}
-                    >
-                      <Icon name="diamond" size={11} />
-                      <span className="turn-attribution-title">
-                        {t("turnAttribution.basedOn", { title: attrTitle })}
-                      </span>
-                      {item.kdna.version && (
-                        <span className="turn-attribution-meta">v{item.kdna.version}</span>
-                      )}
-                      {attrCount > 0 && (
-                        <span className="turn-attribution-meta">
-                          · {t("turnAttribution.itemCount", { count: attrCount })}
-                        </span>
-                      )}
-                    </button>
-                    {onCorrectJudgment && (
-                      <button
-                        type="button"
-                        className="turn-attribution-correct"
-                        data-testid="turn-attribution-correct"
-                        title={t("turnAttribution.correctHint")}
-                        onClick={() =>
-                          onCorrectJudgment({
-                            kdna: item.kdna!,
-                            text: item.text,
-                            turnIndex: block.turnIndex ?? 1,
-                          })
-                        }
-                      >
-                        {t("turnAttribution.correct")}
-                      </button>
-                    )}
-                  </div>
-                )}
-                {turnCheckpoint && turnCheckpoint.file_count > 0 && onCompareChanges && (
-                  <div className="turn-changes-bar" data-testid="turn-changes-bar">
-                    <button
-                      type="button"
-                      className="turn-changes-link"
-                      data-testid="turn-changes-compare"
-                      onClick={() => onCompareChanges(turnCheckpoint.turn_checkpoint_id)}
-                    >
-                      {t("turnChanges.inlineCompare", { count: turnCheckpoint.file_count })}
-                    </button>
-                    {turnCheckpoint.restorable !== false && (
-                      <>
-                        <span className="turn-changes-sep" aria-hidden="true">·</span>
-                        <button
-                          type="button"
-                          className="turn-changes-link"
-                          data-testid="turn-changes-restore"
-                          onClick={() => onCompareChanges(turnCheckpoint.turn_checkpoint_id)}
-                        >
-                          {t("turnChanges.inlineRestore")}
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
+                {contextOf(item, block.turnIndex ?? 1, false)}
+                {changes}
                 <BubbleMeta text={item.text} ts={item.ts} align="left" alwaysVisible onQuote={onQuote} />
               </div>
             );

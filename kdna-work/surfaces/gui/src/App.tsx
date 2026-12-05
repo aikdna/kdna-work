@@ -1,7 +1,7 @@
 import { useMemberConversation } from "./useMemberConversation";
 import {useSessionUnread} from "./useSessionUnread";
 import { useConversationReading } from "./useConversationReading";
-import { useTurnTiming } from "./useTurnTiming";
+import { useTurnTiming, withTurnEvidence } from "./useTurnTiming";
 import { revealResponseError } from "./responseDock";
 import { conversationVoiceOwner, voiceConversation, VOICE_TEST_OWNER } from "./dictationDraft";
 import {applyToolProposal, applyToolStarted, applyToolCompletion, settleUnfinishedTools, RECONNECT_DELAYS} from "./sessionRecovery";
@@ -2925,11 +2925,10 @@ export function App() {
                 const next = [...settled];
                 const target = next[idx];
                 if (target.kind === "assistant") {
-                  next[idx] = {
-                    ...target,
+                  next[idx] = withTurnEvidence(target, {
                     ...(endReadTrace ? { readTrace: endReadTrace } : {}),
                     ...(endPersonalTrace ? { personalContextTrace: endPersonalTrace } : {}),
-                  };
+                  });
                 }
                 return next;
               }
@@ -5794,7 +5793,7 @@ export function App() {
                     // prefill channel the KDNA panel and the starter chips use — no new
                     // mechanism, and nothing is sent until the user says so.
                     onQuote={(text) => prefillComposer(quotePrefill(text))}
-                    // …and the finished turn's duration rides the last answer's identity row.
+                    // The conversation shows the measured duration on that turn's process.
                     lastTurnMs={lastTurnMs}
                     // Step 12 (D22): …and the bubble the history popover just jumped to.
                     flashItem={flashItem}
@@ -5891,14 +5890,10 @@ export function App() {
               </div>
             )}
 
-            {/* 进度 (D6 rev): one collapsible line INSIDE the conversation — the plan, how long
-                the turn has been running, and whether a subagent is still out. It renders only
-                when there is something to say (a plan, a running/finished turn clock, a live
-                subagent); otherwise it takes no space at all. */}
-            {/* Ordinary conversation progress uses the same input boundary as the response dock. */}
-            {surface === "session" && !assistantConversation && !employeeSurface && !idle && (
+            {/* The composer shows live progress. Saved plan steps belong to the finished turn. */}
+            {surface === "session" && !assistantConversation && !employeeSurface && !idle && (running || subagentsRunning > 0) && (
               <TurnProgress
-                todo={todo}
+                todo={running ? todo : []}
                 running={running}
                 subagents={subagentsRunning}
                 startedAt={turnStartedAt}

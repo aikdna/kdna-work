@@ -2579,6 +2579,26 @@ html[data-theme="dark"] :not(.connector-badge) > .connector-icon[data-dark-mark]
 .operation-details { grid-column: 2 / -1; max-height: 224px; overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); font-family: var(--mono); font-size: 12px; line-height: 1.5; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .turn-narr { min-width: 0; max-width: 70ch; overflow-wrap: anywhere; }
 .stepgroup-head::-webkit-details-marker { display: none; }
+.completed-turn { display: grid; gap: 10px; min-width: 0; }
+.completed-turn-artifacts { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.completed-turn-artifacts .art-chip { max-width: 100%; }
+.completed-turn-footer { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; min-width: 0; }
+.completed-turn-process > summary, .turn-process-step > summary { flex-wrap: nowrap; min-height: 32px; }
+.completed-turn-process > .stepgroup-body { margin-top: 0; }
+.turn-process-step > summary .stepgroup-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.turn-process-step > .stepgroup-body { margin-top: 0; margin-bottom: 5px; }
+.turn-process-record { min-width: 0; overflow-wrap: anywhere; color: var(--muted); font-size: var(--text-caption); }
+.turn-process-time { margin-inline-start: 8px; color: var(--muted); font-size: var(--text-caption); }
+.completed-turn-footer > .turn-process-time { align-self: center; margin-inline-start: 0; }
+.message-actions { position: relative; grid-column: 2; color: var(--muted); }
+.message-actions > summary { display: grid; place-items: center; width: 36px; height: 32px; border-radius: 7px; list-style: none; cursor: pointer; }
+.message-actions > summary::-webkit-details-marker { display: none; }
+.message-actions > summary:hover, .message-actions[open] > summary { color: var(--ink); background: var(--panel); }
+.message-actions > summary:focus-visible, .message-action-items > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.message-action-items { position: absolute; z-index: 2; inset-inline-end: 0; bottom: calc(100% + 4px); min-width: 148px; padding: 4px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); box-shadow: var(--shadow-sm); }
+.message-action-items > button { width: 100%; min-height: 32px; padding: 4px 8px; border-radius: 5px; gap: 8px; text-align: start; font-size: var(--text-caption); }
+.message-action-items > button:hover { background: var(--paper); }
+.message-action-items > [data-testid="bubble-ts"] { display: block; padding: 4px 8px; font-size: var(--text-micro); }
 /* §33 turn group: running-step spinner (small sibling of .waiting-spinner) */
 .spinner {
   display: inline-block; width: 10px; height: 10px; border-radius: 50%;

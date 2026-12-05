@@ -1815,6 +1815,11 @@ export const zh = {
     completedInHint: "这一回合从开始到收尾用了 {{time}}",
     quote: "引用",
     quoteHint: "把这条消息引用到输入框，接着往下写",
+    messageActions: "消息操作",
+    completedProcess: "本轮过程",
+    processRecords: "过程记录",
+    processSources: "判断与依据",
+    processChanges: "文件变更",
     // ── 第六步（D7 ①，2026-09-16）：逐轮判断归属 ────────────────────────────
     // 上下文行说清"这一轮引擎里到底注入了哪份判断"。它只在后端真报了这件事的那一轮出现；
     // 没注入的那一轮什么都不写（不写"无判断"，也不拿激活账本冒充）。

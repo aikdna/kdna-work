@@ -1,4 +1,4 @@
-// Transcript — per-turn judgment attribution on the message context line (step 6 / D7 ①).
+// Transcript — per-turn judgment attribution in the completed turn's sources.
 //
 // The honesty contract under test:
 //   · the attribution rides the ANSWER of the turn that carried it, not the session;
@@ -38,10 +38,15 @@ function renderTranscript(items: Item[], onOpenJudgment?: React.ComponentProps<t
   );
 }
 
+function openSources() {
+  fireEvent.click(screen.getByTestId("completed-turn-process").querySelector("summary")!);
+  fireEvent.click(screen.getByTestId("turn-process-sources").querySelector("summary")!);
+}
+
 const JUDGMENT = { asset_id: "kdna:contract-review", title: "契约评审私规", version: "1.2.0" };
 
 describe("Transcript per-turn judgment attribution (D7 ①)", () => {
-  it("an injected turn's answer wears the judgment, name, version and asset id", async () => {
+  it("the completed turn's sources keep the injected judgment, name, version and asset id", async () => {
     const onOpen = vi.fn();
     renderTranscript(
       [
@@ -51,6 +56,8 @@ describe("Transcript per-turn judgment attribution (D7 ①)", () => {
       onOpen,
     );
 
+    expect(screen.queryByTestId("message-kdna")).toBeNull();
+    openSources();
     const chip = screen.getByTestId("message-kdna");
     expect(chip.textContent).toContain("契约评审私规");
     expect(chip.textContent).toContain("v1.2.0");
@@ -75,6 +82,25 @@ describe("Transcript per-turn judgment attribution (D7 ①)", () => {
     expect(screen.queryByTestId("message-kdna")).toBeNull();
   });
 
+  it("opens the recorded citation directly from the second level of a completed turn", () => {
+    const onOpenCitation = vi.fn();
+    render(<Transcript onApprove={vi.fn()} onOpenCitation={onOpenCitation} items={[
+      {kind:"user",text:"按规约核对"},
+      {kind:"assistant",text:"核对完成。",readTrace:{ mode:"custom",assets:[{
+        asset_id:"asset:contract",asset_version:"1.3.0",title:"契约规约",
+        read_judgment_ids:["judgment:terms"],cited_judgment_ids:["judgment:terms"],
+        unverified_citation_count:0,truncated_total:0,
+      }] }},
+    ]}/>);
+    expect(screen.queryByTestId("read-trace-citation-card")).toBeNull();
+    openSources();
+    expect(screen.getByTestId("turn-read-trace").hasAttribute("open")).toBe(true);
+    fireEvent.click(screen.getByTestId("read-trace-citation-card"));
+    expect(onOpenCitation).toHaveBeenCalledWith({
+      assetId:"asset:contract",version:"1.3.0",judgmentId:"judgment:terms",title:"契约规约",
+    });
+  });
+
   it("attribution is PER ANSWER: a later quiet turn does not inherit the earlier turn's judgment", () => {
     renderTranscript([
       { kind: "user", text: "按判断来做" },
@@ -83,12 +109,12 @@ describe("Transcript per-turn judgment attribution (D7 ①)", () => {
       { kind: "assistant", text: "没带判断的这一轮。" },
     ]);
 
+    openSources();
     const chips = screen.getAllByTestId("message-kdna");
     expect(chips).toHaveLength(1);
-    // …and it is the FIRST answer that wears it, not the last.
     const answers = screen.getAllByTestId("assistant-answer");
-    expect(answers[0].querySelector('[data-testid="message-kdna"]')).toBeTruthy();
-    expect(answers[1].querySelector('[data-testid="message-kdna"]')).toBeNull();
+    expect(answers[0].closest(".completed-turn")!.contains(chips[0])).toBe(true);
+    expect(answers[1].closest(".completed-turn")!.contains(chips[0])).toBe(false);
   });
 
   it("falls back to the asset id when the payload carries no title, and stays silent when it carries neither", () => {
@@ -286,6 +312,7 @@ describe("Transcript clickable Soul KDNA attribution popover (Phase B)", () => {
       />,
     );
 
+    openSources();
     const soulPill = screen.getByTestId("trace-pill-soul");
     expect(soulPill.tagName).toBe("BUTTON");
     expect(soulPill.textContent).toContain("灵魂参考 · 2 条");

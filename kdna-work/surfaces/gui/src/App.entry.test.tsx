@@ -648,7 +648,8 @@ describe("ordinary Work reply files", () => {
     await turn("Second delivered file", secondWrite, secondReply);
     await openArtifactChip(screen.getByRole("button",{name:/First delivered file/}), socket.id, firstReply);
     await openArtifactChip(screen.getByRole("button",{name:/Second delivered file/}), socket.id, secondReply);
-    for (const summary of document.querySelectorAll(".stepgroup-head")) fireEvent.click(summary);
+    for (const process of screen.getAllByTestId("completed-turn-process")) fireEvent.click(process.querySelector("summary")!);
+    for (const step of screen.getAllByTestId("turn-process-step")) fireEvent.click(step.querySelector("summary")!);
     const steps = screen.getAllByTestId("turn-step");
     await openArtifactChip(within(steps[0]).getByTestId("artifact-chip"), socket.id, firstWrite);
     await openArtifactChip(within(steps[1]).getByTestId("artifact-chip"), socket.id, secondWrite);
@@ -672,9 +673,9 @@ describe("ordinary Work reply files", () => {
     await event("turn_done", {});
 
     const chips = screen.getAllByTestId("artifact-chip");
-    expect(chips.map(chip => chip.getAttribute("title"))).toEqual([other, path]);
-    await openArtifactChip(chips[1], socket.id, firstReply);
-    fireEvent.click(chips[0]);
+    expect(chips.map(chip => chip.getAttribute("title"))).toEqual([path, other]);
+    await openArtifactChip(chips[0], socket.id, firstReply);
+    fireEvent.click(chips[1]);
     await waitFor(() => expect(api.readArtifact).toHaveBeenLastCalledWith(socket.id, other, true, firstWrite));
     expect(document.querySelector<HTMLDetailsElement>("details.stepgroup")?.open).toBe(false);
   });
@@ -700,7 +701,8 @@ describe("ordinary Work reply files", () => {
       snapshot:{messages,running:false},accepted_client_message_ids:[]}}));
     expect(screen.getAllByTestId("artifact-chip")).toHaveLength(2); // The linked write and the legacy reply only.
     await openArtifactChip(await screen.findByRole("button",{name:/Recorded file/}), sid, firstReply);
-    fireEvent.click(document.querySelector(".stepgroup-head")!);
+    fireEvent.click(screen.getByTestId("completed-turn-process").querySelector("summary")!);
+    fireEvent.click(screen.getByTestId("turn-process-step").querySelector("summary")!);
     await openArtifactChip(within(screen.getByTestId("turn-step")).getByTestId("artifact-chip"), sid, firstWrite);
     api.readArtifact.mockClear();
     fireEvent.click(screen.getByRole("button",{name:/Legacy file/}));
@@ -3910,8 +3912,12 @@ describe("P0：内容列回到一列（计划行随列宽，不再自成竖条�
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "做第一章" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const socket = api.sockets[api.sockets.length - 1]!;
-    await act(async () => socket.callbacks.onEvent({ type: "tool_proposed", data: {
-      call_id: "c1", name: "todo_write", arguments: { todos: [{ content: "写第一章", status: "in_progress" }] } } }));
+    await act(async () => {
+      socket.callbacks.onEvent({ type: "turn_start", data: { input: "做第一章" } });
+      socket.callbacks.onEvent({ type: "tool_proposed", data: {
+        tool_call_id: "c1", name: "todo_write", arguments: { todos: [{ content: "写第一章", status: "in_progress" }] },
+      } });
+    });
     return socket;
   }
 
@@ -4191,7 +4197,7 @@ describe("employee conversation ownership and visible work", () => {
     now += 95_000;
     await act(async () => ordinary.callbacks.onEvent({ type: "assistant_message", data: { text: ordinaryText } }));
     await act(async () => ordinary.callbacks.onEvent({ type: "turn_done", data: {} }));
-    expect(screen.getByTestId("message-completed").textContent).toBe(i18n.t("transcript.completedIn", { time: "1m35s" }));
+    expect(screen.getByTestId("message-completed").textContent).toBe(i18n.t("progress.elapsed", { time: "1m35s" }));
 
     await selectEmployee("a2");
     await waitFor(() => expect(api.sockets[api.sockets.length - 1]?.id).toBe(A));
@@ -4207,7 +4213,7 @@ describe("employee conversation ownership and visible work", () => {
     await act(async () => employee.callbacks.onEvent({ type: "assistant_message", data: { text: employeeText } }));
     await act(async () => employee.callbacks.onEvent({ type: "turn_done", data: {} }));
     expect(within(screen.getByTestId("employee-conversation")).getByTestId("message-completed").textContent)
-      .toBe(i18n.t("transcript.completedIn", { time: "2s" }));
+      .toBe(i18n.t("progress.elapsed", { time: "2s" }));
     fireEvent.click(within(document.querySelector("nav.sidebar")! as HTMLElement).getByText("Timing ordinary task"));
     await waitFor(() => expect(api.sockets[api.sockets.length - 1]?.id).toBe(ordinaryId));
     const restored = api.sockets[api.sockets.length - 1]!;
@@ -4760,9 +4766,10 @@ describe("turn duration ownership", () => {
   let now = 1_000_000;
   const history = new Map<string, any[]>();
   const currentSocket = () => api.sockets[api.sockets.length - 1]!;
-  const completed = (time: string) => i18n.t("transcript.completedIn", { time });
+  const completed = (time: string) => i18n.t("progress.elapsed", { time });
   const answer = (text: string) => screen.getAllByTestId("assistant-answer")
     .find(node => node.textContent?.includes(text))!;
+  const turn = (text: string) => within(answer(text).closest<HTMLElement>('[data-testid="completed-turn"]')!);
   async function event(socket: Socket, type: string, data: any = {}) {
     await act(async () => socket.callbacks.onEvent({ type, data }));
   }
@@ -4804,14 +4811,14 @@ describe("turn duration ownership", () => {
   it("keeps A's answer from wearing B's two-second duration after A → B → A", async () => {
     await setup();
     await finish(currentSocket(), "A completed activity brief", 95_000);
-    expect(within(answer("A completed activity brief")).getByTestId("message-completed").textContent).toBe(completed("1m35s"));
+    expect(turn("A completed activity brief").getByTestId("message-completed").textContent).toBe(completed("1m35s"));
     await finish(await select("timing-B"), "B completed folder naming", 2_000);
-    expect(within(answer("B completed folder naming")).getByTestId("message-completed").textContent).toBe(completed("2s"));
+    expect(turn("B completed folder naming").getByTestId("message-completed").textContent).toBe(completed("2s"));
     await select("timing-A");
     const restored = answer("A completed activity brief");
     expect(restored).toBeTruthy();
     // Restored history has no persisted timing proof, so it must not show a duration.
-    expect(within(restored).queryByTestId("message-completed")).toBeNull();
+    expect(turn("A completed activity brief").queryByTestId("message-completed")).toBeNull();
     expect(restored.textContent).not.toContain(completed("2s"));
     expect(screen.queryByText("B completed folder naming")).toBeNull();
   });
@@ -4827,7 +4834,19 @@ describe("turn duration ownership", () => {
     expect(answer("Second answer before turn closes")).toBeTruthy();
     expect(screen.queryByTestId("message-completed")).toBeNull();
     await event(socket, "turn_done");
-    expect(within(answer("Second answer before turn closes")).getByTestId("message-completed").textContent).toBe(completed("2s"));
+    expect(turn("Second answer before turn closes").getByTestId("message-completed").textContent).toBe(completed("2s"));
+  });
+
+  it("keeps measured time when turn end adds read evidence to the same answer", async () => {
+    await setup(); const socket = currentSocket();
+    await event(socket, "turn_start", { input: "Use the signed source" });
+    now += 7_000;
+    await event(socket, "assistant_message", { text: "The answer uses a recorded source" });
+    await event(socket, "turn_end", { status: "completed", read_trace: {
+      mode: "custom", assets: [{ asset_id: "asset:test", asset_version: "1.0.0", read_judgment_ids: ["j1"] }],
+    }});
+    await event(socket, "turn_done");
+    expect(turn("The answer uses a recorded source").getByTestId("message-completed").textContent).toBe(completed("7s"));
   });
 
   it("does not finish B with A's running timer when B's start was never observed", async () => {

@@ -1823,6 +1823,11 @@ export const en = {
     completedInHint: "This turn took {{time}} from start to finish",
     quote: "Quote",
     quoteHint: "Quote this message into the input box and keep writing",
+    messageActions: "Message actions",
+    completedProcess: "Turn process",
+    processRecords: "Process records",
+    processSources: "Judgments and evidence",
+    processChanges: "File changes",
     // ── Step 6 (D7 ①, 2026-09-16): per-turn judgment attribution ──────────────
     // The context line states which judgment the turn's engine actually carried. It appears
     // only on a turn the backend really reported; a turn that injected nothing says nothing.
