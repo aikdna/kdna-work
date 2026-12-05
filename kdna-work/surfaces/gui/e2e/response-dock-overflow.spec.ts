@@ -35,6 +35,7 @@ async function dockSnapshot(page: Page) {
     };
     const dock = document.querySelector<HTMLElement>('.conversation-response-dock');
     const card = dock?.querySelector<HTMLElement>('.conversation-current-responses > *') ?? null;
+    const composer = document.querySelector('.composer-dock .composer');
     const head = card?.firstElementChild ?? null;
     const preview = card?.querySelector<HTMLElement>('.approval-prev') ?? null;
     const hitTest = (el: Element | null) => {
@@ -53,7 +54,10 @@ async function dockSnapshot(page: Page) {
       dock: rect(dock),
       dockScroll: dock ? {top: dock.scrollTop, height: dock.scrollHeight, client: dock.clientHeight} : null,
       card: rect(card),
+      composer: rect(composer),
       cardScroll: card ? {top: card.scrollTop, height: card.scrollHeight, client: card.clientHeight} : null,
+      cardHorizontalOverflow: card ? card.scrollWidth - card.clientWidth : null,
+      previewHorizontalOverflow: preview ? preview.scrollWidth - preview.clientWidth : null,
       head: rect(head),
       headInsideDock: !!(head && dock && (() => {
         const h = head.getBoundingClientRect(), d = dock.getBoundingClientRect();
@@ -132,13 +136,43 @@ function expectCardFits(snapshot: Awaited<ReturnType<typeof dockSnapshot>>, labe
   return overflow;
 }
 
+function expectComposerAlignment(snapshot: Awaited<ReturnType<typeof dockSnapshot>>) {
+  const {card, composer} = snapshot;
+  expect(card).not.toBeNull();
+  expect(composer).not.toBeNull();
+  expect(card!.width, 'approval width follows the composer').toBeCloseTo(composer!.width, 0);
+  expect(card!.left, 'approval and composer share the left edge').toBeCloseTo(composer!.left, 0);
+}
+
+test('a live approval stays aligned with the composer in wide and narrow windows', async ({page}) => {
+  await page.setViewportSize({width: 1600, height: 900});
+  await page.goto('/');
+  await page.getByTestId('composer-wrap').getByRole('textbox').fill('please run a tool');
+  await page.getByRole('button', {name: 'Send'}).click();
+  const response = page.getByTestId('conversation-response-dock');
+  await expect(response.getByRole('button', {name: 'Allow once', exact: true})).toBeVisible();
+
+  const wide = await dockSnapshot(page);
+  await page.screenshot({path: path.join(capture, 'live-approval-wide.png')});
+  expectComposerAlignment(wide);
+
+  await page.setViewportSize({width: 740, height: 720});
+  const narrow = await dockSnapshot(page);
+  expect(narrow.composer!.width).toBeLessThan(wide.composer!.width);
+  expectComposerAlignment(narrow);
+  await page.screenshot({path: path.join(capture, 'live-approval-narrow.png')});
+
+  await response.getByRole('button', {name: 'Allow once', exact: true}).click();
+  await expect(page.getByText('The command ran; 1 file found.')).toBeVisible();
+});
+
 test('an expanded preview keeps the card inside the response area (narrow middle column)', async ({page}) => {
-  await page.setViewportSize({width: 1360, height: 900});
+  await page.setViewportSize({width: 1600, height: 900});
   await page.addInitScript(() => {
     localStorage.setItem('openwork-language', 'en');
     localStorage.setItem('openwork-theme', 'light');
   });
-  const command = multiLine(LINES);
+  const command = `${multiLine(LINES - 1)}\n${'long-unbroken-path'.repeat(38)}`;
   await page.route((url) => url.pathname === '/v1/inbox', (route) => {
     const q = new URL(route.request().url()).searchParams;
     if (q.get('session_id') !== SESSION_ID || (q.get('state') ?? 'pending') !== 'pending') {
@@ -171,6 +205,12 @@ test('an expanded preview keeps the card inside the response area (narrow middle
 
   await page.goto('/');
   await page.getByText(SESSION_TITLE, {exact: true}).first().click();
+  await expect(page.locator('.conversation-response-dock')).toContainText('Run a command');
+  const wide = await dockSnapshot(page);
+  await page.screenshot({path: path.join(capture, 'parked-approval-wide.png')});
+  expectComposerAlignment(wide);
+
+  await page.setViewportSize({width: 1360, height: 900});
   // The right viewer open is what narrows the middle column to the owner's ~466px.
   await openRailView(page, 'artifacts');
   await narrowMiddleColumn(page);
@@ -191,6 +231,9 @@ test('an expanded preview keeps the card inside the response area (narrow middle
   await expect(page.getByRole('button', {name: 'show less'})).toBeVisible();
 
   const expanded = await dockSnapshot(page);
+  expectComposerAlignment(expanded);
+  expect(expanded.cardHorizontalOverflow).toBeLessThanOrEqual(1);
+  expect(expanded.previewHorizontalOverflow).toBeLessThanOrEqual(1);
   const overflow = insideDock(expanded);
   // The evidence the owner asked for: the exact before/after numbers.
   console.log('[response-dock-overflow] expanded', JSON.stringify({

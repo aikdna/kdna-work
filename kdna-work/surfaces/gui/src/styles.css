@@ -3537,6 +3537,7 @@ html[data-theme="dark"] .kdna-space-primary { background: var(--accent-fill); bo
 /* Keep the portal target alive without reserving space for an empty response area. */
 .conversation-response-dock:not(:has(.conversation-current-responses, .conversation-record-responses > *)) { display:none; }
 .conversation-response-dock:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.conversation-response-column { overflow-wrap:anywhere; }
 /* 卡片**自己**就是那个有界视口（上限＝回应区上限减去卡片自己的 10px 间隔），所以回应区不会为了
    它滚动，卡片也永远不会高出回应区：**卡片内部**滚动，卡头钉在顶端（标题／边框滚不掉）、动作行
    钉在底部（见下面 `.approval-btns, .dirreq-actions, .response-actions` 的 sticky），中间那段
@@ -3562,10 +3563,8 @@ html[data-theme="dark"] .kdna-space-primary { background: var(--accent-fill); bo
   display:flex; flex-direction:column; min-height:0;
   max-height:calc(var(--response-dock-max) - 10px);
 }
-/* 记录卡是 compact 卡（Tailwind `max-w-3xl mx-auto`）。做成 flex item 后，**交叉轴上的 auto
-   边距会让它按内容宽（fit-content）缩，而不是撑满**（CSS Flexbox：有 auto 边距的 flex item
-   不拉伸）。`width:100%` 把宽度拉回块级时的算法：窄列＝整列宽（和原来逐字一样），宽列＝
-   `max-w-3xl` 封顶后由那两个 auto 边距居中（也和原来一样）。 */
+/* Auto inline margins keep a compact flex item from stretching. Give record
+   cards the full width of the shared response column. */
 .conversation-response-dock .conversation-record-response > .inbox-item-card {
   flex:0 1 auto; min-height:0; width:100%;
   /* 这一条记录**自己**管间距：flex 里相邻边距不再塌陷，卡自带的 `mb-2.5` 与来源行的
@@ -3590,8 +3589,6 @@ html[data-theme="dark"] .kdna-space-primary { background: var(--accent-fill); bo
 .conversation-response-dock .approval,
 .conversation-response-dock .dirreq-card,
 .conversation-response-dock .inbox-item-card { min-width:0; max-width:100%; }
-.conversation-response-dock .approval-decision,
-.conversation-response-dock .inbox-question-card { max-width: 760px; margin-inline: auto; }
 .conversation-response-dock .approval-btns,
 .conversation-response-dock .dirreq-actions,
 .conversation-response-dock .response-actions {

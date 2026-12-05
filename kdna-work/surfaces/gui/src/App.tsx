@@ -5934,8 +5934,10 @@ export function App() {
                 portal target stays mounted even when the current conversation has no prompt. */}
             <section id="conversation-responses" className="conversation-response-dock" tabIndex={-1}
               aria-label={t("assistantDesk.responses")} data-testid="conversation-response-dock">
-              {hasCurrentResponse && <div className="conversation-current-responses" data-session-id={sessionId}>{responseSlot}</div>}
-              <div ref={setRecordResponseTarget} className="conversation-record-responses" data-testid="conversation-record-responses" />
+              <div className="conversation-response-column mx-auto w-full max-w-3xl">
+                {hasCurrentResponse && <div className="conversation-current-responses" data-session-id={sessionId}>{responseSlot}</div>}
+                <div ref={setRecordResponseTarget} className="conversation-record-responses" data-testid="conversation-record-responses" />
+              </div>
             </section>
             {assistantQuestionOpen && running && <div className="assistant-question-actions">
               <button type="button" className="assistant-text-button" onClick={() => void interrupt()}
