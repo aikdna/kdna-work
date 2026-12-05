@@ -253,3 +253,46 @@ def answer_result(item_questions: list, resolution: str | None) -> dict:
             return {"answers": {key: str(resolution)}}
         return {"answer": ""}
     return {"answer": resolution or ""}
+
+
+def _matches_offered_answer(value, options: list, *, multi: bool) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    labels = {label for option in options if (label := option_label(option)).strip()}
+    if value in labels:
+        return True
+    if not multi:
+        return False
+
+    # Desktop joins multi-select labels with ", ". Match whole offered labels so
+    # punctuation inside a label cannot turn a valid selection into custom text.
+    # Each reachable offset has consumed only complete labels and separators.
+    prefixes = [label + ", " for label in labels]
+    reachable = {0}
+    for start in range(len(value)):
+        if start not in reachable:
+            continue
+        if value[start:] in labels:
+            return True
+        reachable.update(start + len(prefix) for prefix in prefixes if value.startswith(prefix, start))
+    return False
+
+
+def is_offered_choice(args: dict, result: dict) -> bool:
+    """Distinguish a selection of already supplied labels from new answer text."""
+    grouped = normalize_questions(args.get("questions"))
+    if not grouped:
+        return set(result) == {"answer"} and _matches_offered_answer(
+            result["answer"], args.get("options") or [], multi=bool(args.get("multi")),
+        )
+    answers = result.get("answers")
+    if set(result) != {"answers"} or not isinstance(answers, dict) or not answers:
+        return False
+    steps = {
+        step["header"] or step["question"]: step
+        for step in grouped
+    }
+    return len(steps) == len(grouped) and answers.keys() <= steps.keys() and all(
+        _matches_offered_answer(value, steps[key]["options"], multi=steps[key]["multi"])
+        for key, value in answers.items()
+    )

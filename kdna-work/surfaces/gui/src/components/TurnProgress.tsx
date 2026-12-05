@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TodoItem } from "../types";
 import { Icon } from "./Icon";
@@ -40,6 +40,8 @@ export function TurnProgress({
   connected = true,
   onInterrupt,
   stopping = false,
+  label,
+  details,
 }: {
   todo: TodoItem[];
   running: boolean;
@@ -54,8 +56,11 @@ export function TurnProgress({
   /** Out-of-band hard stop handler rendered inline on the active progress row. */
   onInterrupt?: () => void;
   stopping?: boolean;
+  label?: string;
+  details?: ReactNode;
 }) {
   const { t } = useTranslation();
+  const statusId = useId();
   const [expanded, setExpanded] = useState(false);
   const [clock, setClock] = useState<{ startedAt: number; elapsedMs: number } | null>(null);
 
@@ -83,21 +88,28 @@ export function TurnProgress({
   if (running && connected && clock && clock.startedAt === startedAt)
     parts.push(t("progress.elapsed", { time: formatDuration(clock.elapsedMs) }));
   if (subagents > 0) parts.push(t("progress.subagents"));
-  if (!parts.length) return null;
+  if (!label && !parts.length && !(running && onInterrupt)) return null;
+  const summary = label && <span id={statusId} className="turn-progress-label truncate" role="status">{label}</span>;
 
   return (
     <div className="turn-progress" data-testid="turn-progress">
       <div className="turn-progress-head">
-        <button
+        {label && !todo.length && !details ? <div className="turn-progress-line">
+          {summary}
+          {parts.length > 0 && <span className="turn-progress-facts">{parts.join(" · ")}</span>}
+        </div> : <button
+          type="button"
           className="turn-progress-line"
           aria-expanded={expanded}
           aria-label={expanded ? t("progress.collapse") : t("progress.expand")}
+          aria-describedby={label ? statusId : undefined}
           data-testid="turn-progress-toggle"
           onClick={() => setExpanded((v) => !v)}
         >
           <Icon name={expanded ? "chevronDown" : "chevronRight"} size={12} className="rail-chev" />
-          <span className="truncate">{parts.join(" · ")}</span>
-        </button>
+          {summary}
+          {parts.length > 0 && <span className="turn-progress-facts">{parts.join(" · ")}</span>}
+        </button>}
         {running && onInterrupt && (
           <button
             type="button"
@@ -122,6 +134,7 @@ export function TurnProgress({
           ))}
         </div>
       )}
+      {expanded && details && <div className="turn-progress-details">{details}</div>}
     </div>
   );
 }

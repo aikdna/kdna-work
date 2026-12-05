@@ -1,5 +1,5 @@
 import {afterEach,expect,it,vi} from "vitest";
-import {cleanup,fireEvent,render,screen} from "@testing-library/react";
+import {act,cleanup,fireEvent,render,screen} from "@testing-library/react";
 import {initI18n} from "../i18n";
 import type {InboxItem} from "../api";
 import {InboxItemCard} from "./InboxItemCard";
@@ -45,6 +45,35 @@ it("R3: a typed answer stays verbatim (the user's own words)", () => {
   render(<InboxItemCard item={item({ kind: "question", resolution: "把 3 页改成 2 页", data: undefined })}
     onResolve={() => {}} />);
   expect(screen.getByText(/已记录：把 3 页改成 2 页/)).toBeTruthy();
+});
+
+it("reviews a single question set, permits editing or skipping, and sends one answer map", async () => {
+  let acknowledge!: () => void;
+  const onResolve = vi.fn(() => new Promise<void>(resolve => { acknowledge = resolve; }));
+  const questions = [
+    { header: "天数", question: "玩几天？", options: ["三天", "四天"], allow_text: false },
+    { header: "同行人", question: "和谁一起？", options: ["两位大人", "亲子"], allow_text: false },
+  ];
+  const pending = item({ kind: "question", state: "pending", questions, data: undefined });
+  const view = render(<InboxItemCard item={pending} onResolve={onResolve} />);
+  fireEvent.click(screen.getByRole("button", { name: "三天" }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "和谁一起？" }));
+  fireEvent.click(screen.getByRole("button", { name: "跳过这题" }));
+  expect(onResolve).not.toHaveBeenCalled();
+  expect(screen.getByRole("heading", { name: "核对回答" })).toBeTruthy();
+  expect(screen.getByText("已跳过")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "编辑「天数」的回答" }));
+  expect(screen.getByRole("button", { name: "三天" }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "四天" }));
+  const send = screen.getByRole("button", { name: "发送回答" });
+  fireEvent.click(send);
+  fireEvent.click(send);
+  expect(onResolve).toHaveBeenCalledExactlyOnceWith("i1", JSON.stringify({ 天数: "四天" }));
+  expect(send).toHaveProperty("disabled", true);
+  await act(async () => acknowledge());
+  view.rerender(<InboxItemCard item={{ ...pending, state: "resolved", resolution: JSON.stringify({ 天数: "四天" }) }} onResolve={onResolve} />);
+  expect(screen.getByText(/天数 · 四天/).textContent).toContain("同行人 · 已跳过");
+  expect(screen.queryByRole("button", { name: "发送回答" })).toBeNull();
 });
 
 const parkedPlan = (extra: Partial<InboxItem> = {}) => item({

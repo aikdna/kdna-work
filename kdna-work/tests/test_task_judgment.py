@@ -1510,7 +1510,8 @@ def test_precedence_contract_replaces_authority_self_contradiction():
                     "protected": False,
                 }
             ]
-        )
+        ),
+        query_text="Code Review Judgment System",
     )
     for rendered in (json_block, human_block, auto_block):
         assert "1. Current Explicit User Request" in rendered
@@ -1840,3 +1841,144 @@ def test_auto_router_casual_bypass_explicit_name_and_personal_trace():
         "soul_topic_count": 3,
         "ephemeral": False,
     }
+
+
+def test_auto_context_rejects_unrelated_catalog_and_reloads_only_a_true_continuation(tmp_path, monkeypatch):
+    from coworker import task_judgment as tj
+    from test_work_judgment_modes import _seed_library
+
+    library = _seed_library(tmp_path)
+    monkeypatch.setattr(library, "builtin_assets", lambda: [])
+    binding = tj.auto_binding()
+    original_read = library.native_read
+    reads = []
+
+    def read(*args, **kwargs):
+        reads.append((args[0], kwargs["mode"]))
+        return original_read(*args, **kwargs)
+
+    monkeypatch.setattr(library, "native_read", read)
+    for prompt in ("把 175 秒换算成几分钟几秒。", "查询东湾展厅现行门票。"):
+        context = tj.context_from_binding(binding, library, query_text=prompt)
+        assert context["block"] == context["loaded_block"] == ""
+        assert context["auto_scope"] == ()
+        assert not context["contains_private_context"]
+    assert reads == []
+
+    named = tj.context_from_binding(binding, library, query_text="按《极简沟通写作原则》原文回答。")
+    assert "极简沟通写作原则" in named["loaded_block"]
+    assert "代码架构评审准则" not in named["block"]
+    assert named["auto_scope"] == (("writing.style", "1.0.0"),)
+    assert reads == [("writing.style", "catalog"), ("writing.style", "exact_selection")]
+
+    assert tj.context_from_binding(binding, library, resume_existing=True)["loaded_block"] == named["loaded_block"]
+    next_turn = tj.context_from_binding(binding, library, query_text="继续用刚才那份原件，再举一个例子。")
+    assert next_turn["loaded_block"] == named["loaded_block"]
+    assert reads[-2:] == [("writing.style", "exact_selection"), ("writing.style", "exact_selection")]
+    reused = tj.context_from_binding(binding, library, query_text="沿用刚才那份准则，把第一句缩短。")
+    assert reused["loaded_block"] == named["loaded_block"]
+
+    reads.clear()
+    new_topic = tj.context_from_binding(binding, library, query_text="换个问题，帮我说明本书这段话的含义。")
+    following = tj.context_from_binding(binding, library, query_text="再给一个例子。")
+    assert new_topic["block"] == following["block"] == ""
+    assert not binding["loaded_assets"] and reads == []
+
+
+def test_auto_declines_only_named_assets_and_distinguishes_change_from_read(tmp_path, monkeypatch):
+    from coworker import task_judgment as tj
+    from test_work_judgment_modes import _seed_library
+
+    library = _seed_library(tmp_path)
+    monkeypatch.setattr(library, "builtin_assets", lambda: [])
+    binding = tj.auto_binding()
+    context = tj.context_from_binding(binding, library, query_text=(
+        "这次不要用《极简沟通写作原则》；改用《代码架构评审准则》做审查。"
+    ))
+    assert context["auto_excluded"] == (("writing.style", "1.0.0"),)
+    assert context["auto_scope"] == (("review.code", "1.0.0"),)
+    assert "极简沟通写作原则" not in context["block"]
+
+    declined = tj.context_from_binding(binding, library, query_text="继续完善，但这次别用它。")
+    assert declined["auto_excluded"] == (("review.code", "1.0.0"),)
+    assert not declined["block"]
+
+    exact = tj.context_from_binding(binding, library, query_text=(
+        "不要修改《极简沟通写作原则》，请按《极简沟通写作原则》原文回答。"
+    ))
+    assert exact["auto_scope"] == (("writing.style", "1.0.0"),)
+    assert "极简沟通写作原则" in exact["loaded_block"]
+
+    english = tj.context_from_binding(binding, library, query_text=(
+        'Use "review.code.kdna" rather than "writing.style.kdna" to review this change.'
+    ))
+    assert english["auto_scope"] == (("review.code", "1.0.0"),)
+    assert english["auto_excluded"] == (("writing.style", "1.0.0"),)
+
+    materials_only = tj.context_from_binding(binding, library, query_text=(
+        "只按题面已经给的条件，用我写的文案作例子。"
+    ))
+    assert materials_only["auto_tools_disabled"] and not materials_only["block"]
+
+
+def test_quoted_asset_titles_are_not_commands():
+    from coworker import task_judgment as tj
+
+    rules = {"asset_id": "guide.words", "version": "1", "state": "enabled", "title": "不要使用生僻词的写作导引"}
+    other = {"asset_id": "guide.examples", "version": "1", "state": "enabled", "title": "个人判断库示例"}
+    library = SimpleNamespace(assets=lambda **_: [rules, other])
+    route = tj.route_auto_assets(library, "不要用《个人判断库示例》，改用《不要使用生僻词的写作导引》。")
+    assert route["matched_entries"] == [rules]
+    assert route["excluded_keys"] == (("guide.examples", "1"),)
+
+
+def test_new_work_turn_projects_only_verified_ordinary_pins(tmp_path, monkeypatch):
+    from coworker import task_judgment as tj
+    from test_work_judgment_modes import _seed_library
+
+    library = _seed_library(tmp_path)
+    first, second = [
+        tj.build_selected_binding({"asset_id": aid, "asset_version": "1.0.0", "judgment_ids": [jid]}, library)
+        for aid, jid in (("writing.style", "j-writing-1"), ("review.code", "j-code-1"))
+    ]
+    protected = copy.deepcopy(first)
+    protected["asset"].update(asset_id="protected.fixture", title="Historical protected asset")
+    protected["selection"]["asset_id"] = "protected.fixture"
+    protected["protected_authorization"] = {
+        "authorization_receipt_id": "synthetic-consent",
+        "authorized": True,
+        "disclosure_acknowledged": True,
+        "authorized_at": NOW,
+        "protected_asset_sha256": protected["asset"]["asset_sha256"],
+        "selected_judgment_ids": protected["selection"]["judgment_ids"],
+        "target_provider": "local",
+        "target_model": "fixture",
+        "unlock_method": "device_key",
+        "plaintext_persisted": False,
+    }
+    monkeypatch.setattr(tj, "_read_exact_protected", lambda *a, **kw: pytest.fail("historical protected read"))
+    assert tj.project_unprotected_work_binding(first, library) is None
+
+    ordinary, context = tj.project_unprotected_work_binding(protected, library)
+    assert ordinary["mode"] == tj.MODE_NONE and ordinary["explicit"] is False
+    assert context["block"] == ""
+
+    pair = tj._multi_binding([protected, first], "Old protected and ordinary pair.")
+    ordinary, context = tj.project_unprotected_work_binding(pair, library)
+    assert ordinary == first and ordinary is not first
+    assert context["meta"]["asset_id"] == "writing.style"
+
+    old = tj._multi_binding([protected, first, second], "Old protected and ordinary bundle.")
+    snapshot = copy.deepcopy(old)
+    ordinary, context = tj.project_unprotected_work_binding(old, library)
+    assert ordinary["items"] == [first, second]
+    assert context["meta"]["protected"] is False
+    assert context["meta"]["asset_count"] == 2
+    assert "Historical protected asset" not in context["block"]
+    assert tj.context_from_binding(ordinary, library)["block"] == context["block"]
+    assert old == snapshot
+
+    dormant = tj.auto_binding()
+    dormant["loaded_assets"] = [protected]
+    assert tj.context_from_binding(dormant, library, resume_existing=True)["block"] == ""
+    assert dormant["loaded_assets"] == []

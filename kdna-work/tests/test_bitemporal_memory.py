@@ -191,6 +191,21 @@ def test_hot_path_prompt_retrieval_budget_and_ranking(tmp_path: Path) -> None:
     assert len(selected_ids) >= 2
 
 
+def test_new_turn_only_loads_relevant_or_pinned_background(tmp_path: Path) -> None:
+    store = BiTemporalMemoryStore(tmp_path)
+    unrelated = store.add_item("财务报表须与应收账款明细勾稽", category="project")["item"]
+    query = "帮我规划一个去上海的旅游计划，我在深圳，明天出发"
+    assert store.build_prompt_block(query) == ("", [])
+
+    relevant = store.add_item("上海旅游优先步行", category="preference")["item"]
+    pinned = store.add_item("先给结论", category="preference", pinned=True)["item"]
+    block, ids = store.build_prompt_block(query)
+    assert set(ids) == {relevant["id"], pinned["id"]}
+    assert all(item["content"] in block for item in (relevant, pinned))
+    assert unrelated["content"] not in block
+    assert unrelated["id"] in {item["id"] for item in store.active_items()}
+
+
 def test_llm_assisted_consolidation_with_think_strip_and_offline_fallback(tmp_path: Path) -> None:
     store = BiTemporalMemoryStore(tmp_path)
     seed = store.add_item("团队目前主要用 Slack 沟通项目进度", category="project")

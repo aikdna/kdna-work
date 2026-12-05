@@ -8974,8 +8974,9 @@ class SessionManager:
         target_model: Optional[str] = None,
         credential: Optional[Any] = None,
         user_text: str = "",
+        resume_existing: bool = False,
     ):
-        from ..task_judgment import MODE_AUTO, auto_binding
+        from ..task_judgment import MODE_AUTO, MODE_SELECTED, auto_binding, project_unprotected_work_binding
 
         eff_provider, eff_model = self._resolve_active_target(
             target_model if target_model is not None else self.model,
@@ -8993,18 +8994,23 @@ class SessionManager:
                     )
                 )
             )
-            if existing_has_protected:
-                eff_provider, eff_model = self._require_protected_target(
-                    eff_provider, eff_model
-                )
             try:
+                lib = self.kdna_library()
+                if (not resume_existing and isinstance(existing, dict)
+                        and existing.get("mode") == MODE_SELECTED):
+                    projected = project_unprotected_work_binding(existing, lib)
+                    if projected is not None:
+                        return projected
+                if existing_has_protected:
+                    eff_provider, eff_model = self._require_protected_target(eff_provider, eff_model)
                 return existing, context_from_binding(
                     existing,
-                    self.kdna_library(),
+                    lib,
                     target_provider=eff_provider or None,
                     target_model=eff_model or None,
                     credential=credential,
                     query_text=user_text,
+                    resume_existing=resume_existing,
                 )
             except ValueError as exc:
                 raise KdnaTaskBindingError("KDNA_WORK_BINDING_INVALID", "the saved judgment receipt is invalid") from exc
@@ -14598,6 +14604,7 @@ class SessionManager:
             for key in ("_artifact_turn_id", "_artifact_steering", "_artifact_write_uncertain", "_artifact_reply",
                         "_artifact_readback", "_artifact_review_attempted", "_artifact_review_dispatch",
                         "_artifact_review_evidence", "_artifact_review_accounting",
+                        "_decision_source", "_decision_review", "_decision_review_dispatch", "_empty_workspace_listing",
                         "_ephemeral", "_soul_muted"):
                 message.pop(key, None)
             if reply is not None:

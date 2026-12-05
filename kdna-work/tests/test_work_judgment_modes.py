@@ -265,10 +265,10 @@ def test_auto_mode_discovers_and_loads_confirmed_judgment_via_tool(tmp_path, mon
             })
             frames = drain(ws)
         sys_msg = str(provider.inputs[0][0]["content"])
-        # Auto discovery includes confirmed enabled non-protected assets only.
+        # Auto discovery includes the confirmed asset relevant to this request.
         assert "<kdna-auto-discovery>" in sys_msg
         assert "writing.style@1.0.0" in sys_msg
-        assert "review.code@1.0.0" in sys_msg
+        assert "review.code@1.0.0" not in sys_msg
         assert "disabled.old" not in sys_msg
         assert "personal.secret" not in sys_msg
 
@@ -448,7 +448,7 @@ def test_selected_and_auto_usage_tracking_tolerates_read_only_library(tmp_path, 
             ws.send_json({
                 "type": "user_message",
                 "client_message_id": "m-ro-auto",
-                "text": "帮我改写文案",
+                "text": "请用《极简沟通写作原则》帮我改写文案",
                 "judgment_selection": "auto",
             })
             frames_auto = drain(ws)
@@ -627,7 +627,7 @@ def test_real_060_auto_mode_touches_usage_and_runs_post_write_artifact_review(
         async def _run():
             return [
                 ev async for ev in engine.run(
-                    "帮我起草一篇社区通知，写到 draft.md",
+                    "请按《活人感写作》判断系统起草一篇社区通知，写到 draft.md",
                     judgment_selection="auto",
                 )
             ]

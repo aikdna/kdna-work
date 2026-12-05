@@ -26,9 +26,10 @@ import json
 import re
 from typing import Any, Iterable, Sequence
 
-#: **常驻集（先定值）**：依据＝第 80／85 件量到的真实调用频次（`run_shell` 180／`write_file` 67／
-#: `todo_write` 50／`read_file` 50／`list_files` 38）。**"3–5"是 Anthropic 的经验值，不是我们测出来的最优。**
-RESIDENT_TOOLS: tuple[str, ...] = ("run_shell", "write_file", "todo_write", "read_file", "list_files")
+# The gateway keeps its original frequent tools. CodeMode also sends the
+# registered question and clock tools so a first request can use either directly.
+GATEWAY_RESIDENT_TOOLS: tuple[str, ...] = ("run_shell", "write_file", "todo_write", "read_file", "list_files")
+RESIDENT_TOOLS: tuple[str, ...] = (*GATEWAY_RESIDENT_TOOLS, "ask_user", "current_time")
 #: 目录预算（第 184 件 R4：**由数据定**）：允许给"完整签名"的那部分 token 上限。名称行**不计入**（规则 a）。
 DEFAULT_DIRECTORY_BUDGET_TOKENS = 1_000
 
@@ -107,7 +108,7 @@ def directory_text(
     正文形状（逐字）：
 
         Tools (94 in 12 namespaces). Full signatures given to N; ask search_tools("…") for any other.
-        [resident] run_shell, write_file, todo_write, read_file, list_files
+        Always loaded: run_shell, write_file, todo_write, read_file, list_files, ask_user, current_time
         shell (3): run_shell*, shell_task_output, shell_task_kill
         agent (24): ask_user, create_goal, …
         …
@@ -115,6 +116,8 @@ def directory_text(
           never consume the signature budget.）
     """
 
+    registered = {spec.name for spec in specs}
+    resident = tuple(name for name in resident if name in registered)
     resident_set = set(resident)
     groups = group_by_namespace(specs)
     chosen = choose_full_signatures(groups, budget_tokens=budget_tokens, resident=resident_set,
@@ -124,7 +127,7 @@ def directory_text(
         f"Tools ({len(specs)} in {len(groups)} namespaces). "
         f"Full signatures given to {len(chosen_set)}; call search_tools(\"…\") for any other — "
         f"the name list below is always complete (name lines never consume the signature budget).",
-        "Always loaded: " + ", ".join(n for n in RESIDENT_TOOLS if any(s.name == n for s in specs)),
+        "Always loaded: " + ", ".join(resident),
     ]
     for ns, bucket in groups.items():
         names = ", ".join(f"{s.name}{'*' if s.name in chosen_set else ''}" for s in bucket)

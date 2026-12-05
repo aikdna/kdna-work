@@ -57,7 +57,7 @@ const GROUPED_ITEM = {
   multi: false,
   questions: [
     { question: "Chart style?", header: "Chart style", options: ["Bar", "Line"], allow_text: false, multi: false },
-    { question: "Which distribution?", header: "Distribution", options: ["Stacked", "Grouped"], allow_text: true, multi: false },
+    { question: "Which distribution?", header: "Distribution", options: ["Stacked", "Grouped"], allow_text: true, multi: true },
   ],
 };
 
@@ -123,11 +123,10 @@ test("grouped questions step through the header chips and resolve as one answer 
   await seedInbox(page, [GROUPED_ITEM]);
   await openInbox(page, "Chart style?");
 
-  // Step 1: "Chart style · 1 of 2 · Distribution ›" — and no free-text row (allow_text: false).
+  // Step 1 has no free-text row (allow_text: false).
   const stepper = page.getByTestId("question-stepper");
   await expect(stepper).toContainText("Chart style");
   await expect(stepper).toContainText("1 of 2");
-  await expect(stepper).toContainText("Distribution ›");
   await expect(page.getByPlaceholder("Or type your own answer…")).not.toBeVisible();
 
   // Answering advances to step 2 (its free-text escape is back — allow_text: true).
@@ -142,13 +141,25 @@ test("grouped questions step through the header chips and resolve as one answer 
   await page.getByRole("button", { name: "Bar", exact: true }).click();
   await expect(stepper).toContainText("2 of 2");
 
-  // The final answer resolves the whole card with a JSON map keyed by header.
+  const review = page.getByRole("button", { name: "Review answers", exact: true });
+  await expect(review).toHaveCount(1);
+  await expect(review).toBeDisabled();
+  await page.getByRole("button", { name: "Stacked", exact: true }).click();
+  await page.getByRole("button", { name: "Grouped", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Stacked", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Grouped", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(review).toBeEnabled();
+  await page.getByPlaceholder("Or type your own answer…").fill("Show regional differences");
+  await review.click();
+  await expect(page.getByRole("heading", { name: "Review answers" })).toBeVisible();
+
+  // The explicit review action sends the whole card as one JSON map keyed by header.
   const resolved = page.waitForRequest(
     (r) => r.url().includes("/resolve") && r.method() === "POST",
   );
-  await page.getByRole("button", { name: "Stacked", exact: true }).click();
+  await page.getByRole("button", { name: "Send answers", exact: true }).click();
   expect((await resolved).postDataJSON().resolution).toBe(
-    JSON.stringify({ "Chart style": "Bar", Distribution: "Stacked" }),
+    JSON.stringify({ "Chart style": "Bar", Distribution: "Stacked, Grouped, Show regional differences" }),
   );
   await expect(page.getByText("Nothing pending.")).toBeVisible();
 });

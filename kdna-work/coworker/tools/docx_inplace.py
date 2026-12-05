@@ -9,6 +9,7 @@ import os
 import stat
 import sys
 from pathlib import Path
+from typing import Callable
 from uuid import uuid4
 
 from ..office_preview import MAX_ARCHIVE_BYTES
@@ -105,6 +106,13 @@ def _conflict_copy(directory: int, target: Path, staged: str) -> DocxInPlaceConf
 
 
 def replace_docx_in_place(target: Path, payload: bytes, *, expected_sha256: str) -> None:
+    replace_file_in_place(target, payload, expected_sha256=expected_sha256, temporary_prefix=".work-word-")
+
+
+def replace_file_in_place(
+    target: Path, payload: bytes, *, expected_sha256: str,
+    cancelled: Callable[[], bool] | None = None, temporary_prefix: str = ".work-review-",
+) -> None:
     """Exchange names atomically, then verify the actual entry that was displaced."""
     if sys.platform not in _SWAP_SYMBOLS:
         raise DocxRevisionError("docx_in_place_unsupported", _UNSUPPORTED)
@@ -115,10 +123,13 @@ def replace_docx_in_place(target: Path, payload: bytes, *, expected_sha256: str)
             fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise DocxInPlaceConflict() from exc
-        _replace_in_directory(directory, target, payload, expected_sha256)
+        _replace_in_directory(directory, target, payload, expected_sha256, cancelled, temporary_prefix)
 
 
-def _replace_in_directory(directory: int, target: Path, payload: bytes, expected_sha256: str) -> None:
+def _replace_in_directory(
+    directory: int, target: Path, payload: bytes, expected_sha256: str,
+    cancelled: Callable[[], bool] | None, temporary_prefix: str,
+) -> None:
     try:
         before, before_digest = _read_version(directory, target.name, writable=True)
     except PermissionError as exc:
@@ -128,7 +139,7 @@ def _replace_in_directory(directory: int, target: Path, payload: bytes, expected
     if before_digest != expected_sha256:
         raise DocxInPlaceConflict()
 
-    staged = f".work-word-{uuid4().hex}.docx"
+    staged = f"{temporary_prefix}{uuid4().hex}{target.suffix}"
     fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
     disposable = os.fstat(fd)
     try:
@@ -146,7 +157,8 @@ def _replace_in_directory(directory: int, target: Path, payload: bytes, expected
         candidate = disposable
         with _directory(target.parent) as current_directory:
             if (_identity(os.fstat(directory)) != _identity(os.fstat(current_directory))
-                    or not _same_entry(directory, target.name, before)):
+                    or not _same_entry(directory, target.name, before)
+                    or (cancelled is not None and cancelled())):
                 raise DocxInPlaceConflict()
         try:
             _swap_names(directory, staged, target.name)
@@ -157,6 +169,7 @@ def _replace_in_directory(directory: int, target: Path, payload: bytes, expected
         displaced = _entry(directory, staged)
         if _current_matches(directory, staged, before, expected_sha256):
             if _current_matches(directory, target.name, candidate, candidate_digest):
+                os.fsync(directory)
                 disposable = displaced
                 return
             raise _conflict_copy(directory, target, staged)

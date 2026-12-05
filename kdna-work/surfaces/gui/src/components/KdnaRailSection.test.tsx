@@ -1,6 +1,6 @@
 // KdnaRailSection — unified 3-layer Active Context panel (Soul KDNA + Memory + Domain Assets).
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { KdnaRailSection } from "./KdnaRailSection";
 import { initI18n } from "../i18n";
 
@@ -9,6 +9,7 @@ initI18n();
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.useRealTimers();
 });
 
 const renderSection = (props: Partial<Parameters<typeof KdnaRailSection>[0]> = {}) =>
@@ -118,5 +119,16 @@ describe("KdnaRailSection (Active Context 3-layer panel)", () => {
       />,
     );
     expect(screen.getByTestId("rail-kdna-pulse")).toBeTruthy();
+  });
+
+  it("settles the context pulse when evidence changes during the same turn", () => {
+    vi.useFakeTimers();
+    const { rerender } = render(<KdnaRailSection turnNonce={0} />);
+    rerender(<KdnaRailSection turnNonce={1} kdnaPerTurnKnown turnKdna={{ title: "当前判断" }} />);
+    expect(screen.getByTestId("rail-kdna-pulse")).toBeTruthy();
+    rerender(<KdnaRailSection turnNonce={1} kdnaPerTurnKnown turnKdna={null} readTrace={{ mode: "auto", assets: [] }} />);
+    expect(screen.getByTestId("active-context-domain-status").textContent).toContain("本轮未使用领域判断");
+    act(() => { vi.advanceTimersByTime(2_500); });
+    expect(screen.queryByTestId("rail-kdna-pulse")).toBeNull();
   });
 });
