@@ -2,12 +2,9 @@
 
 Implements the personal foundational judgment layer (``soul.kdna``):
 
-* **Terminal-Sovereign Stable Vault Keychain**: generates a 32-byte device master
-  key stored in OS Keychain under a stable non-path-dependent ``vault_id``
-  (``device-master-key:<vault_id>`` persisted in ``meta.json``; existing vaults
-  transparently fall back to the legacy path-hash key and re-bind to ``vault_id``
-  so copying state or renaming folders never breaks decryption). Falls back to
-  ``0o600`` local keyfile only when OS Keychain is unavailable.
+* **Explicit local vault access**: a user action creates or unlocks the 32-byte
+  device master key. New vaults use a stable OS keychain entry. Existing vaults
+  can keep their legacy keychain entry or an existing private local key file.
 * **100% Standard Container 0.6.0 Protocol Neutrality (iOS Build 18 Parity)**:
   compiles ``soul.kdna`` strictly through ``kdna.draft/1`` with
   ``asset.type = "domain"``, ``asset.provenance_mode = "personal"``,
@@ -41,6 +38,7 @@ import logging
 import os
 import re
 import secrets
+import stat
 import tempfile
 import threading
 import time
@@ -81,9 +79,10 @@ from .tools import kdna_authoring as _authoring
 from .tools import kdna_native as _native
 from .tools.kdna_protection import (
     KeyStore,
+    KeyringBusyError,
     KeyringKeyStore,
-    KeyringTimeoutError,
     _remove_tree,
+    keyring_timeout,
 )
 
 logger = logging.getLogger("coworker.soul_kdna")
@@ -94,6 +93,7 @@ SOUL_KDNA_FILENAME = "soul.kdna"
 SOUL_META_FILENAME = "meta.json"
 SOUL_FALLBACK_KEY_FILENAME = ".device-master.key"
 KEYCHAIN_SERVICE = "kdna.work.soul"
+SOUL_KEYCHAIN_TIMEOUT_SECONDS = 30.0
 
 SOUL_STATE_AAD = b"kdna.work.soul.state"
 STATE_KEY_INFO = b"kdna.work.soul.state.aes256gcm"
@@ -487,7 +487,9 @@ def _derive_keys(master_key: bytes) -> tuple[bytes, str, str]:
     return state_key, vault_passphrase, fingerprint
 
 
-def _encrypt_state(state_key: bytes, payload: dict[str, Any]) -> bytes:
+def _encrypt_state(
+    state_key: bytes, payload: dict[str, Any], *, keychain_account: Optional[str] = None,
+) -> bytes:
     plaintext = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(
         "utf-8"
     )
@@ -498,6 +500,9 @@ def _encrypt_state(state_key: bytes, payload: dict[str, Any]) -> bytes:
         "nonce_b64": base64.b64encode(nonce).decode("ascii"),
         "ct_b64": base64.b64encode(ciphertext).decode("ascii"),
     }
+    if keychain_account is not None:
+        # The lookup hint travels with the ciphertext if the separate metadata write fails.
+        envelope["keychain_account"] = keychain_account
     return json.dumps(envelope, ensure_ascii=False).encode("utf-8")
 
 
@@ -514,7 +519,7 @@ def _decrypt_state(state_key: bytes, raw: bytes) -> dict[str, Any]:
     return data
 
 
-def _atomic_write_bytes(path: Path, data: bytes) -> None:
+def _atomic_write_bytes(path: Path, data: bytes, *, create_only: bool = False) -> None:
     if path.is_symlink():
         raise OSError(f"refusing to write through symlink: {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -532,7 +537,11 @@ def _atomic_write_bytes(path: Path, data: bytes) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
+        if create_only:
+            os.link(tmp, path)
+            tmp.unlink()
+        else:
+            os.replace(tmp, path)
     except Exception:
         try:
             tmp.unlink(missing_ok=True)
@@ -679,6 +688,7 @@ class SoulKdnaService:
         self._auth_secret_provider = auth_secret_provider
 
         self._lock = threading.RLock()
+        self._key_action_lock = threading.Lock()
         self._compile_lock = threading.RLock()
         self._compile_timer: Optional[threading.Timer] = None
         self._compile_pending = False
@@ -686,8 +696,7 @@ class SoulKdnaService:
         self._last_compile_error: Optional[str] = None
 
         self._vault_id: Optional[str] = None
-        self._vault_id_migrated = False
-        self._master_key: Optional[bytes] = None
+        self._legacy_account: Optional[str] = None
         self._state_key: Optional[bytes] = None
         self._vault_passphrase: Optional[str] = None
         self._key_fingerprint: Optional[str] = None
@@ -712,28 +721,20 @@ class SoulKdnaService:
     def _vault_keychain_account(vault_id: str) -> str:
         return f"device-master-key:{vault_id}"
 
-    def _keychain_account(self) -> str:
-        vid = self._vault_id or self._read_meta_vault_id()
-        if vid:
-            return self._vault_keychain_account(vid)
-        return self._legacy_keychain_account()
-
-    def _read_meta_vault_id(self) -> Optional[str]:
+    def _read_meta(self) -> dict[str, Any]:
         if not self.meta_path.is_file() or self.meta_path.is_symlink():
-            return None
+            return {}
         try:
             raw = json.loads(self.meta_path.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
-            return None
-        if isinstance(raw, dict):
-            vid = clean_text(str(raw.get("vault_id") or ""))
-            if vid:
-                return vid
-        return None
+        except (OSError, ValueError):
+            return {}
+        return raw if isinstance(raw, dict) else {}
 
     def _resolve_key_store(self) -> KeyStore:
         if self._key_store is None:
-            self._key_store = KeyringKeyStore()
+            self._key_store = KeyringKeyStore(
+                timeout=keyring_timeout(default=SOUL_KEYCHAIN_TIMEOUT_SECONDS), single_request=True,
+            )
         return self._key_store
 
     def _storage_label(self) -> str:
@@ -744,105 +745,164 @@ class SoulKdnaService:
             else "keychain"
         )
 
-    def _load_or_create_master_key(self, *, create_if_missing: bool) -> Optional[bytes]:
-        if self._master_key is not None:
-            return self._master_key
-
-        ks = self._resolve_key_store()
-        meta_vault_id = self._vault_id or self._read_meta_vault_id()
-        legacy_account = self._legacy_keychain_account()
-        keychain_available = True
-
-        # 1a. Try stable vault_id Keychain account FIRST (survives folder rename / Mac copy)
-        if meta_vault_id:
+    def _has_vault_artifacts(self) -> bool:
+        for path in (self.state_path, self.kdna_path, self.meta_path, self.fallback_key_path):
             try:
-                stored = ks.get(KEYCHAIN_SERVICE, self._vault_keychain_account(meta_vault_id))
-                if stored:
-                    raw = base64.urlsafe_b64decode(stored.encode("ascii"))
-                    if len(raw) == 32:
-                        self._vault_id = meta_vault_id
-                        self._set_master_key(raw, storage=self._storage_label())
-                        return raw
-            except (KeyringTimeoutError, Exception) as exc:  # noqa: BLE001
-                keychain_available = False
-                logger.debug("soul keychain vault_id read unavailable (%s)", exc)
+                path.lstat()
+            except FileNotFoundError:
+                continue
+            except OSError:
+                pass  # An inaccessible vault must be treated as existing.
+            return True
+        return False
 
-        # 1b. Transparent legacy fallback to path-hash account + automatic re-bind to vault_id
-        if keychain_available:
-            try:
-                stored_legacy = ks.get(KEYCHAIN_SERVICE, legacy_account)
-                if stored_legacy:
-                    raw = base64.urlsafe_b64decode(stored_legacy.encode("ascii"))
-                    if len(raw) == 32:
-                        stable_vid = meta_vault_id or f"vault-{secrets.token_hex(8)}"
-                        self._vault_id = stable_vid
-                        try:
-                            ks.set(
-                                KEYCHAIN_SERVICE,
-                                self._vault_keychain_account(stable_vid),
-                                stored_legacy,
-                            )
-                        except Exception as exc:  # noqa: BLE001
-                            logger.debug("soul keychain re-bind to vault_id skipped (%s)", exc)
-                        self._vault_id_migrated = True
-                        self._set_master_key(raw, storage=self._storage_label())
-                        return raw
-            except (KeyringTimeoutError, Exception) as exc:  # noqa: BLE001
-                keychain_available = False
-                logger.debug("soul keychain legacy read unavailable (%s); checking fallback", exc)
+    def _state_unavailable(self) -> dict[str, Any]:
+        if self._has_vault_artifacts():
+            return self._access_error("SOUL_LOCKED")
+        return self._access_error("SOUL_NOT_INITIALIZED")
 
-        # 2. Check local 0o600 fallback key file (used only when keychain is unavailable)
-        if self.fallback_key_path.is_file() and not self.fallback_key_path.is_symlink():
-            try:
-                raw = base64.urlsafe_b64decode(
-                    self.fallback_key_path.read_text(encoding="ascii").strip().encode("ascii")
-                )
-                if len(raw) == 32:
-                    if not meta_vault_id:
-                        self._vault_id = f"vault-{secrets.token_hex(8)}"
-                        self._vault_id_migrated = True
-                    else:
-                        self._vault_id = meta_vault_id
-                    self._set_master_key(raw, storage="local_file")
-                    return raw
-            except Exception:  # noqa: BLE001
-                logger.warning("corrupt local fallback soul key file")
+    @staticmethod
+    def _access_error(code: str) -> dict[str, Any]:
+        messages = {
+            "SOUL_LOCKED": "Unlock the existing Soul before continuing.",
+            "SOUL_NOT_INITIALIZED": "Create a Soul before continuing.",
+            "SOUL_KEY_BUSY": "A Soul key request is still in progress.",
+            "SOUL_KEY_TIMEOUT": "The keychain request timed out.",
+            "SOUL_KEY_UNAVAILABLE": "The Soul key is unavailable or access was declined.",
+            "SOUL_LEGACY_KEY_AVAILABLE": "The current key is missing. You can try your legacy key.",
+            "SOUL_UNAVAILABLE": "The Soul vault could not be saved.",
+        }
+        return {"ok": False, "code": code, "error": messages[code]}
 
-        if not create_if_missing:
+    @staticmethod
+    def _key_error(exc: Exception) -> dict[str, Any]:
+        if isinstance(exc, KeyringBusyError):
+            return SoulKdnaService._access_error("SOUL_KEY_BUSY")
+        if isinstance(exc, TimeoutError):
+            return SoulKdnaService._access_error("SOUL_KEY_TIMEOUT")
+        return SoulKdnaService._access_error("SOUL_KEY_UNAVAILABLE")
+
+    @staticmethod
+    def _decode_key(encoded: str) -> bytes:
+        raw = base64.b64decode(encoded, altchars=b"-_", validate=True)
+        if len(raw) != 32:
+            raise ValueError("invalid Soul key")
+        return raw
+
+    def _read_legacy_key_file(self) -> Optional[bytes]:
+        if self.fallback_key_path.is_symlink():
+            return None
+        try:
+            fd = os.open(
+                self.fallback_key_path,
+                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
+            )
+            with os.fdopen(fd, "rt", encoding="ascii") as key_file:
+                mode = os.fstat(key_file.fileno()).st_mode
+                if not stat.S_ISREG(mode) or (os.name == "posix" and mode & 0o077):
+                    return None
+                return self._decode_key(key_file.read(128).strip())
+        except (OSError, ValueError):
             return None
 
-        # 3. Generate fresh 32-byte device master key bound to stable vault_id
-        stable_vid = meta_vault_id or f"vault-{secrets.token_hex(8)}"
-        self._vault_id = stable_vid
-        account = self._vault_keychain_account(stable_vid)
-        new_key = secrets.token_bytes(32)
-        encoded = base64.urlsafe_b64encode(new_key).decode("ascii")
-        stored_where = "local_file"
-        if keychain_available:
-            try:
-                ks.set(KEYCHAIN_SERVICE, account, encoded)
-                stored_where = self._storage_label()
-            except (KeyringTimeoutError, Exception) as exc:  # noqa: BLE001
-                logger.warning(
-                    "soul keychain write unavailable (%s); falling back to 0o600 local keyfile",
-                    exc,
-                )
-                _atomic_write_bytes(self.fallback_key_path, encoded.encode("ascii"))
-                stored_where = "local_file"
-        else:
-            _atomic_write_bytes(self.fallback_key_path, encoded.encode("ascii"))
-            stored_where = "local_file"
-
-        self._set_master_key(new_key, storage=stored_where)
-        return new_key
-
-    def _set_master_key(self, raw: bytes, *, storage: str) -> None:
-        state_key, vault_pass, fp = _derive_keys(raw)
-        self._master_key = raw
-        self._state_key = state_key
-        self._vault_passphrase = vault_pass
-        self._key_fingerprint = fp
+    def _set_vault_keys(self, keys: tuple[bytes, str, str], *, storage: str) -> None:
+        self._state_key, self._vault_passphrase, self._key_fingerprint = keys
         self._key_storage = storage
+
+    def unlock(self, *, legacy_key: bool = False) -> dict[str, Any]:
+        """Unlock an existing vault for this sidecar process after an explicit request."""
+        if not self._key_action_lock.acquire(blocking=False):
+            return self._access_error("SOUL_KEY_BUSY")
+        try:
+            return self._unlock_vault(legacy_key=legacy_key)
+        finally:
+            self._key_action_lock.release()
+
+    def _unlock_vault(self, *, legacy_key: bool) -> dict[str, Any]:
+        with self._lock:
+            if self._state_cache is not None:
+                return {"ok": True, "status": self.status()}
+            if not self._has_vault_artifacts():
+                return self._access_error("SOUL_NOT_INITIALIZED")
+            if self.state_path.is_symlink() or not self.state_path.is_file():
+                return self._access_error("SOUL_LOCKED")
+            try:
+                ciphertext = self.state_path.read_bytes()
+            except OSError:
+                return self._access_error("SOUL_LOCKED")
+            meta = self._read_meta()
+
+        vault_id = clean_text(str(meta.get("vault_id") or "")) or None
+        legacy_account = meta.get("legacy_keychain_account")
+        if not isinstance(legacy_account, str) or not re.fullmatch(r"device-master-key:[0-9a-f]{12}", legacy_account):
+            legacy_account = None
+        if not vault_id and legacy_account is None:
+            vault_id, legacy_account = self._embedded_key_locator(ciphertext)
+
+        storage = "local_file"
+        keys, state = self._decrypt_with_key(self._read_legacy_key_file(), ciphertext)
+        if state is None:
+            use_legacy = legacy_key or legacy_account is not None or not vault_id
+            account = (legacy_account or self._legacy_keychain_account()) if use_legacy else self._vault_keychain_account(vault_id)
+            try:
+                encoded = self._resolve_key_store().get(KEYCHAIN_SERVICE, account)
+            except Exception as exc:  # noqa: BLE001 — use only fixed error messages
+                return self._key_error(exc)
+            if encoded is None:
+                code = "SOUL_KEY_UNAVAILABLE" if use_legacy else "SOUL_LEGACY_KEY_AVAILABLE"
+                return self._access_error(code)
+            try:
+                raw = self._decode_key(encoded)
+            except (TypeError, ValueError):
+                return self._access_error("SOUL_KEY_UNAVAILABLE")
+            keys, state = self._decrypt_with_key(raw, ciphertext)
+            legacy_account = account if use_legacy else None
+            storage = self._storage_label()
+
+        if keys is None or state is None:
+            return self._access_error("SOUL_LOCKED")
+        with self._lock:
+            self._vault_id = vault_id
+            self._legacy_account = legacy_account
+            self._set_vault_keys(keys, storage=storage)
+            self._ensure_state_defaults(state)
+            self._cache_state_locked(state)
+            if not meta.get("vault_id") or legacy_account != meta.get("legacy_keychain_account"):
+                # Record the successful legacy lookup for relocation without a second keychain call.
+                try:
+                    self._save_meta_locked(state)
+                except OSError:
+                    logger.warning("Soul key metadata could not be saved")
+            return {"ok": True, "status": self.status()}
+
+    @staticmethod
+    def _embedded_key_locator(ciphertext: bytes) -> tuple[Optional[str], Optional[str]]:
+        try:
+            envelope = json.loads(ciphertext)
+        except ValueError:
+            return None, None
+        account = envelope.get("keychain_account") if isinstance(envelope, dict) else None
+        if isinstance(account, str):
+            match = re.fullmatch(r"device-master-key:(vault-[0-9a-f]{16}|[0-9a-f]{12})", account)
+            if match:
+                hint = match.group(1)
+                return (hint, None) if hint.startswith("vault-") else (None, account)
+        return None, None
+
+    @staticmethod
+    def _decrypt_with_key(
+        raw: Optional[bytes], ciphertext: bytes,
+    ) -> tuple[Optional[tuple[bytes, str, str]], Optional[dict[str, Any]]]:
+        if raw is None:
+            return None, None
+        try:
+            keys = _derive_keys(raw)
+            state = _decrypt_state(keys[0], ciphertext)
+            if state.get("asset_id") and state.get("version"):
+                return keys, state
+        except Exception:  # noqa: BLE001 — a malformed file or the wrong key must stay locked
+            pass
+        return None, None
 
     # -- encrypted state load / save ----------------------------------------
 
@@ -882,41 +942,26 @@ class SoulKdnaService:
                 changed = True
         return changed
 
-    def _load_state_locked(self) -> Optional[dict[str, Any]]:
-        if self._state_cache is not None:
-            return self._state_cache
-        if not self.state_path.is_file():
-            return None
-        key = self._load_or_create_master_key(create_if_missing=False)
-        if key is None or self._state_key is None:
-            return None
-        try:
-            data = _decrypt_state(self._state_key, self.state_path.read_bytes())
-        except Exception:  # noqa: BLE001
-            logger.exception("failed to decrypt soul-state.enc")
-            return None
-        changed = self._ensure_state_defaults(data)
-        self._state_cache = data
-        self._topics_cache = copy.deepcopy(data.get("topics") or [])
-        self._enabled_cache = bool(data.get("enabled", True))
-        self._muted_cache = bool(data.get("muted", False))
-        # Persist vault_id to meta.json + state immediately when migrating a legacy vault
-        if self._vault_id_migrated or changed or self._read_meta_vault_id() != data.get("vault_id"):
-            self._vault_id_migrated = False
-            try:
-                self._save_state_locked(data)
-            except Exception:  # noqa: BLE001
-                logger.debug("failed persisting migrated vault_id metadata", exc_info=True)
-        return data
+    def _cache_state_locked(self, state: dict[str, Any]) -> None:
+        self._state_cache = state
+        self._topics_cache = copy.deepcopy(state.get("topics") or [])
+        self._enabled_cache = bool(state.get("enabled", True))
+        self._muted_cache = bool(state.get("muted", False))
 
-    def _save_state_locked(self, state: dict[str, Any]) -> None:
+    def _save_state_locked(self, state: dict[str, Any], *, create_only: bool = False) -> None:
         assert self._state_key is not None
         self._ensure_state_defaults(state)
         state["schema_version"] = SCHEMA_VERSION
         state["updated_at"] = now_iso()
-        encrypted = _encrypt_state(self._state_key, state)
-        _atomic_write_bytes(self.state_path, encrypted)
+        account = None
+        if self._key_storage != "local_file":
+            account = self._legacy_account or self._vault_keychain_account(state["vault_id"])
+        encrypted = _encrypt_state(self._state_key, state, keychain_account=account)
+        _atomic_write_bytes(self.state_path, encrypted, create_only=create_only)
+        self._save_meta_locked(state, create_only=create_only)
+        self._cache_state_locked(state)
 
+    def _save_meta_locked(self, state: dict[str, Any], *, create_only: bool = False) -> None:
         # Write non-sensitive metadata sidecar (ZERO topics/judgments/keys!)
         meta = {
             "schema_version": SCHEMA_VERSION,
@@ -928,20 +973,80 @@ class SoulKdnaService:
             "key_storage": self._key_storage,
             "updated_at": state["updated_at"],
         }
+        if self._legacy_account is not None:
+            meta["legacy_keychain_account"] = self._legacy_account
         _atomic_write_bytes(
             self.meta_path,
             json.dumps(meta, ensure_ascii=False, indent=2).encode("utf-8"),
+            create_only=create_only,
         )
-        self._state_cache = state
-        self._topics_cache = copy.deepcopy(state.get("topics") or [])
-        self._enabled_cache = bool(state.get("enabled", True))
-        self._muted_cache = bool(state.get("muted", False))
 
     # -- bootstrap & status -------------------------------------------------
 
     def is_initialized(self) -> bool:
         with self._lock:
-            return self._state_cache is not None or self.state_path.is_file()
+            return self._state_cache is not None or self._has_vault_artifacts()
+
+    def _create_vault(self, language: str, terminal_label: Optional[str]) -> dict[str, Any]:
+        if not self._key_action_lock.acquire(blocking=False):
+            return self._access_error("SOUL_KEY_BUSY")
+        try:
+            with self._lock:
+                if self._state_cache is not None:
+                    return {"ok": True, "created": False}
+                if self._has_vault_artifacts():
+                    return self._access_error("SOUL_LOCKED")
+
+            vault_id = f"vault-{secrets.token_hex(8)}"
+            master_key = secrets.token_bytes(32)
+            encoded = base64.urlsafe_b64encode(master_key).decode("ascii")
+            try:
+                self._resolve_key_store().set(KEYCHAIN_SERVICE, self._vault_keychain_account(vault_id), encoded)
+            except Exception as exc:  # noqa: BLE001 — use only fixed error messages
+                return self._key_error(exc)
+
+            with self._lock:
+                if self._has_vault_artifacts():
+                    return self._access_error("SOUL_LOCKED")
+                self._vault_id = vault_id
+                self._set_vault_keys(_derive_keys(master_key), storage=self._storage_label())
+                try:
+                    self._save_state_locked(
+                        self._genesis_state(vault_id, language, terminal_label), create_only=True,
+                    )
+                except OSError:
+                    self._vault_id = None
+                    self._state_key = self._vault_passphrase = self._key_fingerprint = None
+                    self._key_storage = "uninitialized"
+                    return self._access_error("SOUL_UNAVAILABLE")
+            return {"ok": True, "created": True}
+        finally:
+            self._key_action_lock.release()
+
+    def _genesis_state(self, vault_id: str, language: str, terminal_label: Optional[str]) -> dict[str, Any]:
+        now = now_iso()
+        lang = "en" if str(language or "").lower().startswith("en") else "zh"
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "vault_id": vault_id,
+            "terminal_label": clean_text(terminal_label or "")[:48] or self._default_terminal_label(lang),
+            "asset_id": f"aikdna-soul-{secrets.token_hex(4)}",
+            "version": "1.0.0",
+            "language": lang,
+            "enabled": True,
+            "auto_extract": True,
+            "muted": False,
+            "initialized_at": now,
+            "updated_at": now,
+            "topics": [],
+            "candidates": [],
+            "ignored_fingerprints": [],
+            "undo_buffer": [],
+            "export_receipts": [],
+            "corpus_jobs": [],
+            "mined_note_ids": [],
+            "mined_turn_keys": [],
+        }
 
     def bootstrap(
         self,
@@ -951,42 +1056,14 @@ class SoulKdnaService:
         compile_immediately: bool = True,
         terminal_label: Optional[str] = None,
     ) -> dict[str, Any]:
-        """Account-free auto-bootstrap (RL-05): creates Genesis encrypted Soul KDNA."""
+        """Create the encrypted Soul after an explicit user request."""
+        result = self._create_vault(language, terminal_label)
+        if not result["ok"]:
+            return result
+        created = result["created"]
         with self._lock:
-            existing = self._load_state_locked()
-            created = False
-            if existing is None:
-                self._load_or_create_master_key(create_if_missing=True)
-                uid8 = secrets.token_hex(4)
-                now = now_iso()
-                lang = "en" if str(language or "").lower().startswith("en") else "zh"
-                resolved_label = (
-                    clean_text(terminal_label or "")[:48]
-                    or self._default_terminal_label(lang)
-                )
-                existing = {
-                    "schema_version": SCHEMA_VERSION,
-                    "vault_id": self._vault_id or f"vault-{secrets.token_hex(8)}",
-                    "terminal_label": resolved_label,
-                    "asset_id": f"aikdna-soul-{uid8}",
-                    "version": "1.0.0",
-                    "language": lang,
-                    "enabled": True,
-                    "auto_extract": True,
-                    "muted": False,
-                    "initialized_at": now,
-                    "updated_at": now,
-                    "topics": [],
-                    "candidates": [],
-                    "ignored_fingerprints": [],
-                    "undo_buffer": [],
-                    "export_receipts": [],
-                    "corpus_jobs": [],
-                    "mined_note_ids": [],
-                    "mined_turn_keys": [],
-                }
-                self._save_state_locked(existing)
-                created = True
+            existing = self._state_cache
+            assert existing is not None
 
             # Optional skippable cold-start probe -> ONLY reviewable candidates!
             added_probe = 0
@@ -1023,12 +1100,6 @@ class SoulKdnaService:
         status_doc["created"] = created
         status_doc["probe_candidates_added"] = added_probe
         return status_doc
-
-    def ensure_bootstrapped(self, *, language: str = "zh") -> dict[str, Any]:
-        """Idempotent lazy bootstrap triggered on first configured LLM or Soul access."""
-        if not self.is_initialized():
-            return self.bootstrap(language=language, compile_immediately=True)
-        return self.status()
 
     @staticmethod
     def _project_corpus_job(job: dict[str, Any]) -> dict[str, Any]:
@@ -1118,14 +1189,16 @@ class SoulKdnaService:
 
     def status(self) -> dict[str, Any]:
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
+                exists = self._has_vault_artifacts()
                 return {
                     "ok": True,
-                    "initialized": False,
+                    "initialized": exists,
+                    "locked": exists,
                     "asset_id": None,
                     "version": None,
-                    "vault_id": self._read_meta_vault_id(),
+                    "vault_id": None,
                     "terminal_label": DEFAULT_TERMINAL_LABEL_ZH,
                     "candidate_cap": MAX_PENDING_CANDIDATES,
                     "topic_count": 0,
@@ -1135,9 +1208,9 @@ class SoulKdnaService:
                     "enabled": True,
                     "auto_extract": True,
                     "muted": False,
-                    "encrypted": False,
+                    "encrypted": exists,
                     "key_fingerprint": None,
-                    "has_soul_file": False,
+                    "has_soul_file": self.kdna_path.is_file(),
                     "topics": [],
                     "candidates": [],
                     "corpus_jobs": [],
@@ -1170,6 +1243,7 @@ class SoulKdnaService:
             return {
                 "ok": True,
                 "initialized": True,
+                "locked": False,
                 "asset_id": state["asset_id"],
                 "version": state["version"],
                 "vault_id": state.get("vault_id") or self._vault_id,
@@ -1426,10 +1500,10 @@ class SoulKdnaService:
         """Compile confirmed state -> Container 0.6.0 -> RFC-0018 AEAD ``soul.kdna``."""
         with self._compile_lock:
             with self._lock:
-                state = self._load_state_locked()
+                state = self._state_cache
                 if state is None or not self._vault_passphrase:
                     self._compile_pending = False
-                    return {"ok": False, "code": "SOUL_NOT_INITIALIZED"}
+                    return self._state_unavailable()
                 snapshot = copy.deepcopy(state)
                 vault_pass = self._vault_passphrase
                 self._compile_pending = False
@@ -1499,7 +1573,7 @@ class SoulKdnaService:
             with self._lock:
                 timer = self._compile_timer
                 self._compile_timer = None
-                state = self._load_state_locked()
+                state = self._state_cache
                 current_version = str(state["version"]) if state is not None else None
                 need = (
                     self._compile_pending
@@ -1952,12 +2026,10 @@ class SoulKdnaService:
             return {"ok": True, "added": [], "skipped": f"firewall:{reason}"}
 
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
-                self.bootstrap(compile_immediately=False)
-                state = self._load_state_locked()
-            if state is None:
-                return {"ok": False, "code": "SOUL_UNAVAILABLE", "added": []}
+                skipped = "soul_locked" if self._has_vault_artifacts() else "soul_not_initialized"
+                return {"ok": True, "added": [], "skipped": skipped}
             if not ignore_auto_extract_flag and not state.get("auto_extract", True):
                 return {"ok": True, "added": [], "skipped": "auto_extract_disabled"}
             if len(state.get("candidates") or []) >= MAX_PENDING_CANDIDATES:
@@ -1999,9 +2071,9 @@ class SoulKdnaService:
         pending_count = 0
         version = "1.0.0"
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
-                return {"ok": False, "code": "SOUL_UNAVAILABLE", "added": []}
+                return {**self._state_unavailable(), "added": []}
             default_label = (
                 "来自既有作品"
                 if source_kind == "corpus"
@@ -2055,9 +2127,9 @@ class SoulKdnaService:
         """Explicit user confirmation: moves candidate -> confirmed topic + schedules re-encrypt."""
         cid = clean_text(candidate_id)
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
-                return {"ok": False, "code": "SOUL_NOT_INITIALIZED", "error": "Soul KDNA is not initialized"}
+                return self._state_unavailable()
             candidates = state.get("candidates") or []
             cand = None
             cand_idx = -1
@@ -2205,9 +2277,9 @@ class SoulKdnaService:
         """Move candidate to ``snoozed`` status at the back of the calibration deck."""
         cid = clean_text(candidate_id)
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
-                return {"ok": False, "code": "SOUL_NOT_INITIALIZED", "error": "Soul KDNA is not initialized"}
+                return self._state_unavailable()
             candidates = state.get("candidates") or []
             cand = None
             for idx, item in enumerate(candidates):
@@ -2229,9 +2301,9 @@ class SoulKdnaService:
         """Reject candidate ("不像我，忽略"), record fingerprint, and stash in undo buffer."""
         cid = clean_text(candidate_id)
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
-                return {"ok": False, "code": "SOUL_NOT_INITIALIZED", "error": "Soul KDNA is not initialized"}
+                return self._state_unavailable()
             candidates = state.get("candidates") or []
             cand = None
             for idx, item in enumerate(candidates):
@@ -2274,9 +2346,9 @@ class SoulKdnaService:
         """Restore a recently dismissed candidate back to ``pending`` from the undo buffer."""
         cid = clean_text(candidate_id)
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
-                return {"ok": False, "code": "SOUL_NOT_INITIALIZED", "error": "Soul KDNA is not initialized"}
+                return self._state_unavailable()
             undo_buf = state.get("undo_buffer") or []
             entry = None
             for idx, item in enumerate(undo_buf):
@@ -2325,9 +2397,9 @@ class SoulKdnaService:
     def delete_topic(self, topic_id: str) -> dict[str, Any]:
         tid = clean_text(topic_id)
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
-                return {"ok": False, "code": "SOUL_NOT_INITIALIZED", "error": "Soul KDNA is not initialized"}
+                return self._state_unavailable()
             topics = state.get("topics") or []
             before = len(topics)
             state["topics"] = [t for t in topics if t.get("id") != tid]
@@ -2341,9 +2413,9 @@ class SoulKdnaService:
     def delete_judgment(self, judgment_id: str) -> dict[str, Any]:
         jid = clean_text(judgment_id)
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
-                return {"ok": False, "code": "SOUL_NOT_INITIALIZED", "error": "Soul KDNA is not initialized"}
+                return self._state_unavailable()
             found = False
             kept_topics: list[dict[str, Any]] = []
             for topic in state.get("topics") or []:
@@ -2406,12 +2478,9 @@ class SoulKdnaService:
                 }
 
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
-                self.bootstrap(compile_immediately=False)
-                state = self._load_state_locked()
-            if state is None:
-                return {"ok": False, "code": "SOUL_UNAVAILABLE", "error": "Soul KDNA unavailable"}
+                return self._state_unavailable()
             if enabled is not None:
                 state["enabled"] = bool(enabled)
             if auto_extract is not None:
@@ -2440,9 +2509,9 @@ class SoulKdnaService:
         llm_complete: Optional[Callable[[list[dict[str, str]]], str]] = None,
     ) -> dict[str, Any]:
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
-                return {"ok": False, "code": "SOUL_NOT_INITIALIZED", "error": "Soul KDNA is not initialized"}
+                return self._state_unavailable()
             jobs = state.get("corpus_jobs") or []
             target_job = next((j for j in jobs if j.get("job_id") == job_id), None)
             if target_job is None:
@@ -2493,9 +2562,9 @@ class SoulKdnaService:
         pending_count = 0
         version = "1.0.0"
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
-                return {"ok": False, "code": "SOUL_NOT_INITIALIZED", "error": "Soul KDNA is not initialized"}
+                return self._state_unavailable()
             jobs = state.get("corpus_jobs") or []
             target_job = next((j for j in jobs if j.get("job_id") == job_id), None)
             if target_job is None:
@@ -2574,12 +2643,9 @@ class SoulKdnaService:
             return {"ok": False, "code": exc.code, "error": exc.message}
 
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
-                self.bootstrap(compile_immediately=False)
-                state = self._load_state_locked()
-            if state is None:
-                return {"ok": False, "code": "SOUL_UNAVAILABLE", "error": "Soul KDNA unavailable"}
+                return self._state_unavailable()
 
             jobs = state.setdefault("corpus_jobs", [])
             existing = next((j for j in jobs if j.get("sha256") == draft["sha256"]), None)
@@ -2632,9 +2698,9 @@ class SoulKdnaService:
         """Delete a persisted corpus job cleanly."""
         jid = clean_text(job_id)
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
-                return {"ok": False, "code": "SOUL_NOT_INITIALIZED", "error": "Soul KDNA is not initialized"}
+                return self._state_unavailable()
             jobs = state.get("corpus_jobs") or []
             before = len(jobs)
             state["corpus_jobs"] = [j for j in jobs if j.get("job_id") != jid]
@@ -2655,12 +2721,9 @@ class SoulKdnaService:
     ) -> dict[str, Any]:
         """Mine up to 25 unmined non-protected fragmented notes with ``mined_note_ids`` dedup."""
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
-                self.bootstrap(compile_immediately=False)
-                state = self._load_state_locked()
-            if state is None:
-                return {"ok": False, "code": "SOUL_UNAVAILABLE", "error": "Soul KDNA unavailable"}
+                return self._state_unavailable()
             mined_set = set(state.get("mined_note_ids") or [])
             existing_topics = copy.deepcopy(state.get("topics") or [])
 
@@ -2725,9 +2788,9 @@ class SoulKdnaService:
         pending_count = 0
         version = "1.0.0"
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
-                return {"ok": False, "code": "SOUL_UNAVAILABLE", "error": "Soul KDNA unavailable"}
+                return self._state_unavailable()
             for prop in grounded:
                 cand = self._add_candidate_locked(
                     state,
@@ -2784,12 +2847,9 @@ class SoulKdnaService:
         and optional ``title``.
         """
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
-                self.bootstrap(compile_immediately=False)
-                state = self._load_state_locked()
-            if state is None:
-                return {"ok": False, "code": "SOUL_UNAVAILABLE", "error": "Soul KDNA unavailable"}
+                return self._state_unavailable()
             mined_set = set(state.get("mined_turn_keys") or [])
             existing_topics = copy.deepcopy(state.get("topics") or [])
 
@@ -2876,9 +2936,9 @@ class SoulKdnaService:
         pending_count = 0
         version = "1.0.0"
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
             if state is None:
-                return {"ok": False, "code": "SOUL_UNAVAILABLE", "error": "Soul KDNA unavailable"}
+                return self._state_unavailable()
             for prop, label in grounded_items[:MAX_CANDIDATES_PER_CORPUS_CHUNK]:
                 cand = self._add_candidate_locked(
                     state,
@@ -2948,7 +3008,9 @@ class SoulKdnaService:
             return {"ok": False, "code": exc.code, "error": exc.message}
 
         with self._lock:
-            state = self._load_state_locked()
+            state = self._state_cache
+            if state is None and self._has_vault_artifacts():
+                return self._access_error("SOUL_LOCKED")
             local_topics = copy.deepcopy((state or {}).get("topics") or [])
             diff = compute_soul_diff(incoming, local_topics)
             self._prune_import_previews_locked()
@@ -2965,6 +3027,7 @@ class SoulKdnaService:
         preview_id: str,
         mode: str,
         decisions: list[dict[str, Any]],
+        initialize_if_missing: bool = False,
     ) -> dict[str, Any]:
         """Apply ONLY user-authorized import decisions (never syncs back to source)."""
         pid = clean_text(preview_id or "")
@@ -2991,17 +3054,47 @@ class SoulKdnaService:
                     "code": "SOUL_IMPORT_PREVIEW_NOT_FOUND",
                     "error": f"import preview {pid!r} not found or expired",
                 }
-            # Ensure Soul KDNA is initialized (critical for fresh New-Mac Migration!)
-            state = self._load_state_locked()
-            if state is None:
-                self.bootstrap(compile_immediately=False)
-                state = self._load_state_locked()
-            if state is None:
-                return {"ok": False, "code": "SOUL_UNAVAILABLE", "error": "Soul KDNA unavailable"}
-
             items_by_id = {
                 str(it["item_id"]): it for it in (preview.get("items") or []) if it.get("item_id")
             }
+            needs_creation = self._state_cache is None
+            if needs_creation:
+                if initialize_if_missing is not True or self._has_vault_artifacts():
+                    return self._state_unavailable()
+                selected = any(
+                    isinstance(decision, dict)
+                    and clean_text(str(decision.get("item_id") or "")) in items_by_id
+                    and clean_text(str(decision.get("action") or "")).lower() in ("accept", "keep_both_scoped")
+                    for decision in decisions
+                )
+                if not selected:
+                    return {
+                        "ok": False,
+                        "code": "SOUL_IMPORT_INVALID",
+                        "error": "Select a judgment to restore before creating Soul.",
+                    }
+                # Reserve this preview while the explicit key request is in progress.
+                self._import_previews.pop(pid)
+
+        if needs_creation:
+            created = self._create_vault("zh", None)
+            if not created["ok"]:
+                with self._lock:
+                    self._import_previews[pid] = preview
+                    self._prune_import_previews_locked()
+                return created
+
+        with self._lock:
+            self._prune_import_previews_locked()
+            if not needs_creation and self._import_previews.get(pid) is not preview:
+                return {
+                    "ok": False,
+                    "code": "SOUL_IMPORT_PREVIEW_NOT_FOUND",
+                    "error": f"import preview {pid!r} not found or expired",
+                }
+            state = self._state_cache
+            if state is None:
+                return self._state_unavailable()
             source_asset_id = str(preview.get("source_asset_id") or "asset:external")
             source_terminal = str(preview.get("source_terminal") or "外部设备")
             merged_stamp = {
@@ -3270,8 +3363,6 @@ class SoulKdnaService:
         if not topic_ids:
             return []
         with self._lock:
-            if not self._topics_cache and self._state_cache is None and self.state_path.is_file():
-                self._load_state_locked()
             by_id = {str(t.get("id") or ""): t for t in self._topics_cache if t.get("id")}
 
         out: list[dict[str, Any]] = []
@@ -3309,8 +3400,6 @@ class SoulKdnaService:
         * Empty confirmed topics (Genesis-only) or globally muted/disabled returns ``("", [])``.
         """
         with self._lock:
-            if not self._topics_cache and self._state_cache is None and self.state_path.is_file():
-                self._load_state_locked()
             if self._muted_cache or not self._enabled_cache:
                 return "", []
             topics = list(self._topics_cache)
@@ -3407,23 +3496,15 @@ class SoulKdnaService:
         """Decrypt local ``soul.kdna`` in RAM for opening in Embedded Reader."""
         with self._compile_lock:
             with self._lock:
-                state = self._load_state_locked()
+                state = self._state_cache
                 if state is None:
-                    return {
-                        "ok": False,
-                        "code": "SOUL_NOT_INITIALIZED",
-                        "error": "Soul KDNA has not been initialized yet",
-                    }
+                    return self._state_unavailable()
 
             self.flush_pending_compile()
             with self._lock:
-                state = self._load_state_locked()
+                state = self._state_cache
                 if state is None:
-                    return {
-                        "ok": False,
-                        "code": "SOUL_NOT_INITIALIZED",
-                        "error": "Soul KDNA has not been initialized yet",
-                    }
+                    return self._state_unavailable()
                 asset_id = state["asset_id"]
                 version = state["version"]
                 vault_pass = self._vault_passphrase
@@ -3500,6 +3581,10 @@ class SoulKdnaService:
                 "error": f"export_passphrase must be at least {MIN_EXPORT_PASSPHRASE_CHARS} characters",
             }
 
+        with self._lock:
+            if self._state_cache is None:
+                return self._state_unavailable()
+
         # Step 3 OS authentication gate (biometric/OS receipt OR explicit headless fallback)
         auth_method = ""
         if os_auth_receipt is not None and str(os_auth_receipt).strip():
@@ -3526,13 +3611,9 @@ class SoulKdnaService:
 
         with self._compile_lock:
             with self._lock:
-                state = self._load_state_locked()
+                state = self._state_cache
                 if state is None:
-                    return {
-                        "ok": False,
-                        "code": "SOUL_NOT_INITIALIZED",
-                        "error": "Soul KDNA is not initialized",
-                    }
+                    return self._state_unavailable()
                 vault_pass = self._vault_passphrase or ""
                 if vault_pass and hmac.compare_digest(export_passphrase, vault_pass):
                     return {
@@ -3657,7 +3738,7 @@ class SoulKdnaService:
             }
 
             with self._lock:
-                live = self._load_state_locked()
+                live = self._state_cache
                 if live is not None:
                     receipts = live.setdefault("export_receipts", [])
                     receipts.insert(0, receipt)

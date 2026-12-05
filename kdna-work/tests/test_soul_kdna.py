@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import os
-import stat
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from coworker.server.app import create_app
 from coworker.server.manager import SessionManager
+from coworker import soul_kdna
 from coworker.soul_kdna import (
     GENESIS_JUDGMENT_ID,
     GENESIS_STATEMENT,
@@ -51,19 +52,23 @@ def _bind_pinned_cli(monkeypatch: pytest.MonkeyPatch) -> None:
 class _HangingKeyring:
     """Simulates a headless Linux D-Bus SecretService hang."""
 
+    def __init__(self) -> None:
+        self.release = threading.Event()
+
     def get_password(self, service: str, account: str):
-        time.sleep(10.0)
+        self.release.wait(5)
         return None
 
     def set_password(self, service: str, account: str, value: str):
-        time.sleep(10.0)
+        self.release.wait(5)
 
     def delete_password(self, service: str, account: str):
-        time.sleep(10.0)
+        self.release.wait(5)
 
 
 def test_keyring_keystore_bounded_timeout_prevents_headless_hang() -> None:
-    ks = KeyringKeyStore(timeout=0.15, keyring_module=_HangingKeyring())
+    keyring = _HangingKeyring()
+    ks = KeyringKeyStore(timeout=0.15, keyring_module=keyring)
 
     t0 = time.monotonic()
     with pytest.raises(KeyringTimeoutError):
@@ -71,22 +76,181 @@ def test_keyring_keystore_bounded_timeout_prevents_headless_hang() -> None:
     assert (time.monotonic() - t0) < 1.0
 
     t1 = time.monotonic()
-    with pytest.raises(KeyringTimeoutError):
-        ks.set("kdna.work.soul", "acct", "secret")
+    try:
+        with pytest.raises(KeyringTimeoutError):
+            ks.set("kdna.work.soul", "acct", "secret")
+    finally:
+        keyring.release.set()
     assert (time.monotonic() - t1) < 1.0
 
 
-def test_soul_falls_back_to_0600_keyfile_when_keychain_times_out(tmp_path: Path) -> None:
-    hanging_ks = KeyringKeyStore(timeout=0.1, keyring_module=_HangingKeyring())
-    svc = SoulKdnaService(tmp_path, key_store=hanging_ks, debounce_seconds=0.05)
+def test_soul_creation_never_falls_back_to_a_key_file_after_timeout(tmp_path: Path) -> None:
+    keyring = _HangingKeyring()
+    ks = KeyringKeyStore(timeout=0.1, keyring_module=keyring, single_request=True)
+    svc = SoulKdnaService(tmp_path, key_store=ks)
 
-    res = svc.bootstrap(compile_immediately=False)
-    assert res["ok"] is True
-    assert res["initialized"] is True
-    assert svc.fallback_key_path.is_file()
-    mode = stat.S_IMODE(svc.fallback_key_path.stat().st_mode)
-    assert mode == 0o600
-    assert stat.S_IMODE(svc.state_path.stat().st_mode) == 0o600
+    try:
+        res = svc.bootstrap(compile_immediately=False)
+        assert res["code"] == "SOUL_KEY_TIMEOUT"
+        assert svc.bootstrap(compile_immediately=False)["code"] == "SOUL_KEY_BUSY"
+        assert svc.status()["initialized"] is False
+        assert not svc.soul_dir.exists()
+    finally:
+        keyring.release.set()
+
+
+class _CountingSoulKeyring:
+    def __init__(self, keys: InMemoryKeyStore) -> None:
+        self.keys = keys
+        self.get_calls = 0
+        self.set_calls = 0
+        self.reject = False
+        self.started = threading.Event()
+        self.wait_for: threading.Event | None = None
+
+    def get_password(self, service: str, account: str) -> str | None:
+        self.get_calls += 1
+        self.started.set()
+        if self.wait_for is not None:
+            self.wait_for.wait(5)
+        if self.reject:
+            raise PermissionError("simulated denial or cancellation")
+        return self.keys.get(service, account)
+
+    def set_password(self, service: str, account: str, value: str) -> None:
+        self.set_calls += 1
+        if self.reject:
+            raise PermissionError("simulated denial or cancellation")
+        self.keys.set(service, account, value)
+
+
+def test_soul_only_uses_keyring_on_explicit_create_and_unlock(tmp_path: Path) -> None:
+    keyring = _CountingSoulKeyring(InMemoryKeyStore())
+    ks = KeyringKeyStore(keyring_module=keyring, single_request=True)
+    svc = SoulKdnaService(tmp_path, key_store=ks)
+    assert svc.status()["initialized"] is False
+    assert svc.extract_candidates("A newly reported judgment from a user turn.")["added"] == []
+    assert svc.update_settings(enabled=False)["code"] == "SOUL_NOT_INITIALIZED"
+    assert (keyring.get_calls, keyring.set_calls) == (0, 0)
+
+    keyring.reject = True
+    assert svc.bootstrap(compile_immediately=False)["code"] == "SOUL_KEY_UNAVAILABLE"
+    assert not svc.soul_dir.exists()
+    assert (keyring.get_calls, keyring.set_calls) == (0, 1)
+
+    keyring.reject = False
+    created = svc.bootstrap(compile_immediately=False)
+    assert created["ok"] is True
+    assert (keyring.get_calls, keyring.set_calls) == (0, 2)
+    assert not svc.fallback_key_path.exists()
+    original = (svc.state_path.read_bytes(), svc.meta_path.read_bytes())
+
+    cold = SoulKdnaService(tmp_path, key_store=ks)
+    keyring.reject = True
+    for _ in range(3):
+        status = cold.status()
+        assert status["initialized"] and status["encrypted"] and status["locked"]
+        assert cold.get_topic_summaries(["legacy-topic"]) == []
+        assert cold.build_prompt_block("judgment") == ("", [])
+        assert cold.extract_candidates("A confirmed statement submitted as an ordinary chat turn.")["added"] == []
+        assert cold.read_raw_kdna_bytes()["code"] == "SOUL_LOCKED"
+    assert cold.bootstrap(compile_immediately=False)["code"] == "SOUL_LOCKED"
+    assert (keyring.get_calls, keyring.set_calls) == (0, 2)
+    assert cold.unlock()["code"] == "SOUL_KEY_UNAVAILABLE"
+    assert cold.status()["locked"]
+    assert (cold.state_path.read_bytes(), cold.meta_path.read_bytes()) == original
+    assert (keyring.get_calls, keyring.set_calls) == (1, 2)
+
+    keyring.reject = False
+    unlocked = cold.unlock()["status"]
+    assert unlocked["asset_id"] == created["asset_id"]
+    assert unlocked["locked"] is False
+    assert (cold.state_path.read_bytes(), cold.meta_path.read_bytes()) == original
+    assert SoulKdnaService(tmp_path, key_store=ks).status()["locked"]
+    assert (keyring.get_calls, keyring.set_calls) == (2, 2)
+
+
+def test_soul_does_not_unlock_from_a_late_keyring_response(tmp_path: Path) -> None:
+    keys = InMemoryKeyStore()
+    seed = SoulKdnaService(tmp_path, key_store=keys)
+    assert seed.bootstrap(compile_immediately=False)["ok"]
+    original = seed.state_path.read_bytes()
+    keyring = _CountingSoulKeyring(keys)
+    release = threading.Event()
+    keyring.wait_for = release
+    ks = KeyringKeyStore(timeout=0.25, keyring_module=keyring, single_request=True)
+    svc = SoulKdnaService(tmp_path, key_store=ks)
+    outcomes: list[dict[str, Any]] = []
+    click = threading.Thread(target=lambda: outcomes.append(svc.unlock()))
+    click.start()
+    try:
+        assert keyring.started.wait(2)
+        assert svc.status()["locked"]
+        assert svc.unlock()["code"] == "SOUL_KEY_BUSY"
+        click.join(2)
+        assert outcomes[0]["code"] == "SOUL_KEY_TIMEOUT"
+        for _ in range(3):
+            assert svc.unlock()["code"] == "SOUL_KEY_BUSY"
+            assert svc.status()["locked"]
+        assert keyring.get_calls == 1
+    finally:
+        release.set()
+        click.join(2)
+
+    assert ks._request_lock is not None
+    assert ks._request_lock.acquire(timeout=2)
+    ks._request_lock.release()
+    assert svc.status()["locked"]
+    assert svc.state_path.read_bytes() == original
+    assert svc.unlock()["status"]["locked"] is False
+    assert keyring.get_calls == 2
+
+
+def test_existing_private_key_file_unlocks_old_soul_without_a_keyring_call(tmp_path: Path) -> None:
+    keys = InMemoryKeyStore()
+    seed = SoulKdnaService(tmp_path, key_store=keys)
+    created = seed.bootstrap(compile_immediately=False)
+    encoded = next(iter(keys.values.values()))
+    seed.fallback_key_path.write_text(encoded, encoding="ascii")
+    seed.fallback_key_path.chmod(0o600)
+    original = seed.state_path.read_bytes()
+
+    keyring = _CountingSoulKeyring(InMemoryKeyStore())
+    keyring.reject = True
+    svc = SoulKdnaService(tmp_path, key_store=KeyringKeyStore(keyring_module=keyring, single_request=True))
+    assert svc.status()["locked"]
+    assert svc.unlock()["status"]["asset_id"] == created["asset_id"]
+    assert (keyring.get_calls, keyring.set_calls) == (0, 0)
+    assert svc.state_path.read_bytes() == original
+    assert svc.fallback_key_path.read_text(encoding="ascii") == encoded
+
+
+def test_first_vault_write_remains_unlockable_if_metadata_write_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    keyring = _CountingSoulKeyring(InMemoryKeyStore())
+    ks = KeyringKeyStore(keyring_module=keyring, single_request=True)
+    create = SoulKdnaService(tmp_path, key_store=ks)
+    write = soul_kdna._atomic_write_bytes
+
+    def fail_meta(path: Path, data: bytes, *, create_only: bool = False) -> None:
+        if path == create.meta_path:
+            raise OSError("simulated metadata write failure")
+        write(path, data, create_only=create_only)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(soul_kdna, "_atomic_write_bytes", fail_meta)
+        assert create.bootstrap(compile_immediately=False)["code"] == "SOUL_UNAVAILABLE"
+
+    ciphertext = create.state_path.read_bytes()
+    assert not create.meta_path.exists()
+    restart = SoulKdnaService(tmp_path, key_store=ks)
+    assert restart.status()["locked"]
+    assert restart.bootstrap(compile_immediately=False)["code"] == "SOUL_LOCKED"
+    assert (keyring.get_calls, keyring.set_calls) == (0, 1)
+    assert restart.unlock()["status"]["locked"] is False
+    assert (keyring.get_calls, keyring.set_calls) == (1, 1)
+    assert restart.state_path.read_bytes() == ciphertext
 
 
 def test_soul_genesis_protocol_neutrality_and_encrypted_state(tmp_path: Path) -> None:
@@ -373,10 +537,10 @@ def test_soul_http_routes_and_ephemeral_soul_behavior(
     headers = {"X-Kdna-Work-Token": "test-api-tok-soul"}
 
     with TestClient(app) as client:
-        # Auto-bootstrap via GET /v1/soul/status when LLM configured (RL-05)
+        # A configured LLM does not make a status request create a vault.
         st = client.get("/v1/soul/status", headers=headers)
         assert st.status_code == 200
-        assert st.json()["initialized"] is True
+        assert st.json()["initialized"] is False
 
         # Cold-start probe via POST /v1/soul/bootstrap creates ONLY reviewable candidates
         boot = client.post(

@@ -193,6 +193,7 @@ function readingRoomExact(conditionNode = readingRoomConditionNode) {
 }
 
 beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Unexpected test request")));
   vi.clearAllMocks();
   vi.mocked(pickAssetFile).mockReset();
   vi.mocked(libraryInstall).mockReset();
@@ -215,6 +216,32 @@ beforeEach(() => {
 });
 
 describe("KdnaRealLibrarySection", () => {
+  it("keeps the ordinary library usable while Soul is locked and checks it only passively", async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (!url.endsWith("/v1/soul/status") || init?.method) throw new Error("Unexpected test request");
+      return new Response(JSON.stringify({ ok: true, initialized: true, locked: true }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const openSoul = vi.fn();
+    const openAsset = vi.fn();
+    render(<KdnaRealLibrarySection active onOpen={openAsset} onOpenSoul={openSoul} />);
+
+    const soulCard = screen.getByTestId("kdna-hero-soul");
+    expect(await within(soulCard).findByText("已锁定")).toBeTruthy();
+    expect(within(soulCard).queryByTestId("kdna-hero-soul-create")).toBeNull();
+    fireEvent.click(within(soulCard).getByTestId("kdna-hero-soul-open"));
+    expect(openSoul).toHaveBeenCalledOnce();
+    await act(async () => window.dispatchEvent(new Event("coworker:soul-candidates-updated")));
+    fireEvent.click(await screen.findByText(entry.title));
+    expect(openAsset).toHaveBeenCalledWith(expect.objectContaining({ asset_id: entry.asset_id }));
+    const soulRequests = fetchMock.mock.calls.filter(([url]) => url.includes("/v1/soul/"));
+    expect(soulRequests).toHaveLength(2);
+    for (const [url, init] of soulRequests) {
+      expect(url).toMatch(/\/v1\/soul\/status$/);
+      expect(init?.method).toBeUndefined();
+    }
+  });
+
   it("omits tech path inspector, filters duplicate Whitepaper from exemplars, hides search bar when empty, and auto-detects encrypted .kdna on import", async () => {
     vi.mocked(libraryAssets).mockResolvedValue({ ok: true, assets: [] });
     vi.mocked(libraryCatalog).mockResolvedValue({

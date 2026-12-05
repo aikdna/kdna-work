@@ -40,6 +40,7 @@ import tempfile
 import threading
 import time
 import uuid
+from _thread import LockType
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Optional, Protocol
@@ -120,7 +121,11 @@ class KeyringTimeoutError(TimeoutError):
     """Raised when an OS keyring operation exceeds its hard deadline."""
 
 
-def keyring_timeout(override: Optional[float] = None) -> float:
+class KeyringBusyError(RuntimeError):
+    """Raised while a previous native request is still in progress."""
+
+
+def keyring_timeout(override: Optional[float] = None, *, default: float = _KEYRING_TIMEOUT_DEFAULT) -> float:
     """Seconds one OS-keychain call may take before aborting (prevents headless hangs)."""
     if override is not None and override > 0:
         return float(override)
@@ -129,10 +134,10 @@ def keyring_timeout(override: Optional[float] = None) -> float:
         try:
             value = float(raw)
         except ValueError:
-            return _KEYRING_TIMEOUT_DEFAULT
+            return default
         if value > 0:
             return value
-    return _KEYRING_TIMEOUT_DEFAULT
+    return default
 
 
 def _import_keyring():
@@ -148,11 +153,12 @@ def _bounded_keyring_call(
     label: str,
     mutation: bool = False,
     timeout: Optional[float] = None,
+    request_lock: Optional[LockType] = None,
 ):
     """Run one keyring call under a hard deadline on a daemon thread; abandon on timeout."""
     limit = keyring_timeout(timeout)
     deadline = time.monotonic() + limit
-    box: list[tuple[str, Any]] = []
+    box: list[tuple[str, Any, float]] = []
 
     def run() -> None:
         try:
@@ -172,14 +178,24 @@ def _bounded_keyring_call(
                     _keyring_mutation_lock.release()
             else:
                 value = call()
-            box.append(("ok", value))
+            box.append(("ok", value, time.monotonic()))
         except BaseException as exc:  # noqa: BLE001 — re-raised on caller thread
-            box.append(("error", (exc, exc.__traceback__)))
+            box.append(("error", (exc, exc.__traceback__), time.monotonic()))
+        finally:
+            if request_lock is not None:
+                request_lock.release()
 
     worker = threading.Thread(target=run, name=f"kdna-keyring-{label}", daemon=True)
-    worker.start()
+    if request_lock is not None and not request_lock.acquire(blocking=False):
+        raise KeyringBusyError("a keyring request is already in progress")
+    try:
+        worker.start()
+    except RuntimeError:
+        if request_lock is not None:
+            request_lock.release()
+        raise
     worker.join(limit)
-    if worker.is_alive():
+    if worker.is_alive() or (box and box[0][2] > deadline):
         logger.warning(
             "kdna-protection keyring %s did not answer within %.1fs (%s) — failing bounded",
             label,
@@ -191,7 +207,7 @@ def _bounded_keyring_call(
         )
     if not box:
         raise KeyringTimeoutError(f"keyring {label} exited without result")
-    state, payload = box[0]
+    state, payload, _completed_at = box[0]
     if state == "error":
         exc, tb = payload
         raise exc.with_traceback(tb)
@@ -206,9 +222,11 @@ class KeyringKeyStore:
         *,
         timeout: Optional[float] = None,
         keyring_module: Any = None,
+        single_request: bool = False,
     ) -> None:
         self._timeout = timeout
         self._keyring = keyring_module
+        self._request_lock = threading.Lock() if single_request else None
 
     def _resolve_keyring(self):
         if self._keyring is not None:
@@ -221,7 +239,7 @@ class KeyringKeyStore:
             return kr.get_password(service, account)
 
         return _bounded_keyring_call(
-            _op, label="get", mutation=False, timeout=self._timeout
+            _op, label="get", timeout=self._timeout, request_lock=self._request_lock
         )
 
     def set(self, service: str, account: str, value: str) -> None:
@@ -230,7 +248,8 @@ class KeyringKeyStore:
             kr.set_password(service, account, value)
 
         _bounded_keyring_call(
-            _op, label="set", mutation=True, timeout=self._timeout
+            _op, label="set", mutation=True, timeout=self._timeout,
+            request_lock=self._request_lock,
         )
 
     def delete(self, service: str, account: str) -> None:
@@ -245,7 +264,8 @@ class KeyringKeyStore:
                     raise
 
         _bounded_keyring_call(
-            _op, label="delete", mutation=True, timeout=self._timeout
+            _op, label="delete", mutation=True, timeout=self._timeout,
+            request_lock=self._request_lock,
         )
 
 

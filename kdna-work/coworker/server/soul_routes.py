@@ -26,7 +26,11 @@ def _http_status(code: Optional[str]) -> int:
         "SOUL_OS_AUTH_UNVERIFIABLE",
     }:
         return 403
-    if code in {"SOUL_UNAVAILABLE", "SOUL_FILE_UNAVAILABLE"}:
+    if code == "SOUL_LOCKED":
+        return 423
+    if code in {"SOUL_KEY_BUSY", "SOUL_LEGACY_KEY_AVAILABLE"}:
+        return 409
+    if code in {"SOUL_UNAVAILABLE", "SOUL_FILE_UNAVAILABLE", "SOUL_KEY_UNAVAILABLE", "SOUL_KEY_TIMEOUT"}:
         return 503
     return 400
 
@@ -75,17 +79,29 @@ def register_soul_routes(app: FastAPI, manager: Any) -> None:
 
     @app.get("/v1/soul/status")
     def soul_status() -> dict[str, Any]:
+        return _service().status()
+
+    @app.post("/v1/soul/unlock")
+    def soul_unlock(request: Request, body: Any = Body(default=None)):
+        blocked = _guard_restricted(request)
+        if blocked is not None:
+            return blocked
+        if body is not None and not isinstance(body, dict):
+            return JSONResponse(
+                {"ok": False, "code": "SOUL_UNLOCK_INVALID", "error": "request body must be an object"},
+                status_code=400,
+            )
+        legacy_key = body.get("legacy_key", False) if body is not None else False
+        if not isinstance(legacy_key, bool):
+            return JSONResponse(
+                {"ok": False, "code": "SOUL_UNLOCK_INVALID", "error": "legacy_key must be a boolean"},
+                status_code=400,
+            )
         svc = _service()
-        # Account-free auto-bootstrap (RL-05): if an LLM is already configured, lazily initialize Genesis
-        if not svc.is_initialized():
-            has_llm = getattr(manager, "has_configured_llm", None)
-            if callable(has_llm):
-                try:
-                    if has_llm():
-                        svc.bootstrap(compile_immediately=True)
-                except Exception:  # noqa: BLE001
-                    pass
-        return svc.status()
+        result = svc.unlock(legacy_key=True) if legacy_key else svc.unlock()
+        if not result.get("ok"):
+            return JSONResponse(result, status_code=_http_status(result.get("code")))
+        return result
 
     @app.post("/v1/soul/bootstrap")
     def soul_bootstrap(
@@ -114,6 +130,8 @@ def register_soul_routes(app: FastAPI, manager: Any) -> None:
             compile_immediately=True,
             terminal_label=str(terminal_label) if isinstance(terminal_label, str) else None,
         )
+        if not result.get("ok"):
+            return JSONResponse(result, status_code=_http_status(result.get("code")))
         if result.get("probe_candidates_added"):
             _broadcast_soul(result, added_count=int(result["probe_candidates_added"]))
         return result
@@ -405,10 +423,17 @@ def register_soul_routes(app: FastAPI, manager: Any) -> None:
                 {"ok": False, "code": "SOUL_IMPORT_INVALID", "error": "decisions must be a list"},
                 status_code=400,
             )
+        initialize_if_missing = body.get("initialize_if_missing", False)
+        if not isinstance(initialize_if_missing, bool):
+            return JSONResponse(
+                {"ok": False, "code": "SOUL_IMPORT_INVALID", "error": "initialize_if_missing must be a boolean"},
+                status_code=400,
+            )
         result = _service().apply_import(
             preview_id=str(body.get("preview_id") or ""),
             mode=str(body.get("mode") or ""),
             decisions=decisions,
+            initialize_if_missing=initialize_if_missing,
         )
         if not result.get("ok"):
             return JSONResponse(result, status_code=_http_status(result.get("code")))
