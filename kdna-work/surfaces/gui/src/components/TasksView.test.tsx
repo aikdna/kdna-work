@@ -106,6 +106,110 @@ it("keeps known task rows while a failed refresh is visible and retryable", asyn
   await waitFor(() => expect(screen.queryByTestId("tasks-refresh-error")).toBeNull());
 });
 
+it.each([
+  { scenario: "authorizes and revokes one protected phone task", changesAccount: false, canCancel: true, usesPassword: false },
+  { scenario: "authorizes the original phone file with its local password", changesAccount: false, canCancel: true, usesPassword: true },
+  { scenario: "shows that an authorization already left the pending state", changesAccount: false, canCancel: false, usesPassword: false },
+  { scenario: "ignores an authorization response from the previous account", changesAccount: true, canCancel: false, usesPassword: false },
+])("$scenario", async ({ changesAccount, canCancel, usesPassword }) => {
+  const route = "/v1/tasks/mobile-judgment-authorization";
+  const selection = { asset_id: "fixture:phone-judgment", asset_version: "1.0.0", judgment_ids: ["judgment:evidence"] };
+  const asset = {
+    asset_id: selection.asset_id, version: selection.asset_version, title: "手机导出的判断",
+    asset_sha256: "sha256:" + "a".repeat(64), state: "enabled", protected: true,
+    protection: usesPassword ? { key_ref: null, has_recovery: false, slots: [{ slot: "primary", index: 0 }] }
+      : { key_ref: { account: "fixture" }, has_recovery: true },
+  };
+  const fixturePassword = " synthetic original password ";
+  const target = { target_provider: "gemini", target_model: "gemini-4-hydrogen" };
+  const authorization = {
+    permit_id: "permit-1", text: "  比对审查证据后保存报告  ".trim(), workspace: "/w",
+    device_id: "phone-1", device_name: "演示 iPhone", expires_at: "2026-12-05T00:40:00Z",
+    selection, ...target,
+  };
+  const pending = { ok: true, authorizations: [] as typeof authorization[] };
+  const result = { ok: true, authorization };
+  let finishPost!: (value: typeof result) => void;
+  const postResponse = new Promise<typeof result>(resolve => { finishPost = resolve; });
+  const calls = stubFetch({ ...snapshot([]), desktop_workspace: "/w" }, [
+    { match: route + "/pending", method: "GET", json: pending },
+    { match: route, method: "POST", json: postResponse },
+    { match: route + "/permit-1", method: "DELETE", json: { ok: true, cancelled: canCancel } },
+    { match: "/v1/devices", method: "GET", json: { devices: [
+      { device_id: "phone-1", display_name: "演示 iPhone", state: "active", public_key: "fixture-key" },
+      { device_id: "revoked", display_name: "已撤销手机", state: "revoked", public_key: "fixture-key" },
+    ] } },
+    { match: "/v1/library/assets", method: "GET", json: { ok: true, assets: [asset, { ...asset, asset_id: "public", protected: false }] } },
+    { match: "/v1/library/protected-read", method: "POST", json: { ok: true, catalog: [{ judgment_id: "judgment:evidence", focus: "先核对证据" }] } },
+    { match: "/v1/tasks/protected-authorization/preview", method: "POST", json: {
+      ok: true, ...target, unlock: { device_key_available: !usesPassword, has_recovery: !usesPassword },
+    } },
+    { match: "/v1/tasks/protected-authorization/verify", method: "POST", json: { ok: true, verified: true } },
+  ]);
+  render(<TasksView onOpenSession={vi.fn()} allowProtected activeModel="gemini:gemini-4-hydrogen"
+    companionEdge={{ state: "ready", edge_mode: "sealed", show_sidebar_entry: true, show_assistant_phone_tab: true }} />);
+  await screen.findByTestId("tasks-empty");
+  fireEvent.click(screen.getByTestId("tasks-phone-create-open"));
+  const phone = await screen.findByTestId("tasks-phone-device");
+  expect(screen.queryByText("已撤销手机")).toBeNull();
+  expect(screen.getByTestId<HTMLButtonElement>("tasks-create-submit").disabled).toBe(true);
+  fireEvent.change(phone, { target: { value: "phone-1" } });
+  fireEvent.change(screen.getByTestId("tasks-create-text"), { target: { value: `  ${authorization.text}  ` } });
+  fireEvent.click(await screen.findByTestId("tasks-create-asset-fixture:phone-judgment@1.0.0"));
+  expect(screen.queryByTestId("tasks-create-asset-public@1.0.0")).toBeNull();
+  expect(screen.queryByTestId("tasks-create-mode-none")).toBeNull();
+  if (usesPassword) {
+    expect(screen.queryByTestId("tasks-create-protected-unlock-device")).toBeNull();
+    fireEvent.change(screen.getByTestId("tasks-create-protected-unlock-password-input"), { target: { value: fixturePassword } });
+    fireEvent.click(screen.getByTestId("tasks-create-protected-unlock-password"));
+  } else {
+    fireEvent.click(screen.getByTestId("tasks-create-protected-unlock-device"));
+  }
+  fireEvent.click(await screen.findByTestId("tasks-create-judgment-judgment:evidence"));
+  fireEvent.click(screen.getByTestId("tasks-create-protected-authorize"));
+  await screen.findByTestId("protected-auth-target-badge");
+  expect(screen.getByTestId(usesPassword ? "protected-auth-method-password" : "protected-auth-method-device")
+    .getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(screen.getByTestId("protected-auth-disclosure-checkbox"));
+  fireEvent.click(screen.getByTestId("protected-auth-confirm"));
+  await screen.findByTestId("tasks-create-protected-authorized-banner");
+  fireEvent.click(screen.getByTestId("tasks-create-submit"));
+  await waitFor(() => expect(calls.some(call => call.method === "POST" && call.url.endsWith(route))).toBe(true));
+  if (changesAccount) {
+    fireEvent(window, new Event(WALL_CHANGED));
+    await act(async () => { finishPost(result); });
+    expect(screen.queryByTestId("tasks-phone-authorization")).toBeNull();
+    expect(screen.queryByText(authorization.text)).toBeNull();
+    return;
+  }
+  pending.authorizations = [authorization];
+  await act(async () => { finishPost(result); });
+  const saved = await screen.findByTestId("tasks-phone-authorization");
+  expect(saved.textContent).toContain(authorization.text);
+  expect(saved.textContent).toContain("演示 iPhone");
+  expect(saved.textContent).not.toContain(fixturePassword);
+  const post = calls.find(call => call.method === "POST" && call.url.endsWith(route));
+  expect(post?.body).toEqual({
+    device_id: "phone-1", text: authorization.text, workspace: "/w", selection,
+    protected_authorization: {
+      authorized: true, disclosure_acknowledged: true,
+      ...(usesPassword ? { unlock_method: "password", password: fixturePassword, slot_index: 0 } : { unlock_method: "device_key" }),
+      asset_id: asset.asset_id, asset_sha256: asset.asset_sha256, asset_version: asset.version,
+      selected_judgment_ids: selection.judgment_ids, ...target,
+    },
+  });
+  if (usesPassword) {
+    const catalog = calls.find(call => call.url.endsWith("/v1/library/protected-read"));
+    expect(catalog?.body).toMatchObject({ password: fixturePassword, slot_index: 0 });
+  }
+  expect(calls.some(call => call.method === "POST" && call.url.endsWith("/v1/tasks"))).toBe(false);
+  pending.authorizations = [];
+  fireEvent.click(screen.getByRole("button", { name: "撤销授权" }));
+  await waitFor(() => expect(screen.queryByTestId("tasks-phone-authorization")).toBeNull());
+  expect(calls.some(call => call.method === "DELETE" && call.url.endsWith(route + "/permit-1"))).toBe(true);
+  if (!canCancel) expect(screen.getByTestId("tasks-created-note").textContent).toBe("这条授权已结束等待。");
+});
+
 describe("the dispatched-task surface", () => {
   it("shows a phone task with its source, its state and its time", async () => {
     stubFetch(snapshot([task()]));

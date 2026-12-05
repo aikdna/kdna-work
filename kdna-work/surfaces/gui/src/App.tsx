@@ -3687,6 +3687,8 @@ export function App() {
         return;
       }
     },({reconnected})=>{
+        } else if (scope === "wall") {
+          announceWallChanged(true);
       if(!reconnected||accountAccess.current!==access)return;
       // Startup reconciliation happened while this viewer was disconnected. Re-read
       // durable project/attempt and Inbox facts through their existing, owner-bound listeners.

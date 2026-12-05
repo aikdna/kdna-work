@@ -629,6 +629,7 @@ class TurnEngine:
         permissions: PermissionEngine,
         model: str,
         instructions: Optional[str] = None,
+        persist_initial_instructions: bool = True,
         approver: Optional[Approver] = None,
         max_iterations: int = 12,
         attempt_round_limit: int = 40,
@@ -1004,7 +1005,7 @@ class TurnEngine:
         # `eager` 档是空串 ⇒ 提示逐字不变；目录投影不重写 canonical history。
         if str(tool_directory or "") and self.tool_loading == "codemode":
             self._current_instructions = f"{self._current_instructions or ''}\n\n{tool_directory}".strip()
-        if instructions and not self.messages:
+        if instructions and not self.messages and persist_initial_instructions:
             self.messages.insert(0, {"role": "system", "content": self._current_instructions})
         self._cancel = asyncio.Event()
         # B4 #441: consecutive context-overflow forced-compaction passes this turn.
@@ -1224,6 +1225,16 @@ class TurnEngine:
         memory write, and the prompt cache is never invalidated by the growth loop.
         """
         return self._current_instructions or ""
+
+    def release_task_judgment(self) -> None:
+        """Retire the private input when its one companion task ends."""
+        self._initial_directory_base_instructions = self.work_base_instructions
+        self._directory_base_instructions = self.work_base_instructions
+        self._current_instructions = self.work_base_instructions
+        self._last_outbound_messages = None
+        self._work_review_boundaries = ()
+        self.kdna_active = None
+        self._refresh_tool_directory(force=True)
 
     # -- runtime budget & session cost controls ---------------------------------
     @property

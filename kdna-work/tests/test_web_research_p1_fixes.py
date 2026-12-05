@@ -1153,7 +1153,7 @@ def test_p0_2_preloaded_private_context_marks_session_private_while_clean_worksp
 ):
     """P0-2: Turn-0 preloaded private context arms session_has_private_data_read; clean workspace stays False."""
     monkeypatch.setenv("COWORKER_STATE_DIR", str(tmp_path / "state"))
-    monkeypatch.setattr("coworker.agent.active_capsule_block", lambda *a, **k: "")
+    monkeypatch.setattr("coworker.agent.active_capsule_context", lambda *a, **k: ("", None))
 
     def _build(ws, **extra):
         return build_engine(
@@ -1237,7 +1237,7 @@ def test_p0_2_preloaded_private_context_marks_session_private_while_clean_worksp
     assert kdna_eng.session_has_private_data_read is True
 
     # 7. Non-empty active_capsule_block -> True.
-    monkeypatch.setattr("coworker.agent.active_capsule_block", lambda *a, **k: "## Active Capsule\nSecret")
+    monkeypatch.setattr("coworker.agent.active_capsule_context", lambda *a, **k: ("## Active Capsule\nSecret", None))
     cap_eng = _build(clean_ws)
     assert cap_eng.has_preloaded_private_context is True
     assert cap_eng.session_has_private_data_read is True

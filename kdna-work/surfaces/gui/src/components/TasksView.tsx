@@ -13,6 +13,11 @@ import {
   type DispatchedTask,
   type TasksSnapshot,
 } from "../api";
+import {
+  cancelMobileJudgmentAuthorization,
+  getPendingMobileJudgmentAuthorizations,
+  type MobileJudgmentAuthorization,
+} from "../api/protectedTask";
 import { Icon } from "./Icon";
 import { PanelHead } from "./IntegrationsView";
 import { PageShell, PageRefresh } from "./PageShell";
@@ -249,7 +254,7 @@ export function TasksView({
   companionEdge?: CompanionEdgeCapability;
   cloudIdentityEnabled?: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [snap, setSnap] = useState<Async<TasksSnapshot>>(pending());
   const [busy, setBusy] = useState("");
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -259,11 +264,17 @@ export function TasksView({
   });
   // F3-2: the explicit creation panel and the task detail are separate views;
   // neither is part of the phone hub's default first screen.
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<{ mode: "desktop" } | { mode: "phone"; epoch: number } | null>(null);
   const [detailId, setDetailId] = useState("");
   const [body, setBody] = useState<{ entry: LibraryAssetEntry; selection?: LibraryReadSelection } | null>(null);
   const [createdNote, setCreatedNote] = useState("");
+  const [phoneAuthorizations, setPhoneAuthorizations] = useState<MobileJudgmentAuthorization[]>([]);
+  const [phoneReadFailed, setPhoneReadFailed] = useState(false);
+  const [phoneCancelError, setPhoneCancelError] = useState("");
+  const [phoneCancelling, setPhoneCancelling] = useState("");
   const generation = useRef(0), read = useRef(0), active = useRef(true);
+  const showPhoneAuthorization = allowProtected && companionEdge.state === "ready" && companionEdge.edge_mode === "sealed";
+  const createMode = creating?.mode === "phone" && !showPhoneAuthorization ? null : creating?.mode;
 
   const load = useCallback(() => {
     if (!active.current) return; const epoch = generation.current, request = ++read.current;
@@ -276,7 +287,16 @@ export function TasksView({
             ? cur
             : { state: "error", data: { tasks: [], counts: {}, pending: [], running: [] } },
         ); } });
-  }, []);
+    if (showPhoneAuthorization) {
+      getPendingMobileJudgmentAuthorizations()
+        .then(authorizations => {
+          if (!valid()) return;
+          setPhoneAuthorizations(authorizations);
+          setPhoneReadFailed(false);
+        })
+        .catch(() => { if (valid()) setPhoneReadFailed(true); });
+    }
+  }, [showPhoneAuthorization]);
 
   useEffect(() => {
     active.current = true; generation.current++; load();
@@ -291,6 +311,9 @@ export function TasksView({
       generation.current++; setBusy(""); setRefreshFailed(false);
       setSnap({state:"error",data:{tasks:[],counts:{},pending:[],running:[]}});
       setActionError({id:"",message:""});
+      setCreatedNote("");
+      setCreating(null); setPhoneAuthorizations([]); setPhoneReadFailed(false);
+      setPhoneCancelError(""); setPhoneCancelling("");
       setDetailId(""); setBody(null);
     };
     window.addEventListener(WALL_CHANGED, clear);
@@ -304,6 +327,28 @@ export function TasksView({
   const counts = snap.data?.counts ?? {};
   const live = (counts.queued ?? 0) + (counts.running ?? 0);
   const rows = useMemo(() => snap.data?.tasks ?? [], [snap.data]);
+
+  const cancelPhoneAuthorization = async (permitId: string) => {
+    if (phoneCancelling) return;
+    const epoch = generation.current;
+    setPhoneCancelling(permitId);
+    setPhoneCancelError("");
+    setCreatedNote("");
+    try {
+      const cancelled = await cancelMobileJudgmentAuthorization(permitId);
+      if (active.current && epoch === generation.current) {
+        setPhoneAuthorizations(current => current.filter(entry => entry.permit_id !== permitId));
+        if (!cancelled) setCreatedNote(t("tasks.phoneAuthorization.noLongerPending"));
+      }
+    } catch {
+      if (active.current && epoch === generation.current) setPhoneCancelError(permitId);
+    } finally {
+      if (active.current && epoch === generation.current) {
+        setPhoneCancelling("");
+        load();
+      }
+    }
+  };
 
   const act = async (task: DispatchedTask, kind: "takeover" | "cancel") => {
     if (!active.current) return; const epoch = generation.current;
@@ -370,28 +415,41 @@ export function TasksView({
       <div className="flex items-start justify-between gap-4">
         <PanelHead title={t("tasks.title")} sub={t("tasks.sub")} />
         <div className="flex items-center gap-t2">
-          {!creating && (
+          {!createMode && (
             <button className={BTN} data-testid="tasks-create-open"
-              onClick={() => { setCreating(true); setCreatedNote(""); }}>
+              onClick={() => { setCreating({ mode: "desktop" }); setCreatedNote(""); }}>
               {t("tasks.createOpen")}
+            </button>
+          )}
+          {!createMode && showPhoneAuthorization && (
+            <button className={BTN} data-testid="tasks-phone-create-open"
+              onClick={() => { setCreating({ mode: "phone", epoch: generation.current }); setCreatedNote(""); }}>
+              {t("tasks.phoneAuthorization.open")}
             </button>
           )}
           <PageRefresh label={t("tasks.refreshTasks")} onClick={load} testId="tasks-refresh" />
         </div>
       </div>
 
-      {creating ? (
+      {createMode ? (
         <TaskCreatePanel
+          key={createMode}
           maxJudgmentIds={snap.data?.max_judgment_ids ?? 1}
           defaultWorkspace={snap.data?.desktop_workspace}
           allowProtected={allowProtected}
-          targetModel={activeModel}
-          onCancel={() => setCreating(false)}
+          targetModel={createMode === "desktop" ? activeModel : undefined}
+          onCancel={() => setCreating(null)}
           onCreated={() => {
-            setCreating(false);
+            setCreating(null);
             setCreatedNote(t("tasks.createSent"));
             load();
           }}
+          onPhoneAuthorized={createMode === "phone" ? authorization => {
+            if (creating?.mode !== "phone" || !active.current || creating.epoch !== generation.current) return;
+            setCreating(null);
+            setPhoneAuthorizations(current => [authorization, ...current.filter(item => item.permit_id !== authorization.permit_id)]);
+            load();
+          } : undefined}
         />
       ) : (
         <>
@@ -413,7 +471,35 @@ export function TasksView({
             </button></div>}
           </section>
           {createdNote && (
-            <p className="text-caption text-muted" data-testid="tasks-created-note">{createdNote}</p>
+            <p className="text-caption text-muted" data-testid="tasks-created-note" role="status">{createdNote}</p>
+          )}
+          {showPhoneAuthorization && (phoneAuthorizations.length > 0 || phoneReadFailed) && (
+            <section className="mb-t4 space-y-t2" aria-label={t("tasks.phoneAuthorization.pending")}>
+              <h2 className="text-body font-semibold">{t("tasks.phoneAuthorization.pending")}</h2>
+              {phoneReadFailed && <AsyncNote kind="error" text={t("tasks.phoneAuthorization.statusUnavailable")} onRetry={load} />}
+              {phoneAuthorizations.map(authorization => {
+                const expires = new Date(authorization.expires_at);
+                const validTime = Number.isFinite(expires.getTime());
+                const time = validTime ? expires.toLocaleTimeString(i18n.language, { hour: "numeric", minute: "2-digit" }) : "";
+                return (
+                  <div key={authorization.permit_id} className={CARD + " p-t3 space-y-t2"} data-testid="tasks-phone-authorization">
+                    <div className="flex flex-wrap items-center gap-t2 text-caption text-muted">
+                      <span>{authorization.device_name || authorization.device_id}</span>
+                      {validTime && <time dateTime={authorization.expires_at}>{t("tasks.phoneAuthorization.expires", { time })}</time>}
+                      <button type="button" className={BTN} disabled={!!phoneCancelling}
+                        onClick={() => void cancelPhoneAuthorization(authorization.permit_id)}>
+                        {t(phoneCancelling === authorization.permit_id ? "tasks.phoneAuthorization.cancelling" : "tasks.phoneAuthorization.cancel")}
+                      </button>
+                    </div>
+                    <p className="text-body text-ink whitespace-pre-wrap break-words">{authorization.text}</p>
+                    <p className="text-caption text-muted">{t("tasks.phoneAuthorization.sendExact")}</p>
+                    {phoneCancelError === authorization.permit_id && (
+                      <p className="text-caption text-danger" role="alert">{t("tasks.phoneAuthorization.cancelFailed")}</p>
+                    )}
+                  </div>
+                );
+              })}
+            </section>
           )}
           <h2 className="text-body font-semibold mb-t3">{t("tasks.history")}</h2>
           {refreshFailed && (snap.state === "ready" || snap.state === "empty") &&

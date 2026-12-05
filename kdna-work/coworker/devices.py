@@ -123,13 +123,16 @@ class Device:
     last_seen_at: str = ""
     revoked_at: str = ""
     revoked_reason: str = ""
+    work_account_binding: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     def view(self) -> dict[str, Any]:
         """The GUI/API view — everything except the credential material (which is a hash anyway)."""
-        return self.to_dict()
+        data = self.to_dict()
+        data.pop("work_account_binding")
+        return data
 
 
 @dataclass
@@ -420,6 +423,7 @@ class DeviceRegistry:
         public_key: str = "",
         account_id: str = "",
         device_id: str = "",
+        work_account_binding: str = "",
     ) -> Device:
         """Add a device to the registry. Only pairing approval calls this — never a frame."""
         with self._lock:
@@ -430,6 +434,7 @@ class DeviceRegistry:
                 public_key=str(public_key or ""),
                 account_id=str(account_id or ""),
                 created_at=_iso(_now(self._clock)),
+                work_account_binding=work_account_binding,
             )
             previous = self._devices.get(device.device_id)
             previous_incarnation = self._registration_incarnations.get(device.device_id)
@@ -681,7 +686,7 @@ class DeviceRegistry:
         return challenge.view() if challenge else None
 
     def decide_pairing(
-        self, pairing_id: str, *, approve: bool, reason: str = ""
+        self, pairing_id: str, *, approve: bool, reason: str = "", work_account_binding: str = "",
     ) -> dict[str, Any]:
         """The desktop's decision on one pairing request.
 
@@ -731,6 +736,7 @@ class DeviceRegistry:
                 platform=challenge.platform,
                 public_key=challenge.public_key,
                 account_id=challenge.account_id,
+                work_account_binding=work_account_binding,
             )
             challenge.state = PAIRING_APPROVED
             challenge.device_id = device.device_id
@@ -743,7 +749,7 @@ class DeviceRegistry:
                     "ok": True,
                     "state": PAIRING_APPROVED,
                     "pairing": challenge.view(),
-                    "device": device.to_dict(),
+                    "device": device.view(),
                     "issuer": ORIGIN_RELAY,
                     "credentials": None,
                 }
@@ -753,7 +759,7 @@ class DeviceRegistry:
                 "ok": True,
                 "state": PAIRING_APPROVED,
                 "pairing": challenge.view(),
-                "device": device.to_dict(),
+                "device": device.view(),
                 "issuer": ORIGIN_LOCAL,
                 "credentials": credentials,
             }
@@ -937,7 +943,7 @@ class DeviceRegistry:
     def snapshot(self) -> dict[str, Any]:
         """Read-only view for the desktop's device surface / API."""
         return {
-            "devices": [d.to_dict() for d in self.list()],
+            "devices": [d.view() for d in self.list()],
             "pending_pairings": self.pending_pairings(),
             "relay_trust": self.relay_trust(),
         }

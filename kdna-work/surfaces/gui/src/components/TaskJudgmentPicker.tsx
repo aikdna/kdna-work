@@ -14,7 +14,7 @@ import {
 } from "../api/protectedTask";
 import type { TaskJudgmentReference } from "../types";
 import { AsyncNote, type AsyncState } from "./AsyncState";
-import { compareVersion } from "./KdnaPersonalCopy";
+import { compareVersion, passwordSlot } from "./KdnaPersonalCopy";
 import { ProtectedTaskAuthModal, type ProtectedJudgmentOption } from "./ProtectedTaskAuthModal";
 import { CARD } from "./kdna-ui";
 
@@ -56,6 +56,8 @@ const PICKER_PROTECTED_COPY = {
     unlockDeviceBtn: "用本机密钥查看目录",
     unlockRecoveryBtn: "用恢复码查看目录",
     recoveryPlaceholder: "输入恢复码（仅驻留内存）",
+    unlockPasswordBtn: "用原口令查看目录",
+    passwordPlaceholder: "输入原口令（仅驻留内存）",
     authRequiredNote: "已选个人加密判断，需要完成单次任务显式授权后才能提交。",
     authorizeBtn: "单次任务授权确认",
     authorizedBanner: (target: string) => `已按单次任务授权 · ${target} · 零明文落盘`,
@@ -67,6 +69,8 @@ const PICKER_PROTECTED_COPY = {
     unlockDeviceBtn: "Unlock catalog with device key",
     unlockRecoveryBtn: "Unlock catalog with recovery code",
     recoveryPlaceholder: "Enter recovery code (memory only)",
+    unlockPasswordBtn: "Unlock catalog with the original password",
+    passwordPlaceholder: "Enter original password (memory only)",
     authRequiredNote: "Encrypted judgments require explicit single-task authorization before dispatch.",
     authorizeBtn: "Authorize for this task",
     authorizedBanner: (target: string) => `Authorized for single task · ${target} · Zero plaintext persisted`,
@@ -90,6 +94,12 @@ export function taskJudgmentErrorKey(code?: string): string | undefined {
   return code ? SELECTION_ERRORS.get(code) : undefined;
 }
 
+function catalogPasswordSlot(asset?: LibraryAssetEntry) {
+  if (!asset?.protection?.has_recovery) {
+    return passwordSlot(asset?.protection?.slots);
+  }
+}
+
 export function TaskJudgmentPicker({
   maxJudgmentIds,
   disabled,
@@ -97,6 +107,7 @@ export function TaskJudgmentPicker({
   reference,
   initialChoice,
   allowProtected = false,
+  protectedOnly = false,
   includeHiddenProtected = true,
   targetProvider,
   targetModel,
@@ -112,6 +123,7 @@ export function TaskJudgmentPicker({
   reference?: TaskJudgmentReference;
   initialChoice?: TaskJudgmentChoice;
   allowProtected?: boolean;
+  protectedOnly?: boolean;
   includeHiddenProtected?: boolean;
   targetProvider?: string;
   targetModel?: string;
@@ -135,13 +147,14 @@ export function TaskJudgmentPicker({
   const initialSelection = initialChoice === MODE_NONE ? undefined : initialChoice;
   const initialAssetKey = initialSelection ? `${initialSelection.asset_id}@${initialSelection.asset_version}` : "";
   const [mode, setMode] = useState<"" | typeof MODE_SELECTED | typeof MODE_NONE>(
-    initialChoice === MODE_NONE ? MODE_NONE : (initialSelection || reference) ? MODE_SELECTED : "",
+    protectedOnly ? MODE_SELECTED
+      : initialChoice === MODE_NONE ? MODE_NONE : (initialSelection || reference) ? MODE_SELECTED : "",
   );
   const [assets, setAssets] = useState<Load<LibraryAssetEntry[]>>(loading());
   const [assetKey, setAssetKey] = useState(initialAssetKey);
   const [catalog, setCatalog] = useState<Load<LibraryNativeRead>>({ state: "idle" });
   const [judgmentIds, setJudgmentIds] = useState<string[]>(() => [...(initialSelection?.judgment_ids ?? [])]);
-  const [catalogRecoveryInput, setCatalogRecoveryInput] = useState("");
+  const [catalogCredential, setCatalogCredential] = useState("");
   const [protectedAuth, setProtectedAuth] = useState<ProtectedTaskAuthorizationRequest | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authVerifying, setAuthVerifying] = useState(false);
@@ -210,6 +223,7 @@ export function TaskJudgmentPicker({
         const seen = new Set<string>();
         const merged: LibraryAssetEntry[] = [];
         for (const entry of [...baseRows, ...(personal.assets || [])]) {
+          if (protectedOnly && !isProtectedEntry(entry)) continue;
           const key = `${entry.asset_id}@${entry.version}`;
           if (seen.has(key)) continue;
           seen.add(key);
@@ -224,7 +238,7 @@ export function TaskJudgmentPicker({
       }));
   };
 
-  useEffect(() => { loadAssets(); }, [allowProtected, includeHiddenProtected]);
+  useEffect(() => { loadAssets(); }, [allowProtected, includeHiddenProtected, protectedOnly]);
 
   // The task inbox already has this capability. A project reads it only when
   // its optional picker is open and falls back to one on an older sidecar.
@@ -263,15 +277,16 @@ export function TaskJudgmentPicker({
     : reference.version_mode === "latest" ? "tasks.createAssetRequestedLatest"
     : "tasks.createAssetRequestedChoose";
 
-  const unlockProtectedCatalog = (entry: LibraryAssetEntry, recoveryCode?: string) => {
+  const unlockProtectedCatalog = (entry: LibraryAssetEntry, credential?: string) => {
     const request = ++catalogRequest.current;
     setCatalog({ state: "loading" });
+    const passwordSlot = catalogPasswordSlot(entry);
     const recoverySlot = entry.protection?.recovery_slot_index;
     readProtectedTaskCatalog({
       asset_id: entry.asset_id,
       version: entry.version,
-      ...(recoveryCode ? { recovery_code: recoveryCode } : {}),
-      ...(recoveryCode && typeof recoverySlot === "number" ? { slot_index: recoverySlot } : {}),
+      ...(credential && passwordSlot ? { password: credential, slot_index: passwordSlot.index }
+        : credential?.trim() ? { recovery_code: credential.trim(), slot_index: recoverySlot } : {}),
     })
       .then((result) => {
         if (request !== catalogRequest.current) return;
@@ -344,7 +359,7 @@ export function TaskJudgmentPicker({
     setMode(MODE_SELECTED);
     setAssetKey(`${entry.asset_id}@${entry.version}`);
     setJudgmentIds([]);
-    setCatalogRecoveryInput("");
+    setCatalogCredential("");
     clearProtectedAuth();
     onChange();
     if (isProtectedEntry(entry)) {
@@ -360,7 +375,7 @@ export function TaskJudgmentPicker({
     setMode(MODE_NONE);
     setAssetKey("");
     setJudgmentIds([]);
-    setCatalogRecoveryInput("");
+    setCatalogCredential("");
     setCatalog({ state: "idle" });
     clearProtectedAuth();
     onChange();
@@ -492,11 +507,14 @@ export function TaskJudgmentPicker({
     serverPreview?.unlock?.recovery_slot_index !== undefined
       ? serverPreview.unlock.recovery_slot_index
       : selected?.protection?.recovery_slot_index;
+  const usesPassword = Boolean(catalogPasswordSlot(selected));
+  const catalogUnlockLabel = usesPassword ? pCopy.unlockPasswordBtn : pCopy.unlockRecoveryBtn;
+  const catalogUnlockId = `${testPrefix}-protected-unlock-${usesPassword ? "password" : "recovery"}`;
 
   return (
     <>
       <fieldset className="min-w-0 space-y-t3" disabled={disabled}>
-        <div role="radiogroup" aria-label={t("tasks.createModeLabel")} className="space-y-t2">
+        {!protectedOnly && <div role="radiogroup" aria-label={t("tasks.createModeLabel")} className="space-y-t2">
           <div className="text-caption text-muted">{t("tasks.createModeLabel")}</div>
           <div className="flex flex-wrap gap-t2">
             <button type="button" role="radio" aria-checked={mode === MODE_SELECTED}
@@ -513,7 +531,7 @@ export function TaskJudgmentPicker({
           {mode === MODE_NONE && (
             <p className="text-caption text-muted" data-testid={`${testPrefix}-none-note`}>{t("tasks.createNoneNote")}</p>
           )}
-        </div>
+        </div>}
 
         {mode === MODE_SELECTED && (
           <div className="space-y-t2" data-testid={`${testPrefix}-selection`}>
@@ -530,7 +548,9 @@ export function TaskJudgmentPicker({
               <AsyncNote kind="error" text={`${assets.code}: ${assets.message || ""}`}
                 onRetry={loadAssets} testId={`${testPrefix}-assets-error`} />
             )}
-            {assets.state === "empty" && <p className="text-caption text-muted" data-testid={`${testPrefix}-assets-empty`}>{t("tasks.createAssetEmpty")}</p>}
+            {assets.state === "empty" && <p className="text-caption text-muted" data-testid={`${testPrefix}-assets-empty`}>
+              {t(protectedOnly ? "tasks.phoneAuthorization.assetEmpty" : "tasks.createAssetEmpty")}
+            </p>}
             {assets.state === "ready" && (
               <div className="space-y-t1 max-h-56 overflow-auto" data-testid={`${testPrefix}-assets`}>
                 {displayRows.map((entry) => {
@@ -590,27 +610,27 @@ export function TaskJudgmentPicker({
                           {pCopy.unlockDeviceBtn}
                         </button>
                       )}
-                      {(hasRecoverySlot || !hasDeviceKeySlot) && (
+                      {(hasRecoverySlot || !hasDeviceKeySlot || usesPassword) && (
                         <div className="flex flex-wrap items-center gap-t1">
                           <input
                             type="password"
                             autoComplete="off"
                             spellCheck={false}
-                            value={catalogRecoveryInput}
-                            placeholder={pCopy.recoveryPlaceholder}
-                            aria-label={pCopy.unlockRecoveryBtn}
+                            value={catalogCredential}
+                            placeholder={usesPassword ? pCopy.passwordPlaceholder : pCopy.recoveryPlaceholder}
+                            aria-label={catalogUnlockLabel}
                             className="rounded-tok border border-line bg-transparent px-t2 py-t1 text-caption text-ink"
-                            data-testid={`${testPrefix}-protected-unlock-recovery-input`}
-                            onChange={(event) => setCatalogRecoveryInput(event.target.value)}
+                            data-testid={`${catalogUnlockId}-input`}
+                            onChange={(event) => setCatalogCredential(event.target.value)}
                           />
                           <button
                             type="button"
-                            disabled={!catalogRecoveryInput.trim()}
+                            disabled={!(usesPassword ? catalogCredential : catalogCredential.trim())}
                             className="text-caption px-t2 py-t1 rounded-tok border border-line text-ink disabled:opacity-40"
-                            data-testid={`${testPrefix}-protected-unlock-recovery`}
-                            onClick={() => unlockProtectedCatalog(selected, catalogRecoveryInput.trim())}
+                            data-testid={catalogUnlockId}
+                            onClick={() => unlockProtectedCatalog(selected, catalogCredential)}
                           >
-                            {pCopy.unlockRecoveryBtn}
+                            {catalogUnlockLabel}
                           </button>
                         </div>
                       )}
@@ -620,7 +640,7 @@ export function TaskJudgmentPicker({
                 {catalog.state === "loading" && <AsyncNote kind="loading" text={t("tasks.createJudgmentLoading")} testId={`${testPrefix}-judgments-loading`} />}
                 {catalog.state === "error" && (
                   <AsyncNote kind="error" text={`${catalog.code}: ${catalog.message || ""}`}
-                    onRetry={() => selectedIsProtected ? unlockProtectedCatalog(selected, catalogRecoveryInput.trim() || undefined) : readPublicCatalog(selected)}
+                    onRetry={() => selectedIsProtected ? unlockProtectedCatalog(selected, catalogCredential || undefined) : readPublicCatalog(selected)}
                     testId={`${testPrefix}-judgments-error`} />
                 )}
                 {catalog.state === "empty" && <p className="text-caption text-muted" data-testid={`${testPrefix}-judgments-empty`}>{t("tasks.createJudgmentEmpty")}</p>}
@@ -701,7 +721,8 @@ export function TaskJudgmentPicker({
           deviceKeyAvailable={hasDeviceKeySlot}
           hasRecovery={hasRecoverySlot}
           recoverySlotIndex={effectiveRecoverySlotIndex}
-          initialRecoveryCode={catalogRecoveryInput.trim() || undefined}
+          initialRecoveryCode={usesPassword ? undefined : catalogCredential.trim() || undefined}
+          initialPassword={usesPassword ? catalogCredential || undefined : undefined}
           verifying={authVerifying}
           errorCode={authError?.code}
           errorMessage={authError?.message}

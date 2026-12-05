@@ -852,7 +852,7 @@ def test_inject_budget_never_truncates_the_task_block(tmp_path, monkeypatch):
         return cfg
 
     monkeypatch.setattr(agent_module, "load_config", forced)
-    monkeypatch.setattr(agent_module, "active_capsule_block", lambda *a, **k: "LEGACY")
+    monkeypatch.setattr(agent_module, "active_capsule_context", lambda *a, **k: ("LEGACY", None))
 
     async def scenario():
         result = await manager.create_desktop_task("预算下仍要完整", _selection(created))
@@ -977,7 +977,7 @@ def test_desktop_task_injected_block_matches_hash_and_suppresses_legacy(tmp_path
     library, created = _library_asset(tmp_path)
     provider = RecordingProvider()
     manager = _manager(tmp_path, monkeypatch, provider)
-    monkeypatch.setattr(agent_module, "active_capsule_block", lambda *a, **k: "LEGACY-CAPSULE-MARKER")
+    monkeypatch.setattr(agent_module, "active_capsule_context", lambda *a, **k: ("LEGACY-CAPSULE-MARKER", None))
 
     async def scenario():
         result = await manager.create_desktop_task(
@@ -1021,7 +1021,7 @@ def test_none_and_legacy_tasks_do_not_mix_capsules(tmp_path, monkeypatch):
     library, created = _library_asset(tmp_path)
     provider = RecordingProvider()
     manager = _manager(tmp_path, monkeypatch, provider)
-    monkeypatch.setattr(agent_module, "active_capsule_block", lambda *a, **k: "LEGACY-CAPSULE-MARKER")
+    monkeypatch.setattr(agent_module, "active_capsule_context", lambda *a, **k: ("LEGACY-CAPSULE-MARKER", None))
 
     async def scenario():
         none_result = await manager.create_desktop_task("不用判断的任务", "none")

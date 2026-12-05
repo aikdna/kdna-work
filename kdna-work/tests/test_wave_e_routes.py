@@ -814,6 +814,147 @@ def test_e3_project_worktree_routes_end_to_end(
 # --------------------------------------------------------------------------- #
 
 
+def test_account_enabled_companion_pairing_requires_verified_relay_account(tmp_path, monkeypatch):
+    from coworker import account_wall
+
+    manager = _make_manager(tmp_path, monkeypatch, data_dir=tmp_path / "paired", edge_mode=EDGE_MODE_SEALED)
+    account = "paired-account"
+    pairing_id = "1" * 32
+    key = "fixture-phone-key"
+    work_session = account_wall.CompanionAccountSession(account, "work-provider-session", "work-session-binding")
+    status = {"signed_in": False, "user_id": "", "enabled": False}
+    monkeypatch.setattr(account_wall, "status", lambda: status)
+    monkeypatch.setattr(account_wall, "cloud_signin_enabled", lambda: True)
+    monkeypatch.setattr(account_wall, "companion_account_session", lambda: work_session if status["signed_in"] else None)
+    monkeypatch.setattr(account_wall, "refresh", lambda reason: {"ok": True, "refreshed": True})
+    monkeypatch.setattr(manager, "_relay_base", lambda: "https://relay.example.invalid")
+    policy = {}
+    verification = {"ok": True, "account_verified": False, "account_id": account,
+                    "public_key": key, "pairing_id": pairing_id, "desktop_session_id": work_session.session_id}
+
+    async def pairing_qr(relay_url, payload):
+        assert relay_url == "https://relay.example.invalid" and payload["pairing_id"] == pairing_id
+        return {"ok": True, "pairing_id": pairing_id, "pairing_qr_image": "data:image/png;base64,fixture"}
+
+    monkeypatch.setattr(manager, "_verified_pairing_qr", pairing_qr)
+
+    def relay_http(path, *, payload=None, base=None):
+        assert base == "https://relay.example.invalid"
+        if path == "/pairing/challenges":
+            assert payload == {"account_id": account, "require_verified_account": True,
+                               "desktop_session_id": work_session.session_id}
+            return 200, {"ok": True, "pairing_id": pairing_id, "code": "543210", **policy}
+        assert path == f"/pairing/requests/{pairing_id}/account" and payload is None
+        return 200, dict(verification)
+
+    monkeypatch.setattr(manager, "_relay_http", relay_http)
+    with TestClient(create_app(manager)) as client:
+        def post(path, body=None):
+            return client.post(f"/v1/devices/{path}", headers=AUTH_HEADERS, json=body or {})
+
+        assert post("relay-pairing-code").status_code == 401
+        status.update(signed_in=True, user_id=account)
+        for path in ("pairing-code", "pairing/submit", "relay-pairing-code"):
+            refused = post(path).json()
+            assert refused["code"] == "pairing_account_verification_required"
+        policy.update(account_verification="required", account_id=account)
+        signed_invite = post("relay-pairing-code").json()
+        assert signed_invite["pairing_qr_image"] == "data:image/png;base64,fixture" and "code" not in signed_invite
+
+        frame = {"provider": "mobile", "kind": "pair_request", "pairing_id": pairing_id,
+                 "device_name": "Phone", "platform": "ios", "public_key": key, "account_id": account}
+        assert post("frames", frame).json()["code"] == "pairing_account_verification_required"
+        verification.update(account_verified=True, account_id="other-account")
+        assert post("frames", frame).json()["code"] == "pairing_account_verification_required"
+        verification.update(account_id=account)
+        assert post("frames", frame).json()["ok"] is True
+        assert manager.devices.active_devices() == []
+
+        verification.update(public_key="changed-phone-key")
+        path = f"pairing/{pairing_id}/decide"
+        assert post(path, {"approve": True}).json()["code"] == "pairing_account_verification_required"
+        verification.update(public_key=key)
+        approved = post(path, {"approve": True}).json()
+        assert approved["ok"] is True and approved["credentials"] is None
+        assert manager.devices.active_devices()[0].account_id == account
+        assert manager.devices.active_devices()[0].work_account_binding == work_session.binding
+        assert "work_account_binding" not in approved["device"]
+
+
+@pytest.mark.asyncio
+async def test_independent_work_session_revoke_unpair_and_reconnect(tmp_path, monkeypatch):
+    from coworker import account_wall
+    from coworker.tasks import STATE_CANCELLED, STATE_QUEUED, TASK_SOURCE_MOBILE, new_task_id
+
+    manager = _make_manager(tmp_path, monkeypatch, data_dir=tmp_path / "first", edge_mode=EDGE_MODE_SEALED)
+    second = _make_manager(tmp_path, monkeypatch, data_dir=tmp_path / "second", edge_mode=EDGE_MODE_SEALED)
+    manager.set_event_loop(asyncio.get_running_loop())
+    account = "paired-account"
+    first_session = account_wall.CompanionAccountSession(account, "first-session", "first-binding")
+    other_session = account_wall.CompanionAccountSession(account, "second-session", "second-binding")
+    current = first_session
+    outcome = "online"
+    calls = 0
+    monkeypatch.setattr(manager, "_companion_account_session", lambda: current)
+    monkeypatch.setattr(second, "_companion_account_session", lambda: other_session)
+    monkeypatch.setattr(account_wall, "cloud_signin_enabled", lambda: True)
+
+    def refresh(reason):
+        nonlocal current, calls
+        assert reason == "manual"
+        calls += 1
+        if outcome == "revoked":
+            current = None
+            return {"ok": False, "error": "session_revoked"}
+        if outcome == "offline":
+            return {"ok": False, "error": "account_unreachable"}
+        return {"ok": True, "refreshed": True}
+
+    monkeypatch.setattr(account_wall, "refresh", refresh)
+    phone = manager.devices.register(device_name="Phone", account_id=account, work_account_binding=first_session.binding)
+    second_phone = manager.devices.register(device_name="Backup phone", account_id=account, work_account_binding=first_session.binding)
+    other_computer_phone = second.devices.register(device_name="Phone", account_id=account, work_account_binding=other_session.binding)
+    legacy_phone = manager.devices.register(device_name="Legacy", account_id=account)
+    unpaired_task, _ = manager.tasks.accept(task_id=new_task_id(), text="Task from phone", device_id=phone.device_id, source=TASK_SOURCE_MOBILE)
+    waiting_task, _ = manager.tasks.accept(task_id=new_task_id(), text="Task from backup", device_id=second_phone.device_id, source=TASK_SOURCE_MOBILE)
+    saved = tmp_path / "local.md"
+    saved.write_text("Previous local work\n", encoding="utf-8")
+
+    assert manager.authorize_companion_account(legacy_phone) == "work_account_session_changed"
+    assert (await manager.revoke_device(phone.device_id))["ok"] is True
+    assert current == first_session and manager.tasks.get(unpaired_task.task_id).state == STATE_CANCELLED
+    assert manager.tasks.get(waiting_task.task_id).state == STATE_QUEUED
+    assert manager.authorize_companion_account(second_phone) == ""
+
+    outcome = "offline"
+    signal = {"kind": "desktop_session_changed", "desktop_session_id": first_session.session_id}
+    await manager._on_mobile_frame(signal)
+    assert current == first_session and manager.devices.is_active(second_phone.device_id)
+    assert manager.authorize_companion_account(second_phone) == "work_account_check_unavailable"
+    outcome = "online"
+    assert manager.authorize_companion_account(second_phone) == ""
+    await manager._on_mobile_frame(signal)
+    assert current == first_session and manager.devices.is_active(second_phone.device_id)
+
+    outcome = "revoked"
+    before = calls
+    await manager._on_mobile_frame({**signal, "desktop_session_id": other_session.session_id})
+    assert calls == before and current == first_session
+    # The same signal only signs this Work instance out once the authority confirms revocation.
+    await manager._on_mobile_frame(signal)
+    for _ in range(20):
+        if manager.tasks.get(waiting_task.task_id).state == STATE_CANCELLED:
+            break
+        await asyncio.sleep(0.01)
+    assert current is None and manager.tasks.get(waiting_task.task_id).state == STATE_CANCELLED
+    assert not manager.devices.is_active(second_phone.device_id)
+    assert second.devices.is_active(other_computer_phone.device_id)
+    assert saved.read_text(encoding="utf-8") == "Previous local work\n"
+    frozen_calls = calls
+    await manager._on_mobile_frame(signal)
+    assert calls == frozen_calls
+
+
 def test_e4_devices_plain_and_sealed_identity_persistence_and_relay_routes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

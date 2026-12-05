@@ -274,6 +274,7 @@ describe("KdnaRealLibrarySection", () => {
     // Clicking unified + 导入 .kdna on a protected file smoothly opens unlock modal.
     fireEvent.click(screen.getByTestId("kdna-real-import"));
     const codeInput = (await screen.findByTestId("kdna-protected-import-code")) as HTMLInputElement;
+    expect((screen.getByRole("checkbox", { name: "保留加密原件，供手机引用" }) as HTMLInputElement).checked).toBe(false);
     fireEvent.change(codeInput, { target: { value: "my-secret-pass" } });
     fireEvent.click(screen.getByTestId("kdna-protected-import-submit"));
 
@@ -288,6 +289,63 @@ describe("KdnaRealLibrarySection", () => {
     );
     expect(await screen.findByTestId("kdna-protected-import-recovery")).toBeTruthy();
     expect(document.body.textContent).not.toContain("my-secret-pass");
+  });
+
+  it("keeps the encrypted original when requested in the library import dialog", async () => {
+    vi.mocked(pickAssetFile).mockResolvedValue("/tmp/original.kdna");
+    vi.mocked(libraryInstall).mockResolvedValue({ ok: false, reason: "protected" });
+    vi.mocked(libraryProtectedInspect).mockResolvedValue({
+      ok: true,
+      slots: [{ index: 0, slot: "primary", kdf_profile: "scrypt-sha256" }],
+      has_recovery: false,
+    });
+    const imported = { ...entry, asset_id: "asset:original", protected: true };
+    vi.mocked(libraryProtectedImport).mockResolvedValue({ ok: true, asset_id: imported.asset_id, version: imported.version, entry: imported });
+    const onOpen = vi.fn();
+    const onLibraryMutated = vi.fn();
+    render(<KdnaRealLibrarySection active onOpen={onOpen} onLibraryMutated={onLibraryMutated} />);
+
+    fireEvent.click(await screen.findByTestId("kdna-real-import"));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "保留加密原件，供手机引用" }));
+    expect(screen.getByText("在本机需要解锁这份资产时，请使用原文件口令。")).toBeTruthy();
+    const password = " fixture original password ";
+    fireEvent.change(screen.getByTestId("kdna-protected-import-code"), { target: { value: password } });
+    fireEvent.click(screen.getByRole("button", { name: "核对并导入" }));
+
+    await waitFor(() => expect(onLibraryMutated).toHaveBeenCalledTimes(1));
+    expect(libraryProtectedImport).toHaveBeenCalledExactlyOnceWith({
+      path: "/tmp/original.kdna",
+      password,
+      slot_index: 0,
+      label: undefined,
+      rewrap_to_vault: false,
+    });
+    expect(screen.queryByTestId("kdna-protected-import-code")).toBeNull();
+    expect(screen.queryByTestId("kdna-protected-import-recovery")).toBeNull();
+    fireEvent.click(await screen.findByTestId("kdna-protected-import-open"));
+    expect(onOpen).toHaveBeenCalledWith(imported);
+  });
+
+  it("uses the recovery slot without offering the original-preservation option", async () => {
+    vi.mocked(pickAssetFile).mockResolvedValue("/tmp/recovery.kdna");
+    vi.mocked(libraryInstall).mockResolvedValue({ ok: false, reason: "protected" });
+    vi.mocked(libraryProtectedInspect).mockResolvedValue({
+      ok: true,
+      slots: [
+        { index: 0, slot: "password", kdf_profile: "scrypt-sha256" },
+        { index: 1, slot: "recovery", kdf_profile: "kdna.envelope.aead/0.1.0" },
+      ],
+      has_recovery: true,
+    });
+    render(<KdnaRealLibrarySection active onOpen={vi.fn()} />);
+    fireEvent.click(await screen.findByTestId("kdna-real-import"));
+    const code = await screen.findByTestId("kdna-protected-import-code");
+    expect(screen.queryByRole("checkbox", { name: "保留加密原件，供手机引用" })).toBeNull();
+    fireEvent.change(code, { target: { value: "fixture recovery code" } });
+    fireEvent.click(screen.getByRole("button", { name: "核对并导入" }));
+    await waitFor(() => expect(libraryProtectedImport).toHaveBeenCalledExactlyOnceWith({
+      path: "/tmp/recovery.kdna", recovery_code: "fixture recovery code", slot_index: 1, label: undefined,
+    }));
   });
 
   it("merges open and encrypted personal assets into one unified list with access badges, filter pills, and in-place protection actions", async () => {

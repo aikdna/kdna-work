@@ -133,7 +133,15 @@ To run your own companion relay with KDNA Work:
 
 Pairing, dispatch, and responses to approvals use the configured relay. Result content travels directly between an authenticated companion and the desktop. `KDNWORK_MOBILE_DIRECT_BIND=lan` enables the separate listener for `GET /mobile/inbox/items/{item_id}/body` on a trusted local network. The iOS app requires an HTTPS address for the desktop in release builds.
 
+Account-enabled Work requires the relay to verify both devices belong to the same account, including when the desktop body address is on the same Wi-Fi. Work requests `require_verified_account: true` when creating the challenge. A relay that supports this mode returns `account_verification: "required"` and the desktop account ID. The authenticated relay route `GET /pairing/requests/{pairing_id}/account` confirms the verified account, pairing ID, and submitted phone public key using `account_verified: true`. Work checks all three at admission and again before approval. The desktop still confirms the device and decides each operation that needs permission.
+
 With `include_delivery=1`, the dispatching device may receive a `delivery` object for a completed result that links to a single Markdown file. Work checks the write record for that dispatch and verifies the saved bytes. `delivery` contains `name`, `sha256`, `markdown`, and `citations`. When a paragraph contains an explicit `[judgment:…]` citation to a judgment recorded for the run, its entry includes `start_line`, `end_line`, and `judgment_ids`. Line numbers start at 1. The `judgment` object provides the asset version and judgment coordinates when recorded. The body response remains `Cache-Control: no-store`.
+
+### A protected judgment for one phone task
+
+Import a protected `.kdna` into the desktop Library. Preserve the original encrypted file to link the receipt back to that file on the phone. In Tasks, select one judgment, the paired phone, a Work folder, and the exact task text. Confirm the target model and unlock the file on the desktop with its password, recovery code, or device key. The first matching sealed dispatch uses the authorization within five minutes. The desktop can cancel it while it is pending. Work holds the verified judgment in memory for that task and sends it to the selected model and provider.
+
+On direct readback, an executed selection has `judgment.authorization_scope` set to `"task"`. Existing companion readers recognize `judgment.mode: "workspace_active"` as a desktop-origin judgment. The receipt ties the selected asset version and judgment ID to the SHA-256 of the exact encrypted file. An item's `digest` covers that one judgment. Its `selection` index refers to the single-item read and its `judgment_id` identifies the judgment in the source file. Work serves result Markdown on the authenticated direct channel.
 
 ---
 

@@ -1075,7 +1075,9 @@ class KdnaProtectionService:
         if password:
             if slot_index is not None:
                 return password, int(slot_index), False
-            index = self._slot_index(protection, "device")
+            index = self._slot_index(protection, "password")
+            if index is None:
+                index = self._slot_index(protection, "device")
             return password, index if index is not None else 0, False
         return None, 0, False
 
@@ -1822,41 +1824,11 @@ class KdnaProtectionService:
         toolchain = self._toolchain_error()
         if toolchain:
             return toolchain
-        entry_result = self.library.entry(asset_id, version)
-        if not entry_result.get("ok"):
-            return entry_result
-        entry = entry_result["entry"]
-        if not entry.get("protected"):
-            return _error(
-                "KDNA_PROTECTION_NOT_PROTECTED",
-                "this judgment is not a protected judgment",
-                asset_id=asset_id,
-                version=entry.get("version"),
-            )
-        if entry.get("state") != "enabled":
-            return _error(
-                "KDNA_PROTECTION_ASSET_DISABLED",
-                "the selected protected judgment is disabled",
-                asset_id=asset_id,
-                version=entry.get("version"),
-            )
-        path = self._asset_path(entry)
-        if path is None:
-            return _error(
-                "KDNA_PROTECTION_FILE_MISSING",
-                "the protected file is missing from the library",
-                asset_id=asset_id,
-                version=entry.get("version"),
-            )
-        entry_sha = _text(entry.get("asset_sha256") or entry.get("sha256")).lower()
-        live_sha = _sha256(path).lower()
-        if entry_sha != expected_sha or live_sha != expected_sha:
-            return _error(
-                "KDNA_PROTECTION_ASSET_CHANGED",
-                "the protected file digest does not match the authorized asset digest",
-                asset_id=asset_id,
-                version=entry.get("version"),
-            )
+        asset, failure = self.verify_task_asset(asset_id, version, expected_sha)
+        if failure is not None:
+            return failure
+        assert asset is not None  # successful verification returns the checked ciphertext and metadata
+        path, entry = asset
         protection = entry.get("protection") or {}
         if slot_index is not None and protection.get("slots"):
             _, failure = _validate_slot_index(slot_index, slots=protection["slots"])
@@ -3219,10 +3191,20 @@ class KdnaProtectionService:
                     kdf_profile=kdf_profile,
                 )
 
+            uses_password = password is not None
             if slot_index is None:
-                slot_index = self._slot_index({"slots": slots}, "recovery")
+                slot_index = self._slot_index({"slots": slots}, "password" if uses_password else "recovery")
+                if slot_index is None and uses_password and is_single_password_slot:
+                    # Native exports can label their only password slot "primary".
+                    slot_index = slots[0].get("index", 0)
             if slot_index is None:
                 cleanup_only()
+                if uses_password:
+                    return _input_error(
+                        "KDNA_PROTECTION_SLOT_INDEX_INVALID",
+                        "choose the slot that matches the supplied password",
+                        "slot_index",
+                    )
                 return _error(
                     "KDNA_PROTECTION_NO_RECOVERY_SLOT",
                     "this file has no recovery slot; choose a slot with the code",
@@ -3233,9 +3215,10 @@ class KdnaProtectionService:
             if failure:
                 cleanup_only()
                 return failure
-            # The chosen code slot is the recovery credential for this entry,
-            # even when the external slot has a different name.
-            has_recovery = True
+            # Recovery imports use the caller's chosen recovery slot. A password
+            # import preserves the original slot descriptors for later reads.
+            recovery_slot = self._slot_index({"slots": slots}, "recovery") if uses_password else slot_index
+            has_recovery = recovery_slot is not None
             read = self._run_host({
                 "op": "read",
                 "input": str(copy_path),
@@ -3244,7 +3227,7 @@ class KdnaProtectionService:
                 "asset_version": manifest.get("version"),
                 "mode": "catalog",
                 "budget_bytes": MAX_PROTECTED_BUDGET,
-                "password": recovery_code,
+                "password": password if uses_password else recovery_code,
                 "slot_index": slot_index,
             })
             if read.get("ok") is not True:
@@ -3280,7 +3263,7 @@ class KdnaProtectionService:
                     evidence={"inspect": inspect_ev, "last_read": last_read},
                     visibility=None,
                     label=label,
-                    recovery_slot_index=slot_index,
+                    recovery_slot_index=recovery_slot,
                 )
                 if repaired.get("ok") is not True:
                     cleanup_only()
@@ -3315,7 +3298,7 @@ class KdnaProtectionService:
                     "has_recovery": has_recovery,
                     "digests": inspect.get("digests"),
                     "last_read": last_read,
-                    "needs_device_binding": not bool(
+                    "needs_device_binding": has_recovery and not bool(
                         (entry.get("protection") or {}).get("key_ref")
                     ),
                 }
@@ -3335,7 +3318,7 @@ class KdnaProtectionService:
                     "inspect": inspect_ev,
                     "last_read": last_read,
                 },
-                recovery_slot_index=slot_index,
+                recovery_slot_index=recovery_slot,
             )
             if install_result.get("ok") is not True:
                 cleanup_only()
@@ -3369,7 +3352,7 @@ class KdnaProtectionService:
                 "has_recovery": has_recovery,
                 "digests": inspect.get("digests"),
                 "last_read": last_read,
-                "needs_device_binding": True,
+                "needs_device_binding": has_recovery,
             }
         except ProtectionError as exc:
             cleanup_only()
@@ -3670,6 +3653,32 @@ class KdnaProtectionService:
             )
 
     # -- helpers ------------------------------------------------------------
+
+    def verify_task_asset(
+        self, asset_id: str, version: str, expected_sha: str,
+    ) -> tuple[Optional[tuple[Path, dict[str, Any]]], Optional[dict[str, Any]]]:
+        """Verify the exact protected library entry and ciphertext without a key lookup."""
+        entry_result = self.library.entry(asset_id, version)
+        if not entry_result.get("ok"):
+            return None, entry_result
+        entry = entry_result["entry"]
+        coordinates = {"asset_id": asset_id, "version": entry.get("version")}
+        if not entry.get("protected"):
+            return None, _error("KDNA_PROTECTION_NOT_PROTECTED", "this judgment is not protected", **coordinates)
+        if entry.get("state") != "enabled":
+            return None, _error("KDNA_PROTECTION_ASSET_DISABLED", "the selected protected judgment is disabled", **coordinates)
+        try:
+            path = self._asset_path(entry)
+            live_sha = _sha256(path).lower() if path else ""
+        except (OSError, ValueError, RuntimeError):
+            path = None
+        if path is None:
+            return None, _error("KDNA_PROTECTION_FILE_MISSING", "the protected file is unavailable", **coordinates)
+        entry_sha = _text(entry.get("asset_sha256") or entry.get("sha256")).lower()
+        if entry_sha != expected_sha or live_sha != expected_sha:
+            return None, _error("KDNA_PROTECTION_ASSET_CHANGED",
+                                "the protected file digest does not match the authorized asset digest", **coordinates)
+        return (path, entry), None
 
     def _asset_path(self, entry: dict[str, Any]) -> Optional[Path]:
         path = (self.library.root / str(entry.get("file") or "")).resolve()
