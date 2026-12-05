@@ -57,20 +57,14 @@ _PROMPT = (
     "Write replacements or fallbacks as plain text, without markup, links, or code. "
     "Do not call tools. Finish with the complete JSON object."
 )
-_CLAIM_CONTEXT = re.compile(
-    r"\b(?:closed|open(?:s|ing)?|free|refund(?:able|ed)?|eligible|admission|deadline|tickets?|"
-    r"payment|fees?|costs?|pay|days? late)\b|闭[馆园店]|开[馆园店]|开门|开放|免费|免预约|"
-    r"门票|购票|售票|入场|入园|入馆|退款|退费|资格|付款|收费|截止|票价|\d+\s*元",
-    re.IGNORECASE,
-)
 _NEUTRAL_ESTIMATE = re.compile(
     r"\b(?:estimate|estimates|estimated|approximate|budget)\b|预算|估[算计]|预留|大概",
     re.IGNORECASE,
 )
 _EXTERNAL_RULE = re.compile(
-    r"\b(?:closed|open(?:s|ing)?|free|refund(?:able|ed)?|eligible|admission|deadline|must|will|need to)\b"
+    r"\b(?:closed|open(?:s|ing)?|free|refund(?:able|ed)?|eligible|admission|deadline|must|will|need to|visit|book)\b"
     r"|闭[馆园店]|休[馆园店]|开[馆园店]|开门|开放|免费|免预约|门票|购票|售票|入场|入园|"
-    r"入馆|退款|退费|资格|付款|截止|票价|只需|应先|先买|必付|必须",
+    r"入馆|退款|退费|资格|付款|截止|票价|只需|应先|先买|必付|必须|前往|参观|(?:周|星期)[一二三四五六日]去",
     re.IGNORECASE,
 )
 _BODY_END = re.compile(r"</body\s*>(?=\s*(?:</html\s*>)?\s*$)", re.IGNORECASE)
@@ -122,6 +116,7 @@ class CheckedDraft:
     verified: int
     complete: bool
     evidence: dict[str, SourceRead] = field(default_factory=dict)
+    issue: str = ""
 
 
 def surface_from_text(
@@ -202,10 +197,15 @@ def _plain(value: object, limit: int = _MAX_REPLACEMENT) -> str:
 
 
 def _legitimate_context(block: DecisionBlock) -> bool:
-    # Bare labels, acknowledged estimates and the user's materials may make no
-    # actionable claim. A heading containing a concrete ticket rule is still a claim.
     return (not block.requires_check or
-            bool(_NEUTRAL_ESTIMATE.search(block.text) and not _EXTERNAL_RULE.search(block.text)))
+            bool(_NEUTRAL_ESTIMATE.search(block.text) and re.search(r"\d", block.text)
+                 and not _EXTERNAL_RULE.search(block.text)))
+
+
+def _pending_text(draft: ReviewDraft, block: DecisionBlock, subject: str, fallback: str) -> str:
+    if _LANGUAGE_ZH.search(block.text or draft.request):
+        return f"待核：{subject.rstrip('。')}。可先采用的替代：{fallback}"
+    return f"Needs confirmation: {subject.rstrip('.')}. In the meantime: {fallback}"
 
 
 def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
@@ -213,8 +213,9 @@ def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
     required = {block.id for block in blocks.values() if block.requires_check}
     rows = _report_rows(raw)
     if rows is None:
-        return CheckedDraft({}, (), len(required), 0, False)
+        return CheckedDraft({}, (), len(required), 0, False, issue="invalid_report")
     seen: set[str] = set()
+    invalid: set[str] = set()
     replacements: dict[str, str] = {}
     citations: dict[str, SourceRead] = {}
     evidence: dict[str, SourceRead] = {}
@@ -222,7 +223,7 @@ def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
     for row in rows:
         key = row.get("id")
         if not isinstance(key, str) or key not in blocks or key in seen:
-            return CheckedDraft({}, (), len(required), 0, False)
+            return CheckedDraft({}, (), len(required), 0, False, issue="invalid_block_id")
         seen.add(key)
         block = blocks[key]
         status = row.get("status")
@@ -248,15 +249,27 @@ def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
             subject = _plain(row.get("subject"), 120)
             fallback = _plain(row.get("fallback"))
             if subject and fallback:
-                if _LANGUAGE_ZH.search(block.text or draft.request):
-                    replacements[key] = f"待核：{subject}。可先采用的替代：{fallback}"
-                else:
-                    replacements[key] = f"Needs confirmation: {subject}. In the meantime: {fallback}"
+                replacements[key] = _pending_text(draft, block, subject, fallback)
                 pending += 1
                 continue
-        return CheckedDraft({}, (), len(required), 0, False)
-    complete = required.issubset(seen) and not draft.has_unreadable_artifact
-    return CheckedDraft(replacements, tuple(citations.values()), pending, verified, complete, evidence)
+        invalid.add(key)
+    unchecked = (required - seen) | invalid
+    if draft.has_unreadable_artifact or (unchecked and not verified):
+        return CheckedDraft({}, (), len(required), 0, False, issue="required_checks_unavailable")
+    # One malformed citation must not discard the safe parts. Strip the
+    # unchecked recommendation itself, keeping an alternative based on the
+    # decisions in this draft that were actually checked.
+    for key in unchecked:
+        block = blocks[key]
+        if _LANGUAGE_ZH.search(block.text or draft.request):
+            subject = "这一项的条件"
+            fallback = "先按成品里有明确依据的安排执行，将这一项留作机动。"
+        else:
+            subject = "this condition"
+            fallback = "start with the options that have a checked source and keep this one flexible."
+        replacements[key] = _pending_text(draft, block, subject, fallback)
+    return CheckedDraft(replacements, tuple(citations.values()), pending + len(unchecked), verified, True,
+                        evidence, "unchecked_blocks_marked_pending" if unchecked else "")
 
 
 def handoff(draft: ReviewDraft, review: CheckedDraft, *, applied: bool) -> str:

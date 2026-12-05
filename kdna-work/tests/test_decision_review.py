@@ -147,6 +147,24 @@ def test_refund_check_preserves_confirmed_store_policy_and_gives_a_seller_altern
     assert seller_claim not in notice
 
 
+def test_invalid_citation_leaves_the_other_checked_decision_usable():
+    confirmed = "The ferry operator offers a refund within 14 days."
+    unproven = "The outside ticket seller offers free cancellations."
+    artifact = surface_from_text(f"{confirmed}\n{unproven}", prefix="file-", path="bookings.md")
+    reply = surface_from_text("Open the checklist for both bookings.", prefix="reply-")
+    source = SourceRead("S1", "https://ferry.example/refunds", confirmed)
+    draft = ReviewDraft("Can I get a refund?", (reply, artifact), {source.id: source})
+    report = {"checks": [
+        {"id": artifact.blocks[0].id, "status": "verified", "source_id": "S1", "quote": confirmed},
+        {"id": artifact.blocks[1].id, "status": "verified", "source_id": "S1", "quote": unproven},
+    ]}
+    checked = verify_review(json.dumps(report), draft)
+    assert checked.complete and (checked.verified, checked.pending) == (1, 1)
+    saved = revised_surface(artifact, checked)
+    assert confirmed in saved and unproven not in saved
+    assert "start with the options that have a checked source" in saved
+
+
 @pytest.mark.parametrize(
     "result_type",
     ["malformed", "omitted", "false-context", "false-context-with-reference", "no-alternative"],

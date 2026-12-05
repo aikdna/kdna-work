@@ -453,6 +453,9 @@ class GeminiProvider(ProviderClient):
         # answer text (`thought` parts → reasoning).
         if model.startswith("gemini-"):
             config["thinking_config"] = {"include_thoughts": True}
+        if settings.get("_decision_review") is True and model.startswith("gemini-4-") and not tools:
+            config["response_mime_type"] = "application/json"
+            config["thinking_config"] = {"thinking_level": "LOW", "include_thoughts": False}
         if system:
             config["system_instruction"] = system
         if tools:

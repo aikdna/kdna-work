@@ -3524,9 +3524,9 @@ class TurnEngine:
                         turn.text = _decision_review.handoff(decision_draft, checked, applied=applied)
                         decision_evidence = {"applied": applied, "verified": checked.verified if applied else 0,
                                              "pending": checked.pending, "sources": len(decision_draft.sources),
-                                             "saved_paths": saved_paths}
+                                             "saved_paths": saved_paths, "issue": checked.issue}
                         self._audit_turn_event(stage="decision_review", status="applied" if applied else "pending",
-                                               reason="saved version and source checks assessed")
+                                               reason=checked.issue or "saved version and source checks assessed")
                 if self._steering:
                     turn.text = ""
                 turn.tool_calls = []
@@ -4832,6 +4832,9 @@ class TurnEngine:
             reasoning_effort=self.model_reasoning_effort,
         )
         settings = {**(settings or {}), **call_extra}
+        if self._decision_draft is not None and model.startswith("gemini:gemini-4-"):
+            settings["_decision_review"] = True
+            self.last_call_params_line += " decision_review=gemini_low_json"
         cfg = self._compaction_config(model=model)
         try:
             budget = self._check_outbound_context(

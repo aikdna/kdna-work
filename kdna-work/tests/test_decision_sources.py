@@ -69,6 +69,7 @@ def test_credential_bearing_url_cannot_be_recorded_or_displayed_as_an_anchor(url
     {"text": "  \n\t "},
     {"text": "Just a moment! Verifying you are human."},
     {"text": "Please enable JavaScript to continue."},
+    {"text": "错误。 处理你的请求时出错。"},
     {"text": "var opening = 'Open Tuesdays.';", "content_type": "application/javascript; charset=utf-8"},
     {"text": "<div><template>Open Tuesdays.</template><script>Open Tuesdays.</script></div>"},
     {"text": "Open Tuesdays.", "url": "file:///tmp/page.html"},

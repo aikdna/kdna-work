@@ -19,7 +19,7 @@ _HTML_MARKUP = re.compile(r"^<(?:!doctype\s+html|[a-z][\w-]*)\b|<(?:script|style
 _PLACEHOLDER = re.compile(
     r"^(?:just a moment\b|checking your browser\b|verify you are human\b|access denied\b|"
     r"request blocked\b|(?:please |you need to )?enable javascript\b|"
-    r"javascript is required\b|请启用\s*javascript|请稍候)",
+    r"javascript is required\b|请启用\s*javascript|请稍候|错误[。.!：:\s]+处理你的请求时出错)",
     re.I,
 )
 _URL_CREDENTIAL_FIELD = re.compile(
