@@ -165,6 +165,21 @@ def test_invalid_citation_leaves_the_other_checked_decision_usable():
     assert "start with the options that have a checked source" in saved
 
 
+def test_one_sellers_policy_does_not_verify_an_aside_about_other_sellers():
+    official = "原商店无法为外部购买的序列号退款。"
+    next_step = "如需售后，请联系原销售商确认其售后政策"
+    aside = "通常已兑换的商品极难退款"
+    reply = surface_from_text(f"{official}{next_step}（{aside}）。", prefix="reply-")
+    source = SourceRead("S1", "https://store.example/refunds", official)
+    draft = ReviewDraft("激活码能退款吗？", (reply,), {source.id: source})
+    row = {"id": reply.blocks[0].id, "status": "verified", "source_id": "S1", "quote": official}
+    checked = verify_review(json.dumps({"checks": [row]}), draft)
+    assert checked.complete and checked.pending == 1
+    result = handoff(draft, checked, applied=True)
+    assert official in result and next_step in result
+    assert "待向负责机构确认" in result and aside not in result
+
+
 @pytest.mark.parametrize(
     "result_type",
     ["malformed", "omitted", "false-context", "false-context-with-reference", "no-alternative"],

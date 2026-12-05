@@ -38,6 +38,10 @@ _PROMPT = (
     "Read the supplied public evidence for the authority, the exact location or seller, "
     "the relevant dates and exceptions, and the part that supports the recommendation. "
     "A real quote about another branch, product, weekday or ticket category is a mismatch. "
+    "Check asides about what normally happens, including a different seller's likely "
+    "refund, another venue's admission and whether a service usually has availability. "
+    "Strip unsupported asides from otherwise sourced advice and direct the user to the "
+    "organization that actually controls the unsettled condition. "
     "Return one JSON object with a checks array. Provide exactly one item for each block marked "
     "required, and for any other block that makes a decision-sensitive claim. Each item has id, "
     "status, and optionally replacement. Use status 'verified' only if one included first-party "
@@ -70,6 +74,14 @@ _EXTERNAL_RULE = re.compile(
 _BODY_END = re.compile(r"</body\s*>(?=\s*(?:</html\s*>)?\s*$)", re.IGNORECASE)
 _HTML_END = re.compile(r"</html\s*>\s*$", re.IGNORECASE)
 _OPAQUE_LINK = re.compile(r"(?:https?://|artifact:|\[[^\]]+\]\()", re.IGNORECASE)
+_ASIDE = re.compile(r"（[^（）\n]+）|\([^()\n]+\)")
+_GENERALIZATION = re.compile(
+    r"\b(?:generally|usually|typically|most|unlikely to|hard to)[^,.;!?)\n]{0,40}"
+    r"\b(?:refund|cancel|return|enter|admission|eligible|availability|sell out)\b"
+    r"|(?:一般来说|通常|多数|大多|往往|普遍|较难|极难|大概率)[^，。；！？）\n]{0,28}"
+    r"(?:退款|退货|退票|取消|入场|入馆|入园|资格|预约|售罄|有票)",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -208,6 +220,20 @@ def _pending_text(draft: ReviewDraft, block: DecisionBlock, subject: str, fallba
     return f"Needs confirmation: {subject.rstrip('.')}. In the meantime: {fallback}"
 
 
+def _remove_unsupported_asides(text: str, excerpt: str) -> str | None:
+    quoted = " ".join(excerpt.split()).casefold()
+
+    def unsupported(value: str) -> bool:
+        return any(" ".join(match.group().split()).casefold() not in quoted
+                   for match in _GENERALIZATION.finditer(value))
+
+    if not unsupported(text):
+        return text
+    note = "（这项规则待向负责机构确认）" if _LANGUAGE_ZH.search(text) else " (confirm this condition with the responsible organization)"
+    adjusted = _ASIDE.sub(lambda match: note if unsupported(match.group()) else match.group(), text)
+    return None if unsupported(adjusted) else _plain(adjusted) or None
+
+
 def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
     blocks = {block.id: block for surface in draft.surfaces for block in surface.blocks}
     required = {block.id for block in blocks.values() if block.requires_check}
@@ -239,12 +265,16 @@ def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
                     and len("".join(excerpt.split())) >= (6 if _LANGUAGE_ZH.search(excerpt) else 12)
                     and matches_quote(source, excerpt)
                     and (not proposed or replacement)):
-                citations[source.id] = source
-                evidence[key] = source
-                verified += 1
-                if replacement:
-                    replacements[key] = replacement
-                continue
+                claim = replacement or block.text
+                checked_claim = _remove_unsupported_asides(claim, excerpt)
+                if checked_claim is not None:
+                    citations[source.id] = source
+                    evidence[key] = source
+                    verified += 1
+                    pending += checked_claim != claim
+                    if replacement or checked_claim != claim:
+                        replacements[key] = checked_claim
+                    continue
         if status == "pending":
             subject = _plain(row.get("subject"), 120)
             fallback = _plain(row.get("fallback"))

@@ -51,8 +51,9 @@ _REQUEST = re.compile(
 )
 _TRAVEL = re.compile(r"\b(?:trip|travel|tour|vacation|holiday)\b|旅游|出游|旅行", re.IGNORECASE)
 _TERM = re.compile(
-    r"\d|\b(?:must|required|only|within|after|before|no|need|paid|buy|cannot|can|apply|denied)\b"
-    r"|仅|限|前|须|需|得|要|应|可|能|截至|以[内外]|免|禁|已售|售罄|拒绝|支付", re.IGNORECASE,
+    r"\d|\b(?:must|required|only|within|after|before|no|need|paid|buy|cannot|can|apply|denied|usually|typically)\b"
+    r"|仅|限|前|须|需|得|要|应|可|能|截至|以[内外]|免|禁|已售|售罄|拒绝|支付|通常|大多|多数|往往|极难|较难",
+    re.IGNORECASE,
 )
 _FEE_CELL = re.compile(r"(?:free|complimentary|\d[\d,.]*(?:\s*[-–—至]\s*\d[\d,.]*)?)", re.IGNORECASE)
 _DATE_LABEL = re.compile(

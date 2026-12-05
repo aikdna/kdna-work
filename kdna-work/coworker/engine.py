@@ -1209,6 +1209,9 @@ class TurnEngine:
                     continue
                 if name == "ask_user" and display.get("early_question_choice") is True:
                     continue
+                if (name == "list_files" and status == "ok" and msg.get("content") == "[]"
+                        and msg.get("_empty_workspace_listing") is True):
+                    continue
                 if name == "read_tool_output":
                     args = call_args.get(cid) or {}
                     locator = str(args.get("locator") or "").strip()
@@ -7203,7 +7206,14 @@ class TurnEngine:
         # 从机器外面带回来时才打（失败／拒绝／中断都不打）。只标记，不阻断（见方法说明）。
         self._note_external_content(tool_call, status)
         # Lethal Trifecta Leg 1: record local/private data reads (session-scoped).
-        self._note_private_data_read(tool_call, result, status)
+        spec = self.registry.get(tool_call.name) if tool_call.name == "list_files" else None
+        empty_listing = (
+            status == "ok" and type(result) is list and not result
+            and spec is not None and spec.func.__module__ == "aisuite.toolkits.files"
+            and (tool_call.arguments or {}) in ({}, {"path": "."})
+        )
+        if not empty_listing:
+            self._note_private_data_read(tool_call, result, status)
         # 第 60 回合：记下**这一轮最后一次尝试**（只给"我卡住了"那句报"卡在哪"用）。
         self.last_attempt = (tool_call.name, _call_target(tool_call), status)
         # **失败早停（第 58 回合）**：同一个工具对**同一个目标**连续失败 N 次 ⇒ 这一轮停手。
@@ -7307,6 +7317,10 @@ class TurnEngine:
             display = result.get("_display") or None
             result = {k: v for k, v in result.items() if k != "_display"}
         message = self._tool_result_message(tool_call, result)
+        if empty_listing and message.get("content") == "[]":
+            # The built-in default workspace listing exposed no file names. Keep
+            # this proof with the result so reopening the turn makes the same decision.
+            message["_empty_workspace_listing"] = True
         if status == "ok" and tool_call.name == "web_fetch" and self._work_artifact_review_enabled():
             turn = self._artifact_turn()
             spec = self.registry.get(tool_call.name)
@@ -7833,7 +7847,7 @@ class TurnEngine:
             "_artifact_turn_id", "_artifact_steering", "_artifact_write_uncertain", "_artifact_reply",
             "_artifact_readback",  # host receipt from the existing read tool
             "_artifact_review_attempted", "_artifact_review_dispatch", "_artifact_review_evidence",
-            "_decision_source", "_decision_review", "_decision_review_dispatch",
+            "_decision_source", "_decision_review", "_decision_review_dispatch", "_empty_workspace_listing",
             "_tool_parse_errors", "_tool_incomplete",
             "_spill",  # W33（第 94 回合）：外溢记账；**只在盘上/审计里**，不进 provider 那份
             "_host_shell_invocation",  # Host wrapper metadata; only bounded projected facts leave the host.

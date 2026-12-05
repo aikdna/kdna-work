@@ -275,3 +275,38 @@ async def test_cowork_does_not_replay_a_pending_decision_write_after_reopening(t
         assert "did not finish generating this tool call" in finished.data["reason"]
         assert path.read_bytes() == original.encode()
         assert len(provider.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_empty_default_workspace_listing_does_not_reprompt_for_public_sources(tmp_path, fetched_urls):
+    provider = ScriptedProvider([
+        _tool("search", "web_search", query="Find museum references"),
+        _tool("folder", "list_files"),
+        _tool("official", "web_fetch", url=OPERATOR_URL),
+        AssistantTurn(text="I opened the operator page."),
+    ])
+    async with _cowork(tmp_path, provider) as (engine, _):
+        await _run(engine, "Find reference pages for the museum.")
+        assert fetched_urls == [OPERATOR_URL]
+        assert any(message.get("_empty_workspace_listing") is True for message in engine.messages)
+        assert not engine.session_has_private_data_read
+        assert not any("_empty_workspace_listing" in message for request in provider.requests
+                       for message in request[0])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path,with_file", [(".", True), ("notes", False)])
+async def test_listing_names_or_a_specific_private_directory_remains_private(tmp_path, path, with_file):
+    provider = ScriptedProvider([
+        _tool("folder", "list_files", path=path),
+        AssistantTurn(text="The listing is ready."),
+    ])
+    async with _cowork(tmp_path, provider) as (engine, workspace):
+        if with_file:
+            (workspace / "inventory.txt").write_text("fixture")
+        else:
+            (workspace / "notes").mkdir()
+        await _run(engine, "Check the local folder.")
+        assert engine.turn_private_data_reads
+        assert engine._messages_have_private_data_read()
+        assert not any("_empty_workspace_listing" in message for message in engine.messages)
