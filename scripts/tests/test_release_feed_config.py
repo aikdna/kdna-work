@@ -185,9 +185,9 @@ def test_release_stages_test_as_an_independent_draft_prerelease():
     assert "/releases/latest/download/" not in compose
 
 
-def test_first_manual_release_does_not_trigger_automated_packaging():
+def test_locally_signed_releases_do_not_trigger_automated_packaging():
     events = yaml.load(RELEASE_YML.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["on"]
-    assert events["push"]["tags"] == ["v*", "!v0.1.2"]
+    assert events["push"]["tags"] == ["v*", "!v0.1.2", "!v0.1.3"]
     assert "workflow_dispatch" in events
 
 

@@ -193,20 +193,11 @@ pub async fn apply_update(app: AppHandle) -> Result<(), String> {
         .map_err(|e| format!("update install failed: {e}"))?;
 
     let _ = app.emit("updater:installed", ());
-    relaunch_into_new_build();
-    Ok(())
-}
-
-/// Restart the app into the freshly installed build. Windows installers exit the
-/// process themselves (NSIS limitation); macOS needs an explicit relaunch.
-fn relaunch_into_new_build() {
+    // Let Tauri stop the sidecar and release the single-instance socket before reopening.
+    // Windows installers exit the process themselves.
     #[cfg(not(target_os = "windows"))]
-    {
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe).spawn();
-        }
-        std::process::exit(0);
-    }
+    app.request_restart();
+    Ok(())
 }
 
 /// One-shot deferred startup check: give the app a few seconds to settle

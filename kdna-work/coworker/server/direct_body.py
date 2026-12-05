@@ -46,6 +46,7 @@ from fastapi.responses import JSONResponse
 from ..devices import DeviceAuthError
 from ..edge.judgment_authorization import has_mobile_judgment_authorization
 from ..inbox import KIND_NOTIFICATION, InboxItem
+from ..product_config import packaged_companion_disabled
 from ..projects.delivery import DeliveryError, _declarations
 from ..task_judgment import MODE_SELECTED, validate_binding
 from ..tasks import (
@@ -499,6 +500,8 @@ def start_direct_lan_listener(
     Returning ``None`` is the normal, default outcome: with the switch closed there is no second
     socket, no second thread, and nothing a phone could connect to.
     """
+    if packaged_companion_disabled():
+        return None
     if log is None:
         # Flushed on purpose: a launch decision must land in the server log even when stdout is a
         # file or a pipe (the desktop shell captures it), not wait in a block buffer.

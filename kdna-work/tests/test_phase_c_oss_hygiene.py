@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ from coworker.providers import AssistantTurn, ModelCapabilities, ProviderClient,
 from coworker.providers.base import ProviderModelSource
 from coworker.providers.router import is_transient_failover_error
 from coworker.server import SessionManager, create_app
+from coworker.server.direct_body import DirectBind, start_direct_lan_listener
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 KDNA_WORK_ROOT = Path(__file__).resolve().parents[1]
@@ -353,6 +355,35 @@ def test_capabilities_endpoints_are_pure_local_and_additive(isolated_env, monkey
         monkeypatch.setenv(account_wall.ENV_AUTH_MODE, "required")
         assert client.get("/v1/capabilities", headers=AUTH_HEADERS).status_code == 200
         assert client.get("/v1/auth/status", headers=AUTH_HEADERS).status_code == 200
+
+
+def test_packaged_phone_gate_ignores_legacy_configuration(isolated_env, monkeypatch, tmp_path):
+    workspace, state = isolated_env
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "product.json").write_bytes((KDNA_WORK_ROOT / "product.json").read_bytes())
+    overlay = tmp_path / "enabled.json"
+    overlay.write_text(json.dumps({"companionEdge": {"mode": "enabled", "packagedEnabled": True}}))
+    monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
+    monkeypatch.setenv(ENV_PRODUCT_JSON, str(overlay))
+    monkeypatch.setenv(ENV_COMPANION_EDGE, "enabled")
+    monkeypatch.setenv("COWORKER_MOBILE_RELAY_WS_URL", "wss://relay.example.test/ws")
+    manager = SessionManager(workspace=workspace, data_dir=state)
+    manager.devices.register(device_name="Previous phone", platform="ios", public_key="")
+
+    with TestClient(create_app(manager)) as client:
+        edge = client.get("/v1/capabilities", headers=AUTH_HEADERS).json()["companion_edge"]
+        assert edge["state"] == "disabled"
+        assert not edge["show_sidebar_entry"] and not edge["show_assistant_phone_tab"]
+        assert client.get("/v1/tasks", headers=AUTH_HEADERS).status_code == 200
+        assert client.get("/v1/devices", headers=AUTH_HEADERS).status_code == 404
+        assert client.post("/v1/devices/relay/connect", headers=AUTH_HEADERS).status_code == 404
+        assert client.post("/v1/tasks/mobile-judgment-authorization", headers=AUTH_HEADERS).status_code == 404
+        assert client.get("/mobile/inbox/items/old-item/body").status_code == 404
+        assert manager._mobile_relay_hub is None
+        assert len(manager.devices.active_devices()) == 1
+        direct = DirectBind(requested="lan", mode="lan", address="127.0.0.1", port=0, reason="test")
+        assert start_direct_lan_listener(manager, bind=direct) is None
 
 
 # --------------------------------------------------------------------------- #

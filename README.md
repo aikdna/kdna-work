@@ -2,7 +2,7 @@
   <img src="brand/svg-sources/kdnawork-logo-full.svg" width="84" height="84" alt="KDNA Work" />
   <h1>KDNA Work</h1>
   <p><strong>A local-first AI desktop app for working with files and coordinating projects.</strong></p>
-  <p><strong><a href="https://github.com/aikdna/kdna-work/releases/download/v0.1.2/kdna-work_0.1.2_aarch64.dmg">Download KDNA Work 0.1.2 for Mac</a></strong><br />Apple Silicon · macOS 13.5 or later</p>
+  <p><strong><a href="https://github.com/aikdna/kdna-work/releases/latest">Download KDNA Work for Mac</a></strong><br />Apple Silicon · macOS 13.5 or later</p>
   <p>Open a local folder and start a task with your own model. To reuse an author's standards, authorize a portable <code>.kdna</code> file. Work brings the relevant judgments, conditions, and limits into the task and lets you trace them back to the source.</p>
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
@@ -19,17 +19,17 @@ KDNA Work began as an independent fork of Andrew Ng’s MIT-licensed OpenWorker,
 
 ## Install on macOS
 
-For this early release, Apple notarized the DMG and the app is signed with the Developer ID Application certificate for **Gaoqing Shang Goutong (Shenzhen) Technology Co., Ltd.**
+The official DMG is notarized by Apple. The app is signed with the Developer ID Application certificate for **Gaoqing Shang Goutong (Shenzhen) Technology Co., Ltd.**
 
-Save the checksum file beside the DMG and run this command from that directory. [Download the SHA-256 checksum](https://github.com/aikdna/kdna-work/releases/download/v0.1.2/kdna-work_0.1.2_aarch64.dmg.sha256)
+Download the Apple Silicon DMG and its matching `.dmg.sha256` file into an empty folder. Open Terminal in that folder and run the following command. [Latest release](https://github.com/aikdna/kdna-work/releases/latest)
 
 ```sh
-shasum -a 256 -c kdna-work_0.1.2_aarch64.dmg.sha256
+shasum -a 256 -c ./*.dmg.sha256
 ```
 
-The expected DMG SHA-256 is `7be9884e793fd876daa3d64efd753247d8bc46503f2dacb5d54883482c774877`.
+Once verified, open the DMG and drag KDNA Work to Applications. If you have 0.1.2, quit KDNA Work first and choose **Replace** when Finder asks. Reopen KDNA Work from Applications. This upgrade keeps your workspace, model settings, and installed judgment assets.
 
-Once verified, open the DMG and drag KDNA Work to Applications. Version 0.1.2 uses manual upgrades. To upgrade, download a newer DMG and replace the app in Applications. [GitHub Releases](https://github.com/aikdna/kdna-work/releases)
+Starting with 0.1.3, you can check for future releases in **Settings → Appearance → Check for updates**. Checking for updates requires no account.
 
 For licenses and notices, Control-click the installed app in Finder, choose **Show Package Contents**, and open `Contents/Resources`.
 

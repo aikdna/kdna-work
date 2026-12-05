@@ -298,6 +298,7 @@ from ..attachments import (
 from ..engine import ApprovalOutcome
 from ..inbox import VIS_INBOX, VIS_INLINE, args_preview
 from ..permissions import EXPLICIT_PROJECT_APPROVAL_TOOLS, Mode
+from ..product_config import packaged_companion_disabled
 from ..providers import AssistantTurn
 from .direct_body import DIRECT_BODY_PATH_RE, attach_direct_body_route
 from .manager import ARTIFACT_MEDIA_TYPES, MemberConversationError, SessionManager
@@ -337,6 +338,7 @@ def create_app(manager: SessionManager) -> FastAPI:
 
     app = FastAPI(title="coworker", version="0.0.0", lifespan=lifespan)
     api_token = os.environ.get("COWORKER_API_TOKEN", "")
+    phone_disabled = packaged_companion_disabled()
     from .protected_task_routes import MOBILE_JUDGMENT_AUTHORIZATION_ROUTE, register_protected_task_routes
     from .wall_auth_routes import register_wall_auth_routes
     if os.environ.get("KDNWORK_LOCAL_DEV_COORDINATION") == "1":
@@ -391,13 +393,20 @@ def create_app(manager: SessionManager) -> FastAPI:
 
     @app.middleware("http")
     async def require_sidecar_token(request: Request, call_next):
+        request_path = request.scope["path"]
+        if phone_disabled and (
+            request_path in {"/v1/devices", MOBILE_JUDGMENT_AUTHORIZATION_ROUTE}
+            or request_path.startswith(("/v1/devices/", MOBILE_JUDGMENT_AUTHORIZATION_ROUTE + "/"))
+            or _device_token_paths.fullmatch(request_path)
+        ):
+            return JSONResponse({"error": "Not Found"}, status_code=404)
         # Preflights carry the requested header name, not its value. CORS checks the
         # Origin; the actual state-changing request still must authenticate.
         if (
             not api_token
             or request.method == "OPTIONS"
-            or request.url.path in tokenless_paths
-            or _device_token_paths.match(request.url.path)
+            or request_path in tokenless_paths
+            or _device_token_paths.match(request_path)
             or _request_authenticated(request)
         ):
             return await call_next(request)

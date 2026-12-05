@@ -117,8 +117,10 @@ describe("Settings owns one page title", () => {
       return response({});
     }));
 
-    // 1. developer_only (default OSS): collapsed disclosure, zero plain warning, zero Private Beta, zero dead sign-in button
-    const { container } = render(<SettingsView initialTab="channels" />);
+    // 1. Explicit source-development capability: collapsed disclosure until requested.
+    const { container } = render(<SettingsView initialTab="channels" companionEdge={{
+      state: "developer_only", show_sidebar_entry: false, show_assistant_phone_tab: false, edge_mode: "sealed",
+    }} />);
     pageTitle(container, i18n.t("shell.settingsChannels"));
     const devDisclosure = screen.getByTestId("companion-edge-dev-disclosure") as HTMLDetailsElement;
     expect(devDisclosure.open).toBe(false);

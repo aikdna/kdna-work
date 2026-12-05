@@ -139,7 +139,7 @@ export function WorkWelcome({
   cloudSignInEnabled = true,
 }: {
   onChoose: (mode: "signup" | "login") => void;
-  onConnectPhone: () => void;
+  onConnectPhone?: () => void;
   onRescue: () => void;
   onSkipLocal?: () => void;
   cloudSignInEnabled?: boolean;
@@ -209,7 +209,7 @@ export function WorkWelcome({
             {t("wall.welcomeRegistrationNote")}
           </p>
         )}
-        {!cloudGated && (
+        {!cloudGated && onConnectPhone && (
           <details className="work-welcome-phone" data-testid="welcome-connect-phone">
             <summary className="work-welcome-rescue">{t("mobilePairing.connectPhone")}</summary>
             <p className="work-welcome-account-note">{t("wall.welcomePhoneDesc")}</p>

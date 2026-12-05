@@ -4472,6 +4472,7 @@ export function App() {
     return <LoginWall
       key={wallCheckEpoch}
       cloudSignInEnabled={wallStatusSnapshot?.cloud_signin_enabled}
+      phonePairingEnabled={productCapabilities.companion_edge.state !== "disabled"}
       onSkipLocal={canSkipLocal ? () => {
         dismissWelcome();
         wallIdentity.current = "local:default";

@@ -280,10 +280,9 @@ describe("Wave E frontend integration contracts", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 
     cleanup();
-    // Default OSS (developer_only): collapsed disclosure at bottom, pairing panel not mounted until expanded.
+    // A packaged or missing capability never opens phone pairing.
     render(<SettingsView initialTab="channels" />);
-    const disclosure = screen.getByTestId("companion-edge-dev-disclosure") as HTMLDetailsElement;
-    expect(disclosure.open).toBe(false);
+    expect(screen.queryByTestId("settings-connect-phone")).toBeNull();
     expect(screen.queryByTestId("mobile-pairing-panel")).toBeNull();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 

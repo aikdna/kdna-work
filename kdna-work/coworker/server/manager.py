@@ -119,6 +119,7 @@ from ..edge.sealed import SealedRefused
 from ..edge.write_approval import FileCreateSnapshot, WriteApproval, write_approval_payload
 from ..edge.wire import is_sealed
 from ..personas.registry import set_registry as set_persona_registry
+from ..product_config import packaged_companion_disabled
 from ..selfwake import WakeStore
 from ..mentions import MentionSessionStore
 from ..subscriptions import ChannelBuffer, SubscriptionStore
@@ -6004,6 +6005,7 @@ class SessionManager:
         from ..config import load_config
 
         cloud_config = load_config()
+        phone_disabled = packaged_companion_disabled()
 
         def _relay_token() -> str:
             prof = self.secrets.get("relay:default") or {}
@@ -6015,10 +6017,11 @@ class SessionManager:
             from ..connectors.relay_client import RelayHub
 
             relay_hub = RelayHub(relay_ws_url, _relay_token)
-            relay_hub.register("mobile", self._on_mobile_frame)
+            if not phone_disabled:
+                relay_hub.register("mobile", self._on_mobile_frame)
         mobile_ws_url = getattr(cloud_config, "mobile_relay_ws_url", "") or None
         mobile_relay_hub = None
-        if mobile_ws_url:
+        if mobile_ws_url and not phone_disabled:
             from ..connectors.relay_client import RelayHub
 
             mobile_relay_hub = RelayHub(mobile_ws_url, self._mobile_relay_token)
@@ -7141,6 +7144,8 @@ class SessionManager:
     def _outbound_hub(self) -> Any:
         """Where mobile frames go: the dedicated mobile relay socket when one is configured,
         else the shared Slack/GitHub socket (development and tests), else nothing."""
+        if packaged_companion_disabled():
+            return None
         return self._mobile_relay_hub or self._relay_hub
 
     def _mobile_relay_token(self) -> str:
@@ -7677,6 +7682,8 @@ class SessionManager:
         a way around gate 1 -- a hint registers nothing, resolves nothing, and every other kind
         still starts here.
         """
+        if packaged_companion_disabled():
+            return {"ok": False, "code": "companion_disabled"}
         kind = frame_text(frame, "kind") or ""
         # Phase 8: a sealed frame is opened *before* the ordinary gates, so everything below this
         # line still sees exactly the frame it has always seen. The open is what replaces the

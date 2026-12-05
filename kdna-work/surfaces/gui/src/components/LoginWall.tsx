@@ -16,11 +16,13 @@ export function LoginWall({
   onRescueEntered,
   onSkipLocal,
   cloudSignInEnabled = true,
+  phonePairingEnabled = true,
 }: {
   onEntered: (status: WallStatus, destination?: "phone") => void;
   onRescueEntered?: () => void;
   onSkipLocal?: () => void;
   cloudSignInEnabled?: boolean;
+  phonePairingEnabled?: boolean;
 }) {
   const { t } = useTranslation();
   const [rescue, setRescue] = useState(false);
@@ -100,10 +102,10 @@ export function LoginWall({
             connectPhone.current = false;
             onChoose(mode);
           }}
-          onConnectPhone={() => {
+          onConnectPhone={phonePairingEnabled ? () => {
             connectPhone.current = true;
             onChoose("login");
-          }}
+          } : undefined}
           onRescue={() => void openLocalAssets()}
           onSkipLocal={onSkipLocal}
           cloudSignInEnabled={cloudSignInEnabled}

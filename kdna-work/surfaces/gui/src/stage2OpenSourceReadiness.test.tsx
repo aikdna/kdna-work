@@ -360,7 +360,7 @@ describe("Phase C OSS asset hygiene, capabilities client, and legacy string purg
     expect(existsSync(path.resolve(__dirname, "assets/illustrations/line/gallery.html"))).toBe(false);
   });
 
-  it("getCapabilities() reads /v1/capabilities and falls back safely to OSS developer_only on 404", async () => {
+  it("getCapabilities() reads /v1/capabilities and hides phone pairing on 404", async () => {
     const fetchSpy = vi
       .fn()
       .mockResolvedValueOnce({

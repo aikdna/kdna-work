@@ -248,7 +248,7 @@ export function SettingsView({
         <section>
           <PanelHead title={tr("shell.settingsChannels")} sub={tr("shell.channelsSub")} />
           <ChannelsSection />
-          <div className="mt-6" ref={phoneSection} tabIndex={-1} role="region"
+          {companionEdge.state !== "disabled" && <div className="mt-6" ref={phoneSection} tabIndex={-1} role="region"
             aria-label={tr("mobilePairing.connectPhone")} data-testid="settings-connect-phone">
             {companionEdge.state === "ready" ? (
               <MobilePairingPanel
@@ -321,7 +321,7 @@ export function SettingsView({
                 )}
               </details>
             )}
-          </div>
+          </div>}
         </section>
       ) : tab === "models" ? (
         <section>

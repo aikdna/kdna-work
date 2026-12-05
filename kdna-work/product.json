@@ -7,6 +7,7 @@
   },
   "companionEdge": {
     "mode": "developer_only",
+    "packagedEnabled": false,
     "defaultEdgeMode": "sealed",
     "managedRelayUrl": null,
     "protocolDoc": "docs/protocols/companion-edge.md"
