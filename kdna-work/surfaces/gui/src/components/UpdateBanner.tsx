@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  applyUpdate,
+  applyUpdateResult,
   listenUpdater,
   type UpdateInfo,
 } from "../updates";
@@ -50,9 +50,9 @@ export function UpdateBanner() {
     running.current = true;
     setError(null);
     setPhase("downloading");
-    const ok = await applyUpdate();
-    if (!ok) {
-      setPhase("idle");
+    const result = await applyUpdateResult();
+    setPhase((current) => current === "restarting" ? current : "idle");
+    if (!result.ok) {
       setError(t("updates.updateFailed"));
     }
     running.current = false;
@@ -80,7 +80,7 @@ export function UpdateBanner() {
               ? ` · ${t("updates.installedRestarting")}`
               : ""}
       </div>
-      {error && <div className="text-[12px] text-danger mt-1">{error}</div>}
+      {error && <div className="text-[12px] text-danger mt-1" role="status">{error}</div>}
       <div className="flex items-center gap-3 mt-2">
         <button
           className="text-[12.5px] text-accent font-medium disabled:opacity-50"

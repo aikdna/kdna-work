@@ -113,14 +113,9 @@ export async function currentUpdateChannelResult(): Promise<UpdateChannelInfo | 
   return currentUpdateChannel();
 }
 
-/** Download (signature-verified) and install the available update. */
-export const applyUpdate = () => invoke<null>("apply_update");
-
 /**
- * Install, reporting whether it actually happened. `applyUpdate` returns `null` for both "the
- * shell did it" and "the invoke failed", so this one asks the shell directly and keeps the two
- * apart — the same reason `checkForUpdateResult` exists. The signature check runs inside Rust;
- * a failure here is a real failure and the user is told, not left watching a spinner.
+ * Install through the shell and preserve its error so the UI can offer a retry.
+ * The Rust updater verifies the publisher signature before replacing the app.
  */
 export async function applyUpdateResult(): Promise<{ ok: boolean; message?: string }> {
   const tauri = (globalThis as any).__TAURI__;

@@ -49,7 +49,7 @@ import { useThemePref } from "../theme";
 import { useTranslation } from "react-i18next";
 import { setLanguage, type Language } from "../i18n";
 import {
-  applyUpdate,
+  applyUpdateResult,
   checkForUpdateResult,
   currentUpdateChannel,
   type UpdateInfo,
@@ -853,8 +853,14 @@ function AppearanceSection() {
   };
   const installUpdate = async () => {
     setUpdateStatus("installing");
-    await applyUpdate();
-    setUpdateStatus("idle");
+    setUpdateFailure("");
+    const result = await applyUpdateResult();
+    if (!result.ok) {
+      setUpdateFailure(t("updates.updateFailed"));
+      setUpdateStatus("available");
+    } else {
+      setUpdateStatus("idle");
+    }
   };
 
   return (
@@ -977,7 +983,7 @@ function AppearanceSection() {
               {/* The raw reason rides along so the failure is never a dead end
                   (the full explanation lives in the 更新中心 surface). */}
               {updateFailure && (
-                <div className="text-caption text-faint break-all mt-t1">{updateFailure}</div>
+                <div className="text-caption text-faint break-all mt-t1" role="status">{updateFailure}</div>
               )}
               {updateStatus === "unavailable" && (
                 <span className="text-caption text-muted" role="status" data-testid="settings-update-unavailable">
