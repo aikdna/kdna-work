@@ -7335,15 +7335,17 @@ class SessionManager:
         """Bring the verified relay's short-lived QR image into the local WebView."""
         import base64
         import httpx
-        from ..edge.pairing import is_valid_pairing_id
+        from ..edge.pairing import classify_pairing_id, PAIRING_FORMAT_HEX32
 
         pairing_id = payload.get("pairing_id")
         expires_at = payload.get("expires_at")
         remote_image = payload.get("pairing_qr_url")
-        if not is_valid_pairing_id(pairing_id) or not isinstance(expires_at, str) or not isinstance(remote_image, str):
+        if (classify_pairing_id(pairing_id) != PAIRING_FORMAT_HEX32
+                or not isinstance(expires_at, str) or not isinstance(remote_image, str)):
             return None
         try:
-            remaining = (datetime.fromisoformat(expires_at) - datetime.now(timezone.utc)).total_seconds()
+            deadline = datetime.fromisoformat(expires_at)
+            remaining = (deadline - datetime.now(timezone.utc)).total_seconds()
             base = urlsplit(relay_url)
             target = urlsplit(remote_image)
             if (not 0 < remaining <= 600 or target.scheme != "https" or "@" in target.netloc
@@ -7358,7 +7360,7 @@ class SessionManager:
                         if len(image) + len(chunk) > 65_536:
                             return None
                         image.extend(chunk)
-            if not image.startswith(b"\x89PNG\r\n\x1a\n"):
+            if deadline <= datetime.now(timezone.utc) or not image.startswith(b"\x89PNG\r\n\x1a\n"):
                 return None
         except (httpx.HTTPError, ValueError, TypeError):
             return None

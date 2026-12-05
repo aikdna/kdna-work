@@ -105,6 +105,7 @@ export interface MobileDevicesSnapshot {
   ok?: boolean;
   devices: PairedMobileDevice[];
   pending_pairings: PendingPairingRequest[];
+  requires_verified_account?: boolean;
   relay_trust?: RelayTrustStatus;
   relay?: MobileRelayStatus;
   edge?: DesktopEdgeStatus;
@@ -118,6 +119,7 @@ export interface PairingCodeResponse {
   code?: string;
   expires_at?: string;
   expires_in?: number;
+  pairing_qr_image?: string;
   account_id?: string;
   relay_url?: string;
   origin?: "relay" | "local";
@@ -166,6 +168,9 @@ export async function getMobileDevicesSnapshot(): Promise<MobileDevicesSnapshot>
     ok: true,
     devices,
     pending_pairings: pendingPairings,
+    requires_verified_account: typeof data.requires_verified_account === "boolean"
+      ? data.requires_verified_account
+      : undefined,
     relay_trust:
       data.relay_trust && typeof data.relay_trust === "object"
         ? (data.relay_trust as RelayTrustStatus)
@@ -188,13 +193,17 @@ function normalizePairingCodeResponse(
   origin: "relay" | "local",
 ): PairingCodeResponse {
   const rawCode = typeof raw.code === "string" ? raw.code.trim() : "";
-  const ok = httpOk && raw.ok !== false && rawCode.length > 0;
+  const qrImage = origin === "relay" && typeof raw.pairing_qr_image === "string"
+    ? raw.pairing_qr_image
+    : undefined;
+  const ok = httpOk && raw.ok !== false && (rawCode.length > 0 || (raw.ok === true && Boolean(qrImage)));
   return {
     ok,
     pairing_id: typeof raw.pairing_id === "string" ? raw.pairing_id : undefined,
     code: ok && typeof raw.code === "string" ? raw.code : undefined,
     expires_at: typeof raw.expires_at === "string" ? raw.expires_at : undefined,
     expires_in: typeof raw.expires_in === "number" ? raw.expires_in : undefined,
+    pairing_qr_image: ok ? qrImage : undefined,
     account_id: typeof raw.account_id === "string" ? raw.account_id : undefined,
     relay_url: ok && origin === "relay" && typeof raw.relay_url === "string"
       ? raw.relay_url

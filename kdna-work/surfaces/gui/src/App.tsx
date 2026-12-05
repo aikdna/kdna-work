@@ -565,13 +565,17 @@ export function App() {
   // Which Settings section the full-page Settings surface opens on (§ Settings-as-page).
   const [settingsTab, setSettingsTab] = useState<SetTab>("appearance");
   const [settingsFromPhone, setSettingsFromPhone] = useState(false);
+  const [settingsFocusPhone, setSettingsFocusPhone] = useState(false);
+  const [pendingPhoneAccount, setPendingPhoneAccount] = useState<string | null>(null);
   const [modelSettingsDraft, setModelSettingsDraft] = useState<{ owner: string; sessionId: string }>();
   const openSettings = (
     tab: SetTab = "appearance",
     fromPhone = false,
+    options?: { focusPhone?: boolean },
   ) => {
     assistantModelSetup.discardReturn();
     setSettingsFromPhone(fromPhone);
+    setSettingsFocusPhone(options?.focusPhone === true);
     setModelSettingsDraft(undefined);
     setSettingsTab(tab);
     setSurface("settings");
@@ -3683,12 +3687,12 @@ export function App() {
           refreshSessions();
         } else if (scope === "devices") {
           announceDevicesChanged();
+        } else if (scope === "wall") {
+          announceWallChanged(true);
         }
         return;
       }
     },({reconnected})=>{
-        } else if (scope === "wall") {
-          announceWallChanged(true);
       if(!reconnected||accountAccess.current!==access)return;
       // Startup reconciliation happened while this viewer was disconnected. Re-read
       // durable project/attempt and Inbox facts through their existing, owner-bound listeners.
@@ -3796,6 +3800,16 @@ export function App() {
     // Route entry, not a polling loop; failures remain visible for explicit retry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accountReady, sessionRestoring, surface, assistant.snapshot?.context, assistant.snapshot?.identity?.id]);
+
+  // This destination belongs to the account that completed the welcome's phone flow.
+  useEffect(() => {
+    if (!pendingPhoneAccount || !accountReady || sessionRestoring || !uiReady || bootFinale || onboarding || assistantNeedsName) return;
+    setPendingPhoneAccount(null);
+    if (!wallStatusSnapshot?.signed_in || wallAccountSubject(wallStatusSnapshot) !== pendingPhoneAccount) return;
+    assistantNavigation.current += 1;
+    openSettings("channels", false, { focusPhone: true });
+  }, [pendingPhoneAccount, accountReady, sessionRestoring, uiReady, bootFinale, onboarding, assistantNeedsName, wallStatusSnapshot, openSettings]);
+
   // This doorway uses the real assistant identity; an ordinary task has no project tools.
   useEffect(() => {
     if (!accountReady || sessionRestoring || !projectAssistantSurface) return;
@@ -4472,10 +4486,11 @@ export function App() {
           setAssistantContext();
         }
       }}
-      onEntered={status => {
+      onEntered={(status, destination) => {
         if (status?.signed_in !== true || typeof status.enabled !== "boolean" || status.vault_unavailable) return;
         const identity = wallAccountSubject(status);
         if (wallIdentity.current && !identity) return;
+        if (destination === "phone" && identity) setPendingPhoneAccount(identity);
         const wallRequired = Boolean(status.wall_required ?? status.enabled);
         const fromLocal = !wallRequired && wallIdentity.current === "local:default";
         if (identity && wallIdentity.current && identity !== wallIdentity.current && !fromLocal) {
@@ -5156,6 +5171,7 @@ export function App() {
         <SettingsView
           key={settingsTab}
           initialTab={settingsTab}
+          focusPhone={settingsFocusPhone}
           returnAction={settingsReturnAction}
           companionEdge={productCapabilities.companion_edge}
           cloudIdentityEnabled={productCapabilities.cloud_identity.enabled}

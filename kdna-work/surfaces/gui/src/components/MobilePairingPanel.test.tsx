@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import i18n, { initI18n } from "../i18n";
 import { announceDevicesChanged, WALL_CHANGED } from "../api";
+import * as accountApi from "../api";
 import {
   connectMobileRelay,
   requestLocalPairingCode,
@@ -11,6 +12,18 @@ import {
 import { MobilePairingPanel, type MobilePairingApi } from "./MobilePairingPanel";
 
 initI18n();
+
+// A single-pixel PNG is enough to test the accepted transport and display. It is not a scannable pairing code.
+const pairingImage = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO9Z1uoAAAAASUVORK5CYII=";
+
+function mockCurrentAccount(overrides: Partial<accountApi.WallStatus> = {}) {
+  return vi.spyOn(accountApi, "wallStatus").mockResolvedValue({
+    enabled: false, auth_available: true, cloud_signin_enabled: true, signed_in: true,
+    user_id: "fixture-account", email: "p***@example.com", email_masked: "p***@example.com",
+    access_expires_at: 0, access_expired: false, offline: false,
+    ...overrides,
+  });
+}
 
 function makeSnapshot(overrides: Partial<MobileDevicesSnapshot> = {}): MobileDevicesSnapshot {
   return {
@@ -87,6 +100,7 @@ describe("MobilePairingPanel", () => {
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
   });
 
   it("enforces h2 (no h1), zero role=textbox inputs, never says 已连接, and shows stable fingerprint", async () => {
@@ -172,7 +186,7 @@ describe("MobilePairingPanel", () => {
         "伴侣设备配对与审批（Companion Edge · sealed/1）",
       );
       expect(screen.queryByTestId("mobile-relay-signin-card")).toBeNull();
-      expect(screen.queryByText("前往登录 KDNA ID")).toBeNull();
+      expect(screen.queryByText("登录 AIKDNA ID")).toBeNull();
       expect(container.textContent || "").not.toContain("内测");
       expect(container.textContent || "").not.toContain("aikdna iOS");
       expect(container.textContent || "").not.toContain("Private Beta");
@@ -220,6 +234,101 @@ describe("MobilePairingPanel", () => {
       .toBe("pairing-test-account");
     expect(screen.getByTestId("mobile-pairing-id").textContent).toBe("pair-relay-1");
     expect(api.requestLocalCode).not.toHaveBeenCalled();
+  });
+
+  it("does not issue a local fallback for account-bound pairing", async () => {
+    mockCurrentAccount();
+    const api = makeMockApi(makeSnapshot(), {
+      requestRelayCode: vi.fn(async () => ({
+        ok: false, origin: "relay" as const, error_code: "pairing_account_verification_required",
+      })),
+    });
+    render(<MobilePairingPanel api={api} cloudIdentityEnabled />);
+    fireEvent.click(await screen.findByTestId("mobile-generate-code-btn"));
+    await screen.findByText("暂时无法核验手机与电脑的 AIKDNA ID。请稍后再试。");
+    expect(api.requestLocalCode).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("mobile-pairing-code")).toBeNull();
+  });
+
+  it.each([
+    ["legacy code only", {}],
+    ["an external image", { pairing_qr_image: "https://relay.example.invalid/pair.png" }],
+    ["an unbound image", { pairing_id: undefined, pairing_qr_image: pairingImage }],
+    ["an expired image", { expires_at: "2025-01-01T00:00:00Z", pairing_qr_image: pairingImage }],
+  ])("keeps the current account and hides manual inputs with %s", async (_reason, payload) => {
+    mockCurrentAccount();
+    const api = makeMockApi(makeSnapshot({ requires_verified_account: true }), {
+      requestRelayCode: vi.fn(async () => ({
+        ok: true, origin: "relay" as const, code: "482910", pairing_id: "pair-relay-1",
+        relay_url: "https://relay.example.invalid", expires_at: new Date(Date.now() + 30_000).toISOString(),
+        ...payload,
+      })),
+    });
+    render(<MobilePairingPanel api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "使用同一账号配对" }));
+    expect((await screen.findByTestId("mobile-pairing-action-error")).textContent).toContain("暂时无法提供手机配对二维码");
+    expect(screen.getByTestId("mobile-pairing-account").textContent).toContain("p***@example.com");
+    expect(screen.queryByTestId("mobile-pairing-qr")).toBeNull();
+    expect(screen.queryByTestId("mobile-pairing-code")).toBeNull();
+    expect(screen.queryByTestId("desktop-identity-fingerprint")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(api.requestLocalCode).not.toHaveBeenCalled();
+  });
+
+  it("removes a relay-issued image after expiry or an account change", async () => {
+    mockCurrentAccount();
+    const deadline = Date.now() + 30_000;
+    const api = makeMockApi(makeSnapshot({ requires_verified_account: true }), {
+      requestRelayCode: vi.fn(async () => ({
+        ok: true, origin: "relay" as const, pairing_id: "pair-relay-1",
+        pairing_qr_image: pairingImage, expires_at: new Date(deadline).toISOString(),
+      })),
+    });
+    render(<MobilePairingPanel api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "使用同一账号配对" }));
+    expect((await screen.findByRole("img", { name: "手机配对二维码" })).getAttribute("src")).toBe(pairingImage);
+    expect(screen.queryByTestId("mobile-pairing-code")).toBeNull();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(deadline + 1);
+    expect(await screen.findByText("已过期，请重新生成", undefined, { timeout: 2_000 })).toBeTruthy();
+    expect(screen.queryByTestId("mobile-pairing-qr")).toBeNull();
+    clock.mockRestore();
+    fireEvent.click(screen.getByRole("button", { name: "使用同一账号配对" }));
+    await screen.findByRole("img", { name: "手机配对二维码" });
+    fireEvent(window, new Event(WALL_CHANGED));
+    expect(screen.queryByTestId("mobile-pairing-qr")).toBeNull();
+  });
+
+  it("shows only the current account’s devices and unpairs without signing the computer out", async () => {
+    mockCurrentAccount({ offline: true });
+    const one = { ...makeSnapshot().devices[0], account_id: "fixture-account" };
+    const unrelated = { ...one, device_id: "not-our-phone", display_name: "其他账号设备", account_id: "other-account" };
+    const snapshot = makeSnapshot({ requires_verified_account: true, devices: [one, unrelated] });
+    const api = makeMockApi(snapshot, {
+      getSnapshot: vi.fn().mockResolvedValueOnce(snapshot).mockResolvedValue({
+        ...snapshot, devices: [{ ...one, state: "revoked" }, unrelated],
+      }),
+    });
+    render(<MobilePairingPanel api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "解除配对" }));
+    expect(screen.getByText(/Work 会保持登录，你可以继续使用本地文件和资产/)).toBeTruthy();
+    expect(screen.queryByText("其他账号设备")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "确认解除配对" }));
+    expect(await screen.findByText("这台电脑已解除与该手机的配对。")).toBeTruthy();
+    expect(await screen.findByText("已解除配对")).toBeTruthy();
+    expect(screen.getByTestId("mobile-pairing-account").textContent).toContain("p***@example.com");
+    expect(api.revokeDevice).toHaveBeenCalledExactlyOnceWith(one.device_id);
+  });
+
+  it("keeps a successful QR-only relay response without a legacy six-digit code", async () => {
+    const payload = { ok: true, pairing_id: "pair-relay-1", expires_at: "2030-01-01T00:00:00Z", pairing_qr_image: pairingImage };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(payload))));
+    try {
+      const reply = await requestRelayPairingCode();
+      expect(reply).toMatchObject({ ...payload, origin: "relay" });
+      expect(reply.code).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("retries the verification message using the approved pairing", async () => {

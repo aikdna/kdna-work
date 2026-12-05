@@ -73,6 +73,15 @@
   color: var(--ink);
 }
 
+.mpp-pairing-qr {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-block: 12px;
+  background: white;
+  image-rendering: pixelated;
+}
+
 .mpp-fp-box {
   display: flex;
   align-items: center;

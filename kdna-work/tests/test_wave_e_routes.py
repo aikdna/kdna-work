@@ -882,6 +882,44 @@ def test_account_enabled_companion_pairing_requires_verified_relay_account(tmp_p
 
 
 @pytest.mark.asyncio
+async def test_managed_pairing_qr_stays_on_the_relay_and_honors_expiry(tmp_path, monkeypatch):
+    import base64
+    from datetime import datetime, timedelta, timezone
+
+    import httpx
+
+    manager = _make_manager(tmp_path, monkeypatch, data_dir=tmp_path / "invite", edge_mode=EDGE_MODE_SEALED)
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jk1sAAAAASUVORK5CYII=")
+    base = "https://relay.example.invalid"
+    invite = {"pairing_id": "a" * 32, "pairing_qr_url": base + "/invite/image",
+              "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=4)).isoformat()}
+    response = httpx.Response(200, content=png, headers={"Content-Type": "image/png"})
+    requests = []
+
+    def handler(request):
+        requests.append(str(request.url))
+        return response
+
+    original_client = httpx.AsyncClient
+
+    def client(**settings):
+        assert settings["follow_redirects"] is False
+        return original_client(transport=httpx.MockTransport(handler), **settings)
+
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    issued = await manager._verified_pairing_qr(base, invite)
+    assert issued["pairing_qr_image"] == "data:image/png;base64," + base64.b64encode(png).decode()
+    assert issued["pairing_id"] == invite["pairing_id"]
+    for rejected in ({"pairing_qr_url": "https://other.example.invalid/qr"},
+                     {"expires_at": "2000-01-01T00:00:00Z"}, {"pairing_id": "a" * 16}):
+        assert await manager._verified_pairing_qr(base, {**invite, **rejected}) is None
+    assert len(requests) == 1
+    response = httpx.Response(302, headers={"Location": "https://other.example.invalid/qr"})
+    assert await manager._verified_pairing_qr(base, invite) is None
+    assert requests == [invite["pairing_qr_url"]] * 2
+
+
+@pytest.mark.asyncio
 async def test_independent_work_session_revoke_unpair_and_reconnect(tmp_path, monkeypatch):
     from coworker import account_wall
     from coworker.tasks import STATE_CANCELLED, STATE_QUEUED, TASK_SOURCE_MOBILE, new_task_id

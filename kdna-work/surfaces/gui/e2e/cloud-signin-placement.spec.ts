@@ -8,7 +8,7 @@ async function openConnectors(page) {
   await openWorkTool(page, "nav-connectors");
 }
 
-test("the account row identifies local mode and offers optional KDNA ID access", async ({
+test("the account row identifies local mode and offers optional AIKDNA ID access", async ({
   page,
 }) => {
   await page.goto("/");
@@ -18,7 +18,7 @@ test("the account row identifies local mode and offers optional KDNA ID access",
 
   await row.click();
   await expect(page.getByTestId("account-menu")).toContainText("Local mode");
-  await expect(page.getByTestId("account-menu").getByRole("button", { name: "Sign in to KDNA ID (optional)" })).toBeVisible();
+  await expect(page.getByTestId("account-menu").getByRole("button", { name: "Sign in with AIKDNA ID (optional)" })).toBeVisible();
   await expect(
     page.getByTestId("account-menu").getByRole("button", { name: "Sign out" }),
   ).toHaveCount(0);

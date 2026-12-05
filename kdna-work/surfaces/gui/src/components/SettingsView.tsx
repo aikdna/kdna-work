@@ -148,6 +148,7 @@ const SET_TABS: { key: SetTab; labelKey: string; icon: "sliders" | "code" | "mic
 
 export function SettingsView({
   initialTab,
+  focusPhone,
   onOpenPersona,
   onCreateSkill,
   onOpenKdnaLibrary,
@@ -156,6 +157,7 @@ export function SettingsView({
   cloudIdentityEnabled = DEFAULT_PRODUCT_CAPABILITIES.cloud_identity.enabled,
 }: {
   initialTab?: SetTab;
+  focusPhone?: boolean;
   returnAction?: { label: string; onReturn: () => void };
   onOpenPersona?: (id: string) => void;
   // Skills doorway (SKILLS-SPEC §5.2): start a new conversation with the description
@@ -179,6 +181,10 @@ export function SettingsView({
       : "appearance";
   const [tab, setTab] = useState<SetTab>(wanted);
   const [devCompanionOpen, setDevCompanionOpen] = useState(false);
+  const phoneSection = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focusPhone && tab === "channels") phoneSection.current?.focus();
+  }, [focusPhone, tab]);
 
   return (
     <PageShell
@@ -242,7 +248,8 @@ export function SettingsView({
         <section>
           <PanelHead title={tr("shell.settingsChannels")} sub={tr("shell.channelsSub")} />
           <ChannelsSection />
-          <div className="mt-6">
+          <div className="mt-6" ref={phoneSection} tabIndex={-1} role="region"
+            aria-label={tr("mobilePairing.connectPhone")} data-testid="settings-connect-phone">
             {companionEdge.state === "ready" ? (
               <MobilePairingPanel
                 onOpenAccountSettings={cloudIdentityEnabled ? () => setTab("account") : undefined}
@@ -272,7 +279,7 @@ export function SettingsView({
                   )}
                 </div>
               </div>
-            ) : companionEdge.state === "unavailable" ? (
+            ) : companionEdge.state === "unavailable" || cloudIdentityEnabled ? (
               <div className={CARD + " p-4"} data-testid="companion-edge-unavailable-card" role="note">
                 <h2 className="text-body font-semibold text-ink">
                   {tr("mobilePairing.unavailableTitle")}

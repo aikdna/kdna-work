@@ -103,6 +103,7 @@ export function AccountSignIn({
   accountBase,
   accountUrls,
   renderEntry,
+  onDialogClosed,
 }: {
   onSignedIn: (status: WallStatus) => void;
   testId?: string;
@@ -113,6 +114,7 @@ export function AccountSignIn({
   accountBase?: string;
   accountUrls?: { domestic?: string; overseas?: string };
   renderEntry?: (open: (mode: AuthMode) => void) => ReactNode;
+  onDialogClosed?: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const lang: "zh" | "en" = i18n.language === "en" ? "en" : "zh";
@@ -1681,6 +1683,7 @@ export function AccountSignIn({
     switchMode(mode);
     dialogRef.current?.close?.();
     setDialogRequested(false);
+    onDialogClosed?.();
   };
   return <>
     {renderEntry(nextMode => {
