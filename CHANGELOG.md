@@ -5,6 +5,14 @@ All notable changes to KDNA Work will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.6] Preview
+
+### Fixed
+
+- Reduced the macOS arm64 installer size by ~54 MB (~155 MB uncompressed app) by excluding dev/browser test packages (`playwright`, `pytest`, `_pytest`) from the bundled sidecar and enforcing single-Node packaging gates (`_internal/kdna-native/bin/node` only).
+- Removed private host commit provenance from `surfaces/gui/vendor/kdna-reader-browser/source.json` and added automated public-surface anti-regression checks.
+- Backfilled the `[0.1.3]` changelog entry and unified public documentation and UI copy on `AIKDNA ID`.
+
 ## [0.1.5] Preview
 
 - Start when the request is complete and collect necessary clarification in one submission.
