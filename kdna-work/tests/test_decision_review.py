@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from coworker.decision_review import ReviewDraft, handoff, revised_surface, surface_from_text, verify_review
+from coworker.decision_review import CheckedDraft, ReviewDraft, handoff, revised_surface, surface_from_text, verify_review
 from coworker.web.decision_sources import SourceRead
 
 
@@ -557,3 +557,19 @@ def test_plain_comparisons_like_wind_force_survive_review_while_html_tags_stay_r
         "replacement": "12月8日 <script>alert(1)</script> 小雨",
     }]}), draft)
     assert not html_injection.complete
+
+
+def test_revised_surface_strips_secondary_reference_links_and_keeps_primary_links():
+    page = surface_from_text(
+        "<ul>"
+        "<li>来源：<a href='https://official.example/visit'>官网指南</a>、"
+        "<a href='https://zh.wikipedia.org/wiki/Harbor_Gallery'>维基百科</a></li>"
+        "<li><a href='https://en.wikipedia.org/wiki/Harbor_Gallery'>Wikipedia</a></li>"
+        "</ul>",
+        prefix="S-", path="plan.html",
+    )
+    checked = CheckedDraft({}, (), 0, 0, True)
+    revised = revised_surface(page, checked)
+    assert "official.example/visit" in revised
+    assert "wikipedia.org" not in revised
+    assert "<li></li>" not in revised

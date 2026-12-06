@@ -18,6 +18,15 @@ _DATE = re.compile(
     r"|(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)", re.IGNORECASE,
 )
 _CLOCK_TIME = re.compile(r"(?<!\d)(?:[01]?\d|2[0-3])[:：][0-5]\d(?!\d)")
+_CLOCK_RANGE = re.compile(
+    r"(?<!\d)(?:[01]?\d|2[0-3])[:：][0-5]\d\s*[-–—至到~]\s*(?:[01]?\d|2[0-3])[:：][0-5]\d(?!\d)"
+)
+_RECURRING_HOURS = re.compile(
+    r"\b(?:daily|every\s+day|weekdays?|weekends?|mon(?:days?)?|tue(?:s(?:days?)?)?|wed(?:nesdays?)?"
+    r"|thu(?:rs?(?:days?)?)?|fri(?:days?)?|sat(?:urdays?)?|sun(?:days?)?)\b"
+    r"|每天|每日|每周|平日|周末|(?:周|星期|礼拜)[一二三四五六日天]",
+    re.IGNORECASE,
+)
 _ACTION = re.compile(
     r"\b(?:go|visit|fly|leave|depart|arrive|board|book|reserve|pay|purchase|travel|tour|exhibitions?"
     r"|museums?|galleries?|venues?|flights?|trains?|appointments?)\b"
@@ -128,6 +137,7 @@ def _needs_evidence(text: str, context: str = "", *, label: bool = False) -> boo
         return bool(rule_value)
     return bool(
         _ACCESS_RULE.search(text) or _PRICE.search(text) or _OFFER.search(text)
+        or _CLOCK_RANGE.search(text) and _RECURRING_HOURS.search(text)
         or _TERM.search(text) and (access or _COST.search(text) or _REFUND.search(text))
         or _DATE.search(text) and (access or _ACTION.search(text))
         or _CONTEXTUAL_ACTION.search(text) and _DATE.search(context)

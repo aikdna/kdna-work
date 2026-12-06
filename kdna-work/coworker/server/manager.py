@@ -1321,6 +1321,8 @@ class SessionManager:
             # Reconnect Super Assistant to unified KDNA judgment consumption (Auto/Custom/Pure-LLM)
             # and read-only library discovery/load tools while keeping private project boundaries intact.
             engine.work_judgment_resolver = self.resolve_work_judgment
+            if agent_name == "cowork":
+                engine.work_artifact_review = True
             from ..tools.kdna import kdna_library_tools
 
             for tool_fn in kdna_library_tools(

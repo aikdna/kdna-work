@@ -105,6 +105,11 @@ _EXTERNAL_RULE = re.compile(
 )
 _BODY_END = re.compile(r"</body\s*>(?=\s*(?:</html\s*>)?\s*$)", re.IGNORECASE)
 _HTML_END = re.compile(r"</html\s*>\s*$", re.IGNORECASE)
+_HTML_ANCHOR = re.compile(
+    r"""(?P<sep>[、·,，]\s*)?<a\b[^>]*\bhref\s*=\s*["'](?P<url>https?://[^"']+)["'][^>]*>.*?</a>""",
+    re.IGNORECASE | re.DOTALL,
+)
+_MD_LINK = re.compile(r"""(?P<sep>[、·,，]\s*)?\[[^\]]+\]\((?P<url>https?://[^)\s]+)\)""")
 _OPAQUE_LINK = re.compile(r"(?:https?://|artifact:|\[[^\]]+\]\()", re.IGNORECASE)
 _HTML_TAG_RE = re.compile(r"</?[a-zA-Z!][^>]*>")
 _ASIDE = re.compile(r"（[^（）\n]+）|\([^()\n]+\)")
@@ -271,10 +276,31 @@ def bound_sources(rows: list[SourceRead]) -> dict[str, SourceRead]:
     return pack_sources(primary, max_chars=_MAX_SOURCE_CHARS)
 
 
+def _strip_secondary_links(text: str, *, html: bool) -> str:
+    pattern = _HTML_ANCHOR if html else _MD_LINK
+    removed = False
+
+    def _replace(match: re.Match[str]) -> str:
+        nonlocal removed
+        if is_secondary_reference(match.group("url")):
+            removed = True
+            return ""
+        return match.group(0)
+
+    cleaned = pattern.sub(_replace, text)
+    if not removed:
+        return text
+    cleaned = re.sub(r"([：:])\s*[、·,，]\s*", r"\1", cleaned)
+    if html:
+        cleaned = re.sub(r"<li\b[^>]*>\s*</li>\s*", "", cleaned, flags=re.IGNORECASE)
+    return cleaned
+
+
 def revised_surface(surface: DecisionSurface, review: CheckedDraft) -> str:
     changes = {block.id: review.replacements[block.id] for block in surface.blocks
                if block.id in review.replacements}
     text = render_changes(surface.text, surface.blocks, changes, html=surface.html) if changes else surface.text
+    text = _strip_secondary_links(text, html=surface.html)
     if not surface.path:
         return text
     sources = {source.url: source for block in surface.blocks for source in review.evidence.get(block.id, ())

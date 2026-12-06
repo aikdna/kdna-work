@@ -1089,6 +1089,7 @@ class TurnEngine:
         # Normal compaction can summarize it; lightweight clearing must not.
         self._tool_evidence_user: Optional[dict[str, Any]] = None
         self.reply_artifact_history = False
+        self.work_artifact_review = False
         self._work_artifact_review: Optional[_WorkArtifactReview] = None
         self._decision_draft: _decision_review.ReviewDraft | None = None
         self._decision_edit: tuple[ToolCall, WriteRecord, bytes] | None = None
@@ -1768,7 +1769,7 @@ class TurnEngine:
 
     # -- main loop --------------------------------------------------------------
     def _artifact_turn(self) -> Optional[dict[str, Any]]:
-        if not self.reply_artifact_history:
+        if not (self.reply_artifact_history or self.work_artifact_review):
             return None
         for message in reversed(self.messages):
             if message.get("role") == "user" and message.get("_artifact_steering") is not True:
@@ -1776,7 +1777,7 @@ class TurnEngine:
         return None
 
     def _work_artifact_review_enabled(self) -> bool:
-        return self.reply_artifact_history and getattr(self, "agent_name", None) == "cowork"
+        return (self.reply_artifact_history or self.work_artifact_review) and getattr(self, "agent_name", None) == "cowork"
 
     def _selected_work_artifact_turn(self) -> Optional[dict[str, Any]]:
         if not (self._work_artifact_review_enabled() and self.kdna_active):
@@ -1787,6 +1788,8 @@ class TurnEngine:
         return None
 
     def _mark_artifact_reply(self, message: dict[str, Any], *, write_step: int | None = None) -> str | None:
+        if not self.reply_artifact_history:
+            return None
         turn = self._artifact_turn()
         if turn is None or (write_step is None and turn.get("_artifact_write_uncertain")):
             return None
@@ -2442,7 +2445,7 @@ class TurnEngine:
             message["_ephemeral"] = True
         if soul_muted:
             message["_soul_muted"] = True
-        if self.reply_artifact_history and project_delivery is None:
+        if (self.reply_artifact_history or self.work_artifact_review) and project_delivery is None:
             message["_artifact_turn_id"] = uuid4().hex
         if project_delivery is not None:
             source_keys = {"source_turn_id", "project_id", "member_id", "source_session_id",

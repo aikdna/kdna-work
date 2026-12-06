@@ -194,3 +194,12 @@ def test_fixed_fare_in_heading_requires_check_while_budget_range_headings_stay_e
     )
     blocks = collect_blocks(page, html=True, prefix="p-")
     assert [block.text for block in blocks if block.requires_check] == ["第二天｜2元轮渡与江景漫步"]
+
+
+def test_recurring_daily_clock_ranges_require_check():
+    page = (
+        "<p>馆内咖啡厅/书店/餐厅每天 10:00–22:00。</p>"
+        "<p>预计 14:00–16:00 在附近散步休息。</p>"
+    )
+    blocks = collect_blocks(page, html=True, prefix="h-")
+    assert [block.text for block in blocks if block.requires_check] == ["馆内咖啡厅/书店/餐厅每天 10:00–22:00。"]

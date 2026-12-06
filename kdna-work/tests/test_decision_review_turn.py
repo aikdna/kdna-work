@@ -347,3 +347,60 @@ async def test_listing_names_or_a_specific_private_directory_remains_private(tmp
         assert engine.turn_private_data_reads
         assert engine._messages_have_private_data_read()
         assert not any("_empty_workspace_listing" in message for message in engine.messages)
+
+
+@pytest.mark.asyncio
+async def test_super_assistant_runs_decision_review_without_reply_artifact_history(tmp_path, monkeypatch, fetched_urls):
+    from pathlib import Path
+    from fastapi.testclient import TestClient
+    from coworker import account_wall
+    from coworker.assistant_access import request_lease
+    from coworker.server import create_app
+
+    monkeypatch.setenv("COWORKER_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(account_wall, "status", lambda: {"enabled": True, "signed_in": True, "user_id": "account-a"})
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    draft_html = "<p>Visit the East Branch on Thursday.</p>"
+    review_json = json.dumps({"checks": [
+        {"id": "R1", "status": "verified", "source_id": "S1", "quote": POSTED_RULE,
+         "replacement": "The East Branch is closed on Thursday."},
+        {"id": "F1-1", "status": "verified", "source_id": "S1", "quote": POSTED_RULE,
+         "replacement": "The East Branch is closed on Thursday."},
+    ]})
+    provider = ScriptedProvider([
+        _tool("official", "web_fetch", url=OPERATOR_URL),
+        _tool("save", "write_file", path="visit.html", content=draft_html, overwrite=True),
+        AssistantTurn(text="Visit the East Branch on Thursday."),
+        AssistantTurn(text=review_json),
+    ])
+    manager = SessionManager(
+        workspace=workspace, data_dir=tmp_path / "state", provider=provider,
+        model="local:fixture", mode=Mode.AUTO,
+    )
+    try:
+        client = TestClient(create_app(manager))
+        snap = client.get("/v1/super-assistant").json()
+        context = snap["context"]
+        if not snap["identity"]:
+            assert client.post("/v1/super-assistant", json={"name": "KDNA", "context": context}).status_code == 200
+        created = client.post("/v1/super-assistant/sessions", json={"context": context})
+        assert created.status_code == 200, created.text
+        session_id = created.json()["session_id"]
+        lease_token = request_lease.set(manager.assistant_access.authenticate(context))
+        try:
+            engine = manager.get_engine(session_id, agent="cowork")
+            session_ws = Path(engine.permissions.workspace_root)
+            assert engine.work_artifact_review is True
+            assert engine.reply_artifact_history is False
+            events = await _run(engine, "Should I visit the East Branch on Thursday?")
+            assert events[-1].type == EventType.TURN_END
+            assert fetched_urls == [OPERATOR_URL]
+            saved = (session_ws / "visit.html").read_text(encoding="utf-8")
+            assert "closed on Thursday" in saved
+            assert "Visit the East Branch" not in saved
+            assert not any("_artifact_reply" in msg for msg in engine.messages)
+        finally:
+            request_lease.reset(lease_token)
+    finally:
+        await manager.aclose()
