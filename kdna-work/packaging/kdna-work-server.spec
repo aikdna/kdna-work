@@ -203,7 +203,7 @@ a = Analysis(
     hiddenimports=hiddenimports,
     hookspath=[],
     runtime_hooks=[],
-    excludes=["tkinter", "matplotlib", "PyQt5", "PySide6", "telegram"]
+    excludes=["tkinter", "matplotlib", "PyQt5", "PySide6", "telegram", "playwright", "pytest", "_pytest"]
     + ([] if INCLUDE_EXPERIMENTAL else ["coworker.connectors.experimental"]),
     noarchive=False,
 )

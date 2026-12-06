@@ -3577,7 +3577,7 @@ export const en = {
     explain:
       "KDNA Work packages your methods, rules, examples and refusal standards into open judgment assets (.kdna) — so different models and agents keep working the way you do.",
     cta: "Download KDNA Work",
-    ctaNote: "Apache-2.0 open source · Bring your own API key or local Ollama · Optional KDNA ID",
+    ctaNote: "Apache-2.0 open source · Bring your own API key or local Ollama · Optional AIKDNA ID",
     audienceTitle: "Who it's for",
     audienceLine:
       "Built for creators, consultants and independent professionals with a mature method — your judgment shouldn't be re-taught every time; it should be captured and keep working.",

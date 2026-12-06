@@ -1,6 +1,5 @@
 {
-  "kind": "local-rehearsal-candidate",
-  "desktopHostCommit": "cb32b0a1ed76a19e2a9147ca7acd01e989a5d96a",
+  "kind": "published-public-sdk-bundle",
   "sdkSourceCommit": "955a98d961e0d4a548394d7204e519f48b77dbc2",
   "workSourceCommit": "49d5585e771500bba8c866863a07bc733d43c329",
   "publishedManifestSha256": "3015d7f49e8ed1c19b2c4fc8f6a42bd3ac0872529c4f7581eb1004df427611d2",

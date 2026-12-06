@@ -48,7 +48,7 @@ not a content store or a session viewer"）；在 sealed 模式下，中继仅�
 
 1. **本地服务端会话面**（已实现）：`/v1/projects/{id}/sessions…`，契约 `session-contract@1`。
 2. **外部中继通道**：仅转发 sealed frame，无法解密内容。
-3. **设备身份与权限（`KDNA ID`）**：跨设备配对与远程访问由 `KDNA ID` 身份与设备访问令牌约束；直读正文走桌面本地窄路。
+3. **设备身份与权限（`AIKDNA ID`）**：跨设备配对与远程访问由 `AIKDNA ID` 身份与设备访问令牌约束；直读正文走桌面本地窄路。
 4. **帧封装硬要求**（接入前必须逐条满足）：
    - **契约版本先协商**：设备与桌面在建立会话面之前互报 `session-contract@1`；不匹配即返回
      `CONTRACT_VERSION_MISMATCH`，**不允许在中继侧"翻译"版本**（避免中继演变成第二份语义）。

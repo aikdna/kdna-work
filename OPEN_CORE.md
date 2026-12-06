@@ -65,7 +65,7 @@ To fund sustained full-time engineering on the open protocol and desktop worksta
 | **KDNA Work Desktop (`aikdna/kdna-work`)** | **Apache-2.0** (Open Source) | Full local desktop AI workstation, Soul KDNA, Chat Channels (incl. pure-`httpx` Telegram in DMGs), `.kdna` Studio, 3D Reader, and Companion Edge server |
 | **Companion Edge Protocol (`sealed/1`)** | **Apache-2.0** (Open Spec & Implementation) | RFC 9180 HPKE end-to-end encrypted protocol usable with self-hosted relays, LAN direct mode, or third-party companion clients |
 | **`KDNA Reader` Native macOS Shell** | Free notarized binary (`aikdna/kdna-reader-releases`) | Lightweight standalone `.kdna` viewer (core pure-ESM reader modules are Apache-2.0 inside KDNA Work) |
-| **Optional Managed Companion Apps & Hosted Relay / Identity** | Separate Commercial Products / Services | Optional managed mobile companion, hosted zero-knowledge `sealed/1` relay, and `KDNA ID` cross-device identity overlays — never required to run KDNA Work locally |
+| **Optional Managed Companion Apps & Hosted Relay / Identity** | Separate Commercial Products / Services | Optional managed mobile companion, hosted zero-knowledge `sealed/1` relay, and `AIKDNA ID` cross-device identity overlays — never required to run KDNA Work locally |
 
 ---
 

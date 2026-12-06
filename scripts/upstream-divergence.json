@@ -94,7 +94,7 @@
     "coworker/web/providers.py": "477ac1ebfdbbc6e57215618db75e0181b187948fa9b5b858110e42e3529fd6ec",
     "coworker/web/tool.py": "aeb8d1d66808823e1ef991dc8273592f1f756470be918a0ae9af2b5eb0550b1a",
     "docs/config.example.toml": "dd61d341f72802049f62d9ebc2d6dcc6122cd5296d518e0ba983860bfba08ebf",
-    "packaging/build_dmg.sh": "582f996e90e1f8e4dcf26b18a8b4774be50ea413d952cfa49fc46bc971d68cbf",
+    "packaging/build_dmg.sh": "cb65aef5dfb9ca32ae4e6105729c4f255a3c7d67be73ba479e50b1be0b997776",
     "packaging/build_windows.ps1": "1976db541e7056a13a9261e883e3dd5cbef77df45b9851dd45351541e7ceee40",
     "packaging/dmg-background.png": "aeeaad95ddd1f805ab6444869c2377f637342d1eb0231c4b26cc4ca7f8dbeeb9",
     "packaging/dmg-background.tiff": "70353c00be17eb689ef42270e5425061c64f6b6256e38df81531636d04b9c044",

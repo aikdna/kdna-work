@@ -97,6 +97,29 @@ def _check_invitation_contents(resources: Path, archive: CArchiveReader, modules
         raise ValueError(f"Telegram SDK present in {len(matches)} archive or resource entries ({examples})")
 
 
+_FORBIDDEN_DEV_PACKAGES = ("playwright", "pytest", "_pytest")
+
+
+def _check_sidecar_hygiene(resources: Path, modules: set[str]) -> None:
+    sidecar = resources / "sidecar"
+    internal = sidecar / "_internal"
+    for pkg in _FORBIDDEN_DEV_PACKAGES:
+        if any(name == pkg or name.startswith(f"{pkg}.") for name in modules):
+            raise ValueError(f"Forbidden dev/browser package bundled in PYZ: {pkg}")
+        if (internal / pkg).exists():
+            raise ValueError(f"Forbidden dev/browser directory bundled in sidecar: _internal/{pkg}")
+    node_bins = sorted(
+        path.relative_to(sidecar).as_posix()
+        for path in sidecar.rglob("node")
+        if path.is_file()
+    )
+    if len(node_bins) > 1:
+        raise ValueError(f"Multiple Node.js binaries bundled in sidecar ({len(node_bins)}): {', '.join(node_bins)}")
+    unexpected_nodes = [rel for rel in node_bins if rel != "_internal/kdna-native/bin/node"]
+    if unexpected_nodes:
+        raise ValueError(f"Unexpected Node.js binary bundled in sidecar: {', '.join(unexpected_nodes)}")
+
+
 def check_macos_app(app: Path, *, profile: str = "invitation") -> None:
     resources = app / "Contents/Resources"
     archive = CArchiveReader(str(resources / "sidecar/kdna-work-server"))
@@ -106,6 +129,7 @@ def check_macos_app(app: Path, *, profile: str = "invitation") -> None:
             modules.update(archive.open_embedded_archive(name).toc)
     if not {"coworker.connectors.senders", "httpx"} <= modules:
         raise ValueError("The packaged Python archive or outbound sender is missing")
+    _check_sidecar_hygiene(resources, modules)
     if profile == "invitation":
         _check_invitation_contents(resources, archive, modules)
     _check_bundled_notices(resources, modules)

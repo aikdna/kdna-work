@@ -89,7 +89,7 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 | :--- | :--- | :--- | :--- | :--- |
 | **协议、CLI、Skills 与 MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | 永久免账号（100% 本地） | 开发者、CI 流水线及 Claude Code / Cursor / Codex 等 Agent 创作与加载 `.kdna` |
 | **KDNA Reader** | [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) | 免费 macOS 二进制 | 本地阅读零登录 | 原生 `.kdna` 阅读与 3D 双螺旋检视 |
-| **KDNA Work** *（本仓）* | [`aikdna/kdna-work`](https://github.com/aikdna/kdna-work) | **Apache-2.0** | **自带模型** · 单机可跳过登录；跨设备与权限能力使用 `KDNA ID` | 全开源本地桌面 AI 工作站：真实文件交付、`.kdna` 创作与内嵌阅读 |
+| **KDNA Work** *（本仓）* | [`aikdna/kdna-work`](https://github.com/aikdna/kdna-work) | **Apache-2.0** | **自带模型** · 单机可跳过登录；跨设备与权限能力使用 `AIKDNA ID` | 全开源本地桌面 AI 工作站：真实文件交付、`.kdna` 创作与内嵌阅读 |
 
 ---
 
@@ -97,7 +97,7 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 
 - **本地开源内核永不锁定（`Apache-2.0`）**：`.kdna` 开放格式与 KDNA Work 本地桌面端持续以 `Apache-2.0` 开源、零供应商锁定；单机使用无需注册账号，且零后台云端心跳。
 - **自带模型**：当前版本不附带免费 LLM 额度，也不售卖 token——直接接入你自己的模型 API Key 或本机 Ollama。
-- **可选 `KDNA ID` 与生态服务**：单机工作无需账号；**`KDNA ID`** 作为**权限控制与跨设备信息共享基础设施**，用于手机端 `aikdna` 配对、跨设备远程派活及后续跨设备共享能力。商业手机端与可选生态服务独立演进，绝不封闭本地开源使用。
+- **可选 `AIKDNA ID` 与生态服务**：单机工作无需账号；**`AIKDNA ID`** 作为**权限控制与跨设备信息共享基础设施**，用于手机端 `aikdna` 配对、跨设备远程派活及后续跨设备共享能力。商业手机端与可选生态服务独立演进，绝不封闭本地开源使用。
 
 完整说明请参阅 [`OPEN_CORE.md`](OPEN_CORE.md)。
 

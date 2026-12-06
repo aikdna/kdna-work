@@ -90,6 +90,7 @@ def test_spec_collects_notices_and_excludes_the_legacy_telegram_wheel(tmp_path, 
     })
     analysis = spec["a"]
     assert "telegram" in analysis.excludes
+    assert {"playwright", "pytest", "_pytest"} <= set(analysis.excludes)
     assert "telegram" not in collected
     assert "telegram.one" not in analysis.hiddenimports
     assert "slack_bolt.one" in analysis.hiddenimports
@@ -151,4 +152,31 @@ def test_final_app_requires_original_bundled_licenses(tmp_path, monkeypatch, cpy
         with pytest.raises(ValueError, match=rf"{distribution}.*{problem}"):
             check(app, profile=profile)
     else:
+        check(app, profile=profile)
+
+
+@pytest.mark.parametrize("profile", ["invitation", "full"])
+@pytest.mark.parametrize("defect", ["playwright_dir", "playwright_pyz", "pytest_pyz", "extra_node"])
+def test_final_app_rejects_playwright_pytest_and_extra_node_binaries(tmp_path, cpython_notice, profile, defect):
+    pytest.importorskip("PyInstaller.archive.readers")
+    check = runpy.run_path(str(PACKAGING / "check_macos_invitation.py"))["check_macos_app"]
+    modules = ["coworker.connectors.senders", "httpx"]
+    if defect == "playwright_pyz":
+        modules.append("playwright.sync_api")
+    if defect == "pytest_pyz":
+        modules.append("pytest")
+    app, sidecar = _app_with_python(tmp_path, modules, cpython_notice)
+    pinned_node = sidecar / "_internal/kdna-native/bin/node"
+    pinned_node.parent.mkdir(parents=True)
+    pinned_node.write_bytes(b"pinned-node")
+    if defect == "playwright_dir":
+        pw = sidecar / "_internal/playwright/driver/node"
+        pw.parent.mkdir(parents=True)
+        pw.write_bytes(b"extra-node")
+    if defect == "extra_node":
+        extra = sidecar / "_internal/other/bin/node"
+        extra.parent.mkdir(parents=True)
+        extra.write_bytes(b"extra-node")
+    expected = "Multiple Node.js binaries" if defect == "extra_node" else "Forbidden dev/browser"
+    with pytest.raises(ValueError, match=expected):
         check(app, profile=profile)

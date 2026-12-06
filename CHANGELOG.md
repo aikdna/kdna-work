@@ -22,6 +22,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unlock Soul KDNA. The Judgment Asset Library and everyday Work remain
   available while Soul KDNA is locked.
 
+## [0.1.3]
+
+### Added
+
+- In-app update checks under **Settings → Appearance → Check for updates** so
+  users can review future versions and confirm before installing.
+
+### Changed
+
+- Completed tasks automatically fold away their execution steps while keeping
+  every step expandable on demand.
+
 ## [0.1.2]
 
 The **KDNA Work** desktop source became public under Apache-2.0 on December 2,
