@@ -12,11 +12,12 @@ directly. Raw fetched text is NEVER handed to the model — it is counted honest
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import re
 import time
 from typing import Any, Callable, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from ..secrets import SecretStore
 from .fetch import make_web_fetch_tool
@@ -159,11 +160,24 @@ def make_research_tool(
         errors: list[dict[str, Any]] = []
         raw_chars = 0
         used_proxy_tun = False
-        for r in results:
-            url = r.get("url")
-            if not url:
-                continue
-            fres = fetch(url)
+        url_rows = [(idx, r, r.get("url")) for idx, r in enumerate(results) if r.get("url")]
+
+        def _fetch_one(item: tuple[int, dict[str, Any], str]) -> tuple[int, dict[str, Any], str, dict[str, Any]]:
+            idx, row, url = item
+            try:
+                fres = fetch(url)
+            except Exception as exc:  # noqa: BLE001
+                fres = {"error": str(exc)}
+            return idx, row, url, fres
+
+        if len(url_rows) <= 1:
+            fetch_outcomes = [_fetch_one(item) for item in url_rows]
+        else:
+            max_workers = min(5, len(url_rows))
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                fetch_outcomes = list(pool.map(_fetch_one, url_rows))
+
+        for _idx, r, url, fres in fetch_outcomes:
             if "error" in fres:
                 errors.append({"url": url, "reason": fres["error"]})
                 continue

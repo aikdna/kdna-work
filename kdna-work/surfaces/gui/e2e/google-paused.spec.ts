@@ -57,9 +57,9 @@ test("local mode keeps connected Gmail accounts manageable", async ({ page }) =>
   await serveGmail(page, {
     connected: true,
     enabled: true,
-    account: "rohit@gmail.com",
+    account: "alice@example.com",
     accounts: [
-      { email: "rohit@gmail.com", default: true, managed: true, scopes: "gmail", needs_reauth: false },
+      { email: "alice@example.com", default: true, managed: true, scopes: "gmail", needs_reauth: false },
     ],
     filters: { senders: [], labels: [] },
   });
@@ -68,5 +68,5 @@ test("local mode keeps connected Gmail accounts manageable", async ({ page }) =>
   await expect(page.getByTestId("gmail-detail")).toBeVisible();
 
   await expect(page.getByTestId("add-account-btn")).toHaveCount(0);
-  await expect(page.getByTestId("gmail-account-rohit@gmail.com")).toContainText("Default");
+  await expect(page.getByTestId("gmail-account-alice@example.com")).toContainText("Default");
 });

@@ -6986,10 +6986,10 @@ class SessionManager:
         )
 
     def _wall_account_id(self) -> str:
-        """The KDNA ID account this desktop is currently signed in as, or "" when unsigned-in.
+        """The AIKDNA ID account this desktop is currently signed in as, or "" when unsigned-in.
 
         Works identically in optional-login mode and required-wall mode: whenever
-        a user opts in and signs in to KDNA ID, paired devices and relay calls
+        a user opts in and signs in to AIKDNA ID, paired devices and relay calls
         bind to their verified ``user_id``.
         """
         try:
@@ -7343,12 +7343,12 @@ class SessionManager:
         """Bring the verified relay's short-lived QR image into the local WebView."""
         import base64
         import httpx
-        from ..edge.pairing import classify_pairing_id, PAIRING_FORMAT_HEX32
+        from ..edge.pairing import is_valid_pairing_id
 
         pairing_id = payload.get("pairing_id")
         expires_at = payload.get("expires_at")
         remote_image = payload.get("pairing_qr_url")
-        if (classify_pairing_id(pairing_id) != PAIRING_FORMAT_HEX32
+        if (not is_valid_pairing_id(pairing_id)
                 or not isinstance(expires_at, str) or not isinstance(remote_image, str)):
             return None
         try:
@@ -7605,6 +7605,7 @@ class SessionManager:
             device_revoked_frame(str(device_id or ""), reason=reason),
             dedup_key=f"device_revoked|{device_id}|{device.get('revoked_at', '')}",
         )
+        http_notice = await self._revoke_device_over_http(str(device_id or ""), reason=reason)
         self._record_inbox_audit(
             action="revoke",
             device_id=str(device_id or ""),
@@ -7614,7 +7615,68 @@ class SessionManager:
             reason=str(reason or ""),
         )
         self.notify_data_changed("devices")
-        return {**out, "voided_deliveries": voided, "cloud_notice": record.to_dict()}
+        return {
+            **out,
+            "voided_deliveries": voided,
+            "cloud_notice": record.to_dict(),
+            "cloud_http_notice": http_notice,
+        }
+
+    async def _revoke_device_over_http(
+        self,
+        device_id: str,
+        *,
+        reason: str = "",
+        retry_delays: tuple[float, ...] = (0.0, 0.25, 0.75),
+        timeout: float = 3.0,
+    ) -> dict[str, Any]:
+        """Best-effort retryable HTTP ``POST /devices/{device_id}/revoke`` (Contract B §4.3).
+
+        Ensures relay revocation succeeds even if the WS socket is transiently reconnecting,
+        while never blocking or rolling back local desktop revocation.
+        """
+        base = self._relay_base()
+        if not base or not device_id:
+            return {"ok": False, "code": "unwired", "status": 0, "attempts": 0}
+        path = f"/devices/{quote(device_id, safe='')}/revoke"
+        payload = {"reason": str(reason or "").strip()[:128]}
+        last_status = 0
+        last_body: dict[str, Any] = {}
+        attempts = 0
+        for delay in retry_delays:
+            if delay > 0:
+                await asyncio.sleep(delay)
+            attempts += 1
+            try:
+                status, body = await asyncio.to_thread(
+                    self._relay_http,
+                    path,
+                    payload=payload,
+                    timeout=timeout,
+                    base=base,
+                )
+            except Exception as exc:  # noqa: BLE001 — never block local revocation
+                status, body = 0, {"ok": False, "code": "unreachable", "error": str(exc)[:180]}
+            last_status = int(status)
+            last_body = body if isinstance(body, dict) else {}
+            if last_status == 200 and last_body.get("ok") is True:
+                return {"ok": True, "status": last_status, "attempts": attempts, "body": last_body}
+            if 400 <= last_status < 500:
+                # Non-retryable client/terminal response (e.g. 404 unknown_device, 401/403).
+                return {
+                    "ok": False,
+                    "code": str(last_body.get("code") or "refused"),
+                    "status": last_status,
+                    "attempts": attempts,
+                    "body": last_body,
+                }
+        return {
+            "ok": False,
+            "code": str(last_body.get("code") or "unreachable"),
+            "status": last_status,
+            "attempts": attempts,
+            "body": last_body,
+        }
 
     def _void_undelivered_mobile_deliveries(self, device_id: str) -> int:
         """Mark that device's un-delivered mobile deliveries as void (they will never be sent).

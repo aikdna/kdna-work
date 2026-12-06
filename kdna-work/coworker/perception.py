@@ -33,7 +33,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from aisuite.agents import ToolMetadata, tool
+from coworker.tools.schema import ToolMetadata, tool
 
 _PNG_SIG = b"\x89PNG\r\n\x1a\n"
 

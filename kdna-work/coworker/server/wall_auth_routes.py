@@ -73,7 +73,7 @@ def _cloud_signin_gate() -> JSONResponse | None:
             {
                 "ok": False,
                 "code": "cloud_signin_disabled",
-                "message": "KDNA ID cloud sign-in is currently paused. Continue in local mode or enable KDNWORK_CLOUD_SIGNIN_ENABLED=1.",
+                "message": "AIKDNA ID cloud sign-in is currently paused. Continue in local mode or enable KDNWORK_CLOUD_SIGNIN_ENABLED=1.",
             },
             status_code=503,
             headers=_NO_STORE_HEADERS,

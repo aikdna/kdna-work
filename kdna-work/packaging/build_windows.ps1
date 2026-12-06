@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
   Build the Coworker Windows desktop app + NSIS (.exe) and MSI installers.
@@ -27,9 +27,18 @@
 [CmdletBinding()]
 param(
     # Which installer bundles to produce. Both by default.
-    [string]$Bundles = "nsis,msi"
+    [string]$Bundles = "nsis,msi",
+    # Optional path to a verified pinned KDNA native runtime (falls back to COWORKER_KDNA_NATIVE_BUNDLE).
+    [string]$NativeBundle = ""
 )
 $ErrorActionPreference = "Stop"
+
+if ($NativeBundle) {
+    $env:COWORKER_KDNA_NATIVE_BUNDLE = (Resolve-Path $NativeBundle).Path
+}
+if ($env:COWORKER_KDNA_NATIVE_REQUIRED -eq "1" -and -not $env:COWORKER_KDNA_NATIVE_BUNDLE) {
+    throw "KDNA_NATIVE_BUNDLE_REQUIRED: set COWORKER_KDNA_NATIVE_BUNDLE or pass -NativeBundle"
+}
 
 $Here     = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Platform = Split-Path -Parent $Here
@@ -80,6 +89,25 @@ if (Test-Path $Dst) { Remove-Item -Recurse -Force $Dst }
 Remove-Item -Force (Join-Path $BinDir "kdna-work-server-$Triple.exe") -ErrorAction SilentlyContinue
 Copy-Item -Recurse -Force $Src $Dst
 Write-Host "    -> $Dst"
+
+# Sidecar hygiene hard gate: reject dev/test packages and duplicate Node.js runtimes.
+foreach ($forbidden in @("playwright", "pytest", "_pytest")) {
+    $forbiddenPath = Join-Path $Dst "_internal\$forbidden"
+    if (Test-Path $forbiddenPath) {
+        throw "SIDECAR_HYGIENE_FAILED: forbidden _internal\$forbidden found in staged sidecar"
+    }
+}
+$nodeBins = @(Get-ChildItem -Path $Dst -Recurse -File -Filter "node.exe" | Sort-Object FullName)
+$expectedNode = Join-Path $Dst "_internal\kdna-native\bin\node.exe"
+if ($env:COWORKER_KDNA_NATIVE_BUNDLE) {
+    if ($nodeBins.Count -ne 1 -or $nodeBins[0].FullName -ne $expectedNode) {
+        $found = ($nodeBins | ForEach-Object { $_.FullName }) -join ", "
+        throw "SIDECAR_HYGIENE_FAILED: expected exactly 1 node.exe at $expectedNode, found $($nodeBins.Count): $found"
+    }
+} elseif ($nodeBins.Count -gt 1) {
+    $found = ($nodeBins | ForEach-Object { $_.FullName }) -join ", "
+    throw "SIDECAR_HYGIENE_FAILED: expected at most 1 node.exe, found $($nodeBins.Count): $found"
+}
 
 Write-Host "==> [3/3] tauri build (--bundles $Bundles)" -ForegroundColor Cyan
 # Auto-update artifacts (NSIS setup .exe + minisign .sig): produced only when the updater

@@ -11,7 +11,6 @@ submit it.
 
 Third-party components retain their original licenses (see [NOTICE](NOTICE)):
 - `kdna-work/LICENSE` — OpenWorker upstream MIT License (do not remove or relicense).
-- `vendor/kdna-python-sdk/LICENSE` — KDNA Python Core (Apache-2.0).
 - `kdna-work/surfaces/gui/src/fonts/OFL.txt` — Manrope font (SIL OFL-1.1).
 
 Please also review [TRADEMARK.md](TRADEMARK.md), [SECURITY.md](SECURITY.md),
@@ -33,7 +32,7 @@ Please also review [TRADEMARK.md](TRADEMARK.md), [SECURITY.md](SECURITY.md),
 │   │   ├── connectors/             # Feishu WS, pure-httpx Telegram poll, Slack Socket Mode, 8-char pairing
 │   │   ├── edge/                   # Open RFC 9180 HPKE Companion Edge (sealed/1) implementation
 │   │   ├── tools/                  # Container 0.6.0 KDNA wrappers, Office, files, shell, browser
-│   │   └── data/samples/           # Single authoritative copy of bundled KDNA Whitepaper 1.0.2
+│   │   └── data/samples/           # Single authoritative copy of bundled KDNA Whitepaper 2.1.0
 │   ├── tests/                      # Backend pytest suite
 │   ├── surfaces/gui/
 │   │   ├── src/                    # React + Vite + TypeScript frontend & locales/{zh,en}.ts
@@ -41,7 +40,6 @@ Please also review [TRADEMARK.md](TRADEMARK.md), [SECURITY.md](SECURITY.md),
 │   │   └── src-tauri/              # Tauri Rust shell (lib.rs, kdna_file_io.rs, tauri.conf.json)
 │   ├── stt/                        # Offline local speech-to-text Rust crate (kdnawork-stt)
 │   └── packaging/                  # PyInstaller spec (pure-httpx Telegram, zero LGPL) & DMG scripts
-├── vendor/kdna-python-sdk/         # In-process KDNA Python Core (Apache-2.0)
 ├── docs/                           # Architecture, configuration, channels, & protocols/companion-edge.md
 ├── e2e-workspace/                  # Offline end-to-end verification scripts
 ├── scripts/                        # Neutrality, public-surface, i18n, contract, and reader-sync gates
@@ -69,7 +67,7 @@ bash scripts/setup_dev.sh
 ```
 
 This creates a single `.venv/` at the repository root, installs
-`kdna-work[dev,messaging,bedrock]` and `vendor/kdna-python-sdk[argon2]`, and
+`kdna-work[dev,messaging,bedrock]` and the locked native `@aikdna/kdna-cli` runtime, and
 installs GUI dependencies in `kdna-work/surfaces/gui/`.
 
 ### Running Locally

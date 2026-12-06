@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 import pytest
 from fastapi.testclient import TestClient
 
@@ -911,7 +911,9 @@ async def test_managed_pairing_qr_stays_on_the_relay_and_honors_expiry(tmp_path,
     assert issued["pairing_qr_image"] == "data:image/png;base64," + base64.b64encode(png).decode()
     assert issued["pairing_id"] == invite["pairing_id"]
     for rejected in ({"pairing_qr_url": "https://other.example.invalid/qr"},
-                     {"expires_at": "2000-01-01T00:00:00Z"}, {"pairing_id": "a" * 16}):
+                     {"expires_at": "2000-01-01T00:00:00Z"},
+                     {"pairing_id": "a" * 8},
+                     {"pairing_id": "!" * 16}):
         assert await manager._verified_pairing_qr(base, {**invite, **rejected}) is None
     assert len(requests) == 1
     response = httpx.Response(302, headers={"Location": "https://other.example.invalid/qr"})
@@ -1045,7 +1047,7 @@ def test_e4_devices_plain_and_sealed_identity_persistence_and_relay_routes(
         assert "ring" not in body["edge"]
         assert not (plain_data / IDENTITY_KEY_FILENAME).exists()
 
-        # Signed-out optional mode gates cross-device relay routes behind KDNA ID
+        # Signed-out optional mode gates cross-device relay routes behind AIKDNA ID
         r_pair_anon = client.post("/v1/devices/relay-pairing-code", headers=AUTH_HEADERS, json={})
         assert r_pair_anon.status_code == 401
         assert r_pair_anon.json()["code"] == "sign_in_required_for_relay"

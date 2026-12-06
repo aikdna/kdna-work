@@ -51,18 +51,21 @@ CATALOG_FETCH_TIMEOUT_SECONDS = 15
 EXEMPLAR_DOWNLOAD_TIMEOUT_SECONDS = 45
 
 ALLOWED_EXEMPLAR_URL_PREFIXES = (
+    "https://dl.aikdna.com/whitepaper/",
+    "https://dl.aikdna.com/exemplars/",
+    "https://dl.aikdna.com/library/",
     "https://aikdna.com/downloads/exemplars/v1/",
     "https://aikdna.com/downloads/library/v1/",
     "https://aikdna.com/downloads/whitepaper/",
     "https://github.com/aikdna/kdna-assets/releases/download/",
 )
 
-WHITEPAPER_ZH_FILENAME = "kdna-whitepaper-1.0.2.zh-CN.kdna"
-WHITEPAPER_EN_FILENAME = "kdna-whitepaper-1.0.2.en.kdna"
-WHITEPAPER_ZH_SHA256 = "e344944a53f8d4bb2ca40a8d42bcd3c104e3067bfa92dce99e327cbc5aed40aa"
-WHITEPAPER_EN_SHA256 = "6da515820eed210508d72a4ddbf68f7052cb180afe592c64e85e9a3fbb60c49e"
-WHITEPAPER_ZH_BYTES = 2_725_359
-WHITEPAPER_EN_BYTES = 2_843_386
+WHITEPAPER_ZH_FILENAME = "kdna-whitepaper-2.1.0.zh-CN.kdna"
+WHITEPAPER_EN_FILENAME = "kdna-whitepaper-2.1.0.en.kdna"
+WHITEPAPER_ZH_SHA256 = "d62152e349ead0380d2becaac28a70cab787623e8f57daab984d650355d2ed24"
+WHITEPAPER_EN_SHA256 = "16fce819610990dfb9a01000804ca241728098878120cfe6d9f90adc35640c3b"
+WHITEPAPER_ZH_BYTES = 3_983_067
+WHITEPAPER_EN_BYTES = 4_056_299
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -72,13 +75,13 @@ ENCYCLOPEDIA_EDITIONS: dict[str, dict[str, Any]] = {
         "slug": "kdna-whitepaper",
         "workSlug": "kdna-whitepaper",
         "asset_id": "asset:kdna-whitepaper",
-        "version": "1.0.2",
+        "version": "2.1.0",
         "language": "zh-CN",
         "title": "KDNA 白皮书",
         "titleEn": "KDNA Whitepaper (Chinese)",
         "author": "张零",
         "license": "CC-BY-4.0",
-        "judgmentCount": 45,
+        "judgmentCount": 40,
         "fileName": WHITEPAPER_ZH_FILENAME,
         "bytes": WHITEPAPER_ZH_BYTES,
         "sha256": WHITEPAPER_ZH_SHA256,
@@ -89,13 +92,13 @@ ENCYCLOPEDIA_EDITIONS: dict[str, dict[str, Any]] = {
         "slug": "kdna-whitepaper-en",
         "workSlug": "kdna-whitepaper",
         "asset_id": "asset:kdna-whitepaper",
-        "version": "1.0.2",
+        "version": "2.1.0",
         "language": "en",
         "title": "KDNA Whitepaper",
         "titleEn": "KDNA Whitepaper (English)",
         "author": "Zhang Ling",
         "license": "CC-BY-4.0",
-        "judgmentCount": 45,
+        "judgmentCount": 40,
         "fileName": WHITEPAPER_EN_FILENAME,
         "bytes": WHITEPAPER_EN_BYTES,
         "sha256": WHITEPAPER_EN_SHA256,
@@ -136,20 +139,21 @@ def find_bundled_encyclopedia_file(language_or_slug: str = "zh-CN") -> tuple[Opt
 def _bundled_catalog_document() -> dict[str, Any]:
     """Bundled-first ``kdna.library.catalog/2.0.0`` document.
 
-    Follows RL-01: built-in starter is bilingual KDNA Whitepaper 1.0.2 with
-    ``urls.domestic: null``; official Apache-2.0 exemplars download zero-login
-    from Cloudflare R2 or public GitHub Releases (never CN ECS).
+    Follows RL-01: built-in starter is bilingual KDNA Whitepaper 2.1.0 with
+    ``urls.domestic: null``; official exemplars and whitepaper editions
+    download zero-login from Cloudflare R2 (``dl.aikdna.com``) or public
+    GitHub Releases (never CN ECS).
     """
     return {
         "schema": CATALOG_SCHEMA,
-        "updatedAt": "2026-12-02T00:00:00Z",
+        "updatedAt": "2026-12-06T07:44:07Z",
         "works": [
             {
                 "workSlug": "kdna-whitepaper",
                 "workId": "asset:kdna-whitepaper",
-                "version": "1.0.2",
+                "version": "2.1.0",
                 "category": "official",
-                "judgmentCount": 45,
+                "judgmentCount": 40,
                 "license": "CC-BY-4.0",
                 "bundled": True,
                 "title": {"zh-CN": "KDNA 白皮书", "en": "KDNA Whitepaper"},
@@ -171,8 +175,8 @@ def _bundled_catalog_document() -> dict[str, Any]:
                         "sha256": WHITEPAPER_ZH_SHA256,
                         "urls": {
                             "domestic": None,
-                            "overseas": f"https://aikdna.com/downloads/library/v1/{WHITEPAPER_ZH_FILENAME}",
-                            "fallback": f"https://github.com/aikdna/kdna-assets/releases/download/kdna-whitepaper-1.0.2/{WHITEPAPER_ZH_FILENAME}",
+                            "overseas": f"https://dl.aikdna.com/whitepaper/2.1.0/{WHITEPAPER_ZH_FILENAME}",
+                            "fallback": f"https://github.com/aikdna/kdna-assets/releases/download/kdna-whitepaper-2.1.0/{WHITEPAPER_ZH_FILENAME}",
                         },
                     },
                     "en": {
@@ -183,8 +187,8 @@ def _bundled_catalog_document() -> dict[str, Any]:
                         "sha256": WHITEPAPER_EN_SHA256,
                         "urls": {
                             "domestic": None,
-                            "overseas": f"https://aikdna.com/downloads/library/v1/{WHITEPAPER_EN_FILENAME}",
-                            "fallback": f"https://github.com/aikdna/kdna-assets/releases/download/kdna-whitepaper-1.0.2/{WHITEPAPER_EN_FILENAME}",
+                            "overseas": f"https://dl.aikdna.com/whitepaper/2.1.0/{WHITEPAPER_EN_FILENAME}",
+                            "fallback": f"https://github.com/aikdna/kdna-assets/releases/download/kdna-whitepaper-2.1.0/{WHITEPAPER_EN_FILENAME}",
                         },
                     },
                 },
@@ -600,7 +604,7 @@ def register_library_routes(app, manager) -> None:
 
     # ------------------------------------------------------------------ #
     # GET /v1/library/encyclopedia — built-in bilingual KDNA Whitepaper
-    # v1.0.2 metadata (zero login, offline, SHA-256 verified)
+    # v2.1.0 metadata (zero login, offline, SHA-256 verified)
     # ------------------------------------------------------------------ #
     @app.get("/v1/library/encyclopedia")
     def library_encyclopedia(lang: str = "") -> dict[str, Any]:
@@ -637,7 +641,7 @@ def register_library_routes(app, manager) -> None:
             "ok": True,
             "workSlug": "kdna-whitepaper",
             "asset_id": "asset:kdna-whitepaper",
-            "version": "1.0.2",
+            "version": "2.1.0",
             "license": "CC-BY-4.0",
             "judgmentCount": 45,
             "bundled": True,

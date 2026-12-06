@@ -91,7 +91,7 @@ function PasswordEyeIcon({ revealed }: { revealed: boolean }) {
   );
 }
 
-/** Native KDNA ID registration & sign-in (aligned with KDNA Reader) with
+/** Native AIKDNA ID registration & sign-in (aligned with KDNA Reader) with
  *  automatic 428 / manual browser PKCE fallback and cancellable session polling. */
 export function AccountSignIn({
   onSignedIn,

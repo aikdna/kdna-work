@@ -32,7 +32,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 # Cap note content so a huge document can't flood the model context.
 _MAX_OUTPUT = 12_000

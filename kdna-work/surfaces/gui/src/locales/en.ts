@@ -3584,7 +3584,7 @@ export const en = {
     footerLocal: "Conversations and .kdna assets stay on your computer. When you connect a cloud model with your own key, that provider processes the task material you submit.",
     footerRights: "© 2026 AIKDNA",
   },
-  // Account surface (optional KDNA ID for permissions & cross-device sharing).
+  // Account surface (optional AIKDNA ID for permissions & cross-device sharing).
   account: {
     manage: "Profile and security",
     sessionGrace: "Offline activation",
@@ -3602,7 +3602,7 @@ export const en = {
     signOutFailed: "Could not sign out. Your current account and unsent work are kept. Please try again.",
     coreNeverLocked: "Local desktop features work without signing in, including BYO models, local Ollama, and creating, reading and exporting your own .kdna assets.",
   },
-  // Welcome / optional KDNA ID sign-in screen.
+  // Welcome / optional AIKDNA ID sign-in screen.
   wall: {
     welcomeBrand: "KDNA Work",
     welcomeCaption: "THOUGHT. JUDGMENT. TASTE.",

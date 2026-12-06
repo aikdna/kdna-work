@@ -38,7 +38,7 @@ from typing import Any, Iterable, Optional
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape as _xml_escape
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from ..office_preview import (
     MAX_ARCHIVE_BYTES,

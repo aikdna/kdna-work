@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 from typing import Any, Callable, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from ..secrets import SecretStore
 from .providers import (

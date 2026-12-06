@@ -45,8 +45,7 @@ from pathlib import Path
 
 _KDNA_WORK_ROOT = Path(__file__).resolve().parent.parent  # <checkout>/kdna-work
 _CHECKOUT_ROOT = _KDNA_WORK_ROOT.parent  # <checkout>
-_KDNA_SDK_ROOT = _CHECKOUT_ROOT / "vendor" / "kdna-python-sdk"
-_LOCAL_IMPORT_ROOTS = (_KDNA_WORK_ROOT, _KDNA_SDK_ROOT)
+_LOCAL_IMPORT_ROOTS = (_KDNA_WORK_ROOT,)
 _IMPORT_GUARD_MODE = os.environ.get("KDNWORK_IMPORT_GUARD", "fix").strip().lower()
 
 
@@ -92,7 +91,6 @@ if _IMPORT_GUARD_MODE != "assert-only":
 import coworker  # noqa: E402  (imported only after the path correction above)
 
 _assert_module_is_local("coworker", _KDNA_WORK_ROOT)
-_assert_module_is_local("kdna", _KDNA_SDK_ROOT)
 
 import pytest
 import pytest_asyncio

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from ..hooks import registry
 

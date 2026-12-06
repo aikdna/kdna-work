@@ -23,7 +23,7 @@ from coworker.server.manager import _write_asset_reference
 from coworker.tools.kdna_activation import KdnaActivationStore
 from coworker.tools.kdna_library import KdnaLibrary
 
-STANDIN = Path(__file__).resolve().parents[1] / "coworker" / "data" / "samples" / "kdna-whitepaper-1.0.2.zh-CN.kdna"
+STANDIN = Path(__file__).resolve().parents[1] / "coworker" / "data" / "samples" / "kdna-whitepaper-2.1.0.zh-CN.kdna"
 
 
 def _activate(workspace: Path) -> dict:

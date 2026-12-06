@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-import aisuite as ai
+from coworker.tools import schema as ai
 from coworker.engine import TurnEngine
 from coworker.sessions import SessionRecord
 from coworker.events import EventType

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "coworker"
-version = "0.1.7"
+version = "0.1.8"
 description = "Agent coworker platform — provider-agnostic agentic coworker runtime"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
@@ -16,9 +16,6 @@ dependencies = [
     "textual>=1.0",
     "fastapi>=0.110",
     "uvicorn[standard]>=0.27",
-    # aisuite (toolkits/tracing), pinned to the commit this repo was imported from;
-    # swap for a PyPI pin ("aisuite>=x.y") once the next aisuite release ships.
-    "aisuite @ git+https://github.com/andrewyng/aisuite.git@1b4bbf303ec21968230b1ec869a144d054e9b3c4",
     "docstring_parser",
     "pyyaml>=6",  # persona manifest frontmatter (YAML)
     "pydantic>=2",
@@ -32,6 +29,8 @@ dependencies = [
     # loopback callback (raw 500) instead of at install time. Declared = present.
     "keyring>=25",
     "cryptography>=43",  # pinned-public-key verification for signed offline identity
+    "cbor2>=5.6",  # legacy Container 0.1.0 inspection/migration helper (tools/kdna_legacy_container.py)
+    "argon2-cffi>=23.1",  # legacy Container 0.1.0 Argon2id password decryption (RFC-0018 R4.3)
 
     # PDF attachments for models without native PDF support (pdf_support.py):
     # pypdf = pure-python text extraction; pypdfium2 = page rasterization (BSD pdfium,

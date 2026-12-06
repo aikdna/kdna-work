@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from ..secrets import SecretStore
 from .base import parse_target

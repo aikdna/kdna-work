@@ -23,7 +23,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from ..engine import TurnEngine
 from ..subagents.core import EXHAUSTED, SubagentStore

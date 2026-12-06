@@ -131,9 +131,9 @@ def test_resolve_exact_trio(tmp_path, monkeypatch):
     binding = kdna_native.resolve_cli()
     assert binding["js"] == str(cli_js)
     assert (binding["cli_version"], binding["core_version"], binding["read_version"]) == (
-        "0.47.2",
-        "0.37.13",
-        "0.13.7",
+        "0.47.5",
+        "0.37.15",
+        "0.13.9",
     )
     assert binding["max_judgment_ids"] is None
 
@@ -161,6 +161,7 @@ def test_resolve_checks_the_nested_companion_loaded_by_node(tmp_path, monkeypatc
         ("0.43.2", "0.37.9", "0.13.3", 1),
         ("0.46.0", "0.37.11", "0.13.5", None),
         ("0.47.1", "0.37.12", "0.13.6", None),
+        ("0.47.2", "0.37.13", "0.13.7", None),
     ],
 )
 def test_previous_cli_versions_require_an_explicit_binding(tmp_path, monkeypatch, cli, core, read, max_ids):
@@ -174,7 +175,7 @@ def test_previous_cli_versions_require_an_explicit_binding(tmp_path, monkeypatch
     result = kdna_native.status()
     assert result["ok"] is False
     assert result["error"] == "KDNA_CLI_VERSION_MISMATCH"
-    assert result["detail"]["expected"] == "0.47.2"
+    assert result["detail"]["expected"] == "0.47.5"
 
 
 def test_read_passes_multiple_judgment_flags(tmp_path, monkeypatch):
@@ -431,7 +432,7 @@ def _asset(version: str) -> Path:
 @pytest.mark.parametrize(("filename", "count"), [
     ("kdna-human-writing-system-1.0.1.zh-CN.kdna", 22),
     ("kdna-code-review-system-1.0.2.zh-CN.kdna", 22),
-    ("kdna-whitepaper-1.0.2.zh-CN.kdna", 45),
+    ("kdna-whitepaper-2.1.0.zh-CN.kdna", 40),
 ])
 def test_real_release_asset_admission_and_multi_selection(tmp_path, monkeypatch, filename, count):
     from coworker.tools.kdna_library import KdnaLibrary
@@ -681,7 +682,33 @@ def test_real_0471_full_surface_draft_compact_section_assets_diff_review_protect
         compact=True,
     )
     assert compact["ok"] is True and compact["kind"] == "compact_view", compact
-    assert compact["compact"] == "kdna.read.compact/1"
+    assert compact["compact"] == "kdna.read.compact/1.2.0"
+    assert compact["loaded_judgment_ids"] == ["j:one"]
+
+    # overview & degrade floor & expand-target (0.47.5 surface)
+    ov = kdna_native.overview(str(kdna_a), budget=16000)
+    assert ov["ok"] is True and ov["kind"] == "overview", ov
+    assert ov["overview"] == "kdna.read.overview/1.0.0"
+    assert ov["artifact_digest"].startswith("sha256:")
+
+    too_small = kdna_native.read(
+        str(kdna_a),
+        "exact_selection",
+        selection={
+            "asset_id": "asset:native-surface-check",
+            "asset_version": "0.1.0",
+            "judgment_ids": ["j:one"],
+        },
+        view="body",
+        compact=True,
+        budget=120,
+        budget_strategy="degrade",
+    )
+    assert too_small["ok"] is False and too_small["error"] == "READ_BUDGET_INSUFFICIENT", too_small
+    assert isinstance((too_small.get("budget") or {}).get("floor_bytes"), str)
+
+    expanded = kdna_native.expand_target(str(kdna_a), "judgment:j:one", budget=16000)
+    assert expanded["ok"] is True and expanded["kind"] == "compact_view", expanded
 
     by_section = kdna_native.read(
         str(kdna_a),
@@ -705,6 +732,27 @@ def test_real_0471_full_surface_draft_compact_section_assets_diff_review_protect
     assert multi["ok"] is True and multi["kind"] == "multi_catalog", multi
     assert multi["asset_count"] == 2
 
+    # Persistent --session pool (single + multi-asset with artifact_digest disambiguation)
+    try:
+        sess_ov = kdna_native.session_read_overview(str(kdna_a), budget=16000)
+        assert sess_ov["ok"] is True and sess_ov["kind"] == "overview", sess_ov
+        sess_multi = kdna_native.session_read_catalog([str(kdna_a), str(kdna_b)])
+        assert sess_multi["ok"] is True and sess_multi["asset_count"] == 2, sess_multi
+        digest_b = sess_multi["assets"][1]["artifact_digest"]
+        sess_exact = kdna_native.session_read_exact(
+            [str(kdna_a), str(kdna_b)],
+            {
+                "asset_id": "asset:native-surface-check",
+                "asset_version": "0.2.0",
+                "judgment_ids": ["j:one"],
+            },
+            budget=16000,
+            artifact_digest=digest_b,
+        )
+        assert sess_exact["ok"] is True and sess_exact["asset"]["asset_version"] == "0.2.0", sess_exact
+    finally:
+        kdna_native.close_read_sessions()
+
     # diff
     diffed = kdna_native.diff(str(kdna_a), str(kdna_b))
     assert diffed["ok"] is True and diffed["diff"]["format"] == "kdna.diff/1", diffed
@@ -715,7 +763,7 @@ def test_real_0471_full_surface_draft_compact_section_assets_diff_review_protect
     rev_md = kdna_native.review(str(kdna_a), format="markdown")
     assert rev_md["ok"] is True and "Native surface check" in rev_md["content"], rev_md
 
-    # protect -> inspect --metadata -> unprotect (passphrase via isolated env, never argv)
+    # protect -> inspect --metadata -> read locked via --password-fd -> unprotect
     locked = tmp_path / "locked.kdna"
     prot = kdna_native.protect(str(kdna_a), str(locked), passphrase="local-test-passphrase")
     assert prot["ok"] is True and locked.is_file(), prot
@@ -723,6 +771,25 @@ def test_real_0471_full_surface_draft_compact_section_assets_diff_review_protect
     meta = kdna_native.inspect(str(locked), metadata=True)
     assert meta["ok"] is True and meta["status"] == "metadata_only" and meta["locked"] is True, meta
 
+    locked_ov = kdna_native.overview(str(locked), budget=16000, passphrase="local-test-passphrase")
+    assert locked_ov["ok"] is True and locked_ov["kind"] == "overview", locked_ov
+
     restored = tmp_path / "restored.kdna"
     unprot = kdna_native.unprotect(str(locked), str(restored), passphrase="local-test-passphrase")
     assert unprot["ok"] is True and restored.is_file(), unprot
+
+
+def test_password_transport_uses_fd_not_env_or_argv_on_posix():
+    if os.name == "nt":
+        pytest.skip("POSIX pipe fd transport test")
+    secret = "ultra-secret-passphrase-test"
+    with kdna_native._PasswordTransport() as pw:
+        pw.add(passphrase=secret)
+        assert pw.flags[0] == "--password-fd"
+        assert secret not in " ".join(pw.flags)
+        assert pw.extra_env == {}
+        assert len(pw.pass_fds) == 1
+        fd = pw.pass_fds[0]
+        assert fd >= 3
+        raw = os.read(fd, 4096).decode("utf-8")
+        assert raw == secret + "\n"

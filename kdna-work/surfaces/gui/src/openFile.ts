@@ -8,11 +8,12 @@
 // activation and library installation still remain explicit user actions.
 
 import type { ClaimedKdnaFile } from "./tauri";
+import { resolveTauriListen } from "./tauriBridge";
 
 export const MAX_KDNA_DROP_BYTES = 8 * 1024 * 1024;
 
 export function listenPendingOpenKdna(handler: (files: ClaimedKdnaFile[]) => void): () => void {
-  const listen = (globalThis as any).__TAURI__?.event?.listen;
+  const listen = resolveTauriListen();
   if (!listen) return () => {};
   let unlisten: (() => void) | undefined;
   listen("kdna:pending-open", (e: { payload?: unknown }) => {

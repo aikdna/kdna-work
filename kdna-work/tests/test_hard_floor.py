@@ -19,7 +19,7 @@ from __future__ import annotations
 import inspect
 import uuid
 
-import aisuite as ai
+from coworker.tools import schema as ai
 import pytest
 
 from coworker.permissions import Mode, PermissionEngine

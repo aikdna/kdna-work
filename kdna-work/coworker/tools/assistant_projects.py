@@ -11,7 +11,7 @@ import hashlib
 import threading
 import time
 
-from aisuite.agents import ToolMetadata, tool
+from coworker.tools.schema import ToolMetadata, tool
 
 from ..assistant_access import request_lease
 from ..assistant_workspace import AssistantWorkspace

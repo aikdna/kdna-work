@@ -3447,9 +3447,13 @@ class SoulKdnaService:
 
         header = (
             '<soul_kdna type="confirmed_personal_judgments">\n'
-            "Confirmed personal foundational judgments (read-only mirror; subordinate to the "
-            "current explicit user request and active Domain KDNA, superior to descriptive "
-            "<user_memory>; never cite Soul topics as Domain KDNA judgment IDs):\n"
+            "Confirmed personal foundational judgments (read-only mirror; authority order: "
+            "1. Current Explicit User Request > 2. Active Domain KDNA > 3. Confirmed <soul_kdna> > "
+            "4. Descriptive <user_memory>). If a personal judgment here conflicts with an active "
+            "Domain KDNA redline or boundary, surface the tension explicitly, brake on the Domain "
+            "KDNA boundary, and hand the final tradeoff to the user — never flatten either side "
+            "silently, never volunteer unrelated personal entries on unrelated turns, and never "
+            "cite Soul topics as Domain KDNA judgment IDs:\n"
         )
         footer = "\n</soul_kdna>"
         budget = max(240, int(max_chars)) - len(header) - len(footer)

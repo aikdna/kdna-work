@@ -380,7 +380,7 @@ def _engine_factory() -> Any:
             return _TOOL_PAYLOAD
 
         try:
-            from aisuite import ToolMetadata
+            from coworker.tools.schema import ToolMetadata
 
             registry.register(
                 read_notes,
@@ -516,7 +516,7 @@ def _real_engine_factory() -> Any:
             return _TOOL_PAYLOAD
 
         try:
-            from aisuite import ToolMetadata
+            from coworker.tools.schema import ToolMetadata
 
             engine.registry.register(
                 read_notes,

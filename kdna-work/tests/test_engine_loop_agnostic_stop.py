@@ -55,7 +55,7 @@ class _ScriptedProvider(ProviderClient):
 
 
 def _engine(tmp_path, provider) -> TurnEngine:
-    from aisuite.agents import ToolMetadata
+    from coworker.tools.schema import ToolMetadata
 
     registry = ToolRegistry()
 

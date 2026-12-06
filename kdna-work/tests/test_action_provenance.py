@@ -25,7 +25,7 @@ import asyncio
 import json
 from pathlib import Path
 
-import aisuite as ai
+from coworker.tools import schema as ai
 import pytest
 
 from coworker.engine import PermissionRequest, TurnEngine

@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import aisuite as ai
+from coworker.tools import schema as ai
 import pytest
 
 from coworker.permissions import Mode, PermissionEngine

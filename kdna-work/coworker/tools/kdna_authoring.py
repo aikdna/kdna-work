@@ -1,6 +1,6 @@
 """Work Studio draft & ``kdna.draft/1`` -> native Container 0.6.0 authoring contract.
 
-Supports two aligned creation paths backed strictly by ``@aikdna/kdna-cli@0.47.2``:
+Supports two aligned creation paths backed strictly by ``@aikdna/kdna-cli@0.47.5``:
 
 1. Direct ``kdna.draft/1`` compilation and creation via ``kdna create --draft``
    (``build_kdna_draft``, ``compile_kdna_draft``, ``create_from_kdna_draft``).
@@ -91,7 +91,7 @@ FORM_CAPABILITY = {
     "rule": "result_forming_rules",
 }
 
-# Official 16-term method role table aligned with @aikdna/kdna-cli@0.47.2
+# Official 16-term method role table aligned with @aikdna/kdna-cli@0.47.5
 # (docs/authoring-field-reference.md §6). Each entry is (required_roles, optional_roles).
 METHOD_ROLES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "analogy": (
@@ -2142,7 +2142,7 @@ def build_kdna_draft(
     choice: Optional[str] = None,
     now: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Build a canonical ``kdna.draft/1`` document for ``@aikdna/kdna-cli@0.47.2``.
+    """Build a canonical ``kdna.draft/1`` document for ``@aikdna/kdna-cli@0.47.5``.
 
     If ``draft`` is already a ``kdna.draft/1`` document, validates its ``asset.type``
     for Protocol Neutrality and returns a deep copy. Otherwise maps a Work Studio
@@ -2404,7 +2404,7 @@ def compile_kdna_draft(
     *,
     work_dir: Optional[str | Path] = None,
 ) -> dict[str, Any]:
-    """Compile a ``kdna.draft/1`` document via ``@aikdna/kdna-cli@0.47.2``."""
+    """Compile a ``kdna.draft/1`` document via ``@aikdna/kdna-cli@0.47.5``."""
     try:
         validated_doc = build_kdna_draft(draft_doc)
     except AuthoringError as exc:

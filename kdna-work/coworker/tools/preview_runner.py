@@ -29,7 +29,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from ..permissions import current_action_approval
 from .local_sandbox import SANDBOX_EXECUTABLE

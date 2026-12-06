@@ -41,46 +41,31 @@ import zlib
 from pathlib import Path
 from typing import Any, Optional
 
+from . import kdna_legacy_container as _legacy
 from . import kdna_native as _native
 
 # --------------------------------------------------------------------------- #
-# Python Core availability
+# Container backend availability
 # --------------------------------------------------------------------------- #
 
-_CORE_AVAILABLE: bool = False
+_CORE_AVAILABLE: bool = True
 _CORE_IMPORT_ERROR: str = ""
 
-try:
-    from kdna.core import (
-        read_layout_file,
-        validate_file,
-        plan_load_file,
-        load_file,
-        pack as core_pack,
-    )
-    _CORE_AVAILABLE = True
-except ImportError as exc:  # pragma: no cover
-    _CORE_IMPORT_ERROR = str(exc)
+read_layout_file = _legacy.read_layout_file
+validate_file = _legacy.validate_file
+plan_load_file = _legacy.plan_load_file
+load_file = _legacy.load_file
+core_pack = _legacy.pack
 
 
 def core_available() -> bool:
-    """Whether the KDNA Python Core is importable in this environment."""
+    """Whether legacy 0.1.0 container helpers are available alongside native CLI."""
     return _CORE_AVAILABLE
 
 
 def _core_version() -> Optional[str]:
-    """Best-effort installed version of the kdna Python Core package."""
-    try:
-        from importlib.metadata import version as _pkg_version
-
-        return _pkg_version("kdna")
-    except Exception:  # noqa: BLE001 — dist metadata may be absent
-        try:
-            import kdna
-
-            return getattr(kdna, "__version__", None)
-        except Exception:  # noqa: BLE001
-            return None
+    """Pinned KDNA Core version served by the native runtime."""
+    return _native.CORE_VERSION
 
 
 def core_status() -> dict[str, Any]:
@@ -1362,11 +1347,8 @@ def create(
         payload["reasoning"] = reasoning
 
     # --- Write source directory and pack ---
-    try:
-        from kdna.core.pack import build_checksums
-        from kdna.core.pack import pack as _pack_impl
-    except ImportError as exc:
-        return {"ok": False, "error": f"KDNA pack module unavailable: {exc}"}
+    build_checksums = _legacy.build_checksums
+    _pack_impl = _legacy.pack
 
     with tempfile.TemporaryDirectory(prefix="kdna-create-") as tmp:
         src = Path(tmp)

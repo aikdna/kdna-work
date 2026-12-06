@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 
-from aisuite.agents import ToolMetadata, tool
+from coworker.tools.schema import ToolMetadata, tool
 
 # How many questions one grouped call may carry (stepper chips get unreadable past this).
 MAX_GROUPED_QUESTIONS = 4

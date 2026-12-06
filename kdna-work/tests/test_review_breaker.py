@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-import aisuite as ai
+from coworker.tools import schema as ai
 import pytest
 
 from coworker.engine import ApprovalOutcome, TurnEngine

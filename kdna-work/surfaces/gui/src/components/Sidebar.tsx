@@ -407,7 +407,7 @@ export function Sidebar(props: Props) {
     () => (projects.overview ? deriveRailView(projects.overview) : null),
     [projects.overview],
   );
-  // The account row: optional KDNA ID identity. Refreshed on focus and menu open.
+  // The account row: optional AIKDNA ID identity. Refreshed on focus and menu open.
   const [wall, setWall] = useState<WallStatus | null>(null);
   const refreshWall = () => {
     wallStatus().then(setWall).catch(() => {});
@@ -611,7 +611,7 @@ export function Sidebar(props: Props) {
     </button>
   );
 
-  // Display identity for the account row: optional KDNA ID session when signed in,
+  // Display identity for the account row: optional AIKDNA ID session when signed in,
   // otherwise calm local-mode status.
   const wallSignedIn = !!((wall?.auth_available ?? wall?.enabled) && wall?.signed_in);
   const signedIn = wallSignedIn;

@@ -22,7 +22,7 @@ import ast
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 # One source of truth for "directories we never walk" (kept in lockstep with `grep`).
 from .search import _IGNORE_DIRS as _IGNORE_DIRS  # noqa: PLC2701

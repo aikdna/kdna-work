@@ -15,7 +15,7 @@ from pathlib import Path
 import sys
 from typing import Callable, Optional, Union
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from ..context_block import (
     SKILL_DESCRIPTION_LIMIT,

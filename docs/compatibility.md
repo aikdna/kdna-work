@@ -8,19 +8,18 @@
 
 ## 1. 声明范围
 
-kdna work 的 **Python Core**（`vendor/kdna-python-sdk`，独立于 JS Core 的实现）
-对上游官方 fixture 集运行了完整消费合同：
+kdna work 统一通过捆绑的官方 **`@aikdna/kdna-cli@0.47.5`**（`@aikdna/kdna-core@0.37.15` / `@aikdna/kdna-read@0.13.9`）处理 Container `0.6.0` 资产，并保留内置纯 Python 遗留 `0.1.0` 容器兼容适配器（原 `vendor/kdna-python-sdk` 已退场），对上游官方 fixture 集运行完整消费合同：
 `inspect → validate → plan-load → load`，全部通过。
 
 **声明（按上游 Public Claim Format）：**
 
-> kdna work 的 Python Core 已通过 KDNA Loader 兼容性测试（对官方 fixture 集）。
+> kdna work 已通过 KDNA Loader 兼容性测试（对官方 fixture 集）。
 > This implementation has passed KDNA Loader compatibility tests against the
 > official upstream fixture set.
 
 | 坐标 | 值 |
 |---|---|
-| 实现 | kdna work Python Core (`vendor/kdna-python-sdk`) |
+| 实现 | kdna work (`@aikdna/kdna-cli@0.47.5` + legacy 0.1.0 adapter) |
 | 实现仓库提交 | 见 `kdna-conformance-last-run.json` |
 | 上游协议仓库 | `github.com/aikdna/kdna` @ `32aa3ff` |
 | SPEC 合同 | `format_version: 0.1.0` · `compatibility.profile_version: 0.1.0`（SPEC.md「stable current contract」）|

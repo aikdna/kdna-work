@@ -8,7 +8,7 @@ callable here is only a schema carrier + a safe fallback for surfaces without a 
 
 from __future__ import annotations
 
-from aisuite.agents import ToolMetadata, tool
+from coworker.tools.schema import ToolMetadata, tool
 
 
 def request_directory_tool() -> object:

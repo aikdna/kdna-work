@@ -40,13 +40,13 @@ pub const MAX_ACTIVE_LEASES: usize = 128;
 /// Lease lifetime for a claimed `.kdna` selection (24 hours).
 pub const LEASE_DURATION: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Pinned SHA-256 digests for the bundled bilingual KDNA Whitepaper v1.0.2 editions.
+/// Pinned SHA-256 digests for the bundled bilingual KDNA Whitepaper v2.1.0 editions.
 pub const WHITEPAPER_ZH_SLUG: &str = "kdna-whitepaper";
 pub const WHITEPAPER_EN_SLUG: &str = "kdna-whitepaper-en";
 pub const WHITEPAPER_ZH_SHA256: &str =
-    "sha256:e344944a53f8d4bb2ca40a8d42bcd3c104e3067bfa92dce99e327cbc5aed40aa";
+    "sha256:d62152e349ead0380d2becaac28a70cab787623e8f57daab984d650355d2ed24";
 pub const WHITEPAPER_EN_SHA256: &str =
-    "sha256:6da515820eed210508d72a4ddbf68f7052cb180afe592c64e85e9a3fbb60c49e";
+    "sha256:16fce819610990dfb9a01000804ca241728098878120cfe6d9f90adc35640c3b";
 
 const RECENT_ASSETS_DIR: &str = "recent-assets";
 const RECENT_ASSETS_INDEX: &str = "index.json";
@@ -1826,10 +1826,10 @@ mod tests {
             let bytes = fs::read(samples_dir.join(&entry.file_name)).unwrap();
             let digest = verify_bundled_sample_bytes(&entry.slug, &bytes).unwrap();
             if entry.slug == WHITEPAPER_ZH_SLUG {
-                assert_eq!(bytes.len(), 2_725_359);
+                assert_eq!(bytes.len(), 3_983_067);
                 assert_eq!(digest, WHITEPAPER_ZH_SHA256);
             } else if entry.slug == WHITEPAPER_EN_SLUG {
-                assert_eq!(bytes.len(), 2_843_386);
+                assert_eq!(bytes.len(), 4_056_299);
                 assert_eq!(digest, WHITEPAPER_EN_SHA256);
             } else {
                 panic!("unexpected sample slug: {}", entry.slug);
@@ -1866,15 +1866,15 @@ mod tests {
         let recorded = record_recent_asset_entry(
             &dir,
             "/secret/private-dir/KDNA Whitepaper",
-            "/secret/private-dir/kdna-whitepaper-1.0.2.zh-CN.kdna",
+            "/secret/private-dir/kdna-whitepaper-2.1.0.zh-CN.kdna",
             Some(WHITEPAPER_ZH_SLUG),
             Some("kdna-whitepaper"),
-            Some("1.0.2"),
+            Some("2.1.0"),
             Some(WHITEPAPER_ZH_SHA256),
         )
         .unwrap();
         assert_eq!(recorded.title, "KDNA Whitepaper");
-        assert_eq!(recorded.file_name, "kdna-whitepaper-1.0.2.zh-CN.kdna");
+        assert_eq!(recorded.file_name, "kdna-whitepaper-2.1.0.zh-CN.kdna");
 
         let index_path = dir.join("recent-assets").join("index.json");
         assert!(index_path.is_file());
@@ -1902,10 +1902,10 @@ mod tests {
         let again = record_recent_asset_entry(
             &dir,
             "KDNA 白皮书",
-            "kdna-whitepaper-1.0.2.zh-CN.kdna",
+            "kdna-whitepaper-2.1.0.zh-CN.kdna",
             Some(WHITEPAPER_ZH_SLUG),
             Some("kdna-whitepaper"),
-            Some("1.0.2"),
+            Some("2.1.0"),
             Some(WHITEPAPER_ZH_SHA256),
         )
         .unwrap();

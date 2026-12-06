@@ -1,4 +1,4 @@
-// Settings ▸ Account — KDNA ID activation & native sign-in status:
+// Settings ▸ Account — AIKDNA ID activation & native sign-in status:
 //   · loading / service-not-live / signed-out / signed-in (or ACTIVATED_LOCAL)
 //     are four DISTINCT honest states
 //   · ACTIVATED_LOCAL and offline_permanent display calm "AIKDNA ID 已激活"

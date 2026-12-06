@@ -31,7 +31,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from ..secrets import state_dir, write_private_text
 from .base import (

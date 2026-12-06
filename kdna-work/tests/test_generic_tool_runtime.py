@@ -3,7 +3,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-import aisuite as ai
+from coworker.tools import schema as ai
 import pytest
 from mcp.types import CallToolResult, TextContent
 

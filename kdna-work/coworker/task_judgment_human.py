@@ -62,9 +62,9 @@ _VALUE_FIELDS = {
         "actor": "affiliation description id kind name role",
         "asset_declaration": """
             access asset_id asset_type asset_uid attributions compatibility created_at creator declarations description
-            domain domains exceptions extensions format_version history judgment_version kernel keywords languages
-            license lineage misuse provenance_mode reading_order representation_metadata runtime scope sections
-            sources summary title updated_at version
+            domain domains encryption entitlement exceptions extensions format_version history judgment_version kernel
+            keywords languages license lineage misuse provenance_mode reading_order representation_metadata runtime
+            scope sections sources summary title updated_at version
         """,
         "boundary": "applies_to condition_refs declared_by effect exception_refs id name scope statement",
         "condition": "expression id name owner_ref",
@@ -341,7 +341,7 @@ def _asset_notes(
     notes: list[str],
     must_render: list[str],
 ) -> None:
-    _require(asset.get("access", "public") == "public")
+    _require(asset.get("access", "public") in ("public", "licensed"))
     declarations = asset["declarations"]
     _require(isinstance(declarations, dict) and {"boundaries", "highest_question"} >= set() and _fields(
         declarations, "boundaries exceptions highest_question misuse sources"

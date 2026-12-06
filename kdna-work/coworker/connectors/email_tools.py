@@ -24,7 +24,7 @@ from email.utils import formataddr, make_msgid
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from ..roots import RootDir
 from ..secrets import SecretStore

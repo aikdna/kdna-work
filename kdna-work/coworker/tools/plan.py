@@ -10,7 +10,7 @@ for surfaces without an approver.
 
 from __future__ import annotations
 
-from aisuite.agents import ToolMetadata, tool
+from coworker.tools.schema import ToolMetadata, tool
 
 
 def propose_plan_tool() -> object:

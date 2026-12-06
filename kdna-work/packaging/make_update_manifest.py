@@ -13,6 +13,7 @@ independent of whatever Tauri names the bundles internally):
     kdna-work-macos-aarch64.app.tar.gz(.sig)   -> platforms["darwin-aarch64"]
     kdna-work-macos-x86_64.app.tar.gz(.sig)    -> platforms["darwin-x86_64"]
     kdna-work-windows-x86_64-setup.exe(.sig)   -> platforms["windows-x86_64"]
+    kdna-work-linux-x86_64.AppImage(.sig)      -> platforms["linux-x86_64"]
 
 URLs point at the TAG-pinned GitHub download path (releases/download/<tag>/<asset>),
 never at `latest/` — a manifest must reference exactly the artifacts it shipped
@@ -42,6 +43,7 @@ ARTIFACTS = {
     "kdna-work-macos-aarch64.app.tar.gz": "darwin-aarch64",
     "kdna-work-macos-x86_64.app.tar.gz": "darwin-x86_64",
     "kdna-work-windows-x86_64-setup.exe": "windows-x86_64",
+    "kdna-work-linux-x86_64.AppImage": "linux-x86_64",
 }
 
 
@@ -53,6 +55,15 @@ def main() -> int:
     )
     ap.add_argument(
         "--repo", default="aikdna/kdna-work", help="owner/name (default: aikdna/kdna-work)"
+    )
+    ap.add_argument(
+        "--asset-base-url",
+        default="",
+        help=(
+            "Optional HTTPS base URL directory for version-pinned assets "
+            "(e.g. https://dl.aikdna.com/work/0.1.7). Defaults to "
+            "https://github.com/<repo>/releases/download/<tag>."
+        ),
     )
     ap.add_argument(
         "--dist", required=True, type=pathlib.Path, help="staged artifacts dir"
@@ -67,6 +78,17 @@ def main() -> int:
         "--notes", default="", help="release notes line shown in the update prompt"
     )
     args = ap.parse_args()
+
+    base_url = (args.asset_base_url or "").strip().rstrip("/")
+    if base_url:
+        if not base_url.startswith("https://") or "?" in base_url or "#" in base_url or ".." in base_url:
+            print(
+                f"error: --asset-base-url must be a clean https:// directory URL: {base_url!r}",
+                file=sys.stderr,
+            )
+            return 1
+    else:
+        base_url = f"https://github.com/{args.repo}/releases/download/{args.tag}"
 
     platforms: dict[str, dict[str, str]] = {}
     for asset, platform in ARTIFACTS.items():
@@ -86,7 +108,7 @@ def main() -> int:
             continue
         platforms[platform] = {
             "signature": sig.read_text().strip(),
-            "url": f"https://github.com/{args.repo}/releases/download/{args.tag}/{asset}",
+            "url": f"{base_url}/{asset}",
         }
 
     if not platforms:

@@ -424,8 +424,15 @@ class AnthropicProvider(ProviderClient):
             stop = settings["stop"]
             settings["stop_sequences"] = [stop] if isinstance(stop, str) else list(stop)
         filtered = {k: v for k, v in settings.items() if k in _SETTINGS_WHITELIST}
+        low_thinking = settings.get("_intermediate_low_thinking") is True
         if self.thinking_budget > 0 and "thinking" not in filtered:
-            if _uses_budget_thinking(model):
+            if low_thinking:
+                if _uses_budget_thinking(model):
+                    filtered["thinking"] = {"type": "disabled"}
+                elif _needs_refusal_fallback(model):
+                    # Fable/Mythos 5 require adaptive thinking; cannot be disabled.
+                    filtered["thinking"] = {"type": "adaptive", "display": "summarized"}
+            elif _uses_budget_thinking(model):
                 filtered["thinking"] = {
                     "type": "enabled",
                     "budget_tokens": self.thinking_budget,

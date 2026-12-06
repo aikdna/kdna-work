@@ -19,7 +19,7 @@
 // split across two pty reads, must survive the trip. `decodeTerminalChunk` is the one decoder, so
 // the real path and the injected seam cannot drift apart.
 
-import { isTauri } from "./tauri";
+import { isTauriRuntime as isTauri, resolveTauriInvoke, resolveTauriListen } from "./tauriBridge";
 
 // What `terminal_spawn` reports: the session handle plus the shell and cwd it REALLY started
 // with. The status line states these two facts, so they are never invented in the UI.
@@ -64,17 +64,17 @@ export function terminalChannel(): TerminalChannel {
 }
 
 const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> => {
-  const tauri = (globalThis as any).__TAURI__;
-  if (!tauri?.core?.invoke) return null;
+  const fn = resolveTauriInvoke();
+  if (!fn) return null;
   try {
-    return (await tauri.core.invoke(cmd, args)) as T;
+    return (await fn<T>(cmd, args)) as T;
   } catch {
     return null;
   }
 };
 
 const listen = (event: string, handler: (payload: any) => void): (() => void) | undefined => {
-  const l = (globalThis as any).__TAURI__?.event?.listen;
+  const l = resolveTauriListen();
   if (!l) return undefined;
   let unlisten: (() => void) | undefined;
   l(event, (e: { payload: any }) => handler(e.payload))

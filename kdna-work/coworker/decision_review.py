@@ -131,6 +131,14 @@ _ADDITIONAL_ACCESS = re.compile(
     r"(?P<name>[\u3400-\u9fff]{1,18}(?:展厅|展览|展|馆|园区|项目|服务))(?=$|[，。；）)！？、])"
 )
 _NAMED_TITLE = re.compile(r"《([^《》\n]{1,90})》")
+_NON_VENUE_TITLE_SUFFIX = re.compile(
+    r"(?:白皮书|规范|指南|手册|协议|合同|报告|方案|清单|制度|条例|办法|标准|法|录|集|传|志|史|论|书|稿|白皮书\s*\d[\d.]*)$"
+)
+_VENUE_OR_EXHIBITION_CONTEXT = re.compile(
+    r"参观|购票|买票|门票|入场|入馆|入园|展厅|展览|特展|夜场|日场|预约|免费|免票|通票|美术馆|博物馆|展馆|场馆|景区|乐园"
+    r"|\b(?:exhibition|museum|gallery|venue|ticket|admission|entry|show)\b",
+    re.I,
+)
 _DISCOUNT = re.compile(OFFER_RATE)
 _ZH_DIGIT = str.maketrans("一二三四五六七八九", "123456789")
 _DISCOUNT_CLAIM = re.compile(r"discount|\boff\b|折扣|优惠|[一二三四五六七八九十\d]+\s*折", re.I)
@@ -541,7 +549,11 @@ def _checked_references(
         return None, "", "missing_alternative_evidence"
     quotes = "\n".join(excerpt for _, excerpt in references)
     named_items = [match["name"] for match in _ADDITIONAL_ACCESS.finditer(claim)]
-    named_items.extend(_NAMED_TITLE.findall(claim))
+    if _VENUE_OR_EXHIBITION_CONTEXT.search(claim):
+        named_items.extend(
+            title for title in _NAMED_TITLE.findall(claim)
+            if not _NON_VENUE_TITLE_SUFFIX.search(title.strip())
+        )
     if any(name not in quotes for name in named_items):
         return None, "", "unquoted_named_item"
     checked_sources = tuple(dict.fromkeys(references.values()))

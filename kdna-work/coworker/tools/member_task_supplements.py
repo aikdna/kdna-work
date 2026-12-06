@@ -1,5 +1,5 @@
 """Host-bound ordinary member tools for explicit task-scoped user quotations."""
-from aisuite.agents import ToolMetadata, tool
+from coworker.tools.schema import ToolMetadata, tool
 
 from ..projects import ProjectError
 from .registry import ToolExecutionError, current_tool_execution

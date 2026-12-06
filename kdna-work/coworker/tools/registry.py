@@ -2,8 +2,8 @@
 runtime owns: JSON schemas for the model, plus execution. Permission checks live in the
 PermissionEngine and are applied by the turn engine, not here.
 
-Schema generation is reused from aisuite (`Tools`) so we don't reimplement
-docstring/type-hint → JSON-schema extraction.
+Schema generation lives in `coworker.tools.schema` (`Tools`, inlined from MIT `aisuite`)
+so docstring/type-hint → JSON-schema extraction runs with zero external git dependencies.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import json
 import threading
 from typing import Any, Callable, Optional
 
-from aisuite.utils.tools import Tools
+from coworker.tools.schema import Tools
 from jsonschema.validators import validator_for
 
 

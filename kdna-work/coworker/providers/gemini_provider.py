@@ -456,6 +456,13 @@ class GeminiProvider(ProviderClient):
         if settings.get("_decision_review") is True and model.startswith("gemini-4-") and not tools:
             config["response_mime_type"] = "application/json"
             config["thinking_config"] = {"thinking_level": "LOW", "include_thoughts": False}
+        elif settings.get("_intermediate_low_thinking") is True and model.startswith("gemini-") and not tools:
+            if model.startswith(("gemini-3-", "gemini-4-")):
+                config["thinking_config"] = {"thinking_level": "LOW", "include_thoughts": False}
+            elif model.startswith("gemini-2.5-pro"):
+                config["thinking_config"] = {"thinking_budget": 128, "include_thoughts": False}
+            elif model.startswith("gemini-2.5-"):
+                config["thinking_config"] = {"thinking_budget": 0, "include_thoughts": False}
         if system:
             config["system_instruction"] = system
         if tools:

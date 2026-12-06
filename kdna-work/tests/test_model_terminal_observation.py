@@ -13,7 +13,7 @@ import json
 import threading
 from types import SimpleNamespace as NS
 
-import aisuite as ai
+from coworker.tools import schema as ai
 import pytest
 
 from coworker import usage

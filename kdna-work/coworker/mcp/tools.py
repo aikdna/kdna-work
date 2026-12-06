@@ -17,7 +17,7 @@ import re
 import time
 from typing import Any, Awaitable, Callable, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from .config import MCPServerDef, TOOL_EFFECTS, bounded_timeout
 from ..tools.registry import ToolExecutionError, current_tool_cancellation

@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 MIN_CORE_VERSION = (0, 6, 0)
-MIN_CLI_VERSION = (0, 47, 2)  # tracks the bundled native-runtime @aikdna/kdna-cli pin
+MIN_CLI_VERSION = (0, 47, 5)  # tracks the bundled native-runtime @aikdna/kdna-cli pin
 LOCAL_CLI = (Path(__file__).resolve().parents[1]
              / "kdna-work/packaging/native-runtime/node_modules/@aikdna/kdna-cli/src/cli.js")
 
@@ -33,39 +33,20 @@ def _parse_version(text: str) -> tuple[int, int, int] | None:
 
 
 def check_core() -> bool:
-    print("── Python Core ──")
+    print("── Legacy 0.1 Container Helper & Native Runtime ──")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kdna-work"))
     try:
-        import kdna.core  # noqa: F401
+        from coworker.tools import kdna_core  # noqa: F401
+        from coworker.tools import kdna_native  # noqa: F401
     except ImportError as exc:
-        print(f"  ✗ kdna.core not importable: {exc}")
-        print("    Install: pip install -e vendor/kdna-python-sdk")
+        print(f"  ✗ coworker KDNA tools not importable: {exc}")
         return False
 
-    version = None
-    try:
-        from importlib.metadata import version as _pkg_version
-
-        version = _parse_version(_pkg_version("kdna"))
-    except Exception:
-        pass
-    if version is None:
-        # Fall back to module attribute if the dist metadata is missing.
-        import kdna
-
-        version = _parse_version(getattr(kdna, "__version__", ""))
-
-    if version is None:
-        print("  ⚠ kdna.core importable but version undetectable — assuming OK")
-        return True
-
-    want = ".".join(map(str, MIN_CORE_VERSION))
-    got = ".".join(map(str, version))
-    if version >= MIN_CORE_VERSION:
-        print(f"  ✓ kdna.core {got} (>= {want})")
-        return True
-    print(f"  ✗ kdna.core {got} is below minimum {want}")
-    print("    Upgrade: sync vendor/kdna-python-sdk with the official SDK")
-    return False
+    print(
+        f"  ✓ native target: @aikdna/kdna-cli {kdna_native.CLI_VERSION} "
+        f"(core {kdna_native.CORE_VERSION}, read {kdna_native.READ_VERSION})"
+    )
+    return True
 
 
 def check_cli() -> bool:

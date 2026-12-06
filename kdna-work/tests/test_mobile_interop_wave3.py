@@ -687,13 +687,104 @@ def test_native_pins_declare_all_cross_platform_targets_and_fail_closed_when_unp
     assert str(arm64["node_sha256"]).startswith("sha256:")
     assert str(arm64["node_archive_sha256"]).startswith("sha256:")
 
-    # Cross-platform targets declare lockstep native package versions and fail-closed null binary hashes.
+    # All 4 cross-platform targets declare lockstep Node 22 LTS + native CLI package versions with verified SHA-256 pins.
     for target_name in ("darwin-x64", "linux-x64", "win32-x64"):
         row = targets[target_name]
         assert row["cli_version"] == arm64["cli_version"]
         assert row["core_version"] == arm64["core_version"]
         assert row["read_version"] == arm64["read_version"]
         assert row["node_version"] == arm64["node_version"]
-        assert row["pin_status"] == "pending_target_ci"
-        assert row["node_sha256"] is None
-        assert row["node_archive_sha256"] is None
+        assert row["pin_status"] == "pinned"
+        assert str(row["node_sha256"]).startswith("sha256:") and len(str(row["node_sha256"])) == 71
+        assert str(row["node_archive_sha256"]).startswith("sha256:") and len(str(row["node_archive_sha256"])) == 71
+
+
+def test_contract_b_pairing_invite_desktop_tls_pin_and_revoke_http(tmp_path: Path) -> None:
+    """Contract B §2.2 & §4.3: optional all-or-nothing desktop_url + SPKI pin & dual WS+HTTP revoke."""
+    valid_spki = "A" * 43
+    bundle = build_pairing_invite_bundle(
+        relay_url="https://relay.example.com",
+        account_id="acct-1",
+        pairing_id="0123456789abcdef0123456789abcdef",
+        code="123456",
+        desktop_fingerprint="0123456789abcdef",
+        desktop_url="https://192.168.1.25:8789",
+        desktop_tls_spki_sha256=valid_spki,
+    )
+    as_dict = bundle.to_dict()
+    assert as_dict["pairing_id_format"] == PAIRING_FORMAT_HEX32
+    assert as_dict["desktop_url"] == "https://192.168.1.25:8789"
+    assert as_dict["desktop_tls_spki_sha256"] == valid_spki
+
+    reparsed = parse_pairing_invite_bundle(bundle.to_qr_uri())
+    assert reparsed == bundle
+
+    # Half-present desktop_url / desktop_tls_spki_sha256 MUST fail closed with invalid_pairing_bundle.
+    with pytest.raises(PairingBundleError) as half1:
+        parse_pairing_invite_bundle({**as_dict, "desktop_tls_spki_sha256": ""})
+    assert half1.value.code == "invalid_pairing_bundle"
+
+    with pytest.raises(PairingBundleError) as half2:
+        parse_pairing_invite_bundle({**as_dict, "desktop_url": ""})
+    assert half2.value.code == "invalid_pairing_bundle"
+
+    # Plaintext http:// desktop_url MUST fail closed.
+    with pytest.raises(PairingBundleError) as plain_http:
+        build_pairing_invite_bundle(
+            relay_url="https://relay.example.com",
+            account_id="acct-1",
+            pairing_id="0123456789abcdef0123456789abcdef",
+            code="123456",
+            desktop_fingerprint="0123456789abcdef",
+            desktop_url="http://192.168.1.25:8787",
+            desktop_tls_spki_sha256=valid_spki,
+        )
+    assert plain_http.value.code == "invalid_pairing_bundle"
+
+    # Mismatched pairing_id_format MUST fail closed.
+    with pytest.raises(PairingBundleError) as bad_fmt:
+        parse_pairing_invite_bundle({**as_dict, "pairing_id_format": PAIRING_FORMAT_B64U16})
+    assert bad_fmt.value.code == "invalid_pairing_bundle"
+
+    # Base64url16 pairing_id accepted identically.
+    b64_bundle = build_pairing_invite_bundle(
+        relay_url="https://relay.example.com",
+        account_id="acct-1",
+        pairing_id="AbCdEf01234567_-",
+        code="654321",
+        desktop_fingerprint="0123456789abcdef",
+    )
+    assert b64_bundle.pairing_id_format == PAIRING_FORMAT_B64U16
+    assert parse_pairing_invite_bundle(b64_bundle.to_qr_uri()) == b64_bundle
+
+    # Manager revoke_device issues retryable HTTP POST /devices/{id}/revoke alongside WS frame.
+    from coworker.providers import ModelCapabilities, ProviderClient
+    from coworker.server import SessionManager
+
+    class _NoopProvider(ProviderClient):
+        def complete(self, *, model, messages, tools=None, **settings):
+            raise AssertionError("no turns")
+        def capabilities(self, model):
+            return ModelCapabilities()
+
+    mgr = SessionManager(data_dir=tmp_path / "mgr-data", provider=_NoopProvider())
+    mgr.devices.register(device_name="iPhone", platform="ios", device_id="dev-contract-b")
+    calls: list[tuple[str, dict[str, Any] | None]] = []
+
+    def _fake_relay_http(path: str, *, payload=None, timeout=5.0, base=None):
+        calls.append((path, payload))
+        if len(calls) == 1:
+            return 0, {"ok": False, "code": "unreachable"}
+        return 200, {"ok": True, "status": "revoked", "device_id": "dev-contract-b"}
+
+    mgr._relay_base = lambda: "https://relay.example.com"  # type: ignore[method-assign]
+    mgr._relay_http = _fake_relay_http  # type: ignore[method-assign]
+    revoked = asyncio.run(mgr.revoke_device("dev-contract-b", reason="lost phone"))
+    assert revoked["ok"] is True
+    assert revoked["device"]["state"] == "revoked"
+    assert revoked["cloud_http_notice"]["ok"] is True
+    assert revoked["cloud_http_notice"]["attempts"] == 2
+    assert calls == [
+        ("/devices/dev-contract-b/revoke", {"reason": "lost phone"}),
+        ("/devices/dev-contract-b/revoke", {"reason": "lost phone"}),
+    ]

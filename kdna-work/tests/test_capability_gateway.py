@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import aisuite as ai
+from coworker.tools import schema as ai
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest

@@ -45,7 +45,7 @@ def main() -> int:
         print(f"SKIP: conformance fixture missing ({FIXTURE_DIR})", file=sys.stderr)
         return 0
 
-    from kdna.core import pack_source
+    from coworker.tools.kdna_legacy_container import pack_source
 
     with tempfile.TemporaryDirectory() as tmp:
         asset = Path(tmp) / "protected.kdna"

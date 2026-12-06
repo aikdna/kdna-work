@@ -8,12 +8,12 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { zh } from "./locales/zh";
 import { en } from "./locales/en";
+import { resolveTauriInvoke } from "./tauriBridge";
 
 export type Language = "zh" | "en";
 
 function syncNativeTrayLanguage(lang: Language) {
-  const invoke = (globalThis as { __TAURI__?: { core?: { invoke?: (cmd: string, args: Record<string, unknown>) => Promise<unknown> } } })
-    .__TAURI__?.core?.invoke;
+  const invoke = resolveTauriInvoke();
   if (typeof invoke === "function") {
     void Promise.resolve(invoke("set_tray_language", { lang })).catch(() => {});
   }

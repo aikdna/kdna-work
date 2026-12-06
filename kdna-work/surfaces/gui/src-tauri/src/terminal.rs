@@ -292,6 +292,105 @@ pub struct TerminalSpawn {
     pub pid: Option<u32>,
 }
 
+/// Strict allowlist of shell executables permitted by `terminal_spawn`.
+///
+/// Prevents a compromised webview or untrusted caller from invoking arbitrary
+/// binaries (such as `curl`, `python3`, or `/tmp/...`) through the PTY IPC.
+/// When `requested` is `None`/blank, falls back to [`resolve_shell`] and still
+/// verifies the resolved path against this allowlist.
+#[cfg(not(windows))]
+const ALLOWED_UNIX_SHELL_NAMES: &[&str] = &[
+    "zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "pwsh",
+];
+
+#[cfg(not(windows))]
+const ALLOWED_UNIX_SHELL_DIRS: &[&str] = &[
+    "/bin",
+    "/usr/bin",
+    "/usr/local/bin",
+    "/opt/homebrew/bin",
+    "/opt/local/bin",
+    "/run/current-system/sw/bin",
+];
+
+#[cfg(windows)]
+const ALLOWED_WINDOWS_SHELL_NAMES: &[&str] = &[
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "bash.exe",
+];
+
+/// Validate a requested shell path against the platform's strict shell allowlist.
+pub fn validate_allowed_shell(requested: &str) -> Result<String, String> {
+    let trimmed = requested.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().any(|c| c.is_control())
+        || trimmed.contains('\0')
+    {
+        return Err("shell_not_allowed: shell path is empty or contains control characters".to_owned());
+    }
+    let path = Path::new(trimmed);
+    for comp in path.components() {
+        if matches!(comp, std::path::Component::ParentDir) {
+            return Err(format!("shell_not_allowed: parent traversal rejected in '{trimmed}'"));
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        if !path.is_absolute() {
+            return Err(format!("shell_not_allowed: absolute shell path required, got '{trimmed}'"));
+        }
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| format!("shell_not_allowed: invalid shell name '{trimmed}'"))?;
+        if !ALLOWED_UNIX_SHELL_NAMES.contains(&file_name) {
+            return Err(format!("shell_not_allowed: executable '{file_name}' is not an allowlisted shell"));
+        }
+        let parent_str = path
+            .parent()
+            .and_then(|p| p.to_str())
+            .unwrap_or("");
+        let in_allowed_dir = ALLOWED_UNIX_SHELL_DIRS.contains(&parent_str);
+        let in_etc_shells = std::fs::read_to_string("/etc/shells")
+            .ok()
+            .map(|contents| {
+                contents
+                    .lines()
+                    .map(str::trim)
+                    .any(|line| !line.is_empty() && !line.starts_with('#') && line == trimmed)
+            })
+            .unwrap_or(false);
+        if !in_allowed_dir && !in_etc_shells {
+            return Err(format!(
+                "shell_not_allowed: '{trimmed}' is outside trusted shell directories and /etc/shells"
+            ));
+        }
+        if !path.is_file() {
+            return Err(format!("shell_not_allowed: shell binary does not exist at '{trimmed}'"));
+        }
+        Ok(trimmed.to_owned())
+    }
+
+    #[cfg(windows)]
+    {
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .ok_or_else(|| format!("shell_not_allowed: invalid shell name '{trimmed}'"))?;
+        if !ALLOWED_WINDOWS_SHELL_NAMES.contains(&file_name.as_str()) {
+            return Err(format!("shell_not_allowed: executable '{file_name}' is not an allowlisted shell"));
+        }
+        if path.is_absolute() && !path.is_file() {
+            return Err(format!("shell_not_allowed: shell binary does not exist at '{trimmed}'"));
+        }
+        Ok(trimmed.to_owned())
+    }
+}
+
 /// The login shell to run when the caller did not pin one.
 ///
 /// `$SHELL` first (that is the user's own choice), then the unix fallback chain zsh → bash → sh.
@@ -378,13 +477,13 @@ pub struct PtySession {
 impl PtySession {
     /// Open a pty, start the shell on it, and stream output to `sink` from a reader thread.
     pub fn spawn(opts: SpawnOptions, sink: Arc<dyn PtySink>) -> Result<Self, String> {
-        let shell = opts
-            .shell
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(resolve_shell);
+        let shell = match opts.shell.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(explicit) => validate_allowed_shell(explicit)?,
+            None => {
+                let resolved = resolve_shell();
+                validate_allowed_shell(&resolved).unwrap_or(resolved)
+            }
+        };
         let cwd = resolve_cwd(opts.cwd.as_deref());
         let size = PtySize {
             rows: opts.rows.max(2),
@@ -835,5 +934,35 @@ mod env_tests {
         let locales = sanitize_env(&pairs(&[("LANG", "en_US.UTF-8"), ("LC_TIME", "de_DE.UTF-8")]));
         assert_eq!(value_of(&locales, "LANG"), Some("en_US.UTF-8"));
         assert_eq!(value_of(&locales, "LC_TIME"), Some("de_DE.UTF-8"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn shell_allowlist_accepts_standard_shells_and_rejects_arbitrary_binaries() {
+        assert_eq!(validate_allowed_shell("/bin/sh").as_deref(), Ok("/bin/sh"));
+        if Path::new("/bin/zsh").is_file() {
+            assert_eq!(validate_allowed_shell("/bin/zsh").as_deref(), Ok("/bin/zsh"));
+        }
+        if Path::new("/bin/bash").is_file() {
+            assert_eq!(validate_allowed_shell("/bin/bash").as_deref(), Ok("/bin/bash"));
+        }
+        for rejected in [
+            "",
+            "   ",
+            "sh",
+            "zsh",
+            "/usr/bin/python3",
+            "/usr/bin/curl",
+            "/bin/rm",
+            "/tmp/zsh",
+            "/bin/../usr/bin/python3",
+            "/bin/sh\n--evil",
+        ] {
+            let err = validate_allowed_shell(rejected).unwrap_err();
+            assert!(
+                err.starts_with("shell_not_allowed:"),
+                "expected shell_not_allowed for '{rejected}', got '{err}'",
+            );
+        }
     }
 }

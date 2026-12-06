@@ -3018,7 +3018,7 @@ def create_app(manager: SessionManager) -> FastAPI:
         action = str((body or {}).get("action", "")).strip()
         return await manager.resolve_unauthorized(name, item_id, action)
 
-    # -- KDNA ID optional login wall -----------------------------------------
+    # -- AIKDNA ID optional login wall -----------------------------------------
     # Local-first optional login by default (KDNWORK_AUTH_MODE="optional").
     # Each endpoint delegates to account_wall; the GUI receives verified
     # identity state, never tokens.
@@ -3061,7 +3061,7 @@ def create_app(manager: SessionManager) -> FastAPI:
                 {
                     "ok": False,
                     "code": "cloud_signin_disabled",
-                    "error": "KDNA ID cloud sign-in is currently paused. Continue in local mode or enable KDNWORK_CLOUD_SIGNIN_ENABLED=1.",
+                    "error": "AIKDNA ID cloud sign-in is currently paused. Continue in local mode or enable KDNWORK_CLOUD_SIGNIN_ENABLED=1.",
                 },
                 status_code=503,
             )
@@ -3308,7 +3308,7 @@ def create_app(manager: SessionManager) -> FastAPI:
     async def devices_relay_pairing_code() -> Any:
         """Ask the configured mobile relay for a pairing challenge (R1 single-issuer flow).
 
-        Cross-device relay pairing requires a signed-in KDNA ID.
+        Cross-device relay pairing requires a signed-in AIKDNA ID.
         """
         blocked = await asyncio.to_thread(_require_signed_in_for_relay)
         if blocked is not None:
@@ -3319,7 +3319,7 @@ def create_app(manager: SessionManager) -> FastAPI:
     async def devices_relay_connect() -> Any:
         """Open the mobile relay socket and install its signing trust anchor (R4/R5).
 
-        Cross-device relay connectivity requires a signed-in KDNA ID.
+        Cross-device relay connectivity requires a signed-in AIKDNA ID.
         """
         blocked = await asyncio.to_thread(_require_signed_in_for_relay)
         if blocked is not None:

@@ -5,10 +5,10 @@
       "title": "KDNA 白皮书",
       "titleEn": "KDNA Whitepaper (Chinese)",
       "author": "张零",
-      "version": "1.0.2",
+      "version": "2.1.0",
       "license": "CC-BY-4.0",
       "language": "zh-CN",
-      "fileName": "kdna-whitepaper-1.0.2.zh-CN.kdna",
+      "fileName": "kdna-whitepaper-2.1.0.zh-CN.kdna",
       "featured": true
     },
     {
@@ -16,10 +16,10 @@
       "title": "KDNA Whitepaper (English)",
       "titleEn": "KDNA Whitepaper",
       "author": "Zhang Ling",
-      "version": "1.0.2",
+      "version": "2.1.0",
       "license": "CC-BY-4.0",
       "language": "en",
-      "fileName": "kdna-whitepaper-1.0.2.en.kdna",
+      "fileName": "kdna-whitepaper-2.1.0.en.kdna",
       "featured": true
     }
   ]

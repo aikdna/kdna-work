@@ -81,13 +81,13 @@ _ARTIFACT_SUFFIXES = (
     ".mp4", ".mov", ".webm", ".m4v", ".mkv",
     ".pptx", ".ppt", ".xlsx", ".docx",
     ".json", ".jsonl", ".ndjson", ".yaml", ".yml", ".xml", ".csv", ".tsv",
-    ".txt", ".md", ".srt", ".vtt", ".sha256", ".zip", ".tar", ".gz",
+    ".txt", ".md", ".srt", ".vtt", ".sha256", ".zip", ".tar", ".gz", ".kdna",
 )
 
 _TOKEN_RE = re.compile(r"[\w.~\-/]+")
 _DIGEST_RE = re.compile(r"\b([0-9a-fA-F]{8,64})\b")
 _FULL_SHA256_RE = re.compile(r"\b([0-9a-fA-F]{64})\b")
-_DIGEST_CONTEXT_RE = re.compile(r"(?:sha-?256|sha-?1|md5|hash|\bdigest\b|摘要|哈希)", re.IGNORECASE)
+_DIGEST_CONTEXT_RE = re.compile(r"(?:sha-?256|sha-?1|md5|hash|artifact_digest|\bdigest\b|摘要|哈希)", re.IGNORECASE)
 _READ_MATERIAL_TOOLS = frozenset({"read_file", "read_file_lines"})
 _WRITE_MATERIAL_TOOLS = frozenset(
     {

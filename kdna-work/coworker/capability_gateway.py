@@ -834,7 +834,7 @@ class CapabilityGateway:
 
 def gateway_tools(gateway: CapabilityGateway) -> list[Callable[..., Any]]:
     """Build the two model-side gateway tools bound to ``gateway``."""
-    import aisuite as ai
+    from coworker.tools import schema as ai
 
     def search_capabilities(query: str = "", kinds: str = "", limit: int = DEFAULT_SEARCH_LIMIT) -> dict:
         """Search tools, MCP servers, skills, connectors, and KDNA judgment catalog metadata.

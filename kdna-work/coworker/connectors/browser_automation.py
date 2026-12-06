@@ -17,7 +17,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from ..browser.cdp import SNAPSHOT_JS as _SNAPSHOT_JS
 from ..browser.runtime import (

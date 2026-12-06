@@ -127,7 +127,7 @@ def test_explicit_node_modules_root_without_core_read_fails(tmp_path):
 
 def _actual() -> dict:
     return {
-        "node_version": "v26.5.0",
+        "node_version": "v22.23.5",
         "node_sha256": "sha256:" + "a" * 64,
         "cli_version": stage.EXPECTED[0],
         "core_version": stage.EXPECTED[1],

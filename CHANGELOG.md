@@ -5,6 +5,26 @@ All notable changes to KDNA Work will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.8] Preview
+
+### Added
+
+- Upgraded the bundled KDNA native toolchain to `@aikdna/kdna-cli@0.47.5` (`@aikdna/kdna-core@0.37.15`, `@aikdna/kdna-read@0.13.9`) on Node 22 LTS (`v22.23.5`) with refreshed `kdna-reader-browser` bundles and Container 0.6.0 Whitepaper `2.1.0` support.
+- Wired `0.47.5` native consumption primitives: bounded `--mode overview`, safety-first `--budget-strategy degrade` (`compact/1.2.0` + `truncation_diagnostic`), targeted `--expand-target`, persistent `--session` pooling, `artifact_digest` bilingual disambiguation, and POSIX `--password-fd` pipe transport for protected `.kdna` assets.
+- Added the reproducible 4-arm real-deliverable KDNA consumption benchmark harness (`kdna-work/bench/kdna_consumption_benchmark/`).
+
+### Changed
+
+- Implemented the Cross-Client KDNA Consumption Contract: 100% encrypted-vs-plaintext projection and boundary-check parity, 4-tier memory-vs-`.kdna` arbitration with explicit tension surfacing, `[A1]/[A2]` multi-asset isolation, full-closure citation verification (`selected ∪ related_judgments`), bounded concurrent `web/research` fetching, scoped `_NAMED_TITLE` claim filtering, standardized `TURN_END.timing_ms`, and intermediate-step low-thinking provider budgets (keeping main reply defaults untouched).
+- Retired and removed the legacy `vendor/kdna-python-sdk/` tree; all Container `0.6.0` operations route natively through the bundled `@aikdna/kdna-cli@0.47.5`.
+- Completed brand unification to `AIKDNA ID` across code, docs, UI, and `TRADEMARK.md`, refreshed `NOTICE`, `docs/CONFIGURATION.md`, `README.md`, and `README.zh-CN.md` (with MCP `0.8.9` and `dl.aikdna.com` mirror configuration).
+
+### Security
+
+- Disabled `withGlobalTauri` (`false`) in `tauri.conf.json` and migrated desktop IPC calls to `@tauri-apps/api`.
+- Enforced a strict shell allowlist (`validate_allowed_shell`) in `terminal_spawn` (`src-tauri/src/terminal.rs`).
+- Pinned all third-party GitHub Actions in `ci.yml` and `release.yml` to immutable 40-character commit SHAs and sanitized E2E test fixture emails to `@example.com`.
+
 ## [0.1.7] Preview
 
 ### Security

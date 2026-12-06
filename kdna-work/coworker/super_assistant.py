@@ -127,7 +127,7 @@ class SuperAssistantStore:
             raise AssistantIdentityError("identity_store_unavailable") from exc
 
     def adopt_local_identity(self, target_subject: str):
-        """Safely opt-in migrate the reserved ``local:default`` identity to a signed-in KDNA ID.
+        """Safely opt-in migrate the reserved ``local:default`` identity to a signed-in AIKDNA ID.
 
         * Refuses empty or reserved targets (``local:default``).
         * Returns ``None`` if no local identity exists.

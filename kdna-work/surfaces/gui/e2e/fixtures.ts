@@ -622,7 +622,7 @@ export async function mockApi(page: import("@playwright/test").Page) {
     }[],
     filters: { senders: [] as string[], labels: [] as string[] },
   };
-  const GMAIL_NEXT = ["rohit@gmail.com", "work@dlai.com", "third@x.com"];
+  const GMAIL_NEXT = ["alice@example.com", "work@example.com", "third@example.com"];
   const gmailConnector = () => {
     const base = CONNECTORS.connectors.find((c: any) => c.name === "gmail");
     return {
@@ -640,7 +640,7 @@ export async function mockApi(page: import("@playwright/test").Page) {
       email: string; default: boolean; managed: boolean; scopes: string; needs_reauth: boolean;
     }[],
   };
-  const GCAL_NEXT = ["rohit@gmail.com", "work@dlai.com", "third@x.com"];
+  const GCAL_NEXT = ["alice@example.com", "work@example.com", "third@example.com"];
   const gcalConnector = () => {
     const base = CONNECTORS.connectors.find((c: any) => c.name === "google_calendar");
     return {

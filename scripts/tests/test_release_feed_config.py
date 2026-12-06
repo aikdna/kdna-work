@@ -11,9 +11,9 @@ Verifies:
      share the exact same release version.
   4. `kdna-work/surfaces/gui/src-tauri/Info.plist` parses as valid plist XML with
      zero legacy `OpenWorker` brand residue and uses `KDNA Work`.
-  5. Open-source legal files (`LICENSE`, `NOTICE`, `TRADEMARK.md`, `SECURITY.md`,
-     `vendor/kdna-python-sdk/LICENSE`) are intact and the retired proprietary
-     `docs/legal/EULA-DRAFT.md` is absent.
+  5. Open-source legal files (`LICENSE`, `NOTICE`, `TRADEMARK.md`, `SECURITY.md`)
+     are intact, the retired `vendor/kdna-python-sdk` directory is absent, and
+     the retired proprietary `docs/legal/EULA-DRAFT.md` is absent.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ ROOT_LICENSE = ROOT / "LICENSE"
 NOTICE_FILE = ROOT / "NOTICE"
 TRADEMARK_FILE = ROOT / "TRADEMARK.md"
 SECURITY_FILE = ROOT / "SECURITY.md"
-VENDOR_SDK_LICENSE = ROOT / "vendor" / "kdna-python-sdk" / "LICENSE"
+RETIRED_VENDOR_SDK = ROOT / "vendor" / "kdna-python-sdk"
 RETIRED_EULA = ROOT / "docs" / "legal" / "EULA-DRAFT.md"
 
 
@@ -95,17 +95,29 @@ def test_release_workflow_yaml_forwards_and_guards_update_feed():
 
     build_job = parsed["jobs"]["build"]
     win_job = parsed["jobs"]["windows"]
+    linux_job = parsed["jobs"]["linux"]
     release_job = parsed["jobs"]["release"]
-    assert "'release-signing' || 'release-build'" in build_job["environment"]
+    assert "import aisuite" not in raw
+    for job in (build_job, win_job, linux_job):
+        assert "'release-signing' || 'release-build'" in job["environment"]
+    assert "workflow_dispatch" in str(win_job.get("if") or "")
+    assert "workflow_dispatch" in str(linux_job.get("if") or "")
     assert release_job.get("environment") == "release-signing"
     assert release_job.get("permissions") == {"contents": "write"}
     assert "${{ github.repository }}" in str((release_job.get("env") or {}).get("RELEASE_REPO", ""))
 
     mac_step = next(s for s in build_job["steps"] if s.get("name") == "Build .dmg (macOS)")
     win_step = next(s for s in win_job["steps"] if s.get("name") == "Build .msi + NSIS .exe (Windows)")
+    linux_step = next(s for s in linux_job["steps"] if s.get("name") == "Build .AppImage + .deb (Linux)")
 
-    for step in (mac_step, win_step):
+    win_native = next(s for s in win_job["steps"] if s.get("name") == "Prepare pinned KDNA native runtime (Windows)")
+    linux_native = next(s for s in linux_job["steps"] if s.get("name") == "Prepare pinned KDNA native runtime (Linux)")
+    assert "prepare_kdna_native.py" in str(win_native.get("run") or "")
+    assert "prepare_kdna_native.py" in str(linux_native.get("run") or "")
+
+    for step in (mac_step, win_step, linux_step):
         env = step.get("env") or {}
+        assert "COWORKER_KDNA_NATIVE_BUNDLE" in env
         for variable in ("KDNAWORK_UPDATE_FEED_BASE_URL", "KDNAWORK_UPDATE_TEST_FEED_BASE_URL"):
             assert f"vars.{variable}" in env[variable]
         assert "KDNAWORK_ALLOW_NO_UPDATE_FEED" in env
@@ -115,9 +127,74 @@ def test_release_workflow_yaml_forwards_and_guards_update_feed():
         assert "refs/tags/" in run_script
     assert '"?" not in raw and "#" not in raw' in str(mac_step.get("run") or "")
     assert "Tag releases require Apple notarization credentials" in mac_step["run"]
+    assert "SIDECAR_HYGIENE_FAILED" in str(linux_step.get("run") or "")
     stage = next(s for s in build_job["steps"] if s.get("name") == "Stage artifacts (versioned + stable names)")
     assert 'xcrun stapler validate "${installers[0]}"' in stage["run"]
-    assert set(release_job["needs"]) == {"build", "windows"}
+    assert set(release_job["needs"]) == {"build", "windows", "linux"}
+    r2_step = next(s for s in release_job["steps"] if "R2" in str(s.get("name") or ""))
+    r2_run = str(r2_step.get("run") or "")
+    assert "${R2_PREFIX}/${VERSION}/${name}" in r2_run
+    assert "${R2_PREFIX}/v${VERSION}/" not in raw
+    assert "--asset-base-url" in r2_run
+    assert "public, max-age=60, must-revalidate" in r2_run
+    assert "public, max-age=31536000, immutable" in r2_run
+
+
+def test_make_update_manifest_supports_asset_base_url_and_linux_x86_64(tmp_path):
+    script = ROOT / "kdna-work" / "packaging" / "make_update_manifest.py"
+    for name in ("kdna-work-macos-aarch64.app.tar.gz", "kdna-work-linux-x86_64.AppImage"):
+        (tmp_path / name).write_bytes(b"fixture")
+        (tmp_path / f"{name}.sig").write_text(f"sig-{name}\n", encoding="utf-8")
+
+    out_mirror = tmp_path / "mirror-latest.json"
+    res = subprocess.run(
+        [
+            "python3",
+            str(script),
+            "--version",
+            "0.1.7",
+            "--tag",
+            "v0.1.7",
+            "--dist",
+            str(tmp_path),
+            "--asset-base-url",
+            "https://dl.aikdna.com/work/0.1.7/",
+            "--out",
+            str(out_mirror),
+            "--notes",
+            "KDNA Work 0.1.7 Preview",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    doc = json.loads(out_mirror.read_text(encoding="utf-8"))
+    assert doc["version"] == "0.1.7"
+    assert set(doc["platforms"]) == {"darwin-aarch64", "linux-x86_64"}
+    assert doc["platforms"]["darwin-aarch64"]["url"] == "https://dl.aikdna.com/work/0.1.7/kdna-work-macos-aarch64.app.tar.gz"
+    assert doc["platforms"]["linux-x86_64"]["url"] == "https://dl.aikdna.com/work/0.1.7/kdna-work-linux-x86_64.AppImage"
+
+    bad = subprocess.run(
+        [
+            "python3",
+            str(script),
+            "--version",
+            "0.1.7",
+            "--tag",
+            "v0.1.7",
+            "--dist",
+            str(tmp_path),
+            "--asset-base-url",
+            "http://dl.aikdna.com/work/0.1.7",
+            "--out",
+            str(tmp_path / "bad.json"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad.returncode != 0
 
 
 @pytest.mark.parametrize(
@@ -187,7 +264,7 @@ def test_release_stages_test_as_an_independent_draft_prerelease():
 
 def test_locally_signed_releases_do_not_trigger_automated_packaging():
     events = yaml.load(RELEASE_YML.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["on"]
-    assert events["push"]["tags"] == ["v*", "!v0.1.2", "!v0.1.3", "!v0.1.4", "!v0.1.5", "!v0.1.6", "!v0.1.7"]
+    assert events["push"]["tags"] == ["v*", "!v0.1.2", "!v0.1.3", "!v0.1.4", "!v0.1.5", "!v0.1.6", "!v0.1.7", "!v0.1.8"]
     assert "workflow_dispatch" in events
 
 
@@ -232,8 +309,7 @@ def test_open_source_legal_surface_and_trademark_policy():
 
     license_text = ROOT_LICENSE.read_text(encoding="utf-8")
     assert "Apache License" in license_text
-    assert VENDOR_SDK_LICENSE.is_file()
-    assert "Apache License" in VENDOR_SDK_LICENSE.read_text(encoding="utf-8")
+    assert not RETIRED_VENDOR_SDK.exists(), "Retired vendor/kdna-python-sdk must not exist"
 
     trademark_text = TRADEMARK_FILE.read_text(encoding="utf-8")
     assert "Apache License" in trademark_text
