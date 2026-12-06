@@ -195,6 +195,15 @@ _PUBLIC_WEB_ANSWER_RECONFIRM_REASON = (
     "这次查询或网址可能带有你补充的信息，请确认后再发送。"
 )
 _ANSWER_TERMS = re.compile(r"[a-z][a-z0-9]{2,}|\d{3,}|[\u3400-\u9fff]{2,}")
+_PUBLIC_LOOKUP_REQUEST = re.compile(r"只(?:查|读|读取|查询)|仅(?:查看|查询|核实)|公开(?:资料|规则|信息|来源)"
+                                    r"|\b(?:public (?:information|policy|sources)|only look up)\b", re.I)
+_CONNECTED_BROWSER_REQUEST = re.compile(
+    r"(?:用|打开|操作)(?:已连接的|当前)?浏览器|在浏览器.{0,24}(?:点击|填写|登录|上传)"
+    r"|(?:帮我|替我|请|先|然后)(?:在.{1,12})?(?:登录|登入)"
+    r"|(?:打开|查看|检查|访问|进入)(?:我的?|已登录).{0,16}(?:订单|账号|账户|页面)"
+    r"|\b(?:use|open|control) (?:my|the|this) browser\b"
+    r"|\b(?:sign in|log in) to\b|\b(?:check|open|view) my (?:orders?|account)\b", re.I,
+)
 
 
 def _work_readback_key(write: WriteRecord) -> tuple[str, str, int, str]:
@@ -5422,6 +5431,15 @@ class TurnEngine:
                             "The user declined connected browser access to this site for this task. "
                             "Use the public research already available or give a practical fallback."
                         ),
+                    }
+            user = self._artifact_turn()
+            if user is not None:
+                request = self._plain_user_text(user.get("content"))
+                if (not _CONNECTED_BROWSER_REQUEST.search(request)
+                        and (_PUBLIC_LOOKUP_REQUEST.search(request) or decision_intent(request))):
+                    return {
+                        "reason": "public_lookup_use_public_tools",
+                        "error": "Use web_search or web_fetch for this public lookup. The connected browser is for tasks that need it.",
                     }
         if call.name not in PUBLIC_READONLY_WEB_TOOLS:
             return None

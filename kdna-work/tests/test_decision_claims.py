@@ -126,3 +126,26 @@ def test_static_dates_and_scope_headings_leave_operating_claims_for_review():
     assert [block.text for block in blocks if block.requires_check] == [
         "周二历史馆闭馆", "周二新馆开放，安检后免费入场。", "门票 30 元", "周二买票后去新馆",
     ]
+
+
+def test_a_table_cell_can_keep_opening_hours_without_an_unsupported_discount():
+    text = "<table><tr><th>项目</th><th>入场条件</th></tr>"
+    text += "<tr><td>市民讲座</td><td>18:00止入。只需购票即可入场；夜场八折。</td></tr></table>"
+    blocks = collect_blocks(text, html=True, prefix="review-")
+    times = [block for block in blocks if block.requires_check]
+    assert [block.text for block in times] == ["18:00止入。", "只需购票即可入场；", "夜场八折。"]
+    assert all("入场条件" in block.context for block in times)
+    result = render_changes(text, blocks, {times[1].id: "需提前购票", times[2].id: ""}, html=True)
+    assert "<td>18:00止入。需提前购票。</td>" in result
+
+
+def test_review_keeps_table_entity_labels_and_line_breaks():
+    page = ("<table><tr><th>博物馆名称</th><th>周二门票及预约规则</th></tr>"
+            "<tr><td><strong>桂桥博物馆北馆</strong><br>北门街 20 号</td>"
+            "<td>90 元入场。<br>必须现场预约。</td></tr></table>")
+    blocks = collect_blocks(page, html=True, prefix="entry-")
+    claims = [block for block in blocks if block.requires_check]
+    assert [block.text for block in claims] == ["90 元入场。", "必须现场预约。"]
+    revised = render_changes(page, blocks, {claims[0].id: "50 元入场。", claims[1].id: "请在官网预约。"}, html=True)
+    assert "<strong>桂桥博物馆北馆</strong><br>北门街 20 号" in revised
+    assert "<td>50 元入场。<br>请在官网预约。</td>" in revised

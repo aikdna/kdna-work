@@ -27,7 +27,8 @@ def test_saved_table_shares_repeated_context_without_dropping_visible_blocks():
 def test_course_budget_keeps_estimates_when_published_fee_needs_correction():
     reply = surface_from_text("The application fee is $20.", prefix="R")
     page = surface_from_text(
-        "<h2>Course budget estimate</h2><table><tr><td>Supplies</td><td>$35–$60</td></tr>"
+        "<h2>Course costs</h2><table><thead><tr><th>Expense</th><th>Estimated amount</th></tr></thead>"
+        "<tr><td>Supplies</td><td>$35–$60<br>Check the current quote before purchasing.</td></tr>"
         "<tr><td>Shared transport</td><td>$10–$25</td></tr></table>", prefix="F-", path="budget.html",
     )
     rule = "The application fee is $25."
@@ -41,6 +42,72 @@ def test_course_budget_keeps_estimates_when_published_fee_needs_correction():
     assert review.complete and not review.unchecked
     assert handoff(draft, review, applied=True).startswith(rule)
     assert revised_surface(page, review) == page.text
+
+
+def test_unchecked_discount_can_leave_a_plain_section_title():
+    reply = surface_from_text("河湾剧场周二正常开放。", prefix="R")
+    page = surface_from_text("<div class='slot'>河湾剧场（夜场八折）</div>", prefix="F-", path="shows.html")
+    source = SourceRead("S1", "https://theater.example/hours", reply.text)
+    draft = ReviewDraft("周二能去看剧吗？", (reply, page), {source.id: source})
+    row = {"id": reply.blocks[0].id, "status": "verified", "source_id": source.id, "quote": source.text}
+
+    checked = verify_review(json.dumps({"checks": [row]}), draft)
+    assert checked.complete and page.blocks[0].id in checked.unchecked
+    assert "<div class='slot'>河湾剧场</div>" in revised_surface(page, checked)
+    assert "八折" not in revised_surface(page, checked)
+
+
+def test_return_preparation_separates_merchant_fees_from_estimated_expenses():
+    page = surface_from_text(
+        "<h2>配件退货准备</h2><table><tr><th>项目</th><th>估算金额</th><th>商家实际收费</th></tr>"
+        "<tr><td>包装</td><td>预算 ¥12–30。<br>退货运费收取 ¥50。</td><td>65</td></tr></table>",
+        prefix="F-", path="returns.html",
+    )
+    reply = surface_from_text("自收到订单之日起 14 天内可申请退款。", prefix="R")
+    source = SourceRead("S1", "https://store.example/returns", reply.text)
+    draft = ReviewDraft("核对商家退货规则。保留自己的包装预算。", (reply, page), {source.id: source})
+    required = [row["text"] for row in json.loads(draft.evidence_packet())["draft"] if row["required"]]
+    assert "预算 ¥12–30。" not in required
+    assert {"退货运费收取 ¥50。", "65"} <= set(required)
+    checks = [{"id": reply.blocks[0].id, "status": "verified", "source_id": source.id, "quote": source.text}]
+    checks.extend({"id": b.id, "status": "pending", "replacement": "在订单页查看"}
+                  for b in page.blocks if b.text in {"预算 ¥12–30。", "退货运费收取 ¥50。", "65"})
+
+    checked = verify_review(json.dumps({"checks": checks}), draft)
+    revised = revised_surface(page, checked)
+    assert checked.complete
+    assert "<td>预算 ¥12–30。<br>在订单页查看。</td><td>在订单页查看</td>" in revised
+
+
+def test_pending_discount_cannot_retell_an_unconfirmed_promotion():
+    reply = surface_from_text("河湾剧场周二正常开放。", prefix="R")
+    page = surface_from_text("<h2>河湾剧场（夜场八折）</h2>", prefix="F-", path="shows.html")
+    source = SourceRead("S1", "https://theater.example/hours", reply.text)
+    draft = ReviewDraft("周二能去看剧吗？", (reply, page), {source.id: source})
+    checks = [{"id": reply.blocks[0].id, "status": "verified", "source_id": source.id, "quote": source.text},
+              {"id": page.blocks[0].id, "status": "pending", "replacement": "河湾剧场（17:00 后八折）"}]
+
+    checked = verify_review(json.dumps({"checks": checks}), draft)
+    assert checked.complete and page.blocks[0].id in checked.unchecked
+    assert revised_surface(page, checked) == "<h2>河湾剧场</h2>"
+
+
+def test_checking_admission_cannot_remove_the_row_identity():
+    page = surface_from_text(
+        "<table><tr><th>场地</th><th>周二票价</th></tr>"
+        "<tr><td><strong>河湾剧场</strong><br>湖滨东路</td><td>60 元</td></tr></table>",
+        prefix="F-", path="shows.html",
+    )
+    source = SourceRead("S1", "https://theater.example/fees", "周二普通票统一为 90 元。")
+    draft = ReviewDraft("确认剧场周二票价。", (page,), {source.id: source})
+    amount = next(block for block in page.blocks if block.text == "60 元")
+    venue = next(block for block in page.blocks if "河湾剧场" in block.text)
+    rows = [{"id": venue.id, "status": "omit"}, {"id": amount.id, "status": "verified",
+             "source_id": source.id, "quote": source.text, "replacement": "90 元"}]
+
+    checked = verify_review(json.dumps({"checks": rows}), draft)
+    assert checked.complete and not checked.unchecked
+    assert "<td><strong>河湾剧场</strong><br>湖滨东路</td><td>90 元</td>" in revised_surface(page, checked)
 
 
 def test_branch_and_date_corrections_reach_the_schedule_budget_and_checklist():
@@ -210,8 +277,8 @@ def test_one_sellers_policy_does_not_verify_an_aside_about_other_sellers():
     reply = surface_from_text(f"{official}{next_step}（{aside}）。", prefix="reply-")
     source = SourceRead("S1", "https://store.example/refunds", official)
     draft = ReviewDraft("激活码能退款吗？", (reply,), {source.id: source})
-    row = {"id": reply.blocks[0].id, "status": "verified", "source_id": "S1", "quote": official}
-    checked = verify_review(json.dumps({"checks": [row]}), draft)
+    rows = [{"id": block.id, "status": "verified", "source_id": "S1", "quote": official} for block in reply.blocks]
+    checked = verify_review(json.dumps({"checks": rows}), draft)
     assert checked.complete and checked.pending == 1
     result = handoff(draft, checked, applied=True)
     assert official in result and next_step in result

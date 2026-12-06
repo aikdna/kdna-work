@@ -23,9 +23,13 @@ _ACTION = re.compile(
     r"|前往|出发|返程|抵达|参观|就诊|预约|出行|游览|逛|入住|退房|展[期览]|航班|博物馆|车次"
     r"|(?:可以?|能|要|先|再|就|不妨|早上|上午|中午|下午|晚上|[一二三四五六日天])去", re.IGNORECASE,
 )
+_CONTEXTUAL_ACTION = re.compile(
+    r"\b(?:go|visit|fly|leave|depart|arrive|board|book|reserve|pay|purchase)\b"
+    r"|前往|出发|返程|抵达|参观|就诊|预约|游览|入住|退房|(?:可以?|要|先|再|上午|下午|晚上)去", re.IGNORECASE,
+)
 _ACCESS_RULE = re.compile(
     r"\b(?:closed|open(?:s)? (?:on|at|from|until|daily|every)|is open|eligible)\b"
-    r"|正常开放|照常开放|开放至|[开闭休][馆园]|开门|关门|歇业|营业至|停止入[场园馆境]",
+    r"|正常开放|照常开放|开放至|[开闭休][馆园]|开门|关门|歇业|营业至|停止入[场园馆境]|\d{1,2}[:：]\d{2}\s*止入",
     re.IGNORECASE,
 )
 _ACCESS = re.compile(
@@ -37,7 +41,8 @@ _OFFER = re.compile(r"[一二三四五六七八九十\d]+\s*折|\d+\s*%\s*(?:off
 _PRICE = re.compile(
     r"[$¥￥€£]\s*\d|\b(?:USD|CNY|RMB|EUR|GBP|HKD|JPY)\s*\d"
     r"|(?<!\w)\d[\d,.]*\s*(?:dollars?|euros?|pounds?)\b|\d\s*[万千百]?(?:元|块钱|美元|欧元)"
-    r"|\b(?:free (?:entry|admission|of charge)|(?:is|are|it's|for) free|(?:pay|charge) for)\b|免费|免票|多少钱",
+    r"|\b(?:free (?:entry|admission|shipping|of charge)|(?:is|are|it's|for) free|(?:pay|charge) for)\b"
+    r"|免费|免票|免运费|多少钱",
     re.IGNORECASE,
 )
 _COST = re.compile(r"\b(?:fees?|pricing|prices?|costs?|how much)\b|收费|价[格目]|费[用率]|付款|预算", re.IGNORECASE)
@@ -54,7 +59,7 @@ _REQUEST = re.compile(
 _TRAVEL = re.compile(r"\b(?:trip|travel|tour|vacation|holiday)\b|旅游|出游|旅行", re.IGNORECASE)
 _TERM = re.compile(
     r"\d|\b(?:must|required|only|within|after|before|no|need|paid|buy|cannot|can|apply|denied|usually|typically)\b"
-    r"|仅|限|前|须|需|得|要|应|可|能|截至|以[内外]|免|禁|已售|售罄|拒绝|支付|通常|大多|多数|往往|极难|较难",
+    r"|仅|限|前|须|需|得|要|应|可|能|截至|以[内外]|免|禁|已售|售罄|取消|恢复|拒绝|支付|通常|大多|多数|往往|极难|较难",
     re.IGNORECASE,
 )
 _FEE_CELL = re.compile(r"(?:free|complimentary|\d[\d,.]*(?:\s*[-–—至]\s*\d[\d,.]*)?)", re.IGNORECASE)
@@ -106,7 +111,7 @@ def _needs_evidence(text: str, context: str = "", *, label: bool = False) -> boo
         _ACCESS_RULE.search(text) or _PRICE.search(text) or _OFFER.search(text)
         or _TERM.search(text) and (access or _COST.search(text) or _REFUND.search(text))
         or _DATE.search(text) and (access or _ACTION.search(text))
-        or _ACTION.search(text) and _DATE.search(context)
+        or _CONTEXTUAL_ACTION.search(text) and _DATE.search(context)
         or rule_value
     )
 
@@ -121,6 +126,9 @@ class DecisionBlock:
     context: str = ""
     label: bool = False
     markdown_cell: bool = False
+    fragment: bool = False
+    column: str = ""
+    row_label: bool = False
 
 
 _HEADINGS = {f"h{level}" for level in range(1, 7)}
@@ -152,6 +160,7 @@ class _VisibleBlocks(HTMLParser):
         self.table_header = False
         self.nav_depth = 0
         self.row_start: int | None = None
+        self.column_labels: tuple[str, ...] = ()
 
     def _offset(self) -> int:
         line, column = self.getpos()
@@ -202,11 +211,17 @@ class _VisibleBlocks(HTMLParser):
         if self.row_start is not None:
             row = self.blocks[self.row_start:]
             if len(row) > 1:
+                if all(block.label for block in row):
+                    self.column_labels = tuple(block.text[:100] for block in row)
                 row_context = " | ".join(block.text[:120] for block in row)[:400]
-                for index, block in enumerate(row, self.row_start):
-                    context = f"{block.context}\n{row_context}".strip()
+                has_labels = len(self.column_labels) == len(row)
+                for column, block in enumerate(row):
+                    name = self.column_labels[column] if has_labels and not block.label else ""
+                    context = "\n".join(part for part in (block.context, name, row_context) if part)
+                    index = self.row_start + column
                     self.blocks[index] = replace(
-                        block, context=context, requires_check=_needs_evidence(block.text, context, label=block.label),
+                        block, context=context, column=name, row_label=column == 0,
+                        requires_check=_needs_evidence(block.text, context, label=block.label),
                     )
         self.row_start = None
 
@@ -224,6 +239,9 @@ class _VisibleBlocks(HTMLParser):
             self._boundary(start, end)
             if tag in _HEADINGS:
                 self.heading_tag = tag
+            elif tag == "table":
+                self._finish_row()
+                self.column_labels = ()
             elif tag == "tr":
                 self._finish_row()
                 self.row_start = len(self.blocks)
@@ -256,6 +274,8 @@ class _VisibleBlocks(HTMLParser):
             elif tag in {"thead", "tbody", "tfoot", "table"}:
                 self.table_header = False
                 self._finish_row()
+                if tag == "table":
+                    self.column_labels = ()
         elif tag not in _VOID_TAGS:
             if self.inline and self.inline[-1][0] == tag:
                 self.inline.pop()
@@ -304,6 +324,66 @@ _MARKDOWN_HEADING = re.compile(r"#{1,6}[ \t]+$")
 _TABLE_TOKEN = re.compile(r"\\.|(?P<pipe>\|)")
 _TABLE_DIVIDER = re.compile(r":?-{3,}:?")
 _OMIT_HTML_START = re.compile(r"<(p|li|h[1-6])(?:\s+[^<>]*)?>\s*\Z", re.IGNORECASE)
+_SENTENCE_BOUNDARY = re.compile(r"(?<=[。！？；])\s*|(?<=[!?;])\s+(?=\S)|(?<=[a-z]{3}\.)\s+(?=[A-Z])")
+_END_PUNCTUATION = re.compile(r"[。！？；.!?;]\Z")
+_HANGING_CLAUSE = re.compile(r"[;；](?=\s*(?:</[a-z][a-z0-9-]*\s*>\s*)*\Z)", re.I)
+_LINE_BREAK = re.compile(r"<br\b[^>]*>\s*", re.I)
+_INLINE_MARKUP = re.compile(r"<(?P<close>/)?(?P<tag>[a-z][a-z0-9-]*)(?:\s+[^<>]*)?\s*/?>", re.I)
+NUMBERED_OPTIONS = re.compile(r"[①-⑳]|\b(?:option|choice)\s+[A-Z\d]\b|(?:方案|选项)\s*[A-Za-z\d]", re.I)
+
+
+def _inline_ranges(raw: str) -> list[tuple[int, int]] | None:
+    """Find complete inline spans so a correction never cuts through a tag."""
+    stack: list[tuple[str, int]] = []
+    ranges: list[tuple[int, int]] = []
+    if "<" in _INLINE_MARKUP.sub("", raw):
+        return None
+    for token in _INLINE_MARKUP.finditer(raw):
+        tag = token["tag"].lower()
+        if tag in _VOID_TAGS or token[0].endswith("/>"):
+            if not stack:
+                ranges.append((token.start(), token.end()))
+        elif token["close"]:
+            if not stack or stack[-1][0] != tag:
+                return None
+            _, left = stack.pop()
+            if not stack:
+                ranges.append((left, token.end()))
+        else:
+            stack.append((tag, token.start()))
+    return None if stack else ranges
+
+
+def _decision_fragments(text: str, blocks: list[DecisionBlock], *, html: bool) -> tuple[DecisionBlock, ...]:
+    """Let independent clauses keep their own review outcome when the source is plain text."""
+    pieces = []
+    for block in blocks:
+        raw = text[block.start:block.end]
+        if (not block.requires_check or block.label or len(set(NUMBERED_OPTIONS.findall(block.text))) > 1
+                or (not html and any(char in raw for char in "`*_[]<>"))):
+            pieces.append(block)
+            continue
+        markup = _inline_ranges(raw) if html and "<" in raw else []
+        if markup is None or (html and raw != unescape(raw)):
+            pieces.append(block)
+            continue
+        boundaries = {0, len(raw)}
+        boundaries.update(left for left, right in markup if _LINE_BREAK.fullmatch(raw[left:right]))
+        boundaries.update(match.end() for match in _SENTENCE_BOUNDARY.finditer(raw)
+                          if all(not left < match.end() < right for left, right in markup))
+        ordered = sorted(boundaries)
+        fragments = [(low, high, (_INLINE_MARKUP.sub("", raw[low:high]) if html else raw[low:high]).strip())
+                     for low, high in zip(ordered, ordered[1:])]
+        if len(fragments) <= 1 or any(not value for _, _, value in fragments):
+            pieces.append(block)
+            continue
+        for index, (low, high, value) in enumerate(fragments, 1):
+            span = raw[low:high]
+            pieces.append(replace(block, id=f"{block.id}.{index}", text=re.sub(r"\s+", " ", value),
+                                  start=block.start + low + len(span) - len(span.lstrip()),
+                                  end=block.start + low + len(span.rstrip()),
+                                  requires_check=_needs_evidence(value, block.context), fragment=True))
+    return tuple(pieces)
 
 
 def _markdown_cells(line: str) -> tuple[bool, list[tuple[int, int]]]:
@@ -334,7 +414,7 @@ def collect_blocks(text: str, *, html: bool, prefix: str) -> tuple[DecisionBlock
             parser.close()
         except (AssertionError, ValueError) as exc:
             raise ValueError("Could not read visible decision blocks") from exc
-        return tuple(parser.blocks)
+        return _decision_fragments(text, parser.blocks, html=True)
     blocks: list[DecisionBlock] = []
     offset = 0
     fence = ""
@@ -380,7 +460,8 @@ def collect_blocks(text: str, *, html: bool, prefix: str) -> tuple[DecisionBlock
                 blocks.append(DecisionBlock(
                     f"{prefix}{len(blocks) + 1}", value,
                     line_start + start + lo + len(field) - len(field.lstrip()), line_start + start + lo + len(field.rstrip()),
-                    _needs_evidence(value, context, label=table_heading), context, table_heading, markdown_cell=True,
+                    _needs_evidence(value, context, label=table_heading), context, table_heading,
+                    markdown_cell=True, column=name, row_label=column == 0,
                 ))
             continue
         columns = ()
@@ -390,19 +471,36 @@ def collect_blocks(text: str, *, html: bool, prefix: str) -> tuple[DecisionBlock
         ))
         if structural_heading:
             heading = body[:160]
-    return tuple(blocks)
+    return _decision_fragments(text, blocks, html=False)
 
 
 def render_changes(text: str, blocks: tuple[DecisionBlock, ...], replacements: dict[str, str], *, html: bool) -> str:
     """Apply plain-text corrections or omit unchecked blocks, preserving surrounding structure."""
     if replacements.keys() - {block.id for block in blocks}:
         raise ValueError("Decision replacement refers to an unknown block")
+    last_retained: dict[str, str] = {}
+    trimmed: set[str] = set()
+    for block in blocks:
+        if block.fragment:
+            group = block.id.rpartition(".")[0]
+            if replacements.get(block.id) == "":
+                trimmed.add(group)
+            else:
+                last_retained[group] = block.id
+                trimmed.discard(group)
+    terminal = {last_retained[group] for group in trimmed.intersection(last_retained)}
+    sentence_end = {";": ".", "；": "。"}
     output: list[str] = []
     previous = 0
     for block in blocks:
-        if block.id not in replacements:
-            continue
         start, end = block.start, block.end
+        raw = text[start:end]
+        if block.id not in replacements:
+            if block.id in terminal and (punctuation := _HANGING_CLAUSE.search(raw)):
+                point = start + punctuation.start()
+                output.extend((text[previous:point], sentence_end[punctuation[0]]))
+                previous = point + 1
+            continue
         if not previous <= start < end <= len(text):
             raise ValueError("Invalid decision block range")
         value = replacements[block.id].strip()
@@ -414,13 +512,19 @@ def render_changes(text: str, blocks: tuple[DecisionBlock, ...], replacements: d
                 closing = re.match(rf"\s*</{opening[1]}\s*>", text[end:], re.IGNORECASE) if opening else None
                 if opening and closing:
                     start, end = window + opening.start(), end + closing.end()
-            elif not block.markdown_cell:
+            elif not block.markdown_cell and not block.fragment:
                 start = max(previous, text.rfind("\n", 0, start) + 1)
                 newline = text.find("\n", end)
                 end = len(text) if newline == -1 else newline + 1
-        elif html:
+        elif block.fragment and (ending := _END_PUNCTUATION.search(block.text)) and not _END_PUNCTUATION.search(value):
+            value += ending[0]
+        if block.id in terminal and value.endswith((";", "；")):
+            value = value[:-1] + sentence_end[value[-1]]
+        if html:
             value = escape(value)
-        elif len(value.splitlines()) != 1:
+            if value and block.fragment and (line_break := _LINE_BREAK.match(raw)):
+                value = line_break[0] + value
+        elif value and len(value.splitlines()) != 1:
             raise ValueError("Decision replacement must fit the original line")
         elif block.markdown_cell:
             value = re.sub(r"[\\|]", lambda match: "\\" + match[0], value)

@@ -10,7 +10,7 @@ from html import escape
 from typing import TYPE_CHECKING
 from urllib.parse import quote, urlsplit
 
-from .decision_claims import OFFER_RATE, DecisionBlock, collect_blocks, render_changes
+from .decision_claims import NUMBERED_OPTIONS, OFFER_RATE, DecisionBlock, _needs_evidence, collect_blocks, render_changes
 from .web.decision_sources import SourceRead, matches_quote, pack_sources
 
 if TYPE_CHECKING:
@@ -21,7 +21,7 @@ TEXT_SUFFIXES = frozenset({".htm", ".html", ".md", ".markdown", ".txt"})
 MAX_ARTIFACT_BYTES = 96_000
 _MAX_VISIBLE_CHARS = 18_000
 _MAX_SOURCE_CHARS = 18_000
-_MAX_ACTIONS = 80
+_MAX_ACTIONS = 144
 _MAX_REPLACEMENT = 500
 _LANGUAGE_ZH = re.compile(r"[\u3400-\u9fff]")
 _PROMPT = (
@@ -57,7 +57,9 @@ _PROMPT = (
     "other options attached to that same offer anywhere in the draft. "
     "Use 'pending' when a claim cannot be verified. Supply a replacement that names the "
     "specific choice and tells the user what they can do now, or use 'omit' if the claim "
-    "adds no value. A fallback must work without the unconfirmed fact. Use 'context' for a "
+    "adds no value. A fallback must work without the unconfirmed fact. Do not present an "
+    "unverified price or discount in a fallback. Leave neutral table labels and stand-alone "
+    "budget estimates intact. Use 'context' for a "
     "plain heading, link, user-provided input or clearly labeled estimate without an external "
     "operational claim. "
     "Only revise the text that needs a correction. Preserve the useful answer and its voice, "
@@ -77,19 +79,25 @@ _REPAIR_PROMPT = (
     "cannot be confirmed. Use only the listed block IDs."
 )
 _NEUTRAL_ESTIMATE = re.compile(
-    r"\b(?:estimate|estimates|estimated|approximate|budget)\b|预算|预估|估[算计]|预留|大概|参考金额",
+    r"\b(?:estimate|estimates|estimated|approximate|budget)\b|预算|预估|估[算计]|测算|预留|大概|参考金额",
+    re.IGNORECASE,
+)
+_PUBLISHED_AMOUNT = re.compile(
+    r"\b(?:official|published|listed|confirmed|actual)\b|实[付际收]|官[方网]|公示|标价|售价|应付|实收",
     re.IGNORECASE,
 )
 _EXTERNAL_RULE = re.compile(
     r"\b(?:closed|open(?:s|ing)?|free|refund(?:able|ed)?|eligible|admission|deadline|must|will|need to|visit|book)\b"
     r"|闭[馆园店]|休[馆园店]|开[馆园店]|开门|开放|免费|免预约|门票|购票|售票|入场|入园|"
-    r"入馆|退款|退费|资格|付款|截止|票价|只需|应先|先买|必付|必须|前往|参观|(?:周|星期)[一二三四五六日]去",
+    r"入馆|退款|退费|资格|付款|截止|票价|收取|免运费|只需|应先|先买|必付|必须|前往|参观|(?:周|星期)[一二三四五六日]去",
     re.IGNORECASE,
 )
 _BODY_END = re.compile(r"</body\s*>(?=\s*(?:</html\s*>)?\s*$)", re.IGNORECASE)
 _HTML_END = re.compile(r"</html\s*>\s*$", re.IGNORECASE)
 _OPAQUE_LINK = re.compile(r"(?:https?://|artifact:|\[[^\]]+\]\()", re.IGNORECASE)
 _ASIDE = re.compile(r"（[^（）\n]+）|\([^()\n]+\)")
+_QUALIFIED_TITLE = re.compile(r"(?P<title>[^。！？；.!?;：:\n]{2,55})\s*(?:（[^（）\n]+）|\([^()\n]+\))\s*\Z")
+_TITLE_ACTION = re.compile(r"\b(?:visit|go|enter|book|pay|order|submit|must)\b|前往|参观|购票|入场|下单|签署|申请|必须|优先", re.I)
 _GENERALIZATION = re.compile(
     r"\b(?:generally|usually|typically|most|unlikely to|hard to)[^,.;!?)\n]{0,40}"
     r"\b(?:refund|cancel|return|enter|admission|eligible|availability|sell out)\b"
@@ -97,7 +105,6 @@ _GENERALIZATION = re.compile(
     r"(?:退款|退货|退票|取消|入场|入馆|入园|资格|预约|售罄|有票)",
     re.IGNORECASE,
 )
-_NUMBERED_OPTIONS = re.compile(r"[①-⑳]|\b(?:option|choice)\s+[A-Z\d]\b|(?:方案|选项)\s*[A-Za-z\d]", re.I)
 _ADDITIONAL_ACCESS = re.compile(
     r"(?:常设的?|以及|和|及|与|、|另含|还可(?:参观|进入)|还包括)\s*"
     r"(?P<name>[\u3400-\u9fff]{1,18}(?:展厅|展览|展|馆|园区|项目|服务))(?=$|[，。；）)！？、])"
@@ -144,7 +151,8 @@ class ReviewDraft:
 
         parts = [
             {"id": block.id, "surface": surface.path or "reply", "text": block.text,
-             "required": block.requires_check, **({"heading": True} if block.label else {}),
+             "required": block.requires_check and not _is_budget_estimate(block),
+             **({"heading": True} if block.label else {}),
              **({"context": context_reference(block.context)} if block.context else {})}
             for surface in self.surfaces
             for block in surface.blocks
@@ -251,13 +259,10 @@ def _plain(value: object, limit: int = _MAX_REPLACEMENT) -> str:
     return value
 
 
-def _legitimate_context(block: DecisionBlock) -> bool:
-    return (not block.requires_check or
-            _is_budget_estimate(block))
-
-
 def _is_budget_estimate(block: DecisionBlock) -> bool:
-    return bool(_NEUTRAL_ESTIMATE.search(f"{block.text}\n{block.context}") and re.search(r"\d", block.text)
+    estimate_context = block.column or block.context.partition("\n")[0]
+    return bool(_NEUTRAL_ESTIMATE.search(f"{block.text}\n{estimate_context}") and re.search(r"\d", block.text)
+                and not _PUBLISHED_AMOUNT.search(f"{block.text}\n{block.column}")
                 and not _EXTERNAL_RULE.search(block.text) and not _DISCOUNT_CLAIM.search(block.text))
 
 
@@ -291,7 +296,7 @@ def _checked_references(
                 or not matches_quote(source, excerpt)):
             return None
         references[(source.id, " ".join(excerpt.split()))] = source
-    options = set(_NUMBERED_OPTIONS.findall(claim))
+    options = set(NUMBERED_OPTIONS.findall(claim))
     if len(options) > len(references):
         return None
     quotes = "\n".join(excerpt for _, excerpt in references)
@@ -331,8 +336,10 @@ def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
             return earlier or CheckedDraft({}, (), len(required), 0, False, issue="invalid_block_id")
         seen.add(key)
         block = blocks[key]
+        if _is_budget_estimate(block):
+            continue
         status = row.get("status")
-        if status == "context" and _legitimate_context(block):
+        if status == "context" and not block.requires_check:
             continue
         if status == "verified":
             proposed = row.get("replacement")
@@ -351,15 +358,18 @@ def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
                     continue
         if status == "pending":
             replacement = _plain(row.get("replacement"))
-            if replacement and replacement != block.text:
+            if (replacement and replacement != block.text
+                    and not (_DISCOUNT_CLAIM.search(replacement) and _DISCOUNT.search(replacement))):
                 replacements[key] = replacement
                 pending += 1
                 continue
         if status == "omit" and key not in required:
-            if _is_budget_estimate(block):
+            if block.label or block.row_label:
                 continue
             replacements[key] = ""
             pending += 1
+            continue
+        if key not in required and (block.label or block.row_label):
             continue
         invalid.add(key)
     unchecked = (required - seen) | invalid
@@ -367,7 +377,12 @@ def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
     if draft.has_unreadable_artifact or (not verified and (unchecked or all_omitted)):
         return CheckedDraft({}, (), len(required), 0, False, issue="required_checks_unavailable")
     # A missing citation cannot turn into advice. Leave the checked material in place.
-    replacements.update(dict.fromkeys(unchecked, ""))
+    for key in unchecked:
+        block = blocks[key]
+        match = _QUALIFIED_TITLE.fullmatch(block.text)
+        title = match["title"].strip() if match else ""
+        replacements[key] = (title if title and not _TITLE_ACTION.search(title)
+                             and not _needs_evidence(title, label=True) else "")
     return CheckedDraft(replacements, tuple(citations.values()), pending + len(unchecked), verified, True,
                         evidence, "unchecked_blocks_omitted" if unchecked else "", frozenset(unchecked))
 

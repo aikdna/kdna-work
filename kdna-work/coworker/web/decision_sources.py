@@ -98,7 +98,8 @@ def pack_sources(
 ) -> dict[str, SourceRead]:
     """Limit total body characters, reusing the allocation of short pages."""
     entries = sources.values() if isinstance(sources, Mapping) else sources
-    by_id = {source.id: source for source in entries}
+    distinct = {(source.url, source.text): source for source in entries}
+    by_id = {source.id: source for source in distinct.values()}
     ordered = sorted(by_id.values(), key=lambda source: len(source.text))
     remaining = max(0, max_chars)
     excerpts: dict[str, str] = {}

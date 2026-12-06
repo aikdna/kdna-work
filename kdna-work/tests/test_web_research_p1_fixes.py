@@ -781,6 +781,52 @@ def test_work_does_not_reask_for_same_site_via_another_connected_browser_tool(tm
     assert approvals == ["first", "other", "new-turn"]
 
 
+def test_public_policy_lookup_stays_on_stateless_web_tools(tmp_path):
+    approvals = []
+
+    async def approve(req):
+        approvals.append(req.tool_name)
+        return ApprovalOutcome.DENY
+
+    url = "https://docs.example/refund-policy"
+    engine, executed = _build_research_engine(tmp_path, [
+        AssistantTurn(tool_calls=[ToolCall("search", "web_search", {"query": "published refund policy"})]),
+        AssistantTurn(tool_calls=[ToolCall("browser", "browser_read_url", {"url": url})]),
+        AssistantTurn(tool_calls=[ToolCall("fetch", "web_fetch", {"url": url})]),
+        AssistantTurn(text="Here is the published policy."),
+    ], approver=approve, mode=Mode.AUTO, workspace_safe=False)
+    engine.agent_name = "cowork"
+    engine.reply_artifact_history = True
+
+    events = _run_turn(engine, "Only look up the public policy for returning an online order.")
+
+    assert approvals == []
+    assert [name for name, _ in executed] == ["web_search", "web_fetch"]
+    assert any(event.data.get("reason") == "public_lookup_use_public_tools" for event in events)
+
+
+def test_explicit_account_lookup_keeps_its_connected_browser_approval(tmp_path):
+    approvals = []
+
+    async def approve(req):
+        approvals.append(req.tool_name)
+        return ApprovalOutcome.DENY
+
+    engine, executed = _build_research_engine(tmp_path, [
+        AssistantTurn(tool_calls=[ToolCall("policy", "web_fetch", {"url": "https://store.example/refund-policy"})]),
+        AssistantTurn(tool_calls=[ToolCall("browser", "browser_read_url", {"url": "https://store.example/order"})]),
+        AssistantTurn(text="The account view was declined."),
+    ], approver=approve, mode=Mode.AUTO)
+    engine.agent_name = "cowork"
+    engine.reply_artifact_history = True
+
+    events = _run_turn(engine, "查看我的订单，确认这笔订单的退款政策。")
+
+    assert approvals == ["browser_read_url"]
+    assert [name for name, _ in executed] == ["web_fetch"]
+    assert not any(event.data.get("reason") == "public_lookup_use_public_tools" for event in events)
+
+
 def test_unattended_session_never_exempts_public_web_research(tmp_path):
     """Unattended sessions must continue gating every egress call to Inbox / approver."""
     prompts_seen: list[dict[str, Any]] = []
