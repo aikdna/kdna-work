@@ -10,12 +10,15 @@ from coworker.goals.tools import goal_tools, _EXECUTE_SCHEMA
 from coworker.server import SessionManager, create_app
 from coworker.subagents.core import SubagentStore, TASK_PACKAGE_SCHEMA, GRANTABLE_TOOLS
 from coworker.subagents.runner import SubagentRunner
+from coworker.tools.local_sandbox import sandbox_available
 from test_goal_executor import ScriptedProvider, _text_turn
+
+_VERIFY_PYTHON = "python3" if sandbox_available() else sys.executable
 
 
 def contract():
     return {"desired_end_state": "preserve proof.txt", "verification_evidence": "proof is still correct",
-            "verification_command": f'{sys.executable} -c "from pathlib import Path; assert Path(\'proof.txt\').read_text()==\'done\'"',
+            "verification_command": f'{_VERIFY_PYTHON} -c "from pathlib import Path; assert Path(\'proof.txt\').read_text()==\'done\'"',
             "acceptance_criteria": [{"id": "preserved", "statement": "proof remains correct"}]}
 
 

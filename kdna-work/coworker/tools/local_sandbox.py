@@ -80,17 +80,23 @@ class SandboxEnvironment:
     refused: tuple[str, ...] = ()   # credential-shaped keys a caller explicitly asked for
 
 
+def _is_blocked_env_key(name: str) -> bool:
+    from ..permissions import is_credential_like
+
+    upper = (name or "").upper()
+    return upper.startswith("COWORKER_") or is_credential_like(name)
+
+
 def local_env(
     host_env: Optional[dict[str, str]] = None, extra: Optional[dict[str, str]] = None
 ) -> SandboxEnvironment:
     """Whitelist + credential veto for a *local* command (Track G · G3 ①'s first named limit).
 
     Same two rules as the container path — only allowlisted host names are copied, and a
-    credential-shaped name is dropped even when asked for — but with host-shaped defaults, because
-    the container's `PATH`/`HOME` describe an image that does not exist here.
+    credential-shaped or `COWORKER_*` name is dropped even when asked for — but with
+    host-shaped defaults, because the container's `PATH`/`HOME` describe an image that does
+    not exist here.
     """
-    from ..permissions import is_credential_like
-
     host = dict(host_env if host_env is not None else os.environ)
     env: dict[str, str] = {
         "PATH": _FALLBACK_PATH,
@@ -101,12 +107,12 @@ def local_env(
         env["HOME"] = host["HOME"]
     for key in LOCAL_ENV_ALLOWLIST:
         value = host.get(key)
-        if value and not is_credential_like(key):
+        if value and not _is_blocked_env_key(key):
             env[key] = value
-    dropped = tuple(sorted(key for key in host if is_credential_like(key)))
+    dropped = tuple(sorted(key for key in host if _is_blocked_env_key(key)))
     refused: list[str] = []
     for key, value in (extra or {}).items():
-        if is_credential_like(key):
+        if _is_blocked_env_key(key):
             refused.append(key)
             continue
         env[key] = "" if value is None else str(value)

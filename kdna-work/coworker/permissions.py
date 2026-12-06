@@ -414,7 +414,7 @@ class PermissionEngine:
                 return Decision(
                     False, EGRESS_UNATTENDED_REASON, needs_user=True
                 )
-            prop = proposed_command(tool_name, arguments)
+            prop = self._proposed_command(tool_name, arguments)
             if prop is not None:
                 floor = hard_floor_rule(prop)
                 if floor is not None:
@@ -447,7 +447,7 @@ class PermissionEngine:
         # 同一句人话），**不出卡**。方向只有一个：把"问"收紧成"拒"，它碰不到任何既有拒绝，也不会
         # 让任何调用变宽松（真正的执行仍由执行器再拒一次，见 `SandboxedLocalExecutor.run`）。
         if decision.needs_user and self.sandbox_gap is not None:
-            prop = proposed_command(tool_name, arguments)
+            prop = self._proposed_command(tool_name, arguments)
             if prop:
                 try:
                     gap = self.sandbox_gap(prop)
@@ -493,13 +493,25 @@ class PermissionEngine:
             return protected_write_reason(
                 tool_name, arguments, roots=roots, base_dir=roots[0]
             )
-        if tool_name == SHELL_TOOL:
-            command = arguments.get("command")
+        if tool_name in {SHELL_TOOL, "execute_goal"}:
+            command = self._proposed_command(tool_name, arguments)
             if isinstance(command, str) and command.strip():
                 return shell_write_reason(
                     command, cwd=self.workspace_root, roots=roots
                 )
         return None
+
+    def _proposed_command(
+        self, tool_name: str, arguments: dict[str, Any]
+    ) -> Optional[str]:
+        roots = self._resolved_roots()
+        live_root = roots[0][0] if roots else self.workspace_root
+        cmd = proposed_command(tool_name, arguments, workspace_root=live_root)
+        if cmd is None and live_root != self.workspace_root:
+            cmd = proposed_command(
+                tool_name, arguments, workspace_root=self.workspace_root
+            )
+        return cmd
 
     def _decide(
         self, tool_name: str, arguments: dict[str, Any], metadata: Any = None
@@ -508,7 +520,10 @@ class PermissionEngine:
         is_connector = getattr(metadata, "category", "") == "connector"
         is_mcp = getattr(metadata, "category", "") == "mcp"
         approval_required = bool(getattr(metadata, "requires_approval", False))
+        prop_cmd = self._proposed_command(tool_name, arguments)
         risk = classify(tool_name, metadata, self.risk_overrides, arguments=arguments)
+        if tool_name == "execute_goal" and prop_cmd is not None:
+            risk = RiskClass.EXEC
         is_write = risk is RiskClass.WRITE_LOCAL
         is_shell = risk is RiskClass.EXEC
         consequential = is_consequential(risk)
@@ -516,7 +531,7 @@ class PermissionEngine:
         # ——URL／出网程序名／`git push` 之类的子命令）。按 `proposed_command` 取命令行，所以它和
         # 硬底线一样**不认风险覆盖**：把 `run_shell` 覆盖成 read 也躲不开这一格。
         shell_command = (
-            proposed_command(tool_name, arguments)
+            prop_cmd
             if (is_shell or tool_name == SHELL_TOOL)
             else None
         )
@@ -625,8 +640,8 @@ class PermissionEngine:
         if risk is RiskClass.EGRESS and not approval_required:
             return Decision(True, "egress (attended session)")
 
-        # interactive / custom: allowlists.
-        if is_shell:
+        # interactive / custom: allowlists (never auto-allow execute_goal via shell allowlist).
+        if is_shell and tool_name == SHELL_TOOL:
             command = str(arguments.get("command", ""))
             if self._command_allowed(command):
                 return Decision(True, "command on allowlist")
@@ -844,17 +859,65 @@ class PermissionEngine:
 # --------------------------------------------------------------------------- #
 
 
-def proposed_command(tool_name: str, arguments: dict[str, Any]) -> Optional[str]:
+def _persisted_goal_verification_command(
+    goal_id: Any,
+    *,
+    workspace_root: Optional[Path] = None,
+    goal_store: Any = None,
+) -> Optional[str]:
+    if not isinstance(goal_id, str) or not goal_id.strip():
+        return None
+    store = goal_store
+    if store is None and workspace_root is not None:
+        try:
+            from .goals.core import GoalStore
+
+            store = GoalStore(workspace_root)
+        except Exception:  # noqa: BLE001
+            return None
+    if store is None:
+        return None
+    try:
+        goal = store.get(goal_id.strip())
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(goal, dict):
+        return None
+    contract = goal.get("contract")
+    if not isinstance(contract, dict):
+        return None
+    cmd = contract.get("verification_command")
+    if isinstance(cmd, str) and cmd.strip():
+        return cmd
+    return None
+
+
+def proposed_command(
+    tool_name: str,
+    arguments: dict[str, Any],
+    *,
+    workspace_root: Optional[Path] = None,
+    goal_store: Any = None,
+) -> Optional[str]:
     """The shell command text a proposed call would run, if it proposes one.
 
     Deliberately independent of the tool's metadata and risk class: a risk override or a
     connector/MCP declaration must not be able to dodge the hard floor by re-labelling
-    `run_shell` as read-only.
+    `run_shell` as read-only. Also inspects goal verification commands (``verify_command`` /
+    ``verification_command`` and persisted ``goal.contract.verification_command`` for
+    ``execute_goal``).
     """
     arguments = arguments or {}
-    value = arguments.get("command")
-    if isinstance(value, str) and value.strip():
-        return value
+    for key in ("command", "verify_command", "verification_command"):
+        value = arguments.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    if tool_name == "execute_goal":
+        return _persisted_goal_verification_command(
+            arguments.get("goal_id"),
+            workspace_root=workspace_root,
+            goal_store=goal_store,
+        )
     return None
 
 
@@ -1136,7 +1199,9 @@ class ActionApprovalStore:
         executable at the same path) changed between review and execution is refused rather
         than silently executed. Omitted, the action is bound as it is now.
         """
-        command = proposed_command(tool, arguments)
+        command = proposed_command(
+            tool, arguments, workspace_root=Path(cwd) if cwd else None
+        )
         if command is None:
             raise ActionBindingError(
                 "no_command", f"{tool} does not propose a bindable shell command"
@@ -1211,7 +1276,9 @@ class ActionApprovalStore:
             return self._verify(tool, arguments, cwd=cwd, env=env, binding=binding)
 
     def _verify(self, tool, arguments, *, cwd, env, binding):
-        command = proposed_command(tool, arguments)
+        command = proposed_command(
+            tool, arguments, workspace_root=Path(cwd) if cwd else None
+        )
         if command is None:
             raise ActionBindingError("no_command", f"{tool} proposes no shell command")
         candidates = [b for b in self.bindings

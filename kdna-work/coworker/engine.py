@@ -6186,16 +6186,19 @@ class TurnEngine:
         from .risk import classify
 
         arguments = tool_call.arguments or {}
-        command = proposed_command(tool_call.name, arguments) or ""
+        cwd = self._provenance_cwd()
+        ws_root = Path(cwd) if cwd else getattr(self.permissions, "workspace_root", None)
+        command = proposed_command(tool_call.name, arguments, workspace_root=ws_root) or ""
         argv = parse_argv(command) if command else ()
         paths: list[str] = []
         raw_path = arguments.get("path")
         if isinstance(raw_path, str) and raw_path:
             paths.append(raw_path)
         targets = delete_targets(command) if command else None
-        cwd = self._provenance_cwd()
         try:
             risk = classify(tool_call.name, metadata, arguments=arguments).value
+            if tool_call.name == "execute_goal" and command:
+                risk = "exec"
         except Exception:  # noqa: BLE001 — a label must never break the review call
             risk = ""
         return ReviewAction(
@@ -6502,13 +6505,26 @@ class TurnEngine:
             return "", {}
         hook = getattr(executor, "binding_cwd", None)
         cwd = str(hook() if callable(hook) else getattr(executor, "cwd", "") or "")
-        return cwd, executor.environment()
+        env_hook = getattr(executor, "environment", None)
+        env = env_hook() if callable(env_hook) else {}
+        return cwd, env
+
+    def _goal_workspace_root(self) -> Optional[Path]:
+        executor = getattr(self, "executor", None)
+        if executor is not None:
+            hook = getattr(executor, "binding_cwd", None)
+            raw = str(hook() if callable(hook) else getattr(executor, "cwd", "") or "")
+            if raw:
+                return Path(raw).expanduser().resolve()
+        return getattr(self.permissions, "workspace_root", None)
 
     def _review_action(self, tool_call: ToolCall) -> Optional[Any]:
         """Snapshot the action the approval prompt is about (None when nothing to bind)."""
         from .permissions import ActionSnapshot, proposed_command
 
-        command = proposed_command(tool_call.name, tool_call.arguments)
+        command = proposed_command(
+            tool_call.name, tool_call.arguments, workspace_root=self._goal_workspace_root()
+        )
         if command is None:
             return None
         cwd, env = self._binding_context()
@@ -6520,7 +6536,9 @@ class TurnEngine:
         """Mint the binding for this action; return a refusal reason when it cannot be minted."""
         from .permissions import ActionBindingError, proposed_command
 
-        command = proposed_command(tool_call.name, tool_call.arguments)
+        command = proposed_command(
+            tool_call.name, tool_call.arguments, workspace_root=self._goal_workspace_root()
+        )
         if command is None:
             return None
         try:
