@@ -30,8 +30,8 @@ _CONTEXTUAL_ACTION = re.compile(
 )
 _ACCESS_RULE = re.compile(
     r"\b(?:closed|open(?:s)? (?:on|at|from|until|daily|every)|is open|eligible|last (?:entry|admission))\b"
-    r"|正常开放|照常开放|开放至|(?:周|星期|礼拜)[一二三四五六日天].{0,6}[开闭休][馆园]日|[开闭休][馆园](?!日)"
-    r"|开门|关门|歇业|营业至|停止入[场园馆境]|(?:最晚|最后)入[场园馆境]|\d{1,2}[:：]\d{2}\s*[止停]入",
+    r"|正常开放|照常开放|开放至|(?:周|星期|礼拜)[一二三四五六日天].{0,6}[开闭休][馆园]日|(?<!开)[闭休][馆园](?!日)"
+    r"|(?<!未)开[馆园](?!日|闭)|开门|关门|歇业|营业至|停止入[场园馆境]|(?:最晚|最后)入[场园馆境]|\d{1,2}[:：]\d{2}\s*[止停]入",
     re.IGNORECASE,
 )
 _ACCESS = re.compile(
@@ -141,7 +141,7 @@ _HEADINGS = {f"h{level}" for level in range(1, 7)}
 _BLOCK_TAGS = _HEADINGS | {
     "html", "body", "main", "article", "section", "aside", "header", "footer", "nav", "div", "p",
     "blockquote", "pre", "ol", "ul", "li", "dl", "dt", "dd", "table", "caption", "thead", "tbody",
-    "tfoot", "tr", "td", "th", "figure", "figcaption", "details", "summary", "hr",
+    "tfoot", "tr", "td", "th", "figure", "figcaption", "details", "summary", "hr", "label",
 }
 _HIDDEN_TAGS = {"head", "script", "style", "template", "noscript", "svg"}
 _VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
@@ -180,7 +180,7 @@ class _VisibleBlocks(HTMLParser):
             self.blocks.append(DecisionBlock(
                 f"{self.prefix}{len(self.blocks) + 1}", content,
                 start + len(raw) - len(raw.lstrip()), end - (len(raw) - len(raw.rstrip())),
-                _needs_evidence(content, context, label=label), context, label,
+                False if self.nav_depth else _needs_evidence(content, context, label=label), context, label,
             ))
 
     def _boundary(self, start: int, end: int) -> None:

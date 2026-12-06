@@ -167,3 +167,20 @@ def test_hours_ranges_and_evening_gallery_slots_require_check_without_blanking_c
         "每日 10:00–21:00（20:00停入）",
         "17:00 – 19:30海湾美术馆夜场看展",
     } <= required
+
+
+def test_nav_toc_and_checklist_labels_stay_intact_and_independent():
+    page = (
+        "<nav><a href='#hours'>场馆开闭馆速查</a></nav>"
+        "<div class='checklist'>"
+        "<label><input type='checkbox'/><span>带身份证原件</span></label>"
+        "<label><input type='checkbox'/><span>2元轮渡刷码上船</span></label>"
+        "</div>"
+    )
+    blocks = collect_blocks(page, html=True, prefix="n-")
+    assert [block.text for block in blocks if block.requires_check] == ["2元轮渡刷码上船"]
+    ferry = next(block for block in blocks if block.requires_check)
+    revised = render_changes(page, blocks, {ferry.id: "轮渡票价以现场公示为准"}, html=True)
+    assert "<a href='#hours'>场馆开闭馆速查</a>" in revised
+    assert "<label><input type='checkbox'/><span>带身份证原件</span></label>" in revised
+    assert "<label><input type='checkbox'/><span>轮渡票价以现场公示为准</span></label>" in revised

@@ -163,6 +163,7 @@ _MONEY_SINGLE_RE = re.compile(
     re.I,
 )
 _PURE_NUMBER_RE = re.compile(r"^\d[\d,]*(?:\.\d+)?$")
+_FREE_AMOUNT_RE = re.compile(r"免费|免票|免收|\b(?:free|complimentary)\b", re.I)
 _MULTIPLIER_RE = re.compile(
     r"(?:两[人张位晚份]|双人|\btwo (?:adults|people|tickets|nights)\b)"
     r"|(?<!\d)(\d{1,2})\s*(?:人|张|位|晚|份|\b(?:adults?|people|tickets?|nights?)\b)",
@@ -428,6 +429,8 @@ def _amount_or_eligibility_conflict(
     if not claim_amounts and allow_bare_number and _PURE_NUMBER_RE.fullmatch(claim.strip()):
         claim_amounts = {float(claim.strip().replace(",", ""))}
     quote_amounts = _money_values(quotes)
+    if _FREE_AMOUNT_RE.search(quotes):
+        quote_amounts = quote_amounts | {0.0}
     factors = _multipliers(f"{claim}\n{column}")
     if claim_amounts:
         effective = quote_amounts

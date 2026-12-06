@@ -512,3 +512,26 @@ def test_limited_stock_evening_session_requires_availability_check_and_surfaces_
     }]}), repair)
     assert repaired.complete and not repaired.unchecked
     assert "售完即止" in revised_surface(page, repaired)
+
+
+def test_zero_yuan_fee_cell_verifies_against_a_free_policy_quote():
+    page = surface_from_text(
+        "<table><tr><th>官方费用项</th><th>收费标准</th></tr>"
+        "<tr><td>邮寄退货手续费</td><td>0 元（免费）</td></tr>"
+        "<tr><td>基本陈列门票</td><td>0 元</td></tr></table>",
+        prefix="F-", path="fees.html",
+    )
+    store = SourceRead("S1", "https://store.example/returns", "官方提供免费邮寄退货或到店退货服务。")
+    museum = SourceRead("S2", "https://museum.example/visit", "基本陈列向公众免费开放，免预约刷证入馆。")
+    draft = ReviewDraft("核实官方费用与门票。", (page,), {"S1": store, "S2": museum})
+    checks = []
+    for block in page.blocks:
+        if block.text == "0 元（免费）":
+            checks.append({"id": block.id, "status": "verified", "source_id": "S1", "quote": store.text})
+        elif block.text == "0 元":
+            checks.append({"id": block.id, "status": "verified", "source_id": "S2", "quote": museum.text})
+    checked = verify_review(json.dumps({"checks": checks}), draft)
+    assert checked.complete and not checked.unchecked
+    revised = revised_surface(page, checked)
+    assert "<td>0 元（免费）</td>" in revised
+    assert "<td>0 元</td>" in revised
