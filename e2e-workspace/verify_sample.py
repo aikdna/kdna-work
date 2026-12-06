@@ -48,8 +48,8 @@ def main() -> int:
     assert r["size_bytes"] == SAMPLE.stat().st_size
     info = r["info"]
     assert info and info["ok"], f"sample lineage failed: {info}"
-    assert info["title"] == "KDNA白皮书", info.get("title")
-    assert info["version"] == "1.0.2"
+    assert info["title"] == "AIKDNA白皮书", info.get("title")
+    assert info["version"] == "2.1.0", info.get("version")
     assert info["asset_id"] == "asset:kdna-whitepaper"
     print(f"  ✓ GET /v1/kdna/sample → {info['title']} v{info['version']} ({r['size_bytes']} B)")
     checks += 1
