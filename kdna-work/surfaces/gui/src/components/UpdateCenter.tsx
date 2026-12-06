@@ -15,17 +15,18 @@
 //   · error       — the check did not complete, with the real reason shown, never "已是最新".
 //
 // It also states the current version, channel, and any configured feed URL.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  applyUpdateResult,
   checkForUpdateResult,
   currentUpdateChannelResult,
+  isUpdateInProgress,
   type UpdateCheckResult,
   type UpdateChannelInfo,
 } from "../updates";
 import { PageShell } from "./PageShell";
 import { PanelHead } from "./IntegrationsView";
+import { UpdateInstallControls, updateVersionLabel, useUpdateInstallation } from "./UpdateInstallControls";
 
 const CARD = "rounded-tokcard border border-line bg-panel";
 const FIELD_LABEL = "text-caption font-medium text-ink";
@@ -34,15 +35,13 @@ const BTN_ACCENT = "text-caption px-3 py-2 rounded-tok bg-accent text-white shri
 const BTN_BORDERED =
   "text-caption px-3 py-2 rounded-tok border border-line text-ink hover:bg-paper shrink-0 disabled:opacity-40";
 
-type Phase = "idle" | "checking" | "installing";
-
 export function UpdateCenter() {
   const { t } = useTranslation();
   const [channel, setChannel] = useState<UpdateChannelInfo | null>(null);
   const [channelKnown, setChannelKnown] = useState(false);
   const [result, setResult] = useState<UpdateCheckResult | null>(null);
-  const [phase, setPhase] = useState<Phase>("idle");
-  const [installError, setInstallError] = useState("");
+  const [checking, setChecking] = useState(false);
+  const installation = useUpdateInstallation();
   const alive = useRef(true);
 
   useEffect(() => {
@@ -66,25 +65,20 @@ export function UpdateCenter() {
       });
   }, []);
 
-  const runCheck = useCallback(async () => {
-    setPhase("checking");
-    setInstallError("");
+  const runCheck = async () => {
+    setChecking(true);
+    setResult(null);
     const next = await checkForUpdateResult();
     if (!alive.current) return;
     setResult(next);
-    setPhase("idle");
-  }, []);
-
-  const install = async () => {
-    setPhase("installing");
-    setInstallError("");
-    const res = await applyUpdateResult();
-    if (!alive.current) return;
-    setPhase("idle");
-    if (!res.ok) setInstallError(res.message || t("updates.updateFailed"));
+    setChecking(false);
   };
 
-  const busy = phase === "checking" || phase === "installing";
+  const installing = isUpdateInProgress(installation);
+  const checkedVersion = result?.status === "available" ? result.info.version : null;
+  const version = "version" in installation && (installing || (!checking && result === null))
+    ? installation.version : checkedVersion;
+  const latestAfterInstall = installation.phase === "up_to_date" && installation.version === version;
   const sourceUnavailable = result?.status === "unavailable" || (result === null && channel?.feed_url === null);
 
   return (
@@ -99,11 +93,13 @@ export function UpdateCenter() {
         ) : channel ? (
           <>
             <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-              <span className={FIELD_LABEL}>
-                {t("updates.channel", { channel: channel.channel })}
-              </span>
+              {channel.channel !== "stable" && (
+                <span className={FIELD_LABEL}>
+                  {t("updates.channel", { channel: channel.channel })}
+                </span>
+              )}
               <span className="text-caption text-muted">
-                {t("updates.currentVersion", { version: channel.version })}
+                {updateVersionLabel(t, channel.version, "current")}
               </span>
             </div>
             {channel.feed_url && (
@@ -127,32 +123,30 @@ export function UpdateCenter() {
           <button
             className={BTN_BORDERED}
             onClick={runCheck}
-            disabled={busy}
+            disabled={checking || installing}
             data-testid="update-check"
           >
             {t("updates.checkForUpdates")}
           </button>
-          {phase === "checking" && (
+          {checking && (
             <span className="text-caption text-muted" data-testid="update-checking">
               {t("updates.checkingNow")}
             </span>
           )}
-          {phase === "installing" && (
-            <span className="text-caption text-muted">{t("updates.installing")}</span>
-          )}
-          {result?.status === "latest" && (
+          {result?.status === "latest" && !installing && (
             <span className="text-caption text-muted" data-testid="update-latest">
               {t("updates.upToDate")}
             </span>
           )}
-          {result?.status === "available" && (
+          {version && (
             <>
-              <span className="text-caption text-ink" data-testid="update-available">
-                {t("updates.version", { version: result.info.version })}
-              </span>
-              <button className={BTN_ACCENT} onClick={install} disabled={busy} data-testid="update-install">
-                {t("updates.downloadAndInstall")}
-              </button>
+              {!latestAfterInstall && (
+                <span className="text-caption text-ink" data-testid="update-available">
+                  {updateVersionLabel(t, version, "available")}
+                </span>
+              )}
+              <UpdateInstallControls version={version} installation={installation} actionTestId="update-install"
+                buttonClassName={BTN_ACCENT} disabled={checking} />
             </>
           )}
         </div>
@@ -177,10 +171,6 @@ export function UpdateCenter() {
             {t("updates.channelUnavailable")}
           </div>
         )}
-        {result?.status === "available" && result.info.body && (
-          <div className={FIELD_HELP}>{result.info.body}</div>
-        )}
-        {installError && <div className="mt-t2 text-caption text-danger">{installError}</div>}
       </div>
     </PageShell>
   );

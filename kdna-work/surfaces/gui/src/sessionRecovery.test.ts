@@ -28,6 +28,22 @@ describe("session event recovery",()=>{
     expect(next).toHaveLength(3);const done=applyToolCompletion(next,{tool_call_id:"call-a",name:"write_file",status:"denied"});
     expect(done[0]).toMatchObject({status:"ok",args:{path:"old"}});expect(done[2]).toMatchObject({status:"denied",args:{path:"new"}});
   });
+  it("keeps earlier receipts when a provider reuses a completed id and name in the same turn", () => {
+    const call = { tool_call_id: "reused", name: "read_file" };
+    const history = applyToolCompletion(applyToolProposal([], { ...call, arguments: { path: "earlier.md" } }),
+      { ...call, status: "ok", result_preview: "first receipt" });
+    const proposal = { ...call, arguments: { path: "current.md" } };
+    const pending = applyToolProposal(history, proposal);
+    expect(applyToolProposal(pending, proposal)).toBe(pending);
+    const stale = { ...call, name: "todo_write", status: "ok" };
+    expect(applyToolStarted(pending, stale)).toBe(pending);
+    expect(applyToolCompletion(pending, stale)).toBe(pending);
+    const started = applyToolStarted(pending, call);
+    const settled = applyToolCompletion(started, { ...call, status: "denied", reason: "second receipt" });
+    expect(settled[0]).toBe(history[0]);
+    expect(settled[1]).toMatchObject({ status: "denied", args: { path: "current.md" }, preview: "second receipt" });
+    expect(applyToolCompletion(settled, { ...call, status: "ok" })).toBe(settled);
+  });
 });
 
 describe("tool execution phase",()=>{

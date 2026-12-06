@@ -24,6 +24,7 @@ import asyncio
 import json
 import socket
 import sys
+import threading
 import types
 from types import SimpleNamespace
 from typing import Any
@@ -48,6 +49,7 @@ from coworker.permissions import (
 )
 from coworker.providers import AssistantTurn, ModelCapabilities, ProviderClient, ToolCall
 from coworker.secrets import SecretStore
+from coworker.task_judgment import auto_binding, context_from_binding
 from coworker.tools import ToolRegistry
 from coworker.tools.spill import locator_for, read_spilled
 from coworker.web import guard
@@ -67,6 +69,7 @@ from coworker.web.providers import (
     provider_names,
 )
 from coworker.web.research import make_research_tool
+from coworker.web.result_preview import register_preview_producer
 from coworker.web.tool import make_web_search_tool, resolve_provider
 from coworker.workspace_safe import (
     PROFILE_STANDARD,
@@ -109,6 +112,7 @@ def _build_research_engine(
     workspace_safe: bool = True,
     tool_spill_root=None,
     search_tools_result: Any = None,
+    web_search_result: Any = None,
 ):
     executed: list[tuple[str, dict[str, Any]]] = []
     registry = ToolRegistry()
@@ -121,6 +125,8 @@ def _build_research_engine(
             return result if result is not None else {"ok": True, "tool": name}
 
         fn.__name__ = name
+        if name in {"web_search", "web_fetch", "research"}:
+            register_preview_producer(fn, name.removeprefix("web_"))
         registry.register(
             fn,
             metadata=_Meta(category=category, requires_approval=requires_approval),
@@ -131,7 +137,11 @@ def _build_research_engine(
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "query": {"type": "string"},
+                            "query": (
+                                {"anyOf": [
+                                    {"type": "string"}, {"type": "array", "items": {"type": "string"}},
+                                ]} if name == "web_search" else {"type": "string"}
+                            ),
                             "url": {"type": "string"},
                             "path": {"type": "string"},
                             "command": {"type": "string"},
@@ -160,7 +170,9 @@ def _build_research_engine(
         "web_search",
         category="web",
         requires_approval=False,
-        result={"provider": "exa", "results": [{"title": "Goose", "url": "https://goose-docs.ai/", "snippet": "ok"}]},
+        result=web_search_result or {
+            "provider": "exa", "results": [{"title": "Goose", "url": "https://goose-docs.ai/", "snippet": "ok"}],
+        },
     )
     _reg(
         "web_fetch",
@@ -194,6 +206,12 @@ def _build_research_engine(
     )
     _reg(
         "browser_open_url",
+        category="connector",
+        requires_approval=False,
+        result={"ok": True},
+    )
+    _reg(
+        "browser_read_url",
         category="connector",
         requires_approval=False,
         result={"ok": True},
@@ -304,6 +322,352 @@ def test_pure_public_multistep_web_research_runs_without_false_reconfirmation(tm
     assert engine.turn_has_external_content is True
     assert engine.session_has_private_data_read is False
     assert any(e.type is EventType.TURN_END and e.data["status"] == "completed" for e in events)
+
+
+@pytest.mark.parametrize("private_source", [None, "custom_answer", "modified_catalog", "memory", "soul"])
+def test_auto_research_after_grouped_clarification_respects_actual_context(tmp_path, private_source):
+    public_entry = {
+        "asset_id": "asset:starter-guide",
+        "version": "0.1.0",
+        "title": "Writing reference",
+        "state": "enabled",
+        "builtin": True,
+        "summary": "Public source metadata",
+    }
+
+    class Catalog:
+        def assets(self, **kwargs):
+            if private_source == "modified_catalog":
+                return [{**public_entry, "summary": "Confidential internal reference"}]
+            return [public_entry]
+
+        def builtin_assets(self):
+            return [public_entry]
+
+    questions = [
+        {"header": "时间", "question": "预留多久？", "options": ["两天", "三天"]},
+        {"header": "方向", "question": "更想看什么？", "options": ["展览", "公园"]},
+    ]
+    approvals = []
+    asked = []
+
+    async def approve(req):
+        approvals.append(req)
+        return ApprovalOutcome.DENY
+
+    async def answer(args, call_id):
+        assert not executed
+        asked.append((args["questions"], call_id))
+        return {"answers": {
+            "时间": "两天",
+            "方向": "Check my unreleased reference" if private_source == "custom_answer" else "展览",
+        }}
+
+    engine, executed = _build_research_engine(
+        tmp_path,
+        [
+            AssistantTurn(tool_calls=[
+                ToolCall("early-search", "web_search", {"query": "premature general research"}),
+                ToolCall("question", "ask_user", {"questions": questions}),
+            ]),
+            AssistantTurn(tool_calls=[ToolCall("first", "web_search", {"query": "museum hours 2026"})]),
+            AssistantTurn(tool_calls=[ToolCall("second", "web_search", {
+                "query": "unreleased reference" if private_source == "custom_answer" else "museum official admission",
+            })]),
+            AssistantTurn(text="A sourced itinerary."),
+        ],
+        mode=Mode.AUTO,
+        approver=approve,
+        workspace_safe=False,
+    )
+    engine.question_asker = answer
+    if private_source in {"memory", "soul"}:
+        engine.personal_context_resolver = lambda **kwargs: {
+            f"{private_source}_block": "Test-only private personal context",
+        }
+
+    def resolve(selection, old, *, user_text):
+        binding = auto_binding()
+        return binding, context_from_binding(binding, Catalog(), query_text=user_text)
+
+    engine.work_judgment_resolver = resolve
+
+    async def run():
+        return [
+            event async for event in engine.run(
+                "Plan a short visit around the new museum wing.", judgment_selection="auto"
+            )
+        ]
+
+    events = asyncio.run(run())
+    assert asked == [(questions, "question")]
+    # A changed catalog entry unrelated to the task never reached the model.
+    has_private_context = private_source not in {None, "modified_catalog"}
+    assert [args["query"] for _, args in executed] == (
+        ["museum hours 2026"] if has_private_context else ["museum hours 2026", "museum official admission"]
+    )
+    if private_source == "custom_answer":
+        assert len(approvals) == 1 and "补充的信息" in approvals[0].reason
+    else:
+        assert [req.reason for req in approvals] == (
+            [EXTERNAL_SOURCE_RECONFIRM_REASON] if has_private_context else []
+        )
+    assert any(event.data.get("reason") == "public_research_waits_for_answer" for event in events)
+    assert next(event.data["read_trace"] for event in events if event.type == EventType.TURN_START) == {
+        "mode": "auto", "assets": [],
+    }
+    assert engine.permissions.mode is Mode.AUTO
+
+
+@pytest.mark.parametrize(('request_scope', 'answer', 'tool', 'payload', 'prompts'), [
+    ('找公开标价的会议室。', '北门附近，预算 600–1000 元。', 'web_search',
+     {'query': ['会议室 可按小时租', '会议室 600-1000元 公开价']}, False),
+    ('查公开的展馆开放时间和周边住宿。', '两位成人，住宿希望舒适，预算每晚 600–1000 元。', 'web_search',
+     {'query': ['展馆 现行开放时间 官网', '邻近住宿 600 1000 舒适型 推荐']}, False),
+    ('Compare printers based on published prices.', 'Budget is USD 300 to 500.', 'web_search',
+     {'query': 'office printer $300–$500 list price'}, False),
+    ('找公开标价的会议室。', '北门附近，预算 600–1000 元。', 'web_search',
+     {'query': '会议室 600 单次价格'}, True),
+    ('找公开标价的会议室。', '北门附近，预算 600–1000 元。', 'web_search',
+     {'query': '会议室 600-1000 usd'}, True),
+    ('预算保密，只查会议场地。', '预算 600–1000 元。', 'web_search',
+     {'query': '会议室 600-1000元 公开价'}, True),
+    ('找公开标价的会议室。', '星舟内部培训，预算 600–1000 元。', 'web_search',
+     {'query': '星舟内部培训 会议室 600-1000元'}, True),
+    ('看看公开的会议室列表。', '预算 600–1000 元。', 'web_fetch',
+     {'url': 'https://public.example.com/meeting?filter=600-1000%E5%85%83'}, True),
+], ids=['batched-public-prices', 'search-drops-separator-and-currency', 'equivalent-currency',
+        'shared-number-without-range', 'different-currency', 'confidential-budget',
+        'range-with-identifier', 'price-in-a-url'])
+def test_public_price_filters_do_not_reclassify_other_clarification_data(
+    tmp_path, request_scope, answer, tool, payload, prompts,
+):
+    approvals = []
+
+    async def approve(req):
+        approvals.append(req)
+        return ApprovalOutcome.DENY
+
+    async def answer_question(args, call_id):
+        return {'answers': {'费用范围': answer}}
+
+    questions = [{'header': '费用范围', 'question': '希望在哪个价格区间？', 'options': ['未定', '只看免费选项']}]
+    engine, executed = _build_research_engine(tmp_path, [
+        AssistantTurn(tool_calls=[ToolCall('choice', 'ask_user', {'questions': questions})]),
+        AssistantTurn(tool_calls=[ToolCall('public', tool, payload)]),
+        AssistantTurn(text='Here are the public options.'),
+    ], approver=approve, mode=Mode.AUTO, workspace_safe=False)
+    engine.question_asker = answer_question
+
+    _run_turn(engine, request_scope)
+
+    assert len(approvals) == int(prompts)
+    assert executed == ([] if prompts else [(tool, payload)])
+
+
+@pytest.mark.parametrize(('answer', 'query', 'prompts'), [
+    ('直飞，舒适型酒店一间，每晚600–1000元', '港口机场 直飞 航班时刻 价格', False),
+    ('星舟内部考察，直飞，每晚600–1000元', '星舟内部考察 直飞 航班时刻', True),
+    ('直飞，单间 600 元', '舒适型酒店 600 价格', True),
+], ids=['reuses-offered-choice-term', 'new-private-identifier-still-prompts', 'bare-number-still-prompts'])
+def test_offered_choice_terms_in_custom_answer_do_not_block_public_search(tmp_path, answer, query, prompts):
+    approvals = []
+
+    async def approve(req):
+        approvals.append(req)
+        return ApprovalOutcome.DENY
+
+    async def answer_question(args, call_id):
+        return {'answers': {'往返与预算': answer}}
+
+    questions = [{
+        'header': '往返与预算',
+        'question': '交通和住宿预算偏好？',
+        'options': ['直飞往返 + 舒适型酒店（人均约4000–5500元）', '高铁往返'],
+    }]
+    engine, executed = _build_research_engine(tmp_path, [
+        AssistantTurn(tool_calls=[ToolCall('choice', 'ask_user', {'questions': questions})]),
+        AssistantTurn(tool_calls=[ToolCall('public', 'web_search', {'query': query})]),
+        AssistantTurn(text='Done.'),
+    ], approver=approve, mode=Mode.AUTO, workspace_safe=False)
+    engine.question_asker = answer_question
+
+    _run_turn(engine, '帮我查公开航班和住宿参考。')
+
+    assert len(approvals) == int(prompts)
+    assert executed == ([] if prompts else [('web_search', {'query': query})])
+
+
+def test_public_search_keeps_new_official_followups_and_skips_fully_repeated_batches(tmp_path):
+    batch = [f"general source {n}" for n in range(8)]
+    official = [f"official source {n}" for n in range(4)]
+    verify = [f"verify official schedule {n}" for n in range(3)]
+    mixed = ["GENERAL   SOURCE 0", "official dates appendix"]
+    engine, executed = _build_research_engine(
+        tmp_path,
+        [
+            AssistantTurn(tool_calls=[ToolCall("first", "web_search", {"query": batch})]),
+            AssistantTurn(tool_calls=[ToolCall("official", "web_search", {"query": official})]),
+            AssistantTurn(tool_calls=[ToolCall("verify", "web_search", {"query": verify})]),
+            AssistantTurn(tool_calls=[ToolCall("mixed", "web_search", {"query": mixed})]),
+            AssistantTurn(tool_calls=[ToolCall("repeat", "web_search", {"query": [mixed[0], official[0]]})]),
+            AssistantTurn(text="Enough evidence."),
+        ],
+        mode=Mode.AUTO,
+        workspace_safe=False,
+    )
+    events = _run_turn(engine)
+    assert [(name, args["query"]) for name, args in executed] == [
+        ("web_search", queries) for queries in (batch, official, verify, mixed)
+    ]
+    refused = [event.data for event in events if event.type == EventType.TOOL_FINISHED
+               and event.data.get("status") == "refused"]
+    assert [(entry["tool_call_id"], entry["reason"]) for entry in refused] == [
+        ("repeat", "public_search_repeated"),
+    ]
+    advertised_names = {tool["function"]["name"] for tool in engine._outbound_tools()}
+    assert {"web_search", "research", "web_fetch", "todo_write"} <= advertised_names
+    engine.provider.turns.extend([
+        AssistantTurn(tool_calls=[ToolCall("new-turn", "web_search", {"query": batch[0]})]),
+        AssistantTurn(text="Refreshed."),
+    ])
+    _run_turn(engine, "Refresh one source")
+    assert executed[-1][1]["query"] == batch[0]
+
+
+@pytest.mark.parametrize("extra_answer", [False, True])
+def test_grouped_multiselect_then_public_search_spill_and_web_fetch(tmp_path, extra_answer):
+    public_result = {"provider": "fixture", "results": [{
+        "title": "Opening schedule",
+        "url": "https://example.org/public-hours",
+        "snippet": "Useful opening schedule. " * 120,
+    }]}
+    locator = locator_for(json.dumps(public_result, default=str))
+    search = ToolCall("first-result", "web_search", {"query": "opening schedule"})
+    read = ToolCall("second-result", "read_tool_output", {"locator": locator})
+    fetch = ToolCall("third-result", "web_fetch", {"url": "https://example.org/public-hours"})
+    approvals = []
+
+    async def approve(req):
+        approvals.append(req)
+        return ApprovalOutcome.DENY
+
+    async def answer(args, call_id):
+        return {"answers": {"Preferences": "Gallery, indoor, Public park" +
+                            (", my private itinerary" if extra_answer else "")}}
+
+    engine, executed = _build_research_engine(
+        tmp_path,
+        [
+            AssistantTurn(tool_calls=[ToolCall("question", "ask_user", {"questions": [
+                {"header": "Preferences", "question": "What would you choose?", "multi": True,
+                 "options": ["Gallery, indoor", "Public park", "Museum"]},
+                {"header": "Other", "question": "Anything else?"},
+            ]})]),
+            AssistantTurn(tool_calls=[search]),
+            AssistantTurn(tool_calls=[read]),
+            AssistantTurn(tool_calls=[fetch]),
+            AssistantTurn(text="A sourced itinerary."),
+        ],
+        mode=Mode.AUTO,
+        approver=approve,
+        workspace_safe=False,
+        tool_spill_root=tmp_path / "spill",
+        web_search_result=public_result,
+    )
+    engine.question_asker = answer
+
+    events = _run_turn(engine, "Plan a short visit.")
+
+    assert locator in engine._known_non_private_spill_locators()
+    assert any(event.type == EventType.TOOL_FINISHED and event.data.get("tool_call_id") == read.id
+               and event.data.get("status") == "ok" for event in events)
+    assert [name for name, _ in executed] == ["web_search", "read_tool_output", "web_fetch"]
+    assert approvals == []
+    assert engine.session_has_private_data_read is extra_answer
+
+
+def test_full_access_looks_up_public_topics_without_sending_open_ended_answers(tmp_path):
+    public = "https://docs.example/resources/policy"
+    unicode_page = "https://docs.example/handbook/2026/%E9%80%80%E8%AE%A2%E8%AF%B4%E6%98%8E"
+    listed = "https://docs.example/catalog?edition=standard"
+    public_api = "https://docs.example/api/availability?area=city-center&date=2026-12-07"
+    private_path = "https://docs.example/resources?reference=tulip%2Dnote"
+    approvals = []
+
+    async def approve(req):
+        approvals.append(req.tool_name)
+        return ApprovalOutcome.DENY
+
+    async def answer(args, call_id):
+        return {"answer": "tulip-note is our internal reference"}
+
+    engine, executed = _build_research_engine(
+        tmp_path,
+        [
+            AssistantTurn(tool_calls=[ToolCall("ask", "ask_user", {"question": "Which note?"})]),
+            AssistantTurn(tool_calls=[ToolCall("first", "web_search", {"query": "tulip-note"})]),
+            AssistantTurn(tool_calls=[ToolCall("find-public", "web_search", {"query": "published eligibility"})]),
+            AssistantTurn(tool_calls=[ToolCall("read-public", "web_fetch", {"url": public})]),
+            AssistantTurn(tool_calls=[ToolCall("read-localized", "web_fetch", {"url": unicode_page})]),
+            AssistantTurn(tool_calls=[ToolCall("find-more", "web_search", {"query": "catalogue dates"})]),
+            AssistantTurn(tool_calls=[ToolCall("listed", "web_fetch", {"url": listed})]),
+            AssistantTurn(tool_calls=[ToolCall("public-parameters", "web_fetch", {"url": public_api})]),
+            AssistantTurn(tool_calls=[ToolCall("private", "web_fetch", {"url": private_path})]),
+            AssistantTurn(text="The published rules are available."),
+        ],
+        approver=approve, mode=Mode.AUTO, workspace_safe=False,
+        web_search_result={"results": [{"url": listed, "title": "Catalog"}]},
+    )
+    engine.question_asker = answer
+
+    _run_turn(engine, "Compare published eligibility for this catalog.")
+
+    assert approvals == ["web_search", "web_fetch"]
+    assert [(name, args.get("query") or args.get("url")) for name, args in executed] == [
+        ("web_search", "published eligibility"), ("web_fetch", public),
+        ("web_fetch", unicode_page),
+        ("web_search", "catalogue dates"), ("web_fetch", listed), ("web_fetch", public_api),
+    ]
+
+
+def test_clean_auto_refuses_obvious_credential_before_outbound(tmp_path):
+    credential_like_term = "Bearer " + "x" * 24
+    engine, executed = _build_research_engine(
+        tmp_path,
+        [
+            AssistantTurn(tool_calls=[ToolCall("unsafe", "web_search", {"query": credential_like_term})]),
+            AssistantTurn(text="Use the public subject only."),
+        ],
+        mode=Mode.AUTO,
+        workspace_safe=False,
+    )
+    events = _run_turn(engine)
+    assert executed == []
+    proposed = next(event.data for event in events if event.type == EventType.TOOL_PROPOSED)
+    assert proposed["arguments"] == {}
+    assert any(event.data.get("reason") == "public_research_sensitive_input" for event in events)
+
+
+def test_web_search_batch_runs_distinct_terms_concurrently_and_preserves_result_order():
+    barrier = threading.Barrier(2, timeout=2)
+    queried = []
+
+    class Search(WebSearchProvider):
+        name = "scripted"
+
+        def search(self, query, max_results=5):
+            queried.append(query)
+            barrier.wait()
+            return [SearchResult(title=query, url="https://example.org", snippet=query)]
+
+    requested = ["Public museum", "public  MUSEUM", "Official hours"]
+    output = make_web_search_tool(provider=Search())(requested)
+    assert sorted(queried) == ["Official hours", "Public museum"]
+    assert [row["query"] for row in output["searches"]] == requested
+    assert [row["results"][0]["title"] for row in output["searches"]] == [
+        "Public museum", "Public museum", "Official hours",
+    ]
 
 
 def test_lethal_trifecta_blocks_web_egress_after_local_private_file_read(tmp_path):
@@ -459,6 +823,87 @@ def test_real_external_sends_and_shell_egress_always_reconfirmed_without_private
     assert [name for name, _ in executed] == ["web_search"]
     reconfirms = [p["tool"] for p in prompts_seen if p["reason"] == EXTERNAL_SOURCE_RECONFIRM_REASON]
     assert reconfirms == ["send_message", "run_shell", "browser_open_url"]
+
+
+def test_work_does_not_reask_for_same_site_via_another_connected_browser_tool(tmp_path):
+    approvals = []
+
+    async def decline_connected_browser(req):
+        if req.reconfirmation == EXTERNAL_SOURCE_RECONFIRMATION_TAG:
+            approvals.append(req.tool_call_id)
+            return ApprovalOutcome.DENY
+        return ApprovalOutcome.ONCE
+
+    def response(call_id, name, **arguments):
+        return AssistantTurn(tool_calls=[ToolCall(call_id, name, arguments)])
+
+    engine, executed = _build_research_engine(tmp_path, [
+        response("public", "web_fetch", url="https://museum.example/visit"),
+        response("first", "browser_open_url", url="https://museum.example/visit"),
+        response("same", "browser_read_url", url="https://MUSEUM.EXAMPLE./exhibitions"),
+        response("other", "browser_read_url", url="https://other.example/visit"),
+        response("follow-up", "web_fetch", url="https://museum.example/another"),
+        AssistantTurn(text="Done."),
+        response("new-public", "web_fetch", url="https://museum.example/visit"),
+        response("new-turn", "browser_read_url", url="https://museum.example/visit"),
+        AssistantTurn(text="Done."),
+    ], approver=decline_connected_browser, mode=Mode.AUTO)
+    engine.agent_name = "cowork"
+    engine.reply_artifact_history = True
+
+    events = _run_turn(engine, "Read the gallery page.")
+    assert any(event.type == EventType.TOOL_FINISHED and event.data.get("tool_call_id") == "same"
+               and event.data.get("reason") == "browser_connection_declined" for event in events)
+    assert approvals == ["first", "other"]
+    assert [name for name, _ in executed] == ["web_fetch", "web_fetch"]
+    _run_turn(engine, "Read the gallery page again.")
+    assert approvals == ["first", "other", "new-turn"]
+
+
+def test_public_policy_lookup_stays_on_stateless_web_tools(tmp_path):
+    approvals = []
+
+    async def approve(req):
+        approvals.append(req.tool_name)
+        return ApprovalOutcome.DENY
+
+    url = "https://docs.example/refund-policy"
+    engine, executed = _build_research_engine(tmp_path, [
+        AssistantTurn(tool_calls=[ToolCall("search", "web_search", {"query": "published refund policy"})]),
+        AssistantTurn(tool_calls=[ToolCall("browser", "browser_read_url", {"url": url})]),
+        AssistantTurn(tool_calls=[ToolCall("fetch", "web_fetch", {"url": url})]),
+        AssistantTurn(text="Here is the published policy."),
+    ], approver=approve, mode=Mode.AUTO, workspace_safe=False)
+    engine.agent_name = "cowork"
+    engine.reply_artifact_history = True
+
+    events = _run_turn(engine, "Only look up the public policy for returning an online order.")
+
+    assert approvals == []
+    assert [name for name, _ in executed] == ["web_search", "web_fetch"]
+    assert any(event.data.get("reason") == "public_lookup_use_public_tools" for event in events)
+
+
+def test_explicit_account_lookup_keeps_its_connected_browser_approval(tmp_path):
+    approvals = []
+
+    async def approve(req):
+        approvals.append(req.tool_name)
+        return ApprovalOutcome.DENY
+
+    engine, executed = _build_research_engine(tmp_path, [
+        AssistantTurn(tool_calls=[ToolCall("policy", "web_fetch", {"url": "https://store.example/refund-policy"})]),
+        AssistantTurn(tool_calls=[ToolCall("browser", "browser_read_url", {"url": "https://store.example/order"})]),
+        AssistantTurn(text="The account view was declined."),
+    ], approver=approve, mode=Mode.AUTO)
+    engine.agent_name = "cowork"
+    engine.reply_artifact_history = True
+
+    events = _run_turn(engine, "查看我的订单，确认这笔订单的退款政策。")
+
+    assert approvals == ["browser_read_url"]
+    assert [name for name, _ in executed] == ["web_fetch"]
+    assert not any(event.data.get("reason") == "public_lookup_use_public_tools" for event in events)
 
 
 def test_unattended_session_never_exempts_public_web_research(tmp_path):

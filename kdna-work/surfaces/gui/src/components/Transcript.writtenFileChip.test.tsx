@@ -162,7 +162,7 @@ describe("a file this turn wrote is clickable in the conversation", () => {
     expect(replies?.length ?? 0).toBe(answer === reportLink ? 1 : 0);
   });
 
-  it("keeps a same-name earlier write when a reply in the same user turn links a newer version", () => {
+  it("shows the linked delivery once and keeps earlier versions in the process", () => {
     const firstWrite = "a".repeat(32), secondWrite = "b".repeat(32), answerReply = "c".repeat(32);
     const items: Item[] = [
       { kind: "user", text: "写出周报，两次保存" },
@@ -175,10 +175,16 @@ describe("a file this turn wrote is clickable in the conversation", () => {
     const open = vi.fn();
     window.addEventListener(OPEN_ARTIFACT_EVENT, open);
     try {
-      const chips = screen.getAllByTestId("artifact-chip");
-      expect(chips).toHaveLength(2);
-      chips.forEach(chip => fireEvent.click(chip));
-      expect(open.mock.calls.map(([event]) => event.detail.replyId)).toEqual([answerReply, firstWrite]);
+      fireEvent.click(screen.getByTestId("artifact-chip"));
+      expect(open.mock.calls.map(([event]) => event.detail.replyId)).toEqual([answerReply]);
+
+      fireEvent.click(screen.getByTestId("completed-turn").querySelector("summary")!);
+      for (const summary of screen.getByTestId("completed-turn").querySelectorAll("details details > summary")) {
+        fireEvent.click(summary);
+      }
+      const earlier = screen.getAllByTestId("artifact-chip").filter(chip => !screen.getByTestId("assistant-answer").contains(chip));
+      earlier.forEach(chip => fireEvent.click(chip));
+      expect(open.mock.calls.map(([event]) => event.detail.replyId)).toContain(firstWrite);
     } finally {
       window.removeEventListener(OPEN_ARTIFACT_EVENT, open);
     }

@@ -1,11 +1,106 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { initI18n } from "../i18n";
-import { Transcript } from "./Transcript";
+import { itemsFromMessages } from "../itemsFromMessages";
+import { ConversationProgress, Transcript } from "./Transcript";
 import type { Item } from "../types";
 
 initI18n();
 afterEach(cleanup);
+
+it("shows one current Work state, then a final answer and a bound delivery with history collapsed", () => {
+  const items: Item[] = [
+    { kind: "user", text: "整理青岛短途行程" },
+    { kind: "assistant", text: "旧进度：先确认哪些信息缺失。", hasToolCalls: true },
+    { kind: "tool", id: "read", name: "read_file", args: { path: "private-args-sentinel.md" }, status: "ok" },
+    { kind: "assistant", text: "已经核对本地说明。", hasToolCalls: true, reasoning: "private-reasoning-sentinel" },
+    { kind: "assistant", text: "已经核对本地说明。", hasToolCalls: true },
+    { kind: "assistant", text: "路线会按交通时间来安排。", hasToolCalls: true },
+    { kind: "question", question: "需要几天？", options: ["三天", "四天"] },
+  ];
+  const onApprove = vi.fn();
+  const overview = <ConversationProgress items={items} pending="question" compacting={false} streaming=""
+      todo={[{content:"整理路线", status:"in_progress"}]} running subagents={0} startedAt={null} connected
+      readTrace={{ mode: "auto", assets: [] }} />;
+  const view = render(<Transcript items={items} onApprove={onApprove} sessionId="trip-qa" replyArtifacts running
+    workProgress={{ pending: true, overview }} />);
+  const current = screen.getByTestId("turn-progress");
+  expect(screen.getByTestId("turn-anchor").nextElementSibling?.contains(current)).toBe(true);
+  expect(within(current).getByRole("status").textContent).toContain("需要你补充信息");
+  const updates = within(screen.getByTestId("turn-progress-updates")).getAllByRole("listitem");
+  expect(updates.map(update => update.textContent)).toEqual(["已经核对本地说明。", "路线会按交通时间来安排。"]);
+  expect(screen.queryByText("旧进度：先确认哪些信息缺失。")).toBeNull();
+  expect(screen.queryByTestId("turn-step")).toBeNull();
+  fireEvent.click(screen.getByTestId("turn-progress-toggle"));
+  expect(within(current).getByTestId("turn-read-trace").textContent).toContain("本轮未使用领域判断");
+  expect(screen.queryByText("正在读取判断资产…")).toBeNull();
+  for (const step of screen.getAllByTestId("turn-process-step")) fireEvent.click(step.querySelector("summary")!);
+  expect(view.container.textContent).not.toMatch(/private-(arguments|args|reasoning)-sentinel/);
+  expect(screen.getByTestId("turn-step").textContent).toContain("读取文件");
+  const write: Item = { kind: "tool", id: "save", name: "write_file", args: { path: "三日行程.md" },
+    status: "ok", artifactReplyId: "a".repeat(32), artifactPaths: ["三日行程.md"] };
+  const finished: Item[] = [...items.slice(0, -1), { ...items[items.length - 1], answered: true } as Item,
+    write, { kind: "assistant", text: "三日行程已经保存。" }];
+  view.rerender(<Transcript items={finished} onApprove={onApprove} sessionId="trip-qa" replyArtifacts workProgress={{ pending: false }} />);
+  expect(screen.getAllByTestId("assistant-answer")).toHaveLength(1);
+  expect(screen.getByTestId("assistant-answer").textContent).toContain("三日行程已经保存。");
+  expect(screen.getByTestId("artifact-chip").textContent).toContain("三日行程.md");
+  expect(screen.getByTestId("completed-turn-process")).toHaveProperty("open", false);
+  expect(screen.queryByTestId("turn-progress")).toBeNull();
+});
+
+it("shows a readable live state and keeps raw tool discovery parameters out of the running overview", () => {
+  const items: Item[] = [{ kind: "user", text: "做行程" },
+    { kind: "tool", id: "search", name: "search_tools", args: { query: "current_time" }, status: "…", phase: "started" }];
+  const { container } = render(<ConversationProgress items={items} compacting={false} streaming=""
+    todo={[]} running subagents={0} startedAt={null} connected />);
+  expect(screen.getByRole("status").textContent).toContain("准备");
+  expect(container.textContent).not.toContain("current_time");
+  fireEvent.click(screen.getByTestId("turn-progress-toggle"));
+  fireEvent.click(screen.getByTestId("turn-process-step").querySelector("summary")!);
+  expect(screen.getByTestId("turn-step").textContent).toContain("查找工具");
+  expect(screen.queryByRole("button", { name: /查看操作详情/ })).toBeNull();
+  expect(container.textContent).not.toContain("current_time");
+});
+
+it("reopens a running turn with confirmed stages and no guessed acknowledgment", () => {
+  const restored = (status: "ok" | "denied") => itemsFromMessages([
+    { role: "user", content: "核对活动安排" },
+    { role: "assistant", tool_calls: [{ id: "ask", function: { name: "ask_user", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "ask", content: "private-response-sentinel", _display: { tool_status: status } },
+    { role: "assistant", content: "先核对活动日期", tool_calls: [
+      { id: "plan", function: { name: "todo_write", arguments: JSON.stringify({
+        todos: [{ content: "先核对活动日期", status: "in_progress" }],
+      }) } },
+    ] },
+    { role: "tool", tool_call_id: "plan", content: "saved", _display: { tool_status: "ok" } },
+  ]);
+  const progress = (status: "ok" | "denied") => <ConversationProgress items={restored(status)} compacting={false}
+    streaming="" todo={[]} running subagents={0} startedAt={null} connected />;
+  const view = render(progress("denied"));
+  const updates = () => within(screen.getByTestId("turn-progress-updates")).getAllByRole("listitem")
+    .map(update => update.textContent);
+  expect(updates()).toEqual(["计划：先核对活动日期"]);
+  view.rerender(progress("ok"));
+  expect(updates()).toEqual(["收到你的回复，我会继续处理。", "计划：先核对活动日期"]);
+  expect(view.container.textContent).not.toContain("private-response-sentinel");
+});
+
+it("keeps restored progress on the accepted task and still shows an unconfirmed later draft", () => {
+  const items: Item[] = [
+    { kind: "user", text: "已收到的任务" },
+    { kind: "tool", id: "read", name: "read_file", args: { path: "source.md" }, status: "…", phase: "started" },
+    { kind: "user", text: "还没确认发送的任务", delivery: "unconfirmed" },
+  ];
+  const overview = <ConversationProgress items={items} compacting={false} streaming=""
+    todo={[]} running subagents={0} startedAt={null} connected />;
+  const { container } = render(<Transcript items={items} onApprove={vi.fn()} running workProgress={{ pending: false, overview }} />);
+  const [accepted, unconfirmed] = screen.getAllByTestId("turn-anchor");
+  expect(accepted.nextElementSibling?.contains(screen.getByTestId("turn-progress"))).toBe(true);
+  expect(screen.getByTestId("turn-progress").textContent).toContain("读取文件");
+  expect(within(unconfirmed).getByTestId("message-unconfirmed")).toBeTruthy();
+  expect(container.textContent).not.toContain("source.md");
+});
 
 it("keeps operation disclosure scoped to the selected conversation",()=>{
   const task=(name:string):Item[]=>[{kind:'user',text:'Check this task'},
@@ -18,6 +113,22 @@ it("keeps operation disclosure scoped to the selected conversation",()=>{
   expect(container.textContent).not.toContain('only-task-a-command');
   expect(container.textContent).not.toContain('only-task-b-command');
   expect(screen.queryByTestId('turn-step')).toBeNull();
+});
+
+it("keeps a Work failure and retry visible while the preceding process is collapsed", () => {
+  const items: Item[] = [
+    { kind: "user", text: "整理行程" },
+    { kind: "assistant", text: "先核对公交路线。" },
+    { kind: "tool", id: "search", name: "web_search", args: { query: "公交路线" }, status: "error" },
+    { kind: "notice", tone: "warn", text: "路线服务暂不可用", retriable: true },
+  ];
+  const onRetry = vi.fn();
+  render(<Transcript items={items} workProgress={{ pending: false }} onApprove={vi.fn()} onRetry={onRetry} />);
+  expect(screen.queryByText("先核对公交路线。")).toBeNull();
+  expect(screen.getByText("路线服务暂不可用")).toBeTruthy();
+  expect(screen.getByTestId("completed-turn-process")).toHaveProperty("open", false);
+  fireEvent.click(screen.getByTestId("notice-retry"));
+  expect(onRetry).toHaveBeenCalledOnce();
 });
 
 it("keeps the completed turn compact and public progress in order inside the process", () => {

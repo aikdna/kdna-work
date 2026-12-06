@@ -399,6 +399,7 @@ function SessionRail({
 }: Props) {
   const { t } = useTranslation();
   const [selected, setSelected] = useState<PreviewArtifact | null>(null);
+  const [previewActionsTarget, setPreviewActionsTarget] = useState<HTMLDivElement | null>(null);
   // 17n: what the panel opens on when this device has never chosen. 产物 is the surface a person
   // comes back to (the deliverables this conversation produced); a session with no deliverables
   // list (the code-family personas) opens on 文件 instead, so the first thing on screen is never a
@@ -955,6 +956,7 @@ function SessionRail({
   };
 
   const panelControls = <div className="rail-tabbar-end">
+    {selected?.replyId !== undefined && <div ref={setPreviewActionsTarget} />}
     {onToggleMaximized && <button className="rail-tab-addbtn"
       aria-label={t(railMaximized ? "rail.restorePanel" : "rail.maximizePanel")}
       title={t(railMaximized ? "rail.restorePanel" : "rail.maximizePanel")}
@@ -1008,9 +1010,8 @@ function SessionRail({
           onReload={reloadSelected}
           onBack={() => {selectArtifact(null);selected.returnTo?.open();}}
           compact
+          compactActionsTarget={selected.replyId !== undefined ? previewActionsTarget : undefined}
           protectedSession={selected.protectedSource}
-          collectionLabel={t(selected.replyId !== undefined ? "rail.replyArtifactVersion" : selected.history_status ? "rail.taskArtifactVersion" :
-            selected.registered ? selected.report ? "rail.executionReport" : "rail.registeredFile" : "rail.workspaceFiles")}
           backLabel={selected.returnTo?.label ?? (selected.registered ? t("rail.backToRegisteredFiles") : undefined)}
           onRevealCurrent={selected.history_status && sessionAvailable && (selected.replyId !== undefined || !selected.path.startsWith("/"))
             ? () => revealInFiles(selected.replyId !== undefined ? replyFileTreePath(selected.path, workspace) : selected.path) : undefined}
@@ -1968,6 +1969,7 @@ export function ArtifactViewer({
   protectedSession = false,
   pageOwned = false,
   compact = false,
+  compactActionsTarget,
 }: {
   sessionId: string;
   artifact: PreviewArtifact;
@@ -1983,12 +1985,13 @@ export function ArtifactViewer({
   protectedSession?: boolean;
   pageOwned?: boolean;
   compact?: boolean;
+  compactActionsTarget?: HTMLElement | null;
 }) {
   const { t } = useTranslation();
   const [reloadKey, setReloadKey] = useState(0);
   const historical = !!artifact.history_status;
   const fromReply = artifact.replyId !== undefined;
-  const versionLabel = fromReply ? "rail.replyArtifactVersion" : "rail.taskArtifactVersion";
+  const actionsInTabBar = compact && compactActionsTarget !== undefined;
   const versionUnknown = fromReply ? "rail.replyArtifactVersionUnknown" : "rail.taskArtifactVersionUnknown";
   const mediaPath = content?.kind === "video" || content?.kind === "audio" ? artifact.path : "";
   const mediaUrl = useArtifactStream(sessionId, mediaPath, reloadKey, protectedSession, historical, artifact.replyId ?? undefined);
@@ -2014,6 +2017,8 @@ export function ArtifactViewer({
   };
   const perform = async (action: FileAction) => {
     if (busy || !actions.includes(action)) return;
+    if (action === "open" && (content?.kind === "html" || kindFromPath(artifact.path) === "html")
+      && !window.confirm(t("rail.openHtmlOriginalConfirm"))) return;
     setBusy(action); setNotice(""); setActionError("");
     try {
       if (action === "download") {
@@ -2042,24 +2047,15 @@ export function ArtifactViewer({
     }
   };
 
-  return (
-    <div className="artifact-viewer">
-      {!pageOwned && !compact && <div className="artifact-head">
-        <button autoFocus className="artifact-icon-btn" onClick={onBack} aria-label={backLabel || t("rail.backToArtifacts")} title={backLabel || t("common.back")}>
-          <Icon name="arrowLeft" size={16} />
-        </button>
-        <div className="artifact-heading">
-          <div className="artifact-title"><span>{collectionLabel || t("rail.workspaceFiles")}</span><span className="artifact-sep">/</span><span>{artifact.name}</span></div>
-          <div className="artifact-path">{artifact.path}</div>
-        </div>
-        {headerActions}
-      </div>}
-      <div className={"artifact-toolbar" + (compact ? " compact" : "")} aria-label={t("rail.fileActions")}
+  const toolbar = (
+      <div className={"artifact-toolbar" + (compact ? " compact" : "")}
+        style={actionsInTabBar ? { padding: 0, border: 0 } : undefined}
+        role="group" aria-label={t("rail.fileActions")}
         onKeyDownCapture={event => { if (event.key === "Escape" && actionMenu) {event.preventDefault();event.stopPropagation();setActionMenu(null);} }}>
-        {compact && <><button autoFocus className="artifact-icon-btn" onClick={onBack} aria-label={backLabel || t("rail.backToArtifacts")} title={t("common.back")}><Icon name="arrowLeft" size={15}/></button>
-          <span className="artifact-location" title={artifact.path}>{historical ? t(versionLabel) :
+        {compact && !actionsInTabBar && <><button autoFocus className="artifact-icon-btn" onClick={onBack} aria-label={backLabel || t("rail.backToArtifacts")} title={t("common.back")}><Icon name="arrowLeft" size={15}/></button>
+          <span className="artifact-location" title={artifact.path}>{historical && !fromReply ? t("rail.taskArtifactVersion") :
             artifact.registered ? [t(artifact.report ? "rail.executionReport" : "rail.registeredFile"), artifact.provenance].filter(Boolean).join(" · ") : ""}</span></>}
-        {!pageOwned && !compact && <button className={compact ? "artifact-icon-btn" : "artifact-control"} aria-label={t("rail.refreshPreview")} title={t("rail.refreshPreview")} aria-busy={!content} onClick={() => { setReloadKey((k) => k + 1); void onReload(); }}>{compact ? <Icon name="refresh" size={14}/> : t("rail.refreshPreview")}</button>}
+        {!pageOwned && !compact && <button className="artifact-control" aria-label={t("rail.refreshPreview")} title={t("rail.refreshPreview")} aria-busy={!content} onClick={() => { setReloadKey((k) => k + 1); void onReload(); }}>{t("rail.refreshPreview")}</button>}
         {compact ? <RowKebab open={!!actionMenu} label={t("rail.fileActions")} testId="preview-file-actions" onToggle={() => setActionMenu(null)} onOpenAt={anchor => setActionMenu(rowMenuFromAnchor("preview",anchor))}>
           {actionMenu && <RowMenuPanel top={actionMenu.top} left={actionMenu.left} onClose={() => setActionMenu(null)} testId="preview-file-menu">
             <div className="artifact-menu-details" role="presentation"><div>{artifact.path}</div>{artifact.provenance && <div>{artifact.provenance}</div>}</div>
@@ -2076,6 +2072,21 @@ export function ArtifactViewer({
         </RowKebab> : actions.map(action => <button key={action} className="artifact-control" disabled={!!busy}
           onClick={() => void perform(action)}>{t(actionLabels[action])}</button>)}
       </div>
+  );
+
+  return (
+    <div className="artifact-viewer">
+      {!pageOwned && !compact && <div className="artifact-head">
+        <button autoFocus className="artifact-icon-btn" onClick={onBack} aria-label={backLabel || t("rail.backToArtifacts")} title={backLabel || t("common.back")}>
+          <Icon name="arrowLeft" size={16} />
+        </button>
+        <div className="artifact-heading">
+          <div className="artifact-title"><span>{collectionLabel || t("rail.workspaceFiles")}</span><span className="artifact-sep">/</span><span>{artifact.name}</span></div>
+          <div className="artifact-path">{artifact.path}</div>
+        </div>
+        {headerActions}
+      </div>}
+      {actionsInTabBar ? compactActionsTarget && createPortal(toolbar, compactActionsTarget) : toolbar}
       <div role="status" aria-live="polite" className={actionError ? "rail-error artifact-status" : "rail-muted artifact-status"}>
         {busy ? t("rail.actionPending") : actionError || notice}
       </div>
@@ -2087,10 +2098,10 @@ export function ArtifactViewer({
             ? t(versionUnknown) : content.error || t("rail.previewUnavailable")}{" "}
             {artifact.replyId !== null && <button className="artifact-control" onClick={() => void onReload()}>{t("rail.retry")}</button>}</div>
         ) : content.kind === "html" ? (
-          <><p className="rail-muted artifact-status">{t("rail.staticHtmlNote")}</p><iframe
+          <iframe
             key={`${artifact.path}-${reloadKey}`} title={t("rail.filePreview")}
             sandbox="" referrerPolicy="no-referrer" className="artifact-frame" srcDoc={html}
-          /></>
+          />
         ) : content.kind === "markdown" ? (
           <div className="artifact-md">
             <Markdown text={content.content || ""} onOpenArtifact={onOpenEntry} />

@@ -71,8 +71,10 @@ def test_long_session_survives_repeated_compaction(tmp_path):
         # plumbing. **930（outbound_history_930）**：触发阈值必须留得下"给历史正文"的一份
         # 余量（`compaction.trigger_leaves_work_room`）；原来硬写的 3,000 < 本会话固定开销
         # （工具表＋系统提示 ≈4,016）＝"工具表刚装好就过阈值"，正是那条判据拦的形状。
-        # 这里按**本会话实测的固定开销**取 2×（判据边界值），场景照旧在 8 轮内压到两次。
-        mgr._prefs["compaction_cap_tokens"] = 2 * engine._static_overhead_tokens()
+        # 这里按**本会话实测的固定开销**取 2× 并留出 1,000 token 余量（第 1 次压缩后会把
+        # compaction checkpoint 写入个人记忆，i == 4 重建会话时会令固定开销略增），
+        # 让重启前和重启后都能正常触发压缩，在 8 轮内稳定压到两次。
+        mgr._prefs["compaction_cap_tokens"] = 2 * engine._static_overhead_tokens() + 1_000
         for i in range(8):
             async for _ in engine.run(f"user step {i}: keep drafting the Q3 report"):
                 pass

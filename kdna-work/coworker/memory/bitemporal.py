@@ -874,7 +874,7 @@ class BiTemporalMemoryStore:
         max_chars: int = MAX_PROMPT_CHARS,
         record_usage: bool = True,
     ) -> tuple[str, list[str]]:
-        """Rank active memories and render fenced ``<user_memory>`` block <= 1,200 chars."""
+        """Render relevant active memories and pinned background within the prompt budget."""
         with self._lock:
             state = self._load_locked()
             active = [
@@ -890,11 +890,10 @@ class BiTemporalMemoryStore:
 
             scored: list[tuple[float, dict[str, Any]]] = []
             for it in active:
-                c_tokens = tokenize_bilingual(it["content"])
-                overlap = 0.0
-                if q_tokens and c_tokens:
-                    matches = len(q_tokens & c_tokens)
-                    overlap = (matches / max(1, len(q_tokens))) * 4.0 + min(matches, 6) * 0.25
+                matches = len(q_tokens & tokenize_bilingual(it["content"]))
+                if q_tokens and not matches and not it["pinned"]:
+                    continue
+                overlap = (matches / max(1, len(q_tokens))) * 4.0 + min(matches, 6) * 0.25
                 age_days = max(0.0, (now_ts - _parse_iso_ts(it["valid_at"])) / 86400.0)
                 recency = 0.5 / (1.0 + age_days / 30.0)
                 score = (

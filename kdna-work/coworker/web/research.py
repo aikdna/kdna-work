@@ -20,6 +20,7 @@ import aisuite as ai
 
 from ..secrets import SecretStore
 from .fetch import make_web_fetch_tool
+from .result_preview import register_preview_producer
 from .tool import make_web_search_tool
 
 _DEFAULT_BUDGET_TOKENS = 1024
@@ -271,4 +272,5 @@ def make_research_tool(
         requires_approval=False,
     )
     research.__coworker_schema__ = _SCHEMA
+    register_preview_producer(research, "research")
     return research

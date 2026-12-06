@@ -8,11 +8,14 @@
 //! or background heartbeat polling.
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use std::time::{Duration, Instant};
+use tauri::{async_runtime::Mutex, ipc::Channel, AppHandle, Emitter};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use url::Url;
 
 const CHANNEL_UNAVAILABLE: &str = "update_channel_unavailable";
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
+static APPLY_LOCK: Mutex<()> = Mutex::const_new(());
 
 /// The channel this build serves. Build-time value (baked via build.rs) with a
 /// runtime env override so a test channel can be exercised without a rebuild.
@@ -168,10 +171,66 @@ pub fn current_update_channel(app: AppHandle) -> UpdateChannelInfo {
     }
 }
 
-/// Download (with signature verification — a bad signature aborts here) and
-/// install the update, then relaunch into the new build.
+#[derive(Serialize)]
+#[serde(tag = "phase", rename_all = "snake_case")]
+pub enum UpdateProgress {
+    Downloading {
+        downloaded_bytes: u64,
+        total_bytes: Option<u64>,
+    },
+    Verifying,
+    Installing,
+    Restarting,
+}
+
+#[derive(Default)]
+struct DownloadCounter {
+    downloaded_bytes: u64,
+    last_report: Option<Instant>,
+}
+
+impl DownloadCounter {
+    fn record(
+        &mut self,
+        chunk_len: usize,
+        content_length: Option<u64>,
+        now: Instant,
+    ) -> Option<(u64, Option<u64>)> {
+        if chunk_len == 0 {
+            return None;
+        }
+        self.downloaded_bytes = self.downloaded_bytes.saturating_add(chunk_len as u64);
+        let total = content_length.filter(|&bytes| bytes >= self.downloaded_bytes);
+        let complete = total == Some(self.downloaded_bytes);
+        let due = self
+            .last_report
+            .is_none_or(|last| now.duration_since(last) >= PROGRESS_INTERVAL);
+        if complete || due {
+            self.last_report = Some(now);
+            Some((self.downloaded_bytes, total))
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApplyUpdateOutcome {
+    UpToDate,
+    Restarting,
+}
+
+/// Download and validate the update, then install and restart. Progress belongs
+/// to the calling webview's invocation.
 #[tauri::command]
-pub async fn apply_update(app: AppHandle) -> Result<(), String> {
+pub async fn apply_update(
+    app: AppHandle,
+    progress: Channel<UpdateProgress>,
+) -> Result<ApplyUpdateOutcome, String> {
+    let _install = APPLY_LOCK
+        .try_lock()
+        .map_err(|_| "update already in progress")?;
     let endpoint = feed_url(&channel())?;
     let updater = updater(&app, &endpoint)?;
     let Some(update) = updater
@@ -179,25 +238,46 @@ pub async fn apply_update(app: AppHandle) -> Result<(), String> {
         .await
         .map_err(|e| format!("update check failed: {e}"))?
     else {
-        return Ok(()); // nothing newer — UI already knows, just no-op
+        return Ok(ApplyUpdateOutcome::UpToDate);
     };
 
-    update
-        .download_and_install(
+    let _ = progress.send(UpdateProgress::Downloading {
+        downloaded_bytes: 0,
+        total_bytes: None,
+    });
+    let mut counter = DownloadCounter::default();
+    let bytes = update
+        .download(
             |chunk_len, content_length| {
-                let _ = app.emit("updater:download-progress", (chunk_len, content_length));
+                if let Some((downloaded_bytes, total_bytes)) =
+                    counter.record(chunk_len, content_length, Instant::now())
+                {
+                    let _ = progress.send(UpdateProgress::Downloading {
+                        downloaded_bytes,
+                        total_bytes,
+                    });
+                }
             },
-            || {},
+            || {
+                // The pinned updater calls this at EOF, before signature verification.
+                let _ = progress.send(UpdateProgress::Verifying);
+            },
         )
         .await
+        .map_err(|e| format!("update download or verification failed: {e}"))?;
+
+    let _ = progress.send(UpdateProgress::Installing);
+    // Use the public installer entry point, which validates the signed package again.
+    update
+        .install(bytes)
         .map_err(|e| format!("update install failed: {e}"))?;
 
-    let _ = app.emit("updater:installed", ());
+    let _ = progress.send(UpdateProgress::Restarting);
     // Let Tauri stop the sidecar and release the single-instance socket before reopening.
     // Windows installers exit the process themselves.
     #[cfg(not(target_os = "windows"))]
     app.request_restart();
-    Ok(())
+    Ok(ApplyUpdateOutcome::Restarting)
 }
 
 /// One-shot deferred startup check: give the app a few seconds to settle
@@ -227,6 +307,34 @@ pub fn spawn_auto_check(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_progress_accumulates_even_between_reports() {
+        let mut progress = DownloadCounter::default();
+        let start = Instant::now();
+        let total = Some(100_000);
+        assert_eq!(progress.record(100, total, start), Some((100, total)));
+        assert_eq!(progress.record(900, total, start), None);
+        let next = start + PROGRESS_INTERVAL;
+        assert_eq!(progress.record(4_000, total, next), Some((5_000, total)));
+        assert_eq!(progress.record(95_000, total, next), Some((100_000, total)));
+    }
+
+    #[test]
+    fn download_progress_does_not_invent_a_total() {
+        let mut progress = DownloadCounter::default();
+        let start = Instant::now();
+        assert_eq!(progress.record(0, Some(100), start), None);
+        assert_eq!(progress.record(12, None, start), Some((12, None)));
+        assert_eq!(
+            progress.record(4, Some(0), start + PROGRESS_INTERVAL),
+            Some((16, None))
+        );
+        assert_eq!(
+            progress.record(1, Some(5), start + PROGRESS_INTERVAL * 2),
+            Some((17, None))
+        );
+    }
 
     #[test]
     fn source_builds_have_no_default_feed() {

@@ -6,15 +6,28 @@ function turnStart(items:Item[]) {
   return 0;
 }
 
-// New servers carry the stable ToolCall.id through proposal and completion.
-// Legacy events retain their single-call fallback, without claiming parallel identity.
+const awaitingToolResult = (status: string) => status === "…" || status === "unconfirmed";
+
+function latestCallIndex(items: Item[], id: string, name: unknown) {
+  const start = turnStart(items);
+  for (let index = items.length - 1; index >= start; index--) {
+    const item = items[index];
+    if (item.kind !== "tool") continue;
+    if (id ? item.id === id && (typeof name !== "string" || name === item.name)
+      : name === item.name && awaitingToolResult(item.status)) return index;
+  }
+  return -1;
+}
+
+// Providers can reuse a call id in a later assistant batch of the same user turn.
+// A fresh proposal can follow a settled call. Starts and receipts only update the
+// newest matching unfinished call, never an earlier call with the recycled id.
 export function applyToolProposal(items:Item[], data:any):Item[] {
   const id=typeof data.tool_call_id==="string"?data.tool_call_id:"";
-  const start=turnStart(items);
-  const existing=id?items.findIndex((item,index)=>index>=start&&item.kind==="tool"&&item.id===id):-1;
-  if(existing>=0) {
-    const item=items[existing];
-    if(item.kind!=="tool"||item.status!=="unconfirmed")return items;
+  const existing = id ? latestCallIndex(items, id, data.name) : -1;
+  const item = items[existing];
+  if (item?.kind === "tool" && awaitingToolResult(item.status)) {
+    if (item.status !== "unconfirmed") return items;
     return items.map((value,index)=>index===existing?{...item,status:"…",phase:"proposed" as const}:value);
   }
   return [...items,{kind:"tool",id:id||crypto.randomUUID(),name:data.name,args:data.arguments,status:"…",phase:"proposed"}];
@@ -23,20 +36,17 @@ export function applyToolProposal(items:Item[], data:any):Item[] {
 export function applyToolStarted(items:Item[], data:any):Item[] {
   const id=typeof data.tool_call_id==="string"?data.tool_call_id:"";
   if(!id)return items; // A same-name guess cannot prove which call actually started.
-  const start=turnStart(items);
-  const index=items.findIndex((item,index)=>index>=start&&item.kind==="tool"&&item.id===id);
+  const index = latestCallIndex(items, id, data.name);
   const item=items[index];
-  if(!item||item.kind!=="tool"||!(["…","unconfirmed"].includes(item.status))||item.phase==="started")return items;
+  if (item?.kind !== "tool" || !awaitingToolResult(item.status) || item.phase === "started") return items;
   return items.map((value,position)=>position===index?{...item,status:"…",phase:"started" as const}:value);
 }
 
 export function applyToolCompletion(items:Item[], data:any):Item[] {
   const id=typeof data.tool_call_id==="string"?data.tool_call_id:"";
-  const start=turnStart(items);
-  let index=id?items.findIndex((item,index)=>index>=start&&item.kind==="tool"&&item.id===id)
-    :-1;
-  if(!id)for(let i=items.length-1;i>=start;i--){const item=items[i];if(item.kind==="tool"&&item.name===data.name&&(item.status==="…"||item.status==="unconfirmed")){index=i;break;}}
-  if(index<0)return items;
+  const index = latestCallIndex(items, id, data.name);
+  const item = items[index];
+  if (item?.kind !== "tool" || !awaitingToolResult(item.status)) return items;
   const replyId=id&&data.status==="ok"?artifactReplyIdOf(data.artifact_reply_id):undefined;
   const paths=replyId?artifactPathsOf(data.artifact_paths):[];
   return items.map((item,position)=>position===index&&item.kind==="tool"?{...item,status:data.status,phase:undefined,

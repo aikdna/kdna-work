@@ -1,5 +1,5 @@
 // Auto-update bridge to the Tauri shell (A1 — self-controlled update channel).
-// The SPA talks to the Rust updater module via invoke/events; in the browser
+// The SPA talks to the Rust updater module via Tauri; in the browser
 // these are inert no-ops so the single-codebase rule holds.
 
 export type UpdateInfo = {
@@ -16,10 +16,13 @@ export type UpdateChannelInfo = {
   feed_url: string | null;
 };
 
-export type UpdateDownloadProgress = {
-  downloaded_bytes: number;
-  total_bytes: number;
-};
+type UpdateProgress =
+  | { phase: "downloading"; downloaded_bytes: number; total_bytes: number | null }
+  | { phase: "verifying" | "installing" | "restarting" };
+
+export type UpdateInstallation =
+  | { phase: "idle" }
+  | ({ version: string } & (UpdateProgress | { phase: "preparing" | "up_to_date" | "failed" }));
 
 const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> => {
   const tauri = (globalThis as any).__TAURI__;
@@ -37,13 +40,20 @@ const listen = (
 ): (() => void) | undefined => {
   const l = (globalThis as any).__TAURI__?.event?.listen;
   if (!l) return undefined;
+  let disposed = false;
   let unlisten: (() => void) | undefined;
-  l(event, (e: { payload: any }) => handler(e.payload))
+  l(event, (e: { payload: any }) => {
+    if (!disposed) handler(e.payload);
+  })
     .then((u: () => void) => {
-      unlisten = u;
+      if (disposed) u();
+      else unlisten = u;
     })
     .catch(() => {});
-  return () => unlisten?.();
+  return () => {
+    disposed = true;
+    unlisten?.();
+  };
 };
 
 /** Ask the feed whether a newer version exists (manual "check for updates"). */
@@ -113,18 +123,44 @@ export async function currentUpdateChannelResult(): Promise<UpdateChannelInfo | 
   return currentUpdateChannel();
 }
 
-/**
- * Install through the shell and preserve its error so the UI can offer a retry.
- * The Rust updater verifies the publisher signature before replacing the app.
- */
-export async function applyUpdateResult(): Promise<{ ok: boolean; message?: string }> {
-  const tauri = (globalThis as any).__TAURI__;
-  if (!tauri?.core?.invoke) return { ok: false, message: "no updater in this window" };
+// All three desktop entry points observe the same installation, including after navigation.
+let installation: UpdateInstallation = { phase: "idle" };
+const installationListeners = new Set<() => void>();
+
+export const getUpdateInstallation = () => installation;
+
+export function subscribeUpdateInstallation(listener: () => void): () => void {
+  installationListeners.add(listener);
+  return () => { installationListeners.delete(listener); };
+}
+
+export function isUpdateInProgress(current: UpdateInstallation): boolean {
+  return current.phase !== "idle" && current.phase !== "up_to_date" && current.phase !== "failed";
+}
+
+function setInstallation(next: UpdateInstallation): void {
+  installation = next;
+  installationListeners.forEach((listener) => listener());
+}
+
+/** Apply through the native updater. Each invocation owns one ordered progress channel. */
+export async function startUpdateInstallation(version: string): Promise<void> {
+  if (isUpdateInProgress(installation)) return;
+  setInstallation({ phase: "preparing", version });
+  const core = (globalThis as any).__TAURI__?.core;
+  let receiving = true;
   try {
-    await tauri.core.invoke("apply_update");
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, message: errorMessage(e) };
+    const progress = new core.Channel();
+    progress.onmessage = (event: UpdateProgress) => {
+      if (receiving) setInstallation({ ...event, version });
+    };
+    const outcome: unknown = await core.invoke("apply_update", { progress });
+    const phase = outcome === "restarting" || outcome === "up_to_date" ? outcome : "failed";
+    setInstallation({ phase, version });
+  } catch {
+    setInstallation({ phase: "failed", version });
+  } finally {
+    receiving = false;
   }
 }
 
@@ -132,21 +168,12 @@ export async function applyUpdateResult(): Promise<{ ok: boolean; message?: stri
 export function listenUpdater(
   handlers: {
     onUpdateAvailable?: (info: UpdateInfo) => void;
-    onDownloadProgress?: (downloaded: number, total: number | null) => void;
-    onInstalled?: () => void;
     onError?: (message: string) => void;
   },
 ): () => void {
-  const cleanups: Array<(() => void) | undefined> = [];
-  cleanups.push(
-    listen("updater:update-available", (info) => handlers.onUpdateAvailable?.(info)),
-    listen("updater:download-progress", (args: [number, number | null]) =>
-      handlers.onDownloadProgress?.(args[0], args[1]),
-    ),
-    listen("updater:installed", () => handlers.onInstalled?.()),
-    // R3 语言一致：用本文件已有的 `errorMessage()`（`e instanceof Error ? e.message : …`），
-    // 不要把 `String(error)` 的 `Error: ` 打印前缀送进更新横幅（`UpdateBanner.tsx:83` 原样渲染它）。
-    listen("updater:error", (e) => handlers.onError?.(errorMessage(e))),
-  );
+  const cleanups = [
+    handlers.onUpdateAvailable && listen("updater:update-available", handlers.onUpdateAvailable),
+    handlers.onError && listen("updater:error", (e) => handlers.onError?.(errorMessage(e))),
+  ];
   return () => cleanups.forEach((c) => c?.());
 }

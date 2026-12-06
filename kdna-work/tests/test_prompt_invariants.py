@@ -34,7 +34,7 @@ def test_r1_and_r2_hold_on_the_real_prompts():
     # 逐字：把其中一条现役说法改一个字 ⇒ 立刻红（证明不是模糊匹配）。
     victim = "coworker/agents/cowork.py"
     tweaked = dict(texts)
-    tweaked[victim] = tweaked[victim].replace("ONCE per piece of work", "once per piece of work")
+    tweaked[victim] = tweaked[victim].replace("use todo_write once", "use todo_write ONCE")
     problems = gate.check_texts(tweaked)
     assert any(p.startswith("PROMPT_REQUIRED_MISSING") for p in problems), problems
 

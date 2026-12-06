@@ -60,6 +60,19 @@ def _call_part(name, args):
     )
 
 
+def test_hydrogen_uses_low_thinking_and_json_only_for_work_decision_review():
+    client = _FakeClient(chunks=[_response([_text_part('{"checks":[]}')])])
+    model = GeminiProvider(client=client)
+    messages = [{"role": "user", "content": "Check the draft."}]
+    list(model.stream(model="gemini-4-hydrogen", messages=messages, _decision_review=True))
+    config = client.kwargs["config"]
+    assert config["response_mime_type"] == "application/json"
+    assert config["thinking_config"] == {"thinking_level": "LOW", "include_thoughts": False}
+    list(model.stream(model="gemini-4-hydrogen", messages=messages))
+    assert "response_mime_type" not in client.kwargs["config"]
+    assert client.kwargs["config"]["thinking_config"] == {"include_thoughts": True}
+
+
 # -- message conversion -------------------------------------------------------------
 
 
@@ -281,6 +294,19 @@ def test_sanitize_schema_strips_unsupported_keys():
     assert "additionalProperties" not in inner
     assert "examples" not in inner["properties"]["x"]
     assert cleaned["required"] == ["items"]
+
+
+def test_kdna_create_declares_typed_reason_items_to_gemini():
+    from coworker.tools.kdna import _CREATE_SCHEMA
+
+    declaration, = convert_tools([_CREATE_SCHEMA])[0]["function_declarations"]
+    judgment = declaration["parameters"]["properties"]["judgments"]["items"]
+    reason = judgment["properties"]["reasons"]["items"]
+    plain, structured = reason["anyOf"]
+    assert plain == {"type": "string"}
+    assert structured["type"] == "object"
+    assert structured["required"] == ["statement"]
+    assert structured["properties"]["statement"]["type"] == "string"
 
 
 # -- complete() ----------------------------------------------------------------------

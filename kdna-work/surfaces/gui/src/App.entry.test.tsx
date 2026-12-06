@@ -38,7 +38,7 @@ const api = vi.hoisted(() => ({
   preview:vi.fn(),stopPreview:vi.fn(),observePreview:false,previewFrames:[] as {sessionId:string;url?:string}[],
   /** 人机问答链（2026-09-27）：这一组要**真的**渲染那张待回应卡（"问→答"那一跳的卡本体）。 */
   realInboxCard: false, realInboxView: false,
-  resolveInboxItem: vi.fn(),
+  resolveInboxItem: vi.fn(), respondQuestion: vi.fn(),
   continueProject: vi.fn(),
   runProjectTask: vi.fn(),
   sockets: [] as { id: string; agent:string; workspace: string; callbacks: any; close: ReturnType<typeof vi.fn>;
@@ -57,7 +57,7 @@ vi.mock("./api", async (original) => ({
   continueProject: api.continueProject,
   runProjectTask: api.runProjectTask,
   Session: class {
-    close = vi.fn(); userMessage = api.send; interrupt = vi.fn();
+    close = vi.fn(); userMessage = api.send; interrupt = vi.fn(); respondQuestion = api.respondQuestion;
     constructor(public id: string, public workspace: string, public agent: string, public callbacks: any) { api.sockets.push(this); }
   },
 }));
@@ -91,7 +91,10 @@ vi.mock("./components/LoginWall", () => ({ LoginWall: ({ onEntered, onRescueEnte
 vi.mock("./components/Transcript", async (original) => {
   const actual = await original<typeof import("./components/Transcript")>();
   return { ...actual, Transcript: (props: React.ComponentProps<typeof actual.Transcript>) =>
-    api.realTranscript ? <actual.Transcript {...props} /> : api.observeTranscript ? <div data-testid="observed-transcript">{JSON.stringify(props.items)}</div> : null };
+    api.realTranscript ? <actual.Transcript {...props} /> : <>
+      {api.observeTranscript && <div data-testid="observed-transcript">{JSON.stringify(props.items)}</div>}
+      {props.workProgress?.overview}
+    </> };
 });
 vi.mock("./components/Markdown", async (original) => {
   const actual = await original<typeof import("./components/Markdown")>();
@@ -789,20 +792,230 @@ describe("approval tool identity projection",()=>{
 });
 
 describe("ordinary waiting line follows current tool facts",()=>{
-  it("yields to proposed and started tools, then returns between completed tool calls",async()=>{
+  it("shows the confirmed plan when Gemini reuses a tool id from an earlier assistant batch", async () => {
+    api.realTranscript = true;
+    await enter(); await ready();
+    const socket = api.sockets[api.sockets.length - 1]!;
+    const event = (type: string, data: object = {}) => act(async () => socket.callbacks.onEvent({ type, data }));
+    const overview = () => within(lastItem(screen.getAllByTestId("turn-anchor"))!.nextElementSibling as HTMLElement);
+    await event("turn_start", { input: "Prepare a trip with public transport and meals" });
+    await event("assistant_message", { text: "", tool_calls: ["current_time", "list_files"] });
+    const list = { tool_call_id: "reused-gemini-slot", name: "list_files" };
+    await event("tool_proposed", { ...list, arguments: { path: "." } });
+    await event("tool_started", list);
+    await event("tool_finished", { ...list, status: "ok", result_preview: "[]", display: { tool_status: "ok" } });
+    await event("iteration_end", { iteration: 1 });
+
+    await event("assistant_message", { text: "", tool_calls: ["search_tools", "todo_write"] });
+    const writePlan = { ...list, name: "todo_write" };
+    const firstStep = "1. Check upcoming changes — and verify the timetable, meal options, accessibility and connections.";
+    const todos = [
+      { content: firstStep, status: "pending" },
+      { content: "Group nearby stops.", status: "pending" },
+      { content: "Draft the itinerary.", status: "pending" },
+      { content: "Save the itinerary.", status: "pending" },
+    ];
+    await event("tool_proposed", { ...writePlan, arguments: { todos } });
+    await event("tool_started", writePlan);
+    expect(overview().getByTestId("turn-progress-toggle").textContent).toContain(i18n.t("progress.plan", { done: 0, total: 4 }));
+    await event("tool_finished", { ...list, status: "ok", result_preview: "[]" });
+    expect(overview().queryByTestId("turn-progress-updates")).toBeNull();
+    await event("tool_finished", { ...writePlan, status: "ok", display: { tool_status: "ok" },
+      result_preview: JSON.stringify({ count: todos.length, todos }).slice(0, 297) + "..." });
+    const update = overview().getByTestId("turn-progress-updates");
+    expect(update.textContent).toContain("1. Check upcoming changes — and verify");
+    expect(update.textContent).toMatch(/…$/);
+    expect(update.textContent).not.toContain("Group nearby stops.");
+    expect(overview().queryByTestId("turn-progress-plan")).toBeNull();
+
+    await event("assistant_message", { text: "", tool_calls: ["web_fetch"] });
+    await event("tool_proposed", { ...list, name: "web_fetch", arguments: { url: "https://example.test/" } });
+    expect(overview().getByTestId("turn-progress-updates")).toBe(update);
+    await event("turn_done");
+    await event("turn_start", { input: "Check a different task with no plan" });
+    expect(overview().queryByTestId("turn-progress-updates")).toBeNull();
+    expect(overview().queryByTestId("turn-progress-toggle")).toBeNull();
+    await event("ready", { session_id: socket.id, mode: "interactive", snapshot: { running: true, messages: [
+      { role: "user", content: "Prepare a trip with public transport and meals" },
+      { role: "assistant", tool_calls: [
+        { id: writePlan.tool_call_id, function: { name: writePlan.name, arguments: JSON.stringify({ todos }) } },
+      ] },
+      { role: "tool", tool_call_id: writePlan.tool_call_id, content: JSON.stringify({ count: todos.length, todos }),
+        _display: { tool_status: "ok" } },
+      { role: "assistant", content: "The itinerary is ready." },
+      { role: "user", content: "Check a different task with no plan" },
+    ] } });
+    expect(overview().queryByTestId("turn-progress-updates")).toBeNull();
+    expect(overview().queryByTestId("turn-progress-toggle")).toBeNull();
+  });
+
+  it("keeps confirmed changes to the task with public narration and leaves routine activity in the process", async () => {
+    api.realTranscript = true;
+    api.realMarkdown = true;
+    api.realInboxCard = true;
+    await enter(); await ready();
+    const socket = api.sockets[api.sockets.length - 1]!;
+    const event = (type: string, data: object = {}) => act(async () => socket.callbacks.onEvent({ type, data }));
+    const input = "Plan a Qingdao weekend";
+    const composer = within(screen.getByTestId("composer-dock-full"));
+    fireEvent.change(composer.getByRole("textbox"), { target: { value: input } });
+    fireEvent.click(composer.getByRole("button", { name: "Send" }));
+    await event("turn_start", { input, client_message_id: api.send.mock.calls[0][4] });
+    const anchor = () => screen.getByTestId("turn-anchor").nextElementSibling as HTMLElement;
+    const inConversation = () => within(anchor());
+    const updates = () => within(inConversation().getByTestId("turn-progress-updates"))
+      .getAllByRole("listitem").map(item => item.textContent);
+    const hasUpdates = () => !!inConversation().queryByTestId("turn-progress-updates");
+    const prompt = { prompt_id: "trip-preferences", prompt_kind: "question", session_id: socket.id };
+    await event("question_requested", { ...prompt, questions: [
+      { header: "Days", question: "How many days?", options: ["Three days"], allow_text: false },
+      { header: "Party", question: "Who is going?", options: ["Two adults"], allow_text: false },
+    ] });
+    expect(inConversation().getByRole("status").textContent).toBe(i18n.t("assistantDesk.answerNeeded"));
+    const dock = within(screen.getByTestId("conversation-response-dock"));
+    fireEvent.click(dock.getByRole("button", { name: "Three days" }));
+    fireEvent.click(dock.getByRole("button", { name: "Skip this question" }));
+    const send = dock.getByRole("button", { name: "Send answers" });
+    fireEvent.click(send);
+    const resolution = JSON.stringify({ Days: "Three days" });
+    expect(api.respondQuestion).toHaveBeenCalledExactlyOnceWith(resolution, prompt);
+    expect(hasUpdates()).toBe(false);
+    await event("prompt_response_accepted", { ...prompt, prompt_id: "different-request", resolution });
+    expect(hasUpdates()).toBe(false);
+    await event("input_rejected", { ...prompt, code: "prompt_response_rejected", message: "Please try again." });
+    expect(hasUpdates()).toBe(false);
+    fireEvent.click(dock.getByRole("button", { name: "Send answers" }));
+    expect(api.respondQuestion).toHaveBeenCalledTimes(2);
+    await event("prompt_response_accepted", { ...prompt, resolution });
+    const received = i18n.t("transcript.progressAnswerReceived");
+    expect(updates()).toEqual([received]);
+
+    const draftPlan = { tool_call_id: "draft-plan", name: "todo_write" };
+    await event("tool_proposed", { ...draftPlan, arguments: { todos: [{ content: "Draft plan never adopted", status: "in_progress" }] } });
+    await event("tool_finished", { ...draftPlan, status: "error" });
+    expect(updates()).toEqual([received]);
+    const firstStep = "Check public transit between the stops";
+    const plan = { tool_call_id: "trip-plan", name: "todo_write" };
+    const todos = [{ content: firstStep, status: "in_progress" }, { content: "Draft the schedule", status: "pending" }];
+    await event("tool_proposed", { ...plan, arguments: { todos } });
+    await event("tool_started", plan);
+    expect(updates()).toEqual([received]);
+    expect(inConversation().queryByText(firstStep)).toBeNull();
+    await event("tool_finished", { ...plan, status: "ok" });
+    const planned = i18n.t("transcript.progressPlanStep", { step: firstStep });
+    expect(updates()).toEqual([received, planned]);
+    expect(inConversation().queryByTestId("turn-progress-plan")).toBeNull();
+
+    const note = "The ferry runs less often on Sundays, so I’ll leave room for the return trip.";
+    await event("assistant_message", { text: note, reasoning: "private-reasoning-sentinel", tool_calls: ["web_fetch"] });
+    const fetch = { tool_call_id: "routine-read", name: "web_fetch" };
+    await event("tool_proposed", { ...fetch, arguments: { url: "https://example.com/private-argument-sentinel" } });
+    await event("tool_started", fetch);
+    await event("tool_finished", { ...fetch, status: "ok" });
+    const checkOff = { ...plan, tool_call_id: "trip-plan-status" };
+    await event("tool_proposed", { ...checkOff, arguments: { todos: todos.map(item => ({ ...item, status: "done" })) } });
+    await event("tool_finished", { ...checkOff, status: "ok" });
+    expect(updates()).toEqual([received, planned, note]);
+    expect(anchor().textContent).not.toMatch(/private-(argument|reasoning)-sentinel/);
+
+    const newStep = "Put the ferry on Saturday";
+    const revisedPlan = { ...plan, tool_call_id: "trip-plan-revision" };
+    await event("tool_proposed", { ...revisedPlan, arguments: { todos: [...todos, { content: newStep, status: "pending" }] } });
+    await event("tool_finished", { ...revisedPlan, status: "ok" });
+    const revised = i18n.t("transcript.progressPlanStep", { step: newStep });
+    expect(updates()).toEqual([received, note, revised]);
+    const write = { tool_call_id: "trip-file", name: "write_file" };
+    await event("tool_proposed", { ...write, arguments: { path: "trip.md" } });
+    await event("tool_finished", { ...write, status: "ok", artifact_reply_id: "a".repeat(32), artifact_paths: ["trip.md"] });
+    const saved = i18n.t("transcript.progressFileSaved");
+    expect(updates()).toEqual([received, note, revised, saved]);
+    expect(inConversation().queryByTestId("turn-step")).toBeNull();
+    fireEvent.click(inConversation().getByTestId("turn-progress-toggle"));
+    expect(inConversation().getByTestId("turn-progress-plan").textContent).toContain(newStep);
+    for (const step of inConversation().getAllByTestId("turn-process-step")) fireEvent.click(step.querySelector("summary")!);
+    expect(inConversation().getAllByTestId("turn-step").some(step =>
+      step.textContent?.includes(i18n.t("toolPresentation.readWebPage")))).toBe(true);
+    expect(anchor().textContent).not.toMatch(/private-(argument|reasoning)-sentinel/);
+
+    const answer = "Here is the weekend itinerary. Saturday pairs the waterfront with the ferry while both are running frequently. Sunday stays near the old town and leaves time for lunch and a short walk before returning. The schedule allows a little extra time between stops.";
+    await event("assistant_delta", { text: answer });
+    expect(updates()).toEqual([received, note, revised, saved]);
+    expect(inConversation().queryByTestId("turn-progress")).toBeNull();
+    await event("assistant_message", { text: answer, tool_calls: [] });
+    await event("turn_done");
+    expect(screen.queryByTestId("turn-progress-updates")).toBeNull();
+    expect(screen.getAllByTestId("assistant-answer")).toHaveLength(1);
+    expect(screen.getAllByText(answer)).toHaveLength(1);
+    expect(screen.getByTestId("completed-turn-process")).toHaveProperty("open", false);
+  });
+
+  it("anchors pending and live updates after the sent message until its reply streams",async()=>{
+    api.realTranscript=true;api.realMarkdown=true;api.realInboxCard=true;
+    await enter();await ready();
+    const socket=api.sockets[api.sockets.length-1]!;
+    const event=async(type:string,data:any={})=>act(async()=>socket.callbacks.onEvent({type,data}));
+    const composer=within(screen.getByTestId("composer-dock-full"));
+    const input="Prepare a checklist for tomorrow's meeting";
+    fireEvent.change(composer.getByRole("textbox"),{target:{value:input}});
+    fireEvent.click(composer.getByRole("button",{name:"Send"}));
+    const overview=()=>screen.getByTestId("turn-anchor").nextElementSibling as HTMLElement;
+    const status=()=>within(overview()).getByRole("status").textContent;
+    expect(status()).toBe(i18n.t("tasks.sending"));
+    await event("turn_start",{input,client_message_id:api.send.mock.calls[0][4]});
+    expect(status()).toBe(i18n.t("transcript.waitingAgent"));
+    const prompt={prompt_id:"one-format",prompt_kind:"question",session_id:socket.id};
+    await event("question_requested",{...prompt,question:"Choose a file format",options:["Word"],allow_text:false});
+    expect(status()).toBe(i18n.t("assistantDesk.answerNeeded"));
+    expect(screen.getAllByTestId("composer-stop")).toHaveLength(1);
+    fireEvent.click(within(screen.getByTestId("conversation-response-dock")).getByRole("button",{name:"Word"}));
+    expect(api.respondQuestion).toHaveBeenCalledExactlyOnceWith("Word",prompt);
+    await event("prompt_response_accepted",{...prompt,resolution:"Word"});
+    const answer="The meeting checklist starts with a short review of prior decisions, named owners, explicit deadlines, and a final check that everyone leaves with the same next action and understands which unresolved issues need a separate follow-up later in the week after the working group has met.";
+    await event("assistant_delta",{text:answer});
+    expect(screen.queryByTestId("turn-progress")).toBeNull();
+    expect(screen.getAllByText(answer)).toHaveLength(1);
+    await event("assistant_message",{text:answer,tool_calls:[]});
+    await event("turn_done");
+    expect(screen.getAllByTestId("assistant-answer")).toHaveLength(1);
+    expect(screen.getAllByText(answer)).toHaveLength(1);
+    expect(screen.queryByTestId("composer-stop")).toBeNull();
+  });
+
+  it("replaces completed fetches and output reads with preparation until new work actually starts",async()=>{
     api.observeTranscript=true;await enter();await ready();
     const socket=api.sockets[api.sockets.length-1]!;
     const event=async(type:string,data:any={})=>act(async()=>socket.callbacks.onEvent({type,data}));
+    const progress=()=>within(screen.getByTestId("turn-progress")).getByRole("status").textContent;
     await event("turn_start",{input:"Prepare a note"});
-    expect(screen.getByText(i18n.t("transcript.waitingAgent"))).toBeTruthy();
-    await event("tool_proposed",{tool_call_id:"read-note",name:"read_file",arguments:{path:"note.txt"}});
-    expect(screen.queryByText(i18n.t("transcript.waitingAgent"))).toBeNull();
-    await event("tool_started",{tool_call_id:"read-note",name:"read_file"});
-    expect(screen.queryByText(i18n.t("transcript.waitingAgent"))).toBeNull();
+    expect(progress()).toBe(i18n.t("transcript.waitingAgent"));
+    await event("tool_proposed",{tool_call_id:"page-a",name:"web_fetch",arguments:{url:"https://zh.wikipedia.org/wiki/Qingdao"}});
+    const queuedLabel=progress();
+    await event("tool_started",{tool_call_id:"page-a",name:"web_fetch"});
+    expect(progress()).toBe(i18n.t("toolPresentation.readWebPage"));
+    expect(progress()).not.toContain(i18n.t("toolPresentation.proposed"));
+    await event("tool_proposed",{tool_call_id:"page-b",name:"read_file",arguments:{path:"Transit.md"}});
+    await event("tool_started",{tool_call_id:"page-b",name:"read_file"});
+    expect(progress()).toBe(i18n.t("toolPresentation.readFile"));
+    await event("tool_finished",{tool_call_id:"page-b",name:"read_file",status:"ok"});
+    expect(progress()).toBe(i18n.t("toolPresentation.readWebPage")); // The first read is still executing.
+    await event("tool_finished",{tool_call_id:"page-a",name:"web_fetch",status:"ok"});
+    expect(progress()).toBe(i18n.t("assistantDesk.preparingNext"));
+    expect(queuedLabel).toContain(i18n.t("toolPresentation.proposed"));
+    await event("tool_proposed",{tool_call_id:"spill",name:"read_tool_output",arguments:{locator:"work-output:synthetic"}});
+    await event("tool_started",{tool_call_id:"spill",name:"read_tool_output"});
+    await event("tool_finished",{tool_call_id:"spill",name:"read_tool_output",status:"ok"});
+    expect(progress()).toBe(i18n.t("assistantDesk.preparingNext"));
+
+    await event("assistant_message",{text:"The route is verified. I am putting the note together.",tool_calls:["write_file"]});
+    expect(screen.getByTestId("turn-progress-updates").textContent).toContain("The route is verified. I am putting the note together.");
+    await event("tool_proposed",{tool_call_id:"delivery",name:"write_file",arguments:{path:"trip.docx"}});
+    await event("tool_started",{tool_call_id:"delivery",name:"write_file"});
+    expect(progress()).toBe(i18n.t("toolPresentation.writeFile"));
     await event("compacting");
-    expect(screen.getByText(i18n.t("app.compacting"))).toBeTruthy();
-    await event("tool_finished",{tool_call_id:"read-note",name:"read_file",status:"ok"});
-    expect(screen.getByText(i18n.t("transcript.waitingAgent"))).toBeTruthy();
+    expect(progress()).toBe(i18n.t("app.compacting"));
+    await event("tool_finished",{tool_call_id:"delivery",name:"write_file",status:"error"});
+    expect(progress()).toContain(i18n.t("toolPresentation.failed"));
+    expect(progress()).toContain(i18n.t("toolPresentation.writeFile"));
   });
   it("does not let an earlier turn's unfinished tool hide the next turn's wait",async()=>{
     api.observeTranscript=true;await enter();await ready();
@@ -3972,8 +4185,7 @@ describe("P0：内容列回到一列（计划行随列宽，不再自成竖条�
 });
 
 // Employee execution progress belongs to its work stream, and only during a running turn.
-// The ordinary conversation's existing progress placement remains unchanged.
-describe("F-28：员工面那条计划不许悬底；普通会话原位不动", () => {
+describe("progress stays in the active employee or ordinary conversation stream", () => {
   async function openEmployeeWithTodo(running: boolean) {
     api.realSidebar = true; api.realRail = true;
     const memberSession = "p1#a2#conversation";
@@ -4023,20 +4235,24 @@ describe("F-28：员工面那条计划不许悬底；普通会话原位不动", 
     expect(screen.getByTestId("turn-progress-toggle").textContent).not.toContain("✓");  // F-05：没做完不带勾
   });
 
-  it("**普通会话**：这一行仍在**输入框正上方**（原位不动），且同屏只有一处", async () => {
-    api.observeTranscript = true;
+  it("anchors restored ordinary progress immediately after the latest user message", async () => {
+    api.realTranscript = true; api.realMarkdown = true;
     await enter(); await ready();
     const socket = api.sockets[api.sockets.length - 1]!;
     await act(async () => socket.callbacks.onEvent({ type: "ready", data: {
-      session_id: socket.id, mode: "interactive", snapshot: { messages: [{ role: "user", content: "做第一章" }], running: true },
+      session_id: socket.id, mode: "interactive", snapshot: { messages: [
+        { role: "user", content: "之前的一题" }, { role: "assistant", content: "之前的回答" },
+        { role: "user", content: "做第一章" },
+      ], running: true },
       accepted_client_message_ids: [] } }));
     await act(async () => socket.callbacks.onEvent({ type: "tool_proposed", data: {
       call_id: "c1", name: "todo_write", arguments: { todos: [{ content: "写第一章", status: "pending" }] } } }));
     const line = await screen.findByTestId("turn-progress");
-    const composer = screen.getByTestId("composer-dock-full");
-    // 位置读数：计划行在**输入框之前**（document order）⇒ 就是"输入框正上方那一行"。
-    expect(line.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(document.querySelectorAll(".turn-progress").length).toBe(1);       // **同一件事同屏只有一处**
+    const [previous, current] = screen.getAllByTestId("turn-anchor");
+    expect(previous.nextElementSibling?.textContent).toContain("之前的回答");
+    expect(current.nextElementSibling?.contains(line)).toBe(true);
+    expect(line.closest(".main-scroll")).toBeTruthy();
+    expect(screen.getAllByTestId("turn-progress")).toHaveLength(1);
   });
 });
 
@@ -5229,6 +5445,197 @@ describe("Phase 2 regressions: hard stop recovery, wallGate shortcuts, and en se
     return socket;
   }
 
+  it("keeps the current task shortcut when KDNA hides the single conversation stop", async () => {
+    api.realSidebar = true;
+    const onStop = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }) as Response);
+    stubControlFetch(onStop);
+    await enter(); await ready();
+    const socket = await readyRunning(true);
+    await act(async () => socket.callbacks.onEvent({ type: "turn_start", data: { input: "Plan Qingdao" } }));
+    expect(screen.getByTestId("composer-stop")).toBeTruthy();
+    expect(screen.getAllByTestId("turn-progress")).toHaveLength(1);
+    expect(screen.queryByTestId("turn-progress-stop")).toBeNull();
+    expect(screen.queryByTestId("global-kill-btn")).toBeNull();
+    fireEvent.click(screen.getByTestId("rail-mode-kdna"));
+    expect(screen.getByTestId("composer-stop").closest(".main.mode-hidden")).toBeTruthy();
+    expect(screen.queryByTestId("global-kill-strip")).toBeNull();
+    fireEvent.keyDown(window, {key: ".", metaKey: true});
+    await waitFor(() => expect(onStop).toHaveBeenCalledExactlyOnceWith(socket.id));
+  });
+
+  it("keeps parallel task status and stopping with the right conversation after switching and starting a new task", async () => {
+    api.realSidebar = true;
+    api.realTranscript = true;
+    api.realMarkdown = true;
+    api.saved = [
+      { session_id: "parallel-a", title: "Background report", workspace: "/ws", agent: "cowork",
+        updated_at: "2026-11-30T10:02:00Z", liveness: "working" },
+      { session_id: "parallel-b", title: "Independent brief", workspace: "/ws", agent: "cowork",
+        updated_at: "2026-11-30T10:01:00Z", liveness: "idle" },
+    ];
+    const onStop = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }) as Response);
+    stubControlFetch(onStop);
+    await enter();
+    const a = await readyRunning(true);
+    expect(a.id).toBe("parallel-a");
+    await act(async () => a.callbacks.onEvent({ type: "turn_start", data: { input: "Collect report findings" } }));
+    expect(screen.getAllByTestId("composer-stop")).toHaveLength(1);
+
+    fireEvent.click(screen.getByText("Independent brief"));
+    await waitFor(() => expect(lastItem(api.sockets)?.id).toBe("parallel-b"));
+    const b = await readyRunning(false);
+    expect(screen.queryByTestId("global-kill-strip")).toBeNull();
+    expect(screen.queryByTestId("composer-stop")).toBeNull();
+    expect(screen.getByTestId("session-activity-parallel-a").getAttribute("data-state")).toBe("running");
+    fireEvent.keyDown(window, { key: ".", metaKey: true });
+    expect(onStop).not.toHaveBeenCalled();
+    expect(a.interrupt).not.toHaveBeenCalled();
+
+    const composer = within(screen.getByTestId("composer-dock-full"));
+    fireEvent.change(composer.getByRole("textbox"), { target: { value: "Draft a separate brief" } });
+    fireEvent.click(composer.getByRole("button", { name: "Send" }));
+    await act(async () => b.callbacks.onEvent({ type: "turn_start", data: {
+      input: "Draft a separate brief", client_message_id: api.send.mock.calls[0][4],
+    } }));
+    api.saved = api.saved.map(row => row.session_id === b.id ? { ...row, liveness: "working" } : row);
+    await announce(SESSIONS_CHANGED);
+    expect(screen.getAllByTestId("composer-stop")).toHaveLength(1);
+    expect(screen.queryByTestId("global-kill-strip")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("rail-new-task"));
+    await waitFor(() => expect(lastItem(api.sockets)?.id).not.toBe(b.id));
+    await readyRunning(false);
+    expect(screen.queryByTestId("global-kill-strip")).toBeNull();
+    expect(screen.queryByTestId("composer-stop")).toBeNull();
+    expect(screen.getByTestId("session-activity-parallel-a").getAttribute("data-state")).toBe("running");
+    expect(screen.getByTestId("session-activity-parallel-b").getAttribute("data-state")).toBe("running");
+
+    fireEvent.click(screen.getByText("Background report"));
+    await waitFor(() => expect(lastItem(api.sockets)?.id).toBe(a.id));
+    const returned = lastItem(api.sockets)!;
+    await act(async () => returned.callbacks.onEvent({ type: "ready", data: {
+      session_id: returned.id, mode: "interactive", accepted_client_message_ids: [],
+      snapshot: { running: true, messages: [
+        { role: "user", content: "Collect report findings" },
+        { role: "assistant", content: "I found two relevant notes while preparing the report.", tool_calls: [
+          { id: "report-check", function: { name: "read_file", arguments: '{"path":"notes.md"}' } },
+        ] },
+        { role: "tool", tool_call_id: "report-check", content: "checked", _display: { tool_status: "ok" } },
+      ] },
+    } }));
+    expect(screen.getByTestId("turn-progress-updates").textContent).toContain("I found two relevant notes");
+    expect(screen.queryByTestId("global-kill-strip")).toBeNull();
+    expect(screen.getAllByTestId("composer-stop")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("composer-stop"));
+    await waitFor(() => expect(onStop).toHaveBeenCalledExactlyOnceWith(a.id));
+    expect(returned.interrupt).toHaveBeenCalledOnce();
+    expect(b.interrupt).not.toHaveBeenCalled();
+  });
+
+  it("sends a reviewed Work question once and waits for its exact server acknowledgement", async () => {
+    api.realInboxCard = true;
+    stubControlFetch();
+    await enter(); await ready();
+    const socket = await readyRunning(true);
+    const identity = { prompt_id: "question-trip", prompt_kind: "question", session_id: socket.id };
+    await act(async () => {
+      socket.callbacks.onEvent({ type: "turn_start", data: { input: "Plan Qingdao" } });
+      socket.callbacks.onEvent({ type: "question_requested", data: { ...identity, question: "How many days?", questions: [
+        { header: "Days", question: "How many days?", options: ["Three days", "Four days"], allow_text: false },
+        { header: "Party", question: "Who is going?", options: ["Two adults"], allow_text: false },
+      ] } });
+    });
+    const response = within(screen.getByTestId("conversation-response-dock"));
+    fireEvent.click(response.getByRole("button", { name: "Three days" }));
+    fireEvent.click(response.getByRole("button", { name: "Skip this question" }));
+    expect(api.respondQuestion).not.toHaveBeenCalled();
+    const send = response.getByRole("button", { name: "Send answers" });
+    fireEvent.click(send);
+    fireEvent.click(send);
+    const resolution = JSON.stringify({ Days: "Three days" });
+    expect(api.respondQuestion).toHaveBeenCalledExactlyOnceWith(resolution, identity);
+    expect(send).toHaveProperty("disabled", true);
+    await act(async () => socket.callbacks.onEvent({ type: "prompt_response_accepted", data: { ...identity, resolution } }));
+    expect(response.queryByRole("button", { name: "Send answers" })).toBeNull();
+  });
+
+  it("keeps a four-step question's multi-select on the same live request through a rerender", async () => {
+    api.realInboxCard = true;
+    stubControlFetch();
+    await enter(); await ready();
+    const socket = await readyRunning(true);
+    const identity = { prompt_id: "question-shanghai-stable", prompt_kind: "question", session_id: socket.id };
+    const event = (type: string, data: object) => act(async () => socket.callbacks.onEvent({ type, data }));
+    const question = () => ({ ...identity, question: "When?", questions: [
+      { header: "Dates", question: "When?", options: ["Weekday"], allow_text: false },
+      { header: "Group", question: "With whom?", options: ["Two adults"], allow_text: false },
+      { header: "Pace", question: "How fast?", options: ["Slow"], allow_text: false },
+      { header: "Interests", question: "What do you want to do?", multi: true, allow_text: true, options: [
+        { label: "French Concession Citywalk and coffee", description: "Walk beneath the plane trees." },
+        { label: "Shanghainese food", description: "Reserve time for local restaurants." },
+      ] },
+    ] });
+    await event("turn_start", { input: "Plan a Shanghai trip" });
+    await event("question_requested", question());
+    const dock = within(screen.getByTestId("conversation-response-dock"));
+    for (const label of ["Weekday", "Two adults", "Slow"]) fireEvent.click(dock.getByRole("button", { name: label }));
+    const first = dock.getByRole("button", { name: /Citywalk and coffee/ });
+    const second = dock.getByRole("button", { name: /Shanghainese food/ });
+    const review = dock.getByRole("button", { name: "Review answers" });
+    expect(first.getAttribute("aria-pressed")).toBe("false");
+    expect(review).toHaveProperty("disabled", true);
+    fireEvent.click(first);
+    await event("question_requested", question());
+    expect(dock.getByRole("button", { name: /Citywalk and coffee/ })).toBe(first);
+    expect(first.getAttribute("aria-pressed")).toBe("true");
+    expect(review).toHaveProperty("disabled", false);
+    fireEvent.click(second);
+    await event("assistant_delta", { text: "waiting" });
+    expect(second.getAttribute("aria-pressed")).toBe("true");
+    expect(review).toHaveProperty("disabled", false);
+
+    const input = dock.getByRole("textbox", { name: "What do you want to do?" });
+    fireEvent.change(input, { target: { value: "Include bookshops" } });
+    await event("question_requested", question());
+    expect(input).toHaveProperty("value", "Include bookshops");
+    fireEvent.click(first);
+    fireEvent.click(second);
+    expect(review).toHaveProperty("disabled", false); // Text alone can continue.
+    fireEvent.click(first);
+    fireEvent.click(second);
+    fireEvent.click(review);
+    expect(dock.getByText("French Concession Citywalk and coffee, Shanghainese food, Include bookshops")).toBeTruthy();
+    expect(api.respondQuestion).not.toHaveBeenCalled();
+    const send = dock.getByRole("button", { name: "Send answers" });
+    fireEvent.click(send);
+    fireEvent.click(send);
+    const resolution = JSON.stringify({ Dates: "Weekday", Group: "Two adults", Pace: "Slow",
+      Interests: "French Concession Citywalk and coffee, Shanghainese food, Include bookshops" });
+    expect(api.respondQuestion).toHaveBeenCalledExactlyOnceWith(resolution, identity);
+    await event("prompt_response_accepted", { ...identity, resolution });
+    expect(dock.queryByRole("button", { name: "Send answers" })).toBeNull();
+  });
+
+  it("resolves an ordinary Auto Match from an empty trace and updates it after a real read", async () => {
+    stubControlFetch();
+    await enter(); await ready();
+    const socket = lastItem(api.sockets)!;
+    await act(async () => {
+      socket.callbacks.onEvent({ type: "ready", data: { session_id: socket.id, mode: "interactive",
+        snapshot: { messages: [], running: false }, work_judgment_available: true } });
+      socket.callbacks.onEvent({ type: "turn_start", data: { input: "Plan Qingdao", read_trace: { mode: "auto", assets: [] } } });
+    });
+    fireEvent.click(screen.getByTestId("work-judgment-panel-toggle"));
+    expect(screen.getByTestId("work-judgment-auto-outcome").textContent).toBe(i18n.t("workJudgment.autoReceiptEmpty"));
+    expect(screen.queryByText(i18n.t("workJudgment.panelLoading"))).toBeNull();
+    await act(async () => socket.callbacks.onEvent({ type: "tool_finished", data: {
+      tool_call_id: "read", name: "read_kdna", status: "ok", read_trace: { mode: "auto", assets: [
+        { asset_id: "asset:trip", asset_version: "1.0.0", title: "Trip judgments", read_judgment_ids: ["trip:route"] },
+      ] },
+    } }));
+    expect(screen.getByTestId("work-judgment-auto-outcome").textContent).toBe(i18n.t("workJudgment.autoReceiptOne", { title: "Trip judgments" }));
+  });
+
   it("P1-5: restores stop button and shows stopError on HTTP 500 while targetingCurrent && connected", async () => {
     const onStop = vi
       .fn<(sid: string) => Promise<Response>>()
@@ -5251,8 +5658,10 @@ describe("Phase 2 regressions: hard stop recovery, wallGate shortcuts, and en se
 
     fireEvent.click(stopBtn);
 
-    const alert = await screen.findByTestId("global-kill-strip");
+    const alert = await screen.findByTestId("conversation-stop-status");
     expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.closest(".main-column")).toBeTruthy();
+    expect(screen.queryByTestId("global-kill-strip")).toBeNull();
     expect(alert.textContent).toContain("Internal stop error (500)");
     expect(onStop).toHaveBeenCalledTimes(1);
     expect(onStop).toHaveBeenCalledWith(socket.id);
@@ -5283,7 +5692,7 @@ describe("Phase 2 regressions: hard stop recovery, wallGate shortcuts, and en se
 
     fireEvent.click(stopBtn);
 
-    const alert = await screen.findByTestId("global-kill-strip");
+    const alert = await screen.findByTestId("conversation-stop-status");
     expect(alert.getAttribute("role")).toBe("alert");
     expect(alert.textContent).toContain(i18n.t("composer.stopFailed"));
 
@@ -5319,14 +5728,14 @@ describe("Phase 2 regressions: hard stop recovery, wallGate shortcuts, and en se
 
     // Trigger stop error on stop-sess-a.
     fireEvent.click(await screen.findByTestId("composer-stop"));
-    await screen.findByTestId("global-kill-strip");
+    await screen.findByTestId("conversation-stop-status");
 
     // Switch to stop-sess-b -> stopError clears immediately.
     fireEvent.click(await screen.findByText("Stop Session B"));
     await waitFor(() => {
       expect(screen.getByTestId("app-root").getAttribute("data-session")).toBe("stop-sess-b");
     });
-    expect(screen.queryByTestId("global-kill-strip")).toBeNull();
+    expect(screen.queryByTestId("conversation-stop-status")).toBeNull();
 
     // Start an accepted stop on stop-sess-b (sets stoppingSessionId = "stop-sess-b").
     await readyRunning(true);
@@ -5341,6 +5750,32 @@ describe("Phase 2 regressions: hard stop recovery, wallGate shortcuts, and en se
     });
     await readyRunning(true);
     expect((await screen.findByTestId("composer-stop")).getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("does not show the old task's delayed stop failure in the newly selected conversation", async () => {
+    api.realSidebar = true;
+    api.saved = [
+      { session_id: "delayed-stop-a", title: "Earlier task", workspace: "/ws", agent: "cowork", updated_at: "2026-11-30T10:02:00Z" },
+      { session_id: "delayed-stop-b", title: "Selected task", workspace: "/ws", agent: "cowork", updated_at: "2026-11-30T10:01:00Z" },
+    ];
+    const response = deferred<Response>();
+    const onStop = vi.fn(() => response.promise);
+    stubControlFetch(onStop);
+    await enter();
+    const a = await readyRunning(true);
+    expect(a.id).toBe("delayed-stop-a");
+    fireEvent.click(screen.getByTestId("composer-stop"));
+    await waitFor(() => expect(onStop).toHaveBeenCalledExactlyOnceWith(a.id));
+    fireEvent.click(screen.getByText("Selected task"));
+    await waitFor(() => expect(lastItem(api.sockets)?.id).toBe("delayed-stop-b"));
+    await readyRunning(true);
+
+    await act(async () => response.resolve({
+      ok: false, status: 500, json: async () => ({ ok: false, error: "The earlier stop failed" }),
+    } as Response));
+    expect(screen.queryByText("The earlier stop failed")).toBeNull();
+    expect(screen.queryByTestId("conversation-stop-status")).toBeNull();
+    expect(screen.getByTestId("composer-stop").getAttribute("aria-busy")).toBeNull();
   });
 
   it("P2-5: does not call preventDefault() on palette or quick-capture shortcuts while wallGate is active", async () => {

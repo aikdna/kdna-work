@@ -7,7 +7,7 @@ import { conversationVoiceOwner, voiceConversation, VOICE_TEST_OWNER } from "./d
 import {applyToolProposal, applyToolStarted, applyToolCompletion, settleUnfinishedTools, RECONNECT_DELAYS} from "./sessionRecovery";
 import { displaySessionTitle, turnInputText } from "./humanize";
 import { MODELS_CHANGED } from "./modelEvents";
-import {AssistantActivity, assistantActivity, type AssistantPending} from "./components/AssistantActivity";
+import {AssistantActivity, type AssistantPending} from "./components/AssistantActivity";
 import {AssistantProjectUpdates} from "./components/AssistantProjectUpdates";
 import { AssistantEntryState, AssistantSessionPanel } from "./components/AssistantWorkspace";
 import {
@@ -98,7 +98,6 @@ import {
   getSessionPreview,
   stopSessionPreview,
   hardStopSession,
-  hardStopAll,
   type SessionPreview,
 } from "./api";
 import type {
@@ -136,7 +135,7 @@ import { isTauri, platformOS, startWindowDrag, takePendingOpenKdna, type Claimed
 import { Icon } from "./components/Icon";
 import { BRAND_FINISH_DURATION_MS, BrandMark } from "./components/BrandMark";
 import { NotificationBellMenu, Sidebar } from "./components/Sidebar";
-import { ThinkingBlock, Transcript } from "./components/Transcript";
+import { ConversationProgress, Transcript } from "./components/Transcript";
 import { Composer, type ComposerDraft } from "./components/Composer";
 import { setComposerTextDraftOwner, WorkTextDraft } from "./composerTextDraft";
 import { WorkJudgmentControl } from "./components/WorkJudgmentControl";
@@ -168,7 +167,7 @@ import { HudPanel } from "./components/HudPanel";
 import { ResidentHead } from "./components/ResidentHead";
 import { HudFactsProvider } from "./hudFacts";
 import { TurnHistoryMenu, buildTurnIndex } from "./components/TurnHistoryMenu";
-import { SUBAGENT_TOOL, TurnProgress } from "./components/TurnProgress";
+import { SUBAGENT_TOOL } from "./components/TurnProgress";
 import { getSessionLimits } from "./api/routingAndLimits";
 import { useKdnaFact } from "./useKdnaFact";
 import { IntegrationsView } from "./components/IntegrationsView";
@@ -474,14 +473,8 @@ export function App() {
     streamingRef.current = typeof value === "function" ? value(streamingRef.current) : value;
     setStreamingState(streamingRef.current);
   };
-  // The turn's live thinking text (reasoning_delta events) — same ref-mirror pattern.
-  // Folded onto the assistant item when the message finalizes; cleared on turn_start.
-  const [reasoningStream, setReasoningStreamState] = useState("");
+  // Keep the streamed reasoning for the terminal message without repainting the running transcript.
   const reasoningRef = useRef("");
-  const setReasoningStream = (value: string) => {
-    reasoningRef.current = value;
-    setReasoningStreamState(value);
-  };
   const [todo, setTodo] = useState<TodoItem[]>([]);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [sessionListOwner, setSessionListOwner] = useState<string | null>(null);
@@ -1021,7 +1014,8 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [stoppingSessionId, setStoppingSessionId] = useState<string | null>(null);
-  const [stopError, setStopError] = useState("");
+  const [stopFailure, setStopFailure] = useState<{ sessionId: string; message: string } | null>(null);
+  const stopError = stopFailure?.sessionId === sessionId ? stopFailure.message : "";
   const stopRequestedAt = useRef<number>(0);
   const [paletteProjects, setPaletteProjects] = useState<CommandPaletteProject[]>([]);
   const [latestTurnCheckpoint, setLatestTurnCheckpoint] = useState<TurnCheckpoint | null>(null);
@@ -1417,17 +1411,17 @@ export function App() {
   const [sessionInbox, setSessionInbox] = useState<InboxItem[]>([]);
   const [inboxLoading,setInboxLoading]=useState(true);
   const [promptError, setPromptError] = useState<string | null>(null);
-  const [submittingApproval, setSubmittingApproval] = useState<PromptIdentity>();
-  const approvalReply = useRef<{ prompt: PromptIdentity; timer: number }>();
-  const clearApprovalReply = useCallback((prompt?: PromptIdentity) => {
-    const pending = approvalReply.current;
+  const [submittingPrompt, setSubmittingPrompt] = useState<PromptIdentity>();
+  const promptReply = useRef<{ prompt: PromptIdentity; timer: number }>();
+  const clearPromptReply = useCallback((prompt?: PromptIdentity) => {
+    const pending = promptReply.current;
     if (!pending || (prompt && !samePrompt(prompt, pending.prompt))) return;
     window.clearTimeout(pending.timer);
-    approvalReply.current = undefined;
-    setSubmittingApproval(undefined);
+    promptReply.current = undefined;
+    setSubmittingPrompt(undefined);
   }, []);
-  useEffect(() => { clearApprovalReply(); }, [sessionId, clearApprovalReply]);
-  useEffect(() => () => window.clearTimeout(approvalReply.current?.timer), []);
+  useEffect(() => { clearPromptReply(); }, [sessionId, clearPromptReply]);
+  useEffect(() => () => window.clearTimeout(promptReply.current?.timer), []);
   const rejectedPrompt = useRef<PromptIdentity | undefined>(undefined);
   const acceptedPrompts = useRef({ sessionId, ids: new Set<string>() });
   if (acceptedPrompts.current.sessionId !== sessionId)
@@ -2274,7 +2268,7 @@ export function App() {
     setPaletteOpen(false);
     setQuickCaptureOpen(false);
     setStoppingSessionId(null);
-    setStopError("");
+    setStopFailure(null);
     setItems([]); setStreaming(""); setSessions([]); setTodo([]);
     setSessionId(newId()); setWorkspace(null); setSurface("super-assistant");
   }, [clearReading, supersedeTranscriptHistory]);
@@ -2612,7 +2606,7 @@ export function App() {
         const thinking = reasoningRef.current;
         if (!partial && !thinking) return;
         setStreaming("");
-        setReasoningStream("");
+        reasoningRef.current = "";
         setItems((p) => [
           ...p,
           withTurnKdna({
@@ -2677,8 +2671,12 @@ export function App() {
             setRenderedConversation({owner:sessionRefreshOwner,sid:sessionId});
             setItems(restored);setUsage(applyCachedSessionLimits(sessionId, usageFromMessages(d.snapshot.messages)));setRunning(d.snapshot.running);
             reading.snapshotReady(draftOwner,sessionId);
-            setStreaming("");setReasoningStream("");setCompacting(false);
-            const plan=[...restored].reverse().find(item=>item.kind==="tool"&&item.name==="todo_write"&&item.status==="ok");
+            setStreaming("");reasoningRef.current = "";setCompacting(false);
+            const fromLatest = [...restored].reverse();
+            const boundary = fromLatest.findIndex(item => item.kind === "connector" ||
+              (item.kind === "user" && item.delivery !== "unconfirmed"));
+            const currentTurn = boundary < 0 ? fromLatest : fromLatest.slice(0, boundary);
+            const plan = currentTurn.find(item => item.kind === "tool" && item.name === "todo_write" && item.status === "ok");
             setTodo(plan?.kind==="tool"?normalizeTodos(plan.args?.todos??plan.args?.items??[]):[]);
           }
           if(pendingSubmission.current?.sessionId===sessionId&&Array.isArray(d.accepted_client_message_ids)&&d.accepted_client_message_ids.includes(pendingSubmission.current.submission.id))confirmSubmission(pendingSubmission.current.submission.id);
@@ -2716,12 +2714,13 @@ export function App() {
           break;
         case "turn_start":
           setRunning(true);
+          setTodo([]);
           wipeDraftProtectedAuth(sessionId);
           setWorkJudgmentSession(current => current?.sessionId === sessionId && current.owner === sessionRefreshOwner
             ? { ...current, started: true, receipt: d.work_judgment ?? current.receipt } : current);
           turnClock.start();
           setStreaming("");
-          setReasoningStream("");
+          reasoningRef.current = "";
           setKdnaTurnNonce((n) => n + 1);
           // Per-turn attribution: the backend tells us exactly which judgment this
           // engine carries (injected at build time). The pulse must NOT fire on a
@@ -2772,7 +2771,7 @@ export function App() {
           setStreaming((s) => s + (d.text || ""));
           break;
         case "reasoning_delta":
-          setReasoningStream(reasoningRef.current + (d.text || ""));
+          reasoningRef.current += d.text || "";
           break;
         case "assistant_message": {
           if (d.usage) setUsage((u) => addTurnUsage(u, d.usage));
@@ -2795,6 +2794,7 @@ export function App() {
             if (msgReadTrace) setTurnReadTrace(msgReadTrace);
             if (msgPersonalTrace) setTurnPersonalContextTrace(msgPersonalTrace);
             const traceFields = {
+              hasToolCalls: Array.isArray(d.tool_calls) && d.tool_calls.length > 0,
               ...(msgReadTrace ? { readTrace: msgReadTrace } : {}),
               ...(msgPersonalTrace ? { personalContextTrace: msgPersonalTrace } : {}),
             };
@@ -2820,7 +2820,7 @@ export function App() {
             setItems((p) => [...p, answer]);
           }
           setStreaming(""); // finalized into items (or empty tool-only turn)
-          setReasoningStream("");
+          reasoningRef.current = "";
           break;
         }
         case "tool_proposed":
@@ -3028,7 +3028,7 @@ export function App() {
           if (d.code === "prompt_response_rejected") {
             if (d.session_id === sessionId) {
               const identity = readPromptIdentity(d, d.prompt_kind, sessionId);
-              if (identity) clearApprovalReply(identity);
+              if (identity) clearPromptReply(identity);
               rejectedPrompt.current = identity;
               if (d.prompt_unavailable === true && identity) {
                 setItems(items => items.filter(item =>
@@ -3069,7 +3069,7 @@ export function App() {
         case "prompt_response_accepted": {
           const identity = readPromptIdentity(d, d.prompt_kind, sessionId);
           if (!identity) break;
-          clearApprovalReply(identity);
+          clearPromptReply(identity);
           acceptedPrompts.current.ids.add(promptKey(identity));
           inboxLoad.current++;
           const currentPlan = [...promptItemsRef.current].reverse().find((item) => item.kind === "planreq" && !item.resolved);
@@ -3294,16 +3294,16 @@ export function App() {
       if (!prompt || !socket || socket !== sessionRef.current ||
           prompt.session_id !== currentSessionId.current)
         throw new Error(t("composer.promptStale"));
-      if (samePrompt(approvalReply.current?.prompt, prompt)) return;
+      if (samePrompt(promptReply.current?.prompt, prompt)) return;
       respond(socket, prompt);
-      if (prompt.prompt_kind === "approval") {
-        clearApprovalReply();
+      if (prompt.prompt_kind === "approval" || prompt.prompt_kind === "question") {
+        clearPromptReply();
         const timer = window.setTimeout(() => {
-          clearApprovalReply(prompt);
+          clearPromptReply(prompt);
           void refreshPending();
         }, MESSAGE_ACK_TIMEOUT_MS);
-        approvalReply.current = { prompt, timer };
-        setSubmittingApproval(prompt);
+        promptReply.current = { prompt, timer };
+        setSubmittingPrompt(prompt);
       }
       // Only the exact server acknowledgement may remove the request.
     } catch (error) {
@@ -3397,8 +3397,8 @@ export function App() {
   useEffect(() => {
     if (prevStopSessionId.current !== sessionId) {
       prevStopSessionId.current = sessionId;
-      setStoppingSessionId((cur) => (cur === "__all__" ? cur : null));
-      setStopError("");
+      setStoppingSessionId(null);
+      setStopFailure(null);
     }
   }, [sessionId]);
 
@@ -3408,81 +3408,49 @@ export function App() {
     }
   }, [running, sessionId, stoppingSessionId]);
 
-  const otherRunningSessions = useMemo(
-    () =>
-      sessions.filter(
-        (s) =>
-          s.liveness === "working" &&
-          (surface !== "session" || s.session_id !== sessionId),
-      ),
-    [sessions, surface, sessionId],
-  );
   const disconnectedCurrentRunning = surface === "session" && running && !connected;
   const hasBrowserActivity = useMemo(
     () => items.some((it) => it.kind === "tool" && it.name.startsWith("browser_")),
     [items],
   );
 
-  const interrupt = async (targetSessionId?: string) => {
-    const sid = targetSessionId || sessionId;
-    if (!sid) return;
-    if (!targetSessionId && rawSurface === "employee" && !employeeSessionReady) return;
+  const interrupt = async () => {
+    const sid = sessionId;
+    const access = accountAccess.current;
+    if (!access.ready || !sid || sid !== currentSessionId.current || !running) return;
+    if (rawSurface === "employee" && !employeeSessionReady) return;
     const now = Date.now();
     // Prevent accidental rapid double-clicks within 1.5s, while allowing a forced retry after 3s.
     if (stoppingSessionId === sid && now - stopRequestedAt.current < 1500) return;
     setStoppingSessionId(sid);
     stopRequestedAt.current = now;
-    setStopError("");
+    setStopFailure(null);
 
-    const targetingCurrent = sid === currentSessionId.current;
-    if (targetingCurrent) {
-      sessionRef.current?.interrupt();
-    }
+    sessionRef.current?.interrupt();
     let failed = false;
+    const reportFailure = (message: string) => {
+      failed = true;
+      if (accountAccess.current === access && currentSessionId.current === sid) {
+        setStopFailure({ sessionId: sid, message });
+      }
+    };
     try {
       const res = await hardStopSession(sid);
       if (res && res.ok === false) {
-        failed = true;
-        setStopError(res.error || t("composer.stopFailed"));
-      } else {
+        reportFailure(res.error || t("composer.stopFailed"));
+      } else if (accountAccess.current === access) {
         refreshSessions();
       }
     } catch {
-      failed = true;
-      setStopError(t("composer.stopFailed"));
+      reportFailure(t("composer.stopFailed"));
     } finally {
-      if (failed || !targetingCurrent || !connected) {
+      if (accountAccess.current === access && (failed || !connected)) {
         setStoppingSessionId((cur) => (cur === sid ? null : cur));
       }
     }
   };
 
-  const hardStopAllNow = async () => {
-    setStopError("");
-    setStoppingSessionId("__all__");
-    stopRequestedAt.current = Date.now();
-    if (running) sessionRef.current?.interrupt();
-    try {
-      const res = await hardStopAll();
-      if (res && res.ok === false) {
-        setStopError(res.error || t("composer.stopFailed"));
-      } else {
-        refreshSessions();
-      }
-    } catch {
-      setStopError(t("composer.stopFailed"));
-    } finally {
-      setStoppingSessionId((cur) => (cur === "__all__" ? null : cur));
-    }
-  };
-
-  interruptRef.current = () => {
-    if (running && sessionId) {
-      void interrupt(sessionId);
-    } else if (otherRunningSessions.length > 0) {
-      void interrupt(otherRunningSessions[0].session_id);
-    }
-  };
+  interruptRef.current = () => void interrupt();
   // WF-33 (V's `assistant-pending` run, 2026-09-25): with a request still waiting on a person, the
   // running-state button was *stop* and `Composer.submit()` returned silently — so "send this
   // message" silently acted as "abandon the pending request", and the message needed a second
@@ -3730,7 +3698,7 @@ export function App() {
     // start empty together, rather than temporarily borrowing the previous conversation.
     setItems([]); setUsage(emptyUsage()); setSessionInbox([]); setPromptError(null);
     setRenderedConversation(null); setHistoryOpen(false);
-    setReasoningStream(""); setCompacting(false);
+    reasoningRef.current = ""; setCompacting(false);
     turnKdnaRef.current=null; setTurnKdna(null); setKdnaPerTurnKnown(false);
     turnTiming.clear();
     setTodo([]);
@@ -4215,7 +4183,7 @@ export function App() {
     selectSession(task.session_id, task.session_workspace, task.session_agent || "code");
   };
 
-  const idle = items.length === 0 && !streaming;
+  const idle = !running && items.length === 0 && !streaming;
   // The current member/task pointer is the only source for the employee stream.
   // Re-entering a member also reloads their history; a missing pointer is not a
   // license to display or send into the previous person's conversation.
@@ -4427,8 +4395,8 @@ export function App() {
   const pendingQuestion = [...items].reverse().find((i) => i.kind === "question" && !isResolvedPrompt(i));
   const restoredPending=sessionInbox.find(item=>item.session_id===sessionId&&item.state==="pending");
   const restoredPendingKind=({question:"question",plan:"planreq",directory:"dirreq",approval:"approval"} as Record<string,AssistantPending>)[restoredPending?.kind||""];
-  const assistantPending:AssistantPending = pendingQuestion ? "question" : pendingPlan ? "planreq" : pendingDirReq ? "dirreq" : pendingApproval ? "approval" : restoredPendingKind;
-  const currentToolActivity = assistantActivity(items);
+  const assistantPending: AssistantPending = unattended ? restoredPendingKind : pendingPlan ? "planreq"
+    : pendingDirReq ? "dirreq" : pendingApproval ? "approval" : pendingQuestion ? "question" : restoredPendingKind;
   // Capture the socket and the displayed item in this render, never look up a newer prompt on click.
   const promptSession = sessionRef.current;
   // Step 13 (D24, 2026-09-17). The head no longer carries a facts SUBTITLE. Audit first, then
@@ -4646,7 +4614,7 @@ export function App() {
                       (socket, identity) => socket.respondDirectory(granted, path, writable, identity))} />
                 ) : !unattended && pendingApproval?.kind === "approval" ? (
                   <ApprovalCard key={promptKey(pendingApproval.prompt)} item={pendingApproval}
-                    submitting={!!pendingApproval.prompt && samePrompt(submittingApproval, pendingApproval.prompt)}
+                    submitting={!!pendingApproval.prompt && samePrompt(submittingPrompt, pendingApproval.prompt)}
                     onChooseJudgment={target=>
                       respondToPrompt(pendingApproval.prompt,promptSession,(socket,identity)=>{
                         socket.approve("deny",identity);
@@ -4658,6 +4626,7 @@ export function App() {
                   // Live ask_user in an attended session — answer inline (reuses the Inbox card UI).
                   <InboxItemCard
                     key={promptKey(pendingQuestion.prompt)}
+                    submitting={!!pendingQuestion.prompt && samePrompt(submittingPrompt, pendingQuestion.prompt)}
                     item={{
                       id: pendingQuestion.prompt?.prompt_id || "",
                       session_id: sessionId,
@@ -4753,6 +4722,26 @@ export function App() {
     !projectAssistantSurface &&
     !employeeSurface;
   const canChooseTemporary = regularWorkSessionSurface && firstScreenActive && !running;
+  const compactWorkTurn = regularWorkSessionSurface && (running || !!assistantPending);
+  const lastConversationItem = items[items.length - 1];
+  const showingLiveWorkAnswer = compactWorkTurn && !assistantPending && (liveStreamMode === "answer" ||
+    (lastConversationItem?.kind === "assistant" && lastConversationItem.hasToolCalls === false && !!lastConversationItem.text.trim()));
+  const waitingForWorkStart = !running && lastConversationItem?.kind === "user" && lastConversationItem.delivery === "sending";
+  const workOverview = regularWorkSessionSurface &&
+    (compactWorkTurn || waitingForWorkStart || subagentsRunning > 0) ? (
+      <ConversationProgress key={`${sessionId}:${turnStartedAt ?? "restored"}`}
+        items={items} pending={assistantPending} compacting={compacting} waitingForStart={waitingForWorkStart}
+        showActivity={!showingLiveWorkAnswer}
+        streaming={liveStreamMode === "hold" ? "" : streaming} todo={running ? todo : []} running={running}
+        subagents={subagentsRunning} startedAt={turnStartedAt} connected={connected}
+        replySessionId={replyArtifactSession || undefined} onOpenBrowser={() => focusRailTab("browser")}
+        readTrace={liveReadTrace} personalContextTrace={livePersonalContextTrace} onOpenCitation={openCitationInReader}
+        onOpenSoulTopic={openSoulScreen} soulMuted={soulMuted} onToggleSoulMuted={toggleSoulMuted} />
+    ) : undefined;
+  const autoJudgmentTrace = workJudgment?.started && liveReadTrace?.mode === "auto" ? liveReadTrace : undefined;
+  const showAutoJudgmentTrace = !!autoJudgmentTrace && !workJudgment?.receipt;
+  const currentStopInConversation = surface === "session" && (railHidden || !railMaximized) && running &&
+    (!employeeSurface || (employeeSessionReady && !managedEmployee));
   const composerNode = (
             <Composer
               key={JSON.stringify([composerSlotKey, restoredDraftRevision])}
@@ -4779,7 +4768,7 @@ export function App() {
               models={models}
               modelLabels={modelLabels}
               running={!projectAssistantSurface && (!employeeSurface || employeeSessionReady) && running}
-              stopping={!projectAssistantSurface && (stoppingSessionId === (employeeSurface ? employeeSessionId : sessionId) || stoppingSessionId === "__all__")}
+              stopping={!projectAssistantSurface && stoppingSessionId === (employeeSurface ? employeeSessionId : sessionId)}
               connected={connected && (!employeeSurface || employeeSessionReady) && (!projectAssistantSurface || (projectAssistantReady && !activeOpeningHistory && !running && !assistantPendingCount))}
               modelReady={modelReady}
               onConnectModel={openModelSetup}
@@ -5028,75 +5017,6 @@ export function App() {
         // nothing is fetched until the first session is actually connected.
         enabled={sessionConnectionReady}
       >
-      {(otherRunningSessions.length > 0 || disconnectedCurrentRunning || !!stopError) && (
-        <div
-          className="global-kill-strip"
-          role={stopError ? "alert" : "status"}
-          data-testid="global-kill-strip"
-        >
-          <span className="truncate flex-1">
-            {stopError
-              ? stopError
-              : disconnectedCurrentRunning
-                ? t("composer.globalRunningDisconnected")
-                : otherRunningSessions.length === 1
-                  ? t("composer.globalRunningOne", {
-                      title:
-                        (otherRunningSessions[0].title || "").trim() ||
-                        t("composer.globalUntitledTask"),
-                    })
-                  : t("composer.globalRunningMany", { count: otherRunningSessions.length })}
-          </span>
-          {(disconnectedCurrentRunning || otherRunningSessions.length > 0) && (
-            <button
-              type="button"
-              className="global-kill-strip-btn"
-              data-testid="global-kill-btn"
-              aria-busy={
-                stoppingSessionId ===
-                  (disconnectedCurrentRunning ? sessionId : otherRunningSessions[0]?.session_id) ||
-                undefined
-              }
-              onClick={() => {
-                const targetSid = disconnectedCurrentRunning
-                  ? sessionId
-                  : otherRunningSessions[0]?.session_id;
-                if (targetSid) void interrupt(targetSid);
-              }}
-            >
-              <Icon name="stop" size={12} />
-              <span>
-                {stoppingSessionId ===
-                (disconnectedCurrentRunning ? sessionId : otherRunningSessions[0]?.session_id)
-                  ? t("composer.stopping")
-                  : t("composer.hardStop")}
-              </span>
-            </button>
-          )}
-          {otherRunningSessions.length > 1 && (
-            <button
-              type="button"
-              className="global-kill-strip-btn"
-              data-testid="global-kill-all-btn"
-              aria-busy={stoppingSessionId === "__all__" || undefined}
-              onClick={() => void hardStopAllNow()}
-            >
-              <span>{t("composer.hardStopAll")}</span>
-            </button>
-          )}
-          {stopError && (
-            <button
-              type="button"
-              className="text-muted hover:text-ink px-1"
-              data-testid="global-kill-dismiss"
-              aria-label={t("common.dismiss")}
-              onClick={() => setStopError("")}
-            >
-              <Icon name="x" size={13} />
-            </button>
-          )}
-        </div>
-      )}
       {(kdnaVisited || kdnaMode) && <div className="kdna-workspace-host" hidden={!kdnaMode}>
         <KdnaPanel key={kdnaScope} active={kdnaMode} onViewChange={setKdnaCurrentView}
           journey={kdnaJourney}
@@ -5744,7 +5664,7 @@ export function App() {
                       void selectSession(activeOpeningHistory.ticket.sessionId,activeOpeningHistory.workspace,activeOpeningHistory.agent);
                   }}>{t("common.retry")}</button>}
                 </div>
-              ) : idle && !hasCurrentResponse ? (
+              ) : idle && !hasCurrentResponse && !workOverview ? (
                 assistantConversation ? (
                   <AssistantWelcome
                     name={assistant.snapshot?.identity?.name}
@@ -5793,6 +5713,7 @@ export function App() {
                       promptSession, (socket, identity) => socket.approve(decision, identity))}
                     running={running}
                     activity={assistantConversation ? { pending: assistantPending, compacting, streaming: !!streaming } : undefined}
+                    workProgress={regularWorkSessionSurface ? { pending: !!assistantPending, overview: workOverview } : undefined}
                     onRetry={retry}
                     sessionId={sessionId}
                     replyArtifacts={!!replyArtifactSession}
@@ -5854,7 +5775,7 @@ export function App() {
                     // §33 ref #3: sub-threshold streamed text renders INSIDE the live turn
                     // group (header when collapsed, quiet line when expanded) — never as a
                     // floating paragraph.
-                    streamingText={liveStreamMode === "quiet" ? streaming : undefined}
+                    streamingText={!compactWorkTurn && liveStreamMode === "quiet" ? streaming : undefined}
                   />
                   )}
                   {assistantConversation && <AssistantProjectUpdates key={assistant.snapshot?.context} connected={connected}
@@ -5863,24 +5784,7 @@ export function App() {
                       setSourceArtifact({sessionId:attemptId, path, key:Date.now(), context:railContextKey});
                       setRailOpen(true);
                     }} />}
-                  {/* Live thinking (reasoning models): a quiet collapsed block that streams the
-                      trace for anyone who expands it; folds into the answer's disclosure when
-                      the message finalizes. */}
-                  {!assistantConversation && running && reasoningStream && !streaming && (
-                    <div className="transcript">
-                      <ThinkingBlock text={reasoningStream} live />
-                    </div>
-                  )}
-                  {/* Compaction runs between provider turns (nothing streams during it), so
-                      the transient takes over the waiting slot with a specific label. */}
-                  {!assistantConversation && running && compacting && !assistantPending && <WaitingForAgent label={t("app.compacting")} />}
-                  {!assistantConversation && running && !assistantPending &&
-                    !compacting &&
-                    !reasoningStream &&
-                    (!streaming || liveStreamMode === "hold") &&
-                    !currentToolActivity.current && !currentToolActivity.proposed &&
-                    !lastItemIsAssistant(items) && <WaitingForAgent />}
-                  {streaming && liveStreamMode === "answer" && (
+                  {(!compactWorkTurn || showingLiveWorkAnswer) && streaming && liveStreamMode === "answer" && (
                     <div className="transcript">
                       <div className="bubble-assistant">
                         <Markdown text={streaming} artifactReply={replyArtifactSession
@@ -5909,20 +5813,6 @@ export function App() {
               </div>
             )}
 
-            {/* The composer shows live progress. Saved plan steps belong to the finished turn. */}
-            {surface === "session" && !assistantConversation && !employeeSurface && !idle && (running || subagentsRunning > 0) && (
-              <TurnProgress
-                todo={running ? todo : []}
-                running={running}
-                subagents={subagentsRunning}
-                startedAt={turnStartedAt}
-                /* **F-06（2026-09-27）**：同上——断开后这一段的时长不再涨（停或隐藏，复用既有词条）。 */
-                connected={connected}
-                onInterrupt={() => void interrupt()}
-                stopping={stoppingSessionId === sessionId || stoppingSessionId === "__all__"}
-              />
-            )}
-
             {abandonPending?.sessionId === sessionId && (!employeeSurface || employeeSessionReady) ? (
               <div className="assistant-notice" role="alertdialog" data-testid="abandon-pending-confirm"
                    aria-label={t("composer.abandonPendingConfirm", { count: assistantPendingCount })}>
@@ -5936,6 +5826,13 @@ export function App() {
 
             {/* Transport/permission state changes the input area, never the coordinates of
                 restored history. Keep both role variants beside the shared composer. */}
+            {(stopError || (disconnectedCurrentRunning && !compactWorkTurn)) && (
+              <div className="assistant-connection shrink-0" role={stopError ? "alert" : "status"} data-testid="conversation-stop-status">
+                <span>{stopError || t("composer.globalRunningDisconnected")}</span>
+                {stopError && <button type="button" className="assistant-text-button" aria-label={t("common.dismiss")}
+                  onClick={() => setStopFailure(null)}><Icon name="x" size={13} /></button>}
+              </div>
+            )}
             {employeeSurface && employeeSessionId === sessionId && !!employeeSessionId && !assistantConversation && sessionConnectionReady && (pendingMode||modeError||modeCheckingSlow)&&<div className="assistant-connection shrink-0" role={modeError?"alert":"status"} data-testid="permission-mode-status" aria-live="polite">
               <span>{modeError||t(pendingMode?"composer.modeWait":"composer.modeChecking")}</span>
               {modeError&&<button className="assistant-text-button" onClick={()=>{reconnectState.current.attempts=0;setModeConnectionEpoch(value=>value+1);}}>{t("composer.modeReconnect")}</button>}
@@ -5953,9 +5850,9 @@ export function App() {
                 <div ref={setRecordResponseTarget} className="conversation-record-responses" data-testid="conversation-record-responses" />
               </div>
             </section>
-            {assistantQuestionOpen && running && <div className="assistant-question-actions">
+            {assistantQuestionOpen && currentStopInConversation && <div className="assistant-question-actions">
               <button type="button" className="assistant-text-button" onClick={() => void interrupt()}
-                disabled={stoppingSessionId === sessionId || stoppingSessionId === "__all__"}>{t("composer.stop")}</button>
+                disabled={stoppingSessionId === sessionId}>{t("composer.stop")}</button>
             </div>}
             <div className="composer-dock" data-testid="composer-dock-full" hidden={assistantQuestionOpen}>
               {employeeSurface && managedEmployee && selectedEmployee && composerDraft instanceof WorkTextDraft
@@ -6026,8 +5923,16 @@ export function App() {
                     aria-label={t("common.close")} onClick={closeJudgmentPanel}>×</button>
                 </header>
                 <div className="session-judgment-content">
-                  {(!workJudgment || (running && !workJudgment.receipt)) && (
+                  {!connected && !workJudgment && !showAutoJudgmentTrace && (
                     <p className="session-judgment-status" role="status">{t("workJudgment.panelLoading")}</p>
+                  )}
+                  {showAutoJudgmentTrace && <p className="session-judgment-status" role="status" data-testid="work-judgment-auto-outcome">
+                    {autoJudgmentTrace.assets.length === 0 ? t("workJudgment.autoReceiptEmpty") : autoJudgmentTrace.assets.length === 1
+                      ? t("workJudgment.autoReceiptOne", { title: autoJudgmentTrace.assets[0].title || autoJudgmentTrace.assets[0].asset_id })
+                      : t("workJudgment.autoReceiptMulti", { count: autoJudgmentTrace.assets.length })}
+                  </p>}
+                  {connected && !showAutoJudgmentTrace && (!workJudgment || (running && !workJudgment.receipt)) && (
+                    <p className="session-judgment-status" role="status">{t("workJudgment.panelWaitingEvidence")}</p>
                   )}
                   {workJudgment && composerDraft && (
                     <WorkJudgmentControl key={sessionId} draft={composerDraft.current.judgment} receipt={workJudgment.receipt}
@@ -6434,27 +6339,6 @@ export function App() {
           onClose={() => setWorkspaceTrustRequest(null)}
         />
       )}
-    </div>
-  );
-}
-
-function lastItemIsAssistant(items: Item[]): boolean {
-  for (let i = items.length - 1; i >= 0; i--) {
-    const item = items[i];
-    if (item.kind === "notice") continue;
-    return item.kind === "assistant";
-  }
-  return false;
-}
-
-function WaitingForAgent({ label }: { label?: string }) {
-  const { t } = useTranslation();
-  return (
-    <div className="waiting-transcript">
-      <div className="waiting-row" aria-live="polite">
-        <span className="waiting-spinner" />
-        <span>{label || t("transcript.waitingAgent")}</span>
-      </div>
     </div>
   );
 }

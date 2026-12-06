@@ -1,6 +1,3 @@
-// R3 语言一致（读于 20ca1721）：更新器的失败消息会**原样**显示在更新横幅里
-// （`updates.ts:156` → `UpdateBanner.tsx:38 setError(message)` → `:83 <div>{error}</div>`）。
-// 过去它走 `String(e)`，于是人看到的是 JS 的打印形状 `Error: <原因>`。
 import { afterEach, expect, it, vi } from "vitest";
 import { listenUpdater } from "./updates";
 
@@ -14,7 +11,7 @@ function bridge() {
   return handlers;
 }
 
-it("an updater error reaches the banner as its own sentence, never String(error)", () => {
+it("normalizes an Error payload to its message", () => {
   const handlers = bridge();
   const seen: string[] = [];
   listenUpdater({ onError: (message) => seen.push(message) });
@@ -33,4 +30,27 @@ it("a non-Error payload still becomes a plain sentence", () => {
   handlers["updater:error"]({ payload: "signature check failed" });
 
   expect(seen).toEqual(["signature check failed"]);
+});
+
+it("removes an availability listener that registers after its view unmounts", async () => {
+  const onUpdateAvailable = vi.fn();
+  const unlisten = vi.fn();
+  let registered: ((stop: () => void) => void) | undefined;
+  let callback: ((event: { payload: unknown }) => void) | undefined;
+  vi.stubGlobal("__TAURI__", {
+    event: {
+      listen: (_name: string, handle: (event: { payload: unknown }) => void) => {
+        callback = handle;
+        return new Promise<() => void>((resolve) => { registered = resolve; });
+      },
+    },
+  });
+  const dispose = listenUpdater({ onUpdateAvailable });
+  dispose();
+  callback?.({ payload: { version: "0.2.3" } });
+  registered?.(unlisten);
+  await Promise.resolve();
+  expect(onUpdateAvailable).not.toHaveBeenCalled();
+  expect(unlisten).toHaveBeenCalledTimes(1);
+  vi.unstubAllGlobals();
 });

@@ -5,6 +5,15 @@ All notable changes to KDNA Work will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.5] Preview
+
+- Start when the request is complete and collect necessary clarification in one submission.
+- Show key progress below the user message and keep a single stop control in the composer.
+- Continue authorized public searches in full-access mode. Check consequential claims against primary sources and put practical alternatives next to the choices they affect.
+- Show file contents first when opening a result from a reply.
+- Keep judgment reads relevant to the current task and preserve the source on explicit follow-up.
+- Simplify the update notice and show download status from received data.
+
 ## [0.1.4]
 
 ### Fixed

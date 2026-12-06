@@ -46,10 +46,9 @@ TEXT_SOURCES = {
 REQUIRED: dict[str, tuple[str, ...]] = {
     # cowork：基准跑的就是它（`bench/harness-parity/run_ours.py` 传 agent="cowork"）。
     "coworker/agents/cowork.py": (
-        "Write the list ONCE per piece of work",
-        "fold a status tick into the next real action (or into the final reply) "
-        "instead of spending a turn on the tick alone",
-        "A successful write is your confirmation: don't re-read a file to check it",
+        "For substantial multi-step work, use todo_write once to show a short plan after any clarification",
+        "Update it alongside meaningful progress, including completed steps; avoid plan-only loops",
+        "Do not spend a separate tool round repeating the same file contents",
         # **930 交付完整性（J2 归因 §7-4）**：A 组的读数（明确要成品 ⇒ 首成品 50.5 s → 35.9 s、
         # **先交成品后自检**）说这条次序值得钉住 —— 它同样是"文本在／退役没回来"级的门。
         "When the user asked for a directly readable summary, write the deliverable first "

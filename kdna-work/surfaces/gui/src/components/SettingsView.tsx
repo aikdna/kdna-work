@@ -49,11 +49,13 @@ import { useThemePref } from "../theme";
 import { useTranslation } from "react-i18next";
 import { setLanguage, type Language } from "../i18n";
 import {
-  applyUpdateResult,
   checkForUpdateResult,
-  currentUpdateChannel,
-  type UpdateInfo,
+  currentUpdateChannelResult,
+  isUpdateInProgress,
+  type UpdateChannelInfo,
+  type UpdateCheckResult,
 } from "../updates";
+import { UpdateInstallControls, updateVersionLabel, useUpdateInstallation } from "./UpdateInstallControls";
 import { Icon } from "./Icon";
 import { PanelHead } from "./IntegrationsView";
 import { ModelsTab } from "./ManageTabs";
@@ -822,45 +824,24 @@ function AppearanceSection() {
   };
 
   // Settings and Update Center use the same native check, including when it has no update source.
-  const [updateStatus, setUpdateStatus] = useState<
-    "idle" | "checking" | "available" | "upToDate" | "unsupported" | "unavailable" | "failed" | "installing"
-  >("idle");
-  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
-  const [updateFailure, setUpdateFailure] = useState("");
-  const [updateChannel, setUpdateChannel] = useState("stable");
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [updateChannel, setUpdateChannel] = useState<UpdateChannelInfo | null>(null);
+  const installation = useUpdateInstallation();
+  const installing = isUpdateInProgress(installation);
+  const checkedVersion = updateResult?.status === "available" ? updateResult.info.version : null;
+  const updateVersion = "version" in installation && (installing || (!checkingUpdate && updateResult === null))
+    ? installation.version : checkedVersion;
+  const latestAfterInstall = installation.phase === "up_to_date" && installation.version === updateVersion;
   useEffect(() => {
-    if (isTauri()) currentUpdateChannel().then((c) => c && setUpdateChannel(c.channel));
+    if (isTauri()) void currentUpdateChannelResult().then(setUpdateChannel);
   }, []);
 
   const checkUpdates = async () => {
-    setUpdateStatus("checking");
-    setUpdateFailure("");
-    const res = await checkForUpdateResult();
-    if (res.status === "available") {
-      setUpdateInfo(res.info);
-      setUpdateStatus("available");
-    } else if (res.status === "latest") {
-      setUpdateInfo(null);
-      setUpdateStatus("upToDate");
-    } else if (res.status === "unsupported" || res.status === "unavailable") {
-      setUpdateInfo(null);
-      setUpdateStatus(res.status);
-    } else {
-      setUpdateInfo(null);
-      setUpdateFailure(res.message);
-      setUpdateStatus("failed");
-    }
-  };
-  const installUpdate = async () => {
-    setUpdateStatus("installing");
-    setUpdateFailure("");
-    const result = await applyUpdateResult();
-    if (!result.ok) {
-      setUpdateFailure(t("updates.updateFailed"));
-      setUpdateStatus("available");
-    } else {
-      setUpdateStatus("idle");
-    }
+    setCheckingUpdate(true);
+    setUpdateResult(null);
+    setUpdateResult(await checkForUpdateResult());
+    setCheckingUpdate(false);
   };
 
   return (
@@ -938,54 +919,55 @@ function AppearanceSection() {
           <div className={FIELD_HELP}>{t("shell.runSetupAgainHelp")}</div>
 
           {desktop && (
-            <div className="border-t border-line pt-t3">
+            <div className="border-t border-line pt-t3" data-testid="settings-update-controls">
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   className={BTN_BORDERED}
                   onClick={checkUpdates}
-                  disabled={updateStatus === "checking" || updateStatus === "installing"}
+                  disabled={checkingUpdate || installing}
                 >
                   {t("updates.checkForUpdates")}
                 </button>
-                {updateStatus === "checking" && (
-                  <span className="text-caption text-muted">{t("common.loading")}</span>
+                {checkingUpdate && (
+                  <span className="text-caption text-muted">{t("updates.checkingNow")}</span>
                 )}
-                {updateStatus === "upToDate" && (
+                {updateResult?.status === "latest" && !installing && (
                   <span className="text-caption text-muted">{t("updates.upToDate")}</span>
                 )}
-                {updateStatus === "failed" && (
+                {updateResult?.status === "error" && (
                   <span className="text-caption text-danger" data-testid="settings-update-failed">
                     {t("updates.checkFailedHuman")}
                   </span>
                 )}
-                {updateStatus === "unsupported" && (
+                {updateResult?.status === "unsupported" && (
                   <span className="text-caption text-muted" data-testid="settings-update-unsupported">
                     {t("updates.centerCheckUnsupported")}
                   </span>
                 )}
-                {updateStatus === "available" && updateInfo && (
+                {updateVersion && (
                   <>
-                    <span className="text-caption text-muted">
-                      {t("updates.version", { version: updateInfo.version })}
-                    </span>
-                    <button className={BTN_ACCENT} onClick={installUpdate}>
-                      {t("updates.downloadAndInstall")}
-                    </button>
+                    {!latestAfterInstall && (
+                      <span className="text-caption text-ink">{updateVersionLabel(t, updateVersion, "available")}</span>
+                    )}
+                    <UpdateInstallControls version={updateVersion} installation={installation} buttonClassName={BTN_ACCENT}
+                      disabled={checkingUpdate} />
                   </>
                 )}
-                {updateStatus === "installing" && (
-                  <span className="text-caption text-muted">{t("updates.installing")}</span>
-                )}
               </div>
-              <div className={FIELD_HELP}>
-                {t("updates.channel", { channel: updateChannel })}
-              </div>
+              {updateChannel && (
+                <div className={FIELD_HELP + " flex flex-wrap gap-x-3"}>
+                  <span>{updateVersionLabel(t, updateChannel.version, "current")}</span>
+                  {updateChannel.channel !== "stable" && (
+                    <span>{t("updates.channel", { channel: updateChannel.channel })}</span>
+                  )}
+                </div>
+              )}
               {/* The raw reason rides along so the failure is never a dead end
                   (the full explanation lives in the 更新中心 surface). */}
-              {updateFailure && (
-                <div className="text-caption text-faint break-all mt-t1" role="status">{updateFailure}</div>
+              {updateResult?.status === "error" && (
+                <div className="text-caption text-faint break-all mt-t1" role="status">{updateResult.message}</div>
               )}
-              {updateStatus === "unavailable" && (
+              {updateResult?.status === "unavailable" && (
                 <span className="text-caption text-muted" role="status" data-testid="settings-update-unavailable">
                   {t("updates.channelUnavailable")}
                 </span>

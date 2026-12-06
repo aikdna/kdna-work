@@ -148,10 +148,9 @@ automatically. Write the reason it matters when it isn't obvious."""
 # collapsed "turn" — they're what the user reads while the agent works. Universal (appended
 # for every persona); models that ignore it degrade gracefully to a turn with no narration.
 _NARRATION_GUIDANCE = """\
-Narration: before each batch of tool calls, write ONE short plain sentence saying what \
-you're doing and why (e.g. "Checking what merged since yesterday's digest."). It is shown \
-to the user as live progress. Don't narrate trivial single-call follow-ups, don't repeat \
-the previous line, and never let narration replace your final answer."""
+Narration: when the purpose of the work changes or there is a meaningful finding, write \
+one short sentence for the user's live progress. Let routine tool calls and their retries \
+carry their own status. Use the final answer to deliver the result."""
 
 
 def _enabled_connector_tools(secrets: SecretStore) -> tuple[set[str], set[str]]:
@@ -857,11 +856,11 @@ def build_engine(
 
     # Lethal Trifecta Leg 1: any non-empty private context pre-injected into system_instructions
     # at Turn 0 (AGENTS.md / workspace guidance, memory_store, personal_memory_store,
-    # bounded_memory / session_refs, active_capsule_block, or kdna_task_context) counts as
-    # preloaded private data. A clean research workspace with none of these stays False.
+    # bounded_memory / session_refs, or an active capsule) counts as private data.
+    # A prepared task binding can attest that it carries only public bundled metadata.
     has_preloaded_private_context = (
         any(isinstance(v, str) and bool(v.strip()) for v in injected.values())
-        or has_kdna_task_block
+        or (has_kdna_task_block and kdna_task_context.get("contains_private_context", True))
     )
 
     skill_dirs = _skill_dirs(ws)

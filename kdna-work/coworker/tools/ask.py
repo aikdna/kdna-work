@@ -253,3 +253,58 @@ def answer_result(item_questions: list, resolution: str | None) -> dict:
             return {"answers": {key: str(resolution)}}
         return {"answer": ""}
     return {"answer": resolution or ""}
+
+
+def _matches_offered_answer(value, options: list, *, multi: bool) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    return not _answer_without_offered_prefix(value, options, multi=multi)
+
+
+def _answer_without_offered_prefix(value: str, options: list, *, multi: bool) -> str:
+    labels = {label for option in options if (label := option_label(option)).strip()}
+    if value in labels:
+        return ""
+    if not multi:
+        return value
+
+    # Desktop joins multi-select labels with ", ". Match whole offered labels so
+    # punctuation inside a label cannot turn a valid selection into custom text.
+    # Each reachable offset has consumed only complete labels and separators.
+    prefixes = [label + ", " for label in labels]
+    reachable = {0}
+    for start in range(len(value)):
+        if start not in reachable:
+            continue
+        if value[start:] in labels:
+            return ""
+        reachable.update(start + len(prefix) for prefix in prefixes if value.startswith(prefix, start))
+    return value[max(reachable, default=0):] or value
+
+
+def is_offered_choice(args: dict, result: dict) -> bool:
+    """Distinguish a selection of already supplied labels from new answer text."""
+    return additional_answers(args, result) == ()
+
+
+def additional_answers(args: dict, result: dict) -> tuple[str, ...] | None:
+    """Return only new answer text. An unrecognized answer shape has unknown provenance."""
+    grouped = normalize_questions(args.get("questions"))
+    if not grouped:
+        value = result.get("answer")
+        if result.keys() != {"answer"} or not isinstance(value, str) or not value.strip():
+            return None
+        return () if _matches_offered_answer(value, args.get("options") or [], multi=bool(args.get("multi"))) else (value,)
+    answers = result.get("answers")
+    if set(result) != {"answers"} or not isinstance(answers, dict) or not answers:
+        return None
+    steps = {
+        step["header"] or step["question"]: step
+        for step in grouped
+    }
+    if (len(steps) != len(grouped) or answers.keys() - steps.keys()
+            or any(not isinstance(value, str) or not value.strip() for value in answers.values())):
+        return None
+    return tuple(extra for key, value in answers.items() if (extra := _answer_without_offered_prefix(
+        value, steps[key]["options"], multi=steps[key]["multi"],
+    )))

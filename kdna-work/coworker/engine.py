@@ -26,16 +26,18 @@ from dataclasses import asdict, dataclass
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, AsyncGenerator, AsyncIterator, Awaitable, Callable, Optional
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 from uuid import uuid4
 
 from . import compaction as _compaction
+from . import decision_review as _decision_review
 from . import request_observation as _request_observation
 from . import usage as _usage
 from . import work_artifact_review as _artifact_review
+from .decision_claims import decision_intent
 from .events import Event, EventType
 from .hooks import registry as _hook_registry
-from .permissions import Mode, PermissionEngine
+from .permissions import Mode, PermissionEngine, PUBLIC_READONLY_WEB_TOOLS
 from .provenance import WriteRecord
 from .providers import AssistantTurn, ProviderClient, ToolCall
 from .providers.base import parse_tool_arguments
@@ -43,6 +45,7 @@ from .providers.errors import friendly_model_error
 from .tools import ToolRegistry
 from .tools.files import FullTextRead, capture_full_text_read
 from .tools.registry import ToolExecutionError, current_tool_cancellation
+from .web.decision_sources import SourceRead, source_read
 
 if TYPE_CHECKING:
     from .edge.write_approval import WriteApproval
@@ -168,6 +171,7 @@ _WORK_REVIEW_REPAIR = (
 #      `strip_tool_results` pref, default on) — its own docstring already records that it
 #      limits cache hits to the prefix before the newest stripped loop.
 EPHEMERAL_CONTEXT_TAG = "<system-context>"
+_TURN_SCOPED_JUDGMENT_TOOLS = frozenset({"kdna_library_search", "kdna_library_load"})
 
 # Narrow fail-closed allowlist of tools that NEVER expose local private workspace files,
 # credentials, shell output, or connected private user data into the model's context.
@@ -186,6 +190,69 @@ _NON_PRIVATE_TOOLS: frozenset[str] = frozenset(
         "emit_result_card",
     }
 )
+
+_PUBLIC_WEB_ANSWER_RECONFIRM_REASON = (
+    "这次查询或网址可能带有你补充的信息，请确认后再发送。"
+)
+_ANSWER_TERMS = re.compile(r"[a-z][a-z0-9]{2,}|\d{3,}|[\u3400-\u9fff]{2,}")
+_SEARCH_PRICE_RANGE = re.compile(
+    r"(?<![\d.])(?:(?P<prefix>[$¥€£]|\b(?:usd|eur|gbp|cny|rmb)\b)\s*)?"
+    r"(?P<low>\d{1,6}(?:\.\d{1,2})?)(?P<separator>\s*[-–—~至到]\s*|\s+to\s+|\s+)"
+    r"(?:(?P<upper_symbol>[$¥€£])\s*)?(?P<high>\d{1,6}(?:\.\d{1,2})?)(?!\d|\.\d)"
+    r"(?:\s*(?P<suffix>美元|欧元|英镑|人民币|元|\b(?:usd|eur|gbp|cny|rmb)\b))?",
+)
+_PRICE_CURRENCY = {
+    "¥": "cny", "元": "cny", "人民币": "cny", "rmb": "cny", "cny": "cny",
+    "$": "usd", "美元": "usd", "usd": "usd", "€": "eur", "欧元": "eur", "eur": "eur",
+    "£": "gbp", "英镑": "gbp", "gbp": "gbp",
+}
+_KEEP_LOOKUP_PRIVATE = re.compile(
+    r"保密|别外发|不(?:要|得|准).{0,12}(?:发送|透露|外发|共享|联网)|私下|机密"
+    r"|\b(?:confidential|private|do not share|don't share|don't send|do not send)\b",
+)
+_PUBLIC_LOOKUP_REQUEST = re.compile(r"只(?:查|读|读取|查询)|仅(?:查看|查询|核实)|公开(?:资料|规则|信息|来源)"
+                                    r"|\b(?:public (?:information|policy|sources)|only look up)\b", re.I)
+_CONNECTED_BROWSER_REQUEST = re.compile(
+    r"(?:用|打开|操作)(?:已连接的|当前)?浏览器|在浏览器.{0,24}(?:点击|填写|登录|上传)"
+    r"|(?:帮我|替我|请|先|然后)(?:在.{1,12})?(?:登录|登入)"
+    r"|(?:打开|查看|检查|访问|进入)(?:我的?|已登录).{0,16}(?:订单|账号|账户|页面)"
+    r"|\b(?:use|open|control) (?:my|the|this) browser\b"
+    r"|\b(?:sign in|log in) to\b|\b(?:check|open|view) my (?:orders?|account)\b", re.I,
+)
+
+
+def _shared_search_price_ranges(answers: list[str], queries: list[str]) -> tuple[list[str], list[str]]:
+    """Recognize a declared price interval even when search drops the dash or currency."""
+    def currencies(match: re.Match[str]) -> set[str]:
+        return {_PRICE_CURRENCY[match[label]] for label in ("prefix", "upper_symbol", "suffix") if match[label]}
+
+    declared: dict[tuple[str, str], set[str]] = {}
+    for answer in answers:
+        for match in _SEARCH_PRICE_RANGE.finditer(answer):
+            units = currencies(match)
+            if match["separator"].strip() and len(units) == 1:
+                declared.setdefault((match["low"], match["high"]), set()).update(units)
+
+    used: set[tuple[str, str]] = set()
+
+    def public_query(match: re.Match[str]) -> str:
+        bounds = match["low"], match["high"]
+        expected = declared.get(bounds, set())
+        units = currencies(match)
+        if len(expected) == 1 and (not units or units == expected):
+            used.add(bounds)
+            return " "
+        return match[0]
+
+    checked_queries = [_SEARCH_PRICE_RANGE.sub(public_query, query) for query in queries]
+
+    def declared_range(match: re.Match[str]) -> str:
+        bounds = match["low"], match["high"]
+        if bounds in used and match["separator"].strip() and currencies(match) == declared[bounds]:
+            return " "
+        return match[0]
+
+    return [_SEARCH_PRICE_RANGE.sub(declared_range, answer) for answer in answers], checked_queries
 
 
 def _work_readback_key(write: WriteRecord) -> tuple[str, str, int, str]:
@@ -838,7 +905,7 @@ class TurnEngine:
         self.compaction_state: Optional[_compaction.CompactionState] = None
         self.compaction_settings: Optional[Callable[[], dict[str, Any]]] = None
         # **W32（第 86 回合）· 工具装载档**：`"eager"`（默认＝今天的行为：**全量工具表**）或
-        # `"codemode"`（**常驻 5 ＋ 目录 ＋ 永远可调的 search_tools**）。**默认 eager ⇒ 行为逐字不变**。
+        # `"codemode"` includes the registered resident tools, the catalog, and search_tools.
         self.tool_loading: str = str(tool_loading or "eager")
         if self._routing_isolated and self.tool_loading.strip().lower() == "gateway":
             self.tool_loading = "codemode" if str(tool_directory or "") else "eager"
@@ -1022,7 +1089,10 @@ class TurnEngine:
         # Normal compaction can summarize it; lightweight clearing must not.
         self._tool_evidence_user: Optional[dict[str, Any]] = None
         self.reply_artifact_history = False
+        self.work_artifact_review = False
         self._work_artifact_review: Optional[_WorkArtifactReview] = None
+        self._decision_draft: _decision_review.ReviewDraft | None = None
+        self._decision_edit: tuple[ToolCall, WriteRecord, bytes] | None = None
         # Host-only identity of the canonical request; steering is not a new turn.
         self._project_delivery_user: Optional[dict[str, Any]] = None
         self._project_delivery_execution_failed = False
@@ -1064,6 +1134,7 @@ class TurnEngine:
         #: "交替型重读"要补的盲区）；**返回内容变了 ⇒ 这条签名从 1 重数**（合法轮询不该被停）；
         #: **一次成功的写入（推进）把整张表清空**。
         self.repeat_calls: dict[tuple[str, str], tuple[int, str]] = {}
+        self._turn_search_queries: set[tuple[str, str]] = set()
         #: **第 60 回合**：这一轮**最后一次尝试**的读数 `(工具, 目标, 状态)` —— 只用来让
         #: "我卡住了"那句能说出**卡在哪**（不参与任何判定）。
         self.last_attempt: tuple[str, str, str] = ("", "", "")
@@ -1124,13 +1195,15 @@ class TurnEngine:
                                 locators.add(loc)
         return locators
 
-    def _messages_have_private_data_read(self) -> bool:
+    def _messages_have_private_data_read(self, *, skip_current_clarifications: bool = False) -> bool:
         """Fail-closed scan of conversation history (e.g. resumed sessions) for local/private reads."""
         pre_exec_refused = {"denied", "refused", "hook_blocked", "interrupted"}
         call_names: dict[str, str] = {}
         call_args: dict[str, dict[str, Any]] = {}
         non_private_locators: set[str] = set(self._non_private_spill_locators)
-        for msg in self.messages:
+        last_user = next((index for index in range(len(self.messages) - 1, -1, -1)
+                         if isinstance(self.messages[index], dict) and self.messages[index].get("role") == "user"), -1)
+        for index, msg in enumerate(self.messages):
             if not isinstance(msg, dict):
                 continue
             role = msg.get("role")
@@ -1196,6 +1269,15 @@ class TurnEngine:
                             loc = str(meta.get("locator") or "").strip()
                             if loc:
                                 non_private_locators.add(loc)
+                    continue
+                if name == "ask_user" and (
+                    display.get("early_question_choice") is True
+                    or (skip_current_clarifications and 0 <= last_user < index
+                        and display.get("additional_question_answer") is True)
+                ):
+                    continue
+                if (name == "list_files" and status == "ok" and msg.get("content") == "[]"
+                        and msg.get("_empty_workspace_listing") is True):
                     continue
                 if name == "read_tool_output":
                     args = call_args.get(cid) or {}
@@ -1687,7 +1769,7 @@ class TurnEngine:
 
     # -- main loop --------------------------------------------------------------
     def _artifact_turn(self) -> Optional[dict[str, Any]]:
-        if not self.reply_artifact_history:
+        if not (self.reply_artifact_history or self.work_artifact_review):
             return None
         for message in reversed(self.messages):
             if message.get("role") == "user" and message.get("_artifact_steering") is not True:
@@ -1695,7 +1777,7 @@ class TurnEngine:
         return None
 
     def _work_artifact_review_enabled(self) -> bool:
-        return self.reply_artifact_history and getattr(self, "agent_name", None) == "cowork"
+        return (self.reply_artifact_history or self.work_artifact_review) and getattr(self, "agent_name", None) == "cowork"
 
     def _selected_work_artifact_turn(self) -> Optional[dict[str, Any]]:
         if not (self._work_artifact_review_enabled() and self.kdna_active):
@@ -1706,6 +1788,8 @@ class TurnEngine:
         return None
 
     def _mark_artifact_reply(self, message: dict[str, Any], *, write_step: int | None = None) -> str | None:
+        if not self.reply_artifact_history:
+            return None
         turn = self._artifact_turn()
         if turn is None or (write_step is None and turn.get("_artifact_write_uncertain")):
             return None
@@ -1988,11 +2072,13 @@ class TurnEngine:
             mem_block = str(resolved.get("memory_block") or "").strip()
             if mem_block:
                 base = f"{base}\n\n{mem_block}" if base else mem_block
+                self.has_preloaded_private_context = True
 
         if not self._turn_soul_muted:
             soul_block = str(resolved.get("soul_block") or "").strip()
             if soul_block:
                 base = f"{base}\n\n{soul_block}" if base else soul_block
+                self.has_preloaded_private_context = True
 
         if base != (self._directory_base_instructions or ""):
             self._directory_base_instructions = base
@@ -2125,12 +2211,27 @@ class TurnEngine:
         if block:
             self.has_preloaded_private_context = True
 
+    def _judgment_request_text(self, user_input: "str | list", display: Any = None) -> str:
+        if isinstance(display, dict) and display.get("kind") == "user_attachments":
+            return self._plain_user_text(display.get("text"))
+        if isinstance(display, str) and display.startswith("/"):
+            return display
+        if isinstance(user_input, list):
+            user_input = [part for part in user_input if isinstance(part, dict)
+                          and not str(part.get("text") or "").startswith("[Attached text file:")]
+        return self._plain_user_text(user_input)
+
+    def _last_judgment_user(self) -> dict[str, Any]:
+        return next((message for message in reversed(self.messages)
+                     if message.get("role") == "user" and message.get("_artifact_steering") is not True), {})
+
     async def _prepare_work_judgment(
         self,
         selection=None,
         *,
         protected_authorization: Any = None,
         user_text: str = "",
+        resume_existing: bool = False,
     ):
         import inspect
         from .task_judgment import (
@@ -2146,6 +2247,7 @@ class TurnEngine:
         self._work_judgment_mode = None
         self._work_judgment_dirty = False
         self._work_judgment_active_binding = None
+        self._work_auto_scope = None
         existing = conversation_binding(self.messages)
         if selection is None and existing is None:
             # Reset base instructions cleanly on turns without explicit work judgment binding
@@ -2164,6 +2266,8 @@ class TurnEngine:
         # Mid-session switching (Turn 2+): when a new `selection` is supplied, resolve it as a fresh
         # turn delta instead of locking on Turn 1; earlier user messages keep their immutable bindings.
         effective_existing = None if selection is not None else existing
+        if isinstance(effective_existing, dict) and effective_existing.get("mode") == MODE_AUTO:
+            effective_existing = deepcopy(effective_existing)
         resolver = self.work_judgment_resolver
         existing_protected = (
             isinstance(effective_existing, dict)
@@ -2177,11 +2281,13 @@ class TurnEngine:
         )
         accepts_target_model = False
         accepts_user_text = False
+        accepts_resume = False
         try:
             sig = inspect.signature(resolver)
             has_varkw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
             accepts_target_model = "target_model" in sig.parameters or has_varkw
             accepts_user_text = "user_text" in sig.parameters or has_varkw
+            accepts_resume = "resume_existing" in sig.parameters or has_varkw
         except (TypeError, ValueError):
             accepts_target_model = False
             accepts_user_text = False
@@ -2192,6 +2298,8 @@ class TurnEngine:
             kwargs["target_model"] = self.model
         if accepts_user_text and user_text:
             kwargs["user_text"] = user_text
+        if accepts_resume and resume_existing:
+            kwargs["resume_existing"] = True
         if kwargs:
             prepared = await self._interruptible(
                 asyncio.to_thread(resolver, selection, effective_existing, **kwargs),
@@ -2207,6 +2315,12 @@ class TurnEngine:
         mode = binding.get("mode")
         self._work_judgment_mode = mode
         self._work_judgment_active_binding = binding
+        if mode == MODE_AUTO and "auto_scope" in context:
+            self._work_auto_scope = {
+                "available": set(context["auto_scope"]),
+                "excluded": frozenset(context.get("auto_excluded", ())),
+                "disabled": bool(context.get("auto_tools_disabled")),
+            }
         if context.get("preloaded_dirty"):
             self._work_judgment_dirty = True
         block = context["block"]
@@ -2231,10 +2345,19 @@ class TurnEngine:
             self.kdna_active = context["meta"] if context["meta"].get("loaded_assets") else None
         else:
             self.kdna_active = None
-        if isinstance(block, str) and block.strip():
+        if block and context.get("contains_private_context", True):
             self.has_preloaded_private_context = True
         self._turn_read_trace = build_read_trace(binding, meta=context.get("meta"))
-        return binding if selection is not None else None
+        return binding if selection is not None or mode == MODE_AUTO or binding != effective_existing else None
+
+    async def _continue_work_judgment(self) -> None:
+        request = self._last_judgment_user()
+        binding = await self._prepare_work_judgment(
+            user_text=self._judgment_request_text(request.get("content"), request.get("_display")),
+            resume_existing=True,
+        )
+        if request and binding is not None:
+            request["_work_judgment"] = binding
 
     def _requires_pre_persist_work_judgment(self, selection: Any) -> bool:
         """True when judgment preparation must fail closed before persisting the user message.
@@ -2293,13 +2416,14 @@ class TurnEngine:
             ephemeral = existing_temporary
         self._cancel.clear()
         plain_user_text = self._plain_user_text(user_input)
+        judgment_user_text = self._judgment_request_text(user_input, display)
         work_judgment: Optional[dict[str, Any]] = None
         work_judgment_prepared = False
         if self._requires_pre_persist_work_judgment(judgment_selection):
             work_judgment = await self._prepare_work_judgment(
                 judgment_selection,
                 protected_authorization=protected_authorization,
-                user_text=plain_user_text,
+                user_text=judgment_user_text,
             )
             work_judgment_prepared = True
         source = _persistable_source(source)
@@ -2321,7 +2445,7 @@ class TurnEngine:
             message["_ephemeral"] = True
         if soul_muted:
             message["_soul_muted"] = True
-        if self.reply_artifact_history and project_delivery is None:
+        if (self.reply_artifact_history or self.work_artifact_review) and project_delivery is None:
             message["_artifact_turn_id"] = uuid4().hex
         if project_delivery is not None:
             source_keys = {"source_turn_id", "project_id", "member_id", "source_session_id",
@@ -2368,7 +2492,7 @@ class TurnEngine:
             work_judgment = await self._prepare_work_judgment(
                 judgment_selection,
                 protected_authorization=protected_authorization,
-                user_text=plain_user_text,
+                user_text=judgment_user_text,
             )
             if work_judgment is not None:
                 message["_work_judgment"] = work_judgment
@@ -2621,6 +2745,7 @@ class TurnEngine:
         self.tool_run = ("", 0)
         # **930（J2 归因 §7-2）**：跨工具重复签名的计数**生命周期同样是"这一轮"**。
         self.repeat_calls = {}
+        self._turn_search_queries.clear()
         self.last_attempt = ("", "", "")
         self._rounds_without_progress = 0
         self._round_progressed = False
@@ -2652,7 +2777,7 @@ class TurnEngine:
         if not self._continue_project_delivery():
             return
         self._cancel.clear()
-        await self._prepare_work_judgment()
+        await self._continue_work_judgment()
         ephemeral_flag, soul_muted_flag = self._last_user_turn_flags()
         self._prepare_personal_context(ephemeral=ephemeral_flag, soul_muted=soul_muted_flag)
         # 阶段 13 (audit fix P0-3①): a retry re-drives the tool loop, so it is a new
@@ -2705,7 +2830,7 @@ class TurnEngine:
         if not self._continue_project_delivery():
             return
         self._cancel.clear()
-        await self._prepare_work_judgment()
+        await self._continue_work_judgment()
         ephemeral_flag, soul_muted_flag = self._last_user_turn_flags()
         self._prepare_personal_context(ephemeral=ephemeral_flag, soul_muted=soul_muted_flag)
         # 阶段 13 (audit fix P0-3①): a resume executes the pending tool-calls (including
@@ -2771,7 +2896,7 @@ class TurnEngine:
                     out.append(
                         ToolCall(id=tc.get("id"), name=fn.get("name"), arguments=args,
                                  parse_error=parse_error or tc.get("id") in parse_errors,
-                                 incomplete=tc.get("id") in incomplete)
+                                 incomplete=tc.get("id") in incomplete or msg.get("_decision_review_dispatch") is True)
                     )
                 return out
         return []
@@ -2883,6 +3008,8 @@ class TurnEngine:
         finally:
             self._pending_worker_handback_draft = None
             self._work_artifact_review = None
+            self._decision_draft = None
+            self._decision_edit = None
             self._finish_recovery_turn()
             self._budget_started = False
 
@@ -2933,6 +3060,8 @@ class TurnEngine:
             )
             if tripped is not None:
                 code, detail = tripped
+                if self._decision_draft is not None and not self._steering:
+                    yield self._decision_pending_message(self._decision_draft)
                 # **不健康时自动收紧**（第 100 回合）：被闸停住 ⇒（若开了钩子）把上限收一档，
                 # **并把改前／改后写进审计**（`turn_limits_tightened`）与退出记录（`tightened`）。
                 if self.turn_limits_autotighten:
@@ -3002,7 +3131,7 @@ class TurnEngine:
             # COMPACTING signal precedes the (multi-second) summarizer call so surfaces
             # can show progress instead of a silent stall.
             notice = None
-            if self._work_artifact_review is None and self._compaction_due():
+            if self._work_artifact_review is None and self._decision_draft is None and self._compaction_due():
                 yield Event(EventType.COMPACTING, {})
                 notice = await self._compact_now()
             if self._cancel.is_set():
@@ -3065,13 +3194,15 @@ class TurnEngine:
                 primary_model=self.model,
             )
             work_review = self._work_artifact_review
+            decision_draft = self._decision_draft
             review_candidate = self._work_review_candidate() if work_review is None else None
             artifact_turn = self._selected_work_artifact_turn() if work_review is None else None
             has_work_draft = bool(artifact_turn and (
                 artifact_turn.get("_artifact_write_uncertain")
                 or self._work_artifact_writes(artifact_turn["_artifact_turn_id"])
             ))
-            hold_review_stream = work_review is not None or has_work_draft
+            decision_turn = self._decision_turn()
+            hold_review_stream = work_review is not None or has_work_draft or decision_turn is not None
             buffered_stream_events: list[Event] = []
 
             try:
@@ -3235,6 +3366,18 @@ class TurnEngine:
                                 turn = chunk.turn
             except Exception as exc:  # provider failure
                 prev_model_error = True
+                if decision_draft is not None and not self._cancel.is_set():
+                    if self._steering:
+                        self._decision_draft = None
+                        self._work_artifact_review = None
+                        self._inject_steering()
+                        prev_final_synthesis = True
+                        continue
+                    self._audit_turn_event(stage="decision_review", status="pending",
+                                           reason="review request ended before a report was received")
+                    yield self._decision_pending_message(decision_draft)
+                    yield self._completed_turn(iterations)
+                    return
                 if self._work_artifact_review is not None and not self._cancel.is_set():
                     self._audit_turn_event(stage="work_artifact_review", status="pending",
                                            reason="optional review request ended early")
@@ -3444,10 +3587,10 @@ class TurnEngine:
                             and not self._cancel.is_set() and not self._steering else None)
             review_pending = has_work_draft and not turn.tool_calls and not self._cancel.is_set() and not self._steering
             starts_review = (review_write is not None and not self._turn_truncated
-                             and self._work_review_candidate() == review_write
+                             and decision_draft is None and self._work_review_candidate() == review_write
                              and self._work_review_budget(iterations))
             request_review_repair = False
-            if work_review is not None:
+            if work_review is not None and decision_draft is None:
                 review_pending, request_review_repair = self._assess_work_review(work_review, turn, iterations)
                 if not review_pending:
                     turn.text = self._work_review_summary(work_review)
@@ -3455,6 +3598,76 @@ class TurnEngine:
                 if review_pending or not turn.tool_calls:
                     turn.extras.clear()
                 buffered_stream_events.clear()
+            starts_decision_review = False
+            decision_evidence: dict[str, Any] | None = None
+            if decision_draft is not None:
+                self._decision_draft = None
+                buffered_stream_events.clear()
+                if self._cancel.is_set():
+                    self._append_notice("interrupted")
+                    yield Event(EventType.INTERRUPTED, {"iterations": iterations})
+                    return
+                if not self._steering:
+                    checked = _decision_review.verify_review(
+                        (turn.text or "") if not turn.tool_calls and not self._turn_truncated else "",
+                        decision_draft,
+                    )
+                    repair = decision_draft.repair_draft(checked)
+                    if (repair is not None and repair.evidence_packet()
+                            and self._work_review_budget(iterations, allow_dual_routing=True)):
+                        self._decision_draft = repair
+                        starts_decision_review = True
+                        self._audit_turn_event(stage="decision_review", status="repair",
+                                               reason=f"{len(checked.unchecked)} unresolved passages")
+                    applied = False
+                    saved_paths: list[str] = []
+                    if checked.complete and not starts_decision_review:
+                        try:
+                            _decision_review.handoff(decision_draft, checked, applied=True)
+                            revisions = [(surface, _decision_review.revised_surface(surface, checked))
+                                         for surface in decision_draft.surfaces if surface.write]
+                            async for event in self._apply_decision_review(revisions):
+                                yield event
+                            saved_paths = [surface.path for surface, updated in revisions
+                                           if self._decision_revision_saved(surface, updated)]
+                            applied = len(saved_paths) == len(revisions)
+                        except (OSError, ValueError):
+                            applied = False
+                    if self._cancel.is_set():
+                        self._append_notice("interrupted")
+                        yield Event(EventType.INTERRUPTED, {"iterations": iterations})
+                        return
+                    if not self._steering and not starts_decision_review:
+                        turn.text = _decision_review.handoff(decision_draft, checked, applied=applied)
+                        decision_evidence = {"applied": applied, "verified": checked.verified if applied else 0,
+                                             "pending": checked.pending, "sources": len(decision_draft.sources),
+                                             "saved_paths": saved_paths, "issue": checked.issue}
+                        self._audit_turn_event(stage="decision_review", status="applied" if applied else "pending",
+                                               reason=checked.issue or "saved version and source checks assessed")
+                if self._steering:
+                    turn.text = ""
+                turn.tool_calls = []
+                turn.reasoning = None
+                turn.extras.clear()
+                self._turn_truncated = False
+                review_pending = False
+            elif (decision_turn is not None and not turn.tool_calls and not starts_review
+                  and not request_review_repair and not self._cancel.is_set() and not self._steering):
+                draft = self._decision_review_candidate(decision_turn, turn.text or "")
+                if draft is not None:
+                    buffered_stream_events.clear()
+                    turn.reasoning = None
+                    turn.extras.clear()
+                    review_pending = False
+                    if (not self._turn_truncated and draft.evidence_packet() and not draft.has_unreadable_artifact
+                            and self._work_review_budget(iterations, allow_dual_routing=True)):
+                        self._decision_draft = draft
+                        starts_decision_review = True
+                        self._audit_turn_event(stage="decision_review", status="compare",
+                                               reason=f"{len(draft.surfaces)} surfaces and {len(draft.sources)} direct reads")
+                    else:
+                        unchecked = _decision_review.verify_review("", draft)
+                        turn.text = _decision_review.handoff(draft, unchecked, applied=False)
             if review_pending:
                 # Keep unverified prose off the final surface. The write reply still
                 # carries its version and the normal message path accounts for usage.
@@ -3467,7 +3680,8 @@ class TurnEngine:
                 yield buffered_ev
             buffered_stream_events.clear()
             raw_final_text = turn.text or ""
-            continues_review = (starts_review or (request_review_repair and self._work_review_budget(iterations))
+            continues_review = (starts_decision_review or starts_review
+                                or (request_review_repair and self._work_review_budget(iterations))
                                 or (work_review is not None and bool(turn.tool_calls)))
             if continues_review:
                 turn.text = ""
@@ -3499,7 +3713,10 @@ class TurnEngine:
                 # Display/audit sidecar (stripped from the provider feed with the other
                 # sidecars): the machine record of the disk check behind the appended block.
                 message["artifact_claim_check"] = claim_check
-            if work_review is not None and not review_pending and work_review.findings:
+            if decision_evidence is not None:
+                message["_decision_review"] = decision_evidence
+            if (work_review is not None and not review_pending and work_review.findings
+                    and (decision_draft is None or self._work_review_version_unchanged(work_review.write))):
                 turn_id, target_digest, step, content_digest = _work_readback_key(work_review.write)
                 message["_artifact_review_evidence"] = {
                     "turn_id": turn_id, "target_sha256": target_digest, "write_step": step,
@@ -3559,6 +3776,7 @@ class TurnEngine:
                 self._pull_background_output()
                 if self._steering:
                     self._work_artifact_review = None
+                    self._decision_draft = None
                     self._inject_steering()
                     prev_final_synthesis = True
                     continue
@@ -3577,6 +3795,9 @@ class TurnEngine:
                         "error": error, "error_type": "OutputTokenLimit",
                     })
                     return
+                if starts_decision_review:
+                    prev_final_synthesis = True
+                    continue
                 if request_review_repair and self._work_review_budget(iterations):
                     work_review.repair_requested = True
                     self._audit_turn_event(stage="work_artifact_review", status="repair",
@@ -3952,21 +4173,31 @@ class TurnEngine:
             except Exception:  # diagnostics must not change compaction policy
                 pass
 
+        def _summary_checkpoint():
+            messages = self.messages
+            if self._work_judgment_mode is not None:
+                messages = _compaction.strip_consumed_tool_results(
+                    messages, active_user_message=self._tool_evidence_user,
+                    only_tools=_TURN_SCOPED_JUDGMENT_TOOLS, preserve_slots=True,
+                )
+            return messages, self.compaction_state
+
         def _build() -> Optional[_compaction.CompactionState]:
             if self._cancel.is_set():
                 return None
+            messages, prior = _summary_checkpoint()
             return _compaction.build_state(
-                self.messages,
+                messages,
                 provider=self.provider,
                 model=model,
                 keep_tokens=keep,
-                prior=self.compaction_state,
+                prior=prior,
                 file_resolver=self._compaction_file_resolver,
                 max_tokens=summary_limit,
                 context_window=summary_window,
                 is_cancelled=self._cancel.is_set,
                 draft=draft,
-                current_checkpoint_getter=lambda: (self.messages, self.compaction_state),
+                current_checkpoint_getter=_summary_checkpoint,
             )
 
         async def _build_once() -> Optional[_compaction.CompactionState]:
@@ -4163,7 +4394,7 @@ class TurnEngine:
         """**发给模型的工具表**（W32 第 86 回合）。
 
         * `tool_loading == "eager"`（**默认**）⇒ **逐字**就是今天那一份：`registry.schemas()`；
-        * `tool_loading == "codemode"` ⇒ **常驻 5 件的完整签名 ＋ `search_tools`（永远可调）
+        * `tool_loading == "codemode"` ⇒ **已注册常驻工具的完整签名 ＋ `search_tools`（永远可调）
           ＋ 本轮已搜出来的那些签名的完整定义**。**工具池一件不删**（池还是 94 件，只是"何时装载"变了）。
         """
 
@@ -4187,10 +4418,10 @@ class TurnEngine:
             return deduped
 
         if loading.strip().lower() == "gateway" and gateway_on:
-            from .tools.tool_directory import RESIDENT_TOOLS
+            from .tools.tool_directory import GATEWAY_RESIDENT_TOOLS
 
             loaded = set(getattr(self, "_turn_tool_loads", set()) or set())
-            wanted = set(RESIDENT_TOOLS) | loaded
+            wanted = set(GATEWAY_RESIDENT_TOOLS) | loaded
             if self.tool_spill_root is not None:
                 wanted.add("read_tool_output")
             schemas = [s.schema for s in self.registry._tools.values() if s.name in wanted]  # noqa: SLF001
@@ -4248,6 +4479,8 @@ class TurnEngine:
     def _outbound_tools(self) -> Optional[list[dict]]:
         """`_astream` 用的那个入口（保持一个名字，方便 test/探针两边都用同一处）。"""
 
+        if self._decision_draft is not None:
+            return None
         review = self._work_artifact_review
         if review is None:
             return self.outbound_tools()
@@ -4439,12 +4672,8 @@ class TurnEngine:
         return None
 
     def _guard_refused_tool(self, tool_call: ToolCall, refusal: dict[str, Any]) -> Event:
-        """**把"校验拒绝"作为一条可自恢复的错误回给模型**（不是审批、不出卡）。
-
-        与 `_mangled_tool` 同形：**落一条 tool 结果**（内容里带那句"先读再改"的下一步）＋
-        **一条回合级审计**（审计已由 `_edit_guard_refusal` 落），**不产生任何审批**。
-        """
-        reason = str(refusal.get("error") or refusal.get("reason") or "edit guard refused the call")
+        """Record a preflight refusal and the next action for the model."""
+        reason = str(refusal.get("error") or refusal.get("reason") or "tool preflight refused the call")
         self.messages.append(_tool_error_message(tool_call, reason, status="refused"))
         return Event(
             EventType.TOOL_FINISHED,
@@ -4565,11 +4794,14 @@ class TurnEngine:
             "runtime": self._budget.detail(),
         })
 
-    def _tool_result_message(self, tool_call: ToolCall, result: Any, *, status: str = "ok") -> dict[str, Any]:
+    def _tool_result_message(
+        self, tool_call: ToolCall, result: Any, *, status: str = "ok", public_preview: bool = False,
+    ) -> dict[str, Any]:
         """**工具结果 ⇒ 进上下文的那条 `role:tool` 消息**（W33 第 94 回合在这里包一层外溢）。
 
         * **默认（`tool_spill_root is None`）**：逐字就是 `_tool_result_message(...)` 今天那份；
-        * **开了外溢**：结果超过 `TOOL_OUTPUT_MAX_CHARS` ⇒ 落盘、进上下文的只有"定位符＋取回指引"；
+        * **开了外溢**：结果超过 `TOOL_OUTPUT_MAX_CHARS` ⇒ 落盘、进上下文提供定位符与取回指引；
+          已成功执行的内建公开网页工具可以附有界预览。
           **落盘失败 ⇒ 原样返回原文**（内容永不丢）。
         """
 
@@ -4637,19 +4869,22 @@ class TurnEngine:
         # Keep Unicode pages and loaded KDNA blocks inline; turn/context budgets apply separately.
         if tool_call.name in {"read_tool_output", "kdna_library_load", "kdna_library_search"} and status == "ok":
             return message
+        original = str(message.get("content") or "")
         # **W33 补半件（第 109 回合）**：**截断层在最外层**（先判"极端长"）——
         # 撞到就"留头 200 行 ＋ 全文落盘"；没撞到再走 W33 那层"单条 2,000 字符"。
         if self.truncate_layer and self.tool_spill_root is not None:
             from .tools.truncate import spill_if_too_big
 
-            content, trunc_meta = spill_if_too_big(str(message.get("content") or ""),
-                                                   root=self.tool_spill_root)
+            content, trunc_meta = spill_if_too_big(original, root=self.tool_spill_root)
             if trunc_meta is not None:
                 if str(tool_call.name or "").strip().lower() in _NON_PRIVATE_TOOLS:
                     loc = str(trunc_meta.get("locator") or "").strip()
                     if loc:
                         self._non_private_spill_locators.add(loc)
-                message["content"] = content + self._spill_evidence_id_note(tool_call)
+                message["content"] = self._inline_spilled_result(
+                    tool_call, result, content, public_preview=public_preview and status == "ok",
+                    truncated=(trunc_meta["locator"], original),
+                )
                 trunc_meta.update(tool_call_id=tool_call.id, inline_chars=len(message["content"]))
                 message["_truncated"] = trunc_meta
                 self._audit_turn_event(
@@ -4662,13 +4897,15 @@ class TurnEngine:
             return message
         from .tools.spill import maybe_spill
 
-        content, meta = maybe_spill(str(message.get("content") or ""), root=self.tool_spill_root)
+        content, meta = maybe_spill(original, root=self.tool_spill_root)
         if meta is not None:
             if str(tool_call.name or "").strip().lower() in _NON_PRIVATE_TOOLS:
                 loc = str(meta.get("locator") or "").strip()
                 if loc:
                     self._non_private_spill_locators.add(loc)
-            message["content"] = content + self._spill_evidence_id_note(tool_call)
+            message["content"] = self._inline_spilled_result(
+                tool_call, result, content, public_preview=public_preview and status == "ok",
+            )
             meta.update(tool_call_id=tool_call.id, inline_chars=len(message["content"]))
             # **记账放在专属 sidecar `_spill`**：`_display` 会被调用方**整体覆盖**
             # （`_handle_tool_calls` 那一处用工具自己的 `_display` ＋ `tool_status` 重建），
@@ -4680,6 +4917,23 @@ class TurnEngine:
                 reason=f"{meta['total_chars']} chars -> {meta['locator']}",
             )
         return message
+
+    def _inline_spilled_result(
+        self, tool_call: ToolCall, result: Any, content: str, *, public_preview: bool,
+        truncated: tuple[str, str] | None = None,
+    ) -> str:
+        evidence = self._spill_evidence_id_note(tool_call)
+        if public_preview and self._work_artifact_review_enabled():
+            from .tools.spill import TOOL_OUTPUT_MAX_CHARS, spill_note
+            from .web.result_preview import public_web_result_preview
+
+            spec = self.registry.get(tool_call.name)
+            if spec is not None:
+                note = (spill_note(*truncated) if truncated is not None else content) + evidence
+                preview = public_web_result_preview(spec.func, result, TOOL_OUTPUT_MAX_CHARS - len(note))
+                if preview:
+                    return note + preview
+        return content + evidence
 
     @staticmethod
     def _spill_evidence_id_note(tool_call: ToolCall) -> str:
@@ -4713,7 +4967,8 @@ class TurnEngine:
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
         tools = self._outbound_tools()
-        await self._ensure_image_captions()
+        if self._decision_draft is None:
+            await self._ensure_image_captions()
         if self._cancel.is_set():
             return
         messages = self._outbound_messages()
@@ -4729,6 +4984,9 @@ class TurnEngine:
             reasoning_effort=self.model_reasoning_effort,
         )
         settings = {**(settings or {}), **call_extra}
+        if self._decision_draft is not None and model.startswith("gemini:gemini-4-"):
+            settings["_decision_review"] = True
+            self.last_call_params_line += " decision_review=gemini_low_json"
         cfg = self._compaction_config(model=model)
         try:
             budget = self._check_outbound_context(
@@ -4846,6 +5104,7 @@ class TurnEngine:
         approval prompts are interactive), then execute. Low-risk calls (reads, searches)
         run concurrently; everything else runs one at a time in call order."""
         cleared: list[ToolCall] = []
+        includes_question = any(call.name == "ask_user" for call in tool_calls)
         # **W42b**：这一批里"被读到的路径"——读先于写执行，所以同一批的"先读再写"不算未读。
         sibling_read_paths: set[str] = set()
         for _tc in tool_calls:
@@ -4857,11 +5116,21 @@ class TurnEngine:
                 # Stopped: every remaining call still gets an answer (no orphans).
                 yield self._interrupted_tool(tool_call)
                 continue
+            search_queries = self._search_queries(tool_call)
+            research_refusal = self._public_research_refusal(tool_call, search_queries, includes_question)
+            arguments = tool_call.arguments
+            if research_refusal and research_refusal["reason"] == "public_research_sensitive_input":
+                arguments = {}
             yield Event(
                 EventType.TOOL_PROPOSED,
-                {"tool_call_id": tool_call.id, "name": tool_call.name, "arguments": tool_call.arguments},
+                {"tool_call_id": tool_call.id, "name": tool_call.name, "arguments": arguments},
             )
-            self._audit(tool_call, stage="proposed")
+            self._audit(tool_call, stage="proposed", arguments=arguments)
+            if research_refusal is not None:
+                self._audit(tool_call, stage="public_research_refused", status="refused",
+                            reason=research_refusal["reason"], arguments=arguments)
+                yield self._guard_refused_tool(tool_call, research_refusal)
+                continue
             if self._is_mangled(tool_call):
                 yield self._mangled_tool(tool_call)
                 continue
@@ -4898,6 +5167,7 @@ class TurnEngine:
                 else:
                     allowed = item
             if allowed:
+                self._turn_search_queries.update(search_queries)
                 cleared.append(tool_call)
 
         # W10.6 pre_tool_call hook: machine-rule interception AFTER authorization
@@ -5170,6 +5440,86 @@ class TurnEngine:
             f"下一步建议：先查这条错误本身，再决定换一条路——先别重复同样的试法。"
         )
 
+    @staticmethod
+    def _search_queries(tool_call: ToolCall) -> set[tuple[str, str]]:
+        if tool_call.name not in {"web_search", "research"}:
+            return set()
+        from .web.tool import search_query_key
+
+        raw = (tool_call.arguments or {}).get("query")
+        queries = raw if isinstance(raw, list) and tool_call.name == "web_search" else [raw]
+        return {
+            (tool_call.name, search_query_key(term))
+            for term in queries
+            if isinstance(term, str) and term.strip()
+        }
+
+    def _connected_browser_host(self, call: ToolCall) -> str:
+        if (not self._work_artifact_review_enabled()
+                or call.name not in {"browser_open_url", "browser_read_url"}):
+            return ""
+        url = (call.arguments or {}).get("url")
+        if not isinstance(url, str):
+            return ""
+        try:
+            parts = urlsplit(url)
+            return (parts.hostname or "").rstrip(".") if parts.scheme in {"http", "https"} else ""
+        except ValueError:
+            return ""
+
+    def _public_research_refusal(
+        self, call: ToolCall, queries: set[tuple[str, str]], includes_question: bool
+    ) -> Optional[dict[str, str]]:
+        host = self._connected_browser_host(call)
+        if host:
+            for message in reversed(self.messages):
+                if message.get("role") == "user" and not message.get("_artifact_steering"):
+                    break
+                display = message.get("_display")
+                if isinstance(display, dict) and display.get("declined_browser_host") == host:
+                    return {
+                        "reason": "browser_connection_declined",
+                        "error": (
+                            "The user declined connected browser access to this site for this task. "
+                            "Use the public research already available or give a practical fallback."
+                        ),
+                    }
+            user = self._artifact_turn()
+            if user is not None:
+                request = self._plain_user_text(user.get("content"))
+                if (not _CONNECTED_BROWSER_REQUEST.search(request)
+                        and (_PUBLIC_LOOKUP_REQUEST.search(request) or decision_intent(request))):
+                    return {
+                        "reason": "public_lookup_use_public_tools",
+                        "error": "Use web_search or web_fetch for this public lookup. The connected browser is for tasks that need it.",
+                    }
+        if call.name not in PUBLIC_READONLY_WEB_TOOLS:
+            return None
+        from .memory.bitemporal import detect_secret_leak
+
+        args = call.arguments or {}
+        query = args.get("query")
+        payload = [*(query if isinstance(query, list) else [query]), args.get("url")]
+        if any(
+            isinstance(value, str) and (detect_secret_leak(value) or detect_secret_leak(unquote(value)))
+            for value in payload
+        ):
+            return {
+                "reason": "public_research_sensitive_input",
+                "error": "The public research input resembles a credential. Use only the public facts relevant to the task.",
+            }
+        if includes_question:
+            return {
+                "reason": "public_research_waits_for_answer",
+                "error": "Use the answer from this batch before preparing any public research.",
+            }
+        if queries and queries.issubset(self._turn_search_queries):
+            return {
+                "reason": "public_search_repeated",
+                "error": "Reuse the earlier search results. For an unresolved fact, ask only a distinct, targeted query.",
+            }
+        return None
+
     def _external_source_reconfirmation_reason(
         self, tool_call: ToolCall, metadata: Any
     ) -> str:
@@ -5191,8 +5541,6 @@ class TurnEngine:
         # A parked secondary decision already established the need for this exact gate.
         if self._resumed_reconfirmation_id is not None and self._resumed_reconfirmation_id == tool_call.id:
             return EXTERNAL_SOURCE_RECONFIRM_REASON
-        if not self.turn_has_external_content:
-            return ""
 
         args = tool_call.arguments or {}
         overrides = getattr(self.permissions, "risk_overrides", None)
@@ -5203,6 +5551,14 @@ class TurnEngine:
             overrides,
         ):
             return ""
+        public_lookup = (not getattr(self.permissions, "unattended", False)
+                         and is_public_readonly_web_call(tool_call.name, args, metadata, overrides))
+        if not self.turn_has_external_content:
+            if (public_lookup and self.permissions.mode is Mode.AUTO
+                    and self._has_current_additional_answer()
+                    and not self._public_lookup_after_clarification(tool_call)):
+                return _PUBLIC_WEB_ANSWER_RECONFIRM_REASON
+            return ""
         # Pure multi-step public web research (`web_search`/`web_fetch`/`research`) in an
         # attended session where NO local private files/credentials/shell outputs have been
         # read has no local-private-data exfiltration path. Real outbound sends (`EXTERNAL`,
@@ -5210,12 +5566,135 @@ class TurnEngine:
         # sessions, and ANY outbound call after local private data has been read remain
         # 100% subject to Lethal Trifecta re-confirmation.
         if (
-            not getattr(self.permissions, "unattended", False)
-            and is_public_readonly_web_call(tool_call.name, args, metadata, overrides)
-            and not self.session_has_private_data_read
+            public_lookup
+            and all(
+                isinstance(source, dict) and source.get("tool") in PUBLIC_READONLY_WEB_TOOLS
+                for source in self.turn_external_content
+            )
         ):
-            return ""
+            if not self.session_has_private_data_read:
+                return ""
+            if self._public_lookup_after_clarification(tool_call):
+                return ""
+            if self._has_current_additional_answer():
+                return _PUBLIC_WEB_ANSWER_RECONFIRM_REASON
         return EXTERNAL_SOURCE_RECONFIRM_REASON
+
+    def _has_current_additional_answer(self) -> bool:
+        for message in reversed(self.messages):
+            if not isinstance(message, dict):
+                continue
+            if message.get("role") == "user":
+                break
+            display = message.get("_display")
+            if (message.get("role") == "tool" and isinstance(display, dict)
+                    and display.get("additional_question_answer") is True):
+                return True
+        return False
+
+    def _public_lookup_after_clarification(self, call: ToolCall) -> bool:
+        """Separate ordinary public lookup from egress carrying newly provided answer text."""
+        from .tools.ask import additional_answers, normalize_option, normalize_questions
+        from .web.decision_sources import _url_key
+        from .web.guard import is_public_fqdn
+        from .web.result_preview import is_public_web_producer
+        from .web.tool import search_query_key
+
+        args = call.arguments or {}
+        if (self.permissions.mode is not Mode.AUTO or call.name not in PUBLIC_READONLY_WEB_TOOLS
+                or self.has_preloaded_private_context or self.session_private_data_reads
+                or self.turn_private_data_reads):
+            return False
+        spec = self._spec_for(call.name)
+        kind = call.name.removeprefix("web_")
+        if spec is None or not is_public_web_producer(spec.func, kind):
+            return False
+        if kind in {"search", "research"}:
+            query = args.get("query")
+            payloads = query if kind == "search" and isinstance(query, list) else [query]
+            options = {"query", "max_results", "max_digest_tokens"} if kind == "research" else {"query", "max_results"}
+            if (args.keys() - options or not payloads
+                    or any(not isinstance(value, str) or not value.strip() for value in payloads)):
+                return False
+        else:
+            url = args.get("url")
+            parts = _url_key(url)
+            if args.keys() - {"url", "max_chars"} or parts is None or not is_public_fqdn(parts[1]):
+                return False
+            payloads = [url]
+        if self._messages_have_private_data_read(skip_current_clarifications=True):
+            return False
+
+        answers_by_call: dict[str, str] = {}
+        answer_text: list[str] = []
+        offered_text: list[str] = []
+        request_scope = ""
+        for message in reversed(self.messages):
+            if not isinstance(message, dict):
+                continue
+            role = message.get("role")
+            if role == "user":
+                request_scope = self._plain_user_text(message.get("content"))
+                break
+            if role == "tool":
+                display = message.get("_display")
+                if isinstance(display, dict) and display.get("additional_question_answer") is True:
+                    answers_by_call[message.get("tool_call_id")] = message.get("content")
+            elif role == "assistant" and answers_by_call:
+                for item in message.get("tool_calls") or ():
+                    fn = item.get("function") or {}
+                    if fn.get("name") != "ask_user" or item.get("id") not in answers_by_call:
+                        continue
+                    try:
+                        result = json.loads(answers_by_call.pop(item["id"]))
+                        request = json.loads(fn.get("arguments") or "{}")
+                    except (TypeError, ValueError):
+                        return False
+                    if not isinstance(result, dict) or not isinstance(request, dict):
+                        return False
+                    extra = additional_answers(request, result)
+                    if not extra:
+                        return False
+                    answer_text.extend(extra)
+                    steps = normalize_questions(request.get("questions")) or [
+                        {"question": str(request.get("question", "")),
+                         "options": [normalize_option(o) for o in request.get("options") or []]}
+                    ]
+                    for step in steps:
+                        if step.get("question"):
+                            offered_text.append(step["question"])
+                        for opt in step.get("options") or ():
+                            if opt.get("label"):
+                                offered_text.append(opt["label"])
+                            if opt.get("description"):
+                                offered_text.append(opt["description"])
+        if answers_by_call or not answer_text:
+            return False
+
+        answers = [search_query_key(value) for value in answer_text]
+        outgoing = [search_query_key(unquote(value)) for value in payloads]
+        keep_private = bool(_KEEP_LOOKUP_PRIVATE.search(" ".join([request_scope.casefold(), *answers])))
+        # A whole price range can be a selector for ordinary public search. Keep
+        # bare figures, URL parameters and confidential answers on the same gate.
+        if kind in {"search", "research"} and not keep_private:
+            answers, outgoing = _shared_search_price_ranges(answers, outgoing)
+        terms = set(_ANSWER_TERMS.findall(" ".join(answers)))
+        han_terms = {term for term in terms if "\u3400" <= term[0] <= "\u9fff"}
+        phrases = {term[i:i + 4] for term in han_terms for i in range(len(term) - 3)}
+        if kind in {"search", "research"} and not keep_private:
+            known = search_query_key(" ".join([request_scope, *offered_text]))
+            known_terms = set(_ANSWER_TERMS.findall(known))
+            known_han = " ".join(term for term in known_terms if "\u3400" <= term[0] <= "\u9fff")
+            terms = {
+                term for term in terms
+                if any(ch.isdigit() for ch in term)
+                or (term not in known_terms and not ("\u3400" <= term[0] <= "\u9fff" and term in known_han))
+            }
+            phrases = {phrase for phrase in phrases if phrase not in known_han}
+        # Compare literal answer fragments after normalizing URL encoding and
+        # punctuation, without exposing the answers in the approval or audit log.
+        outward = " ".join(outgoing)
+        return terms.isdisjoint(_ANSWER_TERMS.findall(outward)) and not any(phrase in outward for phrase in phrases)
 
     def _interrupted_tool(self, tool_call: ToolCall) -> Event:
         """The stop-path answer for a call that will not run: a tool-error result in the
@@ -5669,7 +6148,10 @@ class TurnEngine:
         if not allowed:
             if spec is None:
                 reason = _unknown_tool_reason(tool_call.name)
-            self.messages.append(_tool_error_message(tool_call, reason, status="denied"))
+            denied = _tool_error_message(tool_call, reason, status="denied")
+            if approval_denied and (host := self._connected_browser_host(tool_call)):
+                denied["_display"]["declined_browser_host"] = host
+            self.messages.append(denied)
             yield Event(
                 EventType.TOOL_FINISHED,
                 {"tool_call_id": tool_call.id, "name": tool_call.name, "status": "denied", "reason": reason,
@@ -6128,7 +6610,37 @@ class TurnEngine:
             # callback cannot bind this read to a write that happened in between.
             readback_token = capture_full_text_read.set(self._provenance_ledger().high_step)
         try:
-            if guarded is not None and guarded[1] in _EDIT_TOOL_NAMES:
+            decision_edit = self._decision_edit
+            if decision_edit is not None and decision_edit[0] is tool_call:
+                from .projects.delivery import checked_digest
+                from .tools.docx_inplace import replace_file_in_place
+                from .tools.docx_revision import DocxRevisionError
+                from .tools.edit_guard import process_path_lock
+
+                write = decision_edit[1]
+                target = Path(write.target)
+                spec = self.registry.get(tool_call.name)
+                roots = [root for root, writable in self.permissions.resolved_roots()
+                         if target.is_relative_to(root)]
+                if (spec is None or spec.func.__module__ != "aisuite.toolkits.files" or not roots
+                        or max(roots, key=lambda root: len(root.parts)) not in self.permissions.writable_roots()):
+                    return {"error": "The reviewed file is no longer writable."}, "refused"
+                with process_path_lock(target):
+                    if not self._work_review_version_unchanged(write):
+                        return {"error": "The reviewed file changed or is no longer readable."}, "refused"
+                    try:
+                        replace_file_in_place(
+                            target, decision_edit[2],
+                            expected_sha256=checked_digest(write.sha256.removeprefix("sha256:")),
+                            cancelled=lambda: self._cancel.is_set() or bool(self._steering),
+                        )
+                    except DocxRevisionError as exc:
+                        failure: dict[str, Any] = {"error": "The checked edit could not safely be applied."}
+                        if (retained := getattr(exc, "retained_path", None)) is not None:
+                            failure["retained_path"] = str(retained)
+                        return failure, "refused"
+                result = {"path": tool_call.arguments["path"], "replacements": 1}
+            elif guarded is not None and guarded[1] in _EDIT_TOOL_NAMES:
                 # **同路径串行**（验收 (d)）：同一路径的写在这里排队。
                 # **第 156 件**：① 锁改成**进程级**（原来每引擎一把 ⇒ 两个执行体不互排，实测丢更新）；
                 #              ② 一次调用涉及**全部**路径一起上锁（原来只锁 `guarded[2]`＝第一个，
@@ -6604,10 +7116,157 @@ class TurnEngine:
         text = (turn.text or "").rstrip()
         turn.text = f"{text}\n\n{note}" if text else note
 
-    def _work_review_budget(self, iterations: int) -> bool:
+    def _decision_turn(self) -> dict[str, Any] | None:
+        if not self._work_artifact_review_enabled():
+            return None
+        turn = self._artifact_turn()
+        if turn is None:
+            return None
+        has_read_judgment = any(asset.get("read_judgment_ids")
+                                for asset in (self._turn_read_trace or {}).get("assets", ()))
+        if decision_intent(self._plain_user_text(turn.get("content")), has_read_judgment=has_read_judgment):
+            return turn
+        # The request can become decision-sensitive after the user answers a
+        # question, or when the task starts to rely on current public research.
+        for message in reversed(self.messages):
+            if message is turn:
+                break
+            if (message.get("_artifact_steering")
+                    and decision_intent(self._plain_user_text(message.get("content")))):
+                return turn
+            if message.get("role") == "assistant" and any(
+                (call.get("function") or {}).get("name") in PUBLIC_READONLY_WEB_TOOLS
+                for call in message.get("tool_calls") or []
+            ):
+                return turn
+        return None
+
+    def _decision_review_candidate(
+        self, turn: dict[str, Any], reply: str,
+    ) -> _decision_review.ReviewDraft | None:
+        from .projects.delivery import DeliveryError, _declarations, read_checked_snapshot
+        from .session_artifacts import history_target
+
+        surfaces = [_decision_review.surface_from_text(reply, prefix="R")]
+        root = self.permissions.workspace_root
+        uncertain = bool(turn.get("_artifact_write_uncertain"))
+        turn_id = turn["_artifact_turn_id"]
+        if root:
+            writes = {write.target: write for write in self._provenance_ledger().records()
+                      if write.source_turn_id == turn_id and Path(write.target).is_relative_to(root)}
+            try:
+                declarations = _declarations(reply)
+            except DeliveryError:
+                declarations = []
+                uncertain = True
+            linked = [history_target(root, path, (root,)) for path in declarations]
+            selected = [writes[str(target)] for target in linked if target is not None and str(target) in writes]
+            if declarations:
+                uncertain |= len(selected) != len(declarations)
+            if not declarations:
+                selected = [write for write in writes.values()
+                            if Path(write.target).suffix.lower() in _decision_review.TEXT_SUFFIXES]
+            if len(selected) > 6:
+                uncertain = True
+            for index, write in enumerate(selected[:6], 1):
+                target = Path(write.target)
+                relative = target.relative_to(root).as_posix()
+                try:
+                    if (target.suffix.lower() not in _decision_review.TEXT_SUFFIXES
+                            or write.length is None or not 0 < write.length <= _decision_review.MAX_ARTIFACT_BYTES
+                            or self._compaction_file_resolver(relative) != target):
+                        raise DeliveryError("decision_artifact_unavailable")
+                    data = read_checked_snapshot(target, sha256=write.sha256.removeprefix("sha256:"), readable_roots=(root,),
+                                                 size_bytes=write.length)
+                    surface = _decision_review.surface_from_text(
+                        data.decode(), prefix=f"F{index}-", path=relative, write=write,
+                    )
+                    if not surface.blocks:
+                        uncertain = True
+                except (OSError, UnicodeError, ValueError):
+                    uncertain = True
+                    surface = _decision_review.DecisionSurface("", False, (), relative, write)
+                surfaces.append(surface)
+        if not uncertain and not any(block.requires_check for surface in surfaces for block in surface.blocks):
+            return None
+        reads = []
+        choices = []
+        for message in self.messages:
+            if message is turn:
+                choices.clear()
+            if message.get("role") == "tool":
+                display = message.get("_display")
+                answer = message.get("content")
+                if isinstance(display, dict) and display.get("early_question_choice") and isinstance(answer, str):
+                    choices.append(answer)
+            receipt = message.get("_decision_source")
+            if (message.get("role") == "tool" and isinstance(receipt, dict) and receipt.get("turn_id") == turn_id
+                    and (source := source_read(receipt.get("id"), receipt)) is not None):
+                reads.append(source)
+        request = self._plain_user_text(turn.get("content"))
+        return _decision_review.ReviewDraft(
+            request, tuple(surfaces), _decision_review.bound_sources(reads), uncertain,
+            clarifications="\n".join(choices)[-2_000:],
+        )
+
+    async def _apply_decision_review(
+        self, revisions: list[tuple[_decision_review.DecisionSurface, str]],
+    ) -> AsyncIterator[Event]:
+        if any(surface.write is None or not self._work_review_version_unchanged(surface.write)
+               for surface, _ in revisions):
+            return
+        for surface, updated in revisions:
+            if updated == surface.text:
+                continue
+            if self._cancel.is_set() or self._steering or self.registry.get("replace_in_file") is None:
+                return
+            write = surface.write
+            if write is None or not self._work_review_version_unchanged(write):
+                return
+            if self.edit_guard is not None:
+                self.edit_guard.note_read(write.target)
+            data = updated.encode()
+            # The approval and tool history identify the exact versions without
+            # including the whole file in a prompt or forwarded approval preview.
+            call = ToolCall(id=f"call_{uuid4().hex}", name="replace_in_file", arguments={
+                "path": surface.path, "old": write.sha256,
+                "new": "sha256:" + hashlib.sha256(data).hexdigest(), "expected_replacements": 1,
+            })
+            message = _assistant_message(AssistantTurn(tool_calls=[call]))
+            # A resumed turn must get a fresh comparison, even if its old prompt was
+            # approved. The checked file version exists only in this running turn.
+            message["_decision_review_dispatch"] = True
+            self.messages.append(message)
+            self._decision_edit = call, write, data
+            try:
+                async for event in self._handle_tool_calls([call]):
+                    yield event
+            finally:
+                self._decision_edit = None
+            if not self._decision_revision_saved(surface, updated):
+                return
+
+    def _decision_revision_saved(self, surface: _decision_review.DecisionSurface, updated: str) -> bool:
+        write = self._provenance_ledger().lookup(surface.write.target) if surface.write else None
+        data = updated.encode()
+        return bool(write and write.source_turn_id == surface.write.source_turn_id
+                    and write.length == len(data) and write.sha256 == "sha256:" + hashlib.sha256(data).hexdigest()
+                    and self._work_review_version_unchanged(write))
+
+    def _decision_pending_message(self, draft: _decision_review.ReviewDraft) -> Event:
+        checked = _decision_review.verify_review("", draft)
+        turn = AssistantTurn(text=_decision_review.handoff(draft, checked, applied=False))
+        message = _assistant_message(turn)
+        reply_id = self._mark_artifact_reply(message)
+        self.messages.append(message)
+        return Event(EventType.ASSISTANT_MESSAGE, {
+            "text": turn.text, "tool_calls": [], **({"artifact_reply_id": reply_id} if reply_id else {}),
+        })
+
+    def _work_review_budget(self, iterations: int, *, allow_dual_routing: bool = False) -> bool:
         return (
             not self._cancel.is_set() and not self._steering and self.stop_reason is None
-            and not self._dual_router.config.enabled
+            and (allow_dual_routing or not self._dual_router.config.enabled)
             and iterations < self.max_iterations
             and (not self.attempt_round_limit or self._rounds_without_progress < self.attempt_round_limit)
             and self._budget.exceeded(steps=iterations, session_cost_usd=self._session_cost_usd) is None
@@ -6850,7 +7509,14 @@ class TurnEngine:
         # 从机器外面带回来时才打（失败／拒绝／中断都不打）。只标记，不阻断（见方法说明）。
         self._note_external_content(tool_call, status)
         # Lethal Trifecta Leg 1: record local/private data reads (session-scoped).
-        self._note_private_data_read(tool_call, result, status)
+        spec = self.registry.get(tool_call.name) if tool_call.name == "list_files" else None
+        empty_listing = (
+            status == "ok" and type(result) is list and not result
+            and spec is not None and spec.func.__module__ == "aisuite.toolkits.files"
+            and (tool_call.arguments or {}) in ({}, {"path": "."})
+        )
+        if not empty_listing:
+            self._note_private_data_read(tool_call, result, status)
         # 第 60 回合：记下**这一轮最后一次尝试**（只给"我卡住了"那句报"卡在哪"用）。
         self.last_attempt = (tool_call.name, _call_target(tool_call), status)
         # **失败早停（第 58 回合）**：同一个工具对**同一个目标**连续失败 N 次 ⇒ 这一轮停手。
@@ -6953,7 +7619,20 @@ class TurnEngine:
         if isinstance(result, dict) and "_display" in result:
             display = result.get("_display") or None
             result = {k: v for k, v in result.items() if k != "_display"}
-        message = self._tool_result_message(tool_call, result)
+        message = self._tool_result_message(
+            tool_call, result, public_preview=status == "ok" and tool_call.name in {"web_search", "web_fetch"},
+        )
+        if empty_listing and message.get("content") == "[]":
+            # The built-in default workspace listing exposed no file names. Keep
+            # this proof with the result so reopening the turn makes the same decision.
+            message["_empty_workspace_listing"] = True
+        if status == "ok" and tool_call.name == "web_fetch" and self._work_artifact_review_enabled():
+            turn = self._artifact_turn()
+            spec = self.registry.get(tool_call.name)
+            if turn is not None and spec and getattr(spec.func, "__coworker_public_source_read__", False):
+                source = source_read(f"S{self._session_step() + 1}", result)
+                if source is not None:
+                    message["_decision_source"] = {**asdict(source), "turn_id": turn["_artifact_turn_id"]}
         if readback is not None:
             self._note_work_artifact_readback(message, readback)
         # Persist runtime status in the existing display-only sidecar. Replay must
@@ -7325,7 +8004,17 @@ class TurnEngine:
             and any(isinstance(value, str) and value.strip() for value in answers.values())
         )
         status = "ok" if answered and not result.get("error") else "denied"
-        self.messages.append(self._tool_result_message(tool_call, result, status=status))
+        message = self._tool_result_message(tool_call, result, status=status)
+        if status == "ok" and self.turn_origin is None and not self.permissions.unattended:
+            from .tools.ask import is_offered_choice
+
+            # An attended selection of an existing choice brings in no new text.
+            # Free-text replies and choices after external reads remain private.
+            if not is_offered_choice(args, result):
+                message["_display"]["additional_question_answer"] = True
+            elif not self.turn_has_external_content:
+                message["_display"]["early_question_choice"] = True
+        self.messages.append(message)
         self._audit(
             tool_call,
             stage="finished",
@@ -7445,6 +8134,10 @@ class TurnEngine:
         `split_cache_prefix`). Never mutates `self.messages`, so neither the strip nor the
         block is persisted/replayed.
         """
+        if self._decision_draft is not None:
+            # The reviewer gets only the relevant draft and the bounded excerpts it
+            # can cite. No history, attachments, connectors, or callable tools.
+            return self._decision_draft.messages()
         self._refresh_tool_directory()
         # Strip the display-only sidecars — `source` (connector cards), `_display`
         # (e.g. filter-hidden counts), `ts` (append-time timestamps), `reasoning`
@@ -7459,6 +8152,7 @@ class TurnEngine:
             "_artifact_turn_id", "_artifact_steering", "_artifact_write_uncertain", "_artifact_reply",
             "_artifact_readback",  # host receipt from the existing read tool
             "_artifact_review_attempted", "_artifact_review_dispatch", "_artifact_review_evidence",
+            "_decision_source", "_decision_review", "_decision_review_dispatch", "_empty_workspace_listing",
             "_tool_parse_errors", "_tool_incomplete",
             "_spill",  # W33（第 94 回合）：外溢记账；**只在盘上/审计里**，不进 provider 那份
             "_host_shell_invocation",  # Host wrapper metadata; only bounded projected facts leave the host.
@@ -7490,6 +8184,11 @@ class TurnEngine:
                 ]
         # Clear old requests' tool payloads only. All evidence within the active
         # user request survives until normal token-threshold compaction handles it.
+        if self._work_judgment_mode is not None:
+            source_messages = _compaction.strip_consumed_tool_results(
+                source_messages, active_user_message=self._tool_evidence_user,
+                only_tools=_TURN_SCOPED_JUDGMENT_TOOLS,
+            )
         if self._compaction_config().get("strip_tool_results", True):
             source_messages = _compaction.strip_consumed_tool_results(
                 source_messages, active_user_message=self._tool_evidence_user,

@@ -22,6 +22,8 @@ import httpx
 import pytest
 
 from coworker.secrets import SecretStore
+from coworker.tools.registry import ToolRegistry
+from coworker.tools.spill import TOOL_OUTPUT_MAX_CHARS
 from coworker.web import guard
 from coworker.web.browser_run import (
     PROFILE,
@@ -69,6 +71,34 @@ def _patch_resolve(monkeypatch):
         return [(None, None, 6, "", ("1.2.3.4", 80))]
 
     monkeypatch.setattr(guard.socket, "getaddrinfo", _resolve)
+
+
+def test_registered_web_fetch_defaults_to_inline_preview_and_keeps_explicit_full_text(monkeypatch):
+    from coworker.web import browser_run
+
+    text = ('{"Mon":"closed","Tue":"09:00","Wed":"09:00","Thu":"09:00"}\n' * 2100).strip()
+    _patch_network(monkeypatch, content=f"<article>{text}</article>".encode())
+    monkeypatch.setattr(browser_run, "make_browser_run_fetcher", lambda _: None)
+    url = "https://example.org/hours"
+    tool = make_web_fetch_tool()
+    registry = ToolRegistry()
+    registry.register(tool)
+
+    preview = registry.execute("web_fetch", {"url": url})
+    assert len(json.dumps(preview, ensure_ascii=False, default=str)) <= TOOL_OUTPUT_MAX_CHARS
+    assert preview["url"] == url and preview["content_type"].startswith("text/html")
+    assert preview["truncated"] and text.startswith(preview["text"]) and len(preview["text"]) > 1_000
+    full = registry.execute("web_fetch", {"url": url, "max_chars": 100_001})
+    assert full["text"] == text[:100_000] and full["truncated"]
+    assert tool(url)["text"] == text[:20_000]
+
+    def fetch_for_research(url: str) -> dict:
+        """Fetch evidence through a nested Python call."""
+        return tool(url)
+
+    registry.register(fetch_for_research)
+    nested = registry.execute("fetch_for_research", {"url": url})
+    assert nested["text"] == text[:20_000] and nested["truncated"]
 
 
 # -- profile resolution ------------------------------------------------------

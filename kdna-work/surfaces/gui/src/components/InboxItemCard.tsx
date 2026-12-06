@@ -1,9 +1,10 @@
-import { useContext, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { continueProject } from "../api";
 import { BoundedWorkControl } from "./BoundedWorkControl";
 import { useTranslation } from "react-i18next";
 import type { InboxItem } from "../api";
 import type { QuestionOption } from "../types";
+import { groupedAnswers } from "../questionAnswers";
 import { humanizeApprovalTitle } from "../humanize";
 import { ArtifactOpenContext, Markdown, OPEN_ARTIFACT_EVENT } from "./Markdown";
 import {
@@ -78,6 +79,12 @@ interface QSpec {
   multi: boolean;
 }
 
+type QuestionAnswer = { text?: string; options?: string[] };
+
+function answerText(answer?: QuestionAnswer): string | undefined {
+  return answer && [...(answer.options ?? []), answer.text].filter(Boolean).join(", ");
+}
+
 // The item's question steps: the grouped `questions` list, or the singular fields as one step.
 function specsFor(item: InboxItem): QSpec[] {
   const grouped = item.questions || [];
@@ -106,16 +113,23 @@ function QuestionBlock({
   spec,
   onAnswer,
   recommendedTag,
+  initialAnswer,
+  advanceLabel,
 }: {
   spec: QSpec;
-  onAnswer: (a: string) => void;
+  onAnswer: (answer: QuestionAnswer) => void;
   recommendedTag: ReactNode;
+  initialAnswer?: QuestionAnswer;
+  advanceLabel?: string;
 }) {
   const { t } = useTranslation();
-  const [selected, setSelected] = useState<string[]>([]);
-  const [text, setText] = useState("");
+  const [selected, setSelected] = useState<string[]>(initialAnswer?.options ?? []);
+  const [text, setText] = useState(initialAnswer?.text ?? "");
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const { options, multi } = spec;
+  const acceptsText = spec.allowText || options.length === 0;
+  const answer = { options: multi ? selected : undefined, text: acceptsText ? text.trim() : undefined };
+  const canContinue = !!(answer.text || answer.options?.length);
   // Any description/preview upgrades pills to stacked rows; any preview adds the side pane.
   const rich = options.some((o) => o.description || o.preview);
   const hasPreview = options.some((o) => o.preview);
@@ -123,7 +137,7 @@ function QuestionBlock({
   const pick = (o: NormOption) => {
     if (multi)
       setSelected((s) => (s.includes(o.label) ? s.filter((x) => x !== o.label) : [...s, o.label]));
-    else onAnswer(o.label); // single-select answers immediately (pill behavior, unchanged)
+    else onAnswer({ options: [o.label] });
   };
 
   // The pane follows hover/focus, falls back to the selected option, then the first preview.
@@ -138,8 +152,10 @@ function QuestionBlock({
         const on = selected.includes(o.label);
         return (
           <button
+            type="button"
             key={o.label + i}
             className={ROW_BASE + " " + (on ? ROW_ON : ROW_OFF)}
+            aria-pressed={multi || initialAnswer ? on : undefined}
             onMouseEnter={() => setHoverIdx(i)}
             onMouseLeave={() => setHoverIdx(null)}
             onFocus={() => setHoverIdx(i)}
@@ -151,7 +167,7 @@ function QuestionBlock({
                 "flex items-center gap-2 text-body " + (on ? "text-accent font-medium" : "text-ink font-medium")
               }
             >
-              {multi && on && <span className="text-accent text-[11px] leading-none">✓</span>}
+              {multi && on && <span className="text-accent text-[11px] leading-none" aria-hidden="true">✓</span>}
               <span className="min-w-0 truncate">{o.label}</span>
               {o.recommended && recommendedTag}
             </span>
@@ -165,7 +181,7 @@ function QuestionBlock({
   );
 
   return (
-    <div className="response-question-controls">
+    <div>
       {options.length > 0 &&
         (hasPreview ? (
           // Two-pane: options left, preview right; stacks vertically on narrow widths.
@@ -187,45 +203,36 @@ function QuestionBlock({
               const on = selected.includes(o.label);
               return (
                 <button
+                  type="button"
                   key={o.label}
                   className={OPT_BASE + " " + (on ? OPT_ON : OPT_OFF)}
+                  aria-pressed={multi || initialAnswer ? on : undefined}
                   onClick={() => pick(o)}
                 >
-                  {multi && on && <span className="text-accent text-[11px] leading-none">✓</span>}
+                  {multi && on && <span className="text-accent text-[11px] leading-none" aria-hidden="true">✓</span>}
                   {o.label}
                 </button>
               );
             })}
           </div>
         ))}
-      {((multi && options.length > 0) || spec.allowText || options.length === 0) && <div className="response-actions">
-      {multi && options.length > 0 && (
-        <div className="mt-2.5">
-          <button
-            className={BTN_PRIMARY}
-            disabled={!selected.length}
-            onClick={() => onAnswer(selected.join(", "))}
-          >
-            {selected.length ? t("inbox.cardSendCount", { count: selected.length }) : t("inbox.cardSend")}
-          </button>
-        </div>
-      )}
-      {(spec.allowText || options.length === 0) && (
-        <div className="flex items-center gap-2 mt-2.5">
-          <input
-            className={INPUT}
-            placeholder={options.length ? t("inbox.cardAnswerOwn") : t("inbox.cardAnswerPlaceholder")}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && text.trim()) onAnswer(text);
-            }}
-          />
-          <button className={BTN_PRIMARY} disabled={!text.trim()} onClick={() => onAnswer(text)}>
-            {t("inbox.cardSend")}
-          </button>
-        </div>
-      )}
+      {(multi || acceptsText) && <div className="flex flex-wrap items-center gap-2 mt-2.5">
+        {acceptsText && <input
+          className={INPUT}
+          aria-label={spec.question}
+          placeholder={options.length ? t("inbox.cardAnswerOwn") : t("inbox.cardAnswerPlaceholder")}
+          value={text}
+          onChange={e => setText(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && canContinue) {
+              e.preventDefault();
+              onAnswer(answer);
+            }
+          }}
+        />}
+        <button type="button" className={BTN_PRIMARY + " shrink-0"} disabled={!canContinue} onClick={() => onAnswer(answer)}>
+          {advanceLabel ?? (selected.length && multi ? t("inbox.cardSendCount", { count: selected.length }) : t("inbox.cardSend"))}
+        </button>
       </div>}
     </div>
   );
@@ -237,32 +244,84 @@ function QuestionCard({
   item,
   onResolve,
   chip,
+  submitting,
 }: {
   item: InboxItem;
-  onResolve: (id: string, resolution: string) => void;
+  onResolve: (id: string, resolution: string) => unknown;
   chip?: ReactNode;
+  submitting?: boolean;
 }) {
   const { t } = useTranslation();
   const specs = specsFor(item);
   const grouped = (item.questions?.length ?? 0) > 0;
   const [step, setStep] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [answers, setAnswers] = useState<Record<number, QuestionAnswer | undefined>>({});
+  const [reviewing, setReviewing] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const sendingRef = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const moveFocus = useRef(false);
+  const headingId = useId();
   const spec = specs[Math.min(step, specs.length - 1)];
-  const next = step + 1 < specs.length ? specs[step + 1] : null;
-  // The answer map is keyed by header (falling back to the question text) — the same key the
-  // server's answer_result() hands the agent.
-  const keyFor = (s: QSpec) => s.header || s.question;
+  const busy = sending || submitting;
+  useEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    heading.current?.focus();
+  }, [step, reviewing]);
 
-  const submit = (a: string) => {
-    if (!grouped) {
-      onResolve(item.id, a);
-      return;
+  const send = async (resolution: string) => {
+    if (submitting || sendingRef.current) return;
+    sendingRef.current = true;
+    setSending(true);
+    setFailed(false);
+    try {
+      await onResolve(item.id, resolution);
+    } catch {
+      setFailed(true);
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
     }
-    const all = { ...answers, [keyFor(spec)]: a };
-    setAnswers(all);
-    if (step + 1 < specs.length) setStep(step + 1);
-    else onResolve(item.id, JSON.stringify(all));
   };
+  const save = (answer?: QuestionAnswer) => {
+    if (!grouped) { void send(answerText(answer) || ""); return; }
+    setAnswers(previous => ({ ...previous, [step]: answer }));
+    moveFocus.current = true;
+    if (editing || step + 1 === specs.length) {
+      setEditing(false);
+      setReviewing(true);
+    } else setStep(step + 1);
+  };
+
+  if (grouped && reviewing) return <section aria-labelledby={headingId} className="question-review">
+    <h3 id={headingId} ref={heading} tabIndex={-1}>{t("inbox.cardReviewAnswers")}</h3>
+    <dl>
+      {specs.map((question, index) => <div key={index}>
+        <dt>{question.header || question.question}</dt>
+        <dd>{answerText(answers[index]) || t("inbox.cardSkipped")}</dd>
+        <button type="button" className={BTN_BORDERED} disabled={busy}
+          aria-label={t("inbox.cardEditAnswer", { question: question.header || question.question })}
+          onClick={() => { moveFocus.current = true; setStep(index); setEditing(true); setReviewing(false); }}>
+          {t("common.edit")}
+        </button>
+      </div>)}
+    </dl>
+    {failed && <p role="alert">{t("inbox.cardAnswerFailed")}</p>}
+    <button type="button" className={BTN_PRIMARY} disabled={busy} aria-busy={busy || undefined}
+      onClick={() => {
+        const entries = specs.flatMap((question, index) => {
+          const value = answerText(answers[index]);
+          return value ? [[question.header || question.question, value]] : [];
+        });
+        void send(JSON.stringify(Object.fromEntries(entries)));
+      }}>
+      {busy && <span className="spinner" aria-hidden="true" />}{t("inbox.cardSendAnswers")}
+    </button>
+    {chip}
+  </section>;
 
   const recommendedTag = (
     <span className="text-micro uppercase tracking-[0.04em] font-semibold text-ok bg-okSoft border border-okLine rounded-full px-1.5 py-px shrink-0">
@@ -272,14 +331,18 @@ function QuestionCard({
 
   return (
     <>
-      {/* Stepper chips (grouped): header · n/total · next › — ‹ steps back. */}
       <div className={SEC + " flex items-center gap-1.5"} data-testid={grouped ? "question-stepper" : undefined}>
-        {grouped && step > 0 && (
+        {grouped && (step > 0 || editing) && (
           <button
-            className="text-faint hover:text-ink leading-none text-caption"
-            title={t("inbox.cardPrevQuestion")}
-            aria-label={t("inbox.cardPrevQuestion")}
-            onClick={() => setStep(step - 1)}
+            type="button"
+            className="question-step-back text-faint hover:text-ink leading-none text-caption"
+            title={t(editing ? "inbox.cardReviewAnswers" : "inbox.cardPrevQuestion")}
+            aria-label={t(editing ? "inbox.cardReviewAnswers" : "inbox.cardPrevQuestion")}
+            onClick={() => {
+              moveFocus.current = true;
+              if (editing) { setEditing(false); setReviewing(true); }
+              else setStep(step - 1);
+            }}
           >
             ‹
           </button>
@@ -291,22 +354,20 @@ function QuestionCard({
           <>
             <span>·</span>
             <span>{t("inbox.cardStepOf", { n: step + 1, total: specs.length })}</span>
-            {next && (
-              <>
-                <span>·</span>
-                <span>{(next.header || t("inbox.cardQuestionN", { n: step + 2 })) + " ›"}</span>
-              </>
-            )}
           </>
         )}
       </div>
-      <div className="text-[15px] font-semibold mt-0.5 leading-snug">{spec.question}</div>
+      <h3 className="text-[15px] font-semibold mt-0.5 leading-snug" ref={heading} tabIndex={-1}>{spec.question}</h3>
       {item.body ? (
         <div className="text-[13px] text-muted mt-1 whitespace-pre-wrap">{item.body}</div>
       ) : null}
       {chip}
-      {/* key={step} resets selection/text/hover state when the stepper advances */}
-      <QuestionBlock key={step} spec={spec} onAnswer={submit} recommendedTag={recommendedTag} />
+      <fieldset disabled={busy} className="question-fieldset">
+        <QuestionBlock key={step} spec={spec} onAnswer={save} initialAnswer={answers[step]} recommendedTag={recommendedTag}
+          advanceLabel={grouped ? t(editing || step + 1 === specs.length ? "inbox.cardReviewAnswers" : "inbox.cardNextQuestion") : undefined} />
+        {grouped && <button type="button" className={BTN_BORDERED + " question-skip"} onClick={() => save()}>{t("inbox.cardSkipQuestion")}</button>}
+      </fieldset>
+      {failed && <p role="alert">{t("inbox.cardAnswerFailed")}</p>}
     </>
   );
 }
@@ -318,6 +379,10 @@ function QuestionCard({
 function resolutionLabel(t: (k: string, o?: Record<string, unknown>) => string, item: InboxItem): string {
   const raw = String(item.resolution || "");
   if (item.resolved_via === "task-stop") return t("tasks.stoppedPrompt");
+  if (item.kind === "question" && item.questions?.length) {
+    const answers = groupedAnswers(item.questions, raw);
+    if (answers) return answers.map(({ question, answer }) => `${question} · ${answer || t("inbox.cardSkipped")}`).join("\n");
+  }
   const tool = item.data?.tool;
   if (item.kind === "approval") {
     if (raw === "allow") return tool ? approvalActionLabels(tool).allow : t("inbox.cardApprove");
@@ -343,11 +408,13 @@ export function InboxItemCard({
   onResolve,
   chip,
   compact, readOnly, onChooseJudgment,
+  submitting,
 }: {
   item: InboxItem;
   onResolve: (id: string, resolution: string) => void;
   chip?: ReactNode; // optional "go to session" affordance (shown in the Inbox list, not inline)
   compact?: boolean; readOnly?: boolean;
+  submitting?: boolean;
   onChooseJudgment?: (target: PlannedJudgmentTarget) => void;
 }) {
   const { t } = useTranslation();
@@ -490,7 +557,7 @@ export function InboxItemCard({
           </button>
         </div>
       ) : isQuestion ? (
-        <QuestionCard item={item} onResolve={onResolve} chip={chip} />
+        <QuestionCard item={item} onResolve={onResolve} chip={chip} submitting={submitting} />
       ) : item.kind === "directory" ? (
         <div data-testid="inbox-directory-card">
           {/* WF-23 (Owner 2026-09-25, advisor journey): a folder request restored after a restart
