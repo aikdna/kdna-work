@@ -28,6 +28,17 @@ _URL_CREDENTIAL_FIELD = re.compile(
     r"x[_-](?:amz|goog)[_-](?:signature|credential|security[_-]token))=",
     re.I,
 )
+_SECONDARY_REFERENCE_HOSTS = frozenset({
+    "wikipedia.org",
+    "wikivoyage.org",
+    "wikitravel.org",
+    "baike.baidu.com",
+    "baike.sogou.com",
+    "baike.so.com",
+    "baike.com",
+    "hudong.com",
+    "fandom.com",
+})
 
 
 @dataclass(frozen=True)
@@ -35,6 +46,15 @@ class SourceRead:
     id: str
     url: str
     text: str
+
+
+def is_secondary_reference(url: Any) -> bool:
+    """Return True for community encyclopedias and wikis that do not confirm current operations."""
+    key = _url_key(url)
+    if key is None:
+        return False
+    host = key[1].lower().rstrip(".")
+    return any(host == domain or host.endswith(f".{domain}") for domain in _SECONDARY_REFERENCE_HOSTS)
 
 
 def _url_key(url: Any) -> tuple[str, str, int | None, str, str] | None:
@@ -98,7 +118,14 @@ def pack_sources(
 ) -> dict[str, SourceRead]:
     """Limit total body characters, reusing the allocation of short pages."""
     entries = sources.values() if isinstance(sources, Mapping) else sources
-    distinct = {(source.url, source.text): source for source in entries}
+    distinct: dict[tuple[str, str], SourceRead] = {}
+    for source in entries:
+        key = _url_key(source.url)
+        host = key[1].lower() if key is not None else source.url
+        dedup_key = (host, source.text)
+        existing = distinct.get(dedup_key)
+        if existing is None or len(source.url) <= len(existing.url):
+            distinct[dedup_key] = source
     by_id = {source.id: source for source in distinct.values()}
     ordered = sorted(by_id.values(), key=lambda source: len(source.text))
     remaining = max(0, max_chars)

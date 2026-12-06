@@ -149,3 +149,21 @@ def test_review_keeps_table_entity_labels_and_line_breaks():
     revised = render_changes(page, blocks, {claims[0].id: "50 元入场。", claims[1].id: "请在官网预约。"}, html=True)
     assert "<strong>桂桥博物馆北馆</strong><br>北门街 20 号" in revised
     assert "<td>50 元入场。<br>请在官网预约。</td>" in revised
+
+
+def test_hours_ranges_and_evening_gallery_slots_require_check_without_blanking_column_headers():
+    page = (
+        "<table><tr><th>场馆名称</th><th>开放时间与闭馆日</th></tr>"
+        "<tr><td>滨河美术馆</td><td>周二至周日 10:00–17:00<br>周一闭馆</td></tr>"
+        "<tr><td>海湾美术馆</td><td>每日 10:00–21:00（20:00停入）</td></tr></table>"
+        "<p><span class='time'>17:00 – 19:30</span><strong>海湾美术馆夜场看展</strong></p>"
+    )
+    blocks = collect_blocks(page, html=True, prefix="h-")
+    required = {block.text for block in blocks if block.requires_check}
+    assert "开放时间与闭馆日" not in required
+    assert {
+        "周二至周日 10:00–17:00",
+        "周一闭馆",
+        "每日 10:00–21:00（20:00停入）",
+        "17:00 – 19:30海湾美术馆夜场看展",
+    } <= required

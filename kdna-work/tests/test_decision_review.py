@@ -390,3 +390,125 @@ def test_incomplete_review_exposes_a_draft_without_repeating_unchecked_advice(re
     assert "查看草稿" in notice
     assert "artifact:itinerary.html" in notice
     assert recommendation not in notice
+
+
+def test_secondary_reference_and_operating_hours_conflict_cannot_verify_venue_hours():
+    page = surface_from_text(
+        "<table><tr><th>场馆名称</th><th>开放时间与闭馆日</th></tr>"
+        "<tr><td>滨河美术馆</td><td>周二至周日 10:00–17:00</td></tr></table>"
+        "<p>16:00–17:30 参观海堤博物馆。</p>",
+        prefix="F-", path="plan.html",
+    )
+    wiki = SourceRead("S1", "https://zh.wikipedia.org/wiki/Harbor_Gallery", "开放时间：周二至周日 10:00–17:00")
+    operator = SourceRead(
+        "S2", "https://harborgallery.example/visit",
+        "开放时间 周二至周日 11:00-18:00（周一闭馆），最晚入场时间 17:00。",
+    )
+    museum = SourceRead(
+        "S3", "https://seawallmuseum.example/visit",
+        "周二至周日 9:00-17:00（15:00停止入场）。",
+    )
+    draft = ReviewDraft("帮我核实周二参观时间。", (page,), {"S1": wiki, "S2": operator, "S3": museum})
+    hours_block = next(block for block in page.blocks if block.text == "周二至周日 10:00–17:00")
+    visit_block = next(block for block in page.blocks if block.text == "16:00–17:30 参观海堤博物馆。")
+
+    # Encyclopedia source is rejected even with verbatim text.
+    bad_wiki = verify_review(json.dumps({"checks": [
+        {"id": hours_block.id, "status": "verified", "source_id": "S1", "quote": wiki.text},
+        {"id": visit_block.id, "status": "verified", "source_id": "S3", "quote": museum.text},
+    ]}), draft)
+    assert not bad_wiki.complete
+
+    # Operator quote with conflicting hours or past-cutoff slot is rejected; corrected replacement passes.
+    conflicting = verify_review(json.dumps({"checks": [
+        {"id": hours_block.id, "status": "verified", "source_id": "S2", "quote": operator.text},
+        {"id": visit_block.id, "status": "verified", "source_id": "S3", "quote": museum.text},
+    ]}), draft)
+    assert not conflicting.complete
+
+    fixed = verify_review(json.dumps({"checks": [
+        {"id": hours_block.id, "status": "verified", "source_id": "S2", "quote": operator.text,
+         "replacement": "周二至周日 11:00–18:00（17:00停入）"},
+        {"id": visit_block.id, "status": "verified", "source_id": "S3", "quote": museum.text,
+         "replacement": "13:30–15:00 参观海堤博物馆（15:00停止入场）。"},
+    ]}), draft)
+    assert fixed.complete and not fixed.unchecked
+    revised = revised_surface(page, fixed)
+    assert "<th>开放时间与闭馆日</th>" in revised
+    assert "周二至周日 11:00–18:00（17:00停入）" in revised
+    assert "10:00–17:00" not in revised
+
+
+def test_published_fare_in_budget_table_requires_matching_direction_and_eligibility():
+    page = surface_from_text(
+        "<h2>费用拆分参考（2人同行）</h2><table>"
+        "<tr><th>项目</th><th>性质</th><th>参考金额（2人合计）</th><th>说明</th></tr>"
+        "<tr><td>舒适型酒店（2晚）</td><td>预估花费</td><td>1,200 – 2,000 元</td><td>按每晚预算估算。</td></tr>"
+        "<tr><td>机场快线（可选）</td><td>公开票价</td><td>80 元（单程2人）</td><td>可选交通。</td></tr></table>",
+        prefix="F-", path="budget.html",
+    )
+    operator = SourceRead(
+        "S1", "https://airport.example/express",
+        "普通票：单程50元，往返80元；凭当日机票或交通卡单程享8折（40元）。",
+    )
+    draft = ReviewDraft("核实机场快线票价并保留酒店估算。", (page,), {"S1": operator})
+    packet = json.loads(draft.evidence_packet())
+    req_by_text = {item["text"]: item["required"] for item in packet["draft"]}
+    assert req_by_text["1,200 – 2,000 元"] is False
+    assert req_by_text["80 元（单程2人）"] is True
+    fare_block = next(block for block in page.blocks if block.text == "80 元（单程2人）")
+
+    # 80 元（单程2人） omits the boarding-pass/transit-card eligibility for the 40-yuan discount.
+    unqualified = verify_review(json.dumps({"checks": [
+        {"id": fare_block.id, "status": "verified", "source_id": "S1", "quote": operator.text},
+    ]}), draft)
+    assert not unqualified.complete
+
+    # Against a regular-only quote (单程50元，往返80元), 80 元（单程2人） fails one-way amount check too.
+    regular_only = SourceRead("S2", "https://airport.example/express", "普通票：单程50元，往返80元。")
+    draft_regular = ReviewDraft("核实机场快线票价。", (page,), {"S2": regular_only})
+    wrong_direction = verify_review(json.dumps({"checks": [
+        {"id": fare_block.id, "status": "verified", "source_id": "S2", "quote": regular_only.text},
+    ]}), draft_regular)
+    assert not wrong_direction.complete
+
+    # Explicitly stating the regular fare or the discount eligibility passes.
+    qualified = verify_review(json.dumps({"checks": [
+        {"id": fare_block.id, "status": "verified", "source_id": "S1", "quote": operator.text,
+         "replacement": "普通单程 100 元（50元/人）；凭当日机票或交通卡享8折为 80 元（40元/人），不计入地面小计"},
+    ]}), draft)
+    assert qualified.complete and not qualified.unchecked
+    assert "1,200 – 2,000 元" in revised_surface(page, qualified)
+
+
+def test_limited_stock_evening_session_requires_availability_check_and_surfaces_repair_issue():
+    reply = surface_from_text("海湾美术馆每日 10:00–21:00 开放。", prefix="R")
+    page = surface_from_text(
+        "<p><span>17:00 – 19:30</span><strong>海湾美术馆夜场看展</strong></p>",
+        prefix="F-", path="plan.html",
+    )
+    hours = SourceRead("S1", "https://baymuseum.example/visit", "开放时间：每日 10:00-21:00（20:00停止入场）。")
+    tickets = SourceRead(
+        "S2", "https://baymuseum.example/ticketing",
+        "指定日期门票限量发售，现场备有少量余票，售完即止。夜场票17:00后入馆。",
+    )
+    draft = ReviewDraft("安排海湾美术馆夜场参观。", (reply, page), {"S1": hours, "S2": tickets})
+    slot = next(block for block in page.blocks if "夜场看展" in block.text)
+    first_pass = verify_review(json.dumps({"checks": [
+        {"id": reply.blocks[0].id, "status": "verified", "source_id": "S1", "quote": hours.text},
+        {"id": slot.id, "status": "verified", "source_id": "S2", "quote": tickets.text},
+    ]}), draft)
+    assert first_pass.complete and slot.id in first_pass.unchecked
+    assert first_pass.unchecked_reasons[slot.id] == "limited_inventory_requires_check_and_fallback"
+
+    repair = draft.repair_draft(first_pass)
+    assert repair is not None
+    repair_packet = json.loads(repair.evidence_packet())
+    assert repair_packet["draft"][0]["issue"] == "limited_inventory_requires_check_and_fallback"
+
+    repaired = verify_review(json.dumps({"checks": [{
+        "id": slot.id, "status": "verified", "source_id": "S2", "quote": tickets.text,
+        "replacement": "17:00–19:30 海湾美术馆夜场看展（指定日票限量发售、售完即止，出发前先查余票；售罄则改去滨江步道散步）",
+    }]}), repair)
+    assert repaired.complete and not repaired.unchecked
+    assert "售完即止" in revised_surface(page, repaired)

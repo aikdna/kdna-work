@@ -17,10 +17,11 @@ _DATE = re.compile(
     r"|(?<!\d)(?:0?[1-9]|1[0-2])[/.-](?:0?[1-9]|[12]\d|3[01])(?!\d)"
     r"|(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)", re.IGNORECASE,
 )
+_CLOCK_TIME = re.compile(r"(?<!\d)(?:[01]?\d|2[0-3])[:：][0-5]\d(?!\d)")
 _ACTION = re.compile(
     r"\b(?:go|visit|fly|leave|depart|arrive|board|book|reserve|pay|purchase|travel|tour|exhibitions?"
-    r"|museums?|venues?|flights?|trains?|appointments?)\b"
-    r"|前往|出发|返程|抵达|参观|就诊|预约|出行|游览|逛|入住|退房|展[期览]|航班|博物馆|车次"
+    r"|museums?|galleries?|venues?|flights?|trains?|appointments?)\b"
+    r"|前往|出发|返程|抵达|参观|就诊|预约|出行|游览|逛|入住|退房|展[期览]|看展|观展|夜场|日场|航班|博物馆|美术馆|车次"
     r"|(?:可以?|能|要|先|再|就|不妨|早上|上午|中午|下午|晚上|[一二三四五六日天])去", re.IGNORECASE,
 )
 _CONTEXTUAL_ACTION = re.compile(
@@ -28,13 +29,16 @@ _CONTEXTUAL_ACTION = re.compile(
     r"|前往|出发|返程|抵达|参观|就诊|预约|游览|入住|退房|(?:可以?|要|先|再|上午|下午|晚上)去", re.IGNORECASE,
 )
 _ACCESS_RULE = re.compile(
-    r"\b(?:closed|open(?:s)? (?:on|at|from|until|daily|every)|is open|eligible)\b"
-    r"|正常开放|照常开放|开放至|[开闭休][馆园]|开门|关门|歇业|营业至|停止入[场园馆境]|\d{1,2}[:：]\d{2}\s*止入",
+    r"\b(?:closed|open(?:s)? (?:on|at|from|until|daily|every)|is open|eligible|last (?:entry|admission))\b"
+    r"|正常开放|照常开放|开放至|(?:周|星期|礼拜)[一二三四五六日天].{0,6}[开闭休][馆园]日|[开闭休][馆园](?!日)"
+    r"|开门|关门|歇业|营业至|停止入[场园馆境]|(?:最晚|最后)入[场园馆境]|\d{1,2}[:：]\d{2}\s*[止停]入",
     re.IGNORECASE,
 )
 _ACCESS = re.compile(
-    r"\b(?:admission|entry|(?:get|let) in|tickets?|opening hours?|business hours?|eligibility|reservations?)\b"
-    r"|开放|关闭|营业|入[场园馆境]|入座|检票|门票|车票|购票|买票|票价|预约|报[名考]资格", re.IGNORECASE,
+    r"\b(?:admission|entry|(?:get|let) in|tickets?|opening hours?|business hours?|eligibility|reservations?"
+    r"|evening (?:entry|admission|session)|timed[- ]entry)\b"
+    r"|开放|关闭|营业|入[场园馆境]|入座|检票|门票|车票|购票|买票|票价|预约|报[名考]资格|夜场|日场|指定日票?|通票",
+    re.IGNORECASE,
 )
 OFFER_RATE = r"(?:\d+(?:\.\d+)?\s*%|[一二三四五六七八九十\d]+\s*折)"
 _OFFER = re.compile(r"[一二三四五六七八九十\d]+\s*折|\d+\s*%\s*(?:off|discount)|\bdiscount\b|折扣|优惠", re.I)
@@ -102,8 +106,10 @@ def _needs_evidence(text: str, context: str = "", *, label: bool = False) -> boo
     if label or len(text) < 48 and text.endswith((":", "：")):
         return bool(_ACCESS_RULE.search(text) or _OFFER.search(text) or access and _PRICE.search(text)
                     or _OPERATIVE_TERMS.search(text) and (access or _REFUND.search(text) or _COST.search(text)))
-    rule_value = (_FEE_CELL.fullmatch(text) or _DATE.fullmatch(text)) and (
-        _ACCESS.search(context) or _COST.search(context)
+    access_context = bool(_ACCESS.search(context))
+    rule_value = (
+        (_FEE_CELL.fullmatch(text) or _DATE.fullmatch(text)) and (access_context or bool(_COST.search(context)))
+        or access_context and bool(_CLOCK_TIME.search(text) or _DATE.search(text) and _DATE_LABEL.fullmatch(text))
     )
     if _DATE.search(text) and _DATE_LABEL.fullmatch(text):
         return bool(rule_value)

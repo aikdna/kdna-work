@@ -4,7 +4,14 @@ import socket
 
 import pytest
 
-from coworker.web.decision_sources import matches_quote, matches_url, pack_sources, source_read
+from coworker.decision_review import bound_sources
+from coworker.web.decision_sources import (
+    is_secondary_reference,
+    matches_quote,
+    matches_url,
+    pack_sources,
+    source_read,
+)
 from coworker.web.fetch import _detail_links, _html_to_text, _parse_html, make_web_fetch_tool
 
 
@@ -115,3 +122,16 @@ def test_public_page_detail_links_lead_to_the_current_offering():
         {"title": "Returns", "url": "https://retail.example/help/returns?locale=cn"},
         {"title": "Fees", "url": "https://retail.example/pricing"},
     ]
+
+
+def test_secondary_encyclopedias_and_duplicate_query_views_do_not_enter_primary_reads():
+    wiki = source_read("S1", {"url": "https://zh.wikipedia.org/wiki/Harbor_Gallery", "text": "Open 10:00-17:00"})
+    baike = source_read("S2", {"url": "https://baike.baidu.com/item/Harbor_Gallery", "text": "Open 10:00-17:00"})
+    primary = source_read("S3", {"url": "https://harborgallery.example/visit", "text": "Open 11:00-18:00"})
+    duplicate = source_read("S4", {"url": "https://harborgallery.example/visit?tab=hours", "text": "Open 11:00-18:00"})
+    assert wiki is not None and baike is not None and primary is not None and duplicate is not None
+    assert is_secondary_reference(wiki.url) and is_secondary_reference(baike.url)
+    assert not is_secondary_reference(primary.url)
+    packed = bound_sources([wiki, baike, duplicate, primary])
+    assert list(packed) == ["S3"]
+    assert packed["S3"].url == "https://harborgallery.example/visit"
