@@ -6505,17 +6505,29 @@ class TurnEngine:
             return "", {}
         hook = getattr(executor, "binding_cwd", None)
         cwd = str(hook() if callable(hook) else getattr(executor, "cwd", "") or "")
-        return cwd, executor.environment()
+        env_hook = getattr(executor, "environment", None)
+        env = env_hook() if callable(env_hook) else {}
+        return cwd, env
+
+    def _goal_workspace_root(self) -> Optional[Path]:
+        executor = getattr(self, "executor", None)
+        if executor is not None:
+            hook = getattr(executor, "binding_cwd", None)
+            raw = str(hook() if callable(hook) else getattr(executor, "cwd", "") or "")
+            if raw:
+                return Path(raw).expanduser().resolve()
+        return getattr(self.permissions, "workspace_root", None)
 
     def _review_action(self, tool_call: ToolCall) -> Optional[Any]:
         """Snapshot the action the approval prompt is about (None when nothing to bind)."""
         from .permissions import ActionSnapshot, proposed_command
 
-        cwd, env = self._binding_context()
-        ws_root = Path(cwd) if cwd else getattr(self.permissions, "workspace_root", None)
-        command = proposed_command(tool_call.name, tool_call.arguments, workspace_root=ws_root)
+        command = proposed_command(
+            tool_call.name, tool_call.arguments, workspace_root=self._goal_workspace_root()
+        )
         if command is None:
             return None
+        cwd, env = self._binding_context()
         return ActionSnapshot.capture(tool_call.name, command, cwd=cwd, env=env)
 
     def _mint_action_binding(
@@ -6524,12 +6536,13 @@ class TurnEngine:
         """Mint the binding for this action; return a refusal reason when it cannot be minted."""
         from .permissions import ActionBindingError, proposed_command
 
-        cwd, env = self._binding_context()
-        ws_root = Path(cwd) if cwd else getattr(self.permissions, "workspace_root", None)
-        command = proposed_command(tool_call.name, tool_call.arguments, workspace_root=ws_root)
+        command = proposed_command(
+            tool_call.name, tool_call.arguments, workspace_root=self._goal_workspace_root()
+        )
         if command is None:
             return None
         try:
+            cwd, env = self._binding_context()
             from .bounded_work import transition_bounded_work_pending_snapshot
             snapshot = transition_bounded_work_pending_snapshot(
                 self, tool_call, snapshot, approved_by=approved_by,
