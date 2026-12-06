@@ -5,6 +5,13 @@ All notable changes to KDNA Work will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.7] Preview
+
+### Security
+
+- Hardened `execute_goal` verification execution to run through the sandboxed/sanitized session `Executor` instead of raw `subprocess.run(..., shell=True)`, stripping `COWORKER_*` and API/credential environment variables, classifying verification-bearing `execute_goal` calls as `RiskClass.EXEC`, and covering `verify_command`, `verification_command`, and persisted `goal.contract.verification_command` in `proposed_command()` and Hard-Floor enforcement.
+- Hardened the attach-client proxy (`coworker/server/attach.py`) with shared `enforce_host_and_origin` DNS-rebinding/Origin guards on HTTP and WebSocket connections, strict restriction of `?token=` query auth to `GET/HEAD /v1/sessions/*/artifacts/stream`, zero `upstream.token` injection on unauthenticated requests (including `/v1/health`), and streaming chunked request-body size limiting.
+
 ## [0.1.6] Preview
 
 ### Fixed

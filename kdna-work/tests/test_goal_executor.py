@@ -352,7 +352,7 @@ def test_scope_guard_skipped_for_legacy_goals_without_criteria(env):
 
 
 # --------------------------------------------------------------------------- #
-# v0.1.6.1 P0 security regression tests: execute_goal sandbox & hard-floor
+# v0.1.7 P0 security regression tests: execute_goal sandbox & hard-floor
 # --------------------------------------------------------------------------- #
 
 

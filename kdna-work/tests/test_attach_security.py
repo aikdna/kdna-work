@@ -1,4 +1,4 @@
-"""Negative security regression tests for coworker.server.attach (v0.1.6.1 hotfix).
+"""Negative security regression tests for coworker.server.attach (v0.1.7 hotfix).
 
 Covers:
 1. Unauthenticated /v1/health returns ONLY {"status": "ok"} and NEVER injects upstream.token.
@@ -132,7 +132,7 @@ class _SpyUpstream:
             state_dir="/tmp",
             started_at="2026-12-06T00:00:00Z",
             mode="standalone",
-            version="0.1.6.1",
+            version="0.1.7",
         )
 
     def stop(self) -> None:
