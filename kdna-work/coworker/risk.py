@@ -229,6 +229,11 @@ def classify(
         if action in {"read_docx", "read_xlsx", "read_pptx", "read_pdf"}:
             return RiskClass.READ
         return RiskClass.WRITE_LOCAL
+    if tool_name == "execute_goal":
+        for key in ("verify_command", "verification_command"):
+            val = (args or {}).get(key)
+            if isinstance(val, str) and val.strip():
+                return RiskClass.EXEC
     base = _BASE.get(tool_name)
     if base is not None:
         return base
