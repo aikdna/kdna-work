@@ -240,7 +240,6 @@ STAGE_PY = ROOT / "kdna-work" / "packaging" / "stage_kdna_native.py"
 PINS_JSON = ROOT / "kdna-work" / "packaging" / "kdna-native-pins.json"
 SETUP_SH = ROOT / "scripts" / "setup_dev.sh"
 TOOLCHAIN_E2E = ROOT / "e2e-workspace" / "verify_toolchain.py"
-VENDOR_LOAD = ROOT / "vendor" / "kdna-python-sdk" / "kdna" / "core" / "load.py"
 
 native_pkg_data = json.loads(NATIVE_PKG.read_text(encoding="utf-8"))
 pinned_cli = str(native_pkg_data.get("dependencies", {}).get("@aikdna/kdna-cli", ""))
@@ -298,14 +297,10 @@ check(
     "C5: setup_dev.sh has no retired @aikdna/kdna-studio-cli references",
     "kdna-studio" not in setup_src,
 )
-
-if VENDOR_LOAD.is_file():
-    load_src = VENDOR_LOAD.read_text(encoding="utf-8")
-    check(
-        "C5: core_structure projection is unconditional (JS-core parity)",
-        'content["core_structure"] = _project_core_structure' in load_src
-        and 'if "core_structure" in core:' not in load_src,
-    )
+check(
+    "C5: retired vendor/kdna-python-sdk directory is absent",
+    not (ROOT / "vendor" / "kdna-python-sdk").exists(),
+)
 
 # ── report ─────────────────────────────────────────────────────────────────── #
 failed = [c for c in CHECKS if not c[1]]

@@ -1060,6 +1060,15 @@ class TurnEngine:
         self._turn_soul_muted: bool = False
         self._turn_read_trace: Optional[dict[str, Any]] = None
         self._turn_personal_context_trace: Optional[dict[str, Any]] = None
+        self._turn_started_mono: Optional[float] = None
+        self._turn_ttft_ms: Optional[float] = None
+        self._turn_timing_ms: dict[str, float] = {
+            "kdna_routing_ms": 0.0,
+            "kdna_read_ms": 0.0,
+            "llm_ms": 0.0,
+            "tool_ms": 0.0,
+            "review_ms": 0.0,
+        }
         self.work_judgment_resolver: Optional[Callable[..., tuple[dict, dict]]] = None
         self.personal_context_resolver: Optional[Callable[..., dict[str, Any]]] = None
         self._directory_registry_key = (
@@ -2300,6 +2309,7 @@ class TurnEngine:
             kwargs["user_text"] = user_text
         if accepts_resume and resume_existing:
             kwargs["resume_existing"] = True
+        t_prep0 = time.perf_counter()
         if kwargs:
             prepared = await self._interruptible(
                 asyncio.to_thread(resolver, selection, effective_existing, **kwargs),
@@ -2309,9 +2319,22 @@ class TurnEngine:
             prepared = await self._interruptible(
                 asyncio.to_thread(resolver, selection, effective_existing), None,
             )
+        prep_elapsed_ms = round((time.perf_counter() - t_prep0) * 1000.0, 2)
         if prepared is None or self._cancel.is_set():
             raise KdnaTaskBindingError("KDNA_WORK_SELECTION_INTERRUPTED", "judgment preparation was interrupted")
         binding, context = prepared
+        ctx_timing = context.get("timing_ms") if isinstance(context.get("timing_ms"), dict) else None
+        if ctx_timing:
+            self._turn_timing_ms["kdna_routing_ms"] = round(
+                self._turn_timing_ms.get("kdna_routing_ms", 0.0) + float(ctx_timing.get("kdna_routing_ms") or 0.0), 2
+            )
+            self._turn_timing_ms["kdna_read_ms"] = round(
+                self._turn_timing_ms.get("kdna_read_ms", 0.0) + float(ctx_timing.get("kdna_read_ms") or 0.0), 2
+            )
+        else:
+            self._turn_timing_ms["kdna_read_ms"] = round(
+                self._turn_timing_ms.get("kdna_read_ms", 0.0) + prep_elapsed_ms, 2
+            )
         mode = binding.get("mode")
         self._work_judgment_mode = mode
         self._work_judgment_active_binding = binding
@@ -2327,9 +2350,9 @@ class TurnEngine:
         self._directory_base_instructions = (f"{self.work_base_instructions}\n\n{block}"
                                              if block else self.work_base_instructions)
         if block and self._work_artifact_review_enabled() and mode == MODE_SELECTED:
+            self._work_review_boundaries = context.get("review_boundaries", ())
             if not context["meta"].get("protected"):
                 self._work_review_judgment = block
-                self._work_review_boundaries = context.get("review_boundaries", ())
             self._directory_base_instructions += "\n\n" + _WORK_ARTIFACT_REVIEW
         elif mode == MODE_AUTO:
             loaded_block = str(context.get("loaded_block") or "").strip()
@@ -2415,6 +2438,15 @@ class TurnEngine:
         if existing_temporary is not None:
             ephemeral = existing_temporary
         self._cancel.clear()
+        self._turn_started_mono = time.perf_counter()
+        self._turn_ttft_ms = None
+        self._turn_timing_ms = {
+            "kdna_routing_ms": 0.0,
+            "kdna_read_ms": 0.0,
+            "llm_ms": 0.0,
+            "tool_ms": 0.0,
+            "review_ms": 0.0,
+        }
         plain_user_text = self._plain_user_text(user_input)
         judgment_user_text = self._judgment_request_text(user_input, display)
         work_judgment: Optional[dict[str, Any]] = None
@@ -3202,13 +3234,20 @@ class TurnEngine:
                 or self._work_artifact_writes(artifact_turn["_artifact_turn_id"])
             ))
             decision_turn = self._decision_turn()
-            hold_review_stream = work_review is not None or has_work_draft or decision_turn is not None
+            # Hold streaming only when an internal JSON review pass is active,
+            # an unverified text draft awaits readback, or a genuine decision_intent
+            # turn awaits source-grounded checks. Ordinary web-research/chat/Office
+            # turns stream immediately with zero hidden review freeze.
+            hold_review_stream = work_review is not None or decision_draft is not None or has_work_draft or decision_turn is not None
             buffered_stream_events: list[Event] = []
+            t_llm0 = time.perf_counter()
 
             try:
                 try:
                     async for chunk in self._astream(model_override=call_model):
                         if chunk.reasoning_delta:
+                            if self._turn_ttft_ms is None and self._turn_started_mono is not None and not hold_review_stream:
+                                self._turn_ttft_ms = round((time.perf_counter() - self._turn_started_mono) * 1000.0, 2)
                             streamed_reasoning.append(chunk.reasoning_delta)
                             ev = Event(
                                 EventType.REASONING_DELTA, {"text": chunk.reasoning_delta}
@@ -3218,6 +3257,8 @@ class TurnEngine:
                             else:
                                 yield ev
                         if chunk.text_delta:
+                            if self._turn_ttft_ms is None and self._turn_started_mono is not None and not hold_review_stream:
+                                self._turn_ttft_ms = round((time.perf_counter() - self._turn_started_mono) * 1000.0, 2)
                             streamed.append(chunk.text_delta)
                             ev = Event(
                                 EventType.ASSISTANT_DELTA, {"text": chunk.text_delta}
@@ -3228,6 +3269,15 @@ class TurnEngine:
                                 yield ev
                         if chunk.turn is not None:
                             turn = chunk.turn
+                    llm_elapsed_ms = round((time.perf_counter() - t_llm0) * 1000.0, 2)
+                    if work_review is not None or decision_draft is not None:
+                        self._turn_timing_ms["review_ms"] = round(
+                            self._turn_timing_ms.get("review_ms", 0.0) + llm_elapsed_ms, 2
+                        )
+                    else:
+                        self._turn_timing_ms["llm_ms"] = round(
+                            self._turn_timing_ms.get("llm_ms", 0.0) + llm_elapsed_ms, 2
+                        )
                 except Exception as worker_exc:
                     can_fallback = (
                         routing_role == ROLE_WORKER
@@ -3838,7 +3888,14 @@ class TurnEngine:
 
             self._round_progressed = False
             iter_tool_outcomes: list[tuple[str, str]] = []
+            t_tool0 = time.perf_counter()
             async for event in self._handle_tool_calls(turn.tool_calls):
+                if (
+                    self._turn_ttft_ms is None
+                    and self._turn_started_mono is not None
+                    and event.type is EventType.TOOL_STARTED
+                ):
+                    self._turn_ttft_ms = round((time.perf_counter() - self._turn_started_mono) * 1000.0, 2)
                 if event.type is EventType.TOOL_FINISHED:
                     ev_data = event.data or {}
                     tname = str(ev_data.get("name") or "")
@@ -3847,6 +3904,9 @@ class TurnEngine:
                     if is_kdna_judgment_tool(tname):
                         turn_used_kdna_tool = True
                 yield event
+            self._turn_timing_ms["tool_ms"] = round(
+                self._turn_timing_ms.get("tool_ms", 0.0) + (time.perf_counter() - t_tool0) * 1000.0, 2
+            )
             if len(iter_tool_outcomes) < len(turn.tool_calls):
                 iter_tool_outcomes.append(("__incomplete__", "error"))
             prev_tool_outcomes = iter_tool_outcomes
@@ -4984,6 +5044,10 @@ class TurnEngine:
             reasoning_effort=self.model_reasoning_effort,
         )
         settings = {**(settings or {}), **call_extra}
+        if self._decision_draft is not None or self._work_artifact_review is not None:
+            inter = _call_params_module().intermediate_low_thinking_settings(provider=model)
+            for key, value in inter.items():
+                settings.setdefault(key, value)
         if self._decision_draft is not None and model.startswith("gemini:gemini-4-"):
             settings["_decision_review"] = True
             self.last_call_params_line += " decision_review=gemini_low_json"
@@ -7145,17 +7209,15 @@ class TurnEngine:
         if decision_intent(self._plain_user_text(turn.get("content")), has_read_judgment=has_read_judgment):
             return turn
         # The request can become decision-sensitive after the user answers a
-        # question, or when the task starts to rely on current public research.
+        # steering question with explicit external-rule / practical decision intent.
+        # Ordinary web research / coding / writing / whitepaper turns are NOT
+        # forced through the hidden multi-round decision_review loop solely because
+        # they invoked a web search/fetch tool.
         for message in reversed(self.messages):
             if message is turn:
                 break
             if (message.get("_artifact_steering")
                     and decision_intent(self._plain_user_text(message.get("content")))):
-                return turn
-            if message.get("role") == "assistant" and any(
-                (call.get("function") or {}).get("name") in PUBLIC_READONLY_WEB_TOOLS
-                for call in message.get("tool_calls") or []
-            ):
                 return turn
         return None
 
@@ -7459,6 +7521,17 @@ class TurnEngine:
             data["read_trace"] = deepcopy(self._turn_read_trace)
         if self._turn_personal_context_trace is not None:
             data["personal_context_trace"] = deepcopy(self._turn_personal_context_trace)
+        if self._turn_started_mono is not None:
+            total_ms = round((time.perf_counter() - self._turn_started_mono) * 1000.0, 2)
+            data["timing_ms"] = {
+                "total_ms": total_ms,
+                "ttft_ms": self._turn_ttft_ms if self._turn_ttft_ms is not None else total_ms,
+                "kdna_routing_ms": round(float(self._turn_timing_ms.get("kdna_routing_ms") or 0.0), 2),
+                "kdna_read_ms": round(float(self._turn_timing_ms.get("kdna_read_ms") or 0.0), 2),
+                "llm_ms": round(float(self._turn_timing_ms.get("llm_ms") or 0.0), 2),
+                "tool_ms": round(float(self._turn_timing_ms.get("tool_ms") or 0.0), 2),
+                "review_ms": round(float(self._turn_timing_ms.get("review_ms") or 0.0), 2),
+            }
         return Event(EventType.TURN_END, data)
 
     def _shell_progress(

@@ -1045,7 +1045,7 @@ def test_e4_devices_plain_and_sealed_identity_persistence_and_relay_routes(
         assert "ring" not in body["edge"]
         assert not (plain_data / IDENTITY_KEY_FILENAME).exists()
 
-        # Signed-out optional mode gates cross-device relay routes behind KDNA ID
+        # Signed-out optional mode gates cross-device relay routes behind AIKDNA ID
         r_pair_anon = client.post("/v1/devices/relay-pairing-code", headers=AUTH_HEADERS, json={})
         assert r_pair_anon.status_code == 401
         assert r_pair_anon.json()["code"] == "sign_in_required_for_relay"

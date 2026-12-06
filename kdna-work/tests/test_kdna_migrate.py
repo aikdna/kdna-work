@@ -18,9 +18,10 @@ from pathlib import Path
 
 import pytest
 
-from kdna.core import container, validate
-from kdna.core.pack import build_checksums
-from kdna.core.pack import pack as pack_container
+from coworker.tools import kdna_legacy_container as container
+from coworker.tools import kdna_legacy_container as validate
+from coworker.tools.kdna_legacy_container import build_checksums
+from coworker.tools.kdna_legacy_container import pack as pack_container
 
 from coworker.tools.kdna_migrate import (
     _migrate_to_bytes,

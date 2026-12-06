@@ -105,7 +105,7 @@ _KEYRING_TIMEOUT_DEFAULT = 5.0
 #   * ``KDNWORK_AUTH_MODE`` ∈ {"optional", "required", "disabled"}
 #     Defaults to "optional" in BOTH packaged builds (``sys.frozen``) and source
 #     runs: users may skip sign-in and use all single-machine features locally,
-#     while optional KDNA ID sign-in enables cross-device features (mobile relay
+#     while optional AIKDNA ID sign-in enables cross-device features (mobile relay
 #     pairing, remote dispatch, future permissions/sync).
 #   * Legacy ``KDNWORK_WALL_ENABLED`` remains supported for backward compatibility:
 #     "1" maps to "required" (mandatory wall), "0" maps to "optional".
@@ -446,7 +446,7 @@ def auth_mode() -> str:
 
 
 def wall_required() -> bool:
-    """Whether a signed-in KDNA ID is mandatory before local API/WS use."""
+    """Whether a signed-in AIKDNA ID is mandatory before local API/WS use."""
     return auth_mode() == AUTH_MODE_REQUIRED
 
 
@@ -456,7 +456,7 @@ def wall_enabled() -> bool:
 
 
 def auth_available() -> bool:
-    """Whether KDNA ID sign-in endpoints are exposed (optional or required mode)."""
+    """Whether AIKDNA ID sign-in endpoints are exposed (optional or required mode)."""
     return auth_mode() in (AUTH_MODE_OPTIONAL, AUTH_MODE_REQUIRED)
 
 

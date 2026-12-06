@@ -112,8 +112,8 @@ def test_vendored_schema_rejects_lineage_type_derived(tmp_path):
     gate, so the only sanctioned route is ``derived_from`` + ``type="original"``.
     We do NOT touch vendor — we feed a hand-built manifest to vendor's
     ``run_validate`` and assert it is rejected."""
-    from kdna.core import container
-    from kdna.core.validate import run_validate
+    from coworker.tools import kdna_legacy_container as container
+    from coworker.tools.kdna_legacy_container import run_validate
 
     path = _make_asset(tmp_path, "kdna:t:derived-probe")
     layout = container.read_layout_file(path)

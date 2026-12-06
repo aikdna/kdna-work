@@ -56,13 +56,13 @@
   "files": [
     {
       "path": "public-read.mjs",
-      "bytes": 1723217,
-      "sha256": "325d74c1341b56ffbcd30e12f1e53cd1a546eaa852dcdb75227495e33531b54c"
+      "bytes": 1732427,
+      "sha256": "124bd081f1f10d65ec3bac62f48418004cb9be87f4f7e6ac8c8310bbc42350bd"
     },
     {
       "path": "public-read-protected.mjs",
-      "bytes": 1067538,
-      "sha256": "0973a2e9718a0d4c645c5e2db9724e3d9051c319b74e3eb04982e77cd816fe7c"
+      "bytes": 1076323,
+      "sha256": "5590a01283d242484eaa11b3db94cb44d316d6666dee52a7f28bc6c87b9b85f0"
     },
     {
       "path": "public-unlock.mjs",

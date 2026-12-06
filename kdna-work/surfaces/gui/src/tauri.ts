@@ -1,10 +1,17 @@
 // Thin bridge to the Tauri desktop shell. In the browser these are inert (isTauri() === false),
-// so the SPA stays a single codebase. We use the injected `window.__TAURI__` global (the shell
-// sets `withGlobalTauri`) instead of the @tauri-apps npm packages, so the browser build needs
-// no Tauri dependencies.
+// so the SPA stays a single codebase. Uses `@tauri-apps/api` (compatible with
+// `withGlobalTauri: false`), while honoring `globalThis.__TAURI__` stubs in Vitest/E2E harnesses.
 
-export const isTauri = (): boolean =>
-  typeof (globalThis as any).__TAURI__ !== "undefined";
+import {
+  createTauriChannel,
+  isTauriRuntime,
+  resolveTauriInvoke,
+  resolveTauriListen,
+} from "./tauriBridge";
+
+export { createTauriChannel, resolveTauriInvoke, resolveTauriListen };
+
+export const isTauri = isTauriRuntime;
 
 // "macos" | "windows" | "linux" — injected by the shell (std::env::consts::OS) before the
 // SPA loads; userAgent fallback covers browser dev. The macOS overlay-titlebar layout (and
@@ -54,19 +61,19 @@ export type DictationDownloadProgress = {
 };
 
 const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> => {
-  const tauri = (globalThis as any).__TAURI__;
-  if (!tauri?.core?.invoke) return null;
+  const fn = resolveTauriInvoke();
+  if (!fn) return null;
   try {
-    return (await tauri.core.invoke(cmd, args)) as T;
+    return (await fn<T>(cmd, args)) as T;
   } catch {
     return null;
   }
 };
 
 const invokeStrict = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
-  const tauri = (globalThis as any).__TAURI__;
-  if (!tauri?.core?.invoke) throw new Error("This feature is available in the desktop app.");
-  return (await tauri.core.invoke(cmd, args)) as T;
+  const fn = resolveTauriInvoke();
+  if (!fn) throw new Error("This feature is available in the desktop app.");
+  return (await fn<T>(cmd, args)) as T;
 };
 
 /** Open the native macOS folder picker (Tauri only). Returns the chosen path, or null. */
@@ -141,7 +148,7 @@ export const listDictationModels = () =>
 export async function listenDictationDownloadProgress(
   handler: (progress: DictationDownloadProgress) => void,
 ): Promise<() => void> {
-  const listen = (globalThis as any).__TAURI__?.event?.listen;
+  const listen = resolveTauriListen();
   if (!listen) return () => {};
   return (await listen("dictation-download-progress", (event: { payload: DictationDownloadProgress }) => {
     handler(event.payload);

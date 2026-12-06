@@ -12,8 +12,8 @@
     }
   },
   "pinnedPackages": {
-    "@aikdna/kdna-core": "0.37.14",
-    "@aikdna/kdna-read": "0.13.8",
+    "@aikdna/kdna-core": "0.37.15",
+    "@aikdna/kdna-read": "0.13.9",
     "@noble/hashes": "1.8.0",
     "@noble/ciphers": "1.3.0"
   },
@@ -76,6 +76,10 @@
     },
     "extracted-mode-transition": {
       "summary": "Extract pure FLIP/WAAPI dual-mode transition helper supporting scoped embedded containers and prefers-reduced-motion from Reader app.js.",
+      "upstreamFeedback": true
+    },
+    "work-aikdna-id-branding": {
+      "summary": "Replace retired 'KDNA ID' branding with 'AIKDNA ID' in i18n.mjs per workspace branding contract.",
       "upstreamFeedback": true
     }
   },
@@ -271,10 +275,11 @@
       "upstreamPath": "src/renderer/i18n.mjs",
       "mode": "patched",
       "upstreamSha256": "3a414db02bcb545504184cc23dd156ada0c646f48aa49a2222fada6b6babcf21",
-      "localSha256": "c0e0d696a3363d7515cfc00e224f426a05b3bb3909392aa8087621abae4fa71b",
-      "bytes": 130658,
+      "localSha256": "6d3c0b392f8ea36e9cf7b47747ade8e9ce93748e673fb44c51e44aa9181de4b9",
+      "bytes": 130694,
       "patches": [
-        "work-language-bridge"
+        "work-language-bridge",
+        "work-aikdna-id-branding"
       ]
     },
     {

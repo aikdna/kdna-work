@@ -46,7 +46,7 @@ from pathlib import Path
 CLI_PACKAGE = "@aikdna/kdna-cli"
 CORE_PACKAGE = "@aikdna/kdna-core"
 READ_PACKAGE = "@aikdna/kdna-read"
-EXPECTED = ("0.47.4", "0.37.14", "0.13.8")
+EXPECTED = ("0.47.5", "0.37.15", "0.13.9")
 EXPECTED_NODE_VERSION = "v22.23.5"
 PINS_FORMAT = "kdna-work.native-pins/1"
 BUNDLE_FORMAT = "kdna-work.native-bundle/1"

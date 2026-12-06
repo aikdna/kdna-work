@@ -11,9 +11,9 @@ Verifies:
      share the exact same release version.
   4. `kdna-work/surfaces/gui/src-tauri/Info.plist` parses as valid plist XML with
      zero legacy `OpenWorker` brand residue and uses `KDNA Work`.
-  5. Open-source legal files (`LICENSE`, `NOTICE`, `TRADEMARK.md`, `SECURITY.md`,
-     `vendor/kdna-python-sdk/LICENSE`) are intact and the retired proprietary
-     `docs/legal/EULA-DRAFT.md` is absent.
+  5. Open-source legal files (`LICENSE`, `NOTICE`, `TRADEMARK.md`, `SECURITY.md`)
+     are intact, the retired `vendor/kdna-python-sdk` directory is absent, and
+     the retired proprietary `docs/legal/EULA-DRAFT.md` is absent.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ ROOT_LICENSE = ROOT / "LICENSE"
 NOTICE_FILE = ROOT / "NOTICE"
 TRADEMARK_FILE = ROOT / "TRADEMARK.md"
 SECURITY_FILE = ROOT / "SECURITY.md"
-VENDOR_SDK_LICENSE = ROOT / "vendor" / "kdna-python-sdk" / "LICENSE"
+RETIRED_VENDOR_SDK = ROOT / "vendor" / "kdna-python-sdk"
 RETIRED_EULA = ROOT / "docs" / "legal" / "EULA-DRAFT.md"
 
 
@@ -309,8 +309,7 @@ def test_open_source_legal_surface_and_trademark_policy():
 
     license_text = ROOT_LICENSE.read_text(encoding="utf-8")
     assert "Apache License" in license_text
-    assert VENDOR_SDK_LICENSE.is_file()
-    assert "Apache License" in VENDOR_SDK_LICENSE.read_text(encoding="utf-8")
+    assert not RETIRED_VENDOR_SDK.exists(), "Retired vendor/kdna-python-sdk must not exist"
 
     trademark_text = TRADEMARK_FILE.read_text(encoding="utf-8")
     assert "Apache License" in trademark_text

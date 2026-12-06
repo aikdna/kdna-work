@@ -73,12 +73,7 @@ echo "  安装后端依赖（pip install -e '.[dev,messaging,bedrock]'）..."
 "$VENV/bin/pip" install --quiet --upgrade pip setuptools wheel
 "$VENV/bin/pip" install --quiet -e "$ROOT/kdna-work[dev,messaging,bedrock]"
 echo "  ✓ 后端依赖安装完成（含 messaging/bedrock extras — 全量 pytest 需要）"
-
-echo "  安装 KDNA Python Core（vendor/kdna-python-sdk）..."
-# [argon2] 让受密码保护的 .kdna 资产可被 in-process 加载（verify_authorized_load、
-# GUI 授权加载路径都需要；缺了它 KDNA_KDF_UNSUPPORTED，B0 授权链路假红）。
-"$VENV/bin/pip" install --quiet -e "$ROOT/vendor/kdna-python-sdk[argon2]"
-echo "  ✓ KDNA Python Core 0.6.0 安装完成（in-process 容器解析，无需 Node）"
+echo "  ✓ 容器 0.6.0 统一由捆绑 @aikdna/kdna-cli 提供（原 vendor/kdna-python-sdk 已退场）"
 
 # ─── 3. Node.js ────────────────────────────────────────────────────────────────
 echo ""
@@ -114,7 +109,7 @@ echo "▶ [5/5] 安装本地 KDNA CLI..."
 # kdna-work/packaging/native-runtime/package.json,
 # kdna-work/coworker/tools/kdna_native.py, and
 # e2e-workspace/verify_toolchain.py (MIN_CLI_VERSION).
-MIN_CLI_VERSION="0.47.4"
+MIN_CLI_VERSION="0.47.5"
 if [ "$NODE_READY" -eq 1 ]; then
   NATIVE="$ROOT/kdna-work/packaging/native-runtime"
   npm --prefix "$NATIVE" ci --silent

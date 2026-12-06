@@ -11,7 +11,7 @@ These tools let the agent drive the full Container 0.6.0 lifecycle through natur
     create (kdna.draft/1) -> revise (source-open / source-pack)       (native 0.6.0 authoring)
 
 All native KDNA operations resolve exclusively through the pinned official
-``@aikdna/kdna-cli@0.47.4`` runtime (``kdna_native``, ``kdna_authoring``,
+``@aikdna/kdna-cli@0.47.5`` runtime (``kdna_native``, ``kdna_authoring``,
 ``kdna_revision``, ``kdna_core``) — never via global PATH probes, ``npx --yes``,
 or retired ``kdna-studio`` binaries.
 
@@ -264,7 +264,7 @@ _CREATE_SCHEMA = {
         "name": "kdna_create",
         "description": (
             "Create a new Container 0.6.0 .kdna judgment asset via the official `kdna.draft/1` "
-            "contract and pinned `@aikdna/kdna-cli@0.47.4` (`kdna create --draft`). Never overwrites "
+            "contract and pinned `@aikdna/kdna-cli@0.47.5` (`kdna create --draft`). Never overwrites "
             "existing files. Provide `asset_id`, `title`, and at least one structured judgment. "
             "Writes a new .kdna file (to `out` inside the workspace, or installs into the local "
             "library when `out` is omitted). Requires approval."
@@ -356,7 +356,7 @@ _REVISE_SCHEMA = {
         "name": "kdna_revise",
         "description": (
             "Create a new immutable Container 0.6.0 revision of an installed library asset via "
-            "the official native `source-open` / `source-pack` contract (`@aikdna/kdna-cli@0.47.4`). "
+            "the official native `source-open` / `source-pack` contract (`@aikdna/kdna-cli@0.47.5`). "
             "Never overwrites the base version. Requires approval."
         ),
         "parameters": {

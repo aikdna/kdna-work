@@ -6986,10 +6986,10 @@ class SessionManager:
         )
 
     def _wall_account_id(self) -> str:
-        """The KDNA ID account this desktop is currently signed in as, or "" when unsigned-in.
+        """The AIKDNA ID account this desktop is currently signed in as, or "" when unsigned-in.
 
         Works identically in optional-login mode and required-wall mode: whenever
-        a user opts in and signs in to KDNA ID, paired devices and relay calls
+        a user opts in and signs in to AIKDNA ID, paired devices and relay calls
         bind to their verified ``user_id``.
         """
         try:

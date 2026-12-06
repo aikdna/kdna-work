@@ -326,7 +326,7 @@ class PersonalMemoryStore:
         if not self.asset_exists():
             return []
         try:
-            from kdna.core import read_layout_file
+            from ..tools.kdna_legacy_container import read_layout_file
 
             layout = read_layout_file(str(self._asset_path))
             payload = layout.payload if isinstance(layout.payload, dict) else {}
@@ -341,7 +341,7 @@ class PersonalMemoryStore:
         if not self.asset_exists():
             return INITIAL_VERSION
         try:
-            from kdna.core import read_layout_file
+            from ..tools.kdna_legacy_container import read_layout_file
 
             layout = read_layout_file(str(self._asset_path))
             m = layout.manifest if isinstance(layout.manifest, dict) else {}

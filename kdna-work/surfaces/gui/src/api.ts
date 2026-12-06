@@ -7021,7 +7021,7 @@ export async function getCapabilities(): Promise<ProductCapabilities> {
   }
 }
 
-// -- login wall / optional KDNA ID --------------------------------------------
+// -- login wall / optional AIKDNA ID --------------------------------------------
 
 export interface WallAttempt { attempt_id: string; region: AccountRegion; lang: "zh" | "en"; authorize_url: string; expires_at: number }
 export interface WallStatus {

@@ -3560,7 +3560,7 @@ export const zh = {
     footerLocal: "会话和 .kdna 资产保存在本机。使用自有云端模型 Key 时，所选服务商会处理你提交的任务材料。",
     footerRights: "© 2026 AIKDNA",
   },
-  // 账号面（可选 KDNA ID，用于权限与跨端协同）
+  // 账号面（可选 AIKDNA ID，用于权限与跨端协同）
   account: {
     manage: "账号资料与安全",
     sessionGrace: "本地激活",
@@ -3578,7 +3578,7 @@ export const zh = {
     signOutFailed: "未能退出登录。当前账号和未发送内容已保留，请重试。",
     coreNeverLocked: "免费功能无需订阅，本机工作、自带模型与 Ollama 以及创建、阅读和导出自有 .kdna 资产均无需登录即可使用。",
   },
-  // 欢迎页与可选 KDNA ID 登录入口
+  // 欢迎页与可选 AIKDNA ID 登录入口
   wall: {
     welcomeBrand: "KDNA Work",
     welcomeCaption: "THOUGHT. JUDGMENT. TASTE.",

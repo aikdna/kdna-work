@@ -51,6 +51,9 @@ from typing import Any, Callable, Optional
 from . import kdna_core as _core
 from . import kdna_native as _native
 
+_ORIG_NATIVE_READ = _native.read
+_ORIG_NATIVE_RUN = _native._run
+
 INDEX_NAME = "library.json"
 ASSETS_DIR = "assets"
 TRASH_DIR = ".trash"
@@ -1836,6 +1839,9 @@ class KdnaLibrary:
         budget: int = 1_000_000,
         *,
         catalog_asset_sha256: Optional[str] = None,
+        view: str = "raw",
+        compact: bool = False,
+        budget_strategy: Optional[str] = None,
     ) -> dict[str, Any]:
         """Read one installed (or bundled built-in) asset through the native contract (read-only).
 
@@ -1843,6 +1849,8 @@ class KdnaLibrary:
         channel projection plus the entry identity. Pass ``version`` when the
         library holds more than one version of the same asset. A task's pinned
         catalog lookup supplies its original SHA and leaves read history alone.
+        When using the unpatched native adapter, reads reuse the warm persistent
+        ``kdna read --session`` pool to avoid repeated Node.js cold starts.
         """
         if catalog_asset_sha256 is not None and (
             mode != "catalog" or not isinstance(version, str) or not version
@@ -1896,13 +1904,14 @@ class KdnaLibrary:
         # entry that has one. This runs before the CLI so a tampered file cannot
         # even reach the reader (or write a read receipt).
         expected = str(entry.get("sha256") or entry.get("asset_sha256") or "")
+        observed_file_sha: Optional[str] = None
         if catalog_asset_sha256 is not None:
             if expected and expected != catalog_asset_sha256:
                 return {"ok": False, "code": "KDNA_LIBRARY_FILE_CHANGED"}
             expected = catalog_asset_sha256
         if expected.startswith("sha256:") and len(expected) == 71:
             try:
-                observed = _sha256(path)
+                observed_file_sha = _sha256(path)
             except OSError:
                 return {
                     "ok": False,
@@ -1911,7 +1920,7 @@ class KdnaLibrary:
                     "asset_id": entry.get("asset_id"),
                     "version": entry.get("version"),
                 }
-            if observed != expected:
+            if observed_file_sha != expected:
                 return {
                     "ok": False,
                     "code": "KDNA_LIBRARY_FILE_CHANGED",
@@ -1919,9 +1928,56 @@ class KdnaLibrary:
                     "asset_id": entry.get("asset_id"),
                     "version": entry.get("version"),
                     "expected_sha256": expected,
-                    "observed_sha256": observed,
+                    "observed_sha256": observed_file_sha,
                 }
-        result = _native.read(str(path), mode, budget, selection=selection)
+        use_pool = (
+            _native.read is _ORIG_NATIVE_READ
+            and _native._run is _ORIG_NATIVE_RUN
+            and catalog_asset_sha256 is None
+            and mode in ("overview", "catalog", "exact_selection")
+            and os.environ.get("COWORKER_KDNA_DISABLE_SESSION_POOL") != "1"
+        )
+        result: Optional[dict[str, Any]] = None
+        if use_pool:
+            if mode == "overview":
+                result = _native.session_read_overview(
+                    str(path),
+                    budget=budget,
+                    budget_strategy=budget_strategy or "degrade",
+                )
+            elif mode == "catalog":
+                result = _native.session_read_catalog(
+                    str(path),
+                    budget=budget,
+                    view=view,
+                )
+            elif mode == "exact_selection" and isinstance(selection, dict):
+                result = _native.session_read_exact(
+                    str(path),
+                    selection,
+                    budget=budget,
+                    view=view,
+                    compact=compact,
+                    budget_strategy=budget_strategy or ("degrade" if view == "body" else "strict"),
+                )
+            # Fall back transparently to one-shot read if the persistent session
+            # is unavailable (e.g., an older explicit CLI binding in tests).
+            if result is not None and result.get("error") in (
+                "KDNA_SESSION_TUPLE_MISSING",
+                "KDNA_CLI_SESSION_CLOSED",
+                "KDNA_ARGUMENT_INVALID",
+            ):
+                result = None
+        if result is None:
+            result = _native.read(
+                str(path),
+                mode,
+                budget,
+                selection=selection,
+                view=view,
+                compact=compact,
+                budget_strategy=budget_strategy,
+            )
         if catalog_asset_sha256 is not None:
             if not result.get("ok"):
                 return {"ok": False, "error": result.get("error")}
@@ -1949,13 +2005,35 @@ class KdnaLibrary:
             "snapshot_id": recorded.get("snapshot_id"),
             **({"builtin": True, "source": "builtin"} if is_builtin else {}),
         }
+        observed_artifact_digest = result.get("artifact_digest") or _observed_asset_sha(result)
+        file_sha = observed_file_sha or recorded.get("asset_sha256") or recorded.get("sha256")
+        result["file_sha256"] = file_sha
+        if observed_artifact_digest:
+            result["artifact_digest"] = observed_artifact_digest
         result["asset_sha256"] = (
             result.get("asset_sha256")
-            or _observed_asset_sha(result)
-            or recorded.get("asset_sha256")
-            or recorded.get("sha256")
+            or observed_artifact_digest
+            or file_sha
         )
         return result
+
+    def native_overview(
+        self,
+        asset_id: str,
+        version: Optional[str] = None,
+        *,
+        budget: int = 32_000,
+        budget_strategy: str = "degrade",
+    ) -> dict[str, Any]:
+        """Read a bounded ``kdna.read.overview/1.0.0`` summary via the pinned native CLI."""
+        return self.native_read(
+            asset_id,
+            version,
+            mode="overview",
+            budget=budget,
+            view="body",
+            budget_strategy=budget_strategy,
+        )
 
     def _record_read(
         self,

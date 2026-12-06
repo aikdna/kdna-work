@@ -44,13 +44,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-# The vendored Python Core (importable as `kdna.core`) is the migration's only
-# protocol authority (read-only). Like kdna_core.py, this module runs in the
-# app process where the SDK is installed editable.
-from kdna.core import container  # noqa: E402
-from kdna.core.pack import build_checksums  # noqa: E402
-from kdna.core.pack import pack as pack_container  # noqa: E402
-from kdna.core.validate import REMOVED_ALIASES, run_validate  # noqa: E402
+# Self-contained legacy 0.1.0 container codec (no external Python SDK needed).
+from . import kdna_legacy_container as container
+from .kdna_legacy_container import (
+    REMOVED_ALIASES,
+    build_checksums,
+    pack as pack_container,
+    run_validate,
+)
 
 CURRENT_FORMAT_VERSION = "0.1.0"
 CURRENT_PROFILE = "kdna.payload.judgment"

@@ -71,20 +71,18 @@ export function useQuickCaptureShortcut(onOpen: () => void, enabled = true) {
 
     let disposed = false;
     let unlistenTauri: (() => void) | null = null;
-    const tauriListen = (globalThis as Record<string, unknown>).__TAURI__ as
-      | { event?: { listen?: (event: string, cb: () => void) => Promise<() => void> } }
-      | undefined;
-    if (tauriListen?.event?.listen) {
-      void tauriListen.event
-        .listen("coworker:quick-ask", () => {
-          if (!disposed) onOpen();
-        })
+    void import("../tauriBridge").then(({ resolveTauriListen }) => {
+      const listen = resolveTauriListen();
+      if (!listen || disposed) return;
+      void listen("coworker:quick-ask", () => {
+        if (!disposed) onOpen();
+      })
         .then((fn) => {
           if (disposed) fn();
           else unlistenTauri = fn;
         })
         .catch(() => {});
-    }
+    });
 
     return () => {
       disposed = true;

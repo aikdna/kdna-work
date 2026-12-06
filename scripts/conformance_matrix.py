@@ -37,9 +37,9 @@ import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "vendor" / "kdna-python-sdk"))
+sys.path.insert(0, str(REPO_ROOT / "kdna-work"))
 
-from kdna.core import (  # noqa: E402
+from coworker.tools.kdna_legacy_container import (  # noqa: E402
     KDNAFormatError,
     pack,
     plan_load_file,
@@ -207,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
         "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "command": "python3 scripts/conformance_matrix.py" + (" --check" if args.check else ""),
         "implementation": {
-            "name": "kdna work Python Core (vendor/kdna-python-sdk)",
+            "name": "kdna work native CLI + legacy container adapter",
             "repo_commit": impl_version(),
         },
         "upstream": {

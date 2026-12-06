@@ -225,11 +225,11 @@ def test_local_super_assistant_and_safe_opt_in_migration(isolated_env, monkeypat
         assert created.status_code == 200
         local_id = created.json()["identity"]["id"]
 
-        # Signing into KDNA ID does NOT wipe local:default identity
+        # Signing into AIKDNA ID does NOT wipe local:default identity
         store = SuperAssistantStore(state)
         assert store.get(LOCAL_DEFAULT_SUBJECT)["id"] == local_id
 
-        # Safe opt-in migration moves local:default -> signed-in KDNA ID
+        # Safe opt-in migration moves local:default -> signed-in AIKDNA ID
         migrated = store.adopt_local_identity("usr-kdna-42")
         assert migrated is not None
         assert migrated["id"] == local_id

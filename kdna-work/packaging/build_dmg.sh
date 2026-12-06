@@ -16,7 +16,6 @@
 #     build dependencies, from kdna-work:
 #       python3 -m venv .venv
 #       .venv/bin/pip install -e '.[bedrock]' pyinstaller tzdata typer
-#       .venv/bin/pip install -e '../vendor/kdna-python-sdk[argon2]'
 #     `typer` is needed only at BUILD time: PyInstaller walks the `mcp` package and
 #     `mcp.cli` calls sys.exit() at import if typer is absent, which aborts the freeze.
 #     (All runtime tool schemas are inlined under coworker.tools; zero git dependencies.)
@@ -76,10 +75,6 @@ export COWORKER_MACOS_PACKAGE_PROFILE
 export COWORKER_KDNA_NATIVE_REQUIRED=1 COWORKER_KDNA_NATIVE_BUNDLE
 COWORKER_KDNA_NATIVE_BUNDLE="$("$PLATFORM/.venv/bin/python" "$HERE/stage_kdna_native.py" \
   --verify-bundle "$COWORKER_KDNA_NATIVE_BUNDLE")"
-if ! "$PLATFORM/.venv/bin/python" -c 'from argon2.low_level import hash_secret_raw; from kdna.core import load_file'; then
-  echo "Protected KDNA files need the KDNA Python SDK and Argon2. From kdna-work, run: .venv/bin/pip install -e '../vendor/kdna-python-sdk[argon2]'" >&2
-  exit 1
-fi
 if ! "$PLATFORM/.venv/bin/python" -c 'import dmgbuild'; then
   echo "Install the pinned DMG tools with kdna-work/.venv/bin/pip install --require-hashes -r kdna-work/packaging/macos-dmg-requirements.txt" >&2
   exit 1

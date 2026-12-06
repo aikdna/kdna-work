@@ -958,10 +958,9 @@ export async function readSoulRawBytes(): Promise<SoulRawReadResponse> {
  * using the explicit local passphrase fallback.
  */
 export async function authenticateOsUser(reason: string): Promise<OsAuthResult> {
-  const tauri = (globalThis as Record<string, unknown>).__TAURI__ as
-    | { core?: { invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } }
-    | undefined;
-  if (!tauri?.core?.invoke) {
+  const { resolveTauriInvoke } = await import("../tauriBridge");
+  const invoke = resolveTauriInvoke();
+  if (!invoke) {
     return {
       authenticated: false,
       method: "none",
@@ -969,7 +968,7 @@ export async function authenticateOsUser(reason: string): Promise<OsAuthResult> 
     };
   }
   try {
-    const raw = (await tauri.core.invoke("authenticate_os_user", { reason })) as Record<string, unknown> | null;
+    const raw = (await invoke("authenticate_os_user", { reason })) as Record<string, unknown> | null;
     if (!raw || typeof raw !== "object") {
       return { authenticated: false, method: "none", fallback_required: true };
     }

@@ -15,22 +15,20 @@ respective licenses:
   KDNA Work is not affiliated with, endorsed by, or sponsored by the OpenWorker
   project or Andrew Ng.
 
-- aisuite — https://github.com/andrewyng/aisuite
-  Copyright (c) 2024 Andrew Ng and aisuite contributors
-  Licensed under the MIT License.
-
 - KDNA Protocol, Toolchain, Embedded Reader Core & Built-In Reference Work
   Copyright 2026 AIKDNA and KDNA Contributors
-  - KDNA Python Core (vendor/kdna-python-sdk) — Apache License, Version 2.0
-    (see vendor/kdna-python-sdk/LICENSE and https://github.com/aikdna/kdna).
+  - Bundled native KDNA runtime (@aikdna/kdna-cli 0.47.5, @aikdna/kdna-core 0.37.15,
+    @aikdna/kdna-read 0.13.9, and official Node.js 22 LTS runtime) — Apache License,
+    Version 2.0 (see https://github.com/aikdna/kdna and https://github.com/aikdna/kdna-cli;
+    Node.js licensed under the MIT License, https://nodejs.org/).
   - Embedded pure-ESM KDNA Reader core modules under
     kdna-work/surfaces/gui/src/kdna-reader-core/ and browser bundles under
     kdna-work/surfaces/gui/vendor/kdna-reader-browser/ — contributed and
     licensed by AIKDNA under the Apache License, Version 2.0, with transitive
     browser dependency notices preserved in
     kdna-work/surfaces/gui/vendor/kdna-reader-browser/distribution-notices/.
-  - KDNA Whitepaper (Bilingual Built-In Reference Work, version 1.0.2):
-    《KDNA 白皮书》 / KDNA Whitepaper (kdna-whitepaper-2.1.0.zh-CN.kdna and
+  - AIKDNA Whitepaper (Bilingual Built-In Reference Work, version 2.1.0):
+    《AIKDNA 白皮书》 / AIKDNA Whitepaper (kdna-whitepaper-2.1.0.zh-CN.kdna and
     kdna-whitepaper-2.1.0.en.kdna under kdna-work/coworker/data/samples/ and
     kdna-work/surfaces/gui/src-tauri/resources/samples/)
     Author / Copyright: 张零 (Zhang Ling) / AIKDNA

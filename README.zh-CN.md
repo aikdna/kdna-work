@@ -78,7 +78,7 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 - **判断库和创作工坊**。打开、创作、核对和修订容器格式为 `0.6.0` 的 `.kdna` 文件，选读具体判断、适用条件和出处，也可从判断库进入可选探索与本地预览。在「判断洞察」确认候选个人判断。
 - **项目协作**。超级助手与项目负责人启动项目，由负责人向专员和复核成员派单。成员会话显示收发消息和可展开的执行过程。项目面板汇集团队分工、进展和成果。
 - **本地工具和检查点**。处理文件、运行获准的命令并安排定时任务，通过逐轮检查点回看或撤销工作区变更。 [操作风险规则](kdna-work/coworker/risk.py) · [任务工作树隔离](docs/task-worktree-isolation-1.md)
-- **桌面运行时和 MCP**。桌面版随附 KDNA Core `0.37.14`、Read `0.13.8` 和 CLI `0.47.4`。可选的 KDNA MCP `0.8.8` 独立安装，由操作者指定允许读取的资产。 [MCP 配置](docs/CONFIGURATION.md#4-mcp-servers-mcpjson)
+- **桌面运行时和 MCP**。桌面版随附基于 Node.js 22 LTS 的 KDNA Core `0.37.15`、Read `0.13.9` 和 CLI `0.47.5`。可选的 KDNA MCP `0.8.9` 独立安装，由操作者指定允许读取的资产。 [MCP 配置](docs/CONFIGURATION.md#4-mcp-servers-mcpjson)
 - **开源发行版**。随附的 `product.json` 禁用云账号。可选的产品配置和开放的 Companion Edge 协议支持独立部署。 [Companion Edge 协议](docs/protocols/companion-edge.md)
 
 ---
@@ -90,6 +90,7 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 | **协议、CLI、Skills 与 MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | 永久免账号（100% 本地） | 开发者、CI 流水线及 Claude Code / Cursor / Codex 等 Agent 创作与加载 `.kdna` |
 | **KDNA Reader** | [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) | 免费 macOS 二进制 | 本地阅读零登录 | 原生 `.kdna` 阅读与 3D 双螺旋检视 |
 | **KDNA Work** *（本仓）* | [`aikdna/kdna-work`](https://github.com/aikdna/kdna-work) | **Apache-2.0** | **自带模型** · 单机可跳过登录；跨设备与权限能力使用 `AIKDNA ID` | 全开源本地桌面 AI 工作站：真实文件交付、`.kdna` 创作与内嵌阅读 |
+| **Companion Edge (`sealed/1`)** | [`docs/protocols/companion-edge.md`](docs/protocols/companion-edge.md) | **Apache-2.0**（协议与桌面端） | 自托管局域网/中继或可选发行配置 | 面向外部伴侣客户端与移动端的端到端加密（RFC 9180 HPKE）协议 |
 
 ---
 
@@ -105,7 +106,7 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 
 ## 文档导航
 
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) — Tauri v2 + Python 侧车架构、本地存储布局与本地/云端边界
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — Tauri + Python 侧车架构、本地存储布局与本地/云端边界
 - [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) — `config.toml`、自带模型 / Ollama 与环境变量权威指南
 - [`docs/local-model-configuration.md`](docs/local-model-configuration.md) — 本地 Ollama 与自定义 OpenAI 兼容模型快速配置
 - [`OPEN_CORE.md`](OPEN_CORE.md) — 透明的开闭源边界与商业可持续说明

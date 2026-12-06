@@ -2,6 +2,8 @@
 // The SPA talks to the Rust updater module via Tauri; in the browser
 // these are inert no-ops so the single-codebase rule holds.
 
+import { createTauriChannel, resolveTauriInvoke, resolveTauriListen } from "./tauriBridge";
+
 export type UpdateInfo = {
   version: string;
   date?: string | null;
@@ -25,10 +27,10 @@ export type UpdateInstallation =
   | ({ version: string } & (UpdateProgress | { phase: "preparing" | "up_to_date" | "failed" }));
 
 const invoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> => {
-  const tauri = (globalThis as any).__TAURI__;
-  if (!tauri?.core?.invoke) return null;
+  const fn = resolveTauriInvoke();
+  if (!fn) return null;
   try {
-    return (await tauri.core.invoke(cmd, args)) as T;
+    return (await fn<T>(cmd, args)) as T;
   } catch {
     return null;
   }
@@ -38,7 +40,7 @@ const listen = (
   event: string,
   handler: (payload: any) => void,
 ): (() => void) | undefined => {
-  const l = (globalThis as any).__TAURI__?.event?.listen;
+  const l = resolveTauriListen();
   if (!l) return undefined;
   let disposed = false;
   let unlisten: (() => void) | undefined;
@@ -89,12 +91,12 @@ const injectedUpdater = (): InjectedUpdater | null =>
 /** Manual check, with separate results for channel availability and feed responses. */
 export async function checkForUpdateResult(): Promise<UpdateCheckResult> {
   const injected = injectedUpdater();
-  const tauri = (globalThis as any).__TAURI__;
-  if (!injected?.check && !tauri?.core?.invoke) return { status: "unsupported" };
+  const fn = resolveTauriInvoke();
+  if (!injected?.check && !fn) return { status: "unsupported" };
   try {
     const info: UpdateInfo | null = injected?.check
       ? await injected.check()
-      : await tauri.core.invoke("check_for_update");
+      : await fn!<UpdateInfo | null>("check_for_update");
     return info ? { status: "available", info } : { status: "latest" };
   } catch (e) {
     const message = errorMessage(e);
@@ -147,14 +149,17 @@ function setInstallation(next: UpdateInstallation): void {
 export async function startUpdateInstallation(version: string): Promise<void> {
   if (isUpdateInProgress(installation)) return;
   setInstallation({ phase: "preparing", version });
-  const core = (globalThis as any).__TAURI__?.core;
+  const fn = resolveTauriInvoke();
+  const progress = createTauriChannel<UpdateProgress>();
   let receiving = true;
   try {
-    const progress = new core.Channel();
+    if (!fn || !progress) {
+      throw new Error("desktop updater unavailable");
+    }
     progress.onmessage = (event: UpdateProgress) => {
       if (receiving) setInstallation({ ...event, version });
     };
-    const outcome: unknown = await core.invoke("apply_update", { progress });
+    const outcome: unknown = await fn("apply_update", { progress });
     const phase = outcome === "restarting" || outcome === "up_to_date" ? outcome : "failed";
     setInstallation({ phase, version });
   } catch {

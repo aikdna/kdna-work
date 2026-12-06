@@ -151,7 +151,7 @@ def gui_server():
     # backend (the 2026-09-30 triage measured 174/175 404s that way). PYTHONPATH is consulted
     # before the editable finder (which only appends itself to sys.meta_path), so it pins the
     # server to THIS checkout without touching the shared venv.
-    checkout_path = os.pathsep.join((str(REPO / "kdna-work"), str(REPO / "vendor" / "kdna-python-sdk")))
+    checkout_path = str(REPO / "kdna-work")
     inherited = os.environ.get("PYTHONPATH", "")
     backend_env = {
         **os.environ,

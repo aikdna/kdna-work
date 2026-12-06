@@ -101,3 +101,26 @@ def call_params(*, provider: str, max_tokens: Any = None,
         params[field] = effort
         detail = f"reasoning={effort}"
     return params, f"[call params] max_tokens={limit_text} {detail} (provider={family})"
+
+
+#: Lower thinking budget for internal non-user-facing steps (compaction, JSON review,
+#: routing/selection). Main user-facing replies MUST NEVER default to `"low"` here.
+INTERMEDIATE_ANTHROPIC_THINKING_BUDGET = 1024
+
+
+def intermediate_low_thinking_settings(*, provider: str) -> dict[str, Any]:
+    """Low-thinking provider hints for internal intermediate steps ONLY.
+
+    Applies to structured JSON review, compaction summary, and routing/selection
+    passes so providers do not burn full main-turn reasoning budgets (e.g.
+    Anthropic's 8192-token default) on internal bookkeeping. Never call this for
+    main user-facing replies (`REASONING_DEFAULT` remains `"medium"` / provider-default).
+    """
+    family = family_of(provider)
+    if family in ("openai", "openai-compatible", "openrouter"):
+        return {"reasoning_effort": "low"}
+    if family in ("gemini", "google"):
+        return {"_intermediate_low_thinking": True}
+    if family == "anthropic":
+        return {"_intermediate_low_thinking": True}
+    return {}

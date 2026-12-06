@@ -25,6 +25,8 @@ returning a partial JSON prefix.
 
 from __future__ import annotations
 
+import atexit
+import hashlib
 import json
 import os
 import queue
@@ -33,6 +35,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Optional
@@ -40,9 +43,9 @@ from typing import Any, Optional
 CLI_PACKAGE = "@aikdna/kdna-cli"
 CORE_PACKAGE = "@aikdna/kdna-core"
 READ_PACKAGE = "@aikdna/kdna-read"
-CLI_VERSION = "0.47.4"
-CORE_VERSION = "0.37.14"
-READ_VERSION = "0.13.8"
+CLI_VERSION = "0.47.5"
+CORE_VERSION = "0.37.15"
+READ_VERSION = "0.13.9"
 
 # The third value is the limit for one-shot exact reads. The pinned CLI sends
 # a catalog-ordered selection through Read; its disclosure budget still applies.
@@ -95,8 +98,9 @@ READ_CHANNELS = (
     "no_body_control",
     "transport_failure",
 )
-READ_MODES = ("catalog", "whole_asset", "exact_selection")
+READ_MODES = ("catalog", "overview", "whole_asset", "exact_selection")
 READ_VIEWS = ("raw", "full", "body")
+BUDGET_STRATEGIES = ("strict", "degrade")
 
 #: Environment keys passed to the CLI. Work credentials are deliberately absent:
 #: the native read/create/source commands need no provider key or Work token.
@@ -302,6 +306,120 @@ def _cli_env(extra_env: Optional[dict[str, str]] = None) -> dict[str, str]:
     return env
 
 
+class _PasswordTransport:
+    """Manage safe password delivery to the CLI via POSIX ``--password-fd`` pipes.
+
+    On POSIX (macOS/Linux), direct ``passphrase`` strings are written into an
+    anonymous ``os.pipe()`` and inherited exclusively via ``pass_fds`` with
+    ``--password-fd <fd>`` — keeping passphrases completely out of ``argv``,
+    process environments (``/proc/<pid>/environ`` / ``ps eww``), and disk.
+    On Windows (where ``pass_fds`` is unavailable), falls back to an isolated
+    ``--password-env`` child environment variable.
+    """
+
+    def __init__(self) -> None:
+        self.flags: list[str] = []
+        self.extra_env: dict[str, str] = {}
+        self._read_fds: list[int] = []
+
+    @property
+    def pass_fds(self) -> tuple[int, ...]:
+        return tuple(self._read_fds)
+
+    def add(
+        self,
+        *,
+        flag_prefix: str = "--password",
+        env_var_default: str = "KDNA_NATIVE_PASSPHRASE",
+        passphrase: Optional[str] = None,
+        password_env: Optional[str] = None,
+        password_file: Optional[str] = None,
+        workspace: Optional[str] = None,
+    ) -> None:
+        provided = sum(
+            1 for value in (passphrase, password_env, password_file) if value is not None
+        )
+        if provided > 1:
+            raise KdnaNativeError(
+                "KDNA_PASSWORD_SOURCE_AMBIGUOUS",
+                "Specify at most one password source (passphrase, password_env, or password_file).",
+            )
+        if passphrase is not None:
+            if not isinstance(passphrase, str) or not passphrase or "\x00" in passphrase:
+                raise KdnaNativeError(
+                    "KDNA_PASSWORD_INVALID",
+                    "Passphrase must be a non-empty string without NUL bytes.",
+                )
+            if os.name != "nt":
+                r_fd, w_fd = os.pipe()
+                try:
+                    # CLI strips one trailing newline on --password-fd; append '\n'
+                    # so even passphrases ending in '\n' round-trip verbatim.
+                    data = (passphrase + "\n").encode("utf-8")
+                    view = memoryview(data)
+                    written = 0
+                    while written < len(data):
+                        written += os.write(w_fd, view[written:])
+                except BaseException:
+                    try:
+                        os.close(r_fd)
+                    except OSError:
+                        pass
+                    raise
+                finally:
+                    try:
+                        os.close(w_fd)
+                    except OSError:
+                        pass
+                self._read_fds.append(r_fd)
+                self.flags.extend([f"{flag_prefix}-fd", str(r_fd)])
+                return
+            self.flags.extend([f"{flag_prefix}-env", env_var_default])
+            self.extra_env[env_var_default] = passphrase
+            return
+        if password_env is not None:
+            if (
+                not isinstance(password_env, str)
+                or not password_env.strip()
+                or password_env.startswith("-")
+                or "\x00" in password_env
+            ):
+                raise KdnaNativeError(
+                    "KDNA_PASSWORD_INVALID",
+                    "password_env must be a valid environment variable name.",
+                )
+            value = os.environ.get(password_env)
+            if value is None:
+                raise KdnaNativeError(
+                    "KDNA_PASSWORD_REQUIRED",
+                    f"Environment variable {password_env} is not set.",
+                )
+            self.flags.extend([f"{flag_prefix}-env", password_env])
+            self.extra_env[password_env] = value
+            return
+        if password_file is not None:
+            try:
+                abs_file = _abs(workspace, password_file)
+            except (ValueError, OSError) as exc:
+                raise KdnaNativeError("KDNA_PATH_INVALID", str(exc)) from exc
+            self.flags.extend([f"{flag_prefix}-file", abs_file])
+
+    def close(self) -> None:
+        fds = list(self._read_fds)
+        self._read_fds.clear()
+        for fd in fds:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    def __enter__(self) -> "_PasswordTransport":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.close()
+
+
 def _password_flags(
     *,
     flag_prefix: str = "--password",
@@ -381,6 +499,7 @@ def _run(
     binding: Optional[dict[str, Any]] = None,
     stdin_text: Optional[str] = None,
     extra_env: Optional[dict[str, str]] = None,
+    pass_fds: tuple[int, ...] = (),
     umask: Optional[int] = None,
     timeout: int = DEFAULT_TIMEOUT,
     max_json_bytes: int = MAX_JSON_BYTES,
@@ -403,6 +522,8 @@ def _run(
         "timeout": timeout,
         "env": _cli_env(extra_env),
     }
+    if pass_fds and os.name != "nt":
+        run_kwargs["pass_fds"] = pass_fds
     if umask is not None and os.name != "nt":
         run_kwargs["umask"] = umask
     try:
@@ -496,21 +617,24 @@ def inspect(
     """
     try:
         abs_asset = _abs(workspace, asset)
-        pw_flags, pw_env = _password_flags(passphrase=passphrase, workspace=workspace)
-    except KdnaNativeError as exc:
-        return exc.as_dict()
     except (ValueError, OSError) as exc:
         return {"ok": False, "error": "KDNA_PATH_INVALID", "message": str(exc)}
-    argv = ["inspect", abs_asset]
-    if metadata:
-        argv.append("--metadata")
-    argv.append("--json")
-    argv.extend(pw_flags)
-    run = _run(
-        argv,
-        extra_env=pw_env or None,
-        timeout=timeout,
-    )
+    with _PasswordTransport() as pw:
+        try:
+            pw.add(passphrase=passphrase, workspace=workspace)
+        except KdnaNativeError as exc:
+            return exc.as_dict()
+        argv = ["inspect", abs_asset]
+        if metadata:
+            argv.append("--metadata")
+        argv.append("--json")
+        argv.extend(pw.flags)
+        run = _run(
+            argv,
+            extra_env=pw.extra_env or None,
+            pass_fds=pw.pass_fds,
+            timeout=timeout,
+        )
     if run.get("ok") is not True:
         return run
     try:
@@ -527,13 +651,20 @@ def inspect(
         }
     status = payload.get("status")
     accepted_statuses = ("metadata_only", "accepted") if metadata else ("accepted",)
+    digests = payload.get("digests")
+    artifact_digest = None
+    if isinstance(digests, dict):
+        digest_a = digests.get("A")
+        if isinstance(digest_a, dict) and isinstance(digest_a.get("observed"), str):
+            artifact_digest = digest_a["observed"]
     out: dict[str, Any] = {
         "ok": status in accepted_statuses and run["exit_code"] == 0,
         "kind": "inspect",
         "status": status,
         "tuple": payload.get("tuple"),
         "asset": payload.get("asset"),
-        "digests": payload.get("digests"),
+        "digests": digests,
+        "artifact_digest": artifact_digest,
         "judgment_count": payload.get("judgment_count"),
         "verification": payload.get("verification"),
         "diagnostics": payload.get("diagnostics"),
@@ -570,16 +701,23 @@ def validate(
     """
     try:
         abs_asset = _abs(workspace, asset)
-        pw_flags, pw_env = _password_flags(passphrase=passphrase, workspace=workspace)
-    except KdnaNativeError as exc:
-        return exc.as_dict()
     except (ValueError, OSError) as exc:
         return {"ok": False, "error": "KDNA_PATH_INVALID", "message": str(exc)}
-    argv = ["validate", abs_asset, "--json"]
-    if system:
-        argv.append("--system")
-    argv.extend(pw_flags)
-    run = _run(argv, extra_env=pw_env or None, timeout=timeout)
+    with _PasswordTransport() as pw:
+        try:
+            pw.add(passphrase=passphrase, workspace=workspace)
+        except KdnaNativeError as exc:
+            return exc.as_dict()
+        argv = ["validate", abs_asset, "--json"]
+        if system:
+            argv.append("--system")
+        argv.extend(pw.flags)
+        run = _run(
+            argv,
+            extra_env=pw.extra_env or None,
+            pass_fds=pw.pass_fds,
+            timeout=timeout,
+        )
     if run.get("ok") is not True:
         return run
     try:
@@ -690,10 +828,48 @@ def project_read(payload: dict[str, Any], exit_code: int, stderr: str = "") -> d
     # 0.47.1) emit structured envelopes without a ``channel`` wrapper.
     if channel is None:
         status = payload.get("status")
+        overview_contract = payload.get("overview")
         compact_contract = payload.get("compact")
         multi_asset_contract = payload.get("multi_asset")
         view_contract = payload.get("view_contract")
         view_name = payload.get("view")
+        attested = payload.get("attested") if isinstance(payload.get("attested"), dict) else None
+        artifact_digest = (
+            payload.get("artifact_digest")
+            if isinstance(payload.get("artifact_digest"), str)
+            else (
+                attested.get("A")
+                if isinstance(attested, dict) and isinstance(attested.get("A"), str)
+                else None
+            )
+        )
+        if isinstance(overview_contract, str) and overview_contract:
+            ok = status in ("ready", "catalog_only") and exit_code == 0
+            result.update(
+                {
+                    "ok": ok,
+                    "kind": "overview",
+                    "overview": overview_contract,
+                    "status": status,
+                    "asset": payload.get("asset"),
+                    "artifact_digest": artifact_digest,
+                    "snapshot_id": payload.get("snapshot_id"),
+                    "attested": attested,
+                    "trust": payload.get("trust"),
+                    "counts": payload.get("counts"),
+                    "sections": payload.get("sections"),
+                    "catalog": payload.get("catalog"),
+                    "boundaries": payload.get("boundaries"),
+                    "conflicts": payload.get("conflicts"),
+                    "misuse": payload.get("misuse"),
+                    "value_order": payload.get("value_order"),
+                    "truncation_diagnostic": payload.get("truncation_diagnostic"),
+                    "payload": payload,
+                }
+            )
+            if exit_code != 0:
+                result["error"] = "KDNA_READ_EXIT_CHANNEL_MISMATCH"
+            return result
         if isinstance(compact_contract, str) and compact_contract:
             ok = status in ("ready", "catalog_only") and exit_code == 0
             result.update(
@@ -705,11 +881,16 @@ def project_read(payload: dict[str, Any], exit_code: int, stderr: str = "") -> d
                     "view": view_name,
                     "status": status,
                     "asset": payload.get("asset"),
+                    "artifact_digest": artifact_digest,
                     "snapshot_id": payload.get("snapshot_id"),
-                    "attested": payload.get("attested"),
+                    "attested": attested,
+                    "trust": payload.get("trust"),
                     "judgments": payload.get("judgments"),
+                    "loaded_judgment_ids": payload.get("loaded_judgment_ids"),
                     "declarations": payload.get("declarations"),
                     "deferred_summary": payload.get("deferred_summary"),
+                    "truncation_diagnostic": payload.get("truncation_diagnostic"),
+                    "budget": payload.get("budget"),
                     "payload": payload,
                 }
             )
@@ -718,10 +899,11 @@ def project_read(payload: dict[str, Any], exit_code: int, stderr: str = "") -> d
             return result
         if isinstance(multi_asset_contract, str) and multi_asset_contract:
             ok = status in ("ready", "catalog_only") and exit_code == 0
+            multi_kind = "multi_overview" if "overview" in multi_asset_contract else "multi_catalog"
             result.update(
                 {
                     "ok": ok,
-                    "kind": "multi_catalog",
+                    "kind": multi_kind,
                     "multi_asset": multi_asset_contract,
                     "status": status,
                     "asset_count": payload.get("asset_count"),
@@ -741,6 +923,12 @@ def project_read(payload: dict[str, Any], exit_code: int, stderr: str = "") -> d
             fingerprint = (
                 payload.get("fingerprint") if isinstance(payload.get("fingerprint"), dict) else {}
             )
+            fp_attested = fingerprint.get("attested") if isinstance(fingerprint.get("attested"), dict) else None
+            fp_digest = (
+                fp_attested.get("A")
+                if isinstance(fp_attested, dict) and isinstance(fp_attested.get("A"), str)
+                else artifact_digest
+            )
             content = payload["content"]
             ok = status in ("ready", "catalog_only") and exit_code == 0
             result.update(
@@ -751,8 +939,9 @@ def project_read(payload: dict[str, Any], exit_code: int, stderr: str = "") -> d
                     "view": view_name,
                     "status": status,
                     "asset": fingerprint.get("asset"),
+                    "artifact_digest": fp_digest,
                     "snapshot_id": fingerprint.get("snapshot_id"),
-                    "attested": fingerprint.get("attested"),
+                    "attested": fp_attested,
                     "fingerprint": fingerprint,
                     "selection": content.get("selected"),
                     "catalog": content.get("catalog"),
@@ -774,6 +963,8 @@ def project_read(payload: dict[str, Any], exit_code: int, stderr: str = "") -> d
                     "error": error,
                     "diagnostic": diagnostic,
                     "detail": payload.get("detail"),
+                    "budget": payload.get("budget"),
+                    "truncation_diagnostic": payload.get("truncation_diagnostic"),
                     "body_bytes": payload.get("body_bytes", 0),
                     "payload": payload,
                 }
@@ -808,6 +999,16 @@ def project_read(payload: dict[str, Any], exit_code: int, stderr: str = "") -> d
         content = envelope.get("content") if isinstance(envelope.get("content"), dict) else {}
         ok = status in ("ready", "catalog_only") and exit_code == 0
         diagnostics = envelope.get("diagnostics") or []
+        envelope_attested = (
+            (envelope.get("receipt") or {}).get("attested")
+            if isinstance(envelope.get("receipt"), dict)
+            else None
+        )
+        envelope_digest = (
+            envelope_attested.get("A")
+            if isinstance(envelope_attested, dict) and isinstance(envelope_attested.get("A"), str)
+            else None
+        )
         result.update(
             {
                 "ok": ok,
@@ -816,6 +1017,7 @@ def project_read(payload: dict[str, Any], exit_code: int, stderr: str = "") -> d
                 "contract": envelope.get("contract"),
                 "tuple": envelope.get("tuple"),
                 "asset": envelope.get("asset"),
+                "artifact_digest": envelope_digest,
                 "snapshot_id": envelope.get("snapshot_id"),
                 "budget": envelope.get("budget"),
                 "diagnostics": diagnostics,
@@ -882,9 +1084,11 @@ def read(
     *,
     selection: Optional[dict[str, Any]] = None,
     section: Optional[str] = None,
+    expand_target: Optional[str] = None,
     assets: Optional[list[str]] = None,
     view: str = "raw",
     compact: bool = False,
+    budget_strategy: Optional[str] = None,
     allow_read: bool = True,
     passphrase: Optional[str] = None,
     workspace: Optional[str] = None,
@@ -895,8 +1099,9 @@ def read(
 
     ``allow_read=True`` (default) passes ``--allow-read`` for explicit authorized reads.
     ``allow_read=False`` omits ``--allow-read`` for non-disclosing read-gate checks.
-    Supports ``--view body``, ``--compact`` (requires ``view="body"``), ``--section``,
-    and multi-asset ``--assets`` via ``assets=[...]`` or ``read_assets(...)``.
+    Supports ``--mode overview`` (``kdna.read.overview/1.0.0``), ``--view body``,
+    ``--compact`` (requires ``view="body"``), ``--budget-strategy strict|degrade``,
+    ``--expand-target <kind>:<id>``, ``--section``, and multi-asset ``--assets``.
     """
     if assets is not None:
         if asset is not None:
@@ -908,8 +1113,11 @@ def read(
         return read_assets(
             assets,
             mode=mode,
+            budget=budget,
             compact=compact,
+            budget_strategy=budget_strategy,
             allow_read=allow_read,
+            passphrase=passphrase,
             workspace=workspace,
             timeout=timeout,
             max_json_bytes=max_json_bytes,
@@ -920,6 +1128,12 @@ def read(
         return {"ok": False, "error": "KDNA_READ_MODE_INVALID", "mode": mode}
     if view not in READ_VIEWS:
         return {"ok": False, "error": "KDNA_READ_VIEW_INVALID", "view": view}
+    if budget_strategy is not None and budget_strategy not in BUDGET_STRATEGIES:
+        return {
+            "ok": False,
+            "error": "KDNA_READ_BUDGET_STRATEGY_INVALID",
+            "budget_strategy": budget_strategy,
+        }
     if compact and view != "body":
         return {
             "ok": False,
@@ -934,7 +1148,29 @@ def read(
         section_args = _section_args(section)
     except KdnaNativeError as exc:
         return exc.as_dict()
-    if mode == "exact_selection":
+    expand_args: list[str] = []
+    if expand_target is not None:
+        if (
+            not isinstance(expand_target, str)
+            or not expand_target.strip()
+            or expand_target.strip().startswith("-")
+            or "\x00" in expand_target
+        ):
+            return {
+                "ok": False,
+                "error": "KDNA_READ_EXPAND_TARGET_INVALID",
+                "message": "expand_target must be a non-empty '<kind>:<id>' string",
+            }
+        if selection is not None or section_args:
+            return {
+                "ok": False,
+                "error": "KDNA_ARGUMENT_CONFLICT",
+                "message": "expand_target cannot be combined with selection or section",
+            }
+        expand_args = ["--expand-target", expand_target.strip()]
+    if expand_args:
+        selection_args = []
+    elif mode == "exact_selection":
         try:
             if selection is not None:
                 selection_args = _selection_args(selection)
@@ -969,32 +1205,38 @@ def read(
 
     try:
         abs_asset = _abs(workspace, asset)
-        pw_flags, pw_env = _password_flags(passphrase=passphrase, workspace=workspace)
-    except KdnaNativeError as exc:
-        return exc.as_dict()
     except (ValueError, OSError) as exc:
         return {"ok": False, "error": "KDNA_PATH_INVALID", "message": str(exc)}
-    argv = [
-        "read",
-        abs_asset,
-        "--mode",
-        mode,
-        "--budget",
-        str(budget),
-    ]
-    if allow_read:
-        argv.append("--allow-read")
-    argv += ["--view", view]
-    if compact:
-        argv.append("--compact")
-    argv += [*section_args, *selection_args, *pw_flags]
-    run = _run(
-        argv,
-        binding=binding,
-        extra_env=pw_env or None,
-        timeout=timeout,
-        max_json_bytes=MAX_JSON_BYTES if max_json_bytes is None else max_json_bytes,
-    )
+    with _PasswordTransport() as pw:
+        try:
+            pw.add(passphrase=passphrase, workspace=workspace)
+        except KdnaNativeError as exc:
+            return exc.as_dict()
+        argv = ["read", abs_asset]
+        if not expand_args:
+            argv += ["--mode", mode]
+        argv += ["--budget", str(budget)]
+        if budget_strategy is not None:
+            argv += ["--budget-strategy", budget_strategy]
+        if allow_read:
+            argv.append("--allow-read")
+        if mode == "overview":
+            argv += ["--format", "json"]
+        else:
+            argv += ["--view", view]
+            if compact:
+                argv.append("--compact")
+            if expand_args:
+                argv += ["--format", "json"]
+        argv += [*expand_args, *section_args, *selection_args, *pw.flags]
+        run = _run(
+            argv,
+            binding=binding,
+            extra_env=pw.extra_env or None,
+            pass_fds=pw.pass_fds,
+            timeout=timeout,
+            max_json_bytes=MAX_JSON_BYTES if max_json_bytes is None else max_json_bytes,
+        )
     if run.get("ok") is not True:
         return run
     try:
@@ -1010,12 +1252,69 @@ def read(
     return projected
 
 
+def overview(
+    asset: str,
+    *,
+    budget: int = 32_000,
+    budget_strategy: str = "degrade",
+    allow_read: bool = True,
+    passphrase: Optional[str] = None,
+    workspace: Optional[str] = None,
+    timeout: int = DEFAULT_TIMEOUT,
+    max_json_bytes: Optional[int] = None,
+) -> dict[str, Any]:
+    """Run ``kdna read <asset> --mode overview --budget-strategy degrade --format json``."""
+    return read(
+        asset,
+        mode="overview",
+        budget=budget,
+        budget_strategy=budget_strategy,
+        allow_read=allow_read,
+        passphrase=passphrase,
+        workspace=workspace,
+        timeout=timeout,
+        max_json_bytes=max_json_bytes,
+    )
+
+
+def expand_target(
+    asset: str,
+    target: str,
+    *,
+    budget: int = 32_000,
+    budget_strategy: str = "degrade",
+    allow_read: bool = True,
+    passphrase: Optional[str] = None,
+    workspace: Optional[str] = None,
+    timeout: int = DEFAULT_TIMEOUT,
+    max_json_bytes: Optional[int] = None,
+) -> dict[str, Any]:
+    """Run ``kdna read <asset> --view body --compact --expand-target <kind>:<id>``."""
+    return read(
+        asset,
+        mode="exact_selection",
+        budget=budget,
+        expand_target=target,
+        view="body",
+        compact=True,
+        budget_strategy=budget_strategy,
+        allow_read=allow_read,
+        passphrase=passphrase,
+        workspace=workspace,
+        timeout=timeout,
+        max_json_bytes=max_json_bytes,
+    )
+
+
 def read_assets(
     assets: list[str],
     *,
     mode: str = "catalog",
+    budget: Optional[int] = None,
     compact: bool = False,
+    budget_strategy: Optional[str] = None,
     allow_read: bool = True,
+    passphrase: Optional[str] = None,
     workspace: Optional[str] = None,
     timeout: int = DEFAULT_TIMEOUT,
     max_json_bytes: Optional[int] = None,
@@ -1027,12 +1326,18 @@ def read_assets(
             "error": "KDNA_READ_ASSETS_INVALID",
             "message": "assets must be a non-empty list of .kdna paths",
         }
-    if mode not in ("catalog",):
+    if mode not in ("catalog", "overview"):
         return {
             "ok": False,
             "error": "KDNA_READ_MODE_INVALID",
-            "message": "multi-asset read supports mode='catalog'",
+            "message": "multi-asset read supports mode='catalog' or mode='overview'",
             "mode": mode,
+        }
+    if budget_strategy is not None and budget_strategy not in BUDGET_STRATEGIES:
+        return {
+            "ok": False,
+            "error": "KDNA_READ_BUDGET_STRATEGY_INVALID",
+            "budget_strategy": budget_strategy,
         }
     abs_assets: list[str] = []
     for item in assets:
@@ -1046,16 +1351,30 @@ def read_assets(
             abs_assets.append(_abs(workspace, item))
         except (ValueError, OSError) as exc:
             return {"ok": False, "error": "KDNA_PATH_INVALID", "message": str(exc)}
-    argv = ["read", "--assets", ",".join(abs_assets), "--mode", mode, "--format", "json"]
-    if allow_read:
-        argv.append("--allow-read")
-    if compact:
-        argv.append("--compact")
-    run = _run(
-        argv,
-        timeout=timeout,
-        max_json_bytes=MAX_JSON_BYTES if max_json_bytes is None else max_json_bytes,
-    )
+    with _PasswordTransport() as pw:
+        try:
+            pw.add(passphrase=passphrase, workspace=workspace)
+        except KdnaNativeError as exc:
+            return exc.as_dict()
+        argv = ["read", "--assets", ",".join(abs_assets), "--mode", mode, "--format", "json"]
+        if budget is not None:
+            if not isinstance(budget, int) or isinstance(budget, bool) or budget <= 0:
+                return {"ok": False, "error": "KDNA_READ_BUDGET_INVALID", "budget": budget}
+            argv += ["--budget", str(budget)]
+        if budget_strategy is not None:
+            argv += ["--budget-strategy", budget_strategy]
+        if allow_read:
+            argv.append("--allow-read")
+        if compact and mode != "overview":
+            argv.append("--compact")
+        argv.extend(pw.flags)
+        run = _run(
+            argv,
+            extra_env=pw.extra_env or None,
+            pass_fds=pw.pass_fds,
+            timeout=timeout,
+            max_json_bytes=MAX_JSON_BYTES if max_json_bytes is None else max_json_bytes,
+        )
     if run.get("ok") is not True:
         return run
     try:
@@ -1136,24 +1455,43 @@ def _request(
 class _SessionProcess:
     """One interactive CLI session with a bounded line reader."""
 
-    def __init__(self, argv: list[str], timeout: int, max_json_bytes: int) -> None:
-        binding = resolve_cli()
+    def __init__(
+        self,
+        argv: list[str],
+        timeout: int,
+        max_json_bytes: int,
+        *,
+        binding: Optional[dict[str, Any]] = None,
+        extra_env: Optional[dict[str, str]] = None,
+        pass_fds: tuple[int, ...] = (),
+    ) -> None:
+        resolved = binding or resolve_cli()
+        self.binding = resolved
+        self.versions = binding_versions(resolved)
         self.timeout = timeout
         self.max_json_bytes = max_json_bytes
         self.total_bytes = 0
+        popen_kwargs: dict[str, Any] = {
+            "stdin": subprocess.PIPE,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "strict",
+            "env": _cli_env(extra_env),
+        }
+        if pass_fds and os.name != "nt":
+            popen_kwargs["pass_fds"] = pass_fds
         self.proc = subprocess.Popen(
-            [binding["node"], binding["js"], *argv],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="strict",
-            env=_cli_env(),
+            [resolved["node"], resolved["js"], *argv],
+            **popen_kwargs,
         )
         self._lines: "queue.Queue[Optional[str]]" = queue.Queue()
         self._reader = threading.Thread(target=self._read, daemon=True)
         self._reader.start()
+
+    def is_alive(self) -> bool:
+        return self.proc.poll() is None
 
     def _read(self) -> None:
         assert self.proc.stdout is not None
@@ -1162,12 +1500,15 @@ class _SessionProcess:
         self._lines.put(None)
 
     def send(self, request: dict[str, Any]) -> None:
-        if self.proc.stdin is None:
+        if self.proc.stdin is None or self.proc.poll() is not None:
             raise KdnaNativeError("KDNA_CLI_SESSION_CLOSED", "session stdin is closed")
-        self.proc.stdin.write(json.dumps(request, ensure_ascii=False) + "\n")
-        self.proc.stdin.flush()
+        try:
+            self.proc.stdin.write(json.dumps(request, ensure_ascii=False) + "\n")
+            self.proc.stdin.flush()
+        except OSError as exc:
+            raise KdnaNativeError("KDNA_CLI_SESSION_CLOSED", str(exc)) from exc
 
-    def receive(self) -> dict[str, Any]:
+    def receive(self, *, reset_byte_counter: bool = False) -> dict[str, Any]:
         try:
             line = self._lines.get(timeout=self.timeout)
         except queue.Empty as exc:
@@ -1176,7 +1517,8 @@ class _SessionProcess:
             ) from exc
         if line is None:
             raise KdnaNativeError("KDNA_CLI_SESSION_CLOSED", "session closed before a result")
-        self.total_bytes += len(line.encode("utf-8"))
+        line_bytes = len(line.encode("utf-8"))
+        self.total_bytes = line_bytes if reset_byte_counter else (self.total_bytes + line_bytes)
         if self.total_bytes > self.max_json_bytes:
             raise KdnaNativeError(
                 "KDNA_CLI_OUTPUT_LIMIT",
@@ -1187,7 +1529,9 @@ class _SessionProcess:
         except KdnaNativeError as exc:
             exc.detail["line"] = line[:500]
             raise
-        return project_read(payload, 0, "")
+        projected = project_read(payload, 0, "")
+        projected["versions"] = self.versions
+        return projected
 
     def close(self) -> dict[str, Any]:
         try:
@@ -1196,13 +1540,16 @@ class _SessionProcess:
         except OSError:
             pass
         try:
-            self.proc.wait(timeout=30)
+            self.proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             self.proc.kill()
             self.proc.wait()
         stderr = ""
         if self.proc.stderr is not None:
-            stderr = self.proc.stderr.read()
+            try:
+                stderr = self.proc.stderr.read()
+            except OSError:
+                stderr = ""
         return {
             "exit_code": self.proc.returncode,
             "stderr": stderr[:MAX_STDERR_BYTES],
@@ -1211,9 +1558,424 @@ class _SessionProcess:
 
     def abort(self) -> None:
         try:
-            self.proc.kill()
+            if self.proc.stdin is not None and not self.proc.stdin.closed:
+                self.proc.stdin.close()
         except OSError:
             pass
+        try:
+            self.proc.kill()
+            self.proc.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
+_CONTRACT_TUPLE_LOCK = threading.Lock()
+_CONTRACT_TUPLE_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
+
+
+def _resolve_contract_tuple(binding: dict[str, Any], *, timeout: int = 30) -> Optional[dict[str, Any]]:
+    """Fetch and cache the CLI's current contract tuple once per (node, cli_js)."""
+    cache_key = (str(binding.get("node") or ""), str(binding.get("js") or ""))
+    with _CONTRACT_TUPLE_LOCK:
+        cached = _CONTRACT_TUPLE_CACHE.get(cache_key)
+        if cached is not None:
+            return dict(cached)
+    run = _run(["doctor", "--json"], binding=binding, timeout=timeout)
+    if run.get("ok") is not True or run.get("exit_code") != 0:
+        return None
+    try:
+        payload = _parse_json(run["stdout"])
+    except KdnaNativeError:
+        return None
+    contract = payload.get("contract") if isinstance(payload, dict) else None
+    tuple_value = contract.get("tuple") if isinstance(contract, dict) else None
+    if not isinstance(tuple_value, dict):
+        return None
+    with _CONTRACT_TUPLE_LOCK:
+        _CONTRACT_TUPLE_CACHE[cache_key] = dict(tuple_value)
+    return dict(tuple_value)
+
+
+class _PooledSessionEntry:
+    def __init__(self, key: tuple[Any, ...], proc: _SessionProcess, tuple_value: dict[str, Any]) -> None:
+        self.key = key
+        self.proc = proc
+        self.tuple_value = tuple_value
+        self.lock = threading.Lock()
+        self.last_used = time.monotonic()
+
+
+class _ReadSessionPool:
+    """Thread-safe pool of warm ``kdna read --session`` processes.
+
+    Eliminates repeated Node.js cold starts across routing, overview, exact
+    selection, and target expansion within a turn or across consecutive turns.
+    Entries automatically invalidate when any underlying ``.kdna`` file's mtime
+    or size changes on disk, and expire after ``idle_ttl_s``.
+    """
+
+    def __init__(self, *, max_sessions: int = 8, idle_ttl_s: float = 120.0) -> None:
+        self._max_sessions = max_sessions
+        self._idle_ttl_s = idle_ttl_s
+        self._pool_lock = threading.Lock()
+        self._entries: dict[tuple[Any, ...], _PooledSessionEntry] = {}
+
+    @staticmethod
+    def _file_fingerprint(abs_path: str) -> tuple[str, int, int]:
+        st = os.stat(abs_path)
+        return (abs_path, int(st.st_mtime_ns), int(st.st_size))
+
+    @staticmethod
+    def _passphrase_tag(passphrase: Optional[str]) -> str:
+        if not passphrase:
+            return ""
+        return hashlib.sha256(passphrase.encode("utf-8")).hexdigest()
+
+    def _evict_expired_locked(self, now_ts: float) -> list[_PooledSessionEntry]:
+        stale: list[_PooledSessionEntry] = []
+        for key, entry in list(self._entries.items()):
+            if (not entry.proc.is_alive()) or (now_ts - entry.last_used > self._idle_ttl_s):
+                stale.append(self._entries.pop(key))
+        while len(self._entries) >= self._max_sessions:
+            oldest_key = min(self._entries, key=lambda k: self._entries[k].last_used)
+            stale.append(self._entries.pop(oldest_key))
+        return stale
+
+    def _spawn(
+        self,
+        *,
+        abs_assets: list[str],
+        view: str,
+        budget_strategy: str,
+        passphrase: Optional[str],
+        binding: dict[str, Any],
+        timeout: int,
+        max_json_bytes: int,
+    ) -> _PooledSessionEntry:
+        tuple_value = _resolve_contract_tuple(binding)
+        if not isinstance(tuple_value, dict):
+            raise KdnaNativeError("KDNA_SESSION_TUPLE_MISSING", "Unable to resolve contract tuple from CLI doctor")
+        with _PasswordTransport() as pw:
+            pw.add(passphrase=passphrase)
+            if len(abs_assets) == 1:
+                argv = ["read", abs_assets[0], "--session", "--allow-read", "--view", view, "--format", "json"]
+            else:
+                argv = [
+                    "read",
+                    "--assets",
+                    ",".join(abs_assets),
+                    "--session",
+                    "--allow-read",
+                    "--view",
+                    view,
+                    "--format",
+                    "json",
+                ]
+            if budget_strategy and (budget_strategy != "degrade" or view == "body"):
+                argv += ["--budget-strategy", budget_strategy]
+            argv.extend(pw.flags)
+            proc = _SessionProcess(
+                argv,
+                timeout,
+                max_json_bytes,
+                binding=binding,
+                extra_env=pw.extra_env or None,
+                pass_fds=pw.pass_fds,
+            )
+        return _PooledSessionEntry((), proc, tuple_value)
+
+    def execute(
+        self,
+        abs_assets: list[str],
+        request_builder,
+        *,
+        view: str = "body",
+        budget_strategy: str = "degrade",
+        passphrase: Optional[str] = None,
+        timeout: int = DEFAULT_TIMEOUT,
+        max_json_bytes: int = MAX_JSON_BYTES,
+    ) -> dict[str, Any]:
+        try:
+            binding = resolve_cli()
+            fingerprints = tuple(self._file_fingerprint(path) for path in abs_assets)
+        except KdnaNativeError as exc:
+            return exc.as_dict()
+        except OSError as exc:
+            return {"ok": False, "error": "KDNA_PATH_INVALID", "message": str(exc)}
+
+        key = (
+            binding["node"],
+            binding["js"],
+            fingerprints,
+            view,
+            budget_strategy,
+            self._passphrase_tag(passphrase),
+        )
+        for attempt in range(2):
+            evicted: list[_PooledSessionEntry] = []
+            with self._pool_lock:
+                entry = self._entries.get(key)
+                if entry is not None and not entry.proc.is_alive():
+                    evicted.append(self._entries.pop(key))
+                    entry = None
+                if entry is None:
+                    evicted.extend(self._evict_expired_locked(time.monotonic()))
+            for dead in evicted:
+                dead.proc.abort()
+
+            if entry is None:
+                try:
+                    new_entry = self._spawn(
+                        abs_assets=abs_assets,
+                        view=view,
+                        budget_strategy=budget_strategy,
+                        passphrase=passphrase,
+                        binding=binding,
+                        timeout=timeout,
+                        max_json_bytes=max_json_bytes,
+                    )
+                except KdnaNativeError as exc:
+                    return exc.as_dict()
+                new_entry.key = key
+                with self._pool_lock:
+                    existing = self._entries.get(key)
+                    if existing is not None and existing.proc.is_alive():
+                        new_entry.proc.abort()
+                        entry = existing
+                    else:
+                        self._entries[key] = new_entry
+                        entry = new_entry
+
+            with entry.lock:
+                entry.last_used = time.monotonic()
+                try:
+                    req = request_builder(entry.tuple_value)
+                    entry.proc.send(req)
+                    result = entry.proc.receive(reset_byte_counter=True)
+                    entry.last_used = time.monotonic()
+                    return result
+                except KdnaNativeError as exc:
+                    with self._pool_lock:
+                        if self._entries.get(key) is entry:
+                            self._entries.pop(key, None)
+                    entry.proc.abort()
+                    if attempt == 0 and exc.code == "KDNA_CLI_SESSION_CLOSED":
+                        continue
+                    return exc.as_dict()
+        return {"ok": False, "error": "KDNA_CLI_SESSION_CLOSED", "message": "persistent session failed"}
+
+    def close_all(self) -> None:
+        with self._pool_lock:
+            entries = list(self._entries.values())
+            self._entries.clear()
+        for entry in entries:
+            entry.proc.abort()
+
+
+_READ_SESSION_POOL = _ReadSessionPool()
+atexit.register(_READ_SESSION_POOL.close_all)
+
+
+def close_read_sessions() -> None:
+    """Terminate all pooled persistent ``kdna read --session`` worker processes."""
+    _READ_SESSION_POOL.close_all()
+
+
+def _normalize_session_assets(
+    assets: str | list[str],
+    workspace: Optional[str],
+) -> list[str]:
+    items = [assets] if isinstance(assets, str) else list(assets or [])
+    if not items:
+        raise KdnaNativeError("KDNA_READ_ASSETS_INVALID", "at least one .kdna asset path is required")
+    resolved: list[str] = []
+    for item in items:
+        if not isinstance(item, str) or not item.strip() or "," in item:
+            raise KdnaNativeError("KDNA_PATH_INVALID", "each asset path must be a non-empty string without ','")
+        try:
+            resolved.append(_abs(workspace, item))
+        except (ValueError, OSError) as exc:
+            raise KdnaNativeError("KDNA_PATH_INVALID", str(exc)) from exc
+    return resolved
+
+
+def session_read_overview(
+    assets: str | list[str],
+    *,
+    budget: int = 32_000,
+    budget_strategy: str = "degrade",
+    asset_id: Optional[str] = None,
+    asset_version: Optional[str] = None,
+    artifact_digest: Optional[str] = None,
+    passphrase: Optional[str] = None,
+    workspace: Optional[str] = None,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict[str, Any]:
+    """Read an asset (or multi-asset) overview over a warm persistent CLI ``--session``."""
+    try:
+        abs_assets = _normalize_session_assets(assets, workspace)
+    except KdnaNativeError as exc:
+        return exc.as_dict()
+
+    def _build(tuple_value: dict[str, Any]) -> dict[str, Any]:
+        req: dict[str, Any] = {
+            "request_id": f"work:{uuid.uuid4()}",
+            "tuple": tuple_value,
+            "mode": "overview",
+            "budget_bytes": budget,
+            "budget_strategy": budget_strategy,
+            "selection": None,
+            "handle": None,
+        }
+        if asset_id:
+            req["asset_id"] = asset_id
+        if asset_version:
+            req["asset_version"] = asset_version
+        if artifact_digest:
+            req["artifact_digest"] = artifact_digest
+        return req
+
+    return _READ_SESSION_POOL.execute(
+        abs_assets,
+        _build,
+        view="body",
+        budget_strategy=budget_strategy,
+        passphrase=passphrase,
+        timeout=timeout,
+    )
+
+
+def session_read_catalog(
+    assets: str | list[str],
+    *,
+    budget: int = 1_000_000,
+    view: str = "body",
+    passphrase: Optional[str] = None,
+    workspace: Optional[str] = None,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict[str, Any]:
+    """Read an asset (or multi-asset) catalog over a warm persistent CLI ``--session``."""
+    try:
+        abs_assets = _normalize_session_assets(assets, workspace)
+    except KdnaNativeError as exc:
+        return exc.as_dict()
+
+    def _build(tuple_value: dict[str, Any]) -> dict[str, Any]:
+        return _request(
+            tuple_value=tuple_value,
+            budget=budget,
+            mode="catalog",
+            selection=None,
+            handle=None,
+        )
+
+    return _READ_SESSION_POOL.execute(
+        abs_assets,
+        _build,
+        view=view,
+        budget_strategy="degrade" if view == "body" else "strict",
+        passphrase=passphrase,
+        timeout=timeout,
+    )
+
+
+def session_read_exact(
+    assets: str | list[str],
+    selection: dict[str, Any],
+    *,
+    budget: int = 64_000,
+    view: str = "body",
+    compact: bool = True,
+    budget_strategy: str = "degrade",
+    artifact_digest: Optional[str] = None,
+    passphrase: Optional[str] = None,
+    workspace: Optional[str] = None,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict[str, Any]:
+    """Read an exact judgment closure over a warm persistent CLI ``--session``."""
+    try:
+        abs_assets = _normalize_session_assets(assets, workspace)
+        _selection_args(selection)
+    except KdnaNativeError as exc:
+        return exc.as_dict()
+
+    def _build(tuple_value: dict[str, Any]) -> dict[str, Any]:
+        req = _request(
+            tuple_value=tuple_value,
+            budget=budget,
+            mode="exact_selection",
+            selection=dict(selection),
+            handle=None,
+        )
+        req["compact"] = compact
+        req["budget_strategy"] = budget_strategy
+        if artifact_digest:
+            req["artifact_digest"] = artifact_digest
+        return req
+
+    return _READ_SESSION_POOL.execute(
+        abs_assets,
+        _build,
+        view=view,
+        budget_strategy=budget_strategy,
+        passphrase=passphrase,
+        timeout=timeout,
+    )
+
+
+def session_expand_target(
+    assets: str | list[str],
+    target: str,
+    *,
+    budget: int = 32_000,
+    budget_strategy: str = "degrade",
+    asset_id: Optional[str] = None,
+    asset_version: Optional[str] = None,
+    artifact_digest: Optional[str] = None,
+    passphrase: Optional[str] = None,
+    workspace: Optional[str] = None,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict[str, Any]:
+    """Expand a specific target (``<kind>:<id>``) over a warm persistent CLI ``--session``."""
+    try:
+        abs_assets = _normalize_session_assets(assets, workspace)
+    except KdnaNativeError as exc:
+        return exc.as_dict()
+    if not isinstance(target, str) or not target.strip() or ":" not in target:
+        return {
+            "ok": False,
+            "error": "KDNA_READ_EXPAND_TARGET_INVALID",
+            "message": "target must be a non-empty '<kind>:<id>' string",
+        }
+
+    def _build(tuple_value: dict[str, Any]) -> dict[str, Any]:
+        req: dict[str, Any] = {
+            "request_id": f"work:{uuid.uuid4()}",
+            "tuple": tuple_value,
+            "mode": "expand",
+            "budget_bytes": budget,
+            "budget_strategy": budget_strategy,
+            "compact": True,
+            "expand_target": target.strip(),
+            "selection": None,
+            "handle": None,
+        }
+        if asset_id:
+            req["asset_id"] = asset_id
+        if asset_version:
+            req["asset_version"] = asset_version
+        if artifact_digest:
+            req["artifact_digest"] = artifact_digest
+        return req
+
+    return _READ_SESSION_POOL.execute(
+        abs_assets,
+        _build,
+        view="body",
+        budget_strategy=budget_strategy,
+        passphrase=passphrase,
+        timeout=timeout,
+    )
 
 
 def session_expand(
@@ -1455,30 +2217,28 @@ def diff(
     try:
         abs_left = _abs(workspace, left)
         abs_right = _abs(workspace, right)
-        pw_flags: list[str] = []
-        pw_env: dict[str, str] = {}
-        for prefix, env_name, secret in (
-            ("--password", "KDNA_NATIVE_PASSPHRASE", passphrase),
-            ("--left-password", "KDNA_NATIVE_LEFT_PASSPHRASE", left_passphrase),
-            ("--right-password", "KDNA_NATIVE_RIGHT_PASSPHRASE", right_passphrase),
-        ):
-            flags, env = _password_flags(
-                flag_prefix=prefix,
-                env_var_default=env_name,
-                passphrase=secret,
-                workspace=workspace,
-            )
-            pw_flags.extend(flags)
-            pw_env.update(env)
-    except KdnaNativeError as exc:
-        return exc.as_dict()
     except (ValueError, OSError) as exc:
         return {"ok": False, "error": "KDNA_PATH_INVALID", "message": str(exc)}
-    argv = ["diff", abs_left, abs_right, "--format", "json"]
-    if verbose:
-        argv.append("--verbose")
-    argv.extend(pw_flags)
-    run = _run(argv, extra_env=pw_env or None, timeout=timeout)
+    with _PasswordTransport() as pw:
+        try:
+            for prefix, env_name, secret in (
+                ("--password", "KDNA_NATIVE_PASSPHRASE", passphrase),
+                ("--left-password", "KDNA_NATIVE_LEFT_PASSPHRASE", left_passphrase),
+                ("--right-password", "KDNA_NATIVE_RIGHT_PASSPHRASE", right_passphrase),
+            ):
+                pw.add(
+                    flag_prefix=prefix,
+                    env_var_default=env_name,
+                    passphrase=secret,
+                    workspace=workspace,
+                )
+        except KdnaNativeError as exc:
+            return exc.as_dict()
+        argv = ["diff", abs_left, abs_right, "--format", "json"]
+        if verbose:
+            argv.append("--verbose")
+        argv.extend(pw.flags)
+        run = _run(argv, extra_env=pw.extra_env or None, pass_fds=pw.pass_fds, timeout=timeout)
     if run.get("ok") is not True:
         return run
     try:
@@ -1521,19 +2281,21 @@ def review(
     try:
         abs_asset = _abs(workspace, asset)
         abs_out = _abs(workspace, output) if output is not None else None
-        pw_flags, pw_env = _password_flags(passphrase=passphrase, workspace=workspace)
-    except KdnaNativeError as exc:
-        return exc.as_dict()
     except (ValueError, OSError) as exc:
         return {"ok": False, "error": "KDNA_PATH_INVALID", "message": str(exc)}
-    argv = ["review", abs_asset]
-    if allow_read:
-        argv.append("--allow-read")
-    argv += ["--format", format]
-    if abs_out is not None:
-        argv += ["--output", abs_out]
-    argv.extend(pw_flags)
-    run = _run(argv, extra_env=pw_env or None, timeout=timeout)
+    with _PasswordTransport() as pw:
+        try:
+            pw.add(passphrase=passphrase, workspace=workspace)
+        except KdnaNativeError as exc:
+            return exc.as_dict()
+        argv = ["review", abs_asset]
+        if allow_read:
+            argv.append("--allow-read")
+        argv += ["--format", format]
+        if abs_out is not None:
+            argv += ["--output", abs_out]
+        argv.extend(pw.flags)
+        run = _run(argv, extra_env=pw.extra_env or None, pass_fds=pw.pass_fds, timeout=timeout)
     if run.get("ok") is not True:
         return run
     if abs_out is not None or format == "json":
@@ -1592,24 +2354,32 @@ def protect(
     try:
         abs_asset = _abs(workspace, asset)
         abs_out = _abs(workspace, output)
-        pw_flags, pw_env = _password_flags(
-            passphrase=passphrase,
-            password_env=password_env,
-            password_file=password_file,
-            workspace=workspace,
-        )
-    except KdnaNativeError as exc:
-        return exc.as_dict()
     except (ValueError, OSError) as exc:
         return {"ok": False, "error": "KDNA_PATH_INVALID", "message": str(exc)}
-    if not pw_flags:
-        return {
-            "ok": False,
-            "error": "KDNA_PASSWORD_REQUIRED",
-            "message": "protect requires passphrase, password_env, or password_file",
-        }
-    argv = ["protect", abs_asset, "--output", abs_out, "--format", "json", *pw_flags]
-    run = _run(argv, extra_env=pw_env or None, umask=0o077, timeout=timeout)
+    with _PasswordTransport() as pw:
+        try:
+            pw.add(
+                passphrase=passphrase,
+                password_env=password_env,
+                password_file=password_file,
+                workspace=workspace,
+            )
+        except KdnaNativeError as exc:
+            return exc.as_dict()
+        if not pw.flags:
+            return {
+                "ok": False,
+                "error": "KDNA_PASSWORD_REQUIRED",
+                "message": "protect requires passphrase, password_env, or password_file",
+            }
+        argv = ["protect", abs_asset, "--output", abs_out, "--format", "json", *pw.flags]
+        run = _run(
+            argv,
+            extra_env=pw.extra_env or None,
+            pass_fds=pw.pass_fds,
+            umask=0o077,
+            timeout=timeout,
+        )
     result = _command_result(run, success_statuses=("saved",))
     if result.get("ok"):
         _enforce_private_file_mode(abs_out)
@@ -1630,24 +2400,32 @@ def unprotect(
     try:
         abs_asset = _abs(workspace, asset)
         abs_out = _abs(workspace, output)
-        pw_flags, pw_env = _password_flags(
-            passphrase=passphrase,
-            password_env=password_env,
-            password_file=password_file,
-            workspace=workspace,
-        )
-    except KdnaNativeError as exc:
-        return exc.as_dict()
     except (ValueError, OSError) as exc:
         return {"ok": False, "error": "KDNA_PATH_INVALID", "message": str(exc)}
-    if not pw_flags:
-        return {
-            "ok": False,
-            "error": "KDNA_PASSWORD_REQUIRED",
-            "message": "unprotect requires passphrase, password_env, or password_file",
-        }
-    argv = ["unprotect", abs_asset, "--output", abs_out, "--format", "json", *pw_flags]
-    run = _run(argv, extra_env=pw_env or None, umask=0o077, timeout=timeout)
+    with _PasswordTransport() as pw:
+        try:
+            pw.add(
+                passphrase=passphrase,
+                password_env=password_env,
+                password_file=password_file,
+                workspace=workspace,
+            )
+        except KdnaNativeError as exc:
+            return exc.as_dict()
+        if not pw.flags:
+            return {
+                "ok": False,
+                "error": "KDNA_PASSWORD_REQUIRED",
+                "message": "unprotect requires passphrase, password_env, or password_file",
+            }
+        argv = ["unprotect", abs_asset, "--output", abs_out, "--format", "json", *pw.flags]
+        run = _run(
+            argv,
+            extra_env=pw.extra_env or None,
+            pass_fds=pw.pass_fds,
+            umask=0o077,
+            timeout=timeout,
+        )
     result = _command_result(run, success_statuses=("saved",))
     if result.get("ok"):
         _enforce_private_file_mode(abs_out)

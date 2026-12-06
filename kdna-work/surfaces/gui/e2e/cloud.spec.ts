@@ -34,7 +34,7 @@ test("local mode offers manual connector setup without an account", async ({ pag
   await expect(modal.getByTestId("managed-connect")).toHaveCount(0);
 });
 
-test("optional KDNA ID sign-out returns to local mode", async ({ page }) => {
+test("optional AIKDNA ID sign-out returns to local mode", async ({ page }) => {
   await seedOptionalIdentity(page);
   await page.goto("/");
   const row = page.getByTestId("account-row");

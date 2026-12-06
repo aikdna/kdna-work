@@ -38,18 +38,15 @@ export interface LocalRecentAssetItem {
   lastOpenedAt: number;
 }
 
+import { resolveTauriInvoke } from "../../tauriBridge";
+
 interface SidecarGlobals {
   __COWORKER_HTTP__?: string;
   __COWORKER_API_TOKEN__?: string;
-  __TAURI__?: {
-    core?: {
-      invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
-    };
-  };
 }
 
 function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
-  const fn = (globalThis as unknown as SidecarGlobals).__TAURI__?.core?.invoke;
+  const fn = resolveTauriInvoke();
   if (typeof fn !== "function") return Promise.resolve(null);
   return fn<T>(cmd, args).catch(() => null);
 }

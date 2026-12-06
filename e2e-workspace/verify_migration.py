@@ -19,11 +19,11 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "vendor" / "kdna-python-sdk"))
 sys.path.insert(0, str(ROOT / "kdna-work"))
 
-from kdna.core import build_checksums, container, pack, validate  # noqa: E402
-from kdna.core import read_layout  # noqa: E402
+from coworker.tools import kdna_legacy_container as container  # noqa: E402
+from coworker.tools import kdna_legacy_container as validate  # noqa: E402
+from coworker.tools.kdna_legacy_container import build_checksums, pack, read_layout  # noqa: E402
 from coworker.tools.kdna_migrate import detect, migrate_file  # noqa: E402
 from coworker.tools import kdna_core  # noqa: E402
 

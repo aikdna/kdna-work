@@ -25,7 +25,7 @@ import pytest
 _TESTS_DIR = Path(__file__).resolve().parent
 _KDNA_WORK_ROOT = _TESTS_DIR.parent  # <checkout>/kdna-work
 _CHECKOUT_ROOT = _KDNA_WORK_ROOT.parent  # <checkout>
-_KDNA_SDK_ROOT = _CHECKOUT_ROOT / "vendor" / "kdna-python-sdk"
+_RETIRED_KDNA_SDK_ROOT = _CHECKOUT_ROOT / "vendor" / "kdna-python-sdk"
 
 
 def _load_guard_module() -> types.ModuleType:
@@ -49,13 +49,10 @@ def test_coworker_resolves_under_this_checkout() -> None:
     )
 
 
-def test_kdna_sdk_resolves_under_this_checkout() -> None:
-    import kdna
-
-    actual = Path(kdna.__file__).resolve()
-    assert _KDNA_SDK_ROOT in actual.parents, (
-        f"`import kdna` resolved to {actual}, which is outside this checkout's "
-        f"vendored SDK ({_KDNA_SDK_ROOT})."
+def test_vendor_kdna_python_sdk_is_retired() -> None:
+    """vendor/kdna-python-sdk was retired in favor of bundled @aikdna/kdna-cli."""
+    assert not _RETIRED_KDNA_SDK_ROOT.exists(), (
+        f"Retired SDK directory still exists: {_RETIRED_KDNA_SDK_ROOT}"
     )
 
 

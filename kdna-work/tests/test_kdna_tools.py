@@ -6,7 +6,7 @@ Tests both:
 
 Runs WITHOUT requiring external CLIs when invoked standalone. Full native
 Container 0.6.0 create/revise/diff/review execution against real
-`@aikdna/kdna-cli@0.47.4` is covered in pytest tests below and in
+`@aikdna/kdna-cli@0.47.5` is covered in pytest tests below and in
 `test_kdna_native_adapter.py` / `test_kdna_authoring.py`.
 
 Usage: python3 tests/test_kdna_tools.py
