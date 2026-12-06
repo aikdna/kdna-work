@@ -83,21 +83,22 @@ describe("Update center — the verdict is never faked", () => {
     injectUpdater(async () => ({ ...CHANNEL, version: newer, body: "notes" }), current);
     render(<UpdateCenter />);
     expect(await screen.findByText(currentLabel)).toBeTruthy();
+    expect(screen.getByTestId("update-channel-card").textContent).not.toContain("stable");
     await clickCheck();
     expect((await screen.findByTestId("update-available")).textContent).toBe(availableLabel);
     expect(await screen.findByTestId("update-install")).toBeTruthy();
     expect(screen.queryByTestId("update-latest")).toBeNull();
   });
 
-  it("a desktop build without a source shows its channel and explains why it cannot check", async () => {
+  it("a desktop build without a source identifies its test channel and explains why it cannot check", async () => {
     const invoke = vi.fn(async (command: string) => {
-      if (command === "current_update_channel") return { ...CHANNEL, feed_url: null };
+      if (command === "current_update_channel") return { ...CHANNEL, channel: "rehearsal", feed_url: null };
       throw "update_channel_unavailable";
     });
     (globalThis as any).__TAURI__ = { core: { invoke } };
     render(<UpdateCenter />);
 
-    expect(await screen.findByText("通道：stable")).toBeTruthy();
+    expect(await screen.findByText("通道：rehearsal")).toBeTruthy();
     await clickCheck();
     expect((await screen.findByTestId("update-channel-unavailable")).textContent).toContain(
       "此版本没有可用的更新源。",

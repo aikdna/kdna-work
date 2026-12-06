@@ -93,9 +93,11 @@ export function UpdateCenter() {
         ) : channel ? (
           <>
             <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-              <span className={FIELD_LABEL}>
-                {t("updates.channel", { channel: channel.channel })}
-              </span>
+              {channel.channel !== "stable" && (
+                <span className={FIELD_LABEL}>
+                  {t("updates.channel", { channel: channel.channel })}
+                </span>
+              )}
               <span className="text-caption text-muted">
                 {updateVersionLabel(t, channel.version, "current")}
               </span>

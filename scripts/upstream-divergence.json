@@ -245,7 +245,7 @@
     "surfaces/gui/src/components/SearchModal.tsx": "12ce3ad92df0e3c4b08eada86c948d2d11d5400597e5137edf1b7d1f47f3cf71",
     "surfaces/gui/src/components/SelectMenu.tsx": "ada44575b253c20d46aba0b1a6d2da812f27999a624f9a87d9d84b548801a93c",
     "surfaces/gui/src/components/SessionIntro.tsx": "b4b4900a1d1c503cd1e6f75a3d00a2bf55739b9796f9b1ccdc753aaf2bae118d",
-    "surfaces/gui/src/components/SettingsView.tsx": "88524e3eb73bd8112af16bf6002d6975403f9c25f8f1fb775d157e9ed0053c48",
+    "surfaces/gui/src/components/SettingsView.tsx": "bf63d9b19dd210b953c03bd85b6cb91c80851a5ea828d749f6fca674033047f6",
     "surfaces/gui/src/components/Sidebar.test.tsx": "7ec097b8c73dd438d06cf49a009f0d705d9d37130323458cffdc4d5c8a98ad14",
     "surfaces/gui/src/components/Sidebar.tsx": "40d8a2a3655bfc30696e41864a0c4238511bb7f4e6640af5cbda9eaf1bec92a9",
     "surfaces/gui/src/components/SkillsTab.test.tsx": "9875678fde034d072f70ef9f82c63f5cc1df7ec9bdcf3d052746c1223482b4c8",

@@ -957,7 +957,9 @@ function AppearanceSection() {
               {updateChannel && (
                 <div className={FIELD_HELP + " flex flex-wrap gap-x-3"}>
                   <span>{updateVersionLabel(t, updateChannel.version, "current")}</span>
-                  <span>{t("updates.channel", { channel: updateChannel.channel })}</span>
+                  {updateChannel.channel !== "stable" && (
+                    <span>{t("updates.channel", { channel: updateChannel.channel })}</span>
+                  )}
                 </div>
               )}
               {/* The raw reason rides along so the failure is never a dead end

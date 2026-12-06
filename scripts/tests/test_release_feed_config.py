@@ -8,7 +8,7 @@ Verifies:
   2. `kdna-work/packaging/build_dmg.sh` passes `bash -n` and verifies the assembled DMG.
      Tauri bundles the original license and attribution resources.
   3. `kdna-work/pyproject.toml`, `tauri.conf.json`, `package.json`, and `Cargo.toml`
-     share the exact same release version (`0.1.2`).
+     share the exact same release version.
   4. `kdna-work/surfaces/gui/src-tauri/Info.plist` parses as valid plist XML with
      zero legacy `OpenWorker` brand residue and uses `KDNA Work`.
   5. Open-source legal files (`LICENSE`, `NOTICE`, `TRADEMARK.md`, `SECURITY.md`,
@@ -187,7 +187,7 @@ def test_release_stages_test_as_an_independent_draft_prerelease():
 
 def test_locally_signed_releases_do_not_trigger_automated_packaging():
     events = yaml.load(RELEASE_YML.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["on"]
-    assert events["push"]["tags"] == ["v*", "!v0.1.2", "!v0.1.3", "!v0.1.4"]
+    assert events["push"]["tags"] == ["v*", "!v0.1.2", "!v0.1.3", "!v0.1.4", "!v0.1.5"]
     assert "workflow_dispatch" in events
 
 

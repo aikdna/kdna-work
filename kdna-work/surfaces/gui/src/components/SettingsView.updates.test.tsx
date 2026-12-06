@@ -52,6 +52,7 @@ describe("Settings ▸ 检查更新 (D30)", () => {
     render(<SettingsView />);
     const updates = within(await screen.findByTestId("settings-update-controls"));
     expect(await updates.findByText("当前预览版 0.1.4")).toBeTruthy();
+    expect(updates.queryByText("通道：stable")).toBeNull();
     fireEvent.click(updates.getByRole("button", { name: "检查更新" }));
     expect(await updates.findByText("发现新版本 1.0.0")).toBeTruthy();
     expect(updates.getByRole("button", { name: "下载并安装" })).toBeTruthy();
@@ -83,10 +84,11 @@ describe("Settings ▸ 检查更新 (D30)", () => {
     expect(updates.queryByRole("button", { name: "下载并安装" })).toBeNull();
   });
 
-  it("a desktop build with no configured source reports the unavailable channel", async () => {
+  it("identifies an independent test channel even when its source is unavailable", async () => {
     (globalThis as any).__TAURI__ = {
       core: {
         invoke: async (command: string) => {
+          if (command === "current_update_channel") return { version: "0.1.4", channel: "rehearsal", feed_url: null };
           if (command === "check_for_update") throw "update_channel_unavailable";
           return null;
         },
@@ -95,6 +97,7 @@ describe("Settings ▸ 检查更新 (D30)", () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({}) }) as Response));
     render(<SettingsView />);
 
+    expect(await screen.findByText("通道：rehearsal")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "检查更新" }));
     expect((await screen.findByTestId("settings-update-unavailable")).textContent).toContain(
       "此版本没有可用的更新源。",
