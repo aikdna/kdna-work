@@ -20,7 +20,7 @@ from html.parser import HTMLParser
 from typing import Any, Callable, Optional
 from urllib.parse import urljoin, urlsplit
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from ..tools.registry import current_tool_execution
 from ..tools.spill import TOOL_OUTPUT_MAX_CHARS

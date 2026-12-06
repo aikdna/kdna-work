@@ -16,7 +16,7 @@ import re
 import time
 from typing import Any, Callable, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from ..secrets import SecretStore
 from .fetch import make_web_fetch_tool

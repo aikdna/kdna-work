@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import aisuite as ai
+from coworker.tools import schema as ai
 from coworker.conversations import ConversationStore
 from coworker.memory import (
     Scope,

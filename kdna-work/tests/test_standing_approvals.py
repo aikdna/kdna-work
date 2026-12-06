@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import time
 
-import aisuite as ai
+from coworker.tools import schema as ai
 import pytest
 
 from coworker.automation import Schedule, ScheduledTask, Scheduler, TaskRun, TaskStore

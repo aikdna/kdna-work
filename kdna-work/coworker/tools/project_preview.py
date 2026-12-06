@@ -14,7 +14,7 @@ from collections import deque
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from ..connectors.browser_automation import _BrowserController, _snapshot, _target_locator
 from ..permissions import current_action_approval

@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kdna-work"))
 
-import aisuite as ai  # noqa: E402
+from coworker.tools import schema as ai  # noqa: E402
 from coworker.engine import TurnEngine  # noqa: E402
 from coworker.events import EventType  # noqa: E402
 from coworker.permissions import PermissionEngine  # noqa: E402

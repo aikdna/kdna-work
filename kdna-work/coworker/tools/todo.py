@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 #: **930 交付完整性（J2 归因 §7-3）**：模型习惯把完成态写成 `"completed"`，而枚举里只有
 #: `"done"` ⇒ `Tool arguments violate enum at todos.0.status` 当场把调用拒掉（05 那趟连拒 4 次、

@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from ..workspace_snapshot import build_safe_git_env, safe_git
 from .files import _root_pairs

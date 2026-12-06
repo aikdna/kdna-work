@@ -58,7 +58,8 @@ jobs:
           "$VPY" -m pip install -e "kdna-work/.[bedrock]" pyinstaller typer tzdata
           "$VPY" -m pip install -e "vendor/kdna-python-sdk[argon2]"
           "$VPY" -m pip install --require-hashes -r kdna-work/packaging/macos-dmg-requirements.txt
-          "$VPY" -c "import aisuite, coworker, kdna"
+          "$VPY" -c "import coworker, kdna"
+          "$VPY" -c "import importlib.util, sys; bad=[m for m in ('playwright','pytest','_pytest') if importlib.util.find_spec(m)]; sys.exit(f'forbidden packages in release venv: {bad}') if bad else None"
 
       - name: npm ci
         working-directory: kdna-work/surfaces/gui
@@ -221,12 +222,12 @@ jobs:
             [ "$http" = "200" ] || { echo "    FAIL upload $name"; exit 1; }
           done
 
-  # Optional Windows release build (off by default until Windows signing is enabled).
+  # Windows x64 installer (unsigned preview on workflow_dispatch; signed on tag when ENABLE_WINDOWS_BUILD=true).
   windows:
     name: Build Windows x64 installer
-    if: ${{ vars.ENABLE_WINDOWS_BUILD == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (vars.ENABLE_WINDOWS_BUILD == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: windows-latest
-    environment: release-signing
+    environment: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'release-signing' || 'release-build' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -254,21 +255,37 @@ jobs:
           & kdna-work/.venv/Scripts/python -m pip install --upgrade pip
           & kdna-work/.venv/Scripts/python -m pip install -e "kdna-work/.[bedrock]" pyinstaller typer tzdata
           & kdna-work/.venv/Scripts/python -m pip install -e "vendor/kdna-python-sdk[argon2]"
+          & kdna-work/.venv/Scripts/python -c "import coworker, kdna"
+          & kdna-work/.venv/Scripts/python -c "import importlib.util, sys; bad=[m for m in ('playwright','pytest','_pytest') if importlib.util.find_spec(m)]; sys.exit(f'forbidden packages in release venv: {bad}') if bad else None"
 
       - name: npm ci
         working-directory: kdna-work/surfaces/gui
         run: npm ci
 
+      - name: Prepare pinned KDNA native runtime (Windows)
+        id: native-runtime
+        shell: pwsh
+        run: |
+          $nativeDir = Join-Path $env:RUNNER_TEMP ("kdna-native-" + [Guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Force -Path $nativeDir | Out-Null
+          $bundle = Join-Path $nativeDir "kdna-native"
+          & kdna-work/.venv/Scripts/python kdna-work/packaging/prepare_kdna_native.py --out $bundle
+          if ($LASTEXITCODE -ne 0) { throw "prepare_kdna_native.py failed (exit $LASTEXITCODE)" }
+          "bundle=$bundle" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
       - name: Build .msi + NSIS .exe (Windows)
         shell: pwsh
         working-directory: kdna-work
         env:
+          COWORKER_KDNA_NATIVE_BUNDLE: ${{ steps.native-runtime.outputs.bundle }}
+          COWORKER_KDNA_NATIVE_REQUIRED: "1"
           KDNAWORK_UPDATE_FEED_BASE_URL: ${{ vars.KDNAWORK_UPDATE_FEED_BASE_URL || '' }}
           KDNAWORK_UPDATE_TEST_FEED_BASE_URL: ${{ vars.KDNAWORK_UPDATE_TEST_FEED_BASE_URL || '' }}
           KDNAWORK_ALLOW_NO_UPDATE_FEED: ${{ vars.KDNAWORK_ALLOW_NO_UPDATE_FEED || '' }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          $isTagRelease = ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -like 'refs/tags/v*')
           if ($env:GITHUB_REF -like 'refs/tags/*-test') {
             $env:KDNAWORK_UPDATE_CHANNEL = 'test'
             Remove-Item Env:KDNAWORK_UPDATE_FEED_BASE_URL -ErrorAction SilentlyContinue
@@ -278,6 +295,10 @@ jobs:
             Remove-Item Env:KDNAWORK_UPDATE_TEST_FEED_BASE_URL -ErrorAction SilentlyContinue
             $feedVariable = 'KDNAWORK_UPDATE_FEED_BASE_URL'
           }
+          if (-not $isTagRelease) {
+            Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
+            Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+          }
           $feed = [Environment]::GetEnvironmentVariable($feedVariable)
           if (-not [string]::IsNullOrWhiteSpace($feed)) {
             $rawFeed = $feed.Trim()
@@ -285,16 +306,16 @@ jobs:
             if (-not [Uri]::TryCreate($rawFeed, [UriKind]::Absolute, [ref]$uri) -or $uri.Scheme -ne 'https' -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or $rawFeed.Contains('?') -or $rawFeed.Contains('#')) {
               throw "$feedVariable must be an HTTPS manifest directory URL without credentials, query, or fragment"
             }
-            if ($env:GITHUB_REF -like 'refs/tags/*' -and -not $env:TAURI_SIGNING_PRIVATE_KEY) {
+            if ($isTagRelease -and -not $env:TAURI_SIGNING_PRIVATE_KEY) {
               throw 'An update feed requires a signed updater artifact.'
             }
-          } elseif ($env:GITHUB_REF -like 'refs/tags/*' -and $env:KDNAWORK_ALLOW_NO_UPDATE_FEED -notin @('1', 'true')) {
+          } elseif ($isTagRelease -and $env:KDNAWORK_ALLOW_NO_UPDATE_FEED -notin @('1', 'true')) {
             throw "$feedVariable is unset for tag release. Configure the corresponding repository variable or opt out with vars.KDNAWORK_ALLOW_NO_UPDATE_FEED=1."
           } else {
             Remove-Item "Env:$feedVariable" -ErrorAction SilentlyContinue
             Write-Warning "$feedVariable is unset — this build will ship with update_channel_unavailable"
           }
-          ./packaging/build_windows.ps1
+          ./packaging/build_windows.ps1 -NativeBundle $env:COWORKER_KDNA_NATIVE_BUNDLE
 
       - name: Stage artifacts (versioned + stable names)
         shell: pwsh
@@ -303,10 +324,14 @@ jobs:
           $bundle = "kdna-work/surfaces/gui/src-tauri/target/release/bundle"
           $installers = @(Get-ChildItem "$bundle/nsis/*.exe"; Get-ChildItem "$bundle/msi/*.msi")
           if ($installers.Count -ne 2) { throw "Expected one EXE and one MSI installer." }
-          foreach ($installer in $installers) {
-            if ((Get-AuthenticodeSignature $installer.FullName).Status -ne 'Valid') {
-              throw "Windows installer requires a valid Authenticode signature."
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -like 'refs/tags/v*') {
+            foreach ($installer in $installers) {
+              if ((Get-AuthenticodeSignature $installer.FullName).Status -ne 'Valid') {
+                throw "Windows installer requires a valid Authenticode signature."
+              }
             }
+          } else {
+            Write-Host "workflow_dispatch preview build: skipping Authenticode signature check."
           }
           Copy-Item "$bundle/nsis/*.exe" out/
           Copy-Item "$bundle/nsis/*.exe" "out/kdna-work-windows-x86_64-setup.exe"
@@ -326,13 +351,181 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+  # Linux x64 AppImage/deb (preview on workflow_dispatch; tag release when ENABLE_LINUX_BUILD=true).
+  linux:
+    name: Build Linux x64 AppImage/deb
+    if: ${{ github.event_name == 'workflow_dispatch' || (vars.ENABLE_LINUX_BUILD == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) }}
+    runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'release-signing' || 'release-build' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: kdna-work/surfaces/gui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: kdna-work/surfaces/gui/src-tauri
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Set up the sidecar venv (kdna-work/.venv)
+        run: |
+          python -m venv kdna-work/.venv
+          VPY=kdna-work/.venv/bin/python
+          "$VPY" -m pip install --upgrade pip
+          "$VPY" -m pip install -e "kdna-work/.[bedrock]" pyinstaller typer tzdata
+          "$VPY" -m pip install -e "vendor/kdna-python-sdk[argon2]"
+          "$VPY" -c "import coworker, kdna"
+          "$VPY" -c "import importlib.util, sys; bad=[m for m in ('playwright','pytest','_pytest') if importlib.util.find_spec(m)]; sys.exit(f'forbidden packages in release venv: {bad}') if bad else None"
+
+      - name: npm ci
+        working-directory: kdna-work/surfaces/gui
+        run: npm ci
+
+      - name: Prepare pinned KDNA native runtime (Linux)
+        id: native-runtime
+        run: |
+          native_dir="$(mktemp -d "$RUNNER_TEMP/kdna-native.XXXXXX")"
+          kdna-work/.venv/bin/python kdna-work/packaging/prepare_kdna_native.py --out "$native_dir/kdna-native"
+          printf 'bundle=%s\n' "$native_dir/kdna-native" >> "$GITHUB_OUTPUT"
+
+      - name: Build .AppImage + .deb (Linux)
+        working-directory: kdna-work
+        env:
+          COWORKER_KDNA_NATIVE_BUNDLE: ${{ steps.native-runtime.outputs.bundle }}
+          COWORKER_KDNA_NATIVE_REQUIRED: "1"
+          KDNAWORK_UPDATE_FEED_BASE_URL: ${{ vars.KDNAWORK_UPDATE_FEED_BASE_URL || '' }}
+          KDNAWORK_UPDATE_TEST_FEED_BASE_URL: ${{ vars.KDNAWORK_UPDATE_TEST_FEED_BASE_URL || '' }}
+          KDNAWORK_ALLOW_NO_UPDATE_FEED: ${{ vars.KDNAWORK_ALLOW_NO_UPDATE_FEED || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF:-}" == refs/tags/*-test ]]; then
+            export KDNAWORK_UPDATE_CHANNEL="test"
+            unset KDNAWORK_UPDATE_FEED_BASE_URL
+            feed_var=KDNAWORK_UPDATE_TEST_FEED_BASE_URL
+          else
+            export KDNAWORK_UPDATE_CHANNEL="${KDNAWORK_UPDATE_CHANNEL:-stable}"
+            unset KDNAWORK_UPDATE_TEST_FEED_BASE_URL
+            feed_var=KDNAWORK_UPDATE_FEED_BASE_URL
+          fi
+          feed=${!feed_var:-}
+          if [[ "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            if [[ -n "$feed" && -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+              echo "::error::An update feed requires a signed updater artifact."
+              exit 1
+            fi
+          else
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          fi
+          if [ -n "$feed" ]; then
+            python3 - "$feed" "$feed_var" <<'PY'
+          import sys
+          from urllib.parse import urlparse
+          raw = (sys.argv[1] or "").strip()
+          p = urlparse(raw)
+          ok = p.scheme == "https" and bool(p.hostname) and p.username is None and p.password is None and not p.query and not p.fragment and "?" not in raw and "#" not in raw
+          if not ok:
+              sys.exit(f"{sys.argv[2]} must be an HTTPS manifest directory URL without credentials, query, or fragment")
+          PY
+            echo "Baking $feed_var (channel=$KDNAWORK_UPDATE_CHANNEL)"
+          elif [[ "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/tags/* ]] && [ "${KDNAWORK_ALLOW_NO_UPDATE_FEED:-}" != "1" ] && [ "${KDNAWORK_ALLOW_NO_UPDATE_FEED:-}" != "true" ]; then
+            echo "::error::$feed_var is unset for tag release ${GITHUB_REF_NAME:-}. Configure the corresponding repository variable or explicitly opt out with vars.KDNAWORK_ALLOW_NO_UPDATE_FEED=1."
+            exit 1
+          else
+            unset "$feed_var"
+            echo "::warning::$feed_var is unset — this build will ship with update_channel_unavailable"
+          fi
+          .venv/bin/pyinstaller --noconfirm --clean \
+            --distpath packaging/dist --workpath packaging/build \
+            packaging/kdna-work-server.spec
+          SIDECAR="surfaces/gui/src-tauri/binaries/sidecar"
+          rm -rf "$SIDECAR"
+          mkdir -p "$(dirname "$SIDECAR")"
+          cp -RL packaging/dist/kdna-work-server "$SIDECAR"
+          for forbidden in playwright pytest _pytest; do
+            if [ -e "$SIDECAR/_internal/$forbidden" ]; then
+              echo "::error::SIDECAR_HYGIENE_FAILED: forbidden _internal/$forbidden present"
+              exit 1
+            fi
+          done
+          NODE_BINS="$(find "$SIDECAR" -type f -name "node" | sort)"
+          NODE_COUNT="$(printf '%s\n' "$NODE_BINS" | grep -c . || true)"
+          if [ "$NODE_COUNT" -ne 1 ] || [ "$NODE_BINS" != "$SIDECAR/_internal/kdna-native/bin/node" ]; then
+            echo "::error::SIDECAR_HYGIENE_FAILED: expected 1 node binary at _internal/kdna-native/bin/node, found $NODE_COUNT"
+            exit 1
+          fi
+          UPDATER_ARGS=()
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            UPDATER_ARGS=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
+          fi
+          cd surfaces/gui
+          npm run tauri build -- --bundles appimage,deb "${UPDATER_ARGS[@]}"
+
+      - name: Stage artifacts (versioned + stable names)
+        run: |
+          mkdir -p out
+          BUNDLE=kdna-work/surfaces/gui/src-tauri/target/release/bundle
+          shopt -s nullglob
+          appimages=("$BUNDLE"/appimage/*.AppImage)
+          debs=("$BUNDLE"/deb/*.deb)
+          [[ "${#appimages[@]}" == 1 ]] || { echo "::error::Expected one Linux AppImage."; exit 1; }
+          [[ "${#debs[@]}" == 1 ]] || { echo "::error::Expected one Linux deb package."; exit 1; }
+          cp "${appimages[0]}" out/
+          cp "${appimages[0]}" out/kdna-work-linux-x86_64.AppImage
+          cp "${debs[0]}" out/
+          cp "${debs[0]}" out/kdna-work-linux-x86_64.deb
+          if [ -f "${appimages[0]}.sig" ]; then
+            cp "${appimages[0]}.sig" out/kdna-work-linux-x86_64.AppImage.sig
+          fi
+          cd out
+          for f in *; do
+            case "$f" in *.sha256) continue ;; esac
+            [ -f "$f" ] && sha256sum "$f" > "$f.sha256"
+          done
+          cd - >/dev/null
+          ls -la out
+
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: out/*
+          if-no-files-found: error
+
   release:
     name: Create draft GitHub Release
     if: >-
       always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
       && needs.build.result == 'success'
       && (needs.windows.result == 'success' || needs.windows.result == 'skipped')
-    needs: [build, windows]
+      && (needs.linux.result == 'success' || needs.linux.result == 'skipped')
+    needs: [build, windows, linux]
     runs-on: ubuntu-latest
     environment: release-signing
     permissions:

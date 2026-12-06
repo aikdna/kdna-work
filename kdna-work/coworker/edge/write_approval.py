@@ -53,7 +53,10 @@ class FileCreateSnapshot:
 
     @staticmethod
     def supports_tool(spec) -> bool:
-        return getattr(getattr(spec, "func", None), "__module__", "") == "aisuite.toolkits.files"
+        return getattr(getattr(spec, "func", None), "__module__", "") in {
+            "coworker.tools.builtin_files",
+            "aisuite.toolkits.files",
+        }
 
     @classmethod
     def capture(cls, permissions, arguments: dict) -> FileCreateSnapshot | None:

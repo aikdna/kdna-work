@@ -17,7 +17,7 @@ from html.parser import HTMLParser
 from typing import Any, Callable, Optional
 from urllib.parse import quote
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from ..secrets import SecretStore
 from ..web.guard import get_checked

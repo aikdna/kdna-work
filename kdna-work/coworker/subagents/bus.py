@@ -205,7 +205,7 @@ def sibling_message_tools(*, agent_id: str, bus_name: str = "default") -> list:
     **没有第二条放行路径**（负向 B 就是钉这一条）。
     """
 
-    import aisuite as ai
+    from coworker.tools import schema as ai
 
     def message_sibling(to: str, body: str) -> dict:
         """Send a short message to a SIBLING subagent (same parent) working in this batch.

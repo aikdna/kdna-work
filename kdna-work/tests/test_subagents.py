@@ -1017,7 +1017,7 @@ def test_bind_steering_bumps_library_use_count(tmp_path):
 
 # -- B5 §5: MCP tools enter a child engine ONLY via an explicit grant ----------
 def _mcp_tool(name):
-    import aisuite as ai
+    from coworker.tools import schema as ai
 
     def _invoke(**kwargs):
         return {"ok": True}

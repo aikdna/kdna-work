@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 import pytest
 from fastapi.testclient import TestClient
 

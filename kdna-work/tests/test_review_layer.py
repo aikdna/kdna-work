@@ -17,7 +17,7 @@ import asyncio
 import time
 from pathlib import Path
 
-import aisuite as ai
+from coworker.tools import schema as ai
 import pytest
 
 from coworker.engine import ApprovalOutcome, PermissionRequest, TurnEngine

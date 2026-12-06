@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from .core import GoalStore
 from .guidance import with_next_actions

@@ -9,7 +9,7 @@ import re
 import threading
 import time
 
-from aisuite.agents import ToolMetadata, tool
+from coworker.tools.schema import ToolMetadata, tool
 
 from ..permissions import Decision, READ_ONLY_MODES
 from ..projects import AssignmentStatus, ProjectError, TaskStatus

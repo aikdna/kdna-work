@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import time
 
-import aisuite as ai
+from coworker.tools import schema as ai
 from fastapi.testclient import TestClient
 
 from coworker.engine import TurnEngine

@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional, TextIO
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 _IS_WINDOWS = sys.platform == "win32"
 

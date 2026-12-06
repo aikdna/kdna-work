@@ -34,7 +34,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from .. import usage as usage_meter
 from ..engine import TurnEngine

@@ -95,17 +95,29 @@ def test_release_workflow_yaml_forwards_and_guards_update_feed():
 
     build_job = parsed["jobs"]["build"]
     win_job = parsed["jobs"]["windows"]
+    linux_job = parsed["jobs"]["linux"]
     release_job = parsed["jobs"]["release"]
-    assert "'release-signing' || 'release-build'" in build_job["environment"]
+    assert "import aisuite" not in raw
+    for job in (build_job, win_job, linux_job):
+        assert "'release-signing' || 'release-build'" in job["environment"]
+    assert "workflow_dispatch" in str(win_job.get("if") or "")
+    assert "workflow_dispatch" in str(linux_job.get("if") or "")
     assert release_job.get("environment") == "release-signing"
     assert release_job.get("permissions") == {"contents": "write"}
     assert "${{ github.repository }}" in str((release_job.get("env") or {}).get("RELEASE_REPO", ""))
 
     mac_step = next(s for s in build_job["steps"] if s.get("name") == "Build .dmg (macOS)")
     win_step = next(s for s in win_job["steps"] if s.get("name") == "Build .msi + NSIS .exe (Windows)")
+    linux_step = next(s for s in linux_job["steps"] if s.get("name") == "Build .AppImage + .deb (Linux)")
 
-    for step in (mac_step, win_step):
+    win_native = next(s for s in win_job["steps"] if s.get("name") == "Prepare pinned KDNA native runtime (Windows)")
+    linux_native = next(s for s in linux_job["steps"] if s.get("name") == "Prepare pinned KDNA native runtime (Linux)")
+    assert "prepare_kdna_native.py" in str(win_native.get("run") or "")
+    assert "prepare_kdna_native.py" in str(linux_native.get("run") or "")
+
+    for step in (mac_step, win_step, linux_step):
         env = step.get("env") or {}
+        assert "COWORKER_KDNA_NATIVE_BUNDLE" in env
         for variable in ("KDNAWORK_UPDATE_FEED_BASE_URL", "KDNAWORK_UPDATE_TEST_FEED_BASE_URL"):
             assert f"vars.{variable}" in env[variable]
         assert "KDNAWORK_ALLOW_NO_UPDATE_FEED" in env
@@ -115,9 +127,10 @@ def test_release_workflow_yaml_forwards_and_guards_update_feed():
         assert "refs/tags/" in run_script
     assert '"?" not in raw and "#" not in raw' in str(mac_step.get("run") or "")
     assert "Tag releases require Apple notarization credentials" in mac_step["run"]
+    assert "SIDECAR_HYGIENE_FAILED" in str(linux_step.get("run") or "")
     stage = next(s for s in build_job["steps"] if s.get("name") == "Stage artifacts (versioned + stable names)")
     assert 'xcrun stapler validate "${installers[0]}"' in stage["run"]
-    assert set(release_job["needs"]) == {"build", "windows"}
+    assert set(release_job["needs"]) == {"build", "windows", "linux"}
 
 
 @pytest.mark.parametrize(

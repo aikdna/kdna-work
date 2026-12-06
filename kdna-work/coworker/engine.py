@@ -6622,7 +6622,7 @@ class TurnEngine:
                 spec = self.registry.get(tool_call.name)
                 roots = [root for root, writable in self.permissions.resolved_roots()
                          if target.is_relative_to(root)]
-                if (spec is None or spec.func.__module__ != "aisuite.toolkits.files" or not roots
+                if (spec is None or spec.func.__module__ not in {"coworker.tools.builtin_files", "aisuite.toolkits.files"} or not roots
                         or max(roots, key=lambda root: len(root.parts)) not in self.permissions.writable_roots()):
                     return {"error": "The reviewed file is no longer writable."}, "refused"
                 with process_path_lock(target):
@@ -7512,7 +7512,7 @@ class TurnEngine:
         spec = self.registry.get(tool_call.name) if tool_call.name == "list_files" else None
         empty_listing = (
             status == "ok" and type(result) is list and not result
-            and spec is not None and spec.func.__module__ == "aisuite.toolkits.files"
+            and spec is not None and spec.func.__module__ in {"coworker.tools.builtin_files", "aisuite.toolkits.files"}
             and (tool_call.arguments or {}) in ({}, {"path": "."})
         )
         if not empty_listing:

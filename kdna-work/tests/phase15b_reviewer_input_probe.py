@@ -117,7 +117,7 @@ def _is_review_request(messages: Any) -> bool:
 
 def _build(tmp_path: Path, provider: Any, *, mode: Any = None) -> Any:
     """The real engine the product runs, with a capture stub in the provider slot."""
-    import aisuite as ai
+    from coworker.tools import schema as ai
 
     from coworker.engine import TurnEngine
     from coworker.permissions import Mode, PermissionEngine

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from .models import Schedule, ScheduledTask, grant_entries
 from .store import TaskStore

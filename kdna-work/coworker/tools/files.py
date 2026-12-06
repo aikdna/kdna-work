@@ -23,7 +23,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 _DEFAULT_MAX_LINES = 2000
 _MAX_LINE_CHARS = 500

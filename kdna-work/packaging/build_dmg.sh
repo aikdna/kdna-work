@@ -19,7 +19,7 @@
 #       .venv/bin/pip install -e '../vendor/kdna-python-sdk[argon2]'
 #     `typer` is needed only at BUILD time: PyInstaller walks the `mcp` package and
 #     `mcp.cli` calls sys.exit() at import if typer is absent, which aborts the freeze.
-#     (aisuite installs like any other dependency — git-pinned in pyproject.toml.)
+#     (All runtime tool schemas are inlined under coworker.tools; zero git dependencies.)
 #
 # SIGNING: set APPLE_SIGNING_IDENTITY to a "Developer ID Application: … (TEAMID)" identity and
 # `tauri build` signs the app and bundled sidecar with it. Builds without a

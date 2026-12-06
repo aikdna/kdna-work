@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from .agents.base import AgentContext
 from .risk import RiskClass

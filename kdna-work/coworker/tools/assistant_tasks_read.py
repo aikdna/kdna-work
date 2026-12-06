@@ -5,7 +5,7 @@ registration, not a mutable engine's future lease; old callbacks remain expired.
 """
 from __future__ import annotations
 
-from aisuite.agents import ToolMetadata, tool
+from coworker.tools.schema import ToolMetadata, tool
 
 from ..assistant_access import request_lease
 from ..super_assistant import AssistantIdentityError, authenticated_subject

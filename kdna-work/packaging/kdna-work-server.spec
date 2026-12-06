@@ -5,8 +5,8 @@ One-DIR bundle (exe + `_internal/` support folder) shipped via Tauri's `resource
 It used to be a onefile binary in the externalBin slot, but onefile self-extracts its whole
 archive to a temp dir on EVERY launch — 6-7s of "Starting coworker…" splash (measured; the
 actual Python import is ~0.5s). The wrinkles handled here:
-  - aisuite is a regular pip dependency (git-pinned in pyproject.toml); collect coworker +
-    aisuite submodules from the venv.
+  - Tool schema / toolkit helpers are inlined under `coworker.tools`; collect coworker
+    submodules directly from the clean venv (no external git-pinned `aisuite` dependency).
   - uvicorn loads its protocol/lifespan impls dynamically → collect_all.
   - certifi's CA bundle must ship for TLS (OpenAI, web search, Feishu/Telegram/Slack).
   - Telegram two-way long-polling uses our pure-`httpx` `coworker.connectors.telegram_poll`
@@ -102,7 +102,7 @@ for pkg in ("kdna",):
     binaries += b
     hiddenimports += h
 
-for pkg in ("coworker", "aisuite", "mcp", "ddgs", "croniter", "docstring_parser"):
+for pkg in ("coworker", "mcp", "ddgs", "croniter", "docstring_parser"):
     hiddenimports += collect_submodules(pkg)
 
 if not INCLUDE_EXPERIMENTAL:

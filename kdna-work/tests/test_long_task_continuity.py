@@ -465,7 +465,7 @@ class ContinuityProvider(ProviderClient):
 
 
 def test_real_session_continuity_through_two_compactions_stop_and_rebuild(tmp_path):
-    from aisuite.agents import ToolMetadata
+    from coworker.tools.schema import ToolMetadata
 
     from coworker.server.manager import SessionManager
 

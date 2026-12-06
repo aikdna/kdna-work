@@ -228,7 +228,7 @@ def search_tool_spec(registry: Any, loaded: set[str]):
 def directory_tools(registry: Any, loaded: set[str], *, budget_tokens: int = DEFAULT_DIRECTORY_BUDGET_TOKENS):
     """**(c) 永远可调的搜索**：`search_tools(query)` ⇒ 命中工具的**名字＋描述＋完整签名**，并装进本会话。"""
 
-    import aisuite as ai
+    from coworker.tools import schema as ai
 
     return [
         ai.tool(

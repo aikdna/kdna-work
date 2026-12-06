@@ -13,6 +13,7 @@ independent of whatever Tauri names the bundles internally):
     kdna-work-macos-aarch64.app.tar.gz(.sig)   -> platforms["darwin-aarch64"]
     kdna-work-macos-x86_64.app.tar.gz(.sig)    -> platforms["darwin-x86_64"]
     kdna-work-windows-x86_64-setup.exe(.sig)   -> platforms["windows-x86_64"]
+    kdna-work-linux-x86_64.AppImage(.sig)      -> platforms["linux-x86_64"]
 
 URLs point at the TAG-pinned GitHub download path (releases/download/<tag>/<asset>),
 never at `latest/` — a manifest must reference exactly the artifacts it shipped
@@ -42,6 +43,7 @@ ARTIFACTS = {
     "kdna-work-macos-aarch64.app.tar.gz": "darwin-aarch64",
     "kdna-work-macos-x86_64.app.tar.gz": "darwin-x86_64",
     "kdna-work-windows-x86_64-setup.exe": "windows-x86_64",
+    "kdna-work-linux-x86_64.AppImage": "linux-x86_64",
 }
 
 

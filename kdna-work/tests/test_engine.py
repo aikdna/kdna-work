@@ -7,7 +7,7 @@ from copy import deepcopy
 import threading
 import time
 
-import aisuite as ai
+from coworker.tools import schema as ai
 import pytest
 from coworker.engine import ApprovalOutcome, PermissionRequest, TurnEngine
 from coworker.events import EventType

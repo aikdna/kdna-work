@@ -1,6 +1,6 @@
 import asyncio
 
-import aisuite as ai
+from coworker.tools import schema as ai
 
 from coworker.engine import ApprovalOutcome, TurnEngine
 from coworker.events import EventType

@@ -66,7 +66,7 @@ class ScriptedProvider(ProviderClient):
 
 
 def _low_metadata():
-    from aisuite.agents import ToolMetadata
+    from coworker.tools.schema import ToolMetadata
 
     return ToolMetadata(category="search", risk_level="low", requires_approval=False)
 
@@ -230,7 +230,7 @@ def test_current_time_is_a_registered_tool(tmp_path):
 def test_current_time_tool_reads_an_injected_clock():
     from coworker.tools.clock import current_time_tool
 
-    import aisuite as ai
+    from coworker.tools import schema as ai
 
     fixed = datetime(2026, 9, 19, 10, 30, 0, tzinfo=timezone.utc)
     registry = ToolRegistry()

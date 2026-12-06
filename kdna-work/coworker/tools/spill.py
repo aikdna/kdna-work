@@ -172,7 +172,7 @@ def read_spilled(
 def spill_tools(root: str | Path) -> list:
     """`read_tool_output` —— 取回那一件（**只在开了外溢的会话里注册**）。"""
 
-    import aisuite as ai
+    from coworker.tools import schema as ai
 
     def read_tool_output(locator: str, start: int = 0, max_chars: int = 20000) -> dict:
         """Read back a tool result that was spilled to disk. Pass the exact `locator` string from

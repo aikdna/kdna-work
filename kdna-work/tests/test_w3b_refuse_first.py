@@ -21,7 +21,7 @@ import hashlib
 import socket
 from types import SimpleNamespace
 
-import aisuite as ai
+from coworker.tools import schema as ai
 import pytest
 
 from coworker.mcp import build_callables, tool_name
