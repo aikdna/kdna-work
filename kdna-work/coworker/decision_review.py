@@ -89,7 +89,11 @@ _REPAIR_PROMPT = (
     "cannot be confirmed. Use only the listed block IDs."
 )
 _NEUTRAL_ESTIMATE = re.compile(
-    r"\b(?:estimate|estimates|estimated|approximate|budget)\b|预算|预估|估[算计]|测算|预留|大概|参考金额",
+    r"\b(?:estimate|estimates|estimated|approximate|budget)\b|预算|预估|估[算计]|测算|预留|大概|参考金额|参考\s*(?:约\s*)?(?:[$¥￥€£]|\d)",
+    re.IGNORECASE,
+)
+_LIVE_PRICE_DISCLAIMER = re.compile(
+    r"(?:波动大|实时出票价|实时报价|购票平台实时|\bcheck (?:live|current) prices?\b)",
     re.IGNORECASE,
 )
 _PUBLISHED_AMOUNT = re.compile(
@@ -128,6 +132,7 @@ _ADDITIONAL_ACCESS = re.compile(
 )
 _NAMED_TITLE = re.compile(r"《([^《》\n]{1,90})》")
 _DISCOUNT = re.compile(OFFER_RATE)
+_ZH_DIGIT = str.maketrans("一二三四五六七八九", "123456789")
 _DISCOUNT_CLAIM = re.compile(r"discount|\boff\b|折扣|优惠|[一二三四五六七八九十\d]+\s*折", re.I)
 _LIMITED_STOCK = re.compile(r"限量|少量余票|售完即止|数量有限|limited (?:quantity|stock)|while supplies last", re.I)
 _WHILE_AVAILABLE = re.compile(r"限量|余票|售完|售罄|有票|有余位|查.*票|能买到|available|availability|sold out|limited", re.I)
@@ -363,6 +368,10 @@ def _is_budget_estimate(block: DecisionBlock) -> bool:
     if (row and (_PUBLISHED_AMOUNT.search(row) or _DISCOUNT_CLAIM.search(row))
             and not _NEUTRAL_ESTIMATE.search(f"{block.text}\n{row}")):
         return False
+    if (block.column and _LIVE_PRICE_DISCLAIMER.search(block.text)
+            and not re.search(r"\d", block.text) and not _PUBLISHED_AMOUNT.search(block.text)
+            and not _DISCOUNT_CLAIM.search(block.text)):
+        return True
     return bool(_NEUTRAL_ESTIMATE.search(f"{block.text}\n{section}\n{block.column}") and re.search(r"\d", block.text)
                 and not _PUBLISHED_AMOUNT.search(f"{block.text}\n{block.column}")
                 and not _EXTERNAL_RULE.search(block.text) and not _DISCOUNT_CLAIM.search(block.text))
@@ -538,8 +547,8 @@ def _checked_references(
     if _amount_or_eligibility_conflict(claim, quotes, column=column, allow_bare_number=bool(column)):
         return None, "", "amount_or_eligibility_mismatch"
     if _DISCOUNT_CLAIM.search(claim):
-        discount_terms = {match.replace(" ", "") for match in _DISCOUNT.findall(claim)}
-        quoted_terms = {match.replace(" ", "") for match in _DISCOUNT.findall(quotes)}
+        discount_terms = {match.replace(" ", "").translate(_ZH_DIGIT) for match in _DISCOUNT.findall(claim)}
+        quoted_terms = {match.replace(" ", "").translate(_ZH_DIGIT) for match in _DISCOUNT.findall(quotes)}
         if discount_terms - quoted_terms:
             return None, "", "discount_not_in_quote"
     if (any(_LIMITED_STOCK.search(source.text) for source in checked_sources)
@@ -614,12 +623,16 @@ def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
     if draft.has_unreadable_artifact or (not verified and (unchecked or all_omitted)):
         return CheckedDraft({}, (), len(required), 0, False, issue="required_checks_unavailable")
     # A missing citation cannot turn into advice. Leave the checked material in place.
+    chinese = bool(_LANGUAGE_ZH.search(draft.request))
     for key in unchecked:
         block = blocks[key]
         match = _QUALIFIED_TITLE.fullmatch(block.text)
         title = match["title"].strip() if match else ""
-        replacements[key] = (title if title and not _TITLE_ACTION.search(title)
-                             and not _needs_evidence(title, label=True) else "")
+        fallback = (title if title and not _TITLE_ACTION.search(title)
+                    and not _needs_evidence(title, label=True) else "")
+        if not fallback and block.column and not block.label and not block.row_label:
+            fallback = "以官方当日公示为准" if (chinese or _LANGUAGE_ZH.search(block.text)) else "Check operator site"
+        replacements[key] = fallback
     return CheckedDraft(replacements, tuple(citations.values()), pending + len(unchecked), verified, True,
                         evidence, "unchecked_blocks_omitted" if unchecked else "", frozenset(unchecked),
                         {key: reasons[key] for key in unchecked if key in reasons})

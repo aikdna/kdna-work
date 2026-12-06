@@ -573,3 +573,27 @@ def test_revised_surface_strips_secondary_reference_links_and_keeps_primary_link
     assert "official.example/visit" in revised
     assert "wikipedia.org" not in revised
     assert "<li></li>" not in revised
+
+
+def test_chinese_and_arabic_discount_numerals_match_and_unchecked_table_cells_do_not_blank():
+    page = surface_from_text(
+        "<table><thead><tr><th>场馆</th><th>票务说明</th></tr></thead><tbody>"
+        "<tr><td>浦东美术馆</td><td>17:00 后入场享夜场票 8 折优惠（限量发售，出发前先查余票，售罄改逛外滩）。</td></tr>"
+        "<tr><td>当代馆</td><td>5楼《未知特展》免费</td></tr>"
+        "<tr><td>往返机票</td><td>临近明天出发波动大，请以购票平台实时出票价为准</td></tr>"
+        "</tbody></table>",
+        prefix="T-", path="table.html",
+    )
+    map_src = SourceRead("S1", "https://museum.example/ticketing",
+                         "17:00后夜场票已享八折优惠；指定日票限量发售，售完即止。")
+    draft = ReviewDraft("核实上海行程与票务。", (page,), {"S1": map_src})
+    map_block = next(b for b in page.blocks if "8 折优惠" in b.text)
+    checked = verify_review(json.dumps({"checks": [{
+        "id": map_block.id, "status": "verified", "source_id": "S1", "quote": map_src.text,
+    }]}), draft)
+    assert checked.complete
+    revised = revised_surface(page, checked)
+    assert "8 折优惠" in revised
+    assert "<td></td>" not in revised
+    assert "以官方当日公示为准" in revised
+    assert "临近明天出发波动大" in revised

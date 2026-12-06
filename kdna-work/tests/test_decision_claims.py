@@ -203,3 +203,17 @@ def test_recurring_daily_clock_ranges_require_check():
     )
     blocks = collect_blocks(page, html=True, prefix="h-")
     assert [block.text for block in blocks if block.requires_check] == ["馆内咖啡厅/书店/餐厅每天 10:00–22:00。"]
+
+
+def test_travel_date_meta_headings_and_primary_source_lists_stay_unflagged():
+    page = (
+        "<div class='meta-box'><span>出行日期</span><span>2026.12.7(周一)—12.9(周三)</span></div>"
+        "<div class='day'>12月9日（周三 · 返程）</div>"
+        "<h3>文博场馆周一/周二闭馆日避坑表</h3>"
+        "<h2>Day 2｜12月8日（周二）：海派梧桐 Citywalk · 历史/艺术免费展 · 豫园灯火</h2>"
+        "<h2>信息核实来源</h2>"
+        "<ul><li>上海博物馆（开放/闭馆/免预约说明）："
+        "<a href='https://www.shanghaimuseum.net/visit'>上海博物馆官网</a></li></ul>"
+    )
+    blocks = collect_blocks(page, html=True, prefix="u-")
+    assert [block.text for block in blocks if block.requires_check] == []

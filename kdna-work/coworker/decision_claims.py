@@ -77,9 +77,11 @@ _TERM = re.compile(
 )
 _FEE_CELL = re.compile(r"(?:free|complimentary|\d[\d,.]*(?:\s*[-–—至]\s*\d[\d,.]*)?)", re.IGNORECASE)
 _DATE_LABEL = re.compile(
-    r"(?:[^。！？；|｜·：:\n]{0,38}(?:出发|行程|日期|travel dates?|departure)\s*[·|｜：:]\s*)?"
-    r"[\d\s年月日号周星期礼拜一二三四五六七八九十天()（）/.,–—至到-]+", re.IGNORECASE,
+    r"(?:[^。！？；|｜·：:\n]{0,38}(?:出行日期|出发日期|出发|行程|日期|travel dates?|departure)\s*[·|｜：:\s]*)?"
+    r"[\d\s年月日号周星期礼拜一二三四五六七八九十天返程出发抵达启程()（）/.,·–—至到-]+", re.IGNORECASE,
 )
+_CLOSED_DAY_TOPIC = re.compile(r"[开闭休][馆园]日")
+_SOURCE_SECTION = re.compile(r"来源|参考资料|核实来源|\bsources?\b|\breferences?\b", re.IGNORECASE)
 _OPERATIVE_TERMS = re.compile(
     r"\b(?:must|required|only|cannot|paid|not allowed|deadline)\b|必须|仅限|需凭|须|不可|要先|免预约|截止",
     re.IGNORECASE,
@@ -120,12 +122,20 @@ _PRICE_RANGE = re.compile(
 )
 
 
+_NUMERIC_PRICE = re.compile(
+    r"[$¥￥€£]\s*\d|\b(?:USD|CNY|RMB|EUR|GBP|HKD|JPY)\s*\d"
+    r"|(?<!\w)\d[\d,.]*\s*(?:dollars?|euros?|pounds?)\b|\d\s*[万千百]?(?:元|块钱|美元|欧元)",
+    re.IGNORECASE,
+)
+
+
 def _needs_evidence(text: str, context: str = "", *, label: bool = False) -> bool:
     access = _ACCESS.search(text)
     if label or len(text) < 48 and text.endswith((":", "：")):
-        fixed_label_price = bool(_PRICE.search(text) and not _PRICE_RANGE.search(text)
-                                 and not _BUDGET_HEADING.search(text))
-        return bool(_ACCESS_RULE.search(text) or _OFFER.search(text) or fixed_label_price
+        fixed_label_price = bool(_NUMERIC_PRICE.search(text)
+                                 and not _PRICE_RANGE.search(text) and not _BUDGET_HEADING.search(text))
+        access_rule = bool(_ACCESS_RULE.search(text) and not _CLOSED_DAY_TOPIC.search(text))
+        return bool(access_rule or _OFFER.search(text) or fixed_label_price
                     or access and _PRICE.search(text)
                     or _OPERATIVE_TERMS.search(text) and (access or _REFUND.search(text) or _COST.search(text)))
     access_context = bool(_ACCESS.search(context))
@@ -200,10 +210,13 @@ class _VisibleBlocks(HTMLParser):
         if content:
             raw = self.source[start:end]
             label = bool(self.heading_tag or self.table_header or self.nav_depth)
+            source_citation = bool(not label and _SOURCE_SECTION.search(context)
+                                   and re.search(r"""<a\b[^>]*\bhref\s*=\s*["']https?://""", raw, re.IGNORECASE))
             self.blocks.append(DecisionBlock(
                 f"{self.prefix}{len(self.blocks) + 1}", content,
                 start + len(raw) - len(raw.lstrip()), end - (len(raw) - len(raw.rstrip())),
-                False if self.nav_depth else _needs_evidence(content, context, label=label), context, label,
+                False if (self.nav_depth or source_citation) else _needs_evidence(content, context, label=label),
+                context, label,
             ))
 
     def _boundary(self, start: int, end: int) -> None:
