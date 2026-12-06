@@ -105,7 +105,7 @@
     "packaging/make_update_manifest.py": "8c5062d4647a332b76bf57f0c31f4832a2cbaf263ecf5c7a18a5ee6977bc96c9",
     "packaging/server_entry.py": "005929d31c6debcb71eb07b2797573e19bd3f4968221dab3a1b3e563832467c1",
     "packaging/setup_dev_env.sh": "e8b4cd9d2181011b8ef92644a1334250cecbd8fa7819861f72b974cba8c676cb",
-    "pyproject.toml": "c67e4892376a8c7d05a721eb9b3936bd65407ae5703e9296911d01cd0577132f",
+    "pyproject.toml": "bc374580e52fd55cfdb5a171fbdd90e119a7d4d48fcf1369c4badaf78c52ca65",
     "stt/Cargo.lock": "769e65d4bb51e37226236b8318b2bebc1e78c2e1e26df65f7e5ec301dbacdb3a",
     "stt/Cargo.toml": "606e5527b386934e3d85afe5340c118a4fe7c85fb486293063ec73fb1f88324e",
     "stt/src/lib.rs": "7e0ce1e5a1869f63e794579c82aa2b97f2dd06570a0635eda468f933f363190c",
