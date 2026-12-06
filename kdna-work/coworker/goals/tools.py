@@ -391,7 +391,8 @@ _EMIT_RESULT_SCHEMA = {
 
 def goal_tools(store: GoalStore, library: Any = None,
                runner: Any = None,
-               message_sink: Optional[Callable[[dict[str, Any]], None]] = None
+               message_sink: Optional[Callable[[dict[str, Any]], None]] = None,
+               executor: Any = None,
                ) -> list[Callable[..., Any]]:
     """Build the agent-facing goal tools over ``store``. ``library`` is the B2
     KdnaLibrary used by the seventh-element recommendation (optional so the tools
@@ -522,7 +523,8 @@ def goal_tools(store: GoalStore, library: Any = None,
         from .executor import execute_goal as _execute
 
         return _execute(store=store, runner=runner, goal_id=goal_id,
-                        packages=packages, verify_command=verify_command)
+                        packages=packages, verify_command=verify_command,
+                        executor=executor)
 
     def pause_goal(goal_id):
         return store.pause(goal_id)

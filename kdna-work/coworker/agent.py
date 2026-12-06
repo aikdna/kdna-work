@@ -746,9 +746,10 @@ def build_engine(
                 tool_spill_base=tool_spill_base,
                 session_id=session_id,
             )
+            current_executor = getattr(eng, "executor", executor)
             return [*spawn_tools(current_runner), *goal_tools(
                 goal_stores[key], library=library, runner=current_runner,
-                message_sink=_message_sink)]
+                message_sink=_message_sink, executor=current_executor)]
 
         def scoped_execution(original):
             @wraps(original)
@@ -757,7 +758,8 @@ def build_engine(
                 return target(*args, **kwargs)
             return call
         initial = [*spawn_tools(sub_runner), *goal_tools(
-            goal_store, library=library, runner=sub_runner, message_sink=_message_sink)]
+            goal_store, library=library, runner=sub_runner, message_sink=_message_sink,
+            executor=executor)]
         registry.register_all([scoped_execution(tool) for tool in initial])
 
     instructions = _with_scheduling_guidance(

@@ -23,14 +23,22 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Optional
+from urllib.parse import parse_qsl, urlencode
 
 import httpx
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.middleware.cors import CORSMiddleware
 
 from ..service.discovery import ServiceRecord
-from .app import _ALLOWED_ORIGIN_RE, _WS_MAX_FRAME_BYTES
+from .app import (
+    _ALLOWED_ORIGIN_RE,
+    _QUERY_TOKEN_PATH_RE,
+    _WS_MAX_FRAME_BYTES,
+    _host_allowed,
+    _origin_allowed,
+    enforce_host_and_origin,
+)
 
 # Hop-by-hop headers must not be forwarded (RFC 9110 §7.6.1); content-length is re-derived by
 # the client library, and the CORS headers are re-issued by this app for the webview origin.
@@ -49,6 +57,7 @@ _REQUEST_STRIP = {
     "sec-websocket-version",
     "sec-websocket-protocol",
     "sec-websocket-extensions",
+    "x-kdna-work-token",
 }
 _RESPONSE_STRIP = {
     "connection",
@@ -90,26 +99,23 @@ def create_attach_app(*, upstream: ServiceRecord, local_token: Optional[str] = N
             await client.aclose()
 
     app = FastAPI(title="coworker-attach", version="0.0.0", lifespan=lifespan)
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origin_regex=_ALLOWED_ORIGIN_RE.pattern,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
     app.state.upstream = upstream
 
     def _authenticated(request: Request) -> bool:
-        provided = request.headers.get("x-kdna-work-token", "") or request.query_params.get(
-            "token", ""
-        )
+        provided = request.headers.get("x-kdna-work-token", "")
+        if not provided:
+            req_path = request.scope.get("path") or request.url.path
+            if request.method in ("GET", "HEAD") and _QUERY_TOKEN_PATH_RE.fullmatch(req_path):
+                provided = request.query_params.get("token", "")
         return bool(token and provided and _compare(provided, token))
 
     @app.middleware("http")
     async def require_token(request: Request, call_next):
+        req_path = request.scope.get("path") or request.url.path
         if (
             not token
             or request.method == "OPTIONS"
-            or request.url.path in _TOKENLESS_PATHS
+            or req_path in _TOKENLESS_PATHS
             or _authenticated(request)
         ):
             return await call_next(request)
@@ -117,32 +123,65 @@ def create_attach_app(*, upstream: ServiceRecord, local_token: Optional[str] = N
             {"error": "missing or invalid kdna work sidecar token"}, status_code=401
         )
 
+    app.middleware("http")(enforce_host_and_origin)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origin_regex=_ALLOWED_ORIGIN_RE.pattern,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
     @app.api_route(
         "/{path:path}",
         methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
     )
-    async def forward(request: Request, path: str) -> StreamingResponse:
+    async def forward(request: Request, path: str) -> Response:
+        req_path = request.scope.get("path") or request.url.path
+        authed = (not token) or _authenticated(request)
+        query = request.url.query
+        if query and _QUERY_TOKEN_PATH_RE.fullmatch(req_path):
+            pairs = [
+                (k, v)
+                for k, v in parse_qsl(query, keep_blank_values=True)
+                if k != "token"
+            ]
+            query = urlencode(pairs)
         url = f"{upstream.url}/{path}"
-        if request.url.query:
-            url = f"{url}?{request.url.query}"
+        if query:
+            url = f"{url}?{query}"
         headers = {
             key: value
             for key, value in request.headers.items()
             if key.lower() not in _REQUEST_STRIP
         }
-        if upstream.token:
+        if upstream.token and authed:
             headers["x-kdna-work-token"] = upstream.token
-        declared = request.headers.get("content-length")
+        declared = (request.headers.get("content-length") or "").strip()
         if declared and declared.isdigit() and int(declared) > _MAX_BUFFERED_REQUEST_BYTES:
             return JSONResponse(
                 {"error": "request body too large to forward through the attach client"},
                 status_code=413,
             )
-        content: Any = None if request.method in _BODYLESS_METHODS else await request.body()
+        content: Any = None
+        if request.method not in _BODYLESS_METHODS:
+            buf = bytearray()
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                if len(buf) + len(chunk) > _MAX_BUFFERED_REQUEST_BYTES:
+                    return JSONResponse(
+                        {"error": "request body too large to forward through the attach client"},
+                        status_code=413,
+                    )
+                buf.extend(chunk)
+            content = bytes(buf)
         upstream_request = client.build_request(
             request.method, url, headers=headers, content=content
         )
         response = await client.send(upstream_request, stream=True)
+        if req_path == "/v1/health" and token and not authed and response.status_code == 200:
+            await response.aclose()
+            return JSONResponse({"status": "ok"}, status_code=200)
         response_headers = {
             key: value
             for key, value in response.headers.items()
@@ -159,6 +198,13 @@ def create_attach_app(*, upstream: ServiceRecord, local_token: Optional[str] = N
     async def forward_ws(websocket: WebSocket, path: str) -> None:
         import websockets
 
+        client_host = getattr(websocket.client, "host", None)
+        if not _host_allowed(websocket.headers.get("host"), client_host):
+            await websocket.close(code=1008)
+            return
+        if not _origin_allowed(websocket.headers.get("origin")):
+            await websocket.close(code=1008)
+            return
         offered = {
             part.strip()
             for part in websocket.headers.get("sec-websocket-protocol", "").split(",")

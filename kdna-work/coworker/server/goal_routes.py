@@ -188,6 +188,7 @@ def register_goal_routes(app, manager) -> None:
             return {"ok": False,
                     "error": "execute requires explicit confirmed:true — real "
                              "execution is never silent"}
+        _, engine = resolve(session_id)
         r = runner(session_id)
         if r is None:
             return {"ok": False, "error": "no workspace configured"}
@@ -197,6 +198,7 @@ def register_goal_routes(app, manager) -> None:
             goal_id=goal_id,
             packages=body.get("packages") or [],
             verify_command=body.get("verify_command"),
+            executor=getattr(engine, "executor", None),
         )
         _notify()
         return result

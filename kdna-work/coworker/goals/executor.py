@@ -31,10 +31,12 @@ Dispatch semantics:
 
 from __future__ import annotations
 
-import subprocess
+import os
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Optional
 
+from ..permissions import hard_floor_refusal, is_credential_like
 from ..subagents.core import ACCEPTED, COMPLETED
 from ..subagents.runner import SubagentRunner
 from .core import GoalStore
@@ -42,6 +44,20 @@ from ..satellites.retirement import is_retired_goal, retired_result
 
 
 _VERIFY_TIMEOUT = 300  # seconds — a verification command must be a check, not a build
+_SENSITIVE_ENV_PREFIXES = (
+    "COWORKER_",
+    "OPENAI_",
+    "ANTHROPIC_",
+    "GEMINI_",
+    "GOOGLE_",
+    "DEEPSEEK_",
+    "DASHSCOPE_",
+    "AWS_",
+    "AZURE_",
+    "GITHUB_",
+    "GH_",
+    "HF_",
+)
 
 
 def _now_iso() -> str:
@@ -55,6 +71,7 @@ def execute_goal(
     goal_id: str,
     packages: list[dict[str, Any]],
     verify_command: Optional[str] = None,
+    executor: Optional[Any] = None,
 ) -> dict[str, Any]:
     """Run one EXECUTE round of ``goal_id`` over the given task packages.
 
@@ -77,6 +94,18 @@ def execute_goal(
     # Normal goals still require caller-supplied packages.
     if not packages:
         return {"ok": False, "error": "execute_goal needs at least one task package"}
+
+    command = verify_command or goal["contract"].get("verification_command")
+    if isinstance(command, str) and command.strip():
+        refusal = hard_floor_refusal(command, cwd=str(store.workspace))
+        if refusal is not None:
+            return {
+                "ok": False,
+                "refused": True,
+                "hard_floor": refusal.get("hard_floor"),
+                "error": refusal["error"],
+                "goal": goal,
+            }
 
     # -- budget clamp: subagents eat the goal's remaining budget, never more -- #
     remaining = goal["budget"]["max_tool_calls"] - goal["usage"]["tool_calls"]
@@ -179,7 +208,11 @@ def execute_goal(
         return {**recorded, "records": records}
 
     if succeeded and command:
-        evidence = _run_verification(command, runner.workspace)
+        evidence = (
+            _run_verification(command, runner.workspace, executor)
+            if executor is not None
+            else _run_verification(command, runner.workspace)
+        )
         verified = store.record_execution_verification(
             goal_id, recorded["run"]["run_id"], evidence,
         )
@@ -228,23 +261,160 @@ def execute_goal(
     return result
 
 
-def _run_verification(command: str, workspace) -> dict[str, Any]:
-    """Run the contract's verification command; the exit code IS the evidence."""
+def _is_redacted_verification_env_key(name: str) -> bool:
+    upper = (name or "").upper()
+    if any(upper.startswith(prefix) for prefix in _SENSITIVE_ENV_PREFIXES):
+        return True
+    return is_credential_like(name)
+
+
+def _sanitized_verification_env(host_env: Optional[dict[str, str]] = None) -> dict[str, str]:
+    """Strip COWORKER_* and all API/credential variables before spawning verification."""
+    source = dict(os.environ if host_env is None else host_env)
+    return {
+        key: value
+        for key, value in source.items()
+        if not _is_redacted_verification_env_key(key)
+    }
+
+
+def _executor_matches_workspace(executor: Any, workspace: Path) -> bool:
+    raw_cwd = ""
+    hook = getattr(executor, "binding_cwd", None)
+    if callable(hook):
+        try:
+            raw_cwd = str(hook() or "")
+        except Exception:  # noqa: BLE001
+            raw_cwd = ""
+    if not raw_cwd:
+        raw_cwd = str(getattr(executor, "cwd", "") or "")
+    if not raw_cwd:
+        return True
     try:
-        proc = subprocess.run(
-            command, shell=True, cwd=str(workspace),
-            capture_output=True, text=True, timeout=_VERIFY_TIMEOUT,
+        return Path(raw_cwd).expanduser().resolve() == workspace
+    except OSError:
+        return False
+
+
+def _can_reuse_session_executor(executor: Any, workspace: Path) -> bool:
+    """True when the session executor is workspace-aligned and enforces sanitized isolation."""
+    if executor is None or not _executor_matches_workspace(executor, workspace):
+        return False
+    from ..tools.executor_container import ContainerExecutor
+    from ..tools.executor_policy import Backend, PolicyExecutor
+    from ..tools.local_sandbox import SandboxedLocalExecutor
+    from ..tools.shell import LocalExecutor
+
+    if isinstance(executor, PolicyExecutor):
+        decision = executor.backend_decision
+        if decision.refused:
+            return True
+        if decision.backend is Backend.CONTAINER or decision.sandboxed_local:
+            return True
+        return False
+    if isinstance(executor, (SandboxedLocalExecutor, ContainerExecutor)):
+        return True
+    if isinstance(executor, LocalExecutor):
+        env = getattr(executor, "_env", {}) or {}
+        return not any(_is_redacted_verification_env_key(k) for k in env)
+    # Custom/mock Executor passed explicitly by a caller or test.
+    return hasattr(executor, "run")
+
+
+def _build_verification_executor(workspace: Path) -> Any:
+    """Build an ephemeral sandboxed/sanitized Executor for one verification command."""
+    from ..tools.local_sandbox import build_sandboxed_local_executor, sandbox_available
+    from ..tools.shell import LocalExecutor
+
+    if sandbox_available():
+        return build_sandboxed_local_executor(
+            cwd=workspace,
+            roots=[(workspace, True)],
+            default_timeout=_VERIFY_TIMEOUT,
         )
+    return LocalExecutor(
+        cwd=workspace,
+        env=_sanitized_verification_env(),
+        inherit_host_env=False,
+        default_timeout=_VERIFY_TIMEOUT,
+    )
+
+
+def _run_verification(
+    command: str,
+    workspace,
+    executor: Optional[Any] = None,
+) -> dict[str, Any]:
+    """Run the contract's verification command inside a sandboxed, sanitized Executor."""
+    ws = Path(workspace).expanduser().resolve()
+    refusal = hard_floor_refusal(command, cwd=str(ws))
+    if refusal is not None:
         return {
             "kind": "command",
             "command": command,
-            "exit_code": proc.returncode,
-            "stdout_tail": (proc.stdout or "")[-500:],
-            "stderr_tail": (proc.stderr or "")[-500:],
+            "exit_code": None,
+            "refused": True,
+            "hard_floor": refusal.get("hard_floor"),
+            "error": refusal["error"],
         }
-    except subprocess.TimeoutExpired:
-        return {"kind": "command", "command": command, "exit_code": None,
-                "error": f"verification timed out after {_VERIFY_TIMEOUT}s"}
+
+    owned_executor = None
+    active_executor = executor if _can_reuse_session_executor(executor, ws) else None
+    try:
+        if active_executor is None:
+            owned_executor = _build_verification_executor(ws)
+            active_executor = owned_executor
+        result = active_executor.run(command, timeout=_VERIFY_TIMEOUT)
     except OSError as exc:
-        return {"kind": "command", "command": command, "exit_code": None,
-                "error": str(exc)}
+        return {"kind": "command", "command": command, "exit_code": None, "error": str(exc)}
+    finally:
+        if owned_executor is not None:
+            try:
+                owned_executor.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    if not isinstance(result, dict):
+        return {
+            "kind": "command",
+            "command": command,
+            "exit_code": None,
+            "error": "verification executor returned an invalid result",
+        }
+    if result.get("refused"):
+        evidence: dict[str, Any] = {
+            "kind": "command",
+            "command": command,
+            "exit_code": None,
+            "refused": True,
+            "error": str(
+                result.get("error")
+                or result.get("reason")
+                or "verification command refused by executor"
+            ),
+        }
+        if result.get("hard_floor"):
+            evidence["hard_floor"] = result["hard_floor"]
+        return evidence
+    if result.get("timed_out"):
+        return {
+            "kind": "command",
+            "command": command,
+            "exit_code": None,
+            "error": f"verification timed out after {_VERIFY_TIMEOUT}s",
+        }
+    if result.get("exit_code") is None and result.get("error"):
+        return {
+            "kind": "command",
+            "command": command,
+            "exit_code": None,
+            "error": str(result["error"]),
+        }
+    output = str(result.get("output") or "")
+    return {
+        "kind": "command",
+        "command": command,
+        "exit_code": result.get("exit_code"),
+        "stdout_tail": output[-500:],
+        "stderr_tail": "",
+    }

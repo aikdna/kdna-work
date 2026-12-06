@@ -73,6 +73,18 @@ def _host_allowed(host: str | None, client_host: str | None = None) -> bool:
     return False
 
 
+async def enforce_host_and_origin(request: Request, call_next):
+    """Shared HTTP Host/Origin guard against DNS rebinding and cross-origin writes."""
+    client_host = getattr(request.client, "host", None)
+    if not _host_allowed(request.headers.get("host"), client_host):
+        return JSONResponse({"ok": False, "error": "invalid_host"}, status_code=403)
+    if request.method.upper() not in ("GET", "HEAD", "OPTIONS"):
+        origin = request.headers.get("origin")
+        if origin is not None and not _origin_allowed(origin):
+            return JSONResponse({"ok": False, "error": "disallowed_origin"}, status_code=403)
+    return await call_next(request)
+
+
 # W-7 T2 streaming endpoint media types (video preview + slide/image lightbox).
 _STREAM_MIME = {
     ".mp4": "video/mp4",
@@ -551,16 +563,7 @@ def create_app(manager: SessionManager) -> FastAPI:
             response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
-    @app.middleware("http")
-    async def enforce_host_and_origin(request: Request, call_next):
-        client_host = getattr(request.client, "host", None)
-        if not _host_allowed(request.headers.get("host"), client_host):
-            return JSONResponse({"ok": False, "error": "invalid_host"}, status_code=403)
-        if request.method.upper() not in ("GET", "HEAD", "OPTIONS"):
-            origin = request.headers.get("origin")
-            if origin is not None and not _origin_allowed(origin):
-                return JSONResponse({"ok": False, "error": "disallowed_origin"}, status_code=403)
-        return await call_next(request)
+    app.middleware("http")(enforce_host_and_origin)
 
     app.add_middleware(
         CORSMiddleware,
