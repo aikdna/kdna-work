@@ -39,7 +39,7 @@
     "coworker/connectors/tool_defs.py": "d77d732dda6c9f50e2ecd1f3dc6ff32c05b405a9a6e06e253643dc81e3d0cabe",
     "coworker/connectors/tools.py": "fd05560b7bc71b5ed478e0303bf90e0604f27cb8334bdd301295f993e7adb2fe",
     "coworker/conversations.py": "f8f851ffe3bb4443dabdef8b8c36418f77a991ea86480f75706ec8dcf0655c35",
-    "coworker/engine.py": "03940abf15e982808e84ce4736e20048138a1a3206aa07f560f28c6f4786f9db",
+    "coworker/engine.py": "d82587bbd5e141b7d75fa2a6cb39877593f07ca37ff90b49262477dea16b11f7",
     "coworker/environment.py": "6a7ecbb36c5693ed02211757cfda2de7ee42e4b0ed58ad555fbb6bd015db016f",
     "coworker/inbox.py": "71b38254ff5b98c3b0e11b6839fabaa14dfa7db9aaf6dba935bb37ec9d1bf5c6",
     "coworker/inbox_routing.py": "9fbec8a0c8656c71ee4211f837077ab2508d4d6e6d958a28e05c3c77b53aaf29",

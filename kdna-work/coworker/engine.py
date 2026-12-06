@@ -197,7 +197,7 @@ _PUBLIC_WEB_ANSWER_RECONFIRM_REASON = (
 _ANSWER_TERMS = re.compile(r"[a-z][a-z0-9]{2,}|\d{3,}|[\u3400-\u9fff]{2,}")
 _SEARCH_PRICE_RANGE = re.compile(
     r"(?<![\d.])(?:(?P<prefix>[$¥€£]|\b(?:usd|eur|gbp|cny|rmb)\b)\s*)?"
-    r"(?P<low>\d{1,6}(?:\.\d{1,2})?)\s*(?:[-–—~至到]|\bto\b)\s*"
+    r"(?P<low>\d{1,6}(?:\.\d{1,2})?)(?P<separator>\s*[-–—~至到]\s*|\s+to\s+|\s+)"
     r"(?:(?P<upper_symbol>[$¥€£])\s*)?(?P<high>\d{1,6}(?:\.\d{1,2})?)(?!\d|\.\d)"
     r"(?:\s*(?P<suffix>美元|欧元|英镑|人民币|元|\b(?:usd|eur|gbp|cny|rmb)\b))?",
 )
@@ -222,23 +222,37 @@ _CONNECTED_BROWSER_REQUEST = re.compile(
 
 
 def _shared_search_price_ranges(answers: list[str], queries: list[str]) -> tuple[list[str], list[str]]:
-    """Compare public price filters as complete ranges, never as bare numbers."""
-    def signature(match: re.Match[str]) -> tuple[str, str, str] | None:
-        currencies = {_PRICE_CURRENCY[match[label]] for label in ("prefix", "upper_symbol", "suffix") if match[label]}
-        if len(currencies) == 1:
-            return match["low"], match["high"], next(iter(currencies))
-        return None
+    """Recognize a declared price interval even when search drops the dash or currency."""
+    def currencies(match: re.Match[str]) -> set[str]:
+        return {_PRICE_CURRENCY[match[label]] for label in ("prefix", "upper_symbol", "suffix") if match[label]}
 
-    shared = ({signature(match) for answer in answers for match in _SEARCH_PRICE_RANGE.finditer(answer)}
-              & {signature(match) for query in queries for match in _SEARCH_PRICE_RANGE.finditer(query)}) - {None}
-    if not shared:
-        return answers, queries
+    declared: dict[tuple[str, str], set[str]] = {}
+    for answer in answers:
+        for match in _SEARCH_PRICE_RANGE.finditer(answer):
+            units = currencies(match)
+            if match["separator"].strip() and len(units) == 1:
+                declared.setdefault((match["low"], match["high"]), set()).update(units)
 
-    def strip(values: list[str]) -> list[str]:
-        return [_SEARCH_PRICE_RANGE.sub(lambda match: " " if signature(match) in shared else match[0], value)
-                for value in values]
+    used: set[tuple[str, str]] = set()
 
-    return strip(answers), strip(queries)
+    def public_query(match: re.Match[str]) -> str:
+        bounds = match["low"], match["high"]
+        expected = declared.get(bounds, set())
+        units = currencies(match)
+        if len(expected) == 1 and (not units or units == expected):
+            used.add(bounds)
+            return " "
+        return match[0]
+
+    checked_queries = [_SEARCH_PRICE_RANGE.sub(public_query, query) for query in queries]
+
+    def declared_range(match: re.Match[str]) -> str:
+        bounds = match["low"], match["high"]
+        if bounds in used and match["separator"].strip() and currencies(match) == declared[bounds]:
+            return " "
+        return match[0]
+
+    return [_SEARCH_PRICE_RANGE.sub(declared_range, answer) for answer in answers], checked_queries
 
 
 def _work_readback_key(write: WriteRecord) -> tuple[str, str, int, str]:

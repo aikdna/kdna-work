@@ -422,17 +422,22 @@ def test_auto_research_after_grouped_clarification_respects_actual_context(tmp_p
 @pytest.mark.parametrize(('request_scope', 'answer', 'tool', 'payload', 'prompts'), [
     ('找公开标价的会议室。', '北门附近，预算 600–1000 元。', 'web_search',
      {'query': ['会议室 可按小时租', '会议室 600-1000元 公开价']}, False),
+    ('查公开的展馆开放时间和周边住宿。', '两位成人，住宿希望舒适，预算每晚 600–1000 元。', 'web_search',
+     {'query': ['展馆 现行开放时间 官网', '邻近住宿 600 1000 舒适型 推荐']}, False),
     ('Compare printers based on published prices.', 'Budget is USD 300 to 500.', 'web_search',
      {'query': 'office printer $300–$500 list price'}, False),
     ('找公开标价的会议室。', '北门附近，预算 600–1000 元。', 'web_search',
      {'query': '会议室 600 单次价格'}, True),
+    ('找公开标价的会议室。', '北门附近，预算 600–1000 元。', 'web_search',
+     {'query': '会议室 600-1000 usd'}, True),
     ('预算保密，只查会议场地。', '预算 600–1000 元。', 'web_search',
      {'query': '会议室 600-1000元 公开价'}, True),
     ('找公开标价的会议室。', '星舟内部培训，预算 600–1000 元。', 'web_search',
      {'query': '星舟内部培训 会议室 600-1000元'}, True),
     ('看看公开的会议室列表。', '预算 600–1000 元。', 'web_fetch',
      {'url': 'https://public.example.com/meeting?filter=600-1000%E5%85%83'}, True),
-], ids=['batched-public-prices', 'equivalent-currency', 'shared-number-without-range', 'confidential-budget',
+], ids=['batched-public-prices', 'search-drops-separator-and-currency', 'equivalent-currency',
+        'shared-number-without-range', 'different-currency', 'confidential-budget',
         'range-with-identifier', 'price-in-a-url'])
 def test_public_price_filters_do_not_reclassify_other_clarification_data(
     tmp_path, request_scope, answer, tool, payload, prompts,
