@@ -184,3 +184,13 @@ def test_nav_toc_and_checklist_labels_stay_intact_and_independent():
     assert "<a href='#hours'>场馆开闭馆速查</a>" in revised
     assert "<label><input type='checkbox'/><span>带身份证原件</span></label>" in revised
     assert "<label><input type='checkbox'/><span>轮渡票价以现场公示为准</span></label>" in revised
+
+
+def test_fixed_fare_in_heading_requires_check_while_budget_range_headings_stay_exempt():
+    page = (
+        "<h3>第二天｜2元轮渡与江景漫步</h3>"
+        "<h3>200–400元住宿选区建议</h3>"
+        "<h3>预算 600–1000 元酒店片区</h3>"
+    )
+    blocks = collect_blocks(page, html=True, prefix="p-")
+    assert [block.text for block in blocks if block.requires_check] == ["第二天｜2元轮渡与江景漫步"]

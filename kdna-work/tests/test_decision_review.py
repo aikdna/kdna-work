@@ -535,3 +535,25 @@ def test_zero_yuan_fee_cell_verifies_against_a_free_policy_quote():
     revised = revised_surface(page, checked)
     assert "<td>0 元（免费）</td>" in revised
     assert "<td>0 元</td>" in revised
+
+
+def test_plain_comparisons_like_wind_force_survive_review_while_html_tags_stay_rejected():
+    page = surface_from_text(
+        "<div class='box'>12月8日（周二）小雨 11℃/9℃，风力 &lt;3级，安排室内看展。</div>",
+        prefix="F-", path="weather.html",
+    )
+    weather = SourceRead("S1", "https://weather.example/city", "8日 小雨 11/9℃ <3级")
+    draft = ReviewDraft("查周二天气并安排室内看展。", (page,), {"S1": weather})
+    block = page.blocks[0]
+    safe = verify_review(json.dumps({"checks": [{
+        "id": block.id, "status": "verified", "source_id": "S1", "quote": weather.text,
+        "replacement": "12月8日（周二）小雨 11℃/9℃，风力 <3级，建议室内活动。",
+    }]}), draft)
+    assert safe.complete and not safe.unchecked
+    assert "风力 &lt;3级，建议室内活动。" in revised_surface(page, safe)
+
+    html_injection = verify_review(json.dumps({"checks": [{
+        "id": block.id, "status": "verified", "source_id": "S1", "quote": weather.text,
+        "replacement": "12月8日 <script>alert(1)</script> 小雨",
+    }]}), draft)
+    assert not html_injection.complete

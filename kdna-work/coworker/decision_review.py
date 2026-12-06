@@ -74,11 +74,13 @@ _PROMPT = (
     "Do not call tools. Finish with the complete JSON object."
 )
 _REPAIR_PROMPT = (
-    "This is a follow-up on unresolved passages only. Use each item's issue field when present to "
-    "fix the exact gap: match operator opening hours and last-entry cutoffs, state the regular "
-    "published fare and any eligibility condition for discounted rates, or for limited-inventory "
-    "tickets/sessions state that tickets are limited, advise checking availability before going, "
-    "and name one workable fallback if sold out. Keep the parts that help the user act "
+    "This is a follow-up on unresolved passages only. Return a check entry for every listed block ID. "
+    "Use each item's issue field when present to fix the exact gap: match operator opening hours "
+    "and last-entry cutoffs, state the regular published fare and any eligibility condition for "
+    "discounted rates, include the verbatim source quote for every named exhibition or venue "
+    "(unquoted_named_item), or for limited-inventory tickets/sessions state that tickets are limited, "
+    "advise checking availability before going, and name one workable fallback if sold out. Keep "
+    "the parts that help the user act "
     "if the source supports them, even when another clause in the same passage needs to go. "
     "For a recommendation with limits, write an actionable sentence that names the condition, "
     "the step to take and a practical fallback if the condition is not met. When an entry is "
@@ -104,6 +106,7 @@ _EXTERNAL_RULE = re.compile(
 _BODY_END = re.compile(r"</body\s*>(?=\s*(?:</html\s*>)?\s*$)", re.IGNORECASE)
 _HTML_END = re.compile(r"</html\s*>\s*$", re.IGNORECASE)
 _OPAQUE_LINK = re.compile(r"(?:https?://|artifact:|\[[^\]]+\]\()", re.IGNORECASE)
+_HTML_TAG_RE = re.compile(r"</?[a-zA-Z!][^>]*>")
 _ASIDE = re.compile(r"（[^（）\n]+）|\([^()\n]+\)")
 _QUALIFIED_TITLE = re.compile(r"(?P<title>[^。！？；.!?;：:\n]{2,55})\s*(?:（[^（）\n]+）|\([^()\n]+\))\s*\Z")
 _TITLE_ACTION = re.compile(r"\b(?:visit|go|enter|book|pay|order|submit|must)\b|前往|参观|购票|入场|下单|签署|申请|必须|优先", re.I)
@@ -322,7 +325,7 @@ def _plain(value: object, limit: int = _MAX_REPLACEMENT) -> str:
     if not isinstance(value, str):
         return ""
     value = " ".join(value.split())
-    if not value or len(value) > limit or _OPAQUE_LINK.search(value) or "<" in value or ">" in value:
+    if not value or len(value) > limit or _OPAQUE_LINK.search(value) or _HTML_TAG_RE.search(value):
         return ""
     return value
 

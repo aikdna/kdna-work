@@ -101,10 +101,23 @@ def decision_intent(text: str, *, has_read_judgment: bool = False) -> bool:
     ))
 
 
+_BUDGET_HEADING = re.compile(
+    r"\b(?:budget|estimate|estimated|range)\b|预算|预估|估算|参考区间|选区|住宿", re.IGNORECASE,
+)
+_PRICE_RANGE = re.compile(
+    r"(?:[$¥￥€£]|USD|CNY|RMB)\s*\d[\d,.]*\s*[-–—至到~]\s*(?:[$¥￥€£]|USD|CNY|RMB)?\s*\d"
+    r"|\d[\d,.]*\s*[-–—至到~]\s*\d[\d,.]*\s*(?:元|块钱|美元|欧元|dollars?|euros?|pounds?)",
+    re.IGNORECASE,
+)
+
+
 def _needs_evidence(text: str, context: str = "", *, label: bool = False) -> bool:
     access = _ACCESS.search(text)
     if label or len(text) < 48 and text.endswith((":", "：")):
-        return bool(_ACCESS_RULE.search(text) or _OFFER.search(text) or access and _PRICE.search(text)
+        fixed_label_price = bool(_PRICE.search(text) and not _PRICE_RANGE.search(text)
+                                 and not _BUDGET_HEADING.search(text))
+        return bool(_ACCESS_RULE.search(text) or _OFFER.search(text) or fixed_label_price
+                    or access and _PRICE.search(text)
                     or _OPERATIVE_TERMS.search(text) and (access or _REFUND.search(text) or _COST.search(text)))
     access_context = bool(_ACCESS.search(context))
     rule_value = (
