@@ -62,9 +62,9 @@ _PROMPT = (
     "Use 'pending' when a claim cannot be verified. Supply a replacement that names the "
     "specific choice and tells the user what they can do now, or use 'omit' if the claim "
     "adds no value. A fallback must work without the unconfirmed fact. Do not present an "
-    "unverified price or discount in a fallback. Leave neutral table labels and stand-alone "
-    "budget estimates intact. Use 'context' for a "
-    "plain heading, link, user-provided input or clearly labeled estimate without an external "
+    "unverified price or discount in a fallback. Leave neutral table labels, timeline slot headers, "
+    "date labels, and stand-alone budget estimates intact. Use 'context' for a "
+    "plain heading, slot header, link, user-provided input or clearly labeled estimate without an external "
     "operational claim. "
     "Only revise the text that needs a correction. Preserve the useful answer and its voice, "
     "especially its opening. Keep headings short and descriptive. Place caveats next to the "
@@ -98,7 +98,7 @@ _LIVE_PRICE_DISCLAIMER = re.compile(
 )
 _PUBLISHED_AMOUNT = re.compile(
     r"\b(?:official|published|listed|confirmed|actual)\b"
-    r"|公开(?:票价|价[格目]?|收费|费用|标准)|实[付际收]|官[方网]|公示|标价|售价|应付|实收",
+    r"|公开(?:票价|价[格目]?|收费|费用|标准)|实[付收]|实际(?:收费|费用|票价|价格|支付|花费)|官[方网]|公示|标价|售价|应付",
     re.IGNORECASE,
 )
 _EXTERNAL_RULE = re.compile(
@@ -610,12 +610,16 @@ def verify_review(raw: str, draft: ReviewDraft) -> CheckedDraft:
                 pending += 1
                 continue
         if status == "omit" and key not in required:
-            if block.label or block.row_label:
+            if (block.label or block.row_label
+                    or not (_EXTERNAL_RULE.search(block.text) or _DISCOUNT_CLAIM.search(block.text))):
                 continue
             replacements[key] = ""
             pending += 1
             continue
-        if key not in required and (block.label or block.row_label):
+        if key not in required and (
+            block.label or block.row_label
+            or not (_EXTERNAL_RULE.search(block.text) or _DISCOUNT_CLAIM.search(block.text))
+        ):
             continue
         invalid.add(key)
     unchecked = (required - seen) | invalid

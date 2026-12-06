@@ -78,7 +78,8 @@ _TERM = re.compile(
 _FEE_CELL = re.compile(r"(?:free|complimentary|\d[\d,.]*(?:\s*[-–—至]\s*\d[\d,.]*)?)", re.IGNORECASE)
 _DATE_LABEL = re.compile(
     r"(?:[^。！？；|｜·：:\n]{0,38}(?:出行日期|出发日期|出发|行程|日期|travel dates?|departure)\s*[·|｜：:\s]*)?"
-    r"[\d\s年月日号周星期礼拜一二三四五六七八九十天返程出发抵达启程()（）/.,·–—至到-]+", re.IGNORECASE,
+    r"[\d\s年月日号周星期礼拜一二三四五六七八九十天返程出发抵达启程()（）/.,·–—至到-]+"
+    r"(?:\s*[·|｜：:-]\s*[\u3400-\u9fffA-Za-z]{1,12}(?:出发|返程|抵达|启程))?", re.IGNORECASE,
 )
 _CLOSED_DAY_TOPIC = re.compile(r"[开闭休][馆园]日")
 _SOURCE_SECTION = re.compile(r"来源|参考资料|核实来源|\bsources?\b|\breferences?\b", re.IGNORECASE)

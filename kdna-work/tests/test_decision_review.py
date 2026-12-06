@@ -597,3 +597,30 @@ def test_chinese_and_arabic_discount_numerals_match_and_unchecked_table_cells_do
     assert "<td></td>" not in revised
     assert "以官方当日公示为准" in revised
     assert "临近明天出发波动大" in revised
+
+
+def test_non_required_timeline_slot_headers_and_actual_ticket_disclaimers_survive_review():
+    page = surface_from_text(
+        "<div class='w-date'>12月7日（周一）· 深圳出发</div>"
+        "<div class='slot-head'><span class='slot-time'>上午 · 09:30–12:30</span>"
+        "<span class='tag'>梧桐区 Citywalk</span></div>"
+        "<p>含机票参考总预算（仅作行前资金规划参考，机票以实际出票为准）：独行约 2,210–3,920 元/人。</p>"
+        "<p>上博东馆周二闭馆。</p>",
+        prefix="S-", path="plan.html",
+    )
+    src = SourceRead("S1", "https://museum.example/visit", "上海博物馆东馆周二闭馆。")
+    draft = ReviewDraft("帮我规划上海行程。", (page,), {"S1": src})
+    slot = next(b for b in page.blocks if "梧桐区 Citywalk" in b.text)
+    museum = next(b for b in page.blocks if "上博东馆周二闭馆" in b.text)
+    assert not slot.requires_check
+    assert not any("深圳出发" in b.text and b.requires_check for b in page.blocks)
+    checked = verify_review(json.dumps({"checks": [
+        {"id": slot.id, "status": "omit"},
+        {"id": museum.id, "status": "verified", "source_id": "S1", "quote": src.text},
+    ]}), draft)
+    assert checked.complete and not checked.unchecked
+    revised = revised_surface(page, checked)
+    assert "12月7日（周一）· 深圳出发" in revised
+    assert "上午 · 09:30–12:30" in revised
+    assert "梧桐区 Citywalk" in revised
+    assert "含机票参考总预算" in revised
