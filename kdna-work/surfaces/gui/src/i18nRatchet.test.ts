@@ -100,7 +100,7 @@ const ZERO_REF_BASELINE: string[] = [
   "rail.tab_files", "rail.tab_kdna", "rail.tab_plan", "rail.tab_review", "rail.tab_terminal", "rail.widenPanel",
   "shell.kdnaAssets", "shell.localHwGpuNone", "shell.noConversations", "shell.theme_auto", "shell.theme_dark", "shell.theme_light",
   "tasks.composeNote", "tasks.composePlaceholder", "tasks.deviceNote", "tasks.refused", "tasks.send",
-  "tasks.sending", "tasks.sent", "updates.checkFailed", "welcome.createFirst", "welcome.eyebrow", "welcome.intro",
+  "tasks.sent", "updates.checkFailed", "welcome.createFirst", "welcome.eyebrow", "welcome.intro",
   "welcome.loadSample", "welcome.nextStep", "welcome.openLibrary", "welcome.sampleAsset", "welcome.sovereignty", "welcome.statChangelog",
   "welcome.statStages", "welcome.taskFirst", "welcome.title", "workbench.recent",
 ];

@@ -3191,10 +3191,8 @@ export const zh = {
     refreshFallbackNote: "未能获取实时列表，当前显示内置可用模型。",
   },
   updates: {
-    updateAvailable: "发现新版本",
     newVersion: "发现新版本 {{version}}",
     newPreviewVersion: "可更新至预览版 {{version}}",
-    version: "版本 {{version}}",
     channel: "通道：{{channel}}",
     downloadAndInstall: "下载并安装",
     preparing: "正在准备更新…",

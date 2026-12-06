@@ -3214,10 +3214,8 @@ export const en = {
     refreshFallbackNote: "Live discovery unavailable — showing fallback model list.",
   },
   updates: {
-    updateAvailable: "Update available",
     newVersion: "Version {{version}} is available",
     newPreviewVersion: "Preview {{version}} is available",
-    version: "Version {{version}}",
     channel: "Channel: {{channel}}",
     downloadAndInstall: "Download & install",
     preparing: "Preparing update…",

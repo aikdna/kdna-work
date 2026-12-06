@@ -194,7 +194,7 @@
       ],
       "covered_by": {
         "vitest": [
-          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×54 (handle: data-agent + \"cowork\")"
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×58 (handle: data-agent + \"cowork\")"
         ],
         "journey": [
           "scripts/gui_journey_check.cjs ×1 (handle: data-agent + \"cowork\")"
@@ -680,6 +680,9 @@
         ]
       ],
       "covered_by": {
+        "vitest": [
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×6 (handle: question_requested)"
+        ],
         "e2e": [
           "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×1 (handle: question_requested)",
           "kdna-work/surfaces/gui/e2e/prompt-identity.spec.ts ×3 (handle: question_requested)"
@@ -827,6 +830,9 @@
           "question-preview"
         ],
         [
+          "HTMLHeadingElement"
+        ],
+        [
           "QuestionBlock"
         ],
         [
@@ -860,10 +866,16 @@
           "items-center"
         ],
         [
-          "response-question-controls"
+          "question-review"
         ],
         [
-          "response-actions"
+          "question-step-back"
+        ],
+        [
+          "question-fieldset"
+        ],
+        [
+          "question-skip"
         ],
         [
           "plan-card"
@@ -929,8 +941,8 @@
       ],
       "covered_by": {
         "vitest": [
-          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×2 (handle: inbox + kind: \"question\")",
-          "kdna-work/surfaces/gui/src/components/InboxItemCard.test.tsx ×1 (handle: inbox + kind: \"question\")"
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×5 (handle: inbox + kind: \"question\")",
+          "kdna-work/surfaces/gui/src/components/InboxItemCard.test.tsx ×2 (handle: inbox + kind: \"question\")"
         ],
         "e2e": [
           "kdna-work/surfaces/gui/e2e/ask-upgrades.spec.ts ×2 (handle: inbox + kind: \"question\")",
@@ -2541,6 +2553,9 @@
           "settings-reader-view-style"
         ],
         [
+          "settings-update-controls"
+        ],
+        [
           "settings-update-failed"
         ],
         [
@@ -2925,9 +2940,6 @@
           "update-available"
         ],
         [
-          "update-install"
-        ],
-        [
           "update-error"
         ],
         [
@@ -2939,6 +2951,7 @@
       ],
       "covered_by": {
         "vitest": [
+          "kdna-work/surfaces/gui/src/components/UpdateBanner.test.tsx ×1 (handle: <UpdateCenter)",
           "kdna-work/surfaces/gui/src/components/UpdateCenter.test.tsx ×5 (handle: <UpdateCenter)"
         ],
         "visual": [
@@ -3539,8 +3552,8 @@
     },
     "gates": {
       "vitest": {
-        "files": 215,
-        "states": 52
+        "files": 216,
+        "states": 53
       },
       "e2e": {
         "files": 94,
