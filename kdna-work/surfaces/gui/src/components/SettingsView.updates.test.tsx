@@ -40,6 +40,23 @@ afterEach(() => {
 });
 
 describe("Settings ▸ 检查更新 (D30)", () => {
+  it("shows the installed preview and a regular update when moving from 0.x to 1.0", async () => {
+    vi.stubGlobal("__TAURI__", { core: {
+      invoke: async (command: string) => {
+        if (command === "current_update_channel") return { version: "0.1.4", channel: "stable" };
+        if (command === "check_for_update") return { version: "1.0.0", channel: "stable" };
+        return null;
+      },
+    } });
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({}) }) as Response));
+    render(<SettingsView />);
+    const updates = within(await screen.findByTestId("settings-update-controls"));
+    expect(await updates.findByText("当前预览版 0.1.4")).toBeTruthy();
+    fireEvent.click(updates.getByRole("button", { name: "检查更新" }));
+    expect(await updates.findByText("发现新版本 1.0.0")).toBeTruthy();
+    expect(updates.getByRole("button", { name: "下载并安装" })).toBeTruthy();
+  });
+
   it("shows the install failure and keeps the update available to retry", async () => {
     const install = vi.fn().mockRejectedValueOnce(new Error("connection closed")).mockResolvedValueOnce("up_to_date");
     (globalThis as any).__TAURI__ = {
@@ -56,6 +73,7 @@ describe("Settings ▸ 检查更新 (D30)", () => {
     render(<SettingsView />);
     const updates = within(await screen.findByTestId("settings-update-controls"));
     fireEvent.click(await updates.findByRole("button", { name: "检查更新" }));
+    expect(await updates.findByText("可更新至预览版 0.1.3")).toBeTruthy();
     fireEvent.click(await updates.findByRole("button", { name: "下载并安装" }));
     expect(await updates.findByText("更新失败。")).toBeTruthy();
     fireEvent.click(updates.getByRole("button", { name: "重试" }));

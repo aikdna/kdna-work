@@ -195,6 +195,21 @@ _PUBLIC_WEB_ANSWER_RECONFIRM_REASON = (
     "这次查询或网址可能带有你补充的信息，请确认后再发送。"
 )
 _ANSWER_TERMS = re.compile(r"[a-z][a-z0-9]{2,}|\d{3,}|[\u3400-\u9fff]{2,}")
+_SEARCH_PRICE_RANGE = re.compile(
+    r"(?<![\d.])(?:(?P<prefix>[$¥€£]|\b(?:usd|eur|gbp|cny|rmb)\b)\s*)?"
+    r"(?P<low>\d{1,6}(?:\.\d{1,2})?)\s*(?:[-–—~至到]|\bto\b)\s*"
+    r"(?:(?P<upper_symbol>[$¥€£])\s*)?(?P<high>\d{1,6}(?:\.\d{1,2})?)(?!\d|\.\d)"
+    r"(?:\s*(?P<suffix>美元|欧元|英镑|人民币|元|\b(?:usd|eur|gbp|cny|rmb)\b))?",
+)
+_PRICE_CURRENCY = {
+    "¥": "cny", "元": "cny", "人民币": "cny", "rmb": "cny", "cny": "cny",
+    "$": "usd", "美元": "usd", "usd": "usd", "€": "eur", "欧元": "eur", "eur": "eur",
+    "£": "gbp", "英镑": "gbp", "gbp": "gbp",
+}
+_KEEP_LOOKUP_PRIVATE = re.compile(
+    r"保密|别外发|不(?:要|得|准).{0,12}(?:发送|透露|外发|共享|联网)|私下|机密"
+    r"|\b(?:confidential|private|do not share|don't share|don't send|do not send)\b",
+)
 _PUBLIC_LOOKUP_REQUEST = re.compile(r"只(?:查|读|读取|查询)|仅(?:查看|查询|核实)|公开(?:资料|规则|信息|来源)"
                                     r"|\b(?:public (?:information|policy|sources)|only look up)\b", re.I)
 _CONNECTED_BROWSER_REQUEST = re.compile(
@@ -204,6 +219,26 @@ _CONNECTED_BROWSER_REQUEST = re.compile(
     r"|\b(?:use|open|control) (?:my|the|this) browser\b"
     r"|\b(?:sign in|log in) to\b|\b(?:check|open|view) my (?:orders?|account)\b", re.I,
 )
+
+
+def _shared_search_price_ranges(answers: list[str], queries: list[str]) -> tuple[list[str], list[str]]:
+    """Compare public price filters as complete ranges, never as bare numbers."""
+    def signature(match: re.Match[str]) -> tuple[str, str, str] | None:
+        currencies = {_PRICE_CURRENCY[match[label]] for label in ("prefix", "upper_symbol", "suffix") if match[label]}
+        if len(currencies) == 1:
+            return match["low"], match["high"], next(iter(currencies))
+        return None
+
+    shared = ({signature(match) for answer in answers for match in _SEARCH_PRICE_RANGE.finditer(answer)}
+              & {signature(match) for query in queries for match in _SEARCH_PRICE_RANGE.finditer(query)}) - {None}
+    if not shared:
+        return answers, queries
+
+    def strip(values: list[str]) -> list[str]:
+        return [_SEARCH_PRICE_RANGE.sub(lambda match: " " if signature(match) in shared else match[0], value)
+                for value in values]
+
+    return strip(answers), strip(queries)
 
 
 def _work_readback_key(write: WriteRecord) -> tuple[str, str, int, str]:
@@ -5575,11 +5610,13 @@ class TurnEngine:
 
         answers_by_call: dict[str, str] = {}
         answer_text: list[str] = []
+        request_scope = ""
         for message in reversed(self.messages):
             if not isinstance(message, dict):
                 continue
             role = message.get("role")
             if role == "user":
+                request_scope = self._plain_user_text(message.get("content"))
                 break
             if role == "tool":
                 display = message.get("_display")
@@ -5604,12 +5641,18 @@ class TurnEngine:
         if answers_by_call or not answer_text:
             return False
 
-        terms = set(_ANSWER_TERMS.findall(search_query_key(" ".join(answer_text))))
+        answers = [search_query_key(value) for value in answer_text]
+        outgoing = [search_query_key(unquote(value)) for value in payloads]
+        # A whole price range can be a selector for ordinary public search. Keep
+        # bare figures, URL parameters and confidential answers on the same gate.
+        if kind in {"search", "research"} and not _KEEP_LOOKUP_PRIVATE.search(" ".join([request_scope.casefold(), *answers])):
+            answers, outgoing = _shared_search_price_ranges(answers, outgoing)
+        terms = set(_ANSWER_TERMS.findall(" ".join(answers)))
         han_terms = {term for term in terms if "\u3400" <= term[0] <= "\u9fff"}
         phrases = {term[i:i + 4] for term in han_terms for i in range(len(term) - 3)}
         # Compare literal answer fragments after normalizing URL encoding and
         # punctuation, without exposing the answers in the approval or audit log.
-        outward = " ".join(search_query_key(unquote(value)) for value in payloads)
+        outward = " ".join(outgoing)
         return terms.isdisjoint(_ANSWER_TERMS.findall(outward)) and not any(phrase in outward for phrase in phrases)
 
     def _interrupted_tool(self, tool_call: ToolCall) -> Event:

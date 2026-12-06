@@ -3193,6 +3193,7 @@ export const zh = {
   updates: {
     updateAvailable: "发现新版本",
     newVersion: "发现新版本 {{version}}",
+    newPreviewVersion: "可更新至预览版 {{version}}",
     version: "版本 {{version}}",
     channel: "通道：{{channel}}",
     downloadAndInstall: "下载并安装",
@@ -3217,6 +3218,7 @@ export const zh = {
     centerChannelHelp:
       "更新来自我们自己的发布通道（不是任何上游仓库）。这一版只读取它，不会在后台悄悄替换你的应用——安装永远要你点一下。",
     currentVersion: "当前版本 {{version}}",
+    currentPreviewVersion: "当前预览版 {{version}}",
     centerNoChannel:
       "这个窗口里没有更新通道：更新只在桌面应用里进行，浏览器预览版没有可检查的版本信息。桌面版会在这里显示真实的通道与检查结果。",
     centerCheckUnsupported:

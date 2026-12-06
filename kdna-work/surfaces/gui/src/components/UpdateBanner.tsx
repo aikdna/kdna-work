@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isUpdateInProgress, listenUpdater, type UpdateInfo } from "../updates";
-import { UpdateInstallControls, useUpdateInstallation } from "./UpdateInstallControls";
+import { UpdateInstallControls, updateVersionLabel, useUpdateInstallation } from "./UpdateInstallControls";
 
 export function UpdateBanner() {
   const { t } = useTranslation();
@@ -29,7 +29,7 @@ export function UpdateBanner() {
       data-testid="update-banner"
     >
       <div className="flex items-center gap-2 font-semibold text-caption text-ink">
-        {t("updates.newVersion", { version })}
+        {updateVersionLabel(t, version, "available")}
         {!busy && (
           <button type="button" className="ml-auto px-1 text-muted hover:text-ink"
             aria-label={t("common.dismiss")} title={t("common.dismiss")}

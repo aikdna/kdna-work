@@ -419,6 +419,47 @@ def test_auto_research_after_grouped_clarification_respects_actual_context(tmp_p
     assert engine.permissions.mode is Mode.AUTO
 
 
+@pytest.mark.parametrize(('request_scope', 'answer', 'tool', 'payload', 'prompts'), [
+    ('找公开标价的会议室。', '北门附近，预算 600–1000 元。', 'web_search',
+     {'query': ['会议室 可按小时租', '会议室 600-1000元 公开价']}, False),
+    ('Compare printers based on published prices.', 'Budget is USD 300 to 500.', 'web_search',
+     {'query': 'office printer $300–$500 list price'}, False),
+    ('找公开标价的会议室。', '北门附近，预算 600–1000 元。', 'web_search',
+     {'query': '会议室 600 单次价格'}, True),
+    ('预算保密，只查会议场地。', '预算 600–1000 元。', 'web_search',
+     {'query': '会议室 600-1000元 公开价'}, True),
+    ('找公开标价的会议室。', '星舟内部培训，预算 600–1000 元。', 'web_search',
+     {'query': '星舟内部培训 会议室 600-1000元'}, True),
+    ('看看公开的会议室列表。', '预算 600–1000 元。', 'web_fetch',
+     {'url': 'https://public.example.com/meeting?filter=600-1000%E5%85%83'}, True),
+], ids=['batched-public-prices', 'equivalent-currency', 'shared-number-without-range', 'confidential-budget',
+        'range-with-identifier', 'price-in-a-url'])
+def test_public_price_filters_do_not_reclassify_other_clarification_data(
+    tmp_path, request_scope, answer, tool, payload, prompts,
+):
+    approvals = []
+
+    async def approve(req):
+        approvals.append(req)
+        return ApprovalOutcome.DENY
+
+    async def answer_question(args, call_id):
+        return {'answers': {'费用范围': answer}}
+
+    questions = [{'header': '费用范围', 'question': '希望在哪个价格区间？', 'options': ['未定', '只看免费选项']}]
+    engine, executed = _build_research_engine(tmp_path, [
+        AssistantTurn(tool_calls=[ToolCall('choice', 'ask_user', {'questions': questions})]),
+        AssistantTurn(tool_calls=[ToolCall('public', tool, payload)]),
+        AssistantTurn(text='Here are the public options.'),
+    ], approver=approve, mode=Mode.AUTO, workspace_safe=False)
+    engine.question_asker = answer_question
+
+    _run_turn(engine, request_scope)
+
+    assert len(approvals) == int(prompts)
+    assert executed == ([] if prompts else [(tool, payload)])
+
+
 def test_public_search_keeps_new_official_followups_and_skips_fully_repeated_batches(tmp_path):
     batch = [f"general source {n}" for n in range(8)]
     official = [f"official source {n}" for n in range(4)]

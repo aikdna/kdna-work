@@ -12,7 +12,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { UpdateCenter } from "./UpdateCenter";
-import { initI18n } from "../i18n";
+import i18n, { initI18n } from "../i18n";
 import type { UpdateInfo } from "../updates";
 
 initI18n();
@@ -25,10 +25,10 @@ const CHANNEL: UpdateInfo = {
   feed_url: "https://updates.example.test/work/latest.json",
 };
 
-function injectUpdater(check: () => Promise<UpdateInfo | null>) {
+function injectUpdater(check: () => Promise<UpdateInfo | null>, version = CHANNEL.version) {
   (globalThis as any).__KDNAWORK_UPDATER__ = {
     check,
-    channel: async () => CHANNEL,
+    channel: async () => ({ ...CHANNEL, version }),
   };
 }
 
@@ -36,11 +36,12 @@ async function clickCheck() {
   fireEvent.click(await screen.findByTestId("update-check"));
 }
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   delete (globalThis as any).__KDNAWORK_UPDATER__;
   delete (globalThis as any).__TAURI__;
   vi.restoreAllMocks();
+  await i18n.changeLanguage("zh");
 });
 
 describe("Update center — the verdict is never faked", () => {
@@ -68,11 +69,22 @@ describe("Update center — the verdict is never faked", () => {
     expect(screen.queryByTestId("update-error")).toBeNull();
   });
 
-  it("a newer build shows its version and the one install path", async () => {
-    injectUpdater(async () => ({ ...CHANNEL, version: "0.2.0", body: "notes" }));
+  it.each([
+    { language: "zh", current: "0.1.2", newer: "0.2.0",
+      currentLabel: "当前预览版 0.1.2", availableLabel: "可更新至预览版 0.2.0" },
+    { language: "en", current: "0.9.7", newer: "0.9.8",
+      currentLabel: "Preview 0.9.7", availableLabel: "Preview 0.9.8 is available" },
+    { language: "en", current: "1.0.0", newer: "1.1.0",
+      currentLabel: "Version 1.0.0", availableLabel: "Version 1.1.0 is available" },
+  ])("shows $current and $newer version labels in $language with one install path", async ({
+    language, current, newer, currentLabel, availableLabel,
+  }) => {
+    await i18n.changeLanguage(language);
+    injectUpdater(async () => ({ ...CHANNEL, version: newer, body: "notes" }), current);
     render(<UpdateCenter />);
+    expect(await screen.findByText(currentLabel)).toBeTruthy();
     await clickCheck();
-    expect((await screen.findByTestId("update-available")).textContent).toContain("0.2.0");
+    expect((await screen.findByTestId("update-available")).textContent).toBe(availableLabel);
     expect(await screen.findByTestId("update-install")).toBeTruthy();
     expect(screen.queryByTestId("update-latest")).toBeNull();
   });

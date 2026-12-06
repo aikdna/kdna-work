@@ -26,7 +26,7 @@ import {
 } from "../updates";
 import { PageShell } from "./PageShell";
 import { PanelHead } from "./IntegrationsView";
-import { UpdateInstallControls, useUpdateInstallation } from "./UpdateInstallControls";
+import { UpdateInstallControls, updateVersionLabel, useUpdateInstallation } from "./UpdateInstallControls";
 
 const CARD = "rounded-tokcard border border-line bg-panel";
 const FIELD_LABEL = "text-caption font-medium text-ink";
@@ -97,7 +97,7 @@ export function UpdateCenter() {
                 {t("updates.channel", { channel: channel.channel })}
               </span>
               <span className="text-caption text-muted">
-                {t("updates.currentVersion", { version: channel.version })}
+                {updateVersionLabel(t, channel.version, "current")}
               </span>
             </div>
             {channel.feed_url && (
@@ -140,7 +140,7 @@ export function UpdateCenter() {
             <>
               {!latestAfterInstall && (
                 <span className="text-caption text-ink" data-testid="update-available">
-                  {t("updates.newVersion", { version })}
+                  {updateVersionLabel(t, version, "available")}
                 </span>
               )}
               <UpdateInstallControls version={version} installation={installation} actionTestId="update-install"

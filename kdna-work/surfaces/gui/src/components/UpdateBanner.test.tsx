@@ -46,7 +46,7 @@ function installBridge() {
     },
   });
   return {
-    announce: () => act(() => handlers.get("updater:update-available")?.({ payload: update })),
+    announce: (info = update) => act(() => handlers.get("updater:update-available")?.({ payload: info })),
     attempts,
   };
 }
@@ -59,9 +59,11 @@ afterEach(() => {
 it("shows only the new version and one action, then reports actual progress through completion and retry", async () => {
   const bridge = installBridge();
   render(<><UpdateBanner /><UpdateCenter /></>);
-  bridge.announce();
+  bridge.announce({ ...update, version: "1.0.0" });
   const banner = within(await screen.findByTestId("update-banner"));
-  expect(banner.getByText("发现新版本 0.2.3")).toBeTruthy();
+  expect(banner.getByText("发现新版本 1.0.0")).toBeTruthy();
+  bridge.announce();
+  expect(banner.getByText("可更新至预览版 0.2.3")).toBeTruthy();
   expect(banner.queryByText("通道：stable")).toBeNull();
   expect(banner.queryByText(update.body)).toBeNull();
 

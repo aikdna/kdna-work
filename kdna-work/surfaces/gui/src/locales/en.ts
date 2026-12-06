@@ -3216,6 +3216,7 @@ export const en = {
   updates: {
     updateAvailable: "Update available",
     newVersion: "Version {{version}} is available",
+    newPreviewVersion: "Preview {{version}} is available",
     version: "Version {{version}}",
     channel: "Channel: {{channel}}",
     downloadAndInstall: "Download & install",
@@ -3241,6 +3242,7 @@ export const en = {
     centerChannelHelp:
       "Updates come from our own release channel (never an upstream repo). This build only reads it — nothing is replaced in the background; installing always takes a click.",
     currentVersion: "Version {{version}}",
+    currentPreviewVersion: "Preview {{version}}",
     centerNoChannel:
       "No update channel in this window: updates happen in the desktop app, so the browser preview has no version information to check. The desktop build shows the real channel and the real check result here.",
     centerCheckUnsupported:

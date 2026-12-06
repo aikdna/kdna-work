@@ -55,7 +55,7 @@ import {
   type UpdateChannelInfo,
   type UpdateCheckResult,
 } from "../updates";
-import { UpdateInstallControls, useUpdateInstallation } from "./UpdateInstallControls";
+import { UpdateInstallControls, updateVersionLabel, useUpdateInstallation } from "./UpdateInstallControls";
 import { Icon } from "./Icon";
 import { PanelHead } from "./IntegrationsView";
 import { ModelsTab } from "./ManageTabs";
@@ -947,7 +947,7 @@ function AppearanceSection() {
                 {updateVersion && (
                   <>
                     {!latestAfterInstall && (
-                      <span className="text-caption text-ink">{t("updates.newVersion", { version: updateVersion })}</span>
+                      <span className="text-caption text-ink">{updateVersionLabel(t, updateVersion, "available")}</span>
                     )}
                     <UpdateInstallControls version={updateVersion} installation={installation} buttonClassName={BTN_ACCENT}
                       disabled={checkingUpdate} />
@@ -956,7 +956,7 @@ function AppearanceSection() {
               </div>
               {updateChannel && (
                 <div className={FIELD_HELP + " flex flex-wrap gap-x-3"}>
-                  <span>{t("updates.currentVersion", { version: updateChannel.version })}</span>
+                  <span>{updateVersionLabel(t, updateChannel.version, "current")}</span>
                   <span>{t("updates.channel", { channel: updateChannel.channel })}</span>
                 </div>
               )}

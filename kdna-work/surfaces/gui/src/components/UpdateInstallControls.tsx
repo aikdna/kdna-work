@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import {
   getUpdateInstallation,
@@ -13,6 +14,16 @@ const PHASE_LABELS = {
   installing: "updates.installing",
   restarting: "updates.installedRestarting",
 } as const;
+
+const VERSION_LABELS = {
+  available: { preview: "updates.newPreviewVersion", release: "updates.newVersion" },
+  current: { preview: "updates.currentPreviewVersion", release: "updates.currentVersion" },
+} as const;
+
+export function updateVersionLabel(t: TFunction, version: string, context: keyof typeof VERSION_LABELS) {
+  const kind = version.startsWith("0.") ? "preview" : "release";
+  return t(VERSION_LABELS[context][kind], { version });
+}
 
 export function useUpdateInstallation() {
   return useSyncExternalStore(subscribeUpdateInstallation, getUpdateInstallation, getUpdateInstallation);
