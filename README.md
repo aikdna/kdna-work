@@ -2,7 +2,7 @@
   <img src="brand/svg-sources/kdnawork-logo-full.svg" width="84" height="84" alt="KDNA Work" />
   <h1>KDNA Work</h1>
   <p><strong>A local-first AI desktop app for working with files and coordinating projects.</strong></p>
-  <p><strong><a href="https://github.com/aikdna/kdna-work/releases/latest">Download KDNA Work for Mac</a></strong><br />Apple Silicon · macOS 13.5 or later</p>
+  <p><strong><a href="https://github.com/aikdna/kdna-work/releases/latest">Download KDNA Work Preview for Mac</a></strong><br />Apple Silicon · macOS 13.5 or later</p>
   <p>Open a local folder and start a task with your own model. To reuse an author's standards, authorize a portable <code>.kdna</code> file. Work brings the relevant judgments, conditions, and limits into the task and lets you trace them back to the source.</p>
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
@@ -19,9 +19,9 @@ KDNA Work began as an independent fork of Andrew Ng’s MIT-licensed OpenWorker,
 
 ## Install on macOS
 
-The official DMG is notarized by Apple. The app is signed with the Developer ID Application certificate for **Gaoqing Shang Goutong (Shenzhen) Technology Co., Ltd.**
+KDNA Work versions before 1.0 are public previews. The DMG is notarized by Apple. The app is signed with the Developer ID Application certificate for **Gaoqing Shang Goutong (Shenzhen) Technology Co., Ltd.**
 
-Download the Apple Silicon DMG and its matching `.dmg.sha256` file into an empty folder. Open Terminal in that folder and run the following command. [Latest release](https://github.com/aikdna/kdna-work/releases/latest)
+Download the Apple Silicon DMG and its matching `.dmg.sha256` file into an empty folder. Open Terminal in that folder and run the following command. [Latest preview](https://github.com/aikdna/kdna-work/releases/latest)
 
 ```sh
 shasum -a 256 -c ./*.dmg.sha256

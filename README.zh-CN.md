@@ -2,7 +2,7 @@
   <img src="brand/svg-sources/kdnawork-logo-full.svg" width="84" height="84" alt="KDNA Work" />
   <h1>KDNA Work</h1>
   <p><strong>本地优先的 AI 桌面工作台，用于处理文件和推进项目。</strong></p>
-  <p><strong><a href="https://github.com/aikdna/kdna-work/releases/latest">下载 KDNA Work Mac 版</a></strong><br />Apple Silicon · macOS 13.5 或更新版本</p>
+  <p><strong><a href="https://github.com/aikdna/kdna-work/releases/latest">下载 KDNA Work 预览版（Mac）</a></strong><br />Apple Silicon · macOS 13.5 或更新版本</p>
   <p>接入自己的模型，打开本地文件夹即可开始任务。需要沿用作者的标准时，授权挂入可携带的 <code>.kdna</code>。Work 会带入相关判断、适用条件和边界，并保留回看原文的入口。</p>
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
@@ -19,9 +19,9 @@ KDNA Work 源于吴恩达（Andrew Ng）团队以 MIT 开源的 OpenWorker `0.1.
 
 ## 在 macOS 上安装
 
-正式 DMG 已通过 Apple 公证。应用使用 Apple 向 **Gaoqing Shang Goutong (Shenzhen) Technology Co., Ltd.** 签发的 Developer ID Application 证书签名。
+KDNA Work 在 1.0 之前发布的版本均为公开预览版。DMG 已通过 Apple 公证。应用使用 Apple 向 **Gaoqing Shang Goutong (Shenzhen) Technology Co., Ltd.** 签发的 Developer ID Application 证书签名。
 
-把 Apple 芯片版 DMG 和对应的 `.dmg.sha256` 校验文件保存到同一个空文件夹。在该文件夹打开终端并运行以下命令。 [最新正式版](https://github.com/aikdna/kdna-work/releases/latest)
+把 Apple 芯片版 DMG 和对应的 `.dmg.sha256` 校验文件保存到同一个空文件夹。在该文件夹打开终端并运行以下命令。 [最新预览版](https://github.com/aikdna/kdna-work/releases/latest)
 
 ```sh
 shasum -a 256 -c ./*.dmg.sha256
