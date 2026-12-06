@@ -465,6 +465,39 @@ def test_public_price_filters_do_not_reclassify_other_clarification_data(
     assert executed == ([] if prompts else [(tool, payload)])
 
 
+@pytest.mark.parametrize(('answer', 'query', 'prompts'), [
+    ('直飞，舒适型酒店一间，每晚600–1000元', '港口机场 直飞 航班时刻 价格', False),
+    ('星舟内部考察，直飞，每晚600–1000元', '星舟内部考察 直飞 航班时刻', True),
+    ('直飞，单间 600 元', '舒适型酒店 600 价格', True),
+], ids=['reuses-offered-choice-term', 'new-private-identifier-still-prompts', 'bare-number-still-prompts'])
+def test_offered_choice_terms_in_custom_answer_do_not_block_public_search(tmp_path, answer, query, prompts):
+    approvals = []
+
+    async def approve(req):
+        approvals.append(req)
+        return ApprovalOutcome.DENY
+
+    async def answer_question(args, call_id):
+        return {'answers': {'往返与预算': answer}}
+
+    questions = [{
+        'header': '往返与预算',
+        'question': '交通和住宿预算偏好？',
+        'options': ['直飞往返 + 舒适型酒店（人均约4000–5500元）', '高铁往返'],
+    }]
+    engine, executed = _build_research_engine(tmp_path, [
+        AssistantTurn(tool_calls=[ToolCall('choice', 'ask_user', {'questions': questions})]),
+        AssistantTurn(tool_calls=[ToolCall('public', 'web_search', {'query': query})]),
+        AssistantTurn(text='Done.'),
+    ], approver=approve, mode=Mode.AUTO, workspace_safe=False)
+    engine.question_asker = answer_question
+
+    _run_turn(engine, '帮我查公开航班和住宿参考。')
+
+    assert len(approvals) == int(prompts)
+    assert executed == ([] if prompts else [('web_search', {'query': query})])
+
+
 def test_public_search_keeps_new_official_followups_and_skips_fully_repeated_batches(tmp_path):
     batch = [f"general source {n}" for n in range(8)]
     official = [f"official source {n}" for n in range(4)]

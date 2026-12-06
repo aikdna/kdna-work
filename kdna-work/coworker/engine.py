@@ -5591,7 +5591,7 @@ class TurnEngine:
 
     def _public_lookup_after_clarification(self, call: ToolCall) -> bool:
         """Separate ordinary public lookup from egress carrying newly provided answer text."""
-        from .tools.ask import additional_answers
+        from .tools.ask import additional_answers, normalize_option, normalize_questions
         from .web.decision_sources import _url_key
         from .web.guard import is_public_fqdn
         from .web.result_preview import is_public_web_producer
@@ -5624,6 +5624,7 @@ class TurnEngine:
 
         answers_by_call: dict[str, str] = {}
         answer_text: list[str] = []
+        offered_text: list[str] = []
         request_scope = ""
         for message in reversed(self.messages):
             if not isinstance(message, dict):
@@ -5652,18 +5653,41 @@ class TurnEngine:
                     if not extra:
                         return False
                     answer_text.extend(extra)
+                    steps = normalize_questions(request.get("questions")) or [
+                        {"question": str(request.get("question", "")),
+                         "options": [normalize_option(o) for o in request.get("options") or []]}
+                    ]
+                    for step in steps:
+                        if step.get("question"):
+                            offered_text.append(step["question"])
+                        for opt in step.get("options") or ():
+                            if opt.get("label"):
+                                offered_text.append(opt["label"])
+                            if opt.get("description"):
+                                offered_text.append(opt["description"])
         if answers_by_call or not answer_text:
             return False
 
         answers = [search_query_key(value) for value in answer_text]
         outgoing = [search_query_key(unquote(value)) for value in payloads]
+        keep_private = bool(_KEEP_LOOKUP_PRIVATE.search(" ".join([request_scope.casefold(), *answers])))
         # A whole price range can be a selector for ordinary public search. Keep
         # bare figures, URL parameters and confidential answers on the same gate.
-        if kind in {"search", "research"} and not _KEEP_LOOKUP_PRIVATE.search(" ".join([request_scope.casefold(), *answers])):
+        if kind in {"search", "research"} and not keep_private:
             answers, outgoing = _shared_search_price_ranges(answers, outgoing)
         terms = set(_ANSWER_TERMS.findall(" ".join(answers)))
         han_terms = {term for term in terms if "\u3400" <= term[0] <= "\u9fff"}
         phrases = {term[i:i + 4] for term in han_terms for i in range(len(term) - 3)}
+        if kind in {"search", "research"} and not keep_private:
+            known = search_query_key(" ".join([request_scope, *offered_text]))
+            known_terms = set(_ANSWER_TERMS.findall(known))
+            known_han = " ".join(term for term in known_terms if "\u3400" <= term[0] <= "\u9fff")
+            terms = {
+                term for term in terms
+                if any(ch.isdigit() for ch in term)
+                or (term not in known_terms and not ("\u3400" <= term[0] <= "\u9fff" and term in known_han))
+            }
+            phrases = {phrase for phrase in phrases if phrase not in known_han}
         # Compare literal answer fragments after normalizing URL encoding and
         # punctuation, without exposing the answers in the approval or audit log.
         outward = " ".join(outgoing)
