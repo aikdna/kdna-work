@@ -8978,7 +8978,13 @@ class SessionManager:
         user_text: str = "",
         resume_existing: bool = False,
     ):
-        from ..task_judgment import MODE_AUTO, MODE_SELECTED, auto_binding, project_unprotected_work_binding
+        from ..task_judgment import (
+            MODE_AUTO,
+            MODE_SELECTED,
+            auto_binding,
+            project_unprotected_work_binding,
+            require_protected_binding_target,
+        )
 
         eff_provider, eff_model = self._resolve_active_target(
             target_model if target_model is not None else self.model,
@@ -8998,13 +9004,18 @@ class SessionManager:
             )
             try:
                 lib = self.kdna_library()
+                if existing_has_protected:
+                    eff_provider, eff_model = self._require_protected_target(eff_provider, eff_model)
+                    require_protected_binding_target(
+                        existing,
+                        target_provider=eff_provider,
+                        target_model=eff_model,
+                    )
                 if (not resume_existing and isinstance(existing, dict)
                         and existing.get("mode") == MODE_SELECTED):
                     projected = project_unprotected_work_binding(existing, lib)
                     if projected is not None:
                         return projected
-                if existing_has_protected:
-                    eff_provider, eff_model = self._require_protected_target(eff_provider, eff_model)
                 return existing, context_from_binding(
                     existing,
                     lib,

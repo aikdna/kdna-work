@@ -1959,11 +1959,22 @@ def test_new_work_turn_projects_only_verified_ordinary_pins(tmp_path, monkeypatc
     monkeypatch.setattr(tj, "_read_exact_protected", lambda *a, **kw: pytest.fail("historical protected read"))
     assert tj.project_unprotected_work_binding(first, library) is None
 
+    tj.require_protected_binding_target(protected, target_provider="local", target_model="fixture")
+    with pytest.raises(tj.KdnaTaskBindingError) as mismatch:
+        tj.require_protected_binding_target(protected, target_provider="anthropic", target_model="claude-sonnet-4")
+    assert mismatch.value.code == "KDNA_TASK_PROTECTED_TARGET_MISMATCH"
+    with pytest.raises(tj.KdnaTaskBindingError) as required:
+        tj.require_protected_binding_target(protected, target_provider="", target_model="")
+    assert required.value.code == "KDNA_TASK_PROTECTED_TARGET_REQUIRED"
+
     ordinary, context = tj.project_unprotected_work_binding(protected, library)
     assert ordinary["mode"] == tj.MODE_NONE and ordinary["explicit"] is False
     assert context["block"] == ""
 
     pair = tj._multi_binding([protected, first], "Old protected and ordinary pair.")
+    with pytest.raises(tj.KdnaTaskBindingError) as multi_mismatch:
+        tj.require_protected_binding_target(pair, target_provider="openai", target_model="gpt-5")
+    assert multi_mismatch.value.code == "KDNA_TASK_PROTECTED_TARGET_MISMATCH"
     ordinary, context = tj.project_unprotected_work_binding(pair, library)
     assert ordinary == first and ordinary is not first
     assert context["meta"]["asset_id"] == "writing.style"

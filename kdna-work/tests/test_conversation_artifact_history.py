@@ -152,7 +152,7 @@ def test_normal_work_reopens_two_exact_replies_and_keeps_the_current_manual_file
     if agent == "cowork":
         assert output_guidance in system_prompt
         assert "literal final destination inside the authorized workspace" in system_prompt
-        assert "Read back the saved deliverable with the matching read tool" in system_prompt
+        assert "Read ordinary saved deliverables back with the matching tool" in system_prompt
     else:
         assert output_guidance not in system_prompt
 

@@ -2814,6 +2814,56 @@ def context_from_binding(
     )
 
 
+def require_protected_binding_target(
+    binding: dict[str, Any],
+    *,
+    target_provider: Optional[str],
+    target_model: Optional[str],
+) -> None:
+    """Fail closed before any follow-up turn if a prior protected binding's target changed.
+
+    This checks only the saved authorization receipt metadata (no keystore or file read),
+    so retiring single-task protected authority on the same authorized model remains
+    offline while switching providers/models after a protected turn is blocked before
+    conversation history can leave the authorized target.
+    """
+    validate_binding(binding)
+    if binding["mode"] != MODE_SELECTED:
+        return
+    items = binding["items"] if binding.get("multi") else [binding]
+    for item in items:
+        protected_receipt = item.get("protected_authorization")
+        if not isinstance(protected_receipt, dict):
+            continue
+        if not _text(target_provider) or not _text(target_model):
+            raise KdnaTaskBindingError(
+                "KDNA_TASK_PROTECTED_TARGET_REQUIRED",
+                "an active target provider and model must be configured before executing with a protected judgment",
+                detail={
+                    "authorized_provider": protected_receipt["target_provider"],
+                    "authorized_model": protected_receipt["target_model"],
+                    "expected_provider": _text(target_provider).lower() or None,
+                    "expected_model": _text(target_model) or None,
+                },
+            )
+        if not _target_matches(
+            protected_receipt["target_provider"],
+            protected_receipt["target_model"],
+            target_provider,
+            target_model,
+        ):
+            raise KdnaTaskBindingError(
+                "KDNA_TASK_PROTECTED_TARGET_MISMATCH",
+                "task outbound provider or model changed after single-task authorization",
+                detail={
+                    "authorized_provider": protected_receipt["target_provider"],
+                    "authorized_model": protected_receipt["target_model"],
+                    "expected_provider": _text(target_provider).lower() or None,
+                    "expected_model": _text(target_model) or None,
+                },
+            )
+
+
 def project_unprotected_work_binding(
     binding: dict[str, Any], library: KdnaLibrary,
 ) -> Optional[tuple[dict[str, Any], dict[str, Any]]]:
@@ -3164,9 +3214,11 @@ __all__ = [
     "none_binding",
     "normalize_content",
     "prepare_selected_binding",
+    "project_unprotected_work_binding",
     "rank_catalog_judgments",
     "record_binding_usage",
     "render_block",
+    "require_protected_binding_target",
     "resolve_asset_all_judgment_ids",
     "resolve_catalog_judgments",
     "resolve_target_model",
