@@ -2,20 +2,18 @@
   "kind": "published-public-sdk-bundle",
   "sdkSourceCommit": "955a98d961e0d4a548394d7204e519f48b77dbc2",
   "workSourceCommit": "49d5585e771500bba8c866863a07bc733d43c329",
-  "publishedManifestSha256": "3015d7f49e8ed1c19b2c4fc8f6a42bd3ac0872529c4f7581eb1004df427611d2",
+  "publishedManifestSha256": "43245e92f021c52c762fbe70344db9ad465ede4d8aa019b8dc5225a04fe6a245",
   "license": "Apache-2.0",
   "publicSdk": [
     {
       "name": "@aikdna/kdna-core",
-      "version": "0.37.13",
-      "archiveSha256": "883e949fba6358885546712d1492e3f668201303761fb77ab587ada782d4f58f",
-      "registry": "https://registry.npmjs.org/@aikdna/kdna-core/-/kdna-core-0.37.13.tgz"
+      "version": "0.37.14",
+      "registry": "https://registry.npmjs.org/@aikdna/kdna-core/-/kdna-core-0.37.14.tgz"
     },
     {
       "name": "@aikdna/kdna-read",
-      "version": "0.13.7",
-      "archiveSha256": "dfb87766b6b78f606c8feff7311a1021bf9a0a3407101a57b18899746d1e412a",
-      "registry": "https://registry.npmjs.org/@aikdna/kdna-read/-/kdna-read-0.13.7.tgz"
+      "version": "0.13.8",
+      "registry": "https://registry.npmjs.org/@aikdna/kdna-read/-/kdna-read-0.13.8.tgz"
     }
   ],
   "notices": [

@@ -30,14 +30,18 @@ Design rules, in order of precedence:
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import ipaddress
 import os
 import re
 import socket
+import ssl
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime
-from pathlib import PurePosixPath
+from datetime import datetime, timedelta, timezone
+from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Optional
 
 from fastapi import FastAPI, Request
@@ -48,6 +52,7 @@ from ..edge.judgment_authorization import has_mobile_judgment_authorization
 from ..inbox import KIND_NOTIFICATION, InboxItem
 from ..product_config import packaged_companion_disabled
 from ..projects.delivery import DeliveryError, _declarations
+from ..secrets import state_dir
 from ..task_judgment import MODE_SELECTED, validate_binding
 from ..tasks import (
     MODE_WORKSPACE_ACTIVE,
@@ -75,9 +80,16 @@ ENV_PORT = "KDNWORK_MOBILE_DIRECT_PORT"
 BIND_LOOPBACK = "loopback"
 BIND_LAN = "lan"
 
-#: Fixed on purpose. The desktop shell runs its sidecar on a *random* free port, so a phone could
-#: never be configured against it; the published address has to be stable to be typed into the app.
-DEFAULT_LAN_PORT = 8787
+#: Fixed on purpose (Contract B §3.2): port 8789 avoids colliding with the default relay port (8787)
+#: and serves strictly pinned HTTPS (retiring plaintext http://<lan-ip>:8787).
+DEFAULT_LAN_PORT = 8789
+
+_NO_STORE_HEADERS = {"Cache-Control": "no-store"}
+_LAN_TLS_DIRNAME = "mobile-direct-tls"
+_LAN_TLS_KEY_FILE = "direct-lan-key.pem"
+_LAN_TLS_CERT_FILE = "direct-lan-cert.pem"
+_LAN_CERT_MIN_REMAINING = timedelta(days=7)
+_LAN_CERT_LIFETIME = timedelta(days=365)
 
 #: TEST-NET-1. A UDP ``connect`` to it transmits nothing — it only asks the kernel which local
 #: address the routing table would use, which is this machine's own address on its active network.
@@ -359,6 +371,7 @@ def serve_item_body(
         return JSONResponse(
             {"ok": False, "code": "invalid_token", "error": "需要设备令牌"},
             status_code=401,
+            headers=_NO_STORE_HEADERS,
         )
     try:
         # The same gate the frame path uses: issuer signature + this registry's own roster,
@@ -370,13 +383,15 @@ def serve_item_body(
             reason=exc.reason,
         )
         return JSONResponse(
-            {"ok": False, "code": exc.code, "error": exc.reason}, status_code=401
+            {"ok": False, "code": exc.code, "error": exc.reason},
+            status_code=401,
+            headers=_NO_STORE_HEADERS,
         )
     refusal = manager.authorize_companion_account(device)
     if refusal:
         manager._record_inbox_audit(action="body", via="mobile", item_id=item_id,
                                     device_id=device.device_id, result=refusal)
-        return JSONResponse({"ok": False, "code": refusal}, status_code=403, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"ok": False, "code": refusal}, status_code=403, headers=_NO_STORE_HEADERS)
     item = manager.inbox.get(item_id)
     if item is not None and item.data.get("companion_write_approval") is True:
         # These cards have a dedicated sealed device projection. The Inbox body is desktop-only.
@@ -387,7 +402,15 @@ def serve_item_body(
         try:
             manager.assistant_runtime.delivery_check(item.id, device.device_id)
         except Exception:
-            return JSONResponse({"ok": False, "error": "assistant_remote_delivery_not_enabled"}, status_code=403)
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "code": "assistant_remote_delivery_not_enabled",
+                    "error": "assistant_remote_delivery_not_enabled",
+                },
+                status_code=403,
+                headers=_NO_STORE_HEADERS,
+            )
     elif item is not None and (task_id := task_id_from_item_id(item.id)):
         # The notification is addressed to the dispatching device on both transports.
         task = _task_for_device(manager, item, task_id, device.device_id)
@@ -401,6 +424,7 @@ def serve_item_body(
         return JSONResponse(
             {"ok": False, "code": "unknown_item", "error": "本机没有这个条目"},
             status_code=404,
+            headers=_NO_STORE_HEADERS,
         )
     # Metadata only — never the body itself, not even a preview or a length.
     manager._record_inbox_audit(
@@ -420,7 +444,7 @@ def serve_item_body(
             payload["judgment"] = judgment
         if include_delivery and (delivery := _completed_markdown_delivery(manager, task, judgment)) is not None:
             payload["delivery"] = delivery
-    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+    return JSONResponse(payload, headers=_NO_STORE_HEADERS)
 
 
 def attach_direct_body_route(app: FastAPI, manager: Any) -> None:
@@ -466,19 +490,188 @@ def _bound_port(server: Any, fallback: int) -> int:
     return fallback
 
 
-class LanBodyListener:
-    """A running narrow listener. ``stop()`` is idempotent and never raises."""
+def _spki_sha256_b64u(public_key: Any) -> str:
+    """Compute Contract B §3.2 SPKI pin: unpadded base64url(SHA-256(DER SubjectPublicKeyInfo))."""
+    from cryptography.hazmat.primitives import serialization
 
-    def __init__(self, server: Any, thread: threading.Thread, address: str, port: int) -> None:
+    spki_der = public_key.public_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return base64.urlsafe_b64encode(hashlib.sha256(spki_der).digest()).rstrip(b"=").decode("ascii")
+
+
+def _atomic_write_private(path: Path, data: bytes, *, mode: int) -> None:
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}.{threading.get_ident()}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(str(tmp), flags, mode)
+    try:
+        os.write(fd, data)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    try:
+        os.chmod(tmp, mode)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+
+
+def _cert_matches_key_and_sans(cert_path: Path, expected_spki: str, required_ips: set[Any], required_dns: set[str]) -> bool:
+    if not cert_path.is_file() or cert_path.is_symlink():
+        return False
+    try:
+        from cryptography import x509
+
+        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+        if _spki_sha256_b64u(cert.public_key()) != expected_spki:
+            return False
+        now = datetime.now(timezone.utc)
+        not_after = getattr(cert, "not_valid_after_utc", None) or cert.not_valid_after.replace(tzinfo=timezone.utc)
+        not_before = getattr(cert, "not_valid_before_utc", None) or cert.not_valid_before.replace(tzinfo=timezone.utc)
+        if not_before > now or (not_after - now) < _LAN_CERT_MIN_REMAINING:
+            return False
+        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        present_ips = set(san.get_values_for_type(x509.IPAddress))
+        present_dns = {d.lower() for d in san.get_values_for_type(x509.DNSName)}
+        return required_ips.issubset(present_ips) and required_dns.issubset(present_dns)
+    except Exception:  # noqa: BLE001 — fail closed and re-mint leaf reusing existing keypair
+        return False
+
+
+def ensure_lan_tls_material(
+    address: str,
+    *,
+    tls_dir: Optional[Path] = None,
+) -> tuple[Path, Path, str]:
+    """Generate/load persistent ECDSA P-256 keypair (0600) and self-signed leaf X.509 cert.
+
+    If the LAN IP changes, the leaf certificate is re-minted reusing the same private key so
+    ``desktop_tls_spki_sha256`` remains stable across IP changes and restarts (Contract B §3.2).
+    """
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    root = Path(tls_dir) if tls_dir is not None else (state_dir() / _LAN_TLS_DIRNAME)
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(root, 0o700)
+    except OSError:
+        pass
+    key_path = root / _LAN_TLS_KEY_FILE
+    cert_path = root / _LAN_TLS_CERT_FILE
+
+    private_key = None
+    if key_path.is_file() and not key_path.is_symlink():
+        try:
+            loaded = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+            if isinstance(loaded, ec.EllipticCurvePrivateKey):
+                private_key = loaded
+        except Exception:  # noqa: BLE001
+            private_key = None
+
+    if private_key is None:
+        private_key = ec.generate_private_key(ec.SECP256R1())
+        key_pem = private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        _atomic_write_private(key_path, key_pem, mode=0o600)
+    else:
+        try:
+            os.chmod(key_path, 0o600)
+        except OSError:
+            pass
+
+    spki_pin = _spki_sha256_b64u(private_key.public_key())
+
+    required_ips: set[Any] = {ipaddress.ip_address("127.0.0.1")}
+    required_dns: set[str] = set()
+    clean_addr = (address or "").strip()
+    if clean_addr:
+        try:
+            required_ips.add(ipaddress.ip_address(clean_addr))
+        except ValueError:
+            required_dns.add(clean_addr.lower())
+
+    if not _cert_matches_key_and_sans(cert_path, spki_pin, required_ips, required_dns):
+        now = datetime.now(timezone.utc)
+        san_entries: list[x509.GeneralName] = [
+            x509.IPAddress(ip) for ip in sorted(required_ips, key=lambda v: str(v))
+        ]
+        for dns in sorted(required_dns):
+            san_entries.append(x509.DNSName(dns))
+        subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "KDNA Work Direct LAN")])
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(subject)
+            .public_key(private_key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(minutes=5))
+            .not_valid_after(now + _LAN_CERT_LIFETIME)
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+            .add_extension(
+                x509.KeyUsage(
+                    digital_signature=True,
+                    content_commitment=False,
+                    key_encipherment=False,
+                    data_encipherment=False,
+                    key_agreement=False,
+                    key_cert_sign=False,
+                    crl_sign=False,
+                    encipher_only=False,
+                    decipher_only=False,
+                ),
+                critical=True,
+            )
+            .add_extension(
+                x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),
+                critical=False,
+            )
+            .add_extension(x509.SubjectAlternativeName(san_entries), critical=False)
+            .sign(private_key=private_key, algorithm=hashes.SHA256())
+        )
+        cert_pem = cert.public_bytes(serialization.Encoding.PEM)
+        _atomic_write_private(cert_path, cert_pem, mode=0o600)
+
+    return key_path, cert_path, spki_pin
+
+
+class LanBodyListener:
+    """A running narrow pinned-HTTPS listener. ``stop()`` is idempotent and never raises."""
+
+    def __init__(
+        self,
+        server: Any,
+        thread: threading.Thread,
+        address: str,
+        port: int,
+        *,
+        tls_spki_sha256: str,
+        cert_path: Optional[Path] = None,
+    ) -> None:
         self._server = server
         self._thread = thread
         self.address = address
         self.port = port
+        self.tls_spki_sha256 = tls_spki_sha256
+        self.cert_path = cert_path
+
+    @property
+    def desktop_tls_spki_sha256(self) -> str:
+        """Exact 43-char unpadded base64url SHA-256(DER SPKI) pin for Contract B pairing bundles."""
+        return self.tls_spki_sha256
 
     @property
     def base_url(self) -> str:
-        """Exactly the value the phone types into ``direct.base_url``."""
-        return f"http://{self.address}:{self.port}"
+        """Exactly the HTTPS locator placed in ``desktop_url`` / ``direct.base_url``."""
+        return f"https://{self.address}:{self.port}"
 
     def stop(self, timeout: float = 5.0) -> None:
         try:
@@ -494,8 +687,9 @@ def start_direct_lan_listener(
     *,
     bind: Optional[DirectBind] = None,
     log: Optional[Any] = None,
+    tls_dir: Optional[Path] = None,
 ) -> Optional[LanBodyListener]:
-    """Start the narrow LAN listener, or return ``None`` and say why.
+    """Start the narrow pinned-HTTPS LAN listener, or return ``None`` and say why.
 
     Returning ``None`` is the normal, default outcome: with the switch closed there is no second
     socket, no second thread, and nothing a phone could connect to.
@@ -513,6 +707,13 @@ def start_direct_lan_listener(
 
     import uvicorn
 
+    effective_tls_dir = tls_dir
+    if effective_tls_dir is None:
+        data_dir = getattr(manager, "data_dir", None)
+        if data_dir is not None:
+            effective_tls_dir = Path(data_dir) / _LAN_TLS_DIRNAME
+    key_path, cert_path, spki_pin = ensure_lan_tls_material(resolved.address, tls_dir=effective_tls_dir)
+
     config = uvicorn.Config(
         app=create_direct_body_app(manager),
         host=resolved.address,
@@ -520,6 +721,9 @@ def start_direct_lan_listener(
         log_level="warning",
         # The request line carries the item id, and the body must never be in any log. Off.
         access_log=False,
+        ssl_keyfile=str(key_path),
+        ssl_certfile=str(cert_path),
+        ssl_version=int(ssl.PROTOCOL_TLS_SERVER),
     )
     server = uvicorn.Server(config)
 
@@ -553,7 +757,9 @@ def start_direct_lan_listener(
         thread=thread,
         address=resolved.address,
         port=_bound_port(server, resolved.port),
+        tls_spki_sha256=spki_pin,
+        cert_path=cert_path,
     )
     log(f"[coworker] 局域网正文通道：{resolved.reason}")
-    log(f"[coworker] 手机端配 direct.base_url = {listener.base_url}")
+    log(f"[coworker] 手机端配 desktop_url = {listener.base_url} (spki={listener.tls_spki_sha256})")
     return listener

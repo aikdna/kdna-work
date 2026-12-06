@@ -29,6 +29,7 @@ STAGE_PY = ROOT / "kdna-work" / "packaging" / "stage_kdna_native.py"
 KDNA_NATIVE_PY = ROOT / "kdna-work" / "coworker" / "tools" / "kdna_native.py"
 SETUP_DEV_SH = ROOT / "scripts" / "setup_dev.sh"
 VERIFY_TOOLCHAIN_PY = ROOT / "e2e-workspace" / "verify_toolchain.py"
+GUI_PKG_JSON = ROOT / "kdna-work" / "surfaces" / "gui" / "package.json"
 
 REQUIRED_TARGETS = ("darwin-arm64", "darwin-x64", "linux-x64", "win32-x64")
 
@@ -162,6 +163,19 @@ def check_pins() -> list[str]:
             f"!= {expected_tuple!r}"
         )
 
+    # 7. surfaces/gui/package.json (@aikdna/kdna-core & @aikdna/kdna-read)
+    gui_pkg = json.loads(GUI_PKG_JSON.read_text(encoding="utf-8"))
+    gui_deps = gui_pkg.get("dependencies") or {}
+    for pkg_name, expected_ver in (
+        ("@aikdna/kdna-core", core_ver),
+        ("@aikdna/kdna-read", read_ver),
+    ):
+        observed = gui_deps.get(pkg_name)
+        if observed != expected_ver:
+            errors.append(
+                f"{GUI_PKG_JSON.relative_to(ROOT)}: {pkg_name}={observed!r} != {expected_ver!r}"
+            )
+
     return errors
 
 
@@ -175,7 +189,7 @@ def main() -> int:
     pins_doc = json.loads(PINS_JSON.read_text(encoding="utf-8"))
     row = next(iter(pins_doc["targets"].values()))
     print(
-        "✓ KDNA native pins consistent across all 6 manifests/consumers "
+        "✓ KDNA native pins consistent across all 7 manifests/consumers "
         f"(cli={row['cli_version']}, core={row['core_version']}, "
         f"read={row['read_version']}, node={row['node_version']})"
     )

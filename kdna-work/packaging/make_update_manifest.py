@@ -57,6 +57,15 @@ def main() -> int:
         "--repo", default="aikdna/kdna-work", help="owner/name (default: aikdna/kdna-work)"
     )
     ap.add_argument(
+        "--asset-base-url",
+        default="",
+        help=(
+            "Optional HTTPS base URL directory for version-pinned assets "
+            "(e.g. https://dl.aikdna.com/work/0.1.7). Defaults to "
+            "https://github.com/<repo>/releases/download/<tag>."
+        ),
+    )
+    ap.add_argument(
         "--dist", required=True, type=pathlib.Path, help="staged artifacts dir"
     )
     ap.add_argument(
@@ -69,6 +78,17 @@ def main() -> int:
         "--notes", default="", help="release notes line shown in the update prompt"
     )
     args = ap.parse_args()
+
+    base_url = (args.asset_base_url or "").strip().rstrip("/")
+    if base_url:
+        if not base_url.startswith("https://") or "?" in base_url or "#" in base_url or ".." in base_url:
+            print(
+                f"error: --asset-base-url must be a clean https:// directory URL: {base_url!r}",
+                file=sys.stderr,
+            )
+            return 1
+    else:
+        base_url = f"https://github.com/{args.repo}/releases/download/{args.tag}"
 
     platforms: dict[str, dict[str, str]] = {}
     for asset, platform in ARTIFACTS.items():
@@ -88,7 +108,7 @@ def main() -> int:
             continue
         platforms[platform] = {
             "signature": sig.read_text().strip(),
-            "url": f"https://github.com/{args.repo}/releases/download/{args.tag}/{asset}",
+            "url": f"{base_url}/{asset}",
         }
 
     if not platforms:

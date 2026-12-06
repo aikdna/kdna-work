@@ -12,8 +12,8 @@
     }
   },
   "pinnedPackages": {
-    "@aikdna/kdna-core": "0.37.13",
-    "@aikdna/kdna-read": "0.13.7",
+    "@aikdna/kdna-core": "0.37.14",
+    "@aikdna/kdna-read": "0.13.8",
     "@noble/hashes": "1.8.0",
     "@noble/ciphers": "1.3.0"
   },

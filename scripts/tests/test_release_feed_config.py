@@ -131,6 +131,70 @@ def test_release_workflow_yaml_forwards_and_guards_update_feed():
     stage = next(s for s in build_job["steps"] if s.get("name") == "Stage artifacts (versioned + stable names)")
     assert 'xcrun stapler validate "${installers[0]}"' in stage["run"]
     assert set(release_job["needs"]) == {"build", "windows", "linux"}
+    r2_step = next(s for s in release_job["steps"] if "R2" in str(s.get("name") or ""))
+    r2_run = str(r2_step.get("run") or "")
+    assert "${R2_PREFIX}/${VERSION}/${name}" in r2_run
+    assert "${R2_PREFIX}/v${VERSION}/" not in raw
+    assert "--asset-base-url" in r2_run
+    assert "public, max-age=60, must-revalidate" in r2_run
+    assert "public, max-age=31536000, immutable" in r2_run
+
+
+def test_make_update_manifest_supports_asset_base_url_and_linux_x86_64(tmp_path):
+    script = ROOT / "kdna-work" / "packaging" / "make_update_manifest.py"
+    for name in ("kdna-work-macos-aarch64.app.tar.gz", "kdna-work-linux-x86_64.AppImage"):
+        (tmp_path / name).write_bytes(b"fixture")
+        (tmp_path / f"{name}.sig").write_text(f"sig-{name}\n", encoding="utf-8")
+
+    out_mirror = tmp_path / "mirror-latest.json"
+    res = subprocess.run(
+        [
+            "python3",
+            str(script),
+            "--version",
+            "0.1.7",
+            "--tag",
+            "v0.1.7",
+            "--dist",
+            str(tmp_path),
+            "--asset-base-url",
+            "https://dl.aikdna.com/work/0.1.7/",
+            "--out",
+            str(out_mirror),
+            "--notes",
+            "KDNA Work 0.1.7 Preview",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    doc = json.loads(out_mirror.read_text(encoding="utf-8"))
+    assert doc["version"] == "0.1.7"
+    assert set(doc["platforms"]) == {"darwin-aarch64", "linux-x86_64"}
+    assert doc["platforms"]["darwin-aarch64"]["url"] == "https://dl.aikdna.com/work/0.1.7/kdna-work-macos-aarch64.app.tar.gz"
+    assert doc["platforms"]["linux-x86_64"]["url"] == "https://dl.aikdna.com/work/0.1.7/kdna-work-linux-x86_64.AppImage"
+
+    bad = subprocess.run(
+        [
+            "python3",
+            str(script),
+            "--version",
+            "0.1.7",
+            "--tag",
+            "v0.1.7",
+            "--dist",
+            str(tmp_path),
+            "--asset-base-url",
+            "http://dl.aikdna.com/work/0.1.7",
+            "--out",
+            str(tmp_path / "bad.json"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad.returncode != 0
 
 
 @pytest.mark.parametrize(

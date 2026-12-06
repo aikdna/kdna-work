@@ -634,7 +634,7 @@ def test_kdna_library_caches_digest_c_and_resolves_layer1_link_on_real_060_asset
         / "coworker"
         / "data"
         / "samples"
-        / "kdna-whitepaper-1.0.2.zh-CN.kdna"
+        / "kdna-whitepaper-2.1.0.zh-CN.kdna"
     )
     assert whitepaper.is_file()
 
@@ -643,8 +643,8 @@ def test_kdna_library_caches_digest_c_and_resolves_layer1_link_on_real_060_asset
     assert installed["ok"] is True, installed
     entry = installed["entry"]
     assert entry["asset_id"] == "asset:kdna-whitepaper"
-    assert entry["version"] == "1.0.2"
-    digest_c = lib.canonical_digest_c("asset:kdna-whitepaper", "1.0.2")
+    assert entry["version"] == "2.1.0"
+    digest_c = lib.canonical_digest_c("asset:kdna-whitepaper", "2.1.0")
     assert digest_c is not None and digest_c.startswith("sha256:")
     assert entry["digest_c"] == digest_c
     asset_uid = entry.get("asset_uid") or "uid:asset:kdna-whitepaper"
@@ -657,7 +657,7 @@ def test_kdna_library_caches_digest_c_and_resolves_layer1_link_on_real_060_asset
             target=AssetCoordinate(
                 asset_uid=asset_uid,
                 asset_id="asset:kdna-whitepaper",
-                asset_version="1.0.2",
+                asset_version="2.1.0",
                 expected_digest_c=digest_c,
             ),
         )

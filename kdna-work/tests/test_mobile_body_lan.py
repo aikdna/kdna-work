@@ -19,9 +19,14 @@ tests pin the four properties that make that safe:
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import http.client
 import json
+import re
 import socket
+import ssl
+import stat
 from pathlib import Path
 
 import pytest
@@ -98,10 +103,39 @@ def _connectable(address: str, port: int) -> bool:
         return sock.connect_ex((address, port)) == 0
 
 
-def _get(address: str, port: int, path: str, headers: dict | None = None, method: str = "GET"):
-    """One real HTTP request over a real socket. Returns (status, headers, body text)."""
-    connection = http.client.HTTPConnection(address, port, timeout=5)
+def _spki_pin_from_der_cert(cert_der: bytes) -> str:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+
+    cert = x509.load_der_x509_certificate(cert_der)
+    spki = cert.public_key().public_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return base64.urlsafe_b64encode(hashlib.sha256(spki).digest()).rstrip(b"=").decode("ascii")
+
+
+def _get(
+    address: str,
+    port: int,
+    path: str,
+    headers: dict | None = None,
+    method: str = "GET",
+    *,
+    expected_spki: str | None = None,
+):
+    """One real pinned-HTTPS request over a real TLS socket. Returns (status, headers, body text)."""
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    connection = http.client.HTTPSConnection(address, port, timeout=5, context=ctx)
     try:
+        connection.connect()
+        if expected_spki is not None:
+            der = connection.sock.getpeercert(binary_form=True)
+            assert der is not None
+            assert _spki_pin_from_der_cert(der) == expected_spki
         connection.request(method, path, headers=headers or {})
         response = connection.getresponse()
         return response.status, dict(response.getheaders()), response.read().decode("utf-8")
@@ -233,15 +267,19 @@ def test_closed_by_default_means_the_port_is_unbound_and_open_means_it_is_served
     assert start_direct_lan_listener(manager, bind=bind, log=lambda _line: None) is None
     assert _connectable(TEST_ADDRESS, port) is False, "the default must not publish anything"
 
-    # (2) The same port with the switch on: bound, reachable, and actually serving the body.
+    # (2) The same port with the switch on: bound, reachable via pinned HTTPS, and actually serving the body.
     listener = _launch(manager, port=port)
     try:
+        assert DEFAULT_LAN_PORT == 8789
         assert listener.address == TEST_ADDRESS and listener.port == port
-        assert listener.base_url == f"http://{TEST_ADDRESS}:{port}"
+        assert listener.base_url == f"https://{TEST_ADDRESS}:{port}"
+        assert re.fullmatch(r"[A-Za-z0-9_-]{43}", listener.tls_spki_sha256)
+        assert listener.desktop_tls_spki_sha256 == listener.tls_spki_sha256
         assert _connectable(TEST_ADDRESS, port) is True
         status, headers, text = _get(
             TEST_ADDRESS, port, f"/mobile/inbox/items/{item.id}/body",
             {"Authorization": f"Bearer {CLAIM['token']}"},
+            expected_spki=listener.tls_spki_sha256,
         )
         assert status == 200, text
         assert json.loads(text)["body"] == CANARY_BODY
@@ -356,11 +394,13 @@ def test_the_lan_socket_runs_the_device_gate(tmp_path, headers, expect_status, e
     manager, item = _paired(tmp_path)
     listener = _launch(manager)
     try:
-        status, _response_headers, text = _get(
-            listener.address, listener.port, f"/mobile/inbox/items/{item.id}/body", headers
+        status, response_headers, text = _get(
+            listener.address, listener.port, f"/mobile/inbox/items/{item.id}/body", headers,
+            expected_spki=listener.tls_spki_sha256,
         )
         assert status == expect_status, text
         assert json.loads(text)["code"] == expect_code
+        assert {k.lower(): v for k, v in response_headers.items()}.get("cache-control") == "no-store"
         assert CANARY_BODY not in text
     finally:
         listener.stop()
@@ -371,19 +411,23 @@ def test_the_lan_socket_refuses_an_unknown_item_and_an_unknown_device(tmp_path):
     manager, _item = _paired(tmp_path)
     listener = _launch(manager)
     try:
-        missing, _headers, text = _get(
+        missing, missing_headers, text = _get(
             listener.address, listener.port, "/mobile/inbox/items/nope/body",
             {"Authorization": f"Bearer {CLAIM['token']}"},
+            expected_spki=listener.tls_spki_sha256,
         )
         assert missing == 404 and json.loads(text)["code"] == "unknown_item"
+        assert {k.lower(): v for k, v in missing_headers.items()}.get("cache-control") == "no-store"
 
         manager.devices.revoke(DEVICE_ID, reason="phone lost")
-        _status, _headers, revoked_text = _get(
+        status, revoked_headers, revoked_text = _get(
             listener.address, listener.port, "/mobile/inbox/items/nope/body",
             {"Authorization": f"Bearer {CLAIM['token']}"},
+            expected_spki=listener.tls_spki_sha256,
         )
         # The gate runs *before* the item lookup, and it runs per request.
-        assert json.loads(revoked_text)["code"] == "device_revoked"
+        assert status == 401 and json.loads(revoked_text)["code"] == "device_revoked"
+        assert {k.lower(): v for k, v in revoked_headers.items()}.get("cache-control") == "no-store"
     finally:
         listener.stop()
 
@@ -521,3 +565,46 @@ def test_the_launch_path_opens_one_lan_socket_only_when_the_switch_says_lan(
     assert probe["lan_open_after_run"] is False, "退出前必须 stop()，不能留下野生监听"
     printed = capsys.readouterr().out
     assert "已开启" in printed and str(port) in printed
+
+
+def test_contract_b_tls_spki_pin_stable_across_lan_ip_changes_and_0600_key(tmp_path):
+    """Contract B §3.2: ECDSA P-256 key (0600) is reused on LAN IP change so SPKI pin stays stable."""
+    import ipaddress
+    from cryptography import x509
+
+    tls_dir = tmp_path / "tls"
+    key1, cert1, pin1 = direct_body.ensure_lan_tls_material("192.168.1.10", tls_dir=tls_dir)
+    assert re.fullmatch(r"[A-Za-z0-9_-]{43}", pin1)
+    assert stat.S_IMODE(key1.stat().st_mode) == 0o600
+    c1 = x509.load_pem_x509_certificate(cert1.read_bytes())
+    sans1 = set(c1.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.IPAddress))
+    assert {ipaddress.ip_address("192.168.1.10"), ipaddress.ip_address("127.0.0.1")} <= sans1
+
+    # LAN IP changes -> leaf cert re-mints with new IP SAN, reusing same private key and identical SPKI pin.
+    key2, cert2, pin2 = direct_body.ensure_lan_tls_material("10.0.0.42", tls_dir=tls_dir)
+    assert key2 == key1 and cert2 == cert1
+    assert pin2 == pin1
+    c2 = x509.load_pem_x509_certificate(cert2.read_bytes())
+    assert c2.serial_number != c1.serial_number
+    sans2 = set(c2.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.IPAddress))
+    assert {ipaddress.ip_address("10.0.0.42"), ipaddress.ip_address("127.0.0.1")} <= sans2
+
+
+def test_contract_b_assistant_remote_delivery_refusal_emits_code_and_no_store(tmp_path):
+    """Contract B §3.2: 403 assistant_remote_delivery_not_enabled carries both code & Cache-Control: no-store."""
+    from types import SimpleNamespace
+
+    manager, item = _paired(tmp_path)
+    manager.assistant_access = SimpleNamespace(binding=lambda sid: sid == item.session_id)
+    manager.assistant_runtime = SimpleNamespace(
+        delivery_check=lambda _item_id, _dev_id: (_ for _ in ()).throw(RuntimeError("disabled"))
+    )
+    resp = direct_body.serve_item_body(manager, item.id, f"Bearer {CLAIM['token']}")
+    assert resp.status_code == 403
+    assert resp.headers.get("cache-control") == "no-store"
+    body = json.loads(resp.body.decode("utf-8"))
+    assert body == {
+        "ok": False,
+        "code": "assistant_remote_delivery_not_enabled",
+        "error": "assistant_remote_delivery_not_enabled",
+    }

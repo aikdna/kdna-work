@@ -131,9 +131,9 @@ def test_resolve_exact_trio(tmp_path, monkeypatch):
     binding = kdna_native.resolve_cli()
     assert binding["js"] == str(cli_js)
     assert (binding["cli_version"], binding["core_version"], binding["read_version"]) == (
-        "0.47.2",
-        "0.37.13",
-        "0.13.7",
+        "0.47.4",
+        "0.37.14",
+        "0.13.8",
     )
     assert binding["max_judgment_ids"] is None
 
@@ -161,6 +161,7 @@ def test_resolve_checks_the_nested_companion_loaded_by_node(tmp_path, monkeypatc
         ("0.43.2", "0.37.9", "0.13.3", 1),
         ("0.46.0", "0.37.11", "0.13.5", None),
         ("0.47.1", "0.37.12", "0.13.6", None),
+        ("0.47.2", "0.37.13", "0.13.7", None),
     ],
 )
 def test_previous_cli_versions_require_an_explicit_binding(tmp_path, monkeypatch, cli, core, read, max_ids):
@@ -174,7 +175,7 @@ def test_previous_cli_versions_require_an_explicit_binding(tmp_path, monkeypatch
     result = kdna_native.status()
     assert result["ok"] is False
     assert result["error"] == "KDNA_CLI_VERSION_MISMATCH"
-    assert result["detail"]["expected"] == "0.47.2"
+    assert result["detail"]["expected"] == "0.47.4"
 
 
 def test_read_passes_multiple_judgment_flags(tmp_path, monkeypatch):
@@ -431,7 +432,7 @@ def _asset(version: str) -> Path:
 @pytest.mark.parametrize(("filename", "count"), [
     ("kdna-human-writing-system-1.0.1.zh-CN.kdna", 22),
     ("kdna-code-review-system-1.0.2.zh-CN.kdna", 22),
-    ("kdna-whitepaper-1.0.2.zh-CN.kdna", 45),
+    ("kdna-whitepaper-2.1.0.zh-CN.kdna", 40),
 ])
 def test_real_release_asset_admission_and_multi_selection(tmp_path, monkeypatch, filename, count):
     from coworker.tools.kdna_library import KdnaLibrary

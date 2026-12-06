@@ -6241,7 +6241,7 @@ export async function libraryEncyclopediaRawBytes(
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
     const buf = await res.arrayBuffer();
     const sha256 = res.headers.get("X-KDNA-SHA256") || undefined;
-    const fileName = lang === "en" ? "kdna-whitepaper-1.0.2.en.kdna" : "kdna-whitepaper-1.0.2.zh-CN.kdna";
+    const fileName = lang === "en" ? "kdna-whitepaper-2.1.0.en.kdna" : "kdna-whitepaper-2.1.0.zh-CN.kdna";
     return { ok: true, bytes: new Uint8Array(buf), fileName, sha256 };
   } catch (exc) {
     return { ok: false, error: exc instanceof Error ? exc.message : String(exc) };

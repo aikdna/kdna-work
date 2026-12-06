@@ -188,40 +188,6 @@ jobs:
           path: out/*
           if-no-files-found: error
 
-      - name: Optional mirror upload to R2
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.R2_BUCKET != ''
-        env:
-          R2_BUCKET: ${{ vars.R2_BUCKET }}
-          R2_PREFIX: ${{ vars.R2_PREFIX || 'work' }}
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-        run: |
-          if [ -z "${CF_ACCOUNT_ID:-}" ] || [ -z "${CF_API_TOKEN:-}" ]; then
-            echo "::warning::R2_BUCKET is set but CF_ACCOUNT_ID/CF_API_TOKEN are unset — skipping R2 mirror"
-            exit 0
-          fi
-          VERSION="$(python3 -c "import json; print(json.load(open('kdna-work/surfaces/gui/src-tauri/tauri.conf.json'))['version'])")"
-          urlencode() { python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$1"; }
-          for f in out/*; do
-            [ -f "$f" ] || continue
-            name="$(basename "$f")"
-            key="$(urlencode "${R2_PREFIX}/v${VERSION}/${name}")"
-            echo "==> mirroring $name"
-            for attempt in 1 2 3 4 5; do
-              http="$(curl -s -X PUT \
-                -H "Authorization: Bearer $CF_API_TOKEN" \
-                -H "Content-Type: application/octet-stream" \
-                --data-binary "@$f" \
-                --max-time 300 \
-                "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/r2/buckets/$R2_BUCKET/objects/$key" \
-                -o /dev/null -w "%{http_code}" || true)"
-              [ "$http" = "200" ] && break
-              echo "    attempt $attempt failed (HTTP $http), retrying..."
-              sleep 3
-            done
-            [ "$http" = "200" ] || { echo "    FAIL upload $name"; exit 1; }
-          done
-
   # Windows x64 installer (unsigned preview on workflow_dispatch; signed on tag when ENABLE_WINDOWS_BUILD=true).
   windows:
     name: Build Windows x64 installer
@@ -574,3 +540,77 @@ jobs:
           make_latest: ${{ endsWith(github.ref_name, '-test') && 'false' || '' }}
           files: dist/*
           fail_on_unmatched_files: true
+
+      - name: Optional mirror upload to R2 (Contract A layout)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.R2_BUCKET != ''
+        env:
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_PREFIX: ${{ vars.R2_PREFIX || 'work' }}
+          R2_PUBLIC_HOST: ${{ vars.R2_PUBLIC_HOST || 'dl.aikdna.com' }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CF_ACCOUNT_ID:-}" ] || [ -z "${CF_API_TOKEN:-}" ]; then
+            echo "::warning::R2_BUCKET is set but CF_ACCOUNT_ID/CF_API_TOKEN are unset — skipping R2 mirror"
+            exit 0
+          fi
+          TAG="${GITHUB_REF_NAME}"
+          CHANNEL="stable"
+          VERSION="${TAG#v}"
+          if [[ "$VERSION" == *-test ]]; then
+            CHANNEL="test"
+            VERSION="${VERSION%-test}"
+          fi
+          urlencode() { python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$1"; }
+          put_r2() {
+            local file="$1" key_raw="$2" ctype="$3" cache_ctrl="$4"
+            local key http attempt
+            key="$(urlencode "$key_raw")"
+            echo "==> mirroring $key_raw ($ctype; $cache_ctrl)"
+            for attempt in 1 2 3 4 5; do
+              http="$(curl -s -X PUT \
+                -H "Authorization: Bearer $CF_API_TOKEN" \
+                -H "Content-Type: $ctype" \
+                -H "Cache-Control: $cache_ctrl" \
+                --data-binary "@$file" \
+                --max-time 300 \
+                "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/r2/buckets/$R2_BUCKET/objects/$key" \
+                -o /dev/null -w "%{http_code}" || true)"
+              [ "$http" = "200" ] && return 0
+              echo "    attempt $attempt failed (HTTP $http), retrying..."
+              sleep 3
+            done
+            echo "    FAIL upload $key_raw (HTTP $http)"
+            return 1
+          }
+          # 1. Upload immutable versioned artifacts & sidecars first under <prefix>/<bare-semver>/<name>
+          for f in dist/*; do
+            [ -f "$f" ] || continue
+            name="$(basename "$f")"
+            case "$name" in
+              latest.json|latest-*.json) continue ;;
+              *.sha256|*.sig|SHA256SUMS.txt) ctype="text/plain; charset=utf-8" ;;
+              *) ctype="application/octet-stream" ;;
+            esac
+            put_r2 "$f" "${R2_PREFIX}/${VERSION}/${name}" "$ctype" "public, max-age=31536000, immutable"
+          done
+          # 2. Compose & upload mutable channel manifest LAST pointing at versioned mirror assets
+          if ls dist/*.sig >/dev/null 2>&1; then
+            MANIFEST_NAME="latest.json"
+            if [ "$CHANNEL" != "stable" ]; then
+              MANIFEST_NAME="latest-${CHANNEL}.json"
+            fi
+            UPDATE_NOTES="KDNA Work ${VERSION}"
+            if [[ "$VERSION" == 0.* ]]; then
+              UPDATE_NOTES="${UPDATE_NOTES} Preview / 预览版"
+            fi
+            MIRROR_MANIFEST="$(mktemp "$RUNNER_TEMP/${MANIFEST_NAME}.XXXXXX")"
+            python3 kdna-work/packaging/make_update_manifest.py \
+              --version "$VERSION" --tag "$TAG" --channel "$CHANNEL" \
+              --asset-base-url "https://${R2_PUBLIC_HOST}/${R2_PREFIX}/${VERSION}" \
+              --dist dist --out "$MIRROR_MANIFEST" \
+              --notes "$UPDATE_NOTES"
+            put_r2 "$MIRROR_MANIFEST" "${R2_PREFIX}/${MANIFEST_NAME}" "application/json; charset=utf-8" "public, max-age=60, must-revalidate"
+            rm -f "$MIRROR_MANIFEST"
+          fi

@@ -114,7 +114,7 @@ echo "▶ [5/5] 安装本地 KDNA CLI..."
 # kdna-work/packaging/native-runtime/package.json,
 # kdna-work/coworker/tools/kdna_native.py, and
 # e2e-workspace/verify_toolchain.py (MIN_CLI_VERSION).
-MIN_CLI_VERSION="0.47.2"
+MIN_CLI_VERSION="0.47.4"
 if [ "$NODE_READY" -eq 1 ]; then
   NATIVE="$ROOT/kdna-work/packaging/native-runtime"
   npm --prefix "$NATIVE" ci --silent

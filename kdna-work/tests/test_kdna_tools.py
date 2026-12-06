@@ -6,7 +6,7 @@ Tests both:
 
 Runs WITHOUT requiring external CLIs when invoked standalone. Full native
 Container 0.6.0 create/revise/diff/review execution against real
-`@aikdna/kdna-cli@0.47.1` is covered in pytest tests below and in
+`@aikdna/kdna-cli@0.47.4` is covered in pytest tests below and in
 `test_kdna_native_adapter.py` / `test_kdna_authoring.py`.
 
 Usage: python3 tests/test_kdna_tools.py
@@ -16,46 +16,7 @@ from __future__ import annotations
 
 import os
 import sys
-from importlib.util import find_spec
 from pathlib import Path
-
-# The dependency-free standalone smoke may supply its own stub. Collected
-# tests must leave the installed aisuite package available to other modules.
-if __name__ == "__main__" and find_spec("aisuite") is None:
-    import types
-    from dataclasses import dataclass, field
-
-    aisuite_stub = types.ModuleType("aisuite")
-
-
-    @dataclass
-    class ToolMetadata:
-        name: str
-        category: str = ""
-        risk_level: str = "low"
-        capabilities: list = field(default_factory=list)
-        requires_approval: bool = False
-
-
-    aisuite_stub.ToolMetadata = ToolMetadata
-    sys.modules["aisuite"] = aisuite_stub
-
-    utils_stub = types.ModuleType("aisuite.utils")
-    tools_stub = types.ModuleType("aisuite.utils.tools")
-
-
-    class Tools:
-        def __init__(self, funcs):
-            self._funcs = funcs
-
-        def tools(self, format="openai"):
-            return []
-
-
-    tools_stub.Tools = Tools
-    utils_stub.tools = tools_stub
-    sys.modules["aisuite.utils"] = utils_stub
-    sys.modules["aisuite.utils.tools"] = tools_stub
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:

@@ -78,7 +78,7 @@ KDNA Work keeps model-assisted tasks, local files, and project conversations in 
 - **Judgment Library and Creation Studio**. Open, create, review, and revise Container `0.6.0` `.kdna` files. Read the selected judgment with its conditions and source, or open the optional exploration and local preview from the Library. Review candidate personal judgments under KDNA Insights.
 - **Project collaboration**. The Super Assistant starts a project with its lead. The lead assigns work to specialists and reviewers. Member conversations show incoming messages, replies, and expandable work steps. The project panel shows assignments, progress, and deliverables.
 - **Local tools and checkpoints**. Work with files, run approved commands, schedule tasks, and inspect or undo workspace changes at turn checkpoints. [Action risk rules](kdna-work/coworker/risk.py) · [Task worktree isolation](docs/task-worktree-isolation-1.md)
-- **Desktop runtime and MCP**. The desktop build includes KDNA Core `0.37.13`, Read `0.13.7`, and CLI `0.47.2`. The optional KDNA MCP `0.8.7` server is installed separately and reads assets explicitly bound by the operator. [MCP setup](docs/CONFIGURATION.md#4-mcp-servers-mcpjson)
+- **Desktop runtime and MCP**. The desktop build includes KDNA Core `0.37.14`, Read `0.13.8`, and CLI `0.47.4`. The optional KDNA MCP `0.8.8` server is installed separately and reads assets explicitly bound by the operator. [MCP setup](docs/CONFIGURATION.md#4-mcp-servers-mcpjson)
 - **Open-source distribution**. The bundled `product.json` disables cloud identity. Optional product overlays and the open Companion Edge protocol support separately configured deployments. [Companion Edge protocol](docs/protocols/companion-edge.md)
 
 ---

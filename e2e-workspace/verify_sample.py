@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 PLATFORM = Path(__file__).resolve().parents[1] / "kdna-work"
-SAMPLE = PLATFORM / "coworker/data/samples/kdna-whitepaper-1.0.2.zh-CN.kdna"
+SAMPLE = PLATFORM / "coworker/data/samples/kdna-whitepaper-2.1.0.zh-CN.kdna"
 sys.path.insert(0, str(PLATFORM))
 
 from fastapi import FastAPI

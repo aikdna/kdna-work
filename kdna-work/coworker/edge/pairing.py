@@ -37,6 +37,7 @@ from .wire import b64u_decode, b64u_encode, is_sealed
 PAIRING_BUNDLE_SCHEMA = "kdna.pairing.invite/1"
 PAIRING_URI_SCHEME = "kdna-pair"
 PAIRING_URI_HOST = "invite"
+PAIRING_URI_MAX_BYTES = 8192
 
 #: Python relay emits 32 lowercase/uppercase hex characters (UUIDv4 hex).
 PAIRING_ID_HEX32_RE = re.compile(r"^[0-9a-fA-F]{32}$")
@@ -52,6 +53,7 @@ WELCOME_FRAME_PURPOSE = "pairing_welcome_identity"
 
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
 _FINGERPRINT_RE = re.compile(r"^[A-Za-z0-9_-]{16}$")
+_TLS_SPKI_SHA256_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
 
 class PairingBundleError(ValueError):
@@ -118,9 +120,25 @@ def _validate_non_empty_field(raw: Any, *, field_name: str, max_len: int = 128) 
     return cleaned
 
 
+def _validate_desktop_url(raw: Any) -> str:
+    if not isinstance(raw, str):
+        raise PairingBundleError("invalid_pairing_bundle", "desktop_url must be a string")
+    value = raw.strip()
+    if not value or any(ch.isspace() for ch in value) or _CONTROL_CHAR_RE.search(value):
+        raise PairingBundleError("invalid_pairing_bundle", "desktop_url contains invalid whitespace or control characters")
+    parsed = urlsplit(value)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise PairingBundleError("invalid_pairing_bundle", "desktop_url must use https:// with a host")
+    if parsed.username is not None or parsed.password is not None:
+        raise PairingBundleError("invalid_pairing_bundle", "desktop_url must not embed credentials")
+    if parsed.query or parsed.fragment or (parsed.path and parsed.path != "/"):
+        raise PairingBundleError("invalid_pairing_bundle", "desktop_url must not contain path, query, or fragment")
+    return value.rstrip("/")
+
+
 @dataclass(frozen=True)
 class PairingInviteBundle:
-    """Complete pairing invite bundle carrying all 4 pairing fields + desktop fingerprint."""
+    """Complete pairing invite bundle carrying all 4 pairing fields + desktop fingerprint (+ optional pinned LAN HTTPS)."""
 
     relay_url: str
     account_id: str
@@ -130,11 +148,19 @@ class PairingInviteBundle:
     pairing_id_format: str = ""
     expires_at: str = ""
     expires_in: Optional[int] = None
+    desktop_url: str = ""
+    desktop_tls_spki_sha256: str = ""
 
     def __post_init__(self) -> None:
         relay = _validate_relay_url(self.relay_url)
         account = _validate_non_empty_field(self.account_id, field_name="account_id", max_len=128)
         pid, fmt = validate_pairing_id(self.pairing_id)
+        declared_fmt = str(self.pairing_id_format or "").strip()
+        if declared_fmt and declared_fmt != fmt:
+            raise PairingBundleError(
+                "invalid_pairing_bundle",
+                f"pairing_id_format {declared_fmt!r} does not match pairing_id format {fmt!r}",
+            )
         code = _validate_non_empty_field(self.code, field_name="code", max_len=32)
         fp = str(self.desktop_fingerprint or "").strip()
         if fp and not _FINGERPRINT_RE.fullmatch(fp):
@@ -150,6 +176,24 @@ class PairingInviteBundle:
             if isinstance(exp_in, bool) or not isinstance(exp_in, int) or exp_in <= 0:
                 raise PairingBundleError("invalid_expires_in", "expires_in must be a positive integer")
 
+        raw_desktop_url = str(self.desktop_url or "").strip()
+        raw_spki = str(self.desktop_tls_spki_sha256 or "").strip()
+        if bool(raw_desktop_url) != bool(raw_spki):
+            raise PairingBundleError(
+                "invalid_pairing_bundle",
+                "desktop_url and desktop_tls_spki_sha256 must appear together",
+            )
+        clean_desktop_url = ""
+        clean_spki = ""
+        if raw_desktop_url and raw_spki:
+            clean_desktop_url = _validate_desktop_url(raw_desktop_url)
+            if not _TLS_SPKI_SHA256_RE.fullmatch(raw_spki):
+                raise PairingBundleError(
+                    "invalid_pairing_bundle",
+                    "desktop_tls_spki_sha256 must be 43 unpadded base64url characters",
+                )
+            clean_spki = raw_spki
+
         object.__setattr__(self, "relay_url", relay)
         object.__setattr__(self, "account_id", account)
         object.__setattr__(self, "pairing_id", pid)
@@ -158,6 +202,8 @@ class PairingInviteBundle:
         object.__setattr__(self, "desktop_fingerprint", fp)
         object.__setattr__(self, "expires_at", exp_at)
         object.__setattr__(self, "expires_in", exp_in)
+        object.__setattr__(self, "desktop_url", clean_desktop_url)
+        object.__setattr__(self, "desktop_tls_spki_sha256", clean_spki)
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -173,6 +219,9 @@ class PairingInviteBundle:
             payload["expires_at"] = self.expires_at
         if self.expires_in is not None:
             payload["expires_in"] = self.expires_in
+        if self.desktop_url and self.desktop_tls_spki_sha256:
+            payload["desktop_url"] = self.desktop_url
+            payload["desktop_tls_spki_sha256"] = self.desktop_tls_spki_sha256
         return payload
 
     def to_qr_uri(self) -> str:
@@ -197,8 +246,11 @@ def build_pairing_invite_bundle(
     pairing_id: str,
     code: str,
     desktop_fingerprint: str,
+    pairing_id_format: str = "",
     expires_at: str = "",
     expires_in: Optional[int] = None,
+    desktop_url: str = "",
+    desktop_tls_spki_sha256: str = "",
     require_fingerprint: bool = True,
 ) -> PairingInviteBundle:
     """Build and validate a complete pairing invite bundle."""
@@ -212,10 +264,13 @@ def build_pairing_invite_bundle(
         relay_url=relay_url,
         account_id=account_id,
         pairing_id=pairing_id,
+        pairing_id_format=pairing_id_format,
         code=code,
         desktop_fingerprint=fp,
         expires_at=expires_at,
         expires_in=expires_in,
+        desktop_url=desktop_url,
+        desktop_tls_spki_sha256=desktop_tls_spki_sha256,
     )
 
 
@@ -231,13 +286,23 @@ def parse_pairing_invite_bundle(
     elif isinstance(raw, str):
         text = raw.strip()
         if text.startswith(f"{PAIRING_URI_SCHEME}://"):
+            if len(text.encode("utf-8")) > PAIRING_URI_MAX_BYTES:
+                raise PairingBundleError("invalid_pairing_uri", "pairing URI exceeds maximum byte length")
             parsed = urlsplit(text)
-            if parsed.scheme != PAIRING_URI_SCHEME or parsed.netloc != PAIRING_URI_HOST:
+            if (
+                parsed.scheme != PAIRING_URI_SCHEME
+                or parsed.netloc != PAIRING_URI_HOST
+                or parsed.path
+                or parsed.fragment
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.port is not None
+            ):
                 raise PairingBundleError("invalid_pairing_uri", "unsupported pairing URI target")
             params = parse_qs(parsed.query, keep_blank_values=False)
             blob_list = params.get("p") or []
-            if len(blob_list) != 1:
-                raise PairingBundleError("invalid_pairing_uri", "pairing URI missing payload parameter 'p'")
+            if set(params.keys()) != {"p"} or len(blob_list) != 1:
+                raise PairingBundleError("invalid_pairing_uri", "pairing URI must carry a single payload parameter 'p'")
             try:
                 decoded = b64u_decode(blob_list[0]).decode("utf-8")
                 data = json.loads(decoded)
@@ -259,14 +324,26 @@ def parse_pairing_invite_bundle(
             "unsupported_pairing_schema",
             f"unsupported pairing invite schema: {schema!r}",
         )
+    raw_desktop_url = data.get("desktop_url")
+    raw_spki = data.get("desktop_tls_spki_sha256")
+    if raw_desktop_url is not None and not isinstance(raw_desktop_url, str):
+        raise PairingBundleError("invalid_pairing_bundle", "desktop_url must be a string")
+    if raw_spki is not None and not isinstance(raw_spki, str):
+        raise PairingBundleError("invalid_pairing_bundle", "desktop_tls_spki_sha256 must be a string")
+    raw_pid_fmt = data.get("pairing_id_format")
+    if raw_pid_fmt is not None and not isinstance(raw_pid_fmt, str):
+        raise PairingBundleError("invalid_pairing_bundle", "pairing_id_format must be a string")
     return build_pairing_invite_bundle(
         relay_url=data.get("relay_url", ""),
         account_id=data.get("account_id", ""),
         pairing_id=data.get("pairing_id", ""),
+        pairing_id_format=str(raw_pid_fmt or ""),
         code=data.get("code", ""),
         desktop_fingerprint=data.get("desktop_fingerprint", ""),
         expires_at=str(data.get("expires_at") or ""),
         expires_in=data.get("expires_in"),
+        desktop_url=str(raw_desktop_url or ""),
+        desktop_tls_spki_sha256=str(raw_spki or ""),
         require_fingerprint=require_fingerprint,
     )
 
@@ -409,6 +486,7 @@ __all__ = [
     "PAIRING_ID_B64U16_RE",
     "PAIRING_ID_HEX32_RE",
     "PAIRING_URI_HOST",
+    "PAIRING_URI_MAX_BYTES",
     "PAIRING_URI_SCHEME",
     "WELCOME_FRAME_PURPOSE",
     "WELCOME_ITEM_PREFIX",

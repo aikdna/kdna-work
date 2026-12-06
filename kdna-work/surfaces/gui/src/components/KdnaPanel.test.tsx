@@ -197,14 +197,14 @@ describe("KdnaPanel navigation state machine regressions", () => {
           status: 200,
           headers: new Headers({
             "content-type": "application/octet-stream",
-            "x-kdna-filename": "kdna-whitepaper-1.0.2.zh-CN.kdna",
+            "x-kdna-filename": "kdna-whitepaper-2.1.0.zh-CN.kdna",
             "x-kdna-sha256": "sha256:wp102",
           }),
           arrayBuffer: async () => bytes.buffer,
           json: async () => ({
             ok: true,
             bytes_b64: btoa("KDNA_WP"),
-            filename: "kdna-whitepaper-1.0.2.zh-CN.kdna",
+            filename: "kdna-whitepaper-2.1.0.zh-CN.kdna",
             sha256: "sha256:wp102",
           }),
         } as Response;
@@ -251,7 +251,7 @@ describe("KdnaPanel navigation state machine regressions", () => {
           onClick={() => {
             const next = reqSeq + 1;
             setReqSeq(next);
-            setReq({ key: next, path: "kdna-whitepaper-1.0.2.zh-CN.kdna" });
+            setReq({ key: next, path: "kdna-whitepaper-2.1.0.zh-CN.kdna" });
           }}
         >
           open-recent-wp
@@ -378,7 +378,7 @@ describe("KdnaPanel navigation state machine regressions", () => {
       expect(screen.getByTestId("kdna-real-detail").hasAttribute("hidden")).toBe(false);
     });
     window.dispatchEvent(
-      new CustomEvent(KDNA_CLOSE_RECENT_EVENT, { detail: { path: "kdna-whitepaper-1.0.2.zh-CN.kdna" } }),
+      new CustomEvent(KDNA_CLOSE_RECENT_EVENT, { detail: { path: "kdna-whitepaper-2.1.0.zh-CN.kdna" } }),
     );
     await waitFor(() => {
       expect(screen.getByTestId("kdna-manager").hasAttribute("hidden")).toBe(false);

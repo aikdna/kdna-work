@@ -383,8 +383,10 @@ class EdgeService:
         code: str,
         expires_at: str = "",
         expires_in: Optional[int] = None,
+        desktop_url: str = "",
+        desktop_tls_spki_sha256: str = "",
     ) -> PairingInviteBundle:
-        """Bundle all 4 pairing fields plus ``desktop_fingerprint`` for invite/QR copy."""
+        """Bundle all 4 pairing fields plus ``desktop_fingerprint`` (and optional pinned LAN HTTPS) for invite/QR copy."""
         return build_pairing_invite_bundle(
             relay_url=relay_url,
             account_id=account_id,
@@ -393,6 +395,8 @@ class EdgeService:
             desktop_fingerprint=self.fingerprint(),
             expires_at=expires_at,
             expires_in=expires_in,
+            desktop_url=desktop_url,
+            desktop_tls_spki_sha256=desktop_tls_spki_sha256,
             require_fingerprint=self.enabled,
         )
 

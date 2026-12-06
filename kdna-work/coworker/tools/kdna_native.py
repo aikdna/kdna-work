@@ -40,15 +40,16 @@ from typing import Any, Optional
 CLI_PACKAGE = "@aikdna/kdna-cli"
 CORE_PACKAGE = "@aikdna/kdna-core"
 READ_PACKAGE = "@aikdna/kdna-read"
-CLI_VERSION = "0.47.2"
-CORE_VERSION = "0.37.13"
-READ_VERSION = "0.13.7"
+CLI_VERSION = "0.47.4"
+CORE_VERSION = "0.37.14"
+READ_VERSION = "0.13.8"
 
 # The third value is the limit for one-shot exact reads. The pinned CLI sends
 # a catalog-ordered selection through Read; its disclosure budget still applies.
 _PINNED_CLI_COMPANIONS = (CORE_VERSION, READ_VERSION, None)
 # Older installations remain usable only through an explicit source binding.
 _EXPLICIT_CLI_COMPANIONS = {
+    "0.47.2": ("0.37.13", "0.13.7", None),
     "0.47.1": ("0.37.12", "0.13.6", None),
     "0.46.0": ("0.37.11", "0.13.5", None),
     "0.43.2": ("0.37.9", "0.13.3", 1),
