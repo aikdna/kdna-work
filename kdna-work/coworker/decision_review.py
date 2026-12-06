@@ -352,11 +352,15 @@ def _report_rows(raw: str) -> list[dict] | None:
     return rows
 
 
+_RESERVED_STATUS = frozenset({"omit", "pending", "verified", "context"})
+
+
 def _plain(value: object, limit: int = _MAX_REPLACEMENT) -> str:
     if not isinstance(value, str):
         return ""
     value = " ".join(value.split())
-    if not value or len(value) > limit or _OPAQUE_LINK.search(value) or _HTML_TAG_RE.search(value):
+    if (not value or len(value) > limit or value.casefold() in _RESERVED_STATUS
+            or _OPAQUE_LINK.search(value) or _HTML_TAG_RE.search(value)):
         return ""
     return value
 

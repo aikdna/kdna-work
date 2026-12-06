@@ -81,7 +81,7 @@ _DATE_LABEL = re.compile(
     r"[\d\s年月日号周星期礼拜一二三四五六七八九十天返程出发抵达启程()（）/.,·–—至到-]+"
     r"(?:\s*[·|｜：:-]\s*[\u3400-\u9fffA-Za-z]{1,12}(?:出发|返程|抵达|启程))?", re.IGNORECASE,
 )
-_CLOSED_DAY_TOPIC = re.compile(r"[开闭休][馆园]日")
+_CLOSED_DAY_TOPIC = re.compile(r"[开闭休][馆园](?:日|规律|规则|情况|说明|坑|提醒|避坑)")
 _SOURCE_SECTION = re.compile(r"来源|参考资料|核实来源|\bsources?\b|\breferences?\b", re.IGNORECASE)
 _OPERATIVE_TERMS = re.compile(
     r"\b(?:must|required|only|cannot|paid|not allowed|deadline)\b|必须|仅限|需凭|须|不可|要先|免预约|截止",

@@ -210,6 +210,8 @@ def test_travel_date_meta_headings_and_primary_source_lists_stay_unflagged():
         "<div class='meta-box'><span>出行日期</span><span>2026.12.7(周一)—12.9(周三)</span></div>"
         "<div class='day'>12月9日（周三 · 返程）</div>"
         "<h3>文博场馆周一/周二闭馆日避坑表</h3>"
+        "<table><tr><th>场馆</th><th>闭馆规律（重要）</th></tr></table>"
+        "<h2>Day 1 · 12月7日（周一）｜飞抵虹桥 → 上博东馆（避开周一闭馆坑）</h2>"
         "<h2>Day 2｜12月8日（周二）：海派梧桐 Citywalk · 历史/艺术免费展 · 豫园灯火</h2>"
         "<h2>信息核实来源</h2>"
         "<ul><li>上海博物馆（开放/闭馆/免预约说明）："

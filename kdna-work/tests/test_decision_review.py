@@ -558,6 +558,11 @@ def test_plain_comparisons_like_wind_force_survive_review_while_html_tags_stay_r
     }]}), draft)
     assert not html_injection.complete
 
+    status_keyword = verify_review(json.dumps({"checks": [{
+        "id": block.id, "status": "pending", "replacement": "omit",
+    }]}), draft)
+    assert not status_keyword.complete
+
 
 def test_revised_surface_strips_secondary_reference_links_and_keeps_primary_links():
     page = surface_from_text(
