@@ -14,7 +14,7 @@ AIKDNA:
 
 - **AIKDNA**
 - **KDNA** and **KDNA Work**
-- **KDNA ID** and **KDNA Reader**
+- **AIKDNA ID** and **KDNA Reader**
 - The KDNA Work app icon, menu bar icon, and wordmark assets under `brand/` and
   `kdna-work/surfaces/gui/src-tauri/icons/`
 
@@ -50,7 +50,7 @@ identifier, and icon set, while retaining `LICENSE` and `NOTICE` per Apache-2.0.
 - Official signed binaries are published exclusively via
   `https://github.com/aikdna/kdna-work/releases` (and verified mirrors listed
   there).
-- Use of optional `KDNA ID` cloud accounts or cross-device services is governed
+- Use of optional `AIKDNA ID` cloud accounts or cross-device services is governed
   separately by the Terms of Service and Privacy Policy published at
   `https://aikdna.com` / `https://aikdna.cn`.
 
