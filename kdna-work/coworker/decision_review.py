@@ -89,7 +89,7 @@ _REPAIR_PROMPT = (
     "cannot be confirmed. Use only the listed block IDs."
 )
 _NEUTRAL_ESTIMATE = re.compile(
-    r"\b(?:estimate|estimates|estimated|approximate|budget)\b|预算|预估|估[算计]|测算|预留|大概|参考金额|参考\s*(?:约\s*)?(?:[$¥￥€£]|\d)",
+    r"\b(?:estimate|estimates|estimated|approximate|budget)\b|预算|预估|估[算计]|自估|测算|预留|大概|参考金额|参考\s*(?:约\s*)?(?:[$¥￥€£]|\d)",
     re.IGNORECASE,
 )
 _LIVE_PRICE_DISCLAIMER = re.compile(

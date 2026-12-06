@@ -262,9 +262,10 @@ class _VisibleBlocks(HTMLParser):
                     name = self.column_labels[column] if has_labels and not block.label else ""
                     context = "\n".join(part for part in (block.context, name, row_context) if part)
                     index = self.row_start + column
+                    row_title = column == 0 and len(block.text) <= 24 and not re.search(r"\d", block.text)
                     self.blocks[index] = replace(
                         block, context=context, column=name, row_label=column == 0,
-                        requires_check=_needs_evidence(block.text, context, label=block.label),
+                        requires_check=_needs_evidence(block.text, context, label=block.label or row_title),
                     )
         self.row_start = None
 

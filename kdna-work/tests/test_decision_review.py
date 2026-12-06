@@ -629,3 +629,32 @@ def test_non_required_timeline_slot_headers_and_actual_ticket_disclaimers_surviv
     assert "上午 · 09:30–12:30" in revised
     assert "梧桐区 Citywalk" in revised
     assert "含机票参考总预算" in revised
+
+
+def test_refund_row_label_and_personal_subtotal_with_official_exclusion_note_stay_intact():
+    page = surface_from_text(
+        "<h2>表一：Apple 官方收费与免费规则</h2>"
+        "<table><thead><tr><th>项目</th><th>规则</th></tr></thead><tbody>"
+        "<tr><td>退款方式与地区限制</td><td>原路退回中国大陆账户。</td></tr>"
+        "</tbody></table>"
+        "<h2>表二：个人杂项准备成本</h2>"
+        "<table><thead><tr><th>个人准备项</th><th>预估金额（人民币）</th><th>用途与实际支出备注</th></tr></thead><tbody>"
+        "<tr><td>防震气泡袋/纸箱</td><td>5–10 元</td><td>外层缓冲</td></tr>"
+        "<tr><td>个人杂项准备成本小计</td><td>15–30 元</td>"
+        "<td>仅包含上述两项个人自估费用，不与官方费用混算。</td></tr>"
+        "</tbody></table>",
+        prefix="R-", path="refund.html",
+    )
+    src = SourceRead("S1", "https://store.example/returns", "退款将原路退回中国大陆账户。")
+    draft = ReviewDraft("核实中国大陆官方退货规则并列出个人预估成本。", (page,), {"S1": src})
+    rule_cell = next(b for b in page.blocks if "原路退回" in b.text)
+    assert not any(b.text == "退款方式与地区限制" and b.requires_check for b in page.blocks)
+    checked = verify_review(json.dumps({"checks": [
+        {"id": rule_cell.id, "status": "verified", "source_id": "S1", "quote": src.text},
+    ]}), draft)
+    assert checked.complete
+    revised = revised_surface(page, checked)
+    assert "<td>退款方式与地区限制</td>" in revised
+    assert "<td>5–10 元</td>" in revised
+    assert "<td>15–30 元</td>" in revised
+    assert "<td></td>" not in revised
