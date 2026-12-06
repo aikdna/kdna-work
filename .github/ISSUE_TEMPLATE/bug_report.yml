@@ -56,7 +56,7 @@ body:
       options:
         - Local mode + BYO API key (Anthropic / OpenAI / Gemini / etc.)
         - Local mode + Ollama
-        - Signed in with KDNA ID
+        - Signed in with AIKDNA ID
         - Other
     validations:
       required: false

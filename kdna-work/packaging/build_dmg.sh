@@ -147,6 +147,19 @@ if [ -n "$(find "$GUI/src-tauri/binaries/sidecar" -type d -name "*.framework" | 
   echo "ERROR: a .framework appeared in the sidecar — it cannot pass notarization in this layout" >&2
   exit 1
 fi
+for forbidden in playwright pytest _pytest; do
+  if [ -e "$GUI/src-tauri/binaries/sidecar/_internal/$forbidden" ]; then
+    echo "ERROR: forbidden dev/browser directory appeared in sidecar: _internal/$forbidden" >&2
+    exit 1
+  fi
+done
+NODE_BINS="$(find "$GUI/src-tauri/binaries/sidecar" -type f -name "node" | sort)"
+NODE_COUNT="$(printf '%s\n' "$NODE_BINS" | sed '/^$/d' | wc -l | tr -d ' ')"
+if [ "$NODE_COUNT" -ne 1 ] || [ "$NODE_BINS" != "$GUI/src-tauri/binaries/sidecar/_internal/kdna-native/bin/node" ]; then
+  echo "ERROR: expected exactly 1 Node.js binary (_internal/kdna-native/bin/node), found ${NODE_COUNT}:" >&2
+  printf '%s\n' "$NODE_BINS" >&2
+  exit 1
+fi
 chmod +x "$GUI/src-tauri/binaries/sidecar/kdna-work-server"
 
 # Sign the sidecar's Mach-O files BEFORE tauri build: `tauri build` signs the .app (sealing

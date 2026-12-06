@@ -73,6 +73,19 @@ if [ -n "$(find "$TAURI/binaries/sidecar" -type l | head -1)" ]; then
   echo "ERROR: sidecar 里有残留符号链接（tauri 会拍平成未签名副本）" >&2
   exit 1
 fi
+for forbidden in playwright pytest _pytest; do
+  if [ -e "$TAURI/binaries/sidecar/_internal/$forbidden" ]; then
+    echo "ERROR: sidecar 包含禁止打包的开发/浏览器驱动目录: _internal/$forbidden" >&2
+    exit 1
+  fi
+done
+NODE_BINS="$(find "$TAURI/binaries/sidecar" -type f -name "node" | sort)"
+NODE_COUNT="$(printf '%s\n' "$NODE_BINS" | sed '/^$/d' | wc -l | tr -d ' ')"
+if [ "$NODE_COUNT" -ne 1 ] || [ "$NODE_BINS" != "$TAURI/binaries/sidecar/_internal/kdna-native/bin/node" ]; then
+  echo "ERROR: sidecar 中 Node.js 二进制必须恰好 1 个（_internal/kdna-native/bin/node），实际 ${NODE_COUNT} 个:" >&2
+  printf '%s\n' "$NODE_BINS" >&2
+  exit 1
+fi
 
 # 签名构建时：先由内向外逐签 sidecar 里的每个 Mach-O（notarization 硬要求：
 # 每个二进制都必须 Developer ID + hardened runtime + secure timestamp）。

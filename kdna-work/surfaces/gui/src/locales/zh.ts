@@ -3553,7 +3553,7 @@ export const zh = {
     explain:
       "KDNA Work 把你的方法、规则、案例和拒绝标准，封装成开放的判断资产（.kdna）——让不同的模型和代理，持续按你的方式工作。",
     cta: "下载 KDNA Work",
-    ctaNote: "Apache-2.0 开源 · 自带模型 Key 或本机 Ollama · KDNA ID 可选",
+    ctaNote: "Apache-2.0 开源 · 自带模型 Key 或本机 Ollama · AIKDNA ID 可选",
     audienceTitle: "为谁而建",
     audienceLine:
       "为拥有成熟方法论的创作者、顾问与独立专业人士而建——你的判断不该每次重新教一遍，它应该沉淀下来，持续生效。",

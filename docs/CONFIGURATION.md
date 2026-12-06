@@ -98,13 +98,13 @@ pids = 256
 | **`KDNWORK_COMPANION_EDGE`** | `enabled` \| *(unset)* | *(unset)* | Explicitly activates the Companion Edge UI (`GET /v1/capabilities` → `companion_edge.state = "ready"`) for self-hosted LAN or relay setups. |
 | **`KDNWORK_EDGE_MODE`** | `sealed` \| `plain` | `sealed` *(via `product.json`)* | Explicit runtime override for Companion Edge transport encryption (RFC 9180 HPKE `sealed/1` vs plaintext development frames). See [`protocols/companion-edge.md`](protocols/companion-edge.md). |
 
-### Authentication & Optional `KDNA ID` Controls
+### Authentication & Optional `AIKDNA ID` Controls
 
 | Variable | Values | Default | Behavior |
 | :--- | :--- | :--- | :--- |
-| **`KDNWORK_AUTH_MODE`** | `optional` \| `required` \| `disabled` | **`optional`** | `optional`: users can skip login on the Welcome screen and run 100% locally (local subject `local:default`), while optional `KDNA ID` remains available for cross-device / permission features. `required`: enforces sign-in before entering the workspace. `disabled`: disables account endpoints entirely. *(Legacy `KDNWORK_WALL_ENABLED=1` maps to `required`; `0` maps to `optional`.)* |
-| **`KDNWORK_CLOUD_SIGNIN_ENABLED`** | `0` \| `1` | **`0`** *(in `optional` mode)* | Gates live cloud `KDNA ID` sign-in/registration buttons in public `optional` builds (protecting shared gateway quotas until anti-abuse rate limits are active). Set to `1` to enable cloud sign-in (always `1` when `KDNWORK_AUTH_MODE=required`). |
-| **`KDNWORK_ACCOUNT_BASE_URL`** | HTTPS URL | *(region default)* | Overrides the `KDNA ID` account gateway endpoint for local testing or custom deployments. |
+| **`KDNWORK_AUTH_MODE`** | `optional` \| `required` \| `disabled` | **`optional`** | `optional`: users can skip login on the Welcome screen and run 100% locally (local subject `local:default`), while optional `AIKDNA ID` remains available for cross-device / permission features. `required`: enforces sign-in before entering the workspace. `disabled`: disables account endpoints entirely. *(Legacy `KDNWORK_WALL_ENABLED=1` maps to `required`; `0` maps to `optional`.)* |
+| **`KDNWORK_CLOUD_SIGNIN_ENABLED`** | `0` \| `1` | **`0`** *(in `optional` mode)* | Gates live cloud `AIKDNA ID` sign-in/registration buttons in public `optional` builds (protecting shared gateway quotas until anti-abuse rate limits are active). Set to `1` to enable cloud sign-in (always `1` when `KDNWORK_AUTH_MODE=required`). |
+| **`KDNWORK_ACCOUNT_BASE_URL`** | HTTPS URL | *(region default)* | Overrides the `AIKDNA ID` account gateway endpoint for local testing or custom deployments. |
 | **`KDNA_ACCOUNT_CONTRACT`** | `pure_kdna` \| `standard` | `pure_kdna` | Selects the account gateway contract (`app_id="kdna-work"`, callback `/account/callback`). |
 
 ### Runtime, State & Development Overrides
