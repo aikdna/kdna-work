@@ -6213,6 +6213,7 @@ export interface LibraryEncyclopediaVariant {
   lang: "zh-CN" | "en" | string;
   title?: string;
   version?: string;
+  judgmentCount?: number;
   filename?: string;
   sha256?: string;
   size_bytes?: number;
@@ -6222,6 +6223,9 @@ export interface LibraryEncyclopediaVariant {
 export interface LibraryEncyclopediaResponse {
   ok: boolean;
   version?: string;
+  judgmentCount?: number;
+  selected?: LibraryEncyclopediaVariant;
+  editions?: Record<string, LibraryEncyclopediaVariant>;
   variants?: LibraryEncyclopediaVariant[];
   samples?: LibraryEncyclopediaVariant[];
   error?: string;

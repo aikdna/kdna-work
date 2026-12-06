@@ -287,8 +287,12 @@ export function KdnaRealLibrarySection({
   const [protectedImport, setProtectedImport] = useState<ProtectedImportModalState | null>(null);
   const importFormatNote = useId();
 
-  // Built-in Bilingual KDNA Whitepaper 1.0.2 state
+  // Built-in Bilingual KDNA Whitepaper 2.1.0 state
   const [whitepaperLang, setWhitepaperLang] = useState<"zh-CN" | "en">(isZh ? "zh-CN" : "en");
+  const [whitepaperEditions, setWhitepaperEditions] = useState<{
+    fallback: { version: string; judgmentCount: number };
+    byLang: Record<string, { version: string; judgmentCount: number }>;
+  } | null>(null);
   const [whitepaperBusy, setWhitepaperBusy] = useState<"open" | "export" | null>(null);
   const [whitepaperError, setWhitepaperError] = useState<string | null>(null);
 
@@ -371,7 +375,44 @@ export function KdnaRealLibrarySection({
         );
       }
       if (typeof libraryEncyclopedia === "function") {
-        secondary.push(libraryEncyclopedia().catch(() => null));
+        secondary.push(
+          libraryEncyclopedia()
+            .then((res) => {
+              if (!res?.ok) return;
+              const topVersion = typeof res.version === "string" ? res.version.trim() : "";
+              const topCount =
+                typeof res.judgmentCount === "number" && res.judgmentCount > 0 ? res.judgmentCount : 40;
+              const byLang: Record<string, { version: string; judgmentCount: number }> = {};
+              const recordVariant = (langKey: string, item?: { version?: string; judgmentCount?: number }) => {
+                if (!langKey || !item) return;
+                const v = (typeof item.version === "string" && item.version.trim()) || topVersion;
+                const c =
+                  typeof item.judgmentCount === "number" && item.judgmentCount > 0
+                    ? item.judgmentCount
+                    : topCount;
+                if (v) byLang[langKey] = { version: v, judgmentCount: c };
+              };
+              if (res.editions) {
+                for (const [k, item] of Object.entries(res.editions)) recordVariant(k, item);
+              }
+              for (const item of res.variants || res.samples || []) {
+                if (item?.lang) recordVariant(item.lang, item);
+              }
+              const fallbackVersion =
+                topVersion ||
+                (typeof res.selected?.version === "string" && res.selected.version.trim()) ||
+                byLang["zh-CN"]?.version ||
+                byLang.en?.version ||
+                "";
+              if (fallbackVersion || Object.keys(byLang).length > 0) {
+                setWhitepaperEditions({
+                  fallback: { version: fallbackVersion || "2.1.0", judgmentCount: topCount },
+                  byLang,
+                });
+              }
+            })
+            .catch(() => null),
+        );
       }
       let soulStatusProvidedCount = false;
       secondary.push(
@@ -855,7 +896,7 @@ export function KdnaRealLibrarySection({
 
       {previewEntry}
 
-      {/* Top Featured Shelf: Soul KDNA + Built-in Bilingual Whitepaper 1.0.2 (Zero internal jargon) */}
+      {/* Top Featured Shelf: Soul KDNA + Built-in Bilingual Whitepaper 2.1.0 (Zero internal jargon) */}
       <div
         className="kdna-hero-shelf"
         role="region"
@@ -907,12 +948,16 @@ export function KdnaRealLibrarySection({
           </div>
         </article>
 
-        {/* Built-in Bilingual KDNA Whitepaper 1.0.2 */}
+        {/* Built-in Bilingual KDNA Whitepaper 2.1.0 */}
         <article className="kdna-hero-card kdna-hero-whitepaper" data-testid="kdna-hero-whitepaper">
           <div className="kdna-hero-top">
             <h3 className="kdna-hero-title">
               {t("kdnaLibrary.real.whitepaperTitle")}
-              <span className="kdna-hero-ver">{t("kdnaLibrary.real.whitepaperVersion")}</span>
+              <span className="kdna-hero-ver">
+                {whitepaperEditions?.byLang[whitepaperLang]?.version ||
+                  whitepaperEditions?.fallback.version ||
+                  t("kdnaLibrary.real.whitepaperVersion")}
+              </span>
             </h3>
             <div className="kdna-lang-seg" role="group" aria-label={t("settings.language")}>
               <button
@@ -942,7 +987,14 @@ export function KdnaRealLibrarySection({
             </p>
           )}
           <div className="kdna-hero-footer">
-            <span className="kdna-hero-status">{t("kdnaLibrary.real.catalogBadgeBuiltIn")}</span>
+            <span className="kdna-hero-status">
+              {t("kdnaLibrary.real.whitepaperBuiltInWithCount", {
+                count:
+                  whitepaperEditions?.byLang[whitepaperLang]?.judgmentCount ??
+                  whitepaperEditions?.fallback.judgmentCount ??
+                  40,
+              })}
+            </span>
             <div className="kdna-hero-actions">
               <button
                 type="button"

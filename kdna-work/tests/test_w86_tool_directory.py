@@ -269,3 +269,93 @@ def test_restricted_execution_is_not_landed_yet():
     from coworker.tools import tool_directory as td
 
     assert not hasattr(td, "restricted_exec")     # 没有装作做了
+
+
+# ── v0.1.9：轻量模型 office_document 预提示与按需前置暴露 ─────────────────────────────
+
+
+def test_directory_text_emits_office_document_hint_without_fake_star(tmp_path):
+    """When `office_document` is deferred in codemode, the stable directory advertises it cleanly."""
+    import re
+
+    engine = _engine(tmp_path, tool_loading="codemode")
+    specs = list(engine.registry._tools.values())  # noqa: SLF001
+    text, chosen = directory_text(specs, budget_tokens=DEFAULT_DIRECTORY_BUDGET_TOKENS)
+
+    assert "office_document" not in chosen
+    assert "Office deliverables (.docx/.xlsx/.pptx): use office_document" in text
+    assert 'search_tools("office_document")' in text
+    # Hint must never attach a fake `*` promise to `office_document`.
+    starred = set(re.findall(r"([A-Za-z_][A-Za-z0-9_]*)\*", text))
+    assert "office_document" not in starred
+
+
+@pytest.mark.parametrize(
+    ("prompt", "expected"),
+    [
+        ("请在当前工作区生成季度汇报 report.docx", True),
+        ("生成预算表 budget.xlsx，包含 51 条动态公式", True),
+        ("导出一个演示文稿 deck.pptx", True),
+        ("请帮我起草一份 Word 文档并保存", True),
+        ("帮我整理一个 Excel 表格发给财务", True),
+        ("Create a Word document summarizing the Q4 rollout", True),
+        ("Build an Excel spreadsheet with monthly projections", True),
+        ("Generate a PowerPoint deck for the kickoff", True),
+        ("Plan a short visit for me.", False),
+        ("Write a 500 word summary in Markdown", False),
+        ("In other words, refactor main.py to be cleaner", False),
+        ("生成一个 HTML 报告 index.html", False),
+    ],
+)
+def test_prompt_requests_office_document_precision_and_recall(prompt, expected):
+    from coworker.tools.tool_directory import prompt_requests_office_document
+
+    assert prompt_requests_office_document(prompt) is expected
+
+
+def test_codemode_preloads_office_document_only_for_office_turns(tmp_path):
+    """Under codemode, Office prompts preload `office_document` on turn 1; non-Office turns stay lean."""
+    import asyncio
+
+    from coworker.agent import build_engine
+    from coworker.agents.cowork import cowork_agent
+    from coworker.providers import AssistantTurn, ModelCapabilities, ProviderClient
+
+    class _RecordingProvider(ProviderClient):
+        def __init__(self) -> None:
+            self.seen_tool_names: list[set[str]] = []
+
+        def complete(self, *, tools, **kwargs):
+            self.seen_tool_names.append(
+                {str((t.get("function") or {}).get("name") or "") for t in (tools or [])}
+            )
+            return AssistantTurn(text="done")
+
+        def capabilities(self, model):
+            return ModelCapabilities()
+
+    # 1. Non-Office turn: `office_document` stays deferred and `_turn_tool_loads` stays empty.
+    plain_provider = _RecordingProvider()
+    plain_engine = build_engine(agent=cowork_agent(), workspace=tmp_path, provider=plain_provider)
+    try:
+        asyncio.run(_drain(plain_engine.run("Write a 300 word Markdown summary.")))
+        assert plain_engine.tool_loading == "codemode"
+        assert "office_document" not in plain_engine._turn_tool_loads
+        assert "office_document" not in plain_provider.seen_tool_names[0]
+    finally:
+        plain_engine.executor.close()
+
+    # 2. Binary Office turn (.docx): `office_document` is preloaded before the very first LLM call.
+    office_provider = _RecordingProvider()
+    office_engine = build_engine(agent=cowork_agent(), workspace=tmp_path, provider=office_provider)
+    try:
+        asyncio.run(_drain(office_engine.run("在当前工作区生成季度总结 report.docx")))
+        assert office_engine.tool_loading == "codemode"
+        assert "office_document" in office_engine._turn_tool_loads
+        assert "office_document" in office_provider.seen_tool_names[0]
+    finally:
+        office_engine.executor.close()
+
+
+async def _drain(gen):
+    return [event async for event in gen]

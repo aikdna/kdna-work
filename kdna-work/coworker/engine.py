@@ -2573,6 +2573,7 @@ class TurnEngine:
             await self._emit_hook(
                 "turn_start", {"source": dict(source) if isinstance(source, dict) else {}}
             )
+            self._preload_office_document_if_needed(plain_user_text, judgment_user_text)
             turn_status = ""
             async with aclosing(self._loop()) as events:
                 async for event in events:
@@ -4449,6 +4450,30 @@ class TurnEngine:
         self._current_instructions = f"{self._directory_base_instructions or ''}\n\n{text}".strip()
         self._directory_chosen = tuple(chosen)
         self._directory_registry_key = registry_key
+
+    def _preload_office_document_if_needed(self, *texts: str) -> bool:
+        """Eagerly expose ``office_document`` on binary Office requests under deferred tool loading.
+
+        Lightweight models under ``codemode``/``gateway`` frequently miss calling
+        ``search_tools("office_document")`` for ``.docx``/``.xlsx``/``.pptx`` deliverables.
+        Preloading into the monotonic session set ``_turn_tool_loads`` adds zero overhead on
+        non-Office turns and preserves prompt prefix caching across the session.
+        """
+        loading = str(getattr(self, "tool_loading", "eager") or "eager").strip().lower()
+        if loading not in {"codemode", "gateway"}:
+            return False
+        if "office_document" not in self.registry._tools:  # noqa: SLF001
+            return False
+        if "office_document" in self._turn_tool_loads:
+            return False
+        from .tools.tool_directory import RESIDENT_TOOLS, prompt_requests_office_document
+
+        if "office_document" in RESIDENT_TOOLS or "office_document" in self._directory_chosen:
+            return False
+        if not any(prompt_requests_office_document(text) for text in texts if text):
+            return False
+        self._turn_tool_loads.add("office_document")
+        return True
 
     def outbound_tools(self) -> Optional[list[dict]]:
         """**发给模型的工具表**（W32 第 86 回合）。
