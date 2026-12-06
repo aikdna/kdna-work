@@ -745,6 +745,96 @@ def _project_content(payload: Dict[str, Any], profile: str, manifest: Dict[str, 
     raise ValueError(f"unknown load profile: {profile}")
 
 
+def _decrypt_legacy_password_entry(
+    envelope: Dict[str, Any],
+    *,
+    entry_name: str,
+    manifest: Dict[str, Any],
+    password: Optional[str] = None,
+) -> bytes:
+    """Decrypt a legacy 0.1.0 password-protected entry (Argon2id or scrypt + AES-256-KW + AES-256-GCM)."""
+    import base64
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.keywrap import aes_key_unwrap
+
+    if not isinstance(envelope, dict):
+        raise ValueError("encrypted entry must be a CBOR envelope object")
+    profile = envelope.get("profile")
+    if profile not in ("kdna.encryption.password", "kdna.encryption.password.scrypt"):
+        raise ValueError(f"unsupported encrypted entry profile: {profile or 'unknown'}")
+    if envelope.get("profile_version") != "0.1.0":
+        raise ValueError(f"unsupported encrypted entry profile_version: {envelope.get('profile_version')}")
+    if envelope.get("alg") != "AES-256-GCM" or envelope.get("key_wrapping") != "AES-256-KW":
+        raise ValueError("unsupported encrypted entry alg or key_wrapping")
+    if not isinstance(password, str) or not password:
+        raise ValueError("password must be a non-empty string")
+
+    if profile == "kdna.encryption.password":
+        if envelope.get("kdf") != "Argon2id":
+            raise ValueError(f"unsupported encrypted entry kdf: {envelope.get('kdf')}")
+        params = envelope.get("password_kdf") or {}
+        salt_b64 = params.get("salt")
+        if not isinstance(salt_b64, str) or not salt_b64:
+            raise ValueError("salt is required for Argon2id")
+        from argon2.low_level import Type as Argon2Type, hash_secret_raw
+
+        kek = hash_secret_raw(
+            password.encode("utf-8"),
+            base64.b64decode(salt_b64),
+            time_cost=int(params.get("iterations", 3)),
+            memory_cost=int(params.get("memory_kib", 65536)),
+            parallelism=int(params.get("parallelism", 4)),
+            hash_len=32,
+            type=Argon2Type.ID,
+        )
+    else:
+        if envelope.get("kdf") != "scrypt-sha256":
+            raise ValueError(f"unsupported encrypted entry kdf: {envelope.get('kdf')}")
+        params = envelope.get("scrypt_params") or {}
+        salt_b64 = params.get("salt")
+        if not isinstance(salt_b64, str) or not salt_b64:
+            raise ValueError("salt is required for scrypt")
+        kek = hashlib.scrypt(
+            password.encode("utf-8"),
+            salt=base64.b64decode(salt_b64),
+            n=int(params.get("N", 32768)),
+            r=int(params.get("r", 8)),
+            p=int(params.get("p", 1)),
+            dklen=32,
+            maxmem=128 * 1024 * 1024,
+        )
+
+    wrapped = None
+    for slot in envelope.get("key_slots") or []:
+        if isinstance(slot, dict) and slot.get("slot") == "password":
+            wrapped = base64.b64decode(slot["wrapped_key"])
+            break
+    if wrapped is None:
+        raise ValueError("password slot missing from envelope")
+    try:
+        cek = aes_key_unwrap(kek, wrapped)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError("the password is incorrect (key unwrap failed)") from exc
+
+    iv = base64.b64decode(envelope["iv"])
+    tag = base64.b64decode(envelope["tag"])
+    ciphertext = base64.b64decode(envelope["ciphertext"])
+    aad = "\n".join(
+        [
+            profile,
+            "0.1.0",
+            str(manifest.get("asset_id") or ""),
+            str(manifest.get("version") or ""),
+            entry_name,
+        ]
+    ).encode("utf-8")
+    try:
+        return AESGCM(cek).decrypt(iv, ciphertext + tag, aad)
+    except InvalidTag as exc:
+        raise ValueError("the password is incorrect or the encrypted entry was tampered with") from exc
+
+
 def load(
     data: bytes,
     profile: str = "compact",
@@ -754,7 +844,15 @@ def load(
     entitlement: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     plan = plan_load(data, has_password=has_password, password=password, entitlement=entitlement)
-    if plan["can_load_now"] is not True:
+    load_may_verify_password = (
+        bool(password)
+        and plan["state"] == "needs_password"
+        and any(
+            issue.get("code") == "KDNA_AUTH_PASSWORD_UNVERIFIED"
+            for issue in (plan.get("issues") or [])
+        )
+    )
+    if plan["can_load_now"] is not True and not load_may_verify_password:
         raise ValueError(
             f"LoadPlan denied loading: state={plan['state']} required_action={plan['required_action']}"
         )
@@ -763,6 +861,20 @@ def load(
     payload = layout.payload
     if not isinstance(payload, dict):
         raise ValueError("payload is not a CBOR object")
+    payload_meta = manifest.get("payload") or {}
+    if payload_meta.get("encrypted"):
+        if not password:
+            raise ValueError("this asset is password-protected; a password is required to load it")
+        plaintext = _decrypt_legacy_password_entry(
+            payload,
+            entry_name=str(payload_meta.get("path") or "payload.kdnab"),
+            manifest=manifest,
+            password=password,
+        )
+        decrypted = cbor2.loads(plaintext)
+        if not isinstance(decrypted, dict):
+            raise ValueError("decrypted payload is not a CBOR object")
+        payload = decrypted
 
     entry_set_digest = compute_runtime_entry_set_digest(
         layout.entries["kdna.json"].data,

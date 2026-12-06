@@ -945,6 +945,9 @@ def _read_exact(
     *,
     phase: str,
 ) -> dict[str, Any]:
+    extra_kw: dict[str, Any] = {}
+    if phase == "execution" and getattr(library.native_read, "__func__", None) is KdnaLibrary.native_read:
+        extra_kw["use_session"] = False
     result = library.native_read(
         spec["asset_id"],
         spec["asset_version"],
@@ -955,6 +958,7 @@ def _read_exact(
             "judgment_ids": list(spec["judgment_ids"]),
         },
         budget=READ_BUDGET,
+        **extra_kw,
     )
     if not result.get("ok"):
         prefix = "KDNA_TASK_READ" if phase == "creation" else "KDNA_TASK_BINDING_READ"

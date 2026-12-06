@@ -71,8 +71,9 @@ def test_every_namespace_is_listed_even_at_zero_budget(tmp_path):
     for ns, bucket in groups.items():
         assert f"{ns} ({len(bucket)}):" in text, ns                  # **每个命名空间都在，且带件数**
     # **同批迁移（第 209 件）**：`find_symbol` 自带一个命名空间（`tools/symbols.py` ⇒ `symbols`）
-    # ⇒ 25 → 26；新增 `office_document`（`tools/office_docs.py` ⇒ `office_docs`）⇒ 26 → 27。
-    assert len(groups) == 27                                          # 94 原生 ＋ 取回那件 ＋ find_symbol ＋ office_document
+    # ⇒ 25 → 26；新增 `office_document`（`tools/office_docs.py` ⇒ `office_docs`）⇒ 26 → 27；
+    # 内联 aisuite 移入 `tools/builtin_files.py`（`builtin_files`）⇒ 27 → 28。
+    assert len(groups) == 28                                          # 94 原生 ＋ 取回那件 ＋ find_symbol ＋ office_document + builtin_files
     assert "search_tools" in text                                     # 目录不完整 ⇒ **主动广告**
 
 

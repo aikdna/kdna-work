@@ -1842,6 +1842,7 @@ class KdnaLibrary:
         view: str = "raw",
         compact: bool = False,
         budget_strategy: Optional[str] = None,
+        use_session: bool = True,
     ) -> dict[str, Any]:
         """Read one installed (or bundled built-in) asset through the native contract (read-only).
 
@@ -1931,7 +1932,8 @@ class KdnaLibrary:
                     "observed_sha256": observed_file_sha,
                 }
         use_pool = (
-            _native.read is _ORIG_NATIVE_READ
+            use_session
+            and _native.read is _ORIG_NATIVE_READ
             and _native._run is _ORIG_NATIVE_RUN
             and catalog_asset_sha256 is None
             and mode in ("overview", "catalog", "exact_selection")

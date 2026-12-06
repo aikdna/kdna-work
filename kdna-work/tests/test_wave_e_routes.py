@@ -911,7 +911,9 @@ async def test_managed_pairing_qr_stays_on_the_relay_and_honors_expiry(tmp_path,
     assert issued["pairing_qr_image"] == "data:image/png;base64," + base64.b64encode(png).decode()
     assert issued["pairing_id"] == invite["pairing_id"]
     for rejected in ({"pairing_qr_url": "https://other.example.invalid/qr"},
-                     {"expires_at": "2000-01-01T00:00:00Z"}, {"pairing_id": "a" * 16}):
+                     {"expires_at": "2000-01-01T00:00:00Z"},
+                     {"pairing_id": "a" * 8},
+                     {"pairing_id": "!" * 16}):
         assert await manager._verified_pairing_qr(base, {**invite, **rejected}) is None
     assert len(requests) == 1
     response = httpx.Response(302, headers={"Location": "https://other.example.invalid/qr"})

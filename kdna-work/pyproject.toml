@@ -30,6 +30,7 @@ dependencies = [
     "keyring>=25",
     "cryptography>=43",  # pinned-public-key verification for signed offline identity
     "cbor2>=5.6",  # legacy Container 0.1.0 inspection/migration helper (tools/kdna_legacy_container.py)
+    "argon2-cffi>=23.1",  # legacy Container 0.1.0 Argon2id password decryption (RFC-0018 R4.3)
 
     # PDF attachments for models without native PDF support (pdf_support.py):
     # pypdf = pure-python text extraction; pypdfium2 = page rasterization (BSD pdfium,
