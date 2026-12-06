@@ -79,6 +79,22 @@ def test_return_preparation_separates_merchant_fees_from_estimated_expenses():
     assert "<td>预算 ¥12–30。<br>在订单页查看。</td><td>在订单页查看</td>" in revised
 
 
+def test_plain_amount_column_in_an_estimate_section_retains_items_and_subtotal():
+    page = surface_from_text(
+        "<h3>个人参考估算（未实际发生）</h3><table>"
+        "<tr><th>项目</th><th>金额</th><th>性质</th></tr>"
+        "<tr><td>包材</td><td>5–10 元</td><td>个人估算</td></tr>"
+        "<tr><td>整理资料</td><td>10–20 元</td><td>个人估算</td></tr>"
+        "<tr><td>两项小计</td><td>15–30 元</td><td>个人估算</td></tr></table>"
+        "<h3>商家费用</h3><table><tr><th>项目</th><th>实际收费</th></tr>"
+        "<tr><td>退回运费</td><td>15 元</td></tr></table>", prefix="F-", path="checklist.html",
+    )
+    draft = ReviewDraft("保留两项估算，核实实际收费。", (page,), {})
+    packet = json.loads(draft.evidence_packet())
+    amounts = {item["text"]: item["required"] for item in packet["draft"] if item["text"].endswith("元")}
+    assert amounts == {"5–10 元": False, "10–20 元": False, "15–30 元": False, "15 元": True}
+
+
 def test_pending_discount_cannot_retell_an_unconfirmed_promotion():
     reply = surface_from_text("河湾剧场周二正常开放。", prefix="R")
     page = surface_from_text("<h2>河湾剧场（夜场八折）</h2>", prefix="F-", path="shows.html")

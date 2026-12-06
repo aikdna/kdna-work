@@ -260,8 +260,8 @@ def _plain(value: object, limit: int = _MAX_REPLACEMENT) -> str:
 
 
 def _is_budget_estimate(block: DecisionBlock) -> bool:
-    estimate_context = block.column or block.context.partition("\n")[0]
-    return bool(_NEUTRAL_ESTIMATE.search(f"{block.text}\n{estimate_context}") and re.search(r"\d", block.text)
+    section = block.context.partition("\n")[0]
+    return bool(_NEUTRAL_ESTIMATE.search(f"{block.text}\n{section}\n{block.column}") and re.search(r"\d", block.text)
                 and not _PUBLISHED_AMOUNT.search(f"{block.text}\n{block.column}")
                 and not _EXTERNAL_RULE.search(block.text) and not _DISCOUNT_CLAIM.search(block.text))
 
