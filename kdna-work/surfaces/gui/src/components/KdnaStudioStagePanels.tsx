@@ -809,15 +809,107 @@ export function HybridGraphPanel({ session, onSessionChange }: HybridGraphPanelP
               )}
             </div>
 
-            {/* Reading Sections */}
+            {/* Reading Sections (lightweight accessible move up/down & judgment section reassignment) */}
             {sections.length > 0 && (
               <div className="kdna-graph-sections" data-testid="kdna-graph-sections">
                 <h4>{t("kdnaStudio.graphSectionsTitle", { count: sections.length })}</h4>
                 <ul>
-                  {sections.map((sec) => (
-                    <li key={sec.id}>
-                      <strong>{sec.title}</strong>
-                      <small>{sec.judgments.join(" · ")}</small>
+                  {sections.map((sec, secIdx) => (
+                    <li key={sec.id} data-testid={`kdna-sec-row-${sec.id}`}>
+                      <div className="kdna-sec-row-head">
+                        <strong>{sec.title}</strong>
+                        <div className="kdna-sec-row-controls">
+                          <button
+                            type="button"
+                            className="kdna-studio-text-button"
+                            disabled={saving || secIdx === 0}
+                            aria-label={t("kdnaStudio.sectionMoveUp")}
+                            onClick={() => {
+                              if (saving || secIdx <= 0) return;
+                              const next = [...sections];
+                              const [moved] = next.splice(secIdx, 1);
+                              next.splice(secIdx - 1, 0, moved);
+                              void (async () => {
+                                setSaving(true);
+                                try {
+                                  const res = await updateStudioGraph(session.draft_id, { reading_sections: next });
+                                  if (res.ok && res.session) onSessionChange(res.session);
+                                } finally {
+                                  setSaving(false);
+                                }
+                              })();
+                            }}
+                            data-testid={`kdna-sec-up-${sec.id}`}
+                          >
+                            {t("kdnaStudio.sectionMoveUp")}
+                          </button>
+                          <button
+                            type="button"
+                            className="kdna-studio-text-button"
+                            disabled={saving || secIdx === sections.length - 1}
+                            aria-label={t("kdnaStudio.sectionMoveDown")}
+                            onClick={() => {
+                              if (saving || secIdx >= sections.length - 1) return;
+                              const next = [...sections];
+                              const [moved] = next.splice(secIdx, 1);
+                              next.splice(secIdx + 1, 0, moved);
+                              void (async () => {
+                                setSaving(true);
+                                try {
+                                  const res = await updateStudioGraph(session.draft_id, { reading_sections: next });
+                                  if (res.ok && res.session) onSessionChange(res.session);
+                                } finally {
+                                  setSaving(false);
+                                }
+                              })();
+                            }}
+                            data-testid={`kdna-sec-down-${sec.id}`}
+                          >
+                            {t("kdnaStudio.sectionMoveDown")}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="kdna-sec-judgments">
+                        {sec.judgments.map((jid) => (
+                          <div key={jid} className="kdna-sec-judgment-chip">
+                            <span>{jid}</span>
+                            {sections.length > 1 && (
+                              <select
+                                value={sec.id}
+                                disabled={saving}
+                                aria-label={t("kdnaStudio.sectionReassignLabel")}
+                                onChange={(e) => {
+                                  const targetSecId = e.target.value;
+                                  if (targetSecId === sec.id) return;
+                                  const next = sections.map((s) => {
+                                    const filtered = s.judgments.filter((id) => id !== jid);
+                                    if (s.id === targetSecId) {
+                                      return { ...s, judgments: [...filtered, jid] };
+                                    }
+                                    return { ...s, judgments: filtered };
+                                  });
+                                  void (async () => {
+                                    setSaving(true);
+                                    try {
+                                      const res = await updateStudioGraph(session.draft_id, { reading_sections: next });
+                                      if (res.ok && res.session) onSessionChange(res.session);
+                                    } finally {
+                                      setSaving(false);
+                                    }
+                                  })();
+                                }}
+                                data-testid={`kdna-sec-reassign-${jid}`}
+                              >
+                                {sections.map((opt) => (
+                                  <option key={opt.id} value={opt.id}>
+                                    {opt.title}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+                        ))}
+                      </div>
                     </li>
                   ))}
                 </ul>

@@ -441,6 +441,12 @@ export type StudioPublishedAsset = {
   entry?: LibraryAssetEntry;
 };
 
+export type StudioFieldDiff = {
+  field: string;
+  before: string;
+  after: string;
+};
+
 export type StudioDiffChange = {
   id: string;
   focus?: string;
@@ -448,6 +454,14 @@ export type StudioDiffChange = {
   before?: string;
   after?: string;
   fields?: string[];
+  field_diffs?: StudioFieldDiff[];
+};
+
+export type StudioAffectedByChange = {
+  id: string;
+  focus?: string;
+  reason?: string;
+  relationship?: string;
 };
 
 export type StudioDiffSummary = {
@@ -459,6 +473,94 @@ export type StudioDiffSummary = {
   withdrawn: StudioDiffChange[];
   unchanged_count: number;
   summary_lines: string[];
+  affected_by_change?: StudioAffectedByChange[];
+};
+
+export type StudioHealthMetrics = {
+  tier: 1 | 2 | 3;
+  active_judgment_count: number;
+  relationship_count: number;
+  brake_coverage: {
+    covered: number;
+    total: number;
+    pct: number;
+    strong_unbraked_ids: string[];
+    status: "good" | "warn" | "risk" | "empty" | string;
+  };
+  blind_selection_clarity: {
+    clear: number;
+    total: number;
+    pct: number;
+    flagged_ids: string[];
+    status: "good" | "warn" | "risk" | "empty" | string;
+  };
+  isolated_nodes: {
+    count: number;
+    total: number;
+    isolated_ids: string[];
+    tier1_restraint_exempt: boolean;
+    status: "good" | "warn" | "risk" | "exempt" | string;
+  };
+  budget_floor: {
+    available: boolean;
+    overview_ok: boolean;
+    floor_bytes: number | null;
+    required_bytes: number | null;
+    budget_ceiling_bytes: number;
+    safe_under_32k: boolean;
+    status: "good" | "warn" | "risk" | "unavailable" | "pending_compile" | string;
+  };
+};
+
+export type StudioSandboxQuestion = {
+  id: string;
+  kind: "routine" | "boundary_clash" | "out_of_scope" | string;
+  label: string;
+  prompt: string;
+  target_judgment_id?: string | null;
+  expected_abstain?: boolean;
+};
+
+export type StudioSandboxABResult = {
+  ok: boolean;
+  mode?: "live_llm" | "offline_deterministic" | string;
+  selector_mode?: string;
+  model?: string;
+  prompt?: string;
+  case_kind?: string;
+  compiled_asset?: {
+    asset_id: string;
+    version: string;
+    sha256: string;
+    byte_size: number;
+  };
+  catalog_count?: number;
+  step1_raw_output?: string;
+  parsed_ids?: string[];
+  step2_selected_ids?: string[];
+  no_oracle_leak_ok?: boolean;
+  abstained?: boolean;
+  cli_request_id?: string | null;
+  selected_judgments?: Array<{
+    id: string;
+    focus: string;
+    statement: string;
+    boundaries: string[];
+    exceptions: string[];
+    misuse: string[];
+  }>;
+  hit_brakes?: Array<{ judgment_id: string; kind: string; text: string }>;
+  bare_response?: string;
+  kdna_response?: string;
+  health_metrics?: StudioHealthMetrics | null;
+  code?: string;
+  error?: string;
+};
+
+export type StudioEvidenceTarget = {
+  quote?: string;
+  sourceRef?: string;
+  judgmentId?: string;
 };
 
 export type StudioDraftSummary = {
@@ -530,6 +632,7 @@ export type StudioPreviewResult = {
   version?: string;
   diagnostics?: StudioPreviewDiagnostic[];
   diff_summary?: StudioDiffSummary | null;
+  health_metrics?: StudioHealthMetrics | null;
   code?: string;
   error?: string;
 };

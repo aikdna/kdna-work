@@ -65,6 +65,7 @@ function receiptFromStudioDraft(draft: StudioDraftSession): RealSaveReceipt | nu
 
 function DiffSummaryCard({ diffSummary }: { diffSummary: StudioDiffSummary }) {
   const { t } = useTranslation();
+  const affected = diffSummary.affected_by_change || [];
   return (
     <section className="kdna-save-diff-card" data-testid="kdna-save-diff-summary">
       <div className="kdna-save-diff-heading">
@@ -98,12 +99,74 @@ function DiffSummaryCard({ diffSummary }: { diffSummary: StudioDiffSummary }) {
           ))}
         </ul>
       )}
+      {affected.length > 0 && (
+        <div className="kdna-save-diff-affected" data-testid="kdna-save-diff-affected">
+          <strong>{t("kdnaStudio.diffAffectedTitle", { count: affected.length })}</strong>
+          <ul>
+            {affected.map((item, idx) => (
+              <li key={`${item.id}-${idx}`}>
+                <code>{item.id}</code>
+                {item.relationship && <span className="kdna-stage-pill">{item.relationship}</span>}
+                {item.reason && <span>{item.reason}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {diffSummary.added.length > 0 && (
+        <ul className="kdna-save-diff-changes" data-testid="kdna-save-diff-added-list">
+          {diffSummary.added.map((item) => (
+            <li key={`add-${item.id}`} className="kdna-diff-change-item is-added">
+              <strong>+ {item.focus || item.id}</strong>
+              {item.statement && <span>{item.statement}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
       {diffSummary.modified.length > 0 && (
-        <ul className="kdna-save-diff-changes">
-          {diffSummary.modified.slice(0, 6).map((item) => (
-            <li key={item.id}>
-              <strong>{item.focus || item.id}</strong>
-              {item.after && <span>{item.after}</span>}
+        <ul className="kdna-save-diff-changes" data-testid="kdna-save-diff-modified-list">
+          {diffSummary.modified.map((item) => (
+            <li key={item.id} className="kdna-diff-change-item is-modified" data-testid={`kdna-diff-mod-${item.id}`}>
+              <strong>~ {item.focus || item.id}</strong>
+              {item.field_diffs && item.field_diffs.length > 0 ? (
+                <div className="kdna-diff-field-grid">
+                  {item.field_diffs.map((fd, fdIdx) => (
+                    <div key={`${item.id}-${fd.field}-${fdIdx}`} className="kdna-diff-field-row">
+                      <span className="kdna-diff-field-name">{fd.field}</span>
+                      <div className="kdna-diff-pair">
+                        <span className="kdna-diff-before" data-testid={`kdna-diff-before-${item.id}`}>
+                          {fd.before || t("kdnaStudio.diffEmptyValue")}
+                        </span>
+                        <span className="kdna-diff-after" data-testid={`kdna-diff-after-${item.id}`}>
+                          {fd.after || t("kdnaStudio.diffEmptyValue")}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (item.before || item.after) ? (
+                <div className="kdna-diff-pair">
+                  {item.before && (
+                    <span className="kdna-diff-before" data-testid={`kdna-diff-before-${item.id}`}>
+                      {item.before}
+                    </span>
+                  )}
+                  {item.after && (
+                    <span className="kdna-diff-after" data-testid={`kdna-diff-after-${item.id}`}>
+                      {item.after}
+                    </span>
+                  )}
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      {diffSummary.withdrawn.length > 0 && (
+        <ul className="kdna-save-diff-changes" data-testid="kdna-save-diff-withdrawn-list">
+          {diffSummary.withdrawn.map((item) => (
+            <li key={`wd-${item.id}`} className="kdna-diff-change-item is-withdrawn">
+              <strong>- {item.focus || item.id}</strong>
             </li>
           ))}
         </ul>

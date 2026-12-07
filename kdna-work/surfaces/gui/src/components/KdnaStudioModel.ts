@@ -5,11 +5,14 @@ import type {
   EpistemicMode,
   JudgmentAdoption,
   MaterialOwnership,
+  StudioAffectedByChange,
   StudioDiffChange,
   StudioDiffSummary,
   StudioDocument,
   StudioDraftSession,
   StudioDraftSummary,
+  StudioFieldDiff,
+  StudioHealthMetrics,
   StudioJudgment,
   StudioJudgmentExample,
   StudioMasterVaultSummary,
@@ -574,6 +577,15 @@ export function normalizeDiffSummary(raw: unknown): StudioDiffSummary | null {
       if (typeof item === "string") return { id: item, focus: item };
       if (item && typeof item === "object") {
         const rec = item as Record<string, unknown>;
+        const rawFieldDiffs = Array.isArray(rec.field_diffs) ? rec.field_diffs : [];
+        const field_diffs: StudioFieldDiff[] = rawFieldDiffs
+          .filter((fd): fd is Record<string, unknown> => Boolean(fd && typeof fd === "object"))
+          .map((fd) => ({
+            field: asString(fd.field, "statement"),
+            before: asString(fd.before),
+            after: asString(fd.after),
+          }))
+          .filter((fd) => fd.before !== fd.after);
         return {
           id: asString(rec.id || rec.judgment_id, `item-${idx + 1}`),
           focus: asString(rec.focus || rec.question).trim() || undefined,
@@ -581,6 +593,7 @@ export function normalizeDiffSummary(raw: unknown): StudioDiffSummary | null {
           before: asString(rec.before).trim() || undefined,
           after: asString(rec.after).trim() || undefined,
           fields: Array.isArray(rec.fields) ? rec.fields.filter((f): f is string => typeof f === "string") : undefined,
+          ...(field_diffs.length ? { field_diffs } : {}),
         };
       }
       return { id: `item-${idx + 1}` };
@@ -596,6 +609,24 @@ export function normalizeDiffSummary(raw: unknown): StudioDiffSummary | null {
         ? r.unchanged.length
         : 0;
   const summary_lines = asStringArray(r.summary_lines ?? r.lines);
+  const rawAffected = Array.isArray(r.affected_by_change) ? r.affected_by_change : [];
+  const affected_by_change: StudioAffectedByChange[] = rawAffected
+    .map((aff, idx) => {
+      if (typeof aff === "string" && aff.trim()) return { id: aff.trim() };
+      if (aff && typeof aff === "object") {
+        const rec = aff as Record<string, unknown>;
+        const id = asString(rec.id || rec.judgment_id || rec.target_id, `affected-${idx + 1}`).trim();
+        if (!id) return null;
+        return {
+          id,
+          focus: asString(rec.focus).trim() || undefined,
+          reason: asString(rec.reason || rec.statement || rec.effect).trim() || undefined,
+          relationship: asString(rec.relationship || rec.kind || rec.via).trim() || undefined,
+        };
+      }
+      return null;
+    })
+    .filter((x): x is StudioAffectedByChange => Boolean(x));
   return {
     base_asset_id:
       asString(
@@ -612,6 +643,51 @@ export function normalizeDiffSummary(raw: unknown): StudioDiffSummary | null {
     withdrawn,
     unchanged_count,
     summary_lines,
+    ...(affected_by_change.length ? { affected_by_change } : {}),
+  };
+}
+
+export function normalizeHealthMetrics(raw: unknown): StudioHealthMetrics | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const bc = (r.brake_coverage && typeof r.brake_coverage === "object" ? r.brake_coverage : {}) as Record<string, unknown>;
+  const cl = (r.blind_selection_clarity && typeof r.blind_selection_clarity === "object" ? r.blind_selection_clarity : {}) as Record<string, unknown>;
+  const iso = (r.isolated_nodes && typeof r.isolated_nodes === "object" ? r.isolated_nodes : {}) as Record<string, unknown>;
+  const bf = (r.budget_floor && typeof r.budget_floor === "object" ? r.budget_floor : {}) as Record<string, unknown>;
+  return {
+    tier: normalizeTier(r.tier),
+    active_judgment_count: typeof r.active_judgment_count === "number" ? r.active_judgment_count : 0,
+    relationship_count: typeof r.relationship_count === "number" ? r.relationship_count : 0,
+    brake_coverage: {
+      covered: typeof bc.covered === "number" ? bc.covered : 0,
+      total: typeof bc.total === "number" ? bc.total : 0,
+      pct: typeof bc.pct === "number" ? bc.pct : 0,
+      strong_unbraked_ids: asStringArray(bc.strong_unbraked_ids),
+      status: asString(bc.status, "empty"),
+    },
+    blind_selection_clarity: {
+      clear: typeof cl.clear === "number" ? cl.clear : 0,
+      total: typeof cl.total === "number" ? cl.total : 0,
+      pct: typeof cl.pct === "number" ? cl.pct : 0,
+      flagged_ids: asStringArray(cl.flagged_ids),
+      status: asString(cl.status, "empty"),
+    },
+    isolated_nodes: {
+      count: typeof iso.count === "number" ? iso.count : 0,
+      total: typeof iso.total === "number" ? iso.total : 0,
+      isolated_ids: asStringArray(iso.isolated_ids),
+      tier1_restraint_exempt: Boolean(iso.tier1_restraint_exempt),
+      status: asString(iso.status, "exempt"),
+    },
+    budget_floor: {
+      available: Boolean(bf.available),
+      overview_ok: Boolean(bf.overview_ok),
+      floor_bytes: typeof bf.floor_bytes === "number" ? bf.floor_bytes : null,
+      required_bytes: typeof bf.required_bytes === "number" ? bf.required_bytes : null,
+      budget_ceiling_bytes: typeof bf.budget_ceiling_bytes === "number" ? bf.budget_ceiling_bytes : 32000,
+      safe_under_32k: Boolean(bf.safe_under_32k),
+      status: asString(bf.status, "pending_compile"),
+    },
   };
 }
 

@@ -721,10 +721,10 @@ def extract_git_repo_corpus(
     if not root.is_dir():
         return {"ok": False, "code": "KDNA_GIT_REPO_NOT_FOUND", "error": f"directory not found: {repo_path}"}
 
-    # Verify it is a real Git working tree without touching repo state
+    # Verify it is a real Git working tree without touching repo state or running fsmonitor hooks
     try:
         probe = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
+            ["git", "-c", "core.fsmonitor=false", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
             capture_output=True,
             text=True,
             timeout=10,
@@ -744,7 +744,7 @@ def extract_git_repo_corpus(
         field_sep = "\x1f"
         fmt = f"%H{field_sep}%cs{field_sep}%an{field_sep}%s{field_sep}%b{sep}"
         log_res = subprocess.run(
-            ["git", "-C", str(root), "log", f"-n{limit}", f"--format={fmt}"],
+            ["git", "-c", "core.fsmonitor=false", "-C", str(root), "log", f"-n{limit}", f"--format={fmt}"],
             capture_output=True,
             text=True,
             timeout=15,

@@ -59,6 +59,12 @@ from .kdna_studio_graph import (
     normalize_reading_sections,
     normalize_relationships,
 )
+from .kdna_studio_sandbox import (
+    apply_sandbox_counterexample_to_session,
+    compute_asset_health_metrics,
+    run_sandbox_ab,
+    suggest_sandbox_questions,
+)
 from .kdna_studio_vault import MasterVaultManager, derive_asset_uid
 from .tools import kdna_authoring as _authoring
 from .tools import kdna_native as _native
@@ -4052,21 +4058,99 @@ def build_session_kdna_draft(
     return doc, warnings, None
 
 
-def _summarize_diff(diff_result: dict[str, Any]) -> dict[str, Any]:
-    """Produce a concise, human-friendly summary from ``kdna diff --format json``."""
+def _extract_judgment_readable_fields(j: Optional[dict[str, Any]]) -> dict[str, str]:
+    """Extract clean human-readable field text from a Core IR judgment node for field-level diffs."""
+    if not isinstance(j, dict):
+        return {}
+    out: dict[str, str] = {}
+    if _text(j.get("focus")):
+        out["focus"] = _text(j.get("focus"))
+    core_expr = j.get("core_expression") if isinstance(j.get("core_expression"), dict) else {}
+    stmt = _text(core_expr.get("statement") or j.get("statement"))
+    if stmt:
+        out["statement"] = stmt
+    scope = j.get("scope") if isinstance(j.get("scope"), dict) else {}
+    if _text(scope.get("statement")):
+        out["applies_when"] = _text(scope.get("statement"))
+    bounds = j.get("boundaries")
+    if isinstance(bounds, dict) and isinstance(bounds.get("value"), list):
+        b_lines = [_text(x.get("statement")) for x in bounds["value"] if isinstance(x, dict) and _text(x.get("statement"))]
+        if b_lines:
+            out["boundaries"] = "；".join(b_lines)
+    excs = j.get("exceptions")
+    if isinstance(excs, dict) and isinstance(excs.get("value"), list):
+        e_lines = [_text(x.get("statement") or x.get("when")) for x in excs["value"] if isinstance(x, dict) and _text(x.get("statement") or x.get("when"))]
+        if e_lines:
+            out["exceptions"] = "；".join(e_lines)
+    misuse = j.get("misuse")
+    if isinstance(misuse, dict) and isinstance(misuse.get("value"), list):
+        m_lines = [_text(x.get("statement")) for x in misuse["value"] if isinstance(x, dict) and _text(x.get("statement"))]
+        if m_lines:
+            out["misuse"] = "；".join(m_lines)
+    return out
+
+
+def _summarize_diff(
+    diff_result: dict[str, Any],
+    *,
+    base_judgments_by_id: Optional[dict[str, dict[str, Any]]] = None,
+    new_judgments_by_id: Optional[dict[str, dict[str, Any]]] = None,
+    pack_affected_by_change: Optional[list[Any]] = None,
+) -> dict[str, Any]:
+    """Produce a complete field-level summary from ``kdna diff --verbose --format json``."""
     raw = diff_result.get("diff") if isinstance(diff_result, dict) else None
     if not isinstance(raw, dict):
         return {"ok": False, "error": (diff_result or {}).get("error", "diff unavailable")}
     judgments = raw.get("judgments") if isinstance(raw.get("judgments"), dict) else {}
     added = judgments.get("added") if isinstance(judgments.get("added"), list) else []
     removed = judgments.get("removed") if isinstance(judgments.get("removed"), list) else []
-    changed = judgments.get("changed") if isinstance(judgments.get("changed"), list) else []
+    raw_changed = judgments.get("changed") if isinstance(judgments.get("changed"), list) else []
+
+    enriched_changed: list[dict[str, Any]] = []
+    for item in raw_changed:
+        entry = dict(item) if isinstance(item, dict) else {"id": str(item)}
+        jid = _text(entry.get("id") or entry.get("judgment_id"))
+        old_j = (base_judgments_by_id or {}).get(jid)
+        new_j = (new_judgments_by_id or {}).get(jid)
+        old_fields = _extract_judgment_readable_fields(old_j)
+        new_fields = _extract_judgment_readable_fields(new_j)
+        field_diffs: list[dict[str, str]] = []
+        for fkey in ("focus", "statement", "applies_when", "boundaries", "exceptions", "misuse"):
+            before_v = old_fields.get(fkey, "")
+            after_v = new_fields.get(fkey, "")
+            if before_v != after_v:
+                field_diffs.append({"field": fkey, "before": before_v, "after": after_v})
+        if field_diffs:
+            entry["field_diffs"] = field_diffs
+            entry["fields"] = [fd["field"] for fd in field_diffs]
+            if not _text(entry.get("before")):
+                entry["before"] = field_diffs[0]["before"]
+            if not _text(entry.get("after")):
+                entry["after"] = field_diffs[0]["after"]
+        if not _text(entry.get("focus")):
+            entry["focus"] = new_fields.get("focus") or old_fields.get("focus") or jid
+        enriched_changed.append(entry)
+
     if isinstance(judgments.get("unchanged_count"), int):
         unchanged_count = int(judgments["unchanged_count"])
     elif isinstance(judgments.get("unchanged"), list):
         unchanged_count = len(judgments["unchanged"])
     else:
         unchanged_count = 0
+
+    raw_affected = raw.get("affected_by_change")
+    affected_by_change: list[dict[str, Any]] = []
+    for src_list in (raw_affected, pack_affected_by_change):
+        if not isinstance(src_list, list):
+            continue
+        for aff in src_list:
+            if isinstance(aff, dict):
+                affected_by_change.append(dict(aff))
+            elif isinstance(aff, str) and aff.strip():
+                affected_by_change.append({"id": aff.strip()})
+        if affected_by_change:
+            break
+
     summary_block = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
     return {
         "ok": True,
@@ -4076,11 +4160,12 @@ def _summarize_diff(diff_result: dict[str, Any]) -> dict[str, Any]:
         "summary": summary_block,
         "added_count": len(added),
         "removed_count": len(removed),
-        "changed_count": len(changed),
+        "changed_count": len(enriched_changed),
         "unchanged_count": unchanged_count,
         "added": added,
         "removed": removed,
-        "changed": changed,
+        "changed": enriched_changed,
+        "affected_by_change": affected_by_change,
         "raw": raw,
     }
 
@@ -4671,27 +4756,38 @@ def _build_same_work_revision_file(
                 "value": rev_vo,
             })
         payload["shared_declarations"] = existing_sd
-    if rev_tier >= 2:
+    if rev_tier <= 1:
+        # Downgrading to Tier 1 or keeping Tier 1 restraint must actively clear stale graph edges & sections
+        payload["relationships"] = []
+        if isinstance(payload.get("extensions"), list):
+            payload["extensions"] = [
+                ext for ext in payload["extensions"]
+                if not (isinstance(ext, dict) and ext.get("definition") == "kdna.reading-sections/1")
+            ]
+    else:
         clean_rels = normalize_relationships(session.get("relationships"), final_jid_set, tier=rev_tier)
-        if clean_rels:
-            payload["relationships"] = _authoring._compile_relationships(clean_rels, final_jid_set)
+        payload["relationships"] = (
+            _authoring._compile_relationships(clean_rels, final_jid_set) if clean_rels else []
+        )
         clean_secs = normalize_reading_sections(
             session.get("reading_sections"),
             final_jid_list,
             tier=rev_tier,
             lang=lang,
         )
+        non_sec_exts = [
+            ext for ext in (payload.get("extensions") or [])
+            if not (isinstance(ext, dict) and ext.get("definition") == "kdna.reading-sections/1")
+        ]
         if clean_secs:
             sec_exts, sec_order, sec_ordered_js = _authoring._compile_reading_sections(
                 clean_secs, final_judgments, lang
             )
             payload["judgments"] = sec_ordered_js
             payload["reading_order"] = sec_order
-            non_sec_exts = [
-                ext for ext in (payload.get("extensions") or [])
-                if not (isinstance(ext, dict) and ext.get("definition") == "kdna.reading-sections/1")
-            ]
             payload["extensions"] = non_sec_exts + sec_exts
+        else:
+            payload["extensions"] = non_sec_exts
     # Sync per-judgment examples compiled via temp draft
     comp_examples = comp_payload.get("examples") or []
     if comp_examples:
@@ -4786,7 +4882,13 @@ def _build_same_work_revision_file(
             "detail": {"source_pack": packed},
         }
 
-    diff_raw = _native.diff(str(pack_base), str(out_path))
+    diff_raw = _native.diff(str(pack_base), str(out_path), verbose=True)
+    new_judgments_by_id = {
+        str(j.get("id")): j
+        for j in (payload.get("judgments") or [])
+        if isinstance(j, dict) and _text(j.get("id"))
+    }
+    pack_affected = packed.get("affected_by_change") or (packed.get("result") or {}).get("affected_by_change")
     return {
         "ok": True,
         "output_path": out_path,
@@ -4794,7 +4896,12 @@ def _build_same_work_revision_file(
         "base_version": base_version,
         "version": next_version,
         "diff": diff_raw.get("diff") if diff_raw.get("ok") else None,
-        "diff_summary": _summarize_diff(diff_raw),
+        "diff_summary": _summarize_diff(
+            diff_raw,
+            base_judgments_by_id=existing_by_id,
+            new_judgments_by_id=new_judgments_by_id,
+            pack_affected_by_change=pack_affected if isinstance(pack_affected, list) else None,
+        ),
         "preserved_judgment_ids": preserved_ids,
         "changed_judgment_ids": changed_ids,
         "added_judgment_ids": added_ids,
@@ -4909,6 +5016,18 @@ def compile_preview_kdna(
         safe_slug = _authoring._slug(asset_id.replace("asset:", ""), "preview")
         filename = f"{safe_slug}-{version}.kdna"
 
+        raw_advisories: list[dict[str, Any]] = []
+        if isinstance(validate_input_res, dict):
+            res_obj = validate_input_res.get("result") if isinstance(validate_input_res.get("result"), dict) else {}
+            adv = validate_input_res.get("advisories") or res_obj.get("advisories") or []
+            if isinstance(adv, list):
+                raw_advisories = [a for a in adv if isinstance(a, dict)]
+        health_metrics = compute_asset_health_metrics(
+            session,
+            compiled_kdna_path=out_path,
+            validate_input_advisories=raw_advisories,
+        )
+
         return {
             "ok": bool(val_sys.get("ok") and closure_smoke.get("ok")),
             "bytes": raw_bytes,
@@ -4918,6 +5037,7 @@ def compile_preview_kdna(
             "byte_size": len(raw_bytes),
             "asset_id": asset_id,
             "version": version,
+            "health_metrics": health_metrics,
             "diagnostics": {
                 "validate_input": validate_input_res,
                 "validate_system": {
@@ -5715,6 +5835,160 @@ def iterate_from_vault(
     return {"ok": True, "session": saved}
 
 
+# --------------------------------------------------------------------------- #
+# M3 Facade: 4-Metric Deterministic Health Meter & Real CLI 0.47.5 Sandbox A/B
+# --------------------------------------------------------------------------- #
+
+
+def get_studio_health(
+    store: CreationStudioStore,
+    draft_id: str,
+    *,
+    library: Optional[KdnaLibrary] = None,
+    source_passphrase: Optional[str] = None,
+    probe_cli: bool = True,
+) -> dict[str, Any]:
+    """Compute 4 deterministic brake health metrics (including CLI floor_bytes) + 3 exam questions."""
+    session = store.get_session(draft_id)
+    if session is None:
+        return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
+
+    questions = suggest_sandbox_questions(session)
+    if probe_cli and any(
+        isinstance(j, dict) and j.get("adoption") != "set_aside" and _text(j.get("statement"))
+        for j in (session.get("judgments") or [])
+    ):
+        preview = compile_preview_kdna(
+            store,
+            draft_id,
+            library=library,
+            source_passphrase=source_passphrase,
+        )
+        if preview.get("ok") and isinstance(preview.get("health_metrics"), dict):
+            return {
+                "ok": True,
+                "health_metrics": preview["health_metrics"],
+                "suggested_questions": questions,
+            }
+
+    return {
+        "ok": True,
+        "health_metrics": compute_asset_health_metrics(session),
+        "suggested_questions": questions,
+    }
+
+
+def run_studio_sandbox_ab(
+    store: CreationStudioStore,
+    draft_id: str,
+    *,
+    prompt: Optional[str] = None,
+    case_kind: str = "custom",
+    local_file_path: Optional[str] = None,
+    complete: Optional[CompleteFn] = None,
+    model: str = "",
+    library: Optional[KdnaLibrary] = None,
+    source_passphrase: Optional[str] = None,
+) -> dict[str, Any]:
+    """Compile the draft to a real Container 0.6.0 .kdna and execute Bare vs New .kdna A/B via CLI 0.47.5."""
+    session = store.get_session(draft_id)
+    if session is None:
+        return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
+
+    clean_prompt = _text(prompt)
+    resolved_kind = _text(case_kind) or "custom"
+    if not clean_prompt:
+        suggested = suggest_sandbox_questions(session)
+        picked = next((q for q in suggested if q["kind"] == resolved_kind), None) or (suggested[0] if suggested else None)
+        if not picked:
+            return {
+                "ok": False,
+                "code": "KDNA_SANDBOX_PROMPT_REQUIRED",
+                "error": "Add at least one judgment or supply a test prompt before running Sandbox A/B",
+            }
+        clean_prompt = picked["prompt"]
+        resolved_kind = picked["kind"]
+
+    file_excerpt = ""
+    if _text(local_file_path):
+        fpath = Path(_text(local_file_path)).expanduser()
+        if not fpath.is_file():
+            return {
+                "ok": False,
+                "code": "KDNA_SANDBOX_FILE_NOT_FOUND",
+                "error": f"local file not found: {local_file_path}",
+            }
+        ext_res = extract_text_from_file(fpath)
+        if isinstance(ext_res, tuple) and ext_res:
+            file_excerpt = _text(ext_res[0])[:4000]
+        elif isinstance(ext_res, dict) and ext_res.get("ok"):
+            file_excerpt = _text(ext_res.get("text"))[:4000]
+
+    preview = compile_preview_kdna(
+        store,
+        draft_id,
+        library=library,
+        source_passphrase=source_passphrase,
+    )
+    if not preview.get("ok") or not isinstance(preview.get("bytes"), (bytes, bytearray)):
+        return {
+            "ok": False,
+            "code": preview.get("code") or "KDNA_SANDBOX_COMPILE_FAILED",
+            "error": preview.get("error") or "could not compile Container 0.6.0 preview for Sandbox A/B",
+            "diagnostics": preview.get("diagnostics"),
+        }
+
+    with tempfile.TemporaryDirectory(prefix="kdna-sandbox-ab-") as tmpdir:
+        os.chmod(tmpdir, 0o700)
+        kdna_path = Path(tmpdir) / (preview.get("filename") or "sandbox.kdna")
+        kdna_path.write_bytes(bytes(preview["bytes"]))
+        os.chmod(kdna_path, 0o600)
+
+        return run_sandbox_ab(
+            session,
+            compiled_kdna_path=kdna_path,
+            asset_id=_text(preview.get("asset_id")),
+            version=_text(preview.get("version")) or "1.0.0",
+            sha256=_text(preview.get("sha256")),
+            byte_size=int(preview.get("byte_size") or len(preview["bytes"])),
+            prompt=clean_prompt,
+            case_kind=resolved_kind,
+            local_file_excerpt=file_excerpt,
+            complete=complete,
+            model=model,
+        )
+
+
+def writeback_sandbox_counterexample(
+    store: CreationStudioStore,
+    draft_id: str,
+    *,
+    judgment_id: Optional[str] = None,
+    field: str = "boundaries",
+    note: str = "",
+    prompt: str = "",
+) -> dict[str, Any]:
+    """Persist a 1-click Sandbox A/B failure counterexample back onto the Studio draft session."""
+    session = store.get_session(draft_id)
+    if session is None:
+        return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
+    res = apply_sandbox_counterexample_to_session(
+        session,
+        judgment_id=judgment_id,
+        field=field,
+        note=note,
+        prompt=prompt,
+    )
+    if not res.get("ok"):
+        return res
+    saved = store.save_session(session)
+    return {
+        **res,
+        "session": saved,
+        "health_metrics": compute_asset_health_metrics(saved),
+    }
+
+
 __all__ = [
     "ADOPTION_STATES",
     "ASR_POLISH_MAX_RATIO",
@@ -5741,6 +6015,7 @@ __all__ = [
     "extract_text_from_file",
     "format_work_session_transcript",
     "generate_stage_a",
+    "get_studio_health",
     "guard_asr_polish",
     "ingest_feedback_materials",
     "ingest_git_materials",
@@ -5755,6 +6030,8 @@ __all__ = [
     "restore_message_raw_text",
     "run_stage_b_triage",
     "run_studio_map_reduce",
+    "run_studio_sandbox_ab",
+    "writeback_sandbox_counterexample",
     "sanitize_public_query",
     "update_session_graph",
     "update_studio_judgment",

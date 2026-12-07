@@ -975,3 +975,567 @@
 .kdna-graph-sections small {
   color: var(--muted);
 }
+
+/* ── M3: Desktop 3-Pane Co-Creation Workbench, Evidence Highlight, Full Diff, Health & Sandbox A/B ── */
+.kdna-studio[data-layout="three-pane"] .kdna-studio-columns {
+  grid-template-columns: minmax(280px, 0.9fr) minmax(360px, 1.15fr) minmax(320px, 1fr);
+}
+.kdna-studio-workbench-right {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  background: var(--paper);
+}
+.kdna-left-subtabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px clamp(16px, 2.2vw, 28px);
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+  flex-shrink: 0;
+}
+.kdna-left-subtabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.kdna-left-subtabs button[aria-selected="true"] {
+  border-color: var(--line-strong);
+  background: var(--panel);
+  color: var(--ink);
+  font-weight: 550;
+}
+
+/* Left Pane Evidence Inspector & Highlight */
+.kdna-evidence-pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px clamp(16px, 2.2vw, 26px) 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.kdna-evidence-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.kdna-evidence-header h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.kdna-evidence-header p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.kdna-evidence-target-banner {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--paper));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kdna-evidence-target-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.kdna-evidence-target-quote {
+  margin: 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--accent);
+  font-size: 12px;
+  color: var(--ink);
+  line-height: 1.55;
+}
+.kdna-evidence-target-ref,
+.kdna-evidence-no-hit {
+  font-size: var(--text-micro);
+  color: var(--muted);
+}
+.kdna-evidence-no-hit {
+  color: var(--studio-orange);
+}
+.kdna-evidence-empty {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 16px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+.kdna-evidence-empty p {
+  margin: 0;
+}
+.kdna-evidence-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kdna-evidence-section h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.kdna-evidence-card {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kdna-evidence-card.is-matched {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, var(--paper));
+}
+.kdna-evidence-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.kdna-evidence-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.kdna-evidence-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.kdna-evidence-badges code {
+  font-size: var(--text-micro);
+  color: var(--muted);
+}
+.kdna-evidence-audio-player {
+  width: 100%;
+  height: 32px;
+}
+.kdna-evidence-excerpt {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.kdna-evidence-excerpt.is-muted {
+  color: var(--muted);
+}
+.kdna-evidence-mark {
+  background: color-mix(in srgb, var(--studio-orange) 28%, transparent);
+  color: var(--ink);
+  padding: 1px 3px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+.kdna-source-ref-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kdna-evidence-jump-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: color-mix(in srgb, var(--accent) 6%, var(--paper));
+  color: var(--accent);
+  font-size: var(--text-micro);
+  cursor: pointer;
+}
+.kdna-quote-jump-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.kdna-quote-jump-btn:hover {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: color-mix(in srgb, var(--accent) 5%, var(--paper));
+}
+.kdna-quote-jump-btn small {
+  font-size: var(--text-micro);
+  color: var(--accent);
+}
+
+/* Lightweight Accessible Reading Section Ordering & Reassign */
+.kdna-graph-sections-list {
+  list-style: none;
+  padding-left: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kdna-graph-sec-item {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kdna-graph-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.kdna-graph-sec-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.kdna-graph-sec-assigns {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.kdna-graph-sec-assign-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.kdna-graph-sec-assign-row select {
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+/* Full Field-Level Diff Summary (Zero 6-Item Truncation) */
+.kdna-save-diff-affected {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--studio-orange) 40%, var(--line));
+  background: color-mix(in srgb, var(--studio-orange) 7%, var(--paper));
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kdna-save-diff-affected ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.kdna-diff-change-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  font-size: 12px;
+}
+.kdna-diff-field-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kdna-diff-field-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.kdna-diff-field-name {
+  font-size: var(--text-micro);
+  font-weight: 600;
+  color: var(--muted);
+}
+.kdna-diff-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.kdna-diff-before,
+.kdna-diff-after {
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.kdna-diff-before {
+  background: color-mix(in srgb, var(--danger, #c14343) 8%, var(--paper));
+  border: 1px solid color-mix(in srgb, var(--danger, #c14343) 26%, var(--line));
+  color: var(--muted);
+}
+.kdna-diff-after {
+  background: color-mix(in srgb, var(--studio-green) 9%, var(--paper));
+  border: 1px solid color-mix(in srgb, var(--studio-green) 32%, var(--line));
+  color: var(--ink);
+}
+
+/* Right Pane: 4 Deterministic Brake Health Metrics + Sandbox A/B */
+.kdna-workbench-right {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.kdna-health-meter,
+.kdna-sandbox-ab {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.kdna-health-header,
+.kdna-sandbox-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.kdna-sandbox-header {
+  flex-direction: column;
+  gap: 3px;
+}
+.kdna-health-header h3,
+.kdna-sandbox-header h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.kdna-health-header p,
+.kdna-sandbox-header p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.kdna-health-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.kdna-metric-card {
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.kdna-metric-card.is-good,
+.kdna-metric-card.is-exempt {
+  border-color: color-mix(in srgb, var(--studio-green) 38%, var(--line));
+}
+.kdna-metric-card.is-warn {
+  border-color: color-mix(in srgb, var(--studio-orange) 48%, var(--line));
+}
+.kdna-metric-card.is-risk {
+  border-color: color-mix(in srgb, var(--danger, #c14343) 50%, var(--line));
+}
+.kdna-metric-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: var(--text-micro);
+  color: var(--muted);
+}
+.kdna-metric-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: var(--text-micro);
+  color: var(--ink);
+}
+.kdna-metric-card strong {
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.kdna-metric-card small {
+  font-size: var(--text-micro);
+  color: var(--muted);
+  line-height: 1.45;
+}
+.kdna-metric-warn {
+  color: var(--danger, #c14343);
+}
+.kdna-health-loading {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.kdna-sandbox-suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kdna-sandbox-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.kdna-sandbox-chip.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--paper));
+}
+.kdna-sandbox-chip-kind {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  font-size: var(--text-micro);
+  color: var(--muted);
+}
+.kdna-sandbox-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kdna-sandbox-form textarea,
+.kdna-sandbox-form input,
+.kdna-sandbox-writeback input,
+.kdna-sandbox-writeback select {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+.kdna-sandbox-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kdna-sandbox-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.kdna-sandbox-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kdna-sandbox-brakes {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--studio-orange) 40%, var(--line));
+  background: color-mix(in srgb, var(--studio-orange) 7%, var(--paper));
+  font-size: 12px;
+}
+.kdna-sandbox-brakes ul {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.kdna-sandbox-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.kdna-workbench-right.is-compact .kdna-sandbox-split {
+  grid-template-columns: 1fr;
+}
+.kdna-sandbox-col {
+  padding: 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kdna-sandbox-col.is-kdna {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.kdna-sandbox-col h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+.kdna-sandbox-col p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.kdna-sandbox-writeback {
+  padding: 10px;
+  border-radius: 9px;
+  border: 1px dashed var(--line-strong);
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+.kdna-sandbox-writeback-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}

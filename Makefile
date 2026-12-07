@@ -64,6 +64,10 @@ lint:
 	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_studio_vault.py
 	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_studio_corpus.py
 	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_studio_graph.py
+	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_studio_sandbox.py
+	cd kdna-work && $(PYTHON) -m py_compile bench/kdna_creation_benchmark/run_layer1_deterministic.py
+	cd kdna-work && $(PYTHON) -m py_compile bench/kdna_creation_benchmark/run_layer2_blind_eval.py
+	cd kdna-work && $(PYTHON) -m py_compile bench/kdna_creation_benchmark/run_layer3_interview_discipline.py
 	cd kdna-work && $(PYTHON) -m py_compile coworker/server/creation_studio_routes.py
 	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_signals.py
 	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_injection.py

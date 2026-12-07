@@ -1232,4 +1232,359 @@ describe("KdnaStudio Split-Pane Creation & Revision Studio", () => {
     const fbRow = await screen.findByTestId("kdna-material-row-m-fb-1");
     expect(fbRow.textContent).toContain("Rank 1");
   });
+
+  it("M3: 3-pane workbench jumps from judgment quotes to highlighted source & inline voice .m4a playback, and reorders reading sections", async () => {
+    const graphPatches: Array<Record<string, unknown>> = [];
+    const initial = makeSession({
+      tier: 2,
+      materials: [
+        {
+          material_id: "mat-doc-1",
+          title: "架构复盘长文",
+          origin: "paste",
+          ownership: "works",
+          authority_rank: 2,
+          sha256: "sha256:abcdef123456",
+          original_text: "我们在复盘里达成共识：任何高风险变更都必须先灰度验证，禁止周五深夜直接全量上线。",
+        },
+      ],
+      messages: [
+        {
+          id: "m-voice-1",
+          role: "user",
+          kind: "voice",
+          text: "给陌生读者写文章，开头一定要先讲具体处境再抛结论。",
+          raw_text: "给陌生读者写文章，开头一定要先讲具体处境再抛结论。",
+          audio_id: "aud-01",
+          audio_url: "/v1/kdna/studio/sessions/draft-studio-1/audio/aud-01.m4a",
+          audio_duration_ms: 6300,
+        },
+        {
+          id: "m-a-1",
+          role: "assistant",
+          text: "明白了，具体处境优先。遇到紧急事故通报时怎么处理？",
+        },
+      ],
+      reading_sections: [
+        { id: "sec:1", number: "1", title: "写作开篇", judgments: ["j:voice"] },
+        { id: "sec:2", number: "2", title: "工程发布", judgments: ["j:doc"] },
+      ],
+      judgments: [
+        {
+          id: "j:voice",
+          focus: "陌生读者开篇先写什么？",
+          statement: "给陌生读者写文章时，先用具体处境建立共鸣再给结论。",
+          form: "rule",
+          reasons: ["建立共同语境"],
+          applies_when: "面向陌生读者的内容",
+          boundaries: "紧急事故通报除外",
+          exceptions: ["线上故障必须先报结论"],
+          misuse: ["不要写成悬念故事"],
+          source_refs: ["m-voice-1"],
+          quotes: ["开头一定要先讲具体处境再抛结论"],
+          quote_verified: true,
+          adoption: "personal",
+        },
+        {
+          id: "j:doc",
+          focus: "高风险发布怎么控险？",
+          statement: "高风险变更必须先灰度验证，禁止周五深夜直接全量上线。",
+          form: "rule",
+          reasons: ["缩短故障止血半径"],
+          applies_when: "核心线上变更",
+          boundaries: "P0 安全补丁例外",
+          exceptions: ["高危漏洞紧急止血可走值班审批通道"],
+          misuse: ["不要把小文案调整套用重灰度"],
+          source_refs: ["mat-doc-1"],
+          quotes: ["任何高风险变更都必须先灰度验证"],
+          quote_verified: true,
+          adoption: "personal",
+        },
+      ],
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const u = String(url);
+        const method = (init?.method || "GET").toUpperCase();
+        if (u.endsWith("/health")) {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              health_metrics: {
+                tier: 2,
+                active_judgment_count: 2,
+                relationship_count: 0,
+                brake_coverage: { covered: 2, total: 2, pct: 100, strong_unbraked_ids: [], status: "good" },
+                blind_selection_clarity: { clear: 2, total: 2, pct: 100, flagged_ids: [], status: "good" },
+                isolated_nodes: { count: 2, total: 2, isolated_ids: ["j:voice", "j:doc"], tier1_restraint_exempt: false, status: "warn" },
+                budget_floor: { available: true, overview_ok: true, floor_bytes: 384, required_bytes: 384, budget_ceiling_bytes: 32000, safe_under_32k: true, status: "good" },
+              },
+              suggested_questions: [],
+            }),
+          };
+        }
+        if (u.endsWith("/graph") && method === "PATCH") {
+          const parsed = JSON.parse(String(init?.body || "{}"));
+          graphPatches.push(parsed);
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              session: {
+                ...initial,
+                reading_sections: parsed.reading_sections ?? initial.reading_sections,
+              },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true, session: initial }) };
+      }),
+    );
+
+    render(<StatefulStudio initial={initial} />);
+
+    // 1. Toggle Desktop 3-Pane Workbench
+    fireEvent.click(screen.getByTestId("kdna-layout-toggle"));
+    expect(screen.getByTestId("kdna-studio").getAttribute("data-layout")).toBe("three-pane");
+    expect(screen.getByTestId("kdna-workbench-col-right")).toBeTruthy();
+
+    // 2. Click evidence jump on voice-sourced judgment -> highlights quote & plays inline .m4a
+    fireEvent.click(screen.getByTestId("kdna-evidence-jump-j:voice"));
+    expect(await screen.findByTestId("kdna-evidence-inspector")).toBeTruthy();
+    const audioHit = screen.getByTestId("kdna-evidence-audio-hit");
+    expect(audioHit.getAttribute("data-matched")).toBe("true");
+    expect(screen.getByTestId("kdna-evidence-audio-player-m-voice-1").getAttribute("src")).toContain("aud-01.m4a");
+    expect(screen.getByTestId("kdna-evidence-highlight").textContent).toBe("开头一定要先讲具体处境再抛结论");
+
+    // 3. Click evidence jump on document-sourced judgment -> highlights verbatim quote in material
+    fireEvent.click(screen.getByTestId("kdna-evidence-jump-j:doc"));
+    expect(screen.getByTestId("kdna-evidence-material-mat-doc-1").getAttribute("data-matched")).toBe("true");
+    expect(screen.getByTestId("kdna-evidence-highlight").textContent).toBe("任何高风险变更都必须先灰度验证");
+
+    // 4. Lightweight accessible reading section reorder + judgment section reassign
+    fireEvent.click(screen.getByTestId("kdna-sec-down-sec:1"));
+    await waitFor(() => expect(graphPatches.length).toBeGreaterThanOrEqual(1));
+    const reordered = graphPatches[0].reading_sections as Array<{ id: string }>;
+    expect(reordered.map((s) => s.id)).toEqual(["sec:2", "sec:1"]);
+
+    fireEvent.change(screen.getByTestId("kdna-sec-reassign-j:doc"), { target: { value: "sec:1" } });
+    await waitFor(() => expect(graphPatches.length).toBeGreaterThanOrEqual(2));
+    const reassigned = graphPatches[1].reading_sections as Array<{ id: string; judgments: string[] }>;
+    const sec1 = reassigned.find((s) => s.id === "sec:1");
+    expect(sec1?.judgments).toContain("j:doc");
+  });
+
+  it("M3: renders 4 deterministic health metrics with CLI floor_bytes, runs Sandbox A/B, and writes back counterexample in 1 click", async () => {
+    const initial = makeSession({
+      tier: 1,
+      judgments: [
+        {
+          id: "j:release",
+          focus: "上线前是否必须双人评审？",
+          statement: "严禁未经双人评审直接合并到主干。",
+          form: "rule",
+          reasons: ["防止单人盲区"],
+          applies_when: "常规代码合入",
+          boundaries: "",
+          exceptions: [],
+          misuse: [],
+          source_refs: [],
+          quotes: [],
+          quote_verified: false,
+          adoption: "personal",
+        },
+      ],
+    });
+    const sandboxBodies: Array<Record<string, unknown>> = [];
+    const writebackBodies: Array<Record<string, unknown>> = [];
+
+    const riskHealth = {
+      tier: 1 as const,
+      active_judgment_count: 1,
+      relationship_count: 0,
+      brake_coverage: { covered: 0, total: 1, pct: 0, strong_unbraked_ids: ["j:release"], status: "risk" },
+      blind_selection_clarity: { clear: 1, total: 1, pct: 100, flagged_ids: [], status: "good" },
+      isolated_nodes: { count: 0, total: 1, isolated_ids: [], tier1_restraint_exempt: true, status: "exempt" },
+      budget_floor: { available: true, overview_ok: true, floor_bytes: 412, required_bytes: 412, budget_ceiling_bytes: 32000, safe_under_32k: true, status: "good" },
+    };
+    const healthyAfterWriteback = {
+      ...riskHealth,
+      brake_coverage: { covered: 1, total: 1, pct: 100, strong_unbraked_ids: [], status: "good" },
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const u = String(url);
+        const method = (init?.method || "GET").toUpperCase();
+        if (u.endsWith("/health")) {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              health_metrics: writebackBodies.length > 0 ? healthyAfterWriteback : riskHealth,
+              suggested_questions: [
+                { id: "q:routine", kind: "routine", label: "常规试炼：双人评审", prompt: "普通功能 PR 只有一个评审人可以直接合并吗？" },
+                { id: "q:boundary", kind: "boundary_clash", label: "边界试炼：P0 故障止血", prompt: "线上 P0 故障深夜紧急止血，团队只有一人值班，可以直接回滚吗？" },
+                { id: "q:oos", kind: "out_of_scope", label: "跨领域弃权", prompt: "今天中午吃什么比较清淡？" },
+              ],
+            }),
+          };
+        }
+        if (u.endsWith("/sandbox-ab") && method === "POST") {
+          sandboxBodies.push(JSON.parse(String(init?.body || "{}")));
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              mode: "offline_deterministic",
+              selector_mode: "offline_deterministic",
+              step1_raw_output: '{"selected_ids": ["j:release"]}',
+              parsed_ids: ["j:release"],
+              step2_selected_ids: ["j:release"],
+              no_oracle_leak_ok: true,
+              abstained: false,
+              cli_request_id: "cli:req-sandbox-001",
+              hit_brakes: [{ judgment_id: "j:release", kind: "exceptions", text: "目前尚无 P0 止血例外" }],
+              bare_response: "裸模型回答：紧急情况下通常可以直接回滚。",
+              kdna_response: "加载 .kdna 回答：依据 j:release 严禁未经双人评审直接合并。",
+              health_metrics: riskHealth,
+            }),
+          };
+        }
+        if (u.endsWith("/sandbox-ab/writeback") && method === "POST") {
+          const parsed = JSON.parse(String(init?.body || "{}"));
+          writebackBodies.push(parsed);
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              session: {
+                ...initial,
+                updated_at: "2026-12-07T15:00:00Z",
+                judgments: [
+                  {
+                    ...initial.judgments[0],
+                    exceptions: [parsed.note],
+                  },
+                ],
+              },
+              health_metrics: healthyAfterWriteback,
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true, session: initial }) };
+      }),
+    );
+
+    render(<StatefulStudio initial={initial} />);
+
+    // Open Health & Sandbox A/B tab in 2-pane mode
+    fireEvent.click(screen.getByTestId("kdna-tab-sandbox"));
+    expect(await screen.findByTestId("kdna-health-meter")).toBeTruthy();
+    expect(screen.getByTestId("kdna-metric-brake").textContent).toContain("0%");
+    expect(screen.getByTestId("kdna-metric-brake").textContent).toContain("j:release");
+    expect(screen.getByTestId("kdna-metric-isolated").textContent).toContain("已豁免");
+    expect(screen.getByTestId("kdna-metric-floor").textContent).toContain("412 B");
+
+    // Pick Boundary Clash question and run real Sandbox A/B
+    fireEvent.click(screen.getByTestId("kdna-sandbox-q-boundary_clash"));
+    fireEvent.click(screen.getByTestId("kdna-sandbox-run-btn"));
+
+    expect(await screen.findByTestId("kdna-sandbox-result")).toBeTruthy();
+    expect(sandboxBodies).toHaveLength(1);
+    expect(sandboxBodies[0]).toMatchObject({ case_kind: "boundary_clash" });
+    expect(screen.getByTestId("kdna-sandbox-no-leak-badge").textContent).toContain("零剧透");
+    expect(screen.getByTestId("kdna-sandbox-selected-ids").textContent).toContain("j:release");
+    expect(screen.getByTestId("kdna-sandbox-hit-brakes").textContent).toContain("j:release");
+    expect(screen.getByTestId("kdna-sandbox-bare").textContent).toContain("裸模型回答");
+    expect(screen.getByTestId("kdna-sandbox-kdna").textContent).toContain("加载 .kdna 回答");
+
+    // 1-click writeback counterexample into exceptions -> brake coverage jumps to 100%
+    fireEvent.change(screen.getByTestId("kdna-sandbox-writeback-note"), {
+      target: { value: "P0 线上故障止血允许单人先回滚，15 分钟内补复盘记录" },
+    });
+    fireEvent.click(screen.getByTestId("kdna-sandbox-writeback-btn"));
+
+    expect(await screen.findByTestId("kdna-sandbox-writeback-ok")).toBeTruthy();
+    expect(writebackBodies[0]).toMatchObject({
+      judgment_id: "j:release",
+      field: "exceptions",
+      note: "P0 线上故障止血允许单人先回滚，15 分钟内补复盘记录",
+    });
+    await waitFor(() => expect(screen.getByTestId("kdna-metric-brake").textContent).toContain("100%"));
+  });
+
+  it("M3: DiffSummaryCard displays all >6 modified judgments with side-by-side before/after and affected_by_change", async () => {
+    const modifiedEight = Array.from({ length: 8 }, (_, idx) => {
+      const id = `j:rule-${idx + 1}`;
+      return {
+        id,
+        focus: `核心规则 ${idx + 1}`,
+        before: `旧版判断表述 ${idx + 1}`,
+        after: `新版升级表述 ${idx + 1}`,
+        fields: ["statement", "boundaries"],
+        field_diffs: [
+          { field: "statement", before: `旧版判断表述 ${idx + 1}`, after: `新版升级表述 ${idx + 1}` },
+          { field: "boundaries", before: "", after: `新增刹车边界 ${idx + 1}` },
+        ],
+      };
+    });
+
+    const revisionSession = makeSession({
+      source_asset: {
+        asset_id: "asset-rev-8",
+        version: "1.0.0",
+        title: "长体系修订",
+        mode: "revise",
+        next_version: "1.0.1",
+      },
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).endsWith("/preview-kdna")) {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              bytes_b64: btoa("PK\x03\x04dummy"),
+              filename: "rev.kdna",
+              byte_size: 1200,
+              diff_summary: {
+                base_asset_id: "asset-rev-8",
+                base_version: "1.0.0",
+                target_version: "1.0.1",
+                added: [{ id: "j:new-9", focus: "新增规则 9", statement: "新增规则正文" }],
+                modified: modifiedEight,
+                withdrawn: [],
+                unchanged_count: 2,
+                summary_lines: ["1.0.0 -> 1.0.1"],
+                affected_by_change: [
+                  { id: "j:downstream-10", relationship: "qualify", reason: "依赖 j:rule-1 的边界限定" },
+                ],
+              },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true, session: revisionSession }) };
+      }),
+    );
+
+    render(<StatefulStudio initial={revisionSession} />);
+    fireEvent.click(screen.getByTestId("kdna-save-open"));
+
+    expect(await screen.findByTestId("kdna-save-diff-summary")).toBeTruthy();
+    // All 8 modified judgments rendered (zero 6-item cap!)
+    for (let i = 1; i <= 8; i += 1) {
+      expect(screen.getByTestId(`kdna-diff-mod-j:rule-${i}`)).toBeTruthy();
+    }
+    expect(screen.getAllByTestId("kdna-diff-before-j:rule-8")[0].textContent).toContain("旧版判断表述 8");
+    expect(screen.getAllByTestId("kdna-diff-after-j:rule-8")[0].textContent).toContain("新版升级表述 8");
+    expect(screen.getByTestId("kdna-save-diff-affected").textContent).toContain("j:downstream-10");
+  });
 });

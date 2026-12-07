@@ -34,6 +34,7 @@ import { Icon } from "./Icon";
 import { KdnaReaderHost } from "./KdnaEmbeddedReader";
 import { KdnaRealSavePanel } from "./KdnaRealSavePanel";
 import { HybridGraphPanel, StageABlueprintPane, StageBTriageHeader } from "./KdnaStudioStagePanels";
+import { EvidenceInspectorPane, HealthMeterAndSandboxPane } from "./KdnaStudioWorkbenchPanels";
 import { PageAction, PageActions } from "./PageShell";
 import {
   computeAdoptionStats,
@@ -47,6 +48,8 @@ import type {
   MaterialOwnership,
   StudioDiffSummary,
   StudioDraftSession,
+  StudioEvidenceTarget,
+  StudioHealthMetrics,
   StudioJudgment,
   StudioMessage,
   StudioPreviewDiagnostic,
@@ -56,7 +59,9 @@ import type {
   StudioVoiceTurnInput,
 } from "./KdnaStudioTypes";
 
-type RightTab = "stage_a" | "draft" | "preview";
+type LeftTab = "chat" | "evidence";
+type RightTab = "stage_a" | "draft" | "preview" | "sandbox";
+type ThirdPaneTab = "health" | "preview";
 type SideOverlay = "none" | "materials" | "save";
 type JudgmentFilter = "all" | "adopted" | "pending" | "set_aside";
 type MaterialInputTab = "paste" | "local_paths" | "git" | "obsidian" | "feishu" | "web";
@@ -86,6 +91,7 @@ type LivePreviewState =
       byteSize: number;
       diagnostics: StudioPreviewDiagnostic[];
       diffSummary: StudioDiffSummary | null;
+      healthMetrics: StudioHealthMetrics | null;
       nonce: number;
     };
 
@@ -286,9 +292,15 @@ export function KdnaStudio({
 }: KdnaStudioProps) {
   const { t, i18n } = useTranslation();
 
-  // Pane / tab / overlay state
+  // Pane / tab / overlay state (2-pane default on narrow/standard + 3-pane Desktop Workbench)
   const [mobilePane, setMobilePane] = useState<"conversation" | "draft" | "preview">("conversation");
+  const [threePane, setThreePane] = useState<boolean>(
+    () => typeof window !== "undefined" && window.innerWidth >= 1360,
+  );
+  const [leftTab, setLeftTab] = useState<LeftTab>("chat");
   const [rightTab, setRightTab] = useState<RightTab>("draft");
+  const [thirdPaneTab, setThirdPaneTab] = useState<ThirdPaneTab>("health");
+  const [evidenceTarget, setEvidenceTarget] = useState<StudioEvidenceTarget | null>(null);
   const [overlay, setOverlay] = useState<SideOverlay>("none");
   const [savePanelStarted, setSavePanelStarted] = useState(false);
 
@@ -491,15 +503,25 @@ export function KdnaStudio({
       byteSize: res.byte_size || bytes.byteLength,
       diagnostics: res.diagnostics || [],
       diffSummary: res.diff_summary ?? null,
+      healthMetrics: res.health_metrics ?? null,
       nonce: seq,
     });
   }, [t]);
 
+  const previewVisible =
+    overlay === "none" && (threePane ? thirdPaneTab === "preview" : rightTab === "preview");
+
   useEffect(() => {
-    if (rightTab === "preview" && overlay === "none") {
+    if (previewVisible) {
       void loadLivePreview();
     }
-  }, [rightTab, overlay, session.updated_at, loadLivePreview]);
+  }, [previewVisible, session.updated_at, loadLivePreview]);
+
+  const handleJumpToEvidence = (target: StudioEvidenceTarget) => {
+    setEvidenceTarget(target);
+    setLeftTab("evidence");
+    setMobilePane("conversation");
+  };
 
   const openOverlay = (next: SideOverlay) => {
     setOverlay(next);
@@ -991,12 +1013,130 @@ export function KdnaStudio({
 
   const modeLabel = t(`kdnaStudio.modes.${session.epistemic_mode}`);
   const adoptTarget = defaultAdoptionForMode(session.epistemic_mode);
+  const voiceEvidenceCount = useMemo(
+    () =>
+      session.messages.filter(
+        (m) => m.role === "user" && (m.kind === "voice" || Boolean(m.audio_url) || Boolean(m.raw_text)),
+      ).length,
+    [session.messages],
+  );
+  const totalEvidenceCount = session.materials.length + voiceEvidenceCount;
+  const previewHealthMetrics = previewState.status === "ready" ? previewState.healthMetrics : null;
+
+  const toggleThreePane = () => {
+    setThreePane((prev) => {
+      const next = !prev;
+      if (next) {
+        if (rightTab === "preview") {
+          setThirdPaneTab("preview");
+          setRightTab("draft");
+        } else if (rightTab === "sandbox") {
+          setThirdPaneTab("health");
+          setRightTab("draft");
+        }
+      }
+      return next;
+    });
+  };
+
+  const renderLivePreviewPane = () => (
+    <div className="kdna-studio-preview-pane" data-testid="kdna-live-preview-pane">
+      <div className="kdna-preview-toolbar">
+        <span>
+          {previewState.status === "ready"
+            ? t("kdnaStudio.previewCompiledMeta", {
+                size: Math.max(1, Math.round(previewState.byteSize / 1024)),
+              })
+            : t("kdnaStudio.panePreview")}
+        </span>
+        <button
+          type="button"
+          className="kdna-studio-ghost-btn"
+          onClick={() => void loadLivePreview()}
+          disabled={previewState.status === "loading"}
+          data-testid="kdna-preview-refresh"
+        >
+          <Icon name="refresh" size={14} />
+          <span>{t("kdnaStudio.previewRefresh")}</span>
+        </button>
+      </div>
+
+      {previewState.status === "ready" && previewState.diffSummary && (
+        <div className="kdna-preview-diff-banner" data-testid="kdna-preview-diff-banner">
+          {t("kdnaStudio.previewDiffBanner", {
+            added: previewState.diffSummary.added.length,
+            modified: previewState.diffSummary.modified.length,
+            unchanged: previewState.diffSummary.unchanged_count,
+            withdrawn: previewState.diffSummary.withdrawn.length,
+          })}
+        </div>
+      )}
+
+      {(previewState.status === "ready" || previewState.status === "error") &&
+        previewState.diagnostics.length > 0 && (
+          <details className="kdna-preview-diagnostics" data-testid="kdna-preview-diagnostics">
+            <summary>
+              {t("kdnaStudio.previewDiagnostics", {
+                count: previewState.diagnostics.length,
+              })}
+            </summary>
+            <ul>
+              {previewState.diagnostics.map((d, idx) => (
+                <li key={idx}>{d.message}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+
+      {previewState.status === "loading" && (
+        <p className="kdna-preview-status" role="status" data-testid="kdna-preview-loading">
+          {t("kdnaStudio.previewLoading")}
+        </p>
+      )}
+
+      {previewState.status === "idle" && (
+        <p className="kdna-preview-status" data-testid="kdna-preview-empty">
+          {t("kdnaStudio.previewEmpty")}
+        </p>
+      )}
+
+      {previewState.status === "error" && (
+        <div className="kdna-preview-error" role="alert" data-testid="kdna-preview-error">
+          <p>{previewState.message}</p>
+          <button
+            type="button"
+            className="kdna-studio-secondary"
+            onClick={() => void loadLivePreview()}
+          >
+            {t("kdnaStudio.previewRefresh")}
+          </button>
+        </div>
+      )}
+
+      {previewState.status === "ready" && (
+        <div className="kdna-preview-reader-host" data-testid="kdna-preview-reader-host">
+          <KdnaReaderHost
+            tabId={`studio-preview-${session.draft_id}-${previewState.nonce}`}
+            active={active && previewVisible}
+            descriptor={{
+              kind: "bytes",
+              fileName: previewState.filename,
+              bytes: previewState.bytes,
+              sha256: previewState.sha256,
+            }}
+            readSourceOverride={previewReadSourceOverride}
+          />
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <section
       className="kdna-studio"
       data-testid="kdna-studio"
       data-pane={mobilePane}
+      data-layout={threePane ? "three-pane" : "two-pane"}
       data-starting-path={session.starting_path}
       data-epistemic-mode={session.epistemic_mode}
     >
@@ -1006,6 +1146,15 @@ export function KdnaStudio({
             <span className="kdna-studio-dot" />
             {session.published_asset ? t("kdnaStudio.realSavedState") : modeLabel}
           </span>
+          <PageAction
+            className="kdna-studio-action"
+            onClick={toggleThreePane}
+            label={t(threePane ? "kdnaStudio.layoutTwoPane" : "kdnaStudio.layoutThreePane")}
+            data-testid="kdna-layout-toggle"
+          >
+            <Icon name="sidebarRight" size={15} />
+            <span>{t(threePane ? "kdnaStudio.layoutTwoPane" : "kdnaStudio.layoutThreePane")}</span>
+          </PageAction>
           <PageAction
             className="kdna-studio-action"
             onClick={() => openOverlay(overlay === "materials" ? "none" : "materials")}
@@ -1155,6 +1304,40 @@ export function KdnaStudio({
             )}
           </div>
 
+          {/* Left Pane Mode Switcher: Co-Authoring Chat | Source & Voice Evidence Inspector */}
+          <div className="kdna-left-subtabs" role="tablist" aria-label={t("kdnaStudio.paneConversation")}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={leftTab === "chat"}
+              onClick={() => setLeftTab("chat")}
+              data-testid="kdna-left-tab-chat"
+            >
+              <Icon name="chat" size={13} />
+              <span>{t("kdnaStudio.leftTabChat")}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={leftTab === "evidence"}
+              onClick={() => setLeftTab("evidence")}
+              data-testid="kdna-left-tab-evidence"
+            >
+              <Icon name="quote" size={13} />
+              <span>{t("kdnaStudio.leftTabEvidence")}</span>
+              {totalEvidenceCount > 0 && <span className="kdna-tab-count">{totalEvidenceCount}</span>}
+            </button>
+          </div>
+
+          {leftTab === "evidence" ? (
+            <EvidenceInspectorPane
+              session={session}
+              evidenceTarget={evidenceTarget}
+              onClearTarget={() => setEvidenceTarget(null)}
+              onOpenMaterials={() => openOverlay("materials")}
+            />
+          ) : (
+            <>
           <div className="kdna-studio-dialogue-scroll hairline-scroll" ref={dialogueScrollRef}>
             {/* Explicit User Authorization Gate for Research path (K05) */}
             {needsResearchAuthorization && (
@@ -1460,6 +1643,8 @@ export function KdnaStudio({
               </div>
             </form>
           </div>
+            </>
+          )}
         </div>
 
         {/* ── RIGHT PANE: Draft & Review / Live 3D Reader Preview / Overlays ── */}
@@ -1699,16 +1884,30 @@ export function KdnaStudio({
                   <span>{t("kdnaStudio.paneDraft")}</span>
                   <span className="kdna-tab-count">{session.judgments.length}</span>
                 </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={rightTab === "preview"}
-                  onClick={() => setRightTab("preview")}
-                  data-testid="kdna-tab-preview"
-                >
-                  <Icon name="file" size={14} />
-                  <span>{t("kdnaStudio.panePreview")}</span>
-                </button>
+                {!threePane && (
+                  <>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={rightTab === "preview"}
+                      onClick={() => setRightTab("preview")}
+                      data-testid="kdna-tab-preview"
+                    >
+                      <Icon name="file" size={14} />
+                      <span>{t("kdnaStudio.panePreview")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={rightTab === "sandbox"}
+                      onClick={() => setRightTab("sandbox")}
+                      data-testid="kdna-tab-sandbox"
+                    >
+                      <Icon name="shield" size={14} />
+                      <span>{t("kdnaStudio.paneHealthSandbox")}</span>
+                    </button>
+                  </>
+                )}
               </div>
 
               {rightTab === "stage_a" ? (
@@ -2024,14 +2223,47 @@ export function KdnaStudio({
                                     {j.source_refs.length > 0 && (
                                       <div>
                                         <dt>{t("kdnaStudio.sourceRefsLabel")}</dt>
-                                        <dd>{j.source_refs.join(" · ")}</dd>
+                                        <dd className="kdna-source-ref-chips">
+                                          {j.source_refs.map((ref, refIdx) => (
+                                            <button
+                                              key={`${ref}-${refIdx}`}
+                                              type="button"
+                                              className="kdna-evidence-jump-chip"
+                                              onClick={() =>
+                                                handleJumpToEvidence({
+                                                  sourceRef: ref,
+                                                  quote: j.quotes[0],
+                                                  judgmentId: j.id,
+                                                })
+                                              }
+                                              data-testid={`kdna-source-jump-${j.id}-${refIdx}`}
+                                            >
+                                              {ref}
+                                            </button>
+                                          ))}
+                                        </dd>
                                       </div>
                                     )}
                                   </dl>
                                   {j.quotes.length > 0 && (
                                     <div className="kdna-judgment-quotes">
                                       {j.quotes.map((q, idx) => (
-                                        <blockquote key={idx}>{q}</blockquote>
+                                        <button
+                                          key={idx}
+                                          type="button"
+                                          className="kdna-quote-jump-btn"
+                                          onClick={() =>
+                                            handleJumpToEvidence({
+                                              quote: q,
+                                              sourceRef: j.source_refs[0],
+                                              judgmentId: j.id,
+                                            })
+                                          }
+                                          data-testid={`kdna-quote-jump-${j.id}-${idx}`}
+                                        >
+                                          <blockquote>{q}</blockquote>
+                                          <small>{t("kdnaStudio.jumpToEvidence")}</small>
+                                        </button>
                                       ))}
                                     </div>
                                   )}
@@ -2078,6 +2310,7 @@ export function KdnaStudio({
                                   className="kdna-studio-text-button"
                                   onClick={() => {
                                     setFocusedJudgmentId(j.id);
+                                    setLeftTab("chat");
                                     setMobilePane("conversation");
                                     composerInputRef.current?.focus();
                                   }}
@@ -2085,6 +2318,23 @@ export function KdnaStudio({
                                   <Icon name="chat" size={12} />
                                   {t("kdnaStudio.discussThis")}
                                 </button>
+                                {(j.quotes.length > 0 || j.source_refs.length > 0) && (
+                                  <button
+                                    type="button"
+                                    className="kdna-studio-text-button"
+                                    onClick={() =>
+                                      handleJumpToEvidence({
+                                        quote: j.quotes[0],
+                                        sourceRef: j.source_refs[0],
+                                        judgmentId: j.id,
+                                      })
+                                    }
+                                    data-testid={`kdna-evidence-jump-${j.id}`}
+                                  >
+                                    <Icon name="quote" size={12} />
+                                    {t("kdnaStudio.jumpToEvidence")}
+                                  </button>
+                                )}
                               </footer>
                             </article>
                           );
@@ -2153,101 +2403,60 @@ export function KdnaStudio({
                     </button>
                   </div>
                 </>
+              ) : rightTab === "sandbox" ? (
+                <HealthMeterAndSandboxPane
+                  session={session}
+                  initialHealthMetrics={previewHealthMetrics}
+                  onSessionChange={onSessionChange}
+                />
               ) : (
-                /* Tab 2: Live 3D & Embedded Reader Preview */
-                <div className="kdna-studio-preview-pane" data-testid="kdna-live-preview-pane">
-                  <div className="kdna-preview-toolbar">
-                    <span>
-                      {previewState.status === "ready"
-                        ? t("kdnaStudio.previewCompiledMeta", {
-                            size: Math.max(1, Math.round(previewState.byteSize / 1024)),
-                          })
-                        : t("kdnaStudio.panePreview")}
-                    </span>
-                    <button
-                      type="button"
-                      className="kdna-studio-ghost-btn"
-                      onClick={() => void loadLivePreview()}
-                      disabled={previewState.status === "loading"}
-                      data-testid="kdna-preview-refresh"
-                    >
-                      <Icon name="refresh" size={14} />
-                      <span>{t("kdnaStudio.previewRefresh")}</span>
-                    </button>
-                  </div>
-
-                  {previewState.status === "ready" && previewState.diffSummary && (
-                    <div className="kdna-preview-diff-banner" data-testid="kdna-preview-diff-banner">
-                      {t("kdnaStudio.previewDiffBanner", {
-                        added: previewState.diffSummary.added.length,
-                        modified: previewState.diffSummary.modified.length,
-                        unchanged: previewState.diffSummary.unchanged_count,
-                        withdrawn: previewState.diffSummary.withdrawn.length,
-                      })}
-                    </div>
-                  )}
-
-                  {(previewState.status === "ready" || previewState.status === "error") &&
-                    previewState.diagnostics.length > 0 && (
-                      <details className="kdna-preview-diagnostics" data-testid="kdna-preview-diagnostics">
-                        <summary>
-                          {t("kdnaStudio.previewDiagnostics", {
-                            count: previewState.diagnostics.length,
-                          })}
-                        </summary>
-                        <ul>
-                          {previewState.diagnostics.map((d, idx) => (
-                            <li key={idx}>{d.message}</li>
-                          ))}
-                        </ul>
-                      </details>
-                    )}
-
-                  {previewState.status === "loading" && (
-                    <p className="kdna-preview-status" role="status" data-testid="kdna-preview-loading">
-                      {t("kdnaStudio.previewLoading")}
-                    </p>
-                  )}
-
-                  {previewState.status === "idle" && (
-                    <p className="kdna-preview-status" data-testid="kdna-preview-empty">
-                      {t("kdnaStudio.previewEmpty")}
-                    </p>
-                  )}
-
-                  {previewState.status === "error" && (
-                    <div className="kdna-preview-error" role="alert" data-testid="kdna-preview-error">
-                      <p>{previewState.message}</p>
-                      <button
-                        type="button"
-                        className="kdna-studio-secondary"
-                        onClick={() => void loadLivePreview()}
-                      >
-                        {t("kdnaStudio.previewRefresh")}
-                      </button>
-                    </div>
-                  )}
-
-                  {previewState.status === "ready" && (
-                    <div className="kdna-preview-reader-host" data-testid="kdna-preview-reader-host">
-                      <KdnaReaderHost
-                        tabId={`studio-preview-${session.draft_id}-${previewState.nonce}`}
-                        active={active && rightTab === "preview" && overlay === "none"}
-                        descriptor={{
-                          kind: "bytes",
-                          fileName: previewState.filename,
-                          bytes: previewState.bytes,
-                          sha256: previewState.sha256,
-                        }}
-                        readSourceOverride={previewReadSourceOverride}
-                      />
-                    </div>
-                  )}
-                </div>
+                renderLivePreviewPane()
               )}
             </div>
           )}
         </aside>
+
+        {/* ── THIRD PANE (Desktop 3-Pane Co-Creation Workbench): Live Reader + 4-Metric Health + Sandbox A/B ── */}
+        {threePane && (
+          <aside
+            className="kdna-studio-workbench-right"
+            aria-label={t("kdnaStudio.paneHealthSandbox")}
+            data-testid="kdna-workbench-col-right"
+          >
+            <div className="kdna-studio-right-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={thirdPaneTab === "health"}
+                onClick={() => setThirdPaneTab("health")}
+                data-testid="kdna-right3-tab-health"
+              >
+                <Icon name="shield" size={14} />
+                <span>{t("kdnaStudio.paneHealthSandbox")}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={thirdPaneTab === "preview"}
+                onClick={() => setThirdPaneTab("preview")}
+                data-testid="kdna-right3-tab-preview"
+              >
+                <Icon name="file" size={14} />
+                <span>{t("kdnaStudio.panePreview")}</span>
+              </button>
+            </div>
+            {thirdPaneTab === "health" ? (
+              <HealthMeterAndSandboxPane
+                session={session}
+                initialHealthMetrics={previewHealthMetrics}
+                onSessionChange={onSessionChange}
+                compact
+              />
+            ) : (
+              renderLivePreviewPane()
+            )}
+          </aside>
+        )}
       </div>
     </section>
   );

@@ -2,6 +2,7 @@ import { connectEvents, getSidecarReadConnection, type LibraryAssetEntry } from 
 import {
   normalizeDiagnostics,
   normalizeDiffSummary,
+  normalizeHealthMetrics,
   normalizeJudgment,
   normalizeMasterVaultSummary,
   normalizeMaterial,
@@ -21,6 +22,7 @@ import type {
   MaterialOwnership,
   StudioDraftSession,
   StudioDraftSummary,
+  StudioHealthMetrics,
   StudioJudgment,
   StudioMasterVaultSummary,
   StudioMaterialItem,
@@ -29,6 +31,8 @@ import type {
   StudioQuestionCard,
   StudioReadingSection,
   StudioRelationship,
+  StudioSandboxABResult,
+  StudioSandboxQuestion,
   StudioStageABlueprint,
   StudioStageATopic,
   StudioStageBTriage,
@@ -765,6 +769,7 @@ export async function previewStudioKdna(draftId: string): Promise<StudioPreviewR
       version: typeof data.version === "string" ? data.version : undefined,
       diagnostics: normalizeDiagnostics(data.diagnostics),
       diff_summary: normalizeDiffSummary(data.diff_summary),
+      health_metrics: normalizeHealthMetrics(data.health_metrics),
     };
   } catch (exc) {
     return networkFailure(exc);
@@ -1288,6 +1293,120 @@ export async function iterateStudioMasterVault(
       };
     }
     return { ok: true, session: normalizeStudioSession(data.session) };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+/* ── M3 APIs: 4-Metric Health Meter, Real CLI 0.47.5 Sandbox A/B & Write-Back ── */
+
+export async function getStudioHealth(
+  draftId: string,
+  opts: { probeCli?: boolean } = {},
+): Promise<{
+  ok: boolean;
+  health_metrics?: StudioHealthMetrics | null;
+  suggested_questions?: StudioSandboxQuestion[];
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const qs = opts.probeCli === false ? "?probe_cli=false" : "";
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/health${qs}`, {
+      cache: "no-store",
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    const qsList = Array.isArray(data.suggested_questions)
+      ? (data.suggested_questions as StudioSandboxQuestion[])
+      : [];
+    return {
+      ok: true,
+      health_metrics: normalizeHealthMetrics(data.health_metrics),
+      suggested_questions: qsList,
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function runStudioSandboxAB(
+  draftId: string,
+  payload: {
+    prompt?: string;
+    case_kind?: string;
+    local_file_path?: string;
+    source_passphrase?: string;
+  } = {},
+): Promise<StudioSandboxABResult> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/sandbox-ab`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ...(data as unknown as StudioSandboxABResult),
+      ok: true,
+      health_metrics: normalizeHealthMetrics(data.health_metrics),
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function writebackStudioSandbox(
+  draftId: string,
+  payload: {
+    judgment_id?: string;
+    field: "boundaries" | "exceptions" | "misuse";
+    note: string;
+    prompt?: string;
+  },
+): Promise<{
+  ok: boolean;
+  updated_judgment_id?: string;
+  field?: string;
+  session?: StudioDraftSession;
+  health_metrics?: StudioHealthMetrics | null;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/sandbox-ab/writeback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      updated_judgment_id: typeof data.updated_judgment_id === "string" ? data.updated_judgment_id : undefined,
+      field: typeof data.field === "string" ? data.field : undefined,
+      session: normalizeStudioSession(data.session),
+      health_metrics: normalizeHealthMetrics(data.health_metrics),
+    };
   } catch (exc) {
     return networkFailure(exc);
   }

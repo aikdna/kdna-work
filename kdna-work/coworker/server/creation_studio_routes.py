@@ -31,6 +31,7 @@ from ..kdna_creation_studio import (
     delete_material,
     format_work_session_transcript,
     generate_stage_a,
+    get_studio_health,
     ingest_feedback_materials,
     ingest_git_materials,
     ingest_material,
@@ -41,9 +42,11 @@ from ..kdna_creation_studio import (
     restore_message_raw_text,
     run_stage_b_triage,
     run_studio_map_reduce,
+    run_studio_sandbox_ab,
     update_session_graph,
     update_studio_judgment,
     verify_quotes,
+    writeback_sandbox_counterexample,
 )
 from ..kdna_studio_vault import MasterVaultManager
 from ..secrets import state_dir as default_state_dir
@@ -1040,6 +1043,54 @@ def register_creation_studio_routes(
             asset_uid,
             library=_resolve_library(),
             source_passphrase=_text(body.get("source_passphrase") or body.get("sourcePassphrase")) or None,
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    # ------------------------------------------------------------------ #
+    # M3: 4-Metric Deterministic Health Meter & Real CLI 0.47.5 Sandbox A/B
+    # ------------------------------------------------------------------ #
+
+    @app.get("/v1/kdna/studio/sessions/{draft_id}/health")
+    async def studio_get_health(draft_id: str, probe_cli: bool = True) -> Any:
+        result = await asyncio.to_thread(
+            get_studio_health,
+            _resolve_store(),
+            draft_id,
+            library=_resolve_library(),
+            probe_cli=probe_cli,
+        )
+        return _result_response(result)
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/sandbox-ab")
+    async def studio_sandbox_ab(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        complete, model = _configured_complete()
+        result = await asyncio.to_thread(
+            run_studio_sandbox_ab,
+            _resolve_store(),
+            draft_id,
+            prompt=_text(body.get("prompt")) or None,
+            case_kind=_text(body.get("case_kind") or body.get("caseKind")) or "custom",
+            local_file_path=_text(body.get("local_file_path") or body.get("localFilePath")) or None,
+            complete=complete,
+            model=model,
+            library=_resolve_library(),
+            source_passphrase=_text(body.get("source_passphrase") or body.get("sourcePassphrase")) or None,
+        )
+        return _result_response(result)
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/sandbox-ab/writeback")
+    def studio_sandbox_ab_writeback(draft_id: str, body: dict[str, Any]) -> Any:
+        body = body or {}
+        result = writeback_sandbox_counterexample(
+            _resolve_store(),
+            draft_id,
+            judgment_id=_text(body.get("judgment_id") or body.get("judgmentId")) or None,
+            field=_text(body.get("field")) or "boundaries",
+            note=_text(body.get("note")),
+            prompt=_text(body.get("prompt")),
         )
         if result.get("ok") and isinstance(result.get("session"), dict):
             _broadcast_draft_updated(result["session"])
