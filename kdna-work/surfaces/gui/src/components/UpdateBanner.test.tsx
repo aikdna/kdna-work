@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { initI18n } from "../i18n";
 import { UpdateBanner } from "./UpdateBanner";
 import { UpdateCenter } from "./UpdateCenter";
+import { setAvailableUpdate } from "../updates";
 
 initI18n();
 
@@ -53,6 +54,7 @@ function installBridge() {
 
 afterEach(() => {
   cleanup();
+  setAvailableUpdate(null);
   vi.unstubAllGlobals();
 });
 

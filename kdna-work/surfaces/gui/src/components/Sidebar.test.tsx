@@ -654,3 +654,99 @@ it.each(["flat", "grouped"])("keeps a named deletion error outside the closed me
     else delete (HTMLElement.prototype as any).scrollIntoView;
   }
 });
+
+it.each(["flat", "grouped"] as const)("does not leak session title tooltip onto the open ⋮ row menu (%s)", async layout => {
+  const longTitle = "新媒体/内容创作写作课：深度调研 + 8-12 讲课程开发（含练习册与讲师手册）";
+  stubFetch([
+    { match: "/v1/personas", json: PERSONAS },
+    { match: "/v1/settings", json: { nav_layout: layout } },
+    { match: "/v1/settings/nav-layout", method: "POST", json: { ok: true, nav_layout: layout } },
+  ]);
+  render(
+    <Sidebar
+      {...baseProps}
+      sessions={[
+        {
+          session_id: "s-long-1",
+          title: longTitle,
+          workspace: "/tmp/s1",
+          agent: "cowork",
+          model: "m",
+          mode: "interactive",
+          messages: 2,
+          updated_at: "2026-12-07T10:00:00Z",
+        },
+      ]}
+    />,
+  );
+  if (layout === "grouped") {
+    const control = await screen.findByLabelText("分组和筛选会话");
+    fireEvent.click(control);
+    fireEvent.click(await screen.findByText("按人格"));
+    fireEvent.click(control);
+    await screen.findByText("Ops");
+  }
+  const titleSpan = await screen.findByText(longTitle);
+  const row = titleSpan.closest(".group") as HTMLElement;
+  expect(row).toBeTruthy();
+  // Outer row container must NOT carry title (otherwise descendant hover inherits it).
+  expect(row.getAttribute("title")).toBeNull();
+  // Before opening the menu, hovering the truncated title span still shows the full title.
+  expect(titleSpan.getAttribute("title")).toBe(longTitle);
+
+  fireEvent.click(row.querySelector('[data-testid="row-menu"]')!);
+  const menu = await screen.findByRole("menu");
+  // Menu portals into document.body with zero titled ancestor.
+  expect(row.contains(menu)).toBe(false);
+  expect(menu.closest("[title]")).toBeNull();
+  expect(screen.getByTestId("row-menu-archive").closest("[title]")).toBeNull();
+  // While open, the row title span also suppresses its tooltip so no floating title box appears.
+  expect(titleSpan.getAttribute("title")).toBeNull();
+});
+
+it("shows current version in the bottom-left account menu and surfaces a red dot when an update is available", async () => {
+  const { setAvailableUpdate } = await import("../updates");
+  const openUpdateCenter = vi.fn();
+  stubFetch([{ match: "/v1/personas", json: PERSONAS }]);
+  (globalThis as any).__KDNAWORK_UPDATER__ = {
+    channel: async () => ({ version: "0.1.8", channel: "stable", feed_url: "https://updates.example.test/work/latest.json" }),
+  };
+  try {
+    setAvailableUpdate(null);
+    render(<Sidebar {...baseProps} onOpenUpdateCenter={openUpdateCenter} />);
+
+    // No update yet: no red dot on the account button
+    expect(screen.queryByTestId("account-update-dot")).toBeNull();
+    fireEvent.click(await screen.findByTestId("account-row"));
+    const versionBtn = await screen.findByTestId("account-menu-version");
+    expect(versionBtn.textContent).toContain("当前版本 0.1.8");
+    expect(screen.queryByTestId("account-menu-update-badge")).toBeNull();
+
+    // Clicking the version row opens Update Center
+    fireEvent.click(versionBtn);
+    expect(openUpdateCenter).toHaveBeenCalledTimes(1);
+
+    // Announce an available update -> red dot appears on account button & badge appears inside menu
+    await waitFor(() => {
+      setAvailableUpdate({
+        version: "0.1.9",
+        channel: "stable",
+        feed_url: "https://updates.example.test/work/latest.json",
+      });
+      expect(screen.getByTestId("account-update-dot")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("account-row"));
+    expect(screen.getByTestId("account-menu-version").textContent).toContain("当前版本 0.1.8");
+    expect(screen.getByTestId("account-menu-update-badge").textContent).toContain("可更新 0.1.9");
+
+    // Clearing available update removes both red dot and badge
+    await waitFor(() => {
+      setAvailableUpdate(null);
+      expect(screen.queryByTestId("account-update-dot")).toBeNull();
+      expect(screen.queryByTestId("account-menu-update-badge")).toBeNull();
+    });
+  } finally {
+    setAvailableUpdate(null);
+    delete (globalThis as any).__KDNAWORK_UPDATER__;
+  }
+});

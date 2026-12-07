@@ -610,6 +610,96 @@
       },
       "frozen_from": "contracts/project-object-model.schema.json@sha256:007cb3d4d96e06737453a6b9af39e1f96ae005d2f1f8cdea3d9a6f63cc0bbb88",
       "note": "Schema compatibility coordinate 14: ordinary project execution attempts can carry an optional metadata-only judgment binding. Earlier attempts still omit it."
+    },
+    {
+      "schema_version": 15,
+      "project_fields": [
+        "agents",
+        "archived_at",
+        "artifacts",
+        "assignments",
+        "assistant_admission",
+        "assistant_execution_policy",
+        "assistant_origin",
+        "assistant_review_member",
+        "assistant_source_workspace",
+        "budget",
+        "checkpoints",
+        "coordinator_agent_id",
+        "coordinator_may_add_members",
+        "created_at",
+        "created_by",
+        "criteria",
+        "goal",
+        "id",
+        "memories",
+        "messages",
+        "owner",
+        "paused_at",
+        "paused_by",
+        "paused_reason",
+        "pinned",
+        "pinned_at",
+        "promotions",
+        "proposals",
+        "revision",
+        "roles",
+        "schema_version",
+        "scope",
+        "seq",
+        "skill_versions",
+        "status",
+        "tasks",
+        "template_ref",
+        "title",
+        "updated_at",
+        "workspace"
+      ],
+      "task_fields": [
+        "assignee",
+        "assistant_request_id",
+        "created_at",
+        "created_by",
+        "criteria",
+        "criteria_refs",
+        "followup",
+        "id",
+        "instructions",
+        "isolation",
+        "parallel_group",
+        "project_id",
+        "report",
+        "review",
+        "role_id",
+        "runs",
+        "status",
+        "supplements",
+        "title",
+        "updated_at"
+      ],
+      "enums": {
+        "project.status": [
+          "active",
+          "archived",
+          "paused"
+        ],
+        "assignment.status": [
+          "active",
+          "queued",
+          "ended",
+          "paused"
+        ],
+        "task.status": [
+          "queued",
+          "running",
+          "interrupted",
+          "reported",
+          "accepted",
+          "rejected"
+        ]
+      },
+      "frozen_from": "contracts/project-object-model.schema.json@sha256:61686e8171405f36c8026bffd3f356fbdb651b67c6c2f2cd0bcc14ead2883fc0",
+      "note": "Schema compatibility coordinate 15: project sidebar pin metadata (pinned, pinned_at). Earlier projects default to pinned=false, pinned_at=0.0."
     }
   ]
 }

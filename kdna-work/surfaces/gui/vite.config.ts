@@ -12,6 +12,13 @@ import { readerReleaseAssets, readerReleaseOutputPath } from "./scripts/reader-b
 // stale/other server). `tauri.conf.json` devUrl must match this.
 export default defineConfig(({ command }) => {
   const bundleReaderRelease = command === "build";
+  let appVersion = "";
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, "package.json"), "utf8"));
+    if (typeof pkg?.version === "string") appVersion = pkg.version.trim();
+  } catch {
+    appVersion = "";
+  }
   let devToken = "";
   if (command === "serve") {
     const state =
@@ -33,7 +40,10 @@ export default defineConfig(({ command }) => {
       : {}),
     plugins: [react(), ...(bundleReaderRelease ? [readerReleaseAssets()] : [])],
     server: { port: 1420, strictPort: true },
-    define: { __COWORKER_DEV_TOKEN__: JSON.stringify(devToken) },
+    define: {
+      __COWORKER_DEV_TOKEN__: JSON.stringify(devToken),
+      __KDNAWORK_APP_VERSION__: JSON.stringify(appVersion),
+    },
     build: {
       rollupOptions: {
         output: {

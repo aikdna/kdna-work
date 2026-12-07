@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { KdnaNavigationView } from "./KdnaNavigationModel";
 import {
@@ -40,6 +40,14 @@ import { baseName } from "../paths";
 import { showPersonas } from "../flags";
 import { displaySessionTitle } from "../humanize";
 import { SidebarActivity } from "./SidebarActivity";
+import {
+  currentUpdateChannelResult,
+  FALLBACK_APP_VERSION,
+  getAvailableUpdate,
+  listenUpdater,
+  subscribeAvailableUpdate,
+} from "../updates";
+import { useUpdateInstallation } from "./UpdateInstallControls";
 import {
   KDNA_CLOSE_RECENT_EVENT,
   KDNA_READER_STATE_EVENT,
@@ -306,6 +314,8 @@ interface Props {
   companionEdge?: CompanionEdgeCapability;
   onOpenProject?: (id: string, taskId?: string, memberId?: string) => void;
   onOpenProjectDetails?: (id: string, coordinatorId?: string) => void;
+  onProjectDeleted?: (id: string) => void;
+  onProjectRenamed?: (id: string, title: string) => void;
   /** 左栏"现在打开的是谁"（Owner 22:5x）：非空 ⇒ 项目/员工行的选中态；空 ⇒ 会话行照旧。 */
   projectSelection?: { projectId?: string; memberId?: string } | null;
   tasksActive?: boolean;
@@ -398,6 +408,31 @@ export function Sidebar(props: Props) {
   );
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [appMenuOpen, setAppMenuOpen] = useState(false);
+  const [runtimeVersion, setRuntimeVersion] = useState("");
+  const availableUpdate = useSyncExternalStore(
+    subscribeAvailableUpdate,
+    getAvailableUpdate,
+    getAvailableUpdate,
+  );
+  const updateInstallation = useUpdateInstallation();
+  const appVersion = runtimeVersion || FALLBACK_APP_VERSION;
+  const hasPendingUpdate = Boolean(
+    availableUpdate &&
+    !(updateInstallation.phase === "up_to_date" && updateInstallation.version === availableUpdate.version),
+  );
+  useEffect(() => {
+    let live = true;
+    currentUpdateChannelResult()
+      .then((info) => {
+        if (live && info?.version) setRuntimeVersion(info.version);
+      })
+      .catch(() => {});
+    const unlisten = listenUpdater({});
+    return () => {
+      live = false;
+      unlisten();
+    };
+  }, []);
   const [accountActionError, setAccountActionError] = useState("");
   const [signingOut, setSigningOut] = useState(false);
   // B3: the rail's project band. ONE fetch, ONE derivation for both views — see
@@ -592,19 +627,21 @@ export function Sidebar(props: Props) {
     onClick: () => void,
     active?: boolean,
     trailing?: ReactNode,
+    testId?: string,
   ) => (
     <button
       className={
         "w-full flex items-center gap-2.5 px-3 py-1.5 text-body text-left " +
         (active ? "text-ink bg-paper" : "hover:bg-paper")
       }
+      data-testid={testId}
       onClick={() => {
         setAppMenuOpen(false);
         onClick();
       }}
     >
       <Icon name={icon} size={15} className="shrink-0 text-muted" />
-      <span className="flex-1">{label}</span>
+      <span className="flex-1 truncate">{label}</span>
       {/* aria-hidden: the badge/shortcut must not leak into the accessible name (the old
           Inbox row's name-includes-the-badge-count nuisance, not repeated). */}
       {trailing != null && <span aria-hidden>{trailing}</span>}
@@ -764,7 +801,6 @@ export function Sidebar(props: Props) {
         onClick={() => {
           if (!editing) props.onSelectSession(s.session_id, s.workspace, s.agent);
         }}
-        title={editing ? undefined : title}
       >
         {editing ? (
           <input
@@ -789,7 +825,7 @@ export function Sidebar(props: Props) {
               }
             >
               {s.pinned && <Icon name="pin" size={11} className="text-faint shrink-0" />}
-              <span className="truncate">{title}</span>
+              <span className="truncate" title={rowMenu?.id === s.session_id ? undefined : title}>{title}</span>
             </span>
             <span
               className={
@@ -829,7 +865,6 @@ export function Sidebar(props: Props) {
             ? "bg-ink/[0.055]"
             : "hover:bg-paper")
         }
-        title={editing ? undefined : title}
         onClick={() => {
           if (!editing) props.onSelectSession(s.session_id, s.workspace, s.agent);
         }}
@@ -852,7 +887,10 @@ export function Sidebar(props: Props) {
           />
         ) : (
           <>
-            <span className="min-w-0 flex-1 block truncate text-body font-medium">
+            <span
+              className="min-w-0 flex-1 block truncate text-body font-medium"
+              title={rowMenu?.id === s.session_id ? undefined : title}
+            >
               {title}
             </span>
             <span
@@ -1496,6 +1534,8 @@ export function Sidebar(props: Props) {
           <ProjectNavigation state={projects.state} view={projectView} onRefresh={projects.reload}
             onCreateProject={props.onCreateProject}
             onDetails={props.onOpenProjectDetails}
+            onProjectDeleted={props.onProjectDeleted}
+            onProjectRenamed={props.onProjectRenamed}
             selected={props.projectSelection || null}
             onOpen={(id, taskId, memberId) => {
               // 点**员工行** ⇒ 进"员工界面"（Owner 20:5x 定稿）。会话绑定留待下一步，
@@ -1729,6 +1769,23 @@ export function Sidebar(props: Props) {
                   <span className="text-caption text-faint">⌘ ,</span>,
                 )}
                 {props.onOpenMemory && appMenuItem("sparkle", t("shell.settingsMemory"), props.onOpenMemory, false)}
+                <div className="h-px bg-line my-1 mx-2" />
+                {appMenuItem(
+                  "download",
+                  appVersion ? t("shell.appVersion", { version: appVersion }) : t("shell.updateCenter"),
+                  props.onOpenUpdateCenter,
+                  props.updateCenterActive,
+                  hasPendingUpdate ? (
+                    <span
+                      className="inline-flex items-center gap-1.5 text-caption text-danger font-medium shrink-0"
+                      data-testid="account-menu-update-badge"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-danger shrink-0" aria-hidden />
+                      <span>{t("shell.updateAvailableShort", { version: availableUpdate!.version })}</span>
+                    </span>
+                  ) : undefined,
+                  "account-menu-version",
+                )}
                 {wallSignedIn && (
                   <>
                     <div className="h-px bg-line my-1 mx-2" />
@@ -1782,6 +1839,14 @@ export function Sidebar(props: Props) {
               />
             )}
             <span className="flex-1" />
+            {hasPendingUpdate && (
+              <span
+                className="w-2 h-2 rounded-full bg-danger shrink-0"
+                data-testid="account-update-dot"
+                title={t("shell.updateAvailableBadge", { version: availableUpdate!.version })}
+                aria-label={t("shell.updateAvailableBadge", { version: availableUpdate!.version })}
+              />
+            )}
             <Icon
               name="chevronDown"
               size={14}

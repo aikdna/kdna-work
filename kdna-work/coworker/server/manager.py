@@ -10081,6 +10081,8 @@ class SessionManager:
                     "created_at": project.created_at,
                     "updated_at": project.updated_at,
                     "archived_at": project.archived_at,
+                    "pinned": bool(getattr(project, "pinned", False)),
+                    "pinned_at": float(getattr(project, "pinned_at", 0.0) or 0.0),
                     "members": [
                         self._project_member_row(project, a)
                         for a in project.agents
@@ -10149,6 +10151,219 @@ class SessionManager:
             "residents": residents,
             "team": team,
             "needs_you_total": needs_you_total,
+        }
+
+    def _project_is_running(self, project_id: str, project: Any) -> bool:
+        """判断一个项目此刻是否仍有正在执行的任务或活跃引擎。"""
+        if any(getattr(t, "status", "") == "running" for t in getattr(project, "tasks", ())):
+            return True
+        runtime = getattr(self, "assistant_project_runtime", None)
+        if runtime is not None and project_id in getattr(runtime, "jobs", {}):
+            return True
+        prefix = f"{project_id}#"
+        for sid in list(self._engines):
+            if sid.startswith(prefix) and self.is_running(sid):
+                return True
+        return False
+
+    def update_project_metadata(
+        self,
+        project_id: str,
+        *,
+        title: Optional[str] = None,
+        pinned: Optional[bool] = None,
+    ) -> dict[str, Any]:
+        """用户重命名或置顶项目（普通项目与超级助手创建的项目均允许）。"""
+        project = self.project_service().update_project(project_id, title=title, pinned=pinned)
+        self.notify_data_changed("projects")
+        return {
+            "ok": True,
+            "project": {
+                "id": project.id,
+                "title": project.title,
+                "status": project.status,
+                "pinned": bool(project.pinned),
+                "pinned_at": float(project.pinned_at or 0.0),
+                "revision": project.revision,
+            },
+        }
+
+    def archive_project(self, project_id: str) -> dict[str, Any]:
+        """归档项目（绝不删任何本地文件；运行中项目拒绝归档）。"""
+        from ..projects import ProjectError
+
+        service = self.project_service()
+        if not service.store.exists(project_id) and not service.store._origin_path(project_id).exists():
+            raise ProjectError(f"project_missing：项目不存在（{project_id}）")
+        project = service.store.get(project_id)
+        if self._project_is_running(project_id, project):
+            raise ProjectError("project_running：这个项目还有任务正在运行，请先停止任务再归档")
+        archived = service.archive_project(project_id)
+        self.notify_data_changed("projects")
+        return {
+            "ok": True,
+            "project": {
+                "id": archived.id,
+                "status": archived.status,
+                "archived_at": archived.archived_at,
+                "revision": archived.revision,
+            },
+        }
+
+    def unarchive_project(self, project_id: str) -> dict[str, Any]:
+        """取消归档项目（恢复到活跃列表）。"""
+        project = self.project_service().unarchive_project(project_id)
+        self.notify_data_changed("projects")
+        return {
+            "ok": True,
+            "project": {
+                "id": project.id,
+                "status": project.status,
+                "archived_at": project.archived_at,
+                "revision": project.revision,
+            },
+        }
+
+    def reveal_project_workspace(self, project_id: str) -> dict[str, Any]:
+        """在系统文件管理器（Finder / Explorer / xdg-open）中打开项目的工作目录。"""
+        import os
+        import subprocess
+        import sys
+        from ..projects import ProjectError
+
+        store = self._project_store_for_read()
+        if not store.exists(project_id) and not store._origin_path(project_id).exists():
+            raise ProjectError(f"project_missing：项目不存在（{project_id}）")
+        project = store.get(project_id)
+        raw_workspace = str(project.workspace or "").strip()
+        if not raw_workspace:
+            raise ProjectError("project_workspace_missing：该项目未绑定本地工作目录")
+        target = Path(raw_workspace).expanduser()
+        if not target.is_dir():
+            raise ProjectError(f"project_workspace_missing：工作目录不存在或已被移走（{target}）")
+        try:
+            if sys.platform == "darwin":
+                subprocess.Popen(["open", str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            elif sys.platform == "win32":
+                os.startfile(str(target))  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen(["xdg-open", str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            return {"ok": False, "error": str(exc), "code": "project_workspace_reveal_failed"}
+        return {"ok": True, "workspace": str(target), "action": "launched"}
+
+    def _cleanup_project_session_record(self, session_id: str) -> tuple[bool, int]:
+        """仅移除单个项目会话的内部控制面记录与衍生记忆——绝不删除任何磁盘工作目录文件。"""
+        engine = self._engines.pop(session_id, None)
+        if engine is not None:
+            try:
+                engine.request_interrupt()
+            except Exception:
+                pass
+            preview = getattr(engine, "session_preview", None)
+            if preview is not None:
+                try:
+                    preview.close()
+                except Exception:  # noqa: BLE001
+                    logger.warning("project session preview did not shut down cleanly", exc_info=True)
+        ok = self.session_store.delete(session_id)
+        if ok:
+            self._response_revision_cache.pop(session_id, None)
+            self._session_list_user_cache.pop(session_id, None)
+        self.subscriptions.remove_session(session_id)
+        self.mention_sessions.remove_session(session_id)
+        self.session_connections.remove_session(session_id)
+        self.session_skills.remove_session(session_id)
+        self.inbox.resolve_session(session_id)
+        try:
+            self.unattended.set(session_id, False)
+        except Exception:  # noqa: BLE001
+            pass
+        deleted_memories = 0
+        try:
+            bitemp = self.bitemporal_memory()
+            cascade = bitemp.cascade_delete_by_conversation(session_id)
+            deleted_memories = int(cascade.get("deleted_count") or 0)
+        except Exception:  # noqa: BLE001
+            logger.debug("memory cascade delete skipped for project session %s", session_id, exc_info=True)
+        return ok, deleted_memories
+
+    def delete_project(self, project_id: str) -> dict[str, Any]:
+        """移除项目控制面记录及专属成员对话/审批/衍生记忆——铁律：绝不删除 project.workspace 中的任何文件。"""
+        from ..projects import ProjectError
+        from ..projects.models import PROJECT_ID_RE
+
+        if not isinstance(project_id, str) or not PROJECT_ID_RE.fullmatch(project_id):
+            raise ProjectError(f"project_missing：项目不存在（{project_id}）")
+        service = self.project_service()
+        store = service.store
+        if not store.exists(project_id) and not store._origin_path(project_id).exists():
+            raise ProjectError(f"project_missing：项目不存在（{project_id}）")
+
+        with self._project_service_lock, store.execution_lock(project_id):
+            project = store.get(project_id)
+            if self._project_is_running(project_id, project):
+                raise ProjectError(
+                    "project_running：这个项目还有任务正在运行，请先停止正在执行的任务再删除项目记录"
+                )
+            risky_worktrees = service.check_unmerged_worktrees(project)
+            if risky_worktrees:
+                raise ProjectError(
+                    f"project_worktree_unmerged：检测到未提交或未合并的隔离分支工作树（{risky_worktrees[0]}），"
+                    "已拒绝删除以保护代码；请先合并或清理该隔离区后再试"
+                )
+
+            session_ids: set[str] = set(self.session_store.list_project_session_ids(project_id))
+            prefix = f"{project_id}#"
+            for sid in list(self._engines):
+                if sid.startswith(prefix):
+                    session_ids.add(sid)
+            for task in project.tasks:
+                for run in task.runs or ():
+                    if isinstance(run, dict):
+                        sid = str(run.get("session_id") or "").strip()
+                        if sid and sid.startswith(prefix):
+                            session_ids.add(sid)
+
+            deleted_sessions = 0
+            deleted_memories = 0
+            for sid in sorted(session_ids):
+                removed, mem_count = self._cleanup_project_session_record(sid)
+                if removed:
+                    deleted_sessions += 1
+                deleted_memories += mem_count
+
+            try:
+                self.session_service().store.delete_for(project_id)
+            except Exception:  # noqa: BLE001
+                logger.debug("project-sessions cleanup skipped for %s", project_id, exc_info=True)
+
+            runtime = getattr(self, "assistant_project_runtime", None)
+            if runtime is not None:
+                replies = getattr(runtime, "_owner_replies", None)
+                if isinstance(replies, set):
+                    replies.difference_update({pair for pair in list(replies) if pair[0] == project_id})
+
+            # 移除项目控制面 JSON / 备份 / origin 标记与索引；绝不触碰 project.workspace 目录或任何业务文件。
+            workspace = str(project.workspace or "")
+            store.delete(project_id)
+
+        if deleted_memories > 0:
+            try:
+                bitemp = self.bitemporal_memory()
+                self.notify_memory_updated({"active_count": len(bitemp.active_items()), "action": "delete"})
+            except Exception:  # noqa: BLE001
+                pass
+        self.notify_data_changed("projects")
+        self.notify_data_changed("sessions")
+        self.notify_data_changed("inbox")
+        return {
+            "ok": True,
+            "project_id": project_id,
+            "workspace": workspace,
+            "workspace_preserved": True,
+            "deleted_sessions": deleted_sessions,
+            "deleted_memories": deleted_memories,
         }
 
     def project_detail(self, project_id: str) -> dict[str, Any]:

@@ -17,6 +17,7 @@
  */
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { Icon } from "./Icon";
 
@@ -28,19 +29,19 @@ export const ROW_MENU_HEIGHT = 150;
 export type RowMenuState = { id: string; top: number; left: number };
 
 /** 从**那颗 `⋮`**的位置算菜单坐标（贴窗口底 ⇒ 向上翻）。 */
-export function rowMenuFromAnchor(id: string, anchor: HTMLElement): RowMenuState {
+export function rowMenuFromAnchor(id: string, anchor: HTMLElement, menuHeight = ROW_MENU_HEIGHT): RowMenuState {
   const box = anchor.getBoundingClientRect();
   return {
     id,
-    top: Math.max(8, Math.min(window.innerHeight - ROW_MENU_HEIGHT - 8,
-      box.bottom + 4 + ROW_MENU_HEIGHT > window.innerHeight ? box.top - ROW_MENU_HEIGHT : box.bottom + 4)),
+    top: Math.max(8, Math.min(window.innerHeight - menuHeight - 8,
+      box.bottom + 4 + menuHeight > window.innerHeight ? box.top - menuHeight : box.bottom + 4)),
     left: Math.max(8, Math.min(window.innerWidth - ROW_MENU_WIDTH - 8, box.right - ROW_MENU_WIDTH)),
   };
 }
 
 /** 从**指针**的位置算菜单坐标（右键＝同一个菜单，只是坐标来源不同）。 */
-export function rowMenuFromPoint(id: string, clientX: number, clientY: number): RowMenuState {
-  return { id, top: Math.max(8, Math.min(clientY, window.innerHeight - ROW_MENU_HEIGHT - 8)), left: Math.max(8, Math.min(clientX, window.innerWidth - ROW_MENU_WIDTH - 8)) };
+export function rowMenuFromPoint(id: string, clientX: number, clientY: number, menuHeight = ROW_MENU_HEIGHT): RowMenuState {
+  return { id, top: Math.max(8, Math.min(clientY, window.innerHeight - menuHeight - 8)), left: Math.max(8, Math.min(clientX, window.innerWidth - ROW_MENU_WIDTH - 8)) };
 }
 
 /**
@@ -84,7 +85,7 @@ export function RowKebab({
     >
       <button
         type="button"
-        title={label}
+        title={open ? undefined : label}
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -123,13 +124,18 @@ export function RowMenuPanel({
     menuRef.current?.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
     return () => { if (trigger?.isConnected) trigger.focus(); };
   }, []);
-  return (
+  const panel = (
     <>
-      <div className="fixed inset-0 z-40" onClick={onClose} />
+      <div
+        className="fixed inset-0 z-40"
+        onClick={(event) => { event.stopPropagation(); onClose(); }}
+        onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); onClose(); }}
+      />
       <div
         className="fixed z-50 w-40 rounded-xl border border-line bg-panel shadow-xl py-1"
         style={{ top, left, maxWidth: "calc(100vw - 16px)", maxHeight: "calc(100vh - 16px)", overflowY: "auto" }}
         ref={menuRef}
+        onClick={(event) => event.stopPropagation()}
         onKeyDownCapture={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); } }}
         role="menu"
         data-testid={testId}
@@ -138,4 +144,5 @@ export function RowMenuPanel({
       </div>
     </>
   );
+  return typeof document !== "undefined" ? createPortal(panel, document.body) : panel;
 }

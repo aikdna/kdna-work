@@ -5,6 +5,19 @@ All notable changes to KDNA Work will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.9] Preview
+
+### Added
+
+- Added full sidebar project lifecycle management behind the unified `⋮` row menu (hover, keyboard focus, touch, and right-click): open Project Home, pin/unpin (pinned projects sort first), inline rename, archive/unarchive with a collapsible **Archived projects** section, and a safe-delete confirmation dialog that removes only internal project records while preserving 100% of files inside `project.workspace` (with an **Open folder** action and an **Archive instead** fallback).
+- Extended owner-initiated project organization (pin, rename, archive/unarchive, workspace reveal, and safe project-record delete) to both ordinary projects and Super Assistant-created projects (`assistant_origin`) while preserving cross-account isolation, running-task refusal, and dirty/unmerged git worktree guards (`schema_version: 15`).
+- Added the current app version row and an optional red update badge/dot in the bottom-left account/local-mode menu, clicking straight through to the Update Center.
+
+### Fixed
+
+- Fixed native HTML `title` tooltips leaking onto or beside open sidebar session `⋮` menus by portaling `RowMenuPanel` to `document.body` and scoping session title tooltips strictly to the truncated title span while closed.
+- Aligned bundled Whitepaper `2.1.0` card metadata (`40` judgments) and preloaded `office_document` guidance/tooling for lightweight models handling Office file turns.
+
 ## [0.1.8] Preview
 
 ### Added

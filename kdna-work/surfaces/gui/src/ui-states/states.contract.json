@@ -2120,10 +2120,34 @@
           "ProjectDetailView"
         ],
         [
+          "project-delete-modal"
+        ],
+        [
+          "project-delete-files-safe"
+        ],
+        [
+          "project-delete-workspace-path"
+        ],
+        [
+          "project-delete-open-folder"
+        ],
+        [
+          "project-delete-error"
+        ],
+        [
+          "project-delete-archive-instead"
+        ],
+        [
+          "project-delete-confirm"
+        ],
+        [
           "project-navigation"
         ],
         [
           "project-new"
+        ],
+        [
+          "project-action-error"
         ],
         [
           "project-owner-line"
@@ -2144,6 +2168,12 @@
           "project-employee-role"
         ],
         [
+          "project-archived-toggle"
+        ],
+        [
+          "project-archived-list"
+        ],
+        [
           "project-teams-disclosure"
         ],
         [
@@ -2160,6 +2190,15 @@
         ],
         [
           "project-history-open"
+        ],
+        [
+          "project-row-"
+        ],
+        [
+          "project-rename-input-"
+        ],
+        [
+          "project-archived-row-"
         ]
       ],
       "covered_by": {

@@ -22,7 +22,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": 14,
+      "const": 15,
       "description": "落盘格式版本。改结构必须同时改 coworker/projects/models.py 的 SCHEMA_VERSION 与 scripts/check_project_contract.py。"
     },
     "id": {
@@ -171,6 +171,13 @@
         "number",
         "null"
       ]
+    },
+    "pinned": {
+      "type": "boolean"
+    },
+    "pinned_at": {
+      "type": "number",
+      "minimum": 0
     },
     "checkpoints": {
       "type": "array",

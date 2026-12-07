@@ -605,6 +605,18 @@ class ConversationStore:
                 )
             self._conn.commit()
 
+    def list_project_session_ids(self, project_id: str) -> list[str]:
+        """List all persisted session IDs bound to a project (member chats and task attempts)."""
+        if not project_id:
+            return []
+        prefix = f"{project_id}#%"
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT session_id FROM sessions WHERE project_id = ? OR session_id LIKE ?",
+                (project_id, prefix),
+            ).fetchall()
+        return [str(r["session_id"]) for r in rows if r["session_id"]]
+
     def delete(self, session_id: str) -> bool:
         with self._lock:
             path = self._file(session_id)

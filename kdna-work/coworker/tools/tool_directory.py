@@ -33,6 +33,28 @@ RESIDENT_TOOLS: tuple[str, ...] = (*GATEWAY_RESIDENT_TOOLS, "ask_user", "current
 #: 目录预算（第 184 件 R4：**由数据定**）：允许给"完整签名"的那部分 token 上限。名称行**不计入**（规则 a）。
 DEFAULT_DIRECTORY_BUDGET_TOKENS = 1_000
 
+#: High-precision detector for binary Office document deliverables (.docx/.xlsx/.pptx) so
+#: lightweight models under `codemode`/`gateway` do not miss the deferred `office_document` tool.
+#: Deliberately avoids bare English "word" (e.g. "500 word summary", "in other words").
+_OFFICE_DOCUMENT_INTENT_RE = re.compile(
+    r"(?:"
+    r"\.(?:docx|xlsx|pptx)\b"
+    r"|\b(?:docx|xlsx|pptx|powerpoint|excel|spreadsheet|workbook|ms\s*word|microsoft\s*word)\b"
+    r"|\bword\s+(?:doc(?:ument)?|file|report|memo|contract|template)\b"
+    r"|\b(?:create|generate|write|export|edit|update|revise|read|inspect|make|build)\s+(?:a\s+|an\s+|the\s+)?(?:ppt|slides?|deck)\b"
+    r"|word\s*(?:文档|文件|报告|合同)"
+    r"|excel\s*(?:表|表格|文件|工作簿)"
+    r"|ppt\s*(?:文档|文件|演示|课件|幻灯片)"
+    r"|电子表格|工作簿|演示文稿|幻灯片"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def prompt_requests_office_document(text: str) -> bool:
+    """Return True when user text clearly asks to read/create/edit a binary Office file."""
+    return bool(text and _OFFICE_DOCUMENT_INTENT_RE.search(text))
+
 
 def namespace_of(spec: Any) -> str:
     """这条工具的**命名空间**：取它**来源模块**的最后一段（`tools/shell.py` ⇒ `shell`；`agent.py` ⇒ `agent`）。
@@ -133,6 +155,12 @@ def directory_text(
         names = ", ".join(f"{s.name}{'*' if s.name in chosen_set else ''}" for s in bucket)
         lines.append(f"{ns} ({len(bucket)}): {names}")
     lines.append("* = this turn has the full signature; names without * are one search_tools call away.")
+    if "office_document" in registered and "office_document" not in chosen_set:
+        lines.append(
+            "Office deliverables (.docx/.xlsx/.pptx): use office_document "
+            "(call search_tools(\"office_document\") if its full schema is not loaded yet) "
+            "instead of writing binary Office files with write_file."
+        )
     return "\n".join(lines), chosen
 
 

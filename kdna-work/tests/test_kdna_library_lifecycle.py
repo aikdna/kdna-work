@@ -391,10 +391,13 @@ def test_encyclopedia_sample_and_catalog_routes_offline_and_verified(tmp_path, m
     enc_body = enc.json()
     assert enc_body["ok"] is True
     assert enc_body["version"] == "2.1.0"
+    assert enc_body["judgmentCount"] == 40
     assert len(enc_body["variants"]) == 2
     assert len(enc_body["samples"]) == 2
     for lang_code in ("zh-CN", "en"):
         ed = enc_body["editions"][lang_code]
+        assert ed["version"] == "2.1.0"
+        assert ed["judgmentCount"] == 40
         assert ed["available"] is True
         assert ed["verified"] is True
         raw_resp = client.get(f"/v1/library/encyclopedia/raw-bytes?lang={lang_code}")

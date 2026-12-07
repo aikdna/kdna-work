@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall", () => {
-  it("renders Book #1 Soul KDNA, Book #2 bilingual Whitepaper 1.0.2, Official Exemplars Catalog, filters, and confirmed uninstall", async () => {
+  it("renders Book #1 Soul KDNA, Book #2 bilingual Whitepaper 2.1.0, Official Exemplars Catalog, filters, and confirmed uninstall", async () => {
     const calls: { url: string; method: string; body?: unknown }[] = [];
     const domainAsset = {
       asset_id: "kdna:domain:api-design",
@@ -67,6 +67,20 @@ describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall
             json: async () => ({
               ok: true,
               assets: url.includes("include_hidden=true") ? [domainAsset, soulAsset] : [domainAsset],
+            }),
+          } as Response;
+        }
+        if (url.includes("/v1/library/encyclopedia")) {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              version: "2.1.0",
+              judgmentCount: 40,
+              editions: {
+                "zh-CN": { lang: "zh-CN", version: "2.1.0", judgmentCount: 40 },
+                en: { lang: "en", version: "2.1.0", judgmentCount: 40 },
+              },
             }),
           } as Response;
         }
@@ -137,7 +151,7 @@ describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall
     const onOpen = vi.fn();
     render(<KdnaRealLibrarySection active onOpen={onOpen} />);
 
-    // Hero Shelf: Soul KDNA with candidate badge & bilingual Whitepaper 1.0.2 (zero internal Book #1/2 jargon)
+    // Hero Shelf: Soul KDNA with candidate badge & bilingual Whitepaper 2.1.0 (zero internal Book #1/2 jargon)
     const soulCard = await screen.findByTestId("kdna-hero-soul");
     expect(soulCard.textContent).toContain("灵魂 KDNA");
     expect(soulCard.textContent).not.toContain("Book #1");
@@ -147,7 +161,9 @@ describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall
     );
 
     const wpCard = screen.getByTestId("kdna-hero-whitepaper");
-    expect(wpCard.textContent).toContain("1.0.2");
+    await waitFor(() => expect(wpCard.textContent).toContain("2.1.0"));
+    expect(wpCard.textContent).toContain("40");
+    expect(wpCard.textContent).not.toContain("1.0.2");
     expect(wpCard.textContent).not.toContain("Book #2");
     fireEvent.click(screen.getByTestId("kdna-whitepaper-lang-en"));
     expect(screen.getByTestId("kdna-whitepaper-lang-en").getAttribute("aria-pressed")).toBe("true");

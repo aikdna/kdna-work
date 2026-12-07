@@ -39,7 +39,7 @@ from typing import Any, Optional
 #: 这件事在契约门上有一次明确的对齐，而不是悄悄漂移。
 #: 9（2026-09-27）：**W24 修订号** ＋ **W25 暂停三件只读** ＋ **F-16③ 可并行组**——
 #: 都是"带默认值的新字段"（老文件读回来是 0／""），**v8 及更早仍然可读**（见 `ProjectStore._decode`）。
-SCHEMA_VERSION = 14  # optional task-attempt judgment binding; earlier projects remain readable
+SCHEMA_VERSION = 15  # project sidebar pin metadata (pinned, pinned_at); earlier projects remain readable
 
 #: id 会成为文件名与路由片段，所以按"每个操作系统都安全"的 slug 规则来。
 PROJECT_ID_RE = re.compile(r"^p[0-9a-f]{12}$")
@@ -900,6 +900,8 @@ class Project(_Serializable):
     created_at: float = field(default_factory=_now)
     updated_at: float = field(default_factory=_now)
     archived_at: Optional[float] = None
+    pinned: bool = False
+    pinned_at: float = 0.0
     #: 负责人自行加人的开关（R25②：**默认允许**，但上限 + 可见 + 可撤销 + 只限本项目）。
     coordinator_may_add_members: bool = True
     schema_version: int = SCHEMA_VERSION
