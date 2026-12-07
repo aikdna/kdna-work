@@ -5,6 +5,31 @@ All notable changes to KDNA Work will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] Preview
+
+### Added
+
+- **KDNA Creation Studio — KDNA Creation Assistant & Offline Whisper Voice Interview**:
+  - Unified the co-creation persona to **KDNA Creation Assistant** (`KDNA 创建助手`) with a 6-dimension judgment probe coverage matrix (`core_tradeoff`, `anchor_case`, `rationale`, `stage_preconditions`, `boundaries_exceptions`, `misuse_warning`) and strict reply discipline (Chinese `<= 60` characters, at most 1 open question per turn, zero forced A/B/Neither dilemma cards).
+  - Added first-class on-device offline Whisper voice interviews (`kdna-work/stt`) encoding local `.m4a`/`.wav` recordings with zero cloud audio upload, playable in-thread voice bubbles (authenticated via scoped `GET/HEAD` query token), silent same-turn ASR auto-polishing with a `0.65–1.45` anti-truncation guard, and 1-click raw transcript restoration.
+  - Upgraded Creation Studio to a 2-step combinable entry card (4 composable channels: Voice/Text Interview, Ideas & Completed Tasks, Local Files/Folders/Git Repos, and Revise/Derive), zero ghost draft creation before start, true async SSE streaming (`POST /turn`), persist-before-broadcast candidate safety, and idempotent failed-turn retry.
+- **Native Container `0.6.0` Hybrid Graph Compiler, Persistent Master Vault & Stage A/B Triage** (built on locked `@aikdna/kdna-cli@0.47.5` / `Core 0.37.15` / `Read 0.13.9`):
+  - Added native Container `0.6.0` compilation for Tier 1/2/3 assets (`worldview`, `value_order`, typed `relationships` edges, `kdna.reading-sections/1`, `highest_question`, global `boundaries`, and worked `example`), enforcing Tier 1 anti-bloat restraint and actively clearing stale relationships/sections when downgrading or emptying during same-work revision.
+  - Added the persistent local Master Vault (`~/.kdnawork/kdna-workspaces/<asset_uid>/`) retaining raw recordings, source documents, claims, and release snapshots for zero-reupload next-version iteration.
+  - Added read-only Git/PR/ADR corpus ingestion (with `-c core.fsmonitor=false`), Rank 1 live-feedback correction ingestion, Authority Rank `1 > 2 > 3 > 4` concurrent local Map-Reduce, Stage A Blueprint Lock (edit/delete/merge/re-interview before expansion), and Stage B Exception-First Triage with 100% verbatim quote verification and real `CLI 0.47.5` `validate-input` / `validate --system`.
+- **Desktop 3-Pane Co-Creation Workbench, Full Field-Level Diff, Brake Health Meter & Pre-Publish Sandbox A/B**:
+  - Added the Desktop 3-Pane Co-Creation Workbench toggle: Left pane (Dialogue + Source/Voice Evidence Inspector with exact `<mark>` quote highlighting and inline `.m4a`/`.wav` voice playback on 1-click quote jump), Center pane (Stage A/B exception triage + complete side-by-side field-level `kdna diff` with zero 6-item cap and `affected_by_change` downstream impact), and Right pane (embedded `kdna-reader-core` live preview + 4 deterministic brake health metrics including live `CLI 0.47.5` `floor_bytes` degradation safety floor + pre-publish 1-click Bare Model vs New `.kdna` Sandbox A/B with strict `step2 == parse(step1)` zero-oracle-leak verification and 1-click counterexample write-back into `boundaries`/`exceptions`/`misuse`).
+  - Added lightweight accessible Reading Sections move up/down and judgment reassignment controls inside the hybrid-graph editor.
+  - Added the 3-layer anti-cheat creation benchmark suite (`kdna-work/bench/kdna_creation_benchmark/`).
+
+### Fixed
+
+- **Session Delete Confirmation, Direct Question Submission & Full-Access Public Web Boundary**:
+  - Replaced silent two-click sidebar session deletion with an explicit safe confirmation modal matching project deletion UX.
+  - Simplified multi-question clarification cards so single-select options advance cleanly and custom/multi-select answers submit directly without redundant summary double-confirmation loops.
+  - Refined full-access (`完全放权`) permission boundaries so read-only public web search and fetching no longer prompt per domain while preserving hard approval floors for destructive/high-impact local and external actions.
+- Fixed lossless same-work revision (`1.0.N`) preserving untouched judgments byte-identically, fixed studio audio playback auth under sidecar `COWORKER_API_TOKEN`, and retired 10 dead legacy Studio files.
+
 ## [0.1.9] Preview
 
 ### Added
