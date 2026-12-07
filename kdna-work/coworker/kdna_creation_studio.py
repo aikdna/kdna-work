@@ -4245,6 +4245,102 @@ def _remap_boundary_declarer(
     return b_copy, e_copy
 
 
+def _reconcile_core_expression_refs(judgment: dict[str, Any]) -> None:
+    """Keep ``core_expression.qualification_refs`` consistent with current boundary/exception IDs.
+
+    Container 0.6.0 assets (e.g., AIKDNA Whitepaper 2.1.0 and official exemplars) attach
+    ``core_expression.qualification_refs`` entries pointing at judgment-level ``boundary:*`` /
+    ``exception:*`` IDs. When a Studio edit replaces a judgment's boundaries or exceptions with
+    newly compiled IDs, stale refs must be remapped to the replacement IDs (or dropped if cleared)
+    so ``kdna-core`` never rejects the revised asset with ``READ_CORE_INVALID``.
+    """
+    ce = judgment.get("core_expression")
+    if not isinstance(ce, dict):
+        return
+    qrefs = ce.get("qualification_refs")
+    if not isinstance(qrefs, list) or not qrefs:
+        return
+
+    b_decl = judgment.get("boundaries")
+    valid_b_ids: list[str] = []
+    if isinstance(b_decl, dict) and b_decl.get("state") == "provided":
+        for item in b_decl.get("value") or []:
+            if isinstance(item, dict) and _text(item.get("id")):
+                valid_b_ids.append(_text(item.get("id")))
+    valid_b_set = set(valid_b_ids)
+
+    e_decl = judgment.get("exceptions")
+    valid_e_ids: list[str] = []
+    if isinstance(e_decl, dict) and e_decl.get("state") == "provided":
+        for item in e_decl.get("value") or []:
+            if isinstance(item, dict) and _text(item.get("id")):
+                valid_e_ids.append(_text(item.get("id")))
+    valid_e_set = set(valid_e_ids)
+
+    reconciled: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    replaced_b = False
+    replaced_e = False
+
+    def _add(kind: str, ref_id: str) -> None:
+        key = (kind, ref_id)
+        if ref_id and key not in seen:
+            seen.add(key)
+            reconciled.append({"kind": kind, "id": ref_id})
+
+    for qr in qrefs:
+        if not isinstance(qr, dict):
+            continue
+        kind = _text(qr.get("kind"))
+        ref_id = _text(qr.get("id"))
+        if kind == "boundary":
+            if ref_id in valid_b_set:
+                _add("boundary", ref_id)
+            elif not replaced_b:
+                replaced_b = True
+                for nid in valid_b_ids:
+                    _add("boundary", nid)
+        elif kind == "exception":
+            if ref_id in valid_e_set:
+                _add("exception", ref_id)
+            elif not replaced_e:
+                replaced_e = True
+                for nid in valid_e_ids:
+                    _add("exception", nid)
+        elif kind and ref_id:
+            _add(kind, ref_id)
+
+    ce["qualification_refs"] = reconciled
+
+
+def _extract_asset_boundaries_text(payload: dict[str, Any], lang: str) -> str:
+    """Extract asset-level ``payload.boundaries`` into the Studio display string."""
+    ab_block = payload.get("boundaries")
+    if isinstance(ab_block, dict) and ab_block.get("state") == "provided" and isinstance(ab_block.get("value"), list):
+        ab_stmts = [
+            _text(b.get("statement"))
+            for b in ab_block["value"]
+            if isinstance(b, dict) and _text(b.get("statement"))
+        ]
+        if ab_stmts:
+            return ("；" if lang == "zh" else "; ").join(ab_stmts)
+    return ""
+
+
+def _normalize_studio_exceptions_for_diff(raw_excs: Any) -> list[dict[str, str]]:
+    """Canonicalize Studio exception entries for lossless change detection."""
+    out: list[dict[str, str]] = []
+    for item in _normalize_exceptions_arg(raw_excs):
+        if isinstance(item, dict):
+            out.append({
+                "when": _text(item.get("when")),
+                "statement": _text(item.get("statement")),
+                "then": _text(item.get("then")) or "waive",
+                "replace_boundary": _text(item.get("replace_boundary")),
+            })
+    return out
+
+
 def _extract_quote_strings(raw_quotes: Any) -> list[str]:
     """Normalize Studio ``quotes`` entries (either bare strings or ``verify_quotes`` dicts)."""
     if isinstance(raw_quotes, str) and raw_quotes.strip():
@@ -4511,6 +4607,13 @@ def _build_same_work_revision_file(
     comp_reasons = [r for r in (comp_payload.get("reasons") or []) if isinstance(r, dict)]
     comp_source_uses = [su for su in (comp_payload.get("source_uses") or []) if isinstance(su, dict)]
 
+    orig_studio_by_id = {
+        sj["id"]: sj
+        for sj in _studio_judgments_from_authored_payload(payload)
+        if isinstance(sj, dict) and sj.get("id")
+    }
+    orig_asset_boundaries_text = _extract_asset_boundaries_text(payload, lang)
+
     final_judgments: list[dict[str, Any]] = []
     changed_ids: list[str] = []
     added_ids: list[str] = []
@@ -4525,6 +4628,7 @@ def _build_same_work_revision_file(
                 preserved_ids.append(jid)
                 continue
 
+            orig_card = orig_studio_by_id.get(jid) or {}
             issue = {
                 "id": jid,
                 "question": _text(j.get("focus")),
@@ -4540,87 +4644,101 @@ def _build_same_work_revision_file(
 
             compiled_j = compiled_by_id.get(jid)
             if isinstance(compiled_j, dict):
-                # 1. Boundaries & Exceptions (with actor_id remapping + condition table sync)
-                remapped_b, remapped_e = _remap_boundary_declarer(
-                    compiled_j.get("boundaries"),
-                    compiled_j.get("exceptions"),
-                    base_actor_id,
+                # 1. Boundaries & Exceptions: preserve original IDs/structures losslessly unless edited!
+                boundaries_changed = _text(j.get("boundaries")) != _text(orig_card.get("boundaries"))
+                exceptions_changed = (
+                    _normalize_studio_exceptions_for_diff(j.get("exceptions"))
+                    != _normalize_studio_exceptions_for_diff(orig_card.get("exceptions"))
                 )
-                if updated_j.get("boundaries") != remapped_b:
-                    updated_j["boundaries"] = remapped_b
-                    did_change = True
-                if updated_j.get("exceptions") != remapped_e:
-                    updated_j["exceptions"] = remapped_e
-                    did_change = True
+                if boundaries_changed or exceptions_changed:
+                    remapped_b, remapped_e = _remap_boundary_declarer(
+                        compiled_j.get("boundaries"),
+                        compiled_j.get("exceptions"),
+                        base_actor_id,
+                    )
+                    if updated_j.get("boundaries") != remapped_b:
+                        updated_j["boundaries"] = remapped_b
+                        did_change = True
+                    if updated_j.get("exceptions") != remapped_e:
+                        updated_j["exceptions"] = remapped_e
+                        did_change = True
+                    _reconcile_core_expression_refs(updated_j)
 
-                # Sync exception-owned conditions for this judgment (preserve formation_rule condition_refs).
-                kept_rule_cids = {
-                    _text(ref.get("id"))
-                    for ref in ((updated_j.get("formation_rule") or {}).get("condition_refs") or [])
-                    if isinstance(ref, dict) and _text(ref.get("id"))
-                }
-                existing_conds = payload.get("conditions") or []
-                filtered_conds = [
-                    c for c in existing_conds
-                    if not (
-                        isinstance(c, dict)
-                        and isinstance(c.get("owner_ref"), dict)
+                    # Sync exception-owned conditions for this judgment (preserve formation_rule condition_refs).
+                    kept_rule_cids = {
+                        _text(ref.get("id"))
+                        for ref in ((updated_j.get("formation_rule") or {}).get("condition_refs") or [])
+                        if isinstance(ref, dict) and _text(ref.get("id"))
+                    }
+                    existing_conds = payload.get("conditions") or []
+                    filtered_conds = [
+                        c for c in existing_conds
+                        if not (
+                            isinstance(c, dict)
+                            and isinstance(c.get("owner_ref"), dict)
+                            and c["owner_ref"].get("kind") == "judgment"
+                            and c["owner_ref"].get("id") == jid
+                            and _text(c.get("id")) not in kept_rule_cids
+                        )
+                    ]
+                    new_j_conds = [
+                        copy.deepcopy(c) for c in comp_conditions
+                        if isinstance(c.get("owner_ref"), dict)
                         and c["owner_ref"].get("kind") == "judgment"
                         and c["owner_ref"].get("id") == jid
-                        and _text(c.get("id")) not in kept_rule_cids
-                    )
-                ]
-                new_j_conds = [
-                    copy.deepcopy(c) for c in comp_conditions
-                    if isinstance(c.get("owner_ref"), dict)
-                    and c["owner_ref"].get("kind") == "judgment"
-                    and c["owner_ref"].get("id") == jid
-                ]
-                next_conds = filtered_conds + new_j_conds
-                if next_conds != existing_conds:
-                    payload["conditions"] = next_conds
-                    did_change = True
+                    ]
+                    next_conds = filtered_conds + new_j_conds
+                    if next_conds != existing_conds:
+                        payload["conditions"] = next_conds
+                        did_change = True
 
-                # 2. Misuse
-                comp_misuse = copy.deepcopy(compiled_j.get("misuse"))
-                if comp_misuse is not None and updated_j.get("misuse") != comp_misuse:
-                    updated_j["misuse"] = comp_misuse
-                    did_change = True
+                # 2. Misuse (only overwrite if edited vs source)
+                if _normalize_string_list(j.get("misuse")) != _normalize_string_list(orig_card.get("misuse")):
+                    comp_misuse = copy.deepcopy(compiled_j.get("misuse"))
+                    if comp_misuse is not None and updated_j.get("misuse") != comp_misuse:
+                        updated_j["misuse"] = comp_misuse
+                        did_change = True
 
-                # 3. Method (structured 16-term method, feeling, or other)
-                comp_method = copy.deepcopy(compiled_j.get("method"))
-                if isinstance(comp_method, dict) and updated_j.get("method") != comp_method:
-                    updated_j["method"] = comp_method
-                    did_change = True
+                # 3. Method (only overwrite if edited vs source)
+                method_changed = j.get("method") != orig_card.get("method")
+                if method_changed:
+                    comp_method = copy.deepcopy(compiled_j.get("method"))
+                    if isinstance(comp_method, dict) and updated_j.get("method") != comp_method:
+                        updated_j["method"] = comp_method
+                        did_change = True
 
-                # 4. Reasons (payload.reasons + judgment.reason_refs)
-                new_j_reasons = [copy.deepcopy(r) for r in comp_reasons if r.get("judgment_ref") == jid]
-                existing_reasons = payload.get("reasons") or []
-                filtered_reasons = [
-                    r for r in existing_reasons
-                    if not (isinstance(r, dict) and r.get("judgment_ref") == jid)
-                ]
-                next_reasons = filtered_reasons + new_j_reasons
-                new_reason_refs = [str(r["id"]) for r in new_j_reasons if r.get("id")]
-                if next_reasons != existing_reasons or (updated_j.get("reason_refs") or []) != new_reason_refs:
-                    payload["reasons"] = next_reasons
-                    updated_j["reason_refs"] = new_reason_refs
-                    did_change = True
+                # 4. Reasons (preserve original IDs & calibration roles unless reasons or method changed,
+                # since reason.component_refs can bind to the judgment's method components)
+                reasons_changed = _normalize_string_list(j.get("reasons")) != _normalize_string_list(orig_card.get("reasons"))
+                if reasons_changed or method_changed:
+                    new_j_reasons = [copy.deepcopy(r) for r in comp_reasons if r.get("judgment_ref") == jid]
+                    existing_reasons = payload.get("reasons") or []
+                    filtered_reasons = [
+                        r for r in existing_reasons
+                        if not (isinstance(r, dict) and r.get("judgment_ref") == jid)
+                    ]
+                    next_reasons = filtered_reasons + new_j_reasons
+                    new_reason_refs = [str(r["id"]) for r in new_j_reasons if r.get("id")]
+                    if next_reasons != existing_reasons or (updated_j.get("reason_refs") or []) != new_reason_refs:
+                        payload["reasons"] = next_reasons
+                        updated_j["reason_refs"] = new_reason_refs
+                        did_change = True
 
-                # 5. Source refs (payload.source_uses for target_kind == "judgment")
-                new_j_uses = [
-                    copy.deepcopy(su) for su in comp_source_uses
-                    if su.get("target_kind") == "judgment" and su.get("target_ref") == jid
-                ]
-                existing_uses = payload.get("source_uses") or []
-                filtered_uses = [
-                    su for su in existing_uses
-                    if not (isinstance(su, dict) and su.get("target_kind") == "judgment" and su.get("target_ref") == jid)
-                ]
-                next_uses = filtered_uses + new_j_uses
-                if next_uses != existing_uses:
-                    payload["source_uses"] = next_uses
-                    did_change = True
+                # 5. Source refs (preserve original source_uses unless edited vs source)
+                if _normalize_string_list(j.get("source_refs")) != _normalize_string_list(orig_card.get("source_refs")):
+                    new_j_uses = [
+                        copy.deepcopy(su) for su in comp_source_uses
+                        if su.get("target_kind") == "judgment" and su.get("target_ref") == jid
+                    ]
+                    existing_uses = payload.get("source_uses") or []
+                    filtered_uses = [
+                        su for su in existing_uses
+                        if not (isinstance(su, dict) and su.get("target_kind") == "judgment" and su.get("target_ref") == jid)
+                    ]
+                    next_uses = filtered_uses + new_j_uses
+                    if next_uses != existing_uses:
+                        payload["source_uses"] = next_uses
+                        did_change = True
 
             # 6. Quotes (non-critical Core 0.6.0 extension kdna.studio.quotes/1)
             if _apply_quotes_extension(updated_j, jid, j.get("quotes")):
@@ -4661,6 +4779,7 @@ def _build_same_work_revision_file(
                 ] + [r_cond]
                 updated_j["boundaries"] = {"state": "provided", "value": [r_boundary]}
                 updated_j["exceptions"] = {"state": "provided", "value": [r_exc]}
+                _reconcile_core_expression_refs(updated_j)
                 did_change = True
 
             if did_change:
@@ -4714,20 +4833,23 @@ def _build_same_work_revision_file(
     rev_tier = session.get("tier") if session.get("tier") in (1, 2, 3) else 1
     if _text(session.get("highest_question")):
         payload["highest_question"] = {"state": "provided", "value": _text(session["highest_question"])}
-    if _text(session.get("asset_boundaries")):
-        payload["boundaries"] = {
-            "state": "provided",
-            "value": [
-                {
-                    "id": "boundary:asset:1",
-                    "effect": "limit",
-                    "statement": _text(session["asset_boundaries"]),
-                    "declared_by": base_actor_id,
-                    "applies_to": {"kind": "asset"},
-                    "exception_refs": [],
-                }
-            ],
-        }
+    if _text(session.get("asset_boundaries")) != orig_asset_boundaries_text:
+        if _text(session.get("asset_boundaries")):
+            payload["boundaries"] = {
+                "state": "provided",
+                "value": [
+                    {
+                        "id": "boundary:asset:1",
+                        "effect": "limit",
+                        "statement": _text(session["asset_boundaries"]),
+                        "declared_by": base_actor_id,
+                        "applies_to": {"kind": "asset"},
+                        "exception_refs": [],
+                    }
+                ],
+            }
+        else:
+            payload["boundaries"] = {"state": "none", "value": None}
     rev_wv = _normalize_string_list(session.get("worldview"))
     rev_vo = _normalize_string_list(session.get("value_order"))
     if rev_wv or rev_vo:

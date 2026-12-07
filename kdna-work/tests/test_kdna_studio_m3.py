@@ -479,3 +479,73 @@ def test_m3_full_field_level_diff_over_8_modified_judgments_no_truncation(tmp_pa
     assert first_item["before"] != first_item["after"]
     assert any(fd["field"] == "statement" for fd in first_item.get("field_diffs") or [])
     assert any(fd["field"] == "boundaries" for fd in first_item.get("field_diffs") or [])
+
+
+def test_m3_lossless_revision_preserves_and_reconciles_core_qualification_refs(tmp_path: Path) -> None:
+    """Real Container 0.6.0 assets (Whitepaper 2.1.0 + exemplars) carry core_expression.qualification_refs
+    pointing at judgment boundary IDs (e.g., boundary:origins). Revising statement-only must preserve
+    original boundary/exception IDs losslessly; editing boundaries or exceptions must reconcile
+    qualification_refs so kdna-core source-pack never fails with READ_CORE_INVALID."""
+    repo_root = Path(__file__).resolve().parents[1]
+    real_assets = [
+        repo_root / "coworker" / "data" / "samples" / "kdna-whitepaper-2.1.0.zh-CN.kdna",
+        repo_root / "tests" / "fixtures" / "native-060-samples" / "kdna-human-writing-system-1.0.1.zh-CN.kdna",
+        repo_root / "tests" / "fixtures" / "native-060-samples" / "kdna-code-review-system-1.0.2.zh-CN.kdna",
+    ]
+    for idx, sample_path in enumerate(real_assets):
+        assert sample_path.is_file(), f"missing in-repo sample fixture: {sample_path}"
+        sub_dir = tmp_path / f"case-{idx}"
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        client, store, library = _build_m3_client(sub_dir)
+        installed = library.install(str(sample_path), source="local")
+        assert installed.get("ok") is True, installed
+        entry = installed["entry"]
+
+        rev_res = client.post(
+            "/v1/kdna/studio/sessions",
+            json={
+                "starting_path": "revise_or_derive",
+                "source_asset_id": entry["asset_id"],
+                "source_asset_version": entry["version"],
+                "revision_mode": "revise",
+            },
+        )
+        assert rev_res.status_code == 200, rev_res.text
+        sess = rev_res.json()["session"]
+        rev_id = sess["draft_id"]
+        j0 = sess["judgments"][0]
+
+        # 1. Statement-only edit preserves original boundary IDs & qualification_refs losslessly
+        p_stmt = client.patch(
+            f"/v1/kdna/studio/sessions/{rev_id}/judgments/{j0['id']}",
+            json={"statement": f"{j0['statement']}（声明修订回归）"},
+        )
+        assert p_stmt.status_code == 200, p_stmt.text
+        prev1 = client.post(f"/v1/kdna/studio/sessions/{rev_id}/preview-kdna", json={})
+        assert prev1.status_code == 200, f"{sample_path.name} stmt-edit failed: {prev1.text}"
+        assert prev1.json().get("ok") is True
+
+        # 2. Boundary edit replaces boundary IDs and reconciles core_expression.qualification_refs
+        p_bnd = client.patch(
+            f"/v1/kdna/studio/sessions/{rev_id}/judgments/{j0['id']}",
+            json={"boundaries": f"{j0.get('boundaries') or '默认边界'}（边界修订回归）"},
+        )
+        assert p_bnd.status_code == 200, p_bnd.text
+        prev2 = client.post(f"/v1/kdna/studio/sessions/{rev_id}/preview-kdna", json={})
+        assert prev2.status_code == 200, f"{sample_path.name} boundary-edit failed: {prev2.text}"
+        assert prev2.json().get("ok") is True
+
+        # 3. Exception edit on a judgment carrying conditional exceptions succeeds cleanly
+        je = next((x for x in sess["judgments"] if x.get("exceptions")), None)
+        if je is not None:
+            updated_excs = list(je["exceptions"])
+            updated_excs[0] = {**updated_excs[0], "statement": f"{updated_excs[0].get('statement') or '例外'}（例外修订回归）"}
+            p_exc = client.patch(
+                f"/v1/kdna/studio/sessions/{rev_id}/judgments/{je['id']}",
+                json={"exceptions": updated_excs},
+            )
+            assert p_exc.status_code == 200, p_exc.text
+            prev3 = client.post(f"/v1/kdna/studio/sessions/{rev_id}/preview-kdna", json={})
+            assert prev3.status_code == 200, f"{sample_path.name} exception-edit failed: {prev3.text}"
+            assert prev3.json().get("ok") is True
+
