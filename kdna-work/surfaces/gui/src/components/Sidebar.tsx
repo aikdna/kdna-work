@@ -764,7 +764,6 @@ export function Sidebar(props: Props) {
         onClick={() => {
           if (!editing) props.onSelectSession(s.session_id, s.workspace, s.agent);
         }}
-        title={editing ? undefined : title}
       >
         {editing ? (
           <input
@@ -789,7 +788,7 @@ export function Sidebar(props: Props) {
               }
             >
               {s.pinned && <Icon name="pin" size={11} className="text-faint shrink-0" />}
-              <span className="truncate">{title}</span>
+              <span className="truncate" title={rowMenu?.id === s.session_id ? undefined : title}>{title}</span>
             </span>
             <span
               className={
@@ -829,7 +828,6 @@ export function Sidebar(props: Props) {
             ? "bg-ink/[0.055]"
             : "hover:bg-paper")
         }
-        title={editing ? undefined : title}
         onClick={() => {
           if (!editing) props.onSelectSession(s.session_id, s.workspace, s.agent);
         }}
@@ -852,7 +850,10 @@ export function Sidebar(props: Props) {
           />
         ) : (
           <>
-            <span className="min-w-0 flex-1 block truncate text-body font-medium">
+            <span
+              className="min-w-0 flex-1 block truncate text-body font-medium"
+              title={rowMenu?.id === s.session_id ? undefined : title}
+            >
               {title}
             </span>
             <span

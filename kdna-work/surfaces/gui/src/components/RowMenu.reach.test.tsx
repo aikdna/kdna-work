@@ -100,3 +100,27 @@ it("keeps the shared menu inside the viewport near either edge", async () => {
   const menu = rowMenuFromAnchor("file", anchor);
   expect(menu.left).toBeGreaterThanOrEqual(8); expect(menu.top).toBeGreaterThanOrEqual(8);
 });
+
+it("portals RowMenuPanel into document.body so an ancestor row's title tooltip never leaks onto the menu", () => {
+  render(
+    <div className="group" title="很长的会话标题不应该在菜单打开时盖住选项" data-testid="titled-row">
+      <RowKebab open={true} label="row actions" testId="kebab-portal" onToggle={() => {}} onOpenAt={() => {}}>
+        <RowMenuPanel top={40} left={40} testId="portal-panel" onClose={() => {}}>
+          <button type="button" role="menuitem" data-testid="portal-item">归档</button>
+        </RowMenuPanel>
+      </RowKebab>
+    </div>,
+  );
+  const panel = screen.getByTestId("portal-panel");
+  const row = screen.getByTestId("titled-row");
+  // Portal mounts directly under document.body, completely outside the titled row.
+  expect(row.contains(panel)).toBe(false);
+  expect(panel.parentElement).toBe(document.body);
+  expect(panel.closest("[title]")).toBeNull();
+  // Backdrop immediately before panel also has no titled ancestor.
+  const backdrop = panel.previousElementSibling as HTMLElement | null;
+  expect(backdrop).toBeTruthy();
+  expect(backdrop?.closest("[title]")).toBeNull();
+  // Trigger button suppresses its own title while open.
+  expect(screen.getByTestId("kebab-portal").getAttribute("title")).toBeNull();
+});

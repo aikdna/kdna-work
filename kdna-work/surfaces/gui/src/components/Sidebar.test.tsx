@@ -654,3 +654,52 @@ it.each(["flat", "grouped"])("keeps a named deletion error outside the closed me
     else delete (HTMLElement.prototype as any).scrollIntoView;
   }
 });
+
+it.each(["flat", "grouped"] as const)("does not leak session title tooltip onto the open ⋮ row menu (%s)", async layout => {
+  const longTitle = "新媒体/内容创作写作课：深度调研 + 8-12 讲课程开发（含练习册与讲师手册）";
+  stubFetch([
+    { match: "/v1/personas", json: PERSONAS },
+    { match: "/v1/settings", json: { nav_layout: layout } },
+    { match: "/v1/settings/nav-layout", method: "POST", json: { ok: true, nav_layout: layout } },
+  ]);
+  render(
+    <Sidebar
+      {...baseProps}
+      sessions={[
+        {
+          session_id: "s-long-1",
+          title: longTitle,
+          workspace: "/tmp/s1",
+          agent: "cowork",
+          model: "m",
+          mode: "interactive",
+          messages: 2,
+          updated_at: "2026-12-07T10:00:00Z",
+        },
+      ]}
+    />,
+  );
+  if (layout === "grouped") {
+    const control = await screen.findByLabelText("分组和筛选会话");
+    fireEvent.click(control);
+    fireEvent.click(await screen.findByText("按人格"));
+    fireEvent.click(control);
+    await screen.findByText("Ops");
+  }
+  const titleSpan = await screen.findByText(longTitle);
+  const row = titleSpan.closest(".group") as HTMLElement;
+  expect(row).toBeTruthy();
+  // Outer row container must NOT carry title (otherwise descendant hover inherits it).
+  expect(row.getAttribute("title")).toBeNull();
+  // Before opening the menu, hovering the truncated title span still shows the full title.
+  expect(titleSpan.getAttribute("title")).toBe(longTitle);
+
+  fireEvent.click(row.querySelector('[data-testid="row-menu"]')!);
+  const menu = await screen.findByRole("menu");
+  // Menu portals into document.body with zero titled ancestor.
+  expect(row.contains(menu)).toBe(false);
+  expect(menu.closest("[title]")).toBeNull();
+  expect(screen.getByTestId("row-menu-archive").closest("[title]")).toBeNull();
+  // While open, the row title span also suppresses its tooltip so no floating title box appears.
+  expect(titleSpan.getAttribute("title")).toBeNull();
+});
