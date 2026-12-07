@@ -703,3 +703,50 @@ it.each(["flat", "grouped"] as const)("does not leak session title tooltip onto 
   // While open, the row title span also suppresses its tooltip so no floating title box appears.
   expect(titleSpan.getAttribute("title")).toBeNull();
 });
+
+it("shows current version in the bottom-left account menu and surfaces a red dot when an update is available", async () => {
+  const { setAvailableUpdate } = await import("../updates");
+  const openUpdateCenter = vi.fn();
+  stubFetch([{ match: "/v1/personas", json: PERSONAS }]);
+  (globalThis as any).__KDNAWORK_UPDATER__ = {
+    channel: async () => ({ version: "0.1.8", channel: "stable", feed_url: "https://updates.example.test/work/latest.json" }),
+  };
+  try {
+    setAvailableUpdate(null);
+    render(<Sidebar {...baseProps} onOpenUpdateCenter={openUpdateCenter} />);
+
+    // No update yet: no red dot on the account button
+    expect(screen.queryByTestId("account-update-dot")).toBeNull();
+    fireEvent.click(await screen.findByTestId("account-row"));
+    const versionBtn = await screen.findByTestId("account-menu-version");
+    expect(versionBtn.textContent).toContain("当前版本 0.1.8");
+    expect(screen.queryByTestId("account-menu-update-badge")).toBeNull();
+
+    // Clicking the version row opens Update Center
+    fireEvent.click(versionBtn);
+    expect(openUpdateCenter).toHaveBeenCalledTimes(1);
+
+    // Announce an available update -> red dot appears on account button & badge appears inside menu
+    await waitFor(() => {
+      setAvailableUpdate({
+        version: "0.1.9",
+        channel: "stable",
+        feed_url: "https://updates.example.test/work/latest.json",
+      });
+      expect(screen.getByTestId("account-update-dot")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("account-row"));
+    expect(screen.getByTestId("account-menu-version").textContent).toContain("当前版本 0.1.8");
+    expect(screen.getByTestId("account-menu-update-badge").textContent).toContain("可更新 0.1.9");
+
+    // Clearing available update removes both red dot and badge
+    await waitFor(() => {
+      setAvailableUpdate(null);
+      expect(screen.queryByTestId("account-update-dot")).toBeNull();
+      expect(screen.queryByTestId("account-menu-update-badge")).toBeNull();
+    });
+  } finally {
+    setAvailableUpdate(null);
+    delete (globalThis as any).__KDNAWORK_UPDATER__;
+  }
+});

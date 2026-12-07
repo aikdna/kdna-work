@@ -936,6 +936,9 @@ export const zh = {
     // 更新中心（新版本不再只靠 Tauri 自己的横幅报告，用户有一个能主动问"我是不是最新版"的地方）。
     notificationsMenuAria: "通知：收件箱和更新中心",
     updateCenter: "更新中心",
+    appVersion: "当前版本 {{version}}",
+    updateAvailableShort: "可更新 {{version}}",
+    updateAvailableBadge: "发现新版本 {{version}}，点击查看更新",
     newTaskShortcut: "新建任务快捷键",
     automations: "自动化",
     kdnaAssets: "KDNA 资产",

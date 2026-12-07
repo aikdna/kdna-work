@@ -4,6 +4,12 @@
 
 import { createTauriChannel, resolveTauriInvoke, resolveTauriListen } from "./tauriBridge";
 
+declare const __KDNAWORK_APP_VERSION__: string;
+
+/** Compile-time package version used as fallback when desktop updater channel info is unavailable. */
+export const FALLBACK_APP_VERSION: string =
+  typeof __KDNAWORK_APP_VERSION__ === "string" ? __KDNAWORK_APP_VERSION__ : "";
+
 export type UpdateInfo = {
   version: string;
   date?: string | null;
@@ -97,6 +103,7 @@ export async function checkForUpdateResult(): Promise<UpdateCheckResult> {
     const info: UpdateInfo | null = injected?.check
       ? await injected.check()
       : await fn!<UpdateInfo | null>("check_for_update");
+    setAvailableUpdate(info);
     return info ? { status: "available", info } : { status: "latest" };
   } catch (e) {
     const message = errorMessage(e);
@@ -125,7 +132,30 @@ export async function currentUpdateChannelResult(): Promise<UpdateChannelInfo | 
   return currentUpdateChannel();
 }
 
-// All three desktop entry points observe the same installation, including after navigation.
+// All desktop entry points (UpdateBanner, UpdateCenter, Sidebar version row) observe the same
+// available update + installation state, including after navigation.
+let availableUpdate: UpdateInfo | null = null;
+const availableUpdateListeners = new Set<() => void>();
+
+export const getAvailableUpdate = (): UpdateInfo | null => availableUpdate;
+
+export function setAvailableUpdate(next: UpdateInfo | null): void {
+  if (
+    availableUpdate?.version === next?.version &&
+    availableUpdate?.channel === next?.channel &&
+    availableUpdate?.feed_url === next?.feed_url
+  ) {
+    return;
+  }
+  availableUpdate = next;
+  availableUpdateListeners.forEach((listener) => listener());
+}
+
+export function subscribeAvailableUpdate(listener: () => void): () => void {
+  availableUpdateListeners.add(listener);
+  return () => { availableUpdateListeners.delete(listener); };
+}
+
 let installation: UpdateInstallation = { phase: "idle" };
 const installationListeners = new Set<() => void>();
 
@@ -161,6 +191,7 @@ export async function startUpdateInstallation(version: string): Promise<void> {
     };
     const outcome: unknown = await fn("apply_update", { progress });
     const phase = outcome === "restarting" || outcome === "up_to_date" ? outcome : "failed";
+    if (phase === "up_to_date") setAvailableUpdate(null);
     setInstallation({ phase, version });
   } catch {
     setInstallation({ phase: "failed", version });
@@ -177,7 +208,10 @@ export function listenUpdater(
   },
 ): () => void {
   const cleanups = [
-    handlers.onUpdateAvailable && listen("updater:update-available", handlers.onUpdateAvailable),
+    listen("updater:update-available", (info: UpdateInfo) => {
+      if (info && typeof info.version === "string") setAvailableUpdate(info);
+      handlers.onUpdateAvailable?.(info);
+    }),
     handlers.onError && listen("updater:error", (e) => handlers.onError?.(errorMessage(e))),
   ];
   return () => cleanups.forEach((c) => c?.());

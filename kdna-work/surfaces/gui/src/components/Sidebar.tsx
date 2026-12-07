@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { KdnaNavigationView } from "./KdnaNavigationModel";
 import {
@@ -40,6 +40,14 @@ import { baseName } from "../paths";
 import { showPersonas } from "../flags";
 import { displaySessionTitle } from "../humanize";
 import { SidebarActivity } from "./SidebarActivity";
+import {
+  currentUpdateChannelResult,
+  FALLBACK_APP_VERSION,
+  getAvailableUpdate,
+  listenUpdater,
+  subscribeAvailableUpdate,
+} from "../updates";
+import { useUpdateInstallation } from "./UpdateInstallControls";
 import {
   KDNA_CLOSE_RECENT_EVENT,
   KDNA_READER_STATE_EVENT,
@@ -400,6 +408,31 @@ export function Sidebar(props: Props) {
   );
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [appMenuOpen, setAppMenuOpen] = useState(false);
+  const [runtimeVersion, setRuntimeVersion] = useState("");
+  const availableUpdate = useSyncExternalStore(
+    subscribeAvailableUpdate,
+    getAvailableUpdate,
+    getAvailableUpdate,
+  );
+  const updateInstallation = useUpdateInstallation();
+  const appVersion = runtimeVersion || FALLBACK_APP_VERSION;
+  const hasPendingUpdate = Boolean(
+    availableUpdate &&
+    !(updateInstallation.phase === "up_to_date" && updateInstallation.version === availableUpdate.version),
+  );
+  useEffect(() => {
+    let live = true;
+    currentUpdateChannelResult()
+      .then((info) => {
+        if (live && info?.version) setRuntimeVersion(info.version);
+      })
+      .catch(() => {});
+    const unlisten = listenUpdater({});
+    return () => {
+      live = false;
+      unlisten();
+    };
+  }, []);
   const [accountActionError, setAccountActionError] = useState("");
   const [signingOut, setSigningOut] = useState(false);
   // B3: the rail's project band. ONE fetch, ONE derivation for both views — see
@@ -594,19 +627,21 @@ export function Sidebar(props: Props) {
     onClick: () => void,
     active?: boolean,
     trailing?: ReactNode,
+    testId?: string,
   ) => (
     <button
       className={
         "w-full flex items-center gap-2.5 px-3 py-1.5 text-body text-left " +
         (active ? "text-ink bg-paper" : "hover:bg-paper")
       }
+      data-testid={testId}
       onClick={() => {
         setAppMenuOpen(false);
         onClick();
       }}
     >
       <Icon name={icon} size={15} className="shrink-0 text-muted" />
-      <span className="flex-1">{label}</span>
+      <span className="flex-1 truncate">{label}</span>
       {/* aria-hidden: the badge/shortcut must not leak into the accessible name (the old
           Inbox row's name-includes-the-badge-count nuisance, not repeated). */}
       {trailing != null && <span aria-hidden>{trailing}</span>}
@@ -1734,6 +1769,23 @@ export function Sidebar(props: Props) {
                   <span className="text-caption text-faint">⌘ ,</span>,
                 )}
                 {props.onOpenMemory && appMenuItem("sparkle", t("shell.settingsMemory"), props.onOpenMemory, false)}
+                <div className="h-px bg-line my-1 mx-2" />
+                {appMenuItem(
+                  "download",
+                  appVersion ? t("shell.appVersion", { version: appVersion }) : t("shell.updateCenter"),
+                  props.onOpenUpdateCenter,
+                  props.updateCenterActive,
+                  hasPendingUpdate ? (
+                    <span
+                      className="inline-flex items-center gap-1.5 text-caption text-danger font-medium shrink-0"
+                      data-testid="account-menu-update-badge"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-danger shrink-0" aria-hidden />
+                      <span>{t("shell.updateAvailableShort", { version: availableUpdate!.version })}</span>
+                    </span>
+                  ) : undefined,
+                  "account-menu-version",
+                )}
                 {wallSignedIn && (
                   <>
                     <div className="h-px bg-line my-1 mx-2" />
@@ -1787,6 +1839,14 @@ export function Sidebar(props: Props) {
               />
             )}
             <span className="flex-1" />
+            {hasPendingUpdate && (
+              <span
+                className="w-2 h-2 rounded-full bg-danger shrink-0"
+                data-testid="account-update-dot"
+                title={t("shell.updateAvailableBadge", { version: availableUpdate!.version })}
+                aria-label={t("shell.updateAvailableBadge", { version: availableUpdate!.version })}
+              />
+            )}
             <Icon
               name="chevronDown"
               size={14}

@@ -940,6 +940,9 @@ export const en = {
     // Tauri banner, which only speaks when a release already exists.
     notificationsMenuAria: "Notifications: Inbox and Update center",
     updateCenter: "Update center",
+    appVersion: "Version {{version}}",
+    updateAvailableShort: "Update {{version}}",
+    updateAvailableBadge: "Version {{version}} is available — open Update center",
     newTaskShortcut: "New task shortcut",
     automations: "Automations",
     kdnaAssets: "KDNA assets",
