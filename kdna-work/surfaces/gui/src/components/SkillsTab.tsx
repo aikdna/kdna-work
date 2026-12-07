@@ -415,7 +415,7 @@ export function SkillsTab({
         {listReady && !loading && !readError && rows.length === 0 && !editor ? (
           <div className="py-10 px-6 flex flex-col items-center text-center gap-3">
             <span className="page-empty-stage-icon" aria-hidden="true">
-              <Icon name="book" size={20} />
+              <Icon name="wrench" size={20} />
             </span>
             <p className="text-body text-muted max-w-md">
               {t("skills.emptyPre")}<b>{t("skills.add")}</b>{t("skills.emptyPost")}

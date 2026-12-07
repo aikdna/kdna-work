@@ -482,18 +482,6 @@ def test_kdna_routes_empty_model_returns_no_llm_configured(tmp_path, monkeypatch
     try:
         client = TestClient(create_app(manager))
 
-        extract_res = client.post(
-            "/v1/kdna/create/extract",
-            json={
-                "intent": "提炼写作判断",
-                "materials": [{"source": "obsidian", "title": "笔记1", "content": "不要空话套话，先给结论。"}],
-            },
-        )
-        assert extract_res.status_code == 200
-        extract_body = extract_res.json()
-        assert extract_body["ok"] is False
-        assert extract_body["error"] == "no_llm_configured"
-
         draft_res = client.post("/v1/kdna/create/draft", json={"intent": "团队代码评审标准"})
         assert draft_res.status_code == 200
         draft_body = draft_res.json()
@@ -501,28 +489,23 @@ def test_kdna_routes_empty_model_returns_no_llm_configured(tmp_path, monkeypatch
         assert draft_body["source"] == "template"
         assert "no LLM configured" in draft_body.get("note", "")
 
-        start_res = client.post(
-            "/v1/kdna/interview/start",
-            json={
-                "intent": "代码评审标准",
-                "materials": [{"title": "笔记1"}],
-                "candidates": [{"kind": "axiom", "statement": "先看正确性再看风格"}],
-            },
+        create_res = client.post(
+            "/v1/kdna/studio/sessions",
+            json={"starting_path": "interview", "language": "zh", "domain": "代码评审"},
         )
-        assert start_res.status_code == 200
-        start_body = start_res.json()
-        assert start_body["ok"] is True
-        assert start_body["question_source"] == "template"
+        assert create_res.status_code == 200
+        create_body = create_res.json()
+        assert create_body["ok"] is True
+        draft_id = create_body["session"]["draft_id"]
 
-        ans_res = client.post(
-            "/v1/kdna/interview/answer",
-            json={"session_id": start_body["session_id"], "answer": "在所有后端 PR 中都适用"},
+        turn_res = client.post(
+            f"/v1/kdna/studio/sessions/{draft_id}/turn",
+            json={"message": "先看正确性再看代码风格"},
         )
-        assert ans_res.status_code == 200
-        ans_body = ans_res.json()
-        assert ans_body["ok"] is True
-        assert ans_body["question_source"] == "template"
-        assert ans_body["candidates"][0]["applies_when"] == "在所有后端 PR 中都适用"
+        assert turn_res.status_code == 200
+        turn_body = turn_res.json()
+        assert turn_body["ok"] is False
+        assert turn_body["error"] == "no_llm_configured"
 
         assert provider.called == 0
     finally:

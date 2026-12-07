@@ -49,12 +49,16 @@ const SAMPLE_SESSION = {
   updated_at: "2026-12-03T02:20:00Z",
 };
 
-describe("KdnaWorkspace Creation Studio Home, 6 Paths, Persistence & Seed Handoff", () => {
-  it("renders all 6 clean starting paths without any Soul manual form and loads persistent drafts across reloads", async () => {
+describe("KdnaWorkspace Two-Step Creation Card, Combinable Channels, Persistence & Voice Cleanup", () => {
+  it("renders two-step minimalist creation card with zero ghost draft, 4 combinable channels in Step 2, and resumes persisted drafts", async () => {
+    const postCalls: unknown[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
         const method = (init?.method || "GET").toUpperCase();
+        if (String(url).endsWith("/v1/kdna/studio/sessions") && method === "POST") {
+          postCalls.push(JSON.parse(String(init?.body)));
+        }
         if (String(url).endsWith("/v1/kdna/studio/sessions") && method === "GET") {
           return {
             ok: true,
@@ -84,19 +88,28 @@ describe("KdnaWorkspace Creation Studio Home, 6 Paths, Persistence & Seed Handof
 
     render(<KdnaWorkspace active assetRequest={{ key: 1, view: "create" }} />);
 
-    // All 6 starting paths exist
-    expect(await screen.findByTestId("kdna-start-interview")).toBeTruthy();
-    expect(screen.getByTestId("kdna-start-materials")).toBeTruthy();
-    expect(screen.getByTestId("kdna-start-data_interview")).toBeTruthy();
-    expect(screen.getByTestId("kdna-start-research")).toBeTruthy();
-    expect(screen.getByTestId("kdna-start-work_records")).toBeTruthy();
-    expect(screen.getByTestId("kdna-start-revise_or_derive")).toBeTruthy();
+    // Step 1 renders title + domain presets and creates ZERO ghost drafts
+    expect(await screen.findByTestId("kdna-create-step1")).toBeTruthy();
+    expect(screen.getByTestId("kdna-step1-title")).toBeTruthy();
+    expect(screen.getByTestId("kdna-step1-domain")).toBeTruthy();
+    expect(postCalls).toHaveLength(0);
 
-    // No retired stub personal/example cards
+    // No retired stub personal/example cards or 6-card maze
     expect(screen.queryByTestId("kdna-start-personal")).toBeNull();
     expect(screen.queryByTestId("kdna-example-start")).toBeNull();
+    expect(screen.queryByTestId("kdna-start-interview")).toBeNull();
 
-    // Persisted draft shows up and resumes into Split-Pane Studio
+    // Advance to Step 2 and verify all 4 combinable channels
+    fireEvent.click(screen.getByTestId("kdna-step1-next"));
+    expect(await screen.findByTestId("kdna-create-step2")).toBeTruthy();
+    expect(screen.getByTestId("kdna-channel-interview")).toBeTruthy();
+    expect(screen.getByTestId("kdna-channel-ideas")).toBeTruthy();
+    expect(screen.getByTestId("kdna-channel-materials")).toBeTruthy();
+    expect(screen.getByTestId("kdna-channel-revise")).toBeTruthy();
+    expect(postCalls).toHaveLength(0);
+
+    // Return to Step 1 and resume persisted draft into Split-Pane Studio
+    fireEvent.click(screen.getByTestId("kdna-step2-edit-meta"));
     const draftRow = await screen.findByTestId("kdna-draft-row-draft-persisted-1");
     expect(draftRow.textContent).toContain("代码评审标准草稿");
     fireEvent.click(screen.getByTestId("kdna-resume"));
@@ -137,8 +150,8 @@ describe("KdnaWorkspace Creation Studio Home, 6 Paths, Persistence & Seed Handof
     );
 
     render(<KdnaWorkspace active assetRequest={{ key: 1, view: "create" }} />);
-    fireEvent.click(await screen.findByTestId("kdna-start-interview"));
-    fireEvent.click(screen.getByTestId("kdna-start-blank-interview"));
+    fireEvent.click(await screen.findByTestId("kdna-step1-next"));
+    fireEvent.click(screen.getByTestId("kdna-create-submit"));
 
     expect(await screen.findByTestId("kdna-studio")).toBeTruthy();
     expect(postCalls[0]).toMatchObject({
@@ -190,10 +203,12 @@ describe("KdnaWorkspace Creation Studio Home, 6 Paths, Persistence & Seed Handof
     );
 
     render(<KdnaWorkspace active assetRequest={{ key: 1, view: "create" }} />);
-    fireEvent.click(await screen.findByTestId("kdna-start-work_records"));
+    fireEvent.click(await screen.findByTestId("kdna-step1-next"));
+    fireEvent.click(screen.getByTestId("kdna-channel-ideas"));
+    fireEvent.click(screen.getByTestId("kdna-channel-interview"));
     const row = await screen.findByTestId("kdna-work-session-sess-work-1");
     fireEvent.click(row);
-    fireEvent.click(screen.getByTestId("kdna-work-records-submit"));
+    fireEvent.click(screen.getByTestId("kdna-create-submit"));
 
     expect(await screen.findByTestId("kdna-studio")).toBeTruthy();
     expect(fromSessionBodies).toEqual([expect.objectContaining({ session_ids: ["sess-work-1"] })]);
@@ -258,7 +273,8 @@ describe("KdnaWorkspace Creation Studio Home, 6 Paths, Persistence & Seed Handof
     );
 
     render(<KdnaWorkspace active assetRequest={{ key: 1, view: "create" }} />);
-    fireEvent.click(await screen.findByTestId("kdna-start-revise_or_derive"));
+    fireEvent.click(await screen.findByTestId("kdna-step1-next"));
+    fireEvent.click(screen.getByTestId("kdna-channel-revise"));
 
     // Online-licensed asset is excluded with explicit notice inside the revise/derive picker
     const picker = await screen.findByTestId("kdna-revise-derive-picker");
@@ -324,5 +340,78 @@ describe("KdnaWorkspace Creation Studio Home, 6 Paths, Persistence & Seed Handof
       domain: "产品设计",
       note_items: seed.noteItems,
     });
+  });
+
+  it("prompts to save spoken utterances to local Notes before deleting a draft with voice messages", async () => {
+    const deleteCalls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = (init?.method || "GET").toUpperCase();
+        const u = String(url);
+        if (u.endsWith("/v1/kdna/studio/sessions") && method === "GET") {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              sessions: [
+                {
+                  draft_id: "draft-voice-1",
+                  starting_path: "interview",
+                  epistemic_mode: "interview",
+                  title: "语音访谈草稿",
+                  judgment_count: 0,
+                  adopted_count: 0,
+                  material_count: 0,
+                  has_voice_messages: true,
+                  voice_message_count: 1,
+                  updated_at: "2026-12-03T02:20:00Z",
+                },
+              ],
+            }),
+          };
+        }
+        if (u.endsWith("/v1/kdna/studio/sessions/draft-voice-1") && method === "GET") {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              session: {
+                ...SAMPLE_SESSION,
+                draft_id: "draft-voice-1",
+                title: "语音访谈草稿",
+                messages: [
+                  {
+                    id: "mv-1",
+                    role: "user",
+                    text: "口述核心观点：先对齐边界再做排期。",
+                    audio_id: "aud-1",
+                    audio_ext: "m4a",
+                    audio_duration_ms: 5100,
+                  },
+                ],
+              },
+            }),
+          };
+        }
+        if (u.endsWith("/v1/kdna/studio/sessions/draft-voice-1") && method === "DELETE") {
+          deleteCalls.push(u);
+          return { ok: true, json: async () => ({ ok: true }) };
+        }
+        return { ok: true, json: async () => ({ ok: true, assets: [] }) };
+      }),
+    );
+
+    render(<KdnaWorkspace active assetRequest={{ key: 1, view: "create" }} />);
+    await screen.findByTestId("kdna-draft-row-draft-voice-1");
+    fireEvent.click(screen.getByTestId("kdna-delete-draft-draft-voice-1"));
+
+    // Proactive modal appears instead of silent deletion
+    expect(await screen.findByTestId("kdna-voice-delete-modal")).toBeTruthy();
+    expect(deleteCalls).toHaveLength(0);
+
+    fireEvent.click(screen.getByTestId("kdna-voice-delete-save-btn"));
+    await waitFor(() => expect(deleteCalls).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId("kdna-voice-delete-modal")).toBeNull());
   });
 });

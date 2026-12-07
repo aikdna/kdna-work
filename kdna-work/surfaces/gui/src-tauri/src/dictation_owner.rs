@@ -47,6 +47,14 @@ impl DictationOwner {
         if self.phase != "ready" || id != self.sequence { return Err("Voice input result changed.".into()); }
         self.acknowledged = Some((owner.to_owned(), id)); self.owner = None; self.result = None; Ok(())
     }
+    pub fn finish_direct(&mut self, owner: &str) -> Result<(), String> {
+        self.check(owner)?;
+        if self.phase != "transcribing" { return Err("Voice input is not transcribing.".into()); }
+        self.acknowledged = Some((owner.to_owned(), self.sequence));
+        self.owner = None;
+        self.result = None;
+        Ok(())
+    }
     pub fn cancel(&mut self, owner: &str) -> Result<(), String> {
         self.check(owner)?;
         // Neither microphone setup nor Whisper is cancellable in the existing native API.

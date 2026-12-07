@@ -627,4 +627,118 @@ describe("KdnaRealSavePanel", () => {
     const warning = screen.getByTestId("kdna-offline-password-warning");
     expect(warning.textContent).toContain("密码仅用于本地加密，AIKDNA 永不保存也无法找回，请妥善记录。");
   });
+
+  it("enables both explicit withdrawal and replacementEditors in Studio same-work revision mode (P0-1)", async () => {
+    const read = vi.spyOn(libraryApi, "libraryNativeRead").mockResolvedValue({
+      ok: true,
+      catalog: [
+        { judgment_id: "j:keep", focus: "闭馆时如何归还？" },
+        { judgment_id: "j:old", focus: "旧版过时规则" },
+      ],
+    });
+    const onPublishStudio = vi.fn(async () => ({
+      ok: true,
+      asset_id: "asset:work:rev-test",
+      version: "1.0.1",
+      file: "assets/asset.work.rev-test@1.0.1.kdna",
+      sha256: "f".repeat(64),
+      entry: { ...entry, asset_id: "asset:work:rev-test", version: "1.0.1" },
+    }));
+    const studioDraft = {
+      draft_id: "draft-rev-1",
+      title: "场馆归还规则",
+      summary: "场馆借还判断",
+      domain: "运营",
+      starting_path: "revise_or_derive" as const,
+      epistemic_mode: "works" as const,
+      keywords: [],
+      worldview: [],
+      value_order: [],
+      materials: [],
+      sources: [],
+      research_authorized: false,
+      research_plan: null,
+      source_asset: {
+        asset_id: "asset:work:rev-test",
+        version: "1.0.0",
+        title: "场馆归还规则",
+        mode: "revise" as const,
+        next_version: "1.0.1",
+      },
+      messages: [],
+      pending_question_card: null,
+      published_asset: null,
+      updated_at: "2026-12-03T00:00:00Z",
+      judgments: [
+        {
+          id: "j:keep",
+          focus: "闭馆时如何归还？",
+          statement: "当日 17:00 前归还。",
+          form: "rule",
+          reasons: [],
+          applies_when: "现场归还",
+          boundaries: "",
+          exceptions: [],
+          misuse: [],
+          source_refs: [],
+          quotes: [],
+          quote_verified: true,
+          adoption: "personal" as const,
+        },
+      ],
+    };
+
+    render(
+      <KdnaRealSavePanel
+        studioDraft={studioDraft as never}
+        diffSummary={{
+          base_asset_id: "asset:work:rev-test",
+          base_version: "1.0.0",
+          target_version: "1.0.1",
+          added: [],
+          modified: [{ id: "j:keep", focus: "闭馆时如何归还？" }],
+          withdrawn: [],
+          unchanged_count: 1,
+          summary_lines: ["修订了场馆归还规则的例外替代限制"],
+        }}
+        onPublishStudio={onPublishStudio}
+        onReadReal={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    // Explicit withdrawal picker is enabled in Studio revision mode
+    expect(screen.getByTestId("kdna-studio-revision-withdrawal")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("kdna-withdrawal-open-btn"));
+    const withdrawBox = await screen.findByRole("checkbox", { name: /旧版过时规则/ });
+    expect(read).toHaveBeenCalledWith({ asset_id: "asset:work:rev-test", version: "1.0.0", mode: "catalog" });
+    fireEvent.click(withdrawBox);
+    fireEvent.click(screen.getByRole("checkbox", { name: /确认从新版本撤回/ }));
+
+    // Confirm diff review checkbox for same-work revision
+    fireEvent.click(screen.getByTestId("kdna-save-diff-confirm"));
+
+    // replacementEditors is also enabled for rule judgments in Studio revision mode
+    fireEvent.click(screen.getByText("添加替代限制"));
+    fireEvent.change(screen.getByLabelText("判断的适用范围"), { target: { value: "适用于现场归还，含临时闭馆。" } });
+    fireEvent.change(screen.getByLabelText("何时触发例外"), { target: { value: "临时闭馆" } });
+    fireEvent.change(screen.getByLabelText("通常限制"), { target: { value: "当日 17:00 前归还" } });
+    fireEvent.change(screen.getByLabelText("例外时采用的限制"), { target: { value: "次开放日 17:00 前归还" } });
+
+    fireEvent.click(screen.getByTestId("kdna-save-confirm"));
+    await waitFor(() => expect(onPublishStudio).toHaveBeenCalledTimes(1));
+    expect(onPublishStudio).toHaveBeenCalledWith(
+      expect.objectContaining({
+        withdrawn_judgment_ids: ["j:old"],
+        replacement_limits: {
+          "j:keep": {
+            scope: "适用于现场归还，含临时闭馆。",
+            trigger: "临时闭馆",
+            limit: "当日 17:00 前归还",
+            replacement: "次开放日 17:00 前归还",
+          },
+        },
+      }),
+    );
+  });
 });

@@ -14,6 +14,7 @@ import type {
   StudioMaterialItem,
   StudioMessage,
   StudioPreviewDiagnostic,
+  StudioProbeCoverage,
   StudioPublishedAsset,
   StudioQuestionCard,
   StudioResearchPlan,
@@ -421,6 +422,50 @@ export function normalizeToolEvent(raw: unknown): StudioToolEvent | null {
   };
 }
 
+export const CREATION_DOMAIN_PRESETS = [
+  { id: "writing", zh: "内容写作", en: "Writing" },
+  { id: "engineering", zh: "软件工程", en: "Software Engineering" },
+  { id: "product", zh: "产品设计", en: "Product & Design" },
+  { id: "management", zh: "团队管理", en: "Management" },
+  { id: "taste", zh: "审美品味", en: "Taste & Craft" },
+  { id: "research", zh: "行业研究", en: "Research & Analysis" },
+] as const;
+
+export function normalizeProbeCoverage(raw: unknown): StudioProbeCoverage | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const dimsRaw = Array.isArray(r.dimensions) ? r.dimensions : [];
+  const dimensions = dimsRaw
+    .filter((d): d is Record<string, unknown> => Boolean(d && typeof d === "object"))
+    .map((d) => ({
+      id: asString(d.id),
+      label_zh: asString(d.label_zh || d.id),
+      label_en: asString(d.label_en || d.id),
+      covered: Boolean(d.covered),
+      covered_count: typeof d.covered_count === "number" ? d.covered_count : 0,
+      total_count: typeof d.total_count === "number" ? d.total_count : 0,
+    }))
+    .filter((d) => Boolean(d.id));
+  const npRaw = r.next_probe && typeof r.next_probe === "object" ? (r.next_probe as Record<string, unknown>) : null;
+  const next_probe = npRaw && asString(npRaw.dimension)
+    ? {
+        dimension: asString(npRaw.dimension),
+        label_zh: asString(npRaw.label_zh || npRaw.dimension),
+        label_en: asString(npRaw.label_en || npRaw.dimension),
+        target_judgment_id: asString(npRaw.target_judgment_id).trim() || null,
+        target_focus: asString(npRaw.target_focus).trim() || null,
+        prompt_hint_zh: asString(npRaw.prompt_hint_zh).trim() || undefined,
+        prompt_hint_en: asString(npRaw.prompt_hint_en).trim() || undefined,
+      }
+    : null;
+  return {
+    dimensions,
+    covered_count: typeof r.covered_count === "number" ? r.covered_count : dimensions.filter((d) => d.covered).length,
+    total_dimensions: typeof r.total_dimensions === "number" ? r.total_dimensions : Math.max(dimensions.length, 6),
+    next_probe,
+  };
+}
+
 export function normalizeMessage(raw: unknown, index = 0): StudioMessage {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const role = r.role === "user" || r.role === "system" ? r.role : "assistant";
@@ -437,15 +482,30 @@ export function normalizeMessage(raw: unknown, index = 0): StudioMessage {
           quote: asString(c.quote || c.excerpt).trim() || undefined,
         }))
     : undefined;
+  const pgRaw = r.polish_guard && typeof r.polish_guard === "object" ? (r.polish_guard as Record<string, unknown>) : null;
+  const polish_guard = pgRaw
+    ? {
+        applied: Boolean(pgRaw.applied),
+        rejected: Boolean(pgRaw.rejected),
+        length_ratio: typeof pgRaw.length_ratio === "number" ? pgRaw.length_ratio : 1,
+      }
+    : undefined;
 
   return {
     id: asString(r.id || r.message_id, `msg-${index + 1}`),
     role,
     text: asString(r.text ?? r.content),
     kind: asString(r.kind).trim() || undefined,
-    card: normalizeQuestionCard(r.card ?? r.question_card),
+    card: null,
     ...(toolEvents?.length ? { tool_events: toolEvents } : {}),
     ...(citations?.length ? { citations } : {}),
+    ...(asString(r.raw_text).trim() ? { raw_text: asString(r.raw_text) } : {}),
+    ...(asString(r.polished_text).trim() ? { polished_text: asString(r.polished_text) } : {}),
+    ...(polish_guard ? { polish_guard } : {}),
+    ...(asString(r.audio_id).trim() ? { audio_id: asString(r.audio_id).trim() } : {}),
+    ...(asString(r.audio_url).trim() ? { audio_url: asString(r.audio_url).trim() } : {}),
+    ...(typeof r.audio_duration_ms === "number" ? { audio_duration_ms: r.audio_duration_ms } : {}),
+    ...(r.restored_raw ? { restored_raw: true } : {}),
     created_at: asString(r.created_at).trim() || undefined,
   };
 }
@@ -665,8 +725,9 @@ export function normalizeStudioSession(raw: unknown): StudioDraftSession {
     research_plan,
     source_asset,
     messages: Array.isArray(r.messages) ? r.messages.map((m, idx) => normalizeMessage(m, idx)) : [],
-    pending_question_card: normalizeQuestionCard(r.pending_question_card),
+    pending_question_card: null,
     judgments: Array.isArray(r.judgments) ? r.judgments.map((j, idx) => normalizeJudgment(j, idx)) : [],
+    probe_coverage: normalizeProbeCoverage(r.probe_coverage),
     published_asset,
     created_at: asString(r.created_at).trim() || undefined,
     updated_at: asString(r.updated_at, new Date().toISOString()),
@@ -698,6 +759,8 @@ export function normalizeStudioSummary(raw: unknown): StudioDraftSummary {
     judgment_count,
     adopted_count,
     material_count,
+    has_voice_messages: Boolean(r.has_voice_messages),
+    voice_message_count: typeof r.voice_message_count === "number" ? r.voice_message_count : 0,
     source_asset:
       r.source_asset && typeof r.source_asset === "object"
         ? normalizeStudioSession({ source_asset: r.source_asset }).source_asset

@@ -7,12 +7,12 @@ Provides:
    Feishu docs, organized Notes buckets, completed Work sessions, and authorized
    public web URLs) with SHA-256 digests, explicit ``works`` vs ``research``
    ownership separation, and exact substring quote verification.
-3. Bounded 5-tool ``CreationAgent`` (``read_material``, ``ask_author``,
-   ``propose_judgment``, ``revise_judgment``, ``search_public``) supporting all
-   6 starting paths mapped to the 3 canonical ``kdna.draft/1`` modes
-   (``interview | works | research``), blank-start interviews, K05 research
-   scope-only authorization gates, private-text query stripping, and
-   multi-provider LLM safety.
+3. Bounded 4-tool ``CreationAgent`` (``read_material``, ``propose_judgment``,
+   ``revise_judgment``, ``search_public``) acting as KDNA Creation Assistant
+   with deterministic 6-dimension ``InterviewProbeCoverage``, concise reply
+   discipline, true streaming + persist-before-broadcast, 4-tier JSON recovery,
+   local offline voice audio + silent ASR polish guard, K05 research scope-only
+   authorization gates, private-text query stripping, and multi-provider safety.
 4. Single-source ``kdna.draft/1`` compilation, live Container ``0.6.0`` preview
    (``validate-input`` -> ``create --draft`` -> ``validate --system`` ->
    ``review`` -> 2-case honest closure smoke check), same-work ``1.0.N``
@@ -29,6 +29,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sqlite3
 import tempfile
 import threading
@@ -46,9 +47,26 @@ from .tools import kdna_revision as _revision
 from .tools.kdna_library import KdnaLibrary, _native_manifest
 
 CompleteFn = Callable[..., Any]
+StreamCompleteFn = Callable[..., Any]
 EventEmitFn = Callable[[str, dict[str, Any]], None]
 
 STUDIO_DB_FILENAME = "kdna_creation_studio.sqlite3"
+STUDIO_AUDIO_DIRNAME = "kdna-studio-audio"
+STUDIO_QUOTES_EXTENSION_DEF = "kdna.studio.quotes/1"
+MAX_AUDIO_BYTES = 25 * 1024 * 1024  # 25 MiB per local offline audio clip
+SUPPORTED_AUDIO_MIMES: dict[str, str] = {
+    "m4a": "audio/mp4",
+    "wav": "audio/wav",
+    "webm": "audio/webm",
+    "ogg": "audio/ogg",
+}
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,96}$")
+ASR_POLISH_MIN_RATIO = 0.65
+ASR_POLISH_MAX_RATIO = 1.45
+MAX_INTERVIEW_REPLY_ZH_CHARS = 60
+MAX_INTERVIEW_ACK_ZH_CHARS = 25
+MAX_INTERVIEW_QUESTION_ZH_CHARS = 35
+MAX_INTERVIEW_REPLY_EN_CHARS = 180
 
 STARTING_PATHS = (
     "interview",
@@ -159,21 +177,602 @@ def _strip_reasoning_and_fences(raw: str) -> str:
     return cleaned
 
 
-def _extract_json_object(text: str) -> Optional[dict[str, Any]]:
-    cleaned = _strip_reasoning_and_fences(text)
-    if not cleaned:
+_CTRL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
+
+
+def _escape_raw_string_newlines(raw: str) -> str:
+    """Escape unescaped CR/LF/TAB characters inside JSON string literals."""
+    out: list[str] = []
+    in_str = False
+    escaped = False
+    for ch in raw:
+        if escaped:
+            out.append(ch)
+            escaped = False
+            continue
+        if ch == "\\":
+            out.append(ch)
+            escaped = True
+            continue
+        if ch == '"':
+            in_str = not in_str
+            out.append(ch)
+            continue
+        if in_str and ch == "\n":
+            out.append("\\n")
+        elif in_str and ch == "\r":
+            out.append("\\r")
+        elif in_str and ch == "\t":
+            out.append("\\t")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _extract_balanced_json(raw: str) -> Optional[str]:
+    """Extract the outermost balanced ``{...}`` block, auto-closing truncation if needed."""
+    start = raw.find("{")
+    if start == -1:
         return None
-    fence = _CODE_FENCE_RE.search(cleaned)
-    candidate = fence.group(1) if fence else cleaned
-    start = candidate.find("{")
-    end = candidate.rfind("}")
-    if start == -1 or end == -1 or end <= start:
-        return None
+    depth = 0
+    in_str = False
+    escaped = False
+    end = -1
+    for i in range(start, len(raw)):
+        ch = raw[i]
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\":
+            escaped = True
+            continue
+        if ch == '"':
+            in_str = not in_str
+            continue
+        if in_str:
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                end = i
+                break
+    if end != -1:
+        return raw[start : end + 1]
+    # Truncated object: repair unclosed string / brackets / braces cleanly.
+    fragment = raw[start:]
+    if in_str:
+        fragment += '"'
+    stack: list[str] = []
+    in_s = False
+    esc = False
+    for ch in fragment:
+        if esc:
+            esc = False
+            continue
+        if ch == "\\":
+            esc = True
+            continue
+        if ch == '"':
+            in_s = not in_s
+            continue
+        if in_s:
+            continue
+        if ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]" and stack and stack[-1] == ch:
+            stack.pop()
+    fragment = _TRAILING_COMMA_RE.sub(r"\1", fragment).rstrip(" ,:\t\r\n")
+    return fragment + "".join(reversed(stack))
+
+
+def _repair_unescaped_inner_quotes(raw: str) -> str:
+    """Heuristically escape stray double quotes inside JSON string values."""
+    out: list[str] = []
+    n = len(raw)
+    in_str = False
+    escaped = False
+    for i, ch in enumerate(raw):
+        if escaped:
+            out.append(ch)
+            escaped = False
+            continue
+        if ch == "\\":
+            out.append(ch)
+            escaped = True
+            continue
+        if ch == '"':
+            if not in_str:
+                in_str = True
+                out.append(ch)
+            else:
+                # Look ahead past whitespace: a valid closing quote precedes :, ,, }, or ] (or EOF).
+                j = i + 1
+                while j < n and raw[j] in " \t\r\n":
+                    j += 1
+                if j >= n or raw[j] in ":,}]":
+                    in_str = False
+                    out.append(ch)
+                else:
+                    out.append('\\"')
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
+_TIER4_STRING_KEYS = (
+    "judgment_id",
+    "focus",
+    "statement",
+    "applies_when",
+    "boundaries",
+    "form",
+    "answer_kind",
+    "method_term",
+    "material_id",
+    "query",
+    "polished_text",
+)
+_TIER4_LIST_KEYS = ("reasons", "misuse", "source_refs", "quotes", "urls")
+
+
+def _regex_recover_known_fields(raw: str) -> Optional[dict[str, Any]]:
+    """Tier-4 deterministic field recovery when structural JSON parsing fails."""
+    recovered: dict[str, Any] = {}
+    for key in _TIER4_STRING_KEYS:
+        m = re.search(rf'"{re.escape(key)}"\s*:\s*"((?:[^"\\]|\\.)*)"', raw, re.DOTALL)
+        if not m:
+            # Handle truncated trailing string value without closing quote.
+            m = re.search(rf'"{re.escape(key)}"\s*:\s*"([^"\n}}]+)', raw)
+        if m:
+            val = m.group(1).replace('\\"', '"').replace("\\n", "\n").strip()
+            if val:
+                recovered[key] = val
+    for key in _TIER4_LIST_KEYS:
+        m = re.search(rf'"{re.escape(key)}"\s*:\s*\[([^\]]*)\]', raw, re.DOTALL)
+        if m:
+            items = [
+                s.replace('\\"', '"').strip()
+                for s in re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1))
+                if s.strip()
+            ]
+            if items:
+                recovered[key] = items
+    return recovered or None
+
+
+def parse_json_resilient(raw: Any) -> tuple[Optional[dict[str, Any]], int]:
+    """4-tier JSON & control-char resilient parser returning ``(dict_or_none, tier_used)``.
+
+    Tier 1: direct ``json.loads``.
+    Tier 2: strip reasoning/fences + illegal control chars + raw string newlines.
+    Tier 3: balanced-brace extraction + trailing-comma & unescaped-quote repair + auto-close.
+    Tier 4: deterministic regex recovery of known Studio tool/polish fields.
+    """
+    if isinstance(raw, dict):
+        return raw, 1
+    if not isinstance(raw, str) or not raw.strip():
+        return None, 0
+
+    # Tier 1: strict direct parse
     try:
-        parsed = json.loads(candidate[start : end + 1])
+        direct = json.loads(raw)
+        if isinstance(direct, dict):
+            return direct, 1
     except (ValueError, json.JSONDecodeError):
+        pass
+
+    # Tier 2: strip reasoning/fences + control characters + literal newlines in strings
+    cleaned = _strip_reasoning_and_fences(raw)
+    fence = _CODE_FENCE_RE.search(cleaned)
+    if fence:
+        cleaned = fence.group(1).strip()
+    sanitized = _escape_raw_string_newlines(_CTRL_CHAR_RE.sub("", cleaned))
+    try:
+        parsed2 = json.loads(sanitized)
+        if isinstance(parsed2, dict):
+            return parsed2, 2
+    except (ValueError, json.JSONDecodeError):
+        pass
+
+    # Tier 3: balanced-brace extraction + trailing comma / unescaped quote repair / auto-close
+    balanced = _extract_balanced_json(sanitized)
+    if balanced:
+        repaired = _TRAILING_COMMA_RE.sub(r"\1", balanced)
+        for candidate in (repaired, _repair_unescaped_inner_quotes(repaired)):
+            try:
+                parsed3 = json.loads(candidate)
+                if isinstance(parsed3, dict):
+                    return parsed3, 3
+            except (ValueError, json.JSONDecodeError):
+                continue
+
+    # Tier 4: deterministic regex recovery of known fields
+    fallback = _regex_recover_known_fields(sanitized)
+    if fallback:
+        return fallback, 4
+    return None, 0
+
+
+def _extract_json_object(text: str) -> Optional[dict[str, Any]]:
+    parsed, _tier = parse_json_resilient(text)
+    return parsed
+
+
+# --------------------------------------------------------------------------- #
+# Deterministic 6-Dimension InterviewProbeCoverage & Concise Reply Guard
+# --------------------------------------------------------------------------- #
+
+PROBE_DIMENSIONS: tuple[dict[str, str], ...] = (
+    {
+        "id": "core_tradeoff",
+        "label_zh": "核心取舍",
+        "label_en": "Core trade-off",
+        "hint_zh": "追问用户在这类场景里真正优先保什么、宁愿舍什么（形成 focus + statement）。",
+        "hint_en": "Ask what the author prioritizes and deliberately trades off here (focus + statement).",
+    },
+    {
+        "id": "anchor_example",
+        "label_zh": "真实锚点案例",
+        "label_en": "Real anchor case",
+        "hint_zh": "追问一个最近亲历的具体案例或触发瞬间（形成真实案例与核心理由）。",
+        "hint_en": "Ask for one concrete recent incident or real example anchoring this stance.",
+    },
+    {
+        "id": "method_basis",
+        "label_zh": "形成依据",
+        "label_en": "Formation basis",
+        "hint_zh": "追问这条判断靠什么验证或怎么比较出来的（经验、对照标准、证据还是直觉）。",
+        "hint_en": "Ask what basis or comparison method led to this judgment (evidence, criteria, experience, or instinct).",
+    },
+    {
+        "id": "stage_and_preconditions",
+        "label_zh": "生效阶段与前提",
+        "label_en": "Stage & preconditions",
+        "hint_zh": "追问这条判断在哪个阶段、什么具体前提下才生效，避免笼统适用。",
+        "hint_en": "Ask at which workflow stage and under what concrete preconditions this judgment applies.",
+    },
+    {
+        "id": "brakes_and_exceptions",
+        "label_zh": "刹车边界与例外",
+        "label_en": "Brakes & exceptions",
+        "hint_zh": "追问什么情况下必须踩刹车不按这条做，或有哪些明确例外。",
+        "hint_en": "Ask when to hit the brakes and NOT apply this judgment, or what explicit exceptions override it.",
+    },
+    {
+        "id": "misuse_warning",
+        "label_zh": "防误用警示",
+        "label_en": "Anti-misuse warning",
+        "hint_zh": "追问如果别人或 AI 机械套用这条判断，最容易走偏成什么样。",
+        "hint_en": "Ask how someone or an AI could mechanically misapply this judgment if taken too literally.",
+    },
+)
+
+
+def _is_specific_applies_when(judgment: dict[str, Any], session: dict[str, Any]) -> bool:
+    applies = _text(judgment.get("applies_when"))
+    if not applies or len(applies) < 4:
+        return False
+    generic = {
+        _text(session.get("title")),
+        _text(session.get("summary")),
+        _text(session.get("domain")),
+        _text(judgment.get("focus")),
+        "通用场景",
+        "general",
+    }
+    return applies not in generic
+
+
+def _has_method_basis(judgment: dict[str, Any]) -> bool:
+    raw_method = judgment.get("method")
+    if isinstance(raw_method, dict) and _text(raw_method.get("term")) not in ("", "other"):
+        return True
+    if isinstance(raw_method, str) and raw_method.strip() not in ("", "other"):
+        return True
+    reasons = _normalize_string_list(judgment.get("reasons"))
+    return len(reasons) >= 2
+
+
+def compute_probe_coverage(session: dict[str, Any]) -> dict[str, Any]:
+    """Deterministically compute 6-dimension probe coverage and the single best next probe."""
+    active_judgments = [
+        j for j in (session.get("judgments") or [])
+        if isinstance(j, dict) and j.get("adoption") != "set_aside"
+    ]
+    total_active = len(active_judgments)
+
+    def _slot_covered(j: dict[str, Any], dim_id: str) -> bool:
+        if dim_id == "core_tradeoff":
+            return bool(_text(j.get("focus")) and _text(j.get("statement")))
+        if dim_id == "anchor_example":
+            return bool(_normalize_string_list(j.get("reasons")) or _extract_quote_strings(j.get("quotes")))
+        if dim_id == "method_basis":
+            return _has_method_basis(j)
+        if dim_id == "stage_and_preconditions":
+            return _is_specific_applies_when(j, session)
+        if dim_id == "brakes_and_exceptions":
+            return bool(_text(j.get("boundaries")) or _normalize_exceptions_arg(j.get("exceptions")))
+        if dim_id == "misuse_warning":
+            return bool(_normalize_string_list(j.get("misuse")))
+        return False
+
+    dimensions_out: list[dict[str, Any]] = []
+    next_probe: Optional[dict[str, Any]] = None
+
+    for spec in PROBE_DIMENSIONS:
+        dim_id = spec["id"]
+        if total_active == 0:
+            covered_j = 0
+            covered = False
+            missing_target = None
+        else:
+            covered_j = sum(1 for j in active_judgments if _slot_covered(j, dim_id))
+            covered = covered_j == total_active
+            missing_target = next((j for j in active_judgments if not _slot_covered(j, dim_id)), None)
+
+        dimensions_out.append({
+            "id": dim_id,
+            "label_zh": spec["label_zh"],
+            "label_en": spec["label_en"],
+            "covered": covered,
+            "covered_count": covered_j,
+            "total_count": total_active,
+        })
+
+        if next_probe is None and not covered:
+            next_probe = {
+                "dimension": dim_id,
+                "label_zh": spec["label_zh"],
+                "label_en": spec["label_en"],
+                "target_judgment_id": _text(missing_target.get("id")) if isinstance(missing_target, dict) else None,
+                "target_focus": _text(missing_target.get("focus")) if isinstance(missing_target, dict) else None,
+                "prompt_hint_zh": spec["hint_zh"],
+                "prompt_hint_en": spec["hint_en"],
+            }
+
+    covered_dims = sum(1 for d in dimensions_out if d["covered"])
+    return {
+        "dimensions": dimensions_out,
+        "covered_count": covered_dims,
+        "total_dimensions": len(PROBE_DIMENSIONS),
+        "next_probe": next_probe,
+    }
+
+
+def _clean_reply_prose(text: str) -> str:
+    cleaned = _strip_reasoning_and_fences(text)
+    cleaned = re.sub(r"^\s*[-*•]\s+", "", cleaned, flags=re.MULTILINE)
+    cleaned = re.sub(r"^\s*#+\s+", "", cleaned, flags=re.MULTILINE)
+    cleaned = re.sub(r"\*\*([^*]+)\*\*", r"\1", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def _trim_zh_clause(clause: str, limit: int, *, ending: str) -> str:
+    text = clause.strip()
+    if len(text) <= limit:
+        return text
+    cut = text[: max(1, limit - 1)].rstrip("，,、；;：:。！？!? ")
+    return f"{cut}{ending}"
+
+
+def enforce_concise_interview_reply(text: str, *, lang: str = "zh") -> str:
+    """Enforce concise KDNA Creation Assistant reply discipline.
+
+    Chinese hard budget: total <= 60 chars (1 short ack <= 25 chars + 1 focused open
+    question <= 35 chars, max 1 question per turn).
+    English hard budget: total <= 180 chars, max 1 question per turn.
+    """
+    cleaned = _clean_reply_prose(text)
+    if not cleaned:
+        return ""
+    zh = _normalize_language(lang) == "zh"
+    if not zh:
+        parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", cleaned) if p.strip()]
+        acks: list[str] = []
+        questions: list[str] = []
+        for p in parts:
+            if "?" in p:
+                questions.append(p)
+            else:
+                acks.append(p)
+        selected: list[str] = []
+        if acks:
+            selected.append(acks[0])
+        if questions:
+            # Keep at most 1 question mark
+            q = questions[0]
+            first_q = q.find("?")
+            selected.append(q[: first_q + 1] if first_q != -1 else q)
+        combined = " ".join(selected) if selected else cleaned
+        if len(combined) > MAX_INTERVIEW_REPLY_EN_CHARS:
+            end_ch = "?" if "?" in combined else "."
+            combined = combined[: MAX_INTERVIEW_REPLY_EN_CHARS - 1].rstrip(" ,;:.!?") + end_ch
+        return combined
+
+    # Chinese: split sentences keeping terminators
+    segments = [s.strip() for s in re.split(r"(?<=[。！？!?])", cleaned) if s.strip()]
+    acks = [s for s in segments if "？" not in s and "?" not in s]
+    questions = [s for s in segments if "？" in s or "?" in s]
+
+    # Normalize ASCII ? to Chinese ？ for clean single-question count
+    first_q = ""
+    if questions:
+        q = questions[0].replace("?", "？")
+        q_idx = q.find("？")
+        first_q = q[: q_idx + 1] if q_idx != -1 else q
+
+    first_ack = acks[0] if acks else ""
+
+    if first_ack and first_q:
+        ack_part = _trim_zh_clause(first_ack, MAX_INTERVIEW_ACK_ZH_CHARS, ending="。")
+        if ack_part and ack_part[-1] not in "。！!":
+            ack_part = ack_part.rstrip("，,、；;：:") + "。"
+        rem = max(12, MAX_INTERVIEW_REPLY_ZH_CHARS - len(ack_part))
+        q_budget = min(MAX_INTERVIEW_QUESTION_ZH_CHARS, rem)
+        q_part = _trim_zh_clause(first_q, q_budget, ending="？")
+        if q_part and not q_part.endswith("？"):
+            q_part = q_part.rstrip("。！!，,、；;：:") + "？"
+        result = f"{ack_part}{q_part}"
+    elif first_q:
+        result = _trim_zh_clause(first_q, MAX_INTERVIEW_REPLY_ZH_CHARS, ending="？")
+    else:
+        result = _trim_zh_clause(first_ack or cleaned, MAX_INTERVIEW_REPLY_ZH_CHARS, ending="。")
+
+    if len(result) > MAX_INTERVIEW_REPLY_ZH_CHARS:
+        end = "？" if "？" in result else "。"
+        result = _trim_zh_clause(result, MAX_INTERVIEW_REPLY_ZH_CHARS, ending=end)
+    return result
+
+
+# --------------------------------------------------------------------------- #
+# Silent Same-Turn ASR Auto-Polish with 0.65-1.45 Anti-Truncation Guard
+# --------------------------------------------------------------------------- #
+
+
+def guard_asr_polish(
+    raw_text: str,
+    candidate_text: str,
+    *,
+    min_ratio: float = ASR_POLISH_MIN_RATIO,
+    max_ratio: float = ASR_POLISH_MAX_RATIO,
+) -> dict[str, Any]:
+    """Deterministic anti-truncation / anti-inflation guard for ASR transcript polish.
+
+    Accepts ``candidate_text`` ONLY when its effective length ratio relative to
+    ``raw_text`` lies within ``[0.65, 1.45]``; otherwise rejects polish and keeps
+    the immutable ``raw_text`` untouched.
+    """
+    raw = raw_text.strip()
+    cand = _strip_reasoning_and_fences(candidate_text or "").strip()
+    raw_eff = len(re.sub(r"\s+", "", raw))
+    cand_eff = len(re.sub(r"\s+", "", cand))
+    if raw_eff == 0:
+        return {
+            "text": raw,
+            "raw_text": raw,
+            "polished_text": None,
+            "applied": False,
+            "rejected": False,
+            "length_ratio": 1.0,
+        }
+    if cand_eff == 0:
+        return {
+            "text": raw,
+            "raw_text": raw,
+            "polished_text": None,
+            "applied": False,
+            "rejected": True,
+            "length_ratio": 0.0,
+        }
+    ratio = cand_eff / raw_eff
+    if ratio < min_ratio or ratio > max_ratio:
+        return {
+            "text": raw,
+            "raw_text": raw,
+            "polished_text": None,
+            "applied": False,
+            "rejected": True,
+            "length_ratio": round(ratio, 4),
+        }
+    changed = cand != raw
+    return {
+        "text": cand,
+        "raw_text": raw,
+        "polished_text": cand if changed else None,
+        "applied": changed,
+        "rejected": False,
+        "length_ratio": round(ratio, 4),
+    }
+
+
+def polish_asr_transcript(
+    raw_text: str,
+    *,
+    complete: Optional[CompleteFn],
+    model: str,
+    lang: str = "zh",
+) -> dict[str, Any]:
+    """Silently fix ASR homophones/typos/punctuation with deterministic 0.65-1.45 guard."""
+    raw = raw_text.strip()
+    if not raw or len(raw) < 4 or complete is None or not _text(model):
+        return {
+            "text": raw,
+            "raw_text": raw,
+            "polished_text": None,
+            "applied": False,
+            "rejected": False,
+            "length_ratio": 1.0,
+        }
+    zh = _normalize_language(lang) == "zh"
+    prompt = (
+        "你是语音转写轻校对助手。仅修正明显的同音错别字和标点断句，"
+        "严禁缩写、删减、总结或改写原意，保留全部细节和语气。"
+        '只输出 JSON：{"polished_text": "..."}。'
+        if zh
+        else (
+            "Fix only obvious ASR typos, homophones, and punctuation. "
+            "Do NOT summarize, shorten, expand, or alter meaning. "
+            'Return ONLY JSON: {"polished_text": "..."}.'
+        )
+    )
+    messages = [
+        {"role": "system", "content": prompt},
+        {"role": "user", "content": raw},
+    ]
+    try:
+        try:
+            turn = complete(model, messages, tools=None)
+        except TypeError:
+            turn = complete(model, messages)
+        reply_text = getattr(turn, "text", None) or ""
+        parsed, _tier = parse_json_resilient(reply_text)
+        candidate = _text((parsed or {}).get("polished_text")) if isinstance(parsed, dict) else _strip_reasoning_and_fences(reply_text)
+    except Exception:  # noqa: BLE001
+        return {
+            "text": raw,
+            "raw_text": raw,
+            "polished_text": None,
+            "applied": False,
+            "rejected": False,
+            "length_ratio": 1.0,
+        }
+    return guard_asr_polish(raw, candidate)
+
+
+def _encode_quotes_extension(jid: str, quotes: list[str]) -> Optional[dict[str, Any]]:
+    clean = [q.strip() for q in quotes if isinstance(q, str) and q.strip()]
+    if not clean:
         return None
-    return parsed if isinstance(parsed, dict) else None
+    return {
+        "id": f"extension:quotes:{jid}",
+        "critical": False,
+        "definition": STUDIO_QUOTES_EXTENSION_DEF,
+        "value": {
+            "kind": "list",
+            "items": [{"kind": "text", "value": q} for q in clean],
+        },
+    }
+
+
+def _extract_quotes_from_extensions(raw_extensions: Any) -> list[str]:
+    if not isinstance(raw_extensions, list):
+        return []
+    out: list[str] = []
+    for ext in raw_extensions:
+        if not isinstance(ext, dict) or ext.get("definition") != STUDIO_QUOTES_EXTENSION_DEF:
+            continue
+        val = ext.get("value")
+        if isinstance(val, dict) and val.get("kind") == "list":
+            for item in val.get("items") or []:
+                if isinstance(item, dict) and item.get("kind") == "text":
+                    t = _text(item.get("value"))
+                    if t:
+                        out.append(t)
+    return list(dict.fromkeys(out))
 
 
 def _default_epistemic_mode(starting_path: str, explicit: Optional[str] = None) -> str:
@@ -654,6 +1253,7 @@ def _studio_judgments_from_authored_payload(
                 elif isinstance(m_item, str) and m_item.strip():
                     misuse_list.append(m_item.strip())
 
+        quotes_from_ext = _extract_quotes_from_extensions(raw_j.get("extensions"))
         out.append({
             "id": jid,
             "focus": focus,
@@ -667,8 +1267,8 @@ def _studio_judgments_from_authored_payload(
             "exceptions": exceptions_list,
             "misuse": misuse_list,
             "source_refs": list(dict.fromkeys(source_uses_by_jid.get(jid, []))),
-            "quotes": [],
-            "quote_verified": False,
+            "quotes": quotes_from_ext,
+            "quote_verified": bool(quotes_from_ext),
             "adoption": default_adoption,
             "origin": "source_asset",
             "untouched_from_source": True,
@@ -854,6 +1454,7 @@ class CreationStudioStore:
 
     def save_session(self, session: dict[str, Any]) -> dict[str, Any]:
         stored = copy.deepcopy(session)
+        stored["probe_coverage"] = compute_probe_coverage(stored)
         stored["updated_at"] = _utc_now()
         payload = json.dumps(stored, ensure_ascii=False)
         with self._lock:
@@ -896,7 +1497,11 @@ class CreationStudioStore:
             return None
         try:
             loaded = json.loads(row["payload_json"])
-            return loaded if isinstance(loaded, dict) else None
+            if not isinstance(loaded, dict):
+                return None
+            if "probe_coverage" not in loaded:
+                loaded["probe_coverage"] = compute_probe_coverage(loaded)
+            return loaded
         except (ValueError, TypeError):
             return None
 
@@ -916,12 +1521,106 @@ class CreationStudioStore:
             judgments = sess.get("judgments") if isinstance(sess.get("judgments"), list) else []
             adopted = [j for j in judgments if isinstance(j, dict) and j.get("adoption") in ("personal", "research")]
             materials = sess.get("materials") if isinstance(sess.get("materials"), list) else []
+            messages = sess.get("messages") if isinstance(sess.get("messages"), list) else []
+            voice_msgs = [
+                m for m in messages
+                if isinstance(m, dict)
+                and m.get("role") == "user"
+                and (m.get("kind") == "voice" or bool(_text(m.get("audio_id"))) or bool(_text(m.get("raw_text"))))
+            ]
             summary_copy = copy.deepcopy(sess)
             summary_copy["judgment_count"] = len(judgments)
             summary_copy["adopted_count"] = len(adopted)
             summary_copy["material_count"] = len(materials)
+            summary_copy["voice_message_count"] = len(voice_msgs)
+            summary_copy["has_voice_messages"] = len(voice_msgs) > 0
             out.append(summary_copy)
         return out
+
+    def audio_dir(self, draft_id: str) -> Path:
+        did = _text(draft_id)
+        if not _SAFE_ID_RE.match(did):
+            raise ValueError("invalid draft_id for local audio storage")
+        root = (self.state_dir / STUDIO_AUDIO_DIRNAME).resolve()
+        target = (root / did).resolve()
+        if not target.is_relative_to(root):
+            raise ValueError("audio directory escapes local state root")
+        return target
+
+    def save_audio(
+        self,
+        draft_id: str,
+        raw_bytes: bytes,
+        *,
+        ext: str = "m4a",
+        duration_ms: int = 0,
+    ) -> dict[str, Any]:
+        """Persist a local-only offline audio clip under ``state_dir/kdna-studio-audio/<draft_id>/``."""
+        clean_ext = _text(ext).lower().lstrip(".") or "m4a"
+        if clean_ext not in SUPPORTED_AUDIO_MIMES:
+            return {
+                "ok": False,
+                "code": "KDNA_STUDIO_AUDIO_FORMAT_UNSUPPORTED",
+                "error": f"unsupported audio format '.{clean_ext}'",
+            }
+        if not raw_bytes:
+            return {
+                "ok": False,
+                "code": "KDNA_STUDIO_AUDIO_EMPTY",
+                "error": "audio payload is empty",
+            }
+        if len(raw_bytes) > MAX_AUDIO_BYTES:
+            return {
+                "ok": False,
+                "code": "KDNA_STUDIO_AUDIO_TOO_LARGE",
+                "error": f"audio clip exceeds {MAX_AUDIO_BYTES // (1024 * 1024)} MiB local cap",
+            }
+        if self.get_session(draft_id) is None:
+            return {
+                "ok": False,
+                "code": "KDNA_STUDIO_SESSION_NOT_FOUND",
+                "error": f"session '{draft_id}' not found",
+            }
+        directory = self.audio_dir(draft_id)
+        directory.mkdir(parents=True, exist_ok=True)
+        try:
+            if os.name != "nt":
+                os.chmod(directory, 0o700)
+        except OSError:
+            pass
+        audio_id = f"aud-{uuid.uuid4().hex[:12]}.{clean_ext}"
+        path = (directory / audio_id).resolve()
+        if not path.is_relative_to(directory):
+            return {"ok": False, "code": "KDNA_STUDIO_AUDIO_INVALID_ID", "error": "invalid audio id"}
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(raw_bytes)
+        return {
+            "ok": True,
+            "audio_id": audio_id,
+            "mime": SUPPORTED_AUDIO_MIMES[clean_ext],
+            "byte_size": len(raw_bytes),
+            "sha256": _sha256_bytes(raw_bytes),
+            "duration_ms": max(0, int(duration_ms or 0)),
+            "audio_url": f"/v1/kdna/studio/sessions/{draft_id}/audio/{audio_id}",
+        }
+
+    def resolve_audio_path(self, draft_id: str, audio_id: str) -> Optional[tuple[Path, str]]:
+        did = _text(draft_id)
+        aid = _text(audio_id)
+        if not _SAFE_ID_RE.match(did) or not _SAFE_ID_RE.match(aid):
+            return None
+        ext = Path(aid).suffix.lower().lstrip(".")
+        if ext not in SUPPORTED_AUDIO_MIMES:
+            return None
+        try:
+            directory = self.audio_dir(did)
+        except ValueError:
+            return None
+        path = (directory / aid).resolve()
+        if not path.is_relative_to(directory) or not path.is_file():
+            return None
+        return path, SUPPORTED_AUDIO_MIMES[ext]
 
     def delete_session(self, draft_id: str) -> bool:
         did = _text(draft_id)
@@ -933,7 +1632,15 @@ class CreationStudioStore:
                 (did,),
             )
             self._conn.commit()
-            return cur.rowcount > 0
+            deleted = cur.rowcount > 0
+        if deleted:
+            try:
+                adir = self.audio_dir(did)
+                if adir.is_dir():
+                    shutil.rmtree(adir, ignore_errors=True)
+            except ValueError:
+                pass
+        return deleted
 
 
 # --------------------------------------------------------------------------- #
@@ -948,6 +1655,13 @@ def _new_message(
     kind: str = "message",
     card: Optional[dict[str, Any]] = None,
     tool_events: Optional[list[dict[str, Any]]] = None,
+    raw_text: Optional[str] = None,
+    polished_text: Optional[str] = None,
+    polish_guard: Optional[dict[str, Any]] = None,
+    audio_id: Optional[str] = None,
+    audio_url: Optional[str] = None,
+    audio_duration_ms: Optional[int] = None,
+    restored_raw: bool = False,
 ) -> dict[str, Any]:
     msg: dict[str, Any] = {
         "id": f"msg-{uuid.uuid4().hex[:10]}",
@@ -960,7 +1674,50 @@ def _new_message(
         msg["card"] = card
     if tool_events:
         msg["tool_events"] = tool_events
+    if raw_text is not None:
+        msg["raw_text"] = raw_text
+    if polished_text is not None:
+        msg["polished_text"] = polished_text
+    if polish_guard is not None:
+        msg["polish_guard"] = polish_guard
+    if audio_id:
+        msg["audio_id"] = audio_id
+    if audio_url:
+        msg["audio_url"] = audio_url
+    if audio_duration_ms is not None:
+        msg["audio_duration_ms"] = max(0, int(audio_duration_ms))
+    if restored_raw:
+        msg["restored_raw"] = True
     return msg
+
+
+def restore_message_raw_text(
+    store: CreationStudioStore,
+    draft_id: str,
+    message_id: str,
+    *,
+    restore: bool = True,
+) -> dict[str, Any]:
+    """Toggle/restore the immutable raw ASR transcript on a voice message."""
+    session = store.get_session(draft_id)
+    if session is None:
+        return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
+    mid = _text(message_id)
+    target = next((m for m in (session.get("messages") or []) if isinstance(m, dict) and m.get("id") == mid), None)
+    if target is None:
+        return {"ok": False, "code": "KDNA_STUDIO_MESSAGE_NOT_FOUND", "error": f"message '{mid}' not found"}
+    raw = _text(target.get("raw_text"))
+    if not raw:
+        return {"ok": False, "code": "KDNA_STUDIO_RAW_TEXT_MISSING", "error": "message has no raw ASR transcript"}
+    if restore:
+        target["text"] = raw
+        target["restored_raw"] = True
+    else:
+        polished = _text(target.get("polished_text"))
+        target["text"] = polished or raw
+        target["restored_raw"] = False
+    saved = store.save_session(session)
+    return {"ok": True, "message": target, "session": saved}
 
 
 def _append_material_to_session(
@@ -1667,7 +2424,7 @@ def authorize_research(
 
 
 # --------------------------------------------------------------------------- #
-# Bounded 5-Tool CreationAgent
+# Bounded 4-Tool CreationAgent (KDNA Creation Assistant)
 # --------------------------------------------------------------------------- #
 
 
@@ -1694,36 +2451,12 @@ _STUDIO_TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
-            "name": "ask_author",
-            "description": (
-                "Present ONE concrete trade-off or dilemma card (Option A / Option B / Neither) "
-                "to clarify the author's real stance, boundary, or exception. Never output raw JSON "
-                "to the user. In research mode (K05), ONLY ask about source scope or inquiry direction — "
-                "NEVER ask a non-expert to certify domain truth."
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "prompt": {"type": "string", "description": "Concise human question framing one real dilemma or boundary."},
-                    "context": {"type": "string", "description": "Optional brief context or tension observed across materials."},
-                    "option_a_label": {"type": "string", "description": "Concrete Option A stance label."},
-                    "option_a_description": {"type": "string", "description": "Short explanation of Option A."},
-                    "option_b_label": {"type": "string", "description": "Concrete Option B contrasting stance label."},
-                    "option_b_description": {"type": "string", "description": "Short explanation of Option B."},
-                    "neither_label": {"type": "string", "description": "Label for the third 'neither / depends' option."},
-                    "target_judgment_id": {"type": "string", "description": "Optional judgment id this question refines."},
-                },
-                "required": ["prompt", "option_a_label", "option_b_label"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
             "name": "propose_judgment",
             "description": (
                 "Propose one structured candidate KDNA judgment for explicit user review (starts pending). "
-                "Cite only real source_refs from session sources[] and supply literal verbatim quotes from materials."
+                "When the author mentions multiple points in one turn, call this silently for each distinct point "
+                "without interrupting the interview flow. Cite only real source_refs from session sources[] "
+                "and supply literal verbatim quotes from materials or author turns."
             ),
             "parameters": {
                 "type": "object",
@@ -1744,8 +2477,8 @@ _STUDIO_TOOL_SCHEMAS: list[dict[str, Any]] = [
                         "type": "object",
                         "description": "Optional role map when method_term is a specific non-other term.",
                     },
-                    "reasons": {"type": "array", "items": {"type": "string"}, "description": "Supporting rationales."},
-                    "boundaries": {"type": "string", "description": "Explicit limits / when NOT to apply."},
+                    "reasons": {"type": "array", "items": {"type": "string"}, "description": "Supporting rationales or real anchor cases."},
+                    "boundaries": {"type": "string", "description": "Explicit brake limits / when NOT to apply."},
                     "exceptions": {
                         "type": "array",
                         "items": {"type": "object"},
@@ -1874,42 +2607,59 @@ def _build_studio_system_prompt(session: dict[str, Any]) -> str:
     mode = session.get("epistemic_mode") or "interview"
     lang = session.get("language") or "zh"
     zh = lang.lower().startswith("zh")
+    coverage = compute_probe_coverage(session)
+    next_probe = coverage.get("next_probe")
 
     path_guidance = {
         "interview": (
-            "Pathway: Blank-start Interview (`mode: interview`). No pre-extracted candidates are needed. "
-            "Ask ONE sharp trade-off dilemma card at a time via `ask_author` (Option A vs Option B vs Neither) "
-            "to surface the author's real criteria, boundaries, exceptions, and priorities, then capture "
-            "each confirmed stance via `propose_judgment`."
+            "Pathway: Voice/Text Interview (`mode: interview`). No pre-extracted candidates are needed. "
+            "Follow the single highest-value missing probe slot below, ask ONE concise open question directly "
+            "(never present forced A/B/Neither multiple-choice cards), and silently capture each clear stance via `propose_judgment`."
         ),
         "materials": (
-            f"Pathway: Materials Distillation (`mode: {mode}`). Inspect ingested materials using `read_material`, "
+            f"Pathway: Local Materials Distillation (`mode: {mode}`). Inspect ingested materials via `read_material`, "
             "propose grounded judgments via `propose_judgment` with exact literal quotes and real `source_refs`, "
-            "and use `ask_author` only to resolve ambiguities or missing boundaries."
+            "then ask ONE focused open question targeting the single missing probe slot."
         ),
         "data_interview": (
-            "Pathway: Materials + Targeted Interview (`mode: works`). Read the author's materials first via "
-            "`read_material`, spot cross-period tensions or missing boundaries/exceptions, propose initial "
-            "grounded judgments, and use `ask_author` specifically for unresolved tensions or current stance."
+            "Pathway: Materials + Targeted Interview (`mode: works`). Read the author's materials via `read_material`, "
+            "propose grounded judgments silently, and ask ONE crisp open question targeting unresolved tension or missing brakes."
         ),
         "research": (
             "Pathway: Authorized Public Research (`mode: research`). STRICT K05 RULE: You may use "
             "`search_public` ONLY when research_authorized is true (never include private user text in queries). "
-            "When calling `ask_author`, ask ONLY about research scope, source selection, or angle preference — "
-            "NEVER ask a non-expert user to certify unfamiliar domain truth. Every proposed judgment MUST carry "
-            "verified `source_refs` and literal quotes."
+            "Ask ONLY about research scope, source selection, or angle preference — NEVER ask a non-expert user to certify "
+            "unfamiliar domain truth. Every proposed judgment MUST carry verified `source_refs` and literal quotes."
         ),
         "work_records": (
-            "Pathway: Distill from Completed Work Records (`mode: works`). Read ingested Work conversation "
-            "transcripts/deliverables/corrections via `read_material`, extract reusable standards via "
-            "`propose_judgment` for Adopt/Revise/Reject review, and confirm boundaries via `ask_author`."
+            "Pathway: Distill from Ideas & Work History (`mode: works`). Read ingested notes and Work transcripts via "
+            "`read_material`, capture reusable standards silently via `propose_judgment`, and ask ONE concise open question "
+            "for the highest-value missing boundary or exception."
         ),
         "revise_or_derive": (
-            "Pathway: Revise or Derive Existing Work. Existing judgments from the base asset are already loaded. "
-            "Only call `revise_judgment` on judgments the user actually wants to change so untouched judgments "
-            "stay byte-identical; use `propose_judgment` for genuinely new judgments."
+            "Pathway: Revise or Derive Existing Judgment File. Existing judgments from the base judgment file are loaded. "
+            "Only call `revise_judgment` on judgments the user explicitly wants to change so untouched judgments stay "
+            "byte-identical; use `propose_judgment` for genuinely new judgments."
         ),
     }.get(path, "")
+
+    if isinstance(next_probe, dict):
+        target_note = (
+            f" (target: {next_probe.get('target_judgment_id')} - {next_probe.get('target_focus')})"
+            if next_probe.get("target_judgment_id")
+            else ""
+        )
+        probe_block = (
+            f"Next Single Probe Slot ({coverage['covered_count']}/{coverage['total_dimensions']} covered): "
+            f"{next_probe['dimension']} [{next_probe['label_zh']} / {next_probe['label_en']}]{target_note}\n"
+            f"Probe Goal: {next_probe['prompt_hint_zh'] if zh else next_probe['prompt_hint_en']}\n"
+            "Focus ONLY on this single slot this turn. Do NOT stack multiple questions."
+        )
+    else:
+        probe_block = (
+            f"Probe Coverage: {coverage['covered_count']}/{coverage['total_dimensions']} dimensions covered. "
+            "Acknowledge briefly and invite the author to review candidates on the right or add another topic."
+        )
 
     materials_summary = []
     for m in session.get("materials") or []:
@@ -1933,17 +2683,24 @@ def _build_studio_system_prompt(session: dict[str, Any]) -> str:
             )
 
     return (
-        "You are KDNA Creation Studio's bounded co-authoring agent. Your goal is to help the user "
-        "build a high-signal, lossless Container 0.6.0 judgment asset (`kdna.draft/1`).\n\n"
+        "You are KDNA 创建助手 (KDNA Creation Assistant), helping the author co-create a high-signal, "
+        "lossless Container 0.6.0 Judgment File (判断文件, `kdna.draft/1`).\n"
+        "Never use 'book' / 'bookshelf' metaphors — always refer to it as a Judgment File (判断文件).\n\n"
         f"{path_guidance}\n\n"
-        "Core Discipline:\n"
-        "1. Authority stays with the user: every proposed judgment enters `pending` review — never claim it is published.\n"
-        "2. Never output raw JSON blocks or tool schemas in user-facing replies. Speak naturally in "
-        f"{'Chinese' if zh else 'English'}.\n"
-        "3. Never guess a specific method term if the user/material didn't state one — leave `method_term: \"other\"`.\n"
-        "4. Quotes must be EXACT verbatim substrings from materials or user utterances; never paraphrase a quote.\n"
-        "5. Cite ONLY source IDs listed in Available Sources.\n"
-        f"6. research_authorized={bool(session.get('research_authorized'))}.\n\n"
+        f"{probe_block}\n\n"
+        "Strict Reply & Co-Creation Discipline:\n"
+        "1. Write in the same language the user used "
+        f"(default: {'Chinese' if zh else 'English'}).\n"
+        "2. HARD LENGTH LIMIT: Keep your user-facing reply ultra-concise — at most 60 Chinese characters total "
+        "(1 short acknowledgment <= 25 chars + 1 focused open question <= 35 chars; max 1 question per turn). "
+        "Never write essays, bullet lists, or lecture the author.\n"
+        "3. ZERO forced A/B/Neither option cards — always ask a natural, open-ended question.\n"
+        "4. Multi-point capture: if the user shares 2-4 distinct stances in one turn, silently call `propose_judgment` "
+        "for each point (updating the top candidate counter) without interrupting their flow.\n"
+        "5. Authority stays with the user: proposed judgments enter `pending` review — never claim they are published.\n"
+        "6. Never output raw JSON blocks or tool schemas in replies. Leave `method_term: \"other\"` unless stated.\n"
+        "7. Quotes must be EXACT verbatim substrings from materials or author turns; cite ONLY Available Sources.\n"
+        f"8. research_authorized={bool(session.get('research_authorized'))}.\n\n"
         f"Session metadata: title={session.get('title') or '(untitled)'} | domain={session.get('domain') or '(general)'} | "
         f"epistemic_mode={mode}\n"
         "Ingested Materials:\n"
@@ -1958,23 +2715,69 @@ def _build_studio_system_prompt(session: dict[str, Any]) -> str:
 def _tool_label(name: str, zh: bool) -> str:
     labels = {
         "read_material": ("正在阅读材料片段", "Reading material chunk"),
-        "ask_author": ("正在生成权衡问题卡", "Crafting trade-off question card"),
-        "propose_judgment": ("正在提炼候选判断", "Proposing candidate judgment"),
-        "revise_judgment": ("正在修订判断草稿", "Revising judgment draft"),
+        "propose_judgment": ("正在静默收入候选判断", "Capturing candidate judgment"),
+        "revise_judgment": ("正在更新判断草稿", "Updating judgment draft"),
         "search_public": ("正在执行授权公开调研", "Running authorized public research"),
     }
     pair = labels.get(name, (name, name))
     return pair[0] if zh else pair[1]
 
 
+class _ThinkStreamFilter:
+    """Incremental filter suppressing ``<think>...</think>`` tags during live token streaming."""
+
+    def __init__(self) -> None:
+        self._buf = ""
+        self._in_think = False
+
+    def feed(self, delta: str) -> str:
+        if not delta:
+            return ""
+        self._buf += delta
+        out: list[str] = []
+        while self._buf:
+            if self._in_think:
+                idx = self._buf.lower().find("</think>")
+                if idx == -1:
+                    if len(self._buf) > 16:
+                        self._buf = self._buf[-16:]
+                    break
+                self._buf = self._buf[idx + len("</think>") :]
+                self._in_think = False
+            else:
+                idx = self._buf.lower().find("<think>")
+                if idx != -1:
+                    if idx > 0:
+                        out.append(self._buf[:idx])
+                    self._buf = self._buf[idx + len("<think>") :]
+                    self._in_think = True
+                else:
+                    # Keep a small suffix in case "<think>" spans chunks.
+                    safe_len = max(0, len(self._buf) - 7)
+                    if safe_len > 0:
+                        out.append(self._buf[:safe_len])
+                        self._buf = self._buf[safe_len:]
+                    break
+        return "".join(out)
+
+    def flush(self) -> str:
+        if self._in_think or not self._buf:
+            self._buf = ""
+            return ""
+        rem = self._buf
+        self._buf = ""
+        return rem
+
+
 class CreationAgent:
-    """Bounded 5-tool LLM co-authoring engine for Creation Studio."""
+    """Bounded 4-tool KDNA Creation Assistant engine with persist-before-broadcast & SSE streaming."""
 
     def __init__(
         self,
         store: CreationStudioStore,
         *,
         complete: Optional[CompleteFn] = None,
+        stream_complete: Optional[StreamCompleteFn] = None,
         model: str = "",
         emit_event: Optional[EventEmitFn] = None,
         fetch_tool: Optional[Callable[..., Any]] = None,
@@ -1983,6 +2786,7 @@ class CreationAgent:
     ) -> None:
         self.store = store
         self.complete = complete
+        self.stream_complete = stream_complete
         self.model = _text(model)
         self.emit_event = emit_event
         self.fetch_tool = fetch_tool
@@ -1996,6 +2800,57 @@ class CreationAgent:
             except Exception:  # noqa: BLE001
                 pass
 
+    def _call_model_step(
+        self,
+        llm_messages: list[dict[str, Any]],
+        *,
+        draft_id: str,
+        message_id: str,
+    ) -> tuple[Any, bool]:
+        """Run one provider step, emitting real-time ``studio_token_delta`` when streaming is available."""
+        streamed_any = False
+        if callable(self.stream_complete):
+            try:
+                stream_iter = self.stream_complete(self.model, llm_messages, tools=_STUDIO_TOOL_SCHEMAS)
+            except TypeError:
+                stream_iter = self.stream_complete(self.model, llm_messages)
+            final_turn = None
+            text_parts: list[str] = []
+            think_filter = _ThinkStreamFilter()
+            for chunk in stream_iter:
+                delta = getattr(chunk, "text_delta", None)
+                if isinstance(delta, str) and delta:
+                    text_parts.append(delta)
+                    visible = think_filter.feed(delta)
+                    if visible:
+                        streamed_any = True
+                        self._emit(
+                            "studio_token_delta",
+                            {"draft_id": draft_id, "message_id": message_id, "delta": visible},
+                        )
+                turn_obj = getattr(chunk, "turn", None)
+                if turn_obj is not None:
+                    final_turn = turn_obj
+            tail = think_filter.flush()
+            if tail:
+                streamed_any = True
+                self._emit(
+                    "studio_token_delta",
+                    {"draft_id": draft_id, "message_id": message_id, "delta": tail},
+                )
+            if final_turn is not None:
+                return final_turn, streamed_any
+            from .providers.base import AssistantTurn
+
+            return AssistantTurn(text="".join(text_parts)), streamed_any
+
+        assert self.complete is not None
+        try:
+            turn = self.complete(self.model, llm_messages, tools=_STUDIO_TOOL_SCHEMAS)
+        except TypeError:
+            turn = self.complete(self.model, llm_messages)
+        return turn, False
+
     def _execute_tool(
         self,
         session: dict[str, Any],
@@ -2004,8 +2859,6 @@ class CreationAgent:
         proposed_judgments: list[dict[str, Any]],
     ) -> dict[str, Any]:
         draft_id = str(session["draft_id"])
-        lang = _normalize_language(session.get("language"))
-        zh = lang == "zh"
 
         if name == "read_material":
             mid = _text(args.get("material_id"))
@@ -2039,32 +2892,16 @@ class CreationAgent:
             }
 
         if name == "ask_author":
-            prompt = _text(args.get("prompt"))
-            opt_a = _text(args.get("option_a_label"))
-            opt_b = _text(args.get("option_b_label"))
-            if not prompt or not opt_a or not opt_b:
-                return {"ok": False, "error": "ask_author requires prompt, option_a_label, and option_b_label"}
-            k05_scope = session.get("epistemic_mode") == "research" or session.get("starting_path") == "research"
-            card = {
-                "question_id": f"q-{uuid.uuid4().hex[:10]}",
-                "prompt": prompt[:500],
-                "context": _text(args.get("context"))[:500],
-                "option_a": {
-                    "label": opt_a[:160],
-                    "description": _text(args.get("option_a_description"))[:320],
-                },
-                "option_b": {
-                    "label": opt_b[:160],
-                    "description": _text(args.get("option_b_description"))[:320],
-                },
-                "neither_label": _text(args.get("neither_label")) or ("视情况而定 / 以上都不是" if zh else "Neither / It depends"),
-                "allow_rationale": True,
-                "target_judgment_id": _text(args.get("target_judgment_id")) or None,
-                "k05_scope_only": k05_scope,
+            # Anti-pattern permanently retired: never create forced A/B/Neither option cards.
+            session["pending_question_card"] = None
+            return {
+                "ok": False,
+                "error": "ask_author_retired",
+                "message": (
+                    "Forced A/B/Neither option cards are disabled. "
+                    "Ask ONE natural open-ended question directly in your reply (<= 60 Chinese chars total)."
+                ),
             }
-            session["pending_question_card"] = card
-            self._emit("studio_question_card", {"draft_id": draft_id, "card": card})
-            return {"ok": True, "question_id": card["question_id"], "card": card}
 
         if name == "propose_judgment":
             focus = _text(args.get("focus"))
@@ -2113,6 +2950,10 @@ class CreationAgent:
             session.setdefault("judgments", []).append(judgment)
             if not session.get("title"):
                 session["title"] = focus[:48]
+            # PERSIST BEFORE BROADCAST: guarantee zero card loss if a later step errors!
+            saved = self.store.save_session(session)
+            session["probe_coverage"] = saved.get("probe_coverage")
+            session["updated_at"] = saved.get("updated_at")
             proposed_judgments.append(judgment)
             self._emit("studio_candidate_proposed", {"draft_id": draft_id, "judgment": judgment, "action": "proposed"})
             return {"ok": True, "judgment_id": jid, "quote_verified": quote_verified, "source_refs": clean_refs}
@@ -2148,6 +2989,10 @@ class CreationAgent:
                 target["quote_verified"] = quote_verified
             target["untouched_from_source"] = False
             target["adoption"] = "pending"
+            # PERSIST BEFORE BROADCAST: guarantee revised draft survives mid-turn failure!
+            saved = self.store.save_session(session)
+            session["probe_coverage"] = saved.get("probe_coverage")
+            session["updated_at"] = saved.get("updated_at")
             proposed_judgments.append(copy.deepcopy(target))
             self._emit("studio_candidate_proposed", {"draft_id": draft_id, "judgment": target, "action": "revised"})
             return {"ok": True, "judgment_id": jid, "quote_verified": target.get("quote_verified", False)}
@@ -2242,6 +3087,9 @@ class CreationAgent:
                 elif isinstance(rres, dict) and "error" in rres:
                     errors.append({"query": safe_query, "reason": str(rres["error"])})
 
+            if fetched_refs:
+                self.store.save_session(session)
+
             return {
                 "ok": bool(fetched_refs) or not errors,
                 "sanitized_query": safe_query,
@@ -2258,54 +3106,83 @@ class CreationAgent:
         message: Optional[str] = None,
         answer_card: Optional[dict[str, Any]] = None,
         focused_judgment_id: Optional[str] = None,
+        voice: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
-        """Run one persistent co-authoring turn (works cleanly from blank start!)."""
+        """Run one persistent co-authoring turn (works cleanly from blank start & offline voice!)."""
         session = self.store.get_session(draft_id)
         if session is None:
             return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
 
         lang = _normalize_language(session.get("language"))
         zh = lang == "zh"
+        session["pending_question_card"] = None
 
-        # 1. Record incoming user message or dilemma card response cleanly.
+        # 1. Record incoming user message (voice with silent ASR polish + immutable raw_text, or typed text).
         user_text = _text(message)
-        if isinstance(answer_card, dict) and _text(answer_card.get("choice")):
+        voice_payload = voice if isinstance(voice, dict) else None
+        if voice_payload is not None:
+            raw_utterance = _text(voice_payload.get("raw_text")) or user_text
+            if raw_utterance:
+                polish_res = polish_asr_transcript(
+                    raw_utterance,
+                    complete=self.complete,
+                    model=self.model,
+                    lang=lang,
+                )
+                audio_id = _text(voice_payload.get("audio_id")) or None
+                audio_url = _text(voice_payload.get("audio_url")) or (
+                    f"/v1/kdna/studio/sessions/{draft_id}/audio/{audio_id}" if audio_id else None
+                )
+                duration_ms = voice_payload.get("duration_ms")
+                user_msg = _new_message(
+                    "user",
+                    polish_res["text"],
+                    kind="voice",
+                    raw_text=raw_utterance,
+                    polished_text=polish_res.get("polished_text"),
+                    polish_guard={
+                        "applied": bool(polish_res.get("applied")),
+                        "rejected": bool(polish_res.get("rejected")),
+                        "length_ratio": polish_res.get("length_ratio", 1.0),
+                    },
+                    audio_id=audio_id,
+                    audio_url=audio_url,
+                    audio_duration_ms=int(duration_ms) if isinstance(duration_ms, (int, float)) else None,
+                )
+                session["messages"].append(user_msg)
+                if not session.get("title"):
+                    session["title"] = polish_res["text"].splitlines()[0][:48]
+        elif isinstance(answer_card, dict) and _text(answer_card.get("choice")):
+            # Legacy answer_card text passthrough (no A/B cards emitted anymore).
             choice = _text(answer_card.get("choice"))
-            qid = _text(answer_card.get("question_id"))
             rationale = _text(answer_card.get("rationale"))
-            pending = session.get("pending_question_card")
-            chosen_label = choice
-            if isinstance(pending, dict) and (not qid or pending.get("question_id") == qid):
-                if choice.upper() == "A":
-                    chosen_label = f"A: {(pending.get('option_a') or {}).get('label', 'A')}"
-                elif choice.upper() == "B":
-                    chosen_label = f"B: {(pending.get('option_b') or {}).get('label', 'B')}"
-                else:
-                    chosen_label = pending.get("neither_label") or "Neither"
-                session["pending_question_card"] = None
-            card_reply = f"选择：{chosen_label}" if zh else f"Choice: {chosen_label}"
-            if rationale:
-                card_reply += f"\n补充理由：{rationale}" if zh else f"\nRationale: {rationale}"
-            if user_text:
-                card_reply += f"\n{user_text}"
-            session["messages"].append(_new_message("user", card_reply, kind="answer_card"))
+            parts = [p for p in (choice, rationale, user_text) if p]
+            session["messages"].append(_new_message("user", "\n".join(parts)))
         elif user_text:
             session["messages"].append(_new_message("user", user_text))
             if not session.get("title"):
                 session["title"] = user_text.splitlines()[0][:48]
         elif not session.get("messages"):
-            # Blank start turn with no message yet — seed a clean initial prompt so interview starts immediately.
-            starter = (
-                "我想从空白开始共创一份判断资产，请先帮我梳理第一个关键权衡问题。"
-                if zh
-                else "Let's start from a blank slate and co-author a judgment asset. Please ask the first key trade-off question."
-            )
+            # Blank start or material-seeded entry with no user turn yet -> seed opening prompt immediately.
+            has_materials = bool(session.get("materials"))
+            if has_materials:
+                starter = (
+                    "我已导入相关材料，请帮我提炼判断并问第一个最关键的问题。"
+                    if zh
+                    else "I have added materials. Please extract initial judgments and ask the single most important question."
+                )
+            else:
+                starter = (
+                    "我想开始共创这份判断文件，请直接问第一个关键取舍问题。"
+                    if zh
+                    else "Let's start co-creating this Judgment File. Please ask the first key trade-off question."
+                )
             session["messages"].append(_new_message("user", starter))
 
         session = self.store.save_session(session)
 
         # 2. Honest offline / no-model fallback (never fabricate AI outputs!).
-        if self.complete is None or not self.model:
+        if (self.complete is None and self.stream_complete is None) or not self.model:
             note = (
                 "当前未配置可用的 AI 模型，已保存您的输入与草稿进度。请在设置中配置模型后继续共创，或直接手动编辑右侧判断卡片。"
                 if zh
@@ -2318,7 +3195,7 @@ class CreationAgent:
                 "source": "no_llm_configured",
                 "note": note,
                 "session": session,
-                "pending_question_card": session.get("pending_question_card"),
+                "pending_question_card": None,
                 "tool_events": [],
             }
 
@@ -2337,31 +3214,27 @@ class CreationAgent:
         tool_events: list[dict[str, Any]] = []
         proposed_judgments: list[dict[str, Any]] = []
         assistant_text = ""
+        assistant_msg_id = f"msg-{uuid.uuid4().hex[:10]}"
+        streamed_live = False
 
         for _step in range(MAX_AGENT_TOOL_STEPS):
             try:
-                turn = self.complete(self.model, llm_messages, tools=_STUDIO_TOOL_SCHEMAS)
-            except TypeError:
-                # Backward-compatible 2-arg complete(model, messages) mock/provider.
-                try:
-                    turn = self.complete(self.model, llm_messages)
-                except Exception as exc:  # noqa: BLE001
-                    return {
-                        "ok": False,
-                        "code": "llm_call_failed",
-                        "error": f"LLM call failed: {exc}",
-                        "source": "error",
-                        "session": session,
-                        "tool_events": tool_events,
-                    }
+                turn, did_stream = self._call_model_step(
+                    llm_messages,
+                    draft_id=draft_id,
+                    message_id=assistant_msg_id,
+                )
             except Exception as exc:  # noqa: BLE001
+                # Return freshly persisted session so already-saved candidates from earlier steps are NEVER lost!
+                persisted = self.store.get_session(draft_id) or session
                 return {
                     "ok": False,
                     "code": "llm_call_failed",
                     "error": f"LLM call failed: {exc}",
                     "source": "error",
-                    "session": session,
+                    "session": persisted,
                     "tool_events": tool_events,
+                    "proposed_judgments": proposed_judgments,
                 }
 
             raw_text = _strip_reasoning_and_fences(getattr(turn, "text", None) or "")
@@ -2369,9 +3242,23 @@ class CreationAgent:
 
             if not raw_calls:
                 assistant_text = raw_text
+                streamed_live = did_stream
                 break
 
-            # Record assistant tool call turn in OpenAI-compatible wire shape.
+            # Normalize tool arguments with 4-tier JSON/control-char recovery before wire replay & execution.
+            parsed_calls: list[tuple[Any, str, dict[str, Any]]] = []
+            for tc in raw_calls:
+                tname = str(getattr(tc, "name", "") or "")
+                raw_args = getattr(tc, "arguments", None)
+                if isinstance(raw_args, dict):
+                    targs = raw_args
+                elif isinstance(raw_args, str):
+                    recovered, _tier = parse_json_resilient(raw_args)
+                    targs = recovered if isinstance(recovered, dict) else {}
+                else:
+                    targs = {}
+                parsed_calls.append((tc, tname, targs))
+
             llm_messages.append({
                 "role": "assistant",
                 "content": raw_text or "",
@@ -2380,20 +3267,15 @@ class CreationAgent:
                         "id": getattr(tc, "id", f"tc-{uuid.uuid4().hex[:8]}"),
                         "type": "function",
                         "function": {
-                            "name": getattr(tc, "name", ""),
-                            "arguments": json.dumps(getattr(tc, "arguments", {}) or {}, ensure_ascii=False),
+                            "name": tname,
+                            "arguments": json.dumps(targs, ensure_ascii=False),
                         },
                     }
-                    for tc in raw_calls
+                    for tc, tname, targs in parsed_calls
                 ],
             })
 
-            asked_author = False
-            for tc in raw_calls:
-                tname = str(getattr(tc, "name", "") or "")
-                targs = getattr(tc, "arguments", None)
-                if not isinstance(targs, dict):
-                    targs = {}
+            for tc, tname, targs in parsed_calls:
                 label = _tool_label(tname, zh)
                 start_ev = {"tool": tname, "status": "running", "label": label}
                 self._emit("studio_tool_status", {"draft_id": draft_id, **start_ev})
@@ -2408,7 +3290,7 @@ class CreationAgent:
                     "tool": tname,
                     "status": status,
                     "label": label,
-                    "detail": res.get("error") or res.get("judgment_id") or res.get("question_id") or "",
+                    "detail": res.get("error") or res.get("judgment_id") or "",
                 }
                 tool_events.append(done_ev)
                 self._emit("studio_tool_status", {"draft_id": draft_id, **done_ev})
@@ -2419,49 +3301,52 @@ class CreationAgent:
                     "name": tname,
                     "content": json.dumps(res, ensure_ascii=False),
                 })
-                if tname == "ask_author" and res.get("ok"):
-                    asked_author = True
 
-            if asked_author and raw_text:
-                assistant_text = raw_text
-                break
-            if asked_author:
-                card = session.get("pending_question_card") or {}
-                assistant_text = _text(card.get("prompt")) or (
-                    "请先确认下面这个关键权衡问题。" if zh else "Please weigh in on this key trade-off card."
-                )
-                break
+            # Refresh probe coverage into the system message for the next step so the model sees updated slots.
+            llm_messages[0] = {"role": "system", "content": _build_studio_system_prompt(session)}
 
         if not assistant_text:
+            coverage_after = compute_probe_coverage(session)
+            np = coverage_after.get("next_probe")
             if proposed_judgments:
-                assistant_text = (
-                    f"已整理出 {len(proposed_judgments)} 条候选判断，请在右侧草稿区逐条审阅并选择采纳、修订或搁置。"
-                    if zh
-                    else f"Proposed {len(proposed_judgments)} candidate judgment(s). Review and adopt, revise, or set aside each card on the right."
-                )
-            elif session.get("pending_question_card"):
-                assistant_text = _text((session["pending_question_card"] or {}).get("prompt"))
+                if isinstance(np, dict):
+                    assistant_text = (
+                        f"已记下 {len(proposed_judgments)} 条候选。什么情况下你会踩刹车不按这条做？"
+                        if zh
+                        else f"Captured {len(proposed_judgments)} candidate(s). When would you hit the brakes on this?"
+                    )
+                else:
+                    assistant_text = (
+                        f"已记下 {len(proposed_judgments)} 条候选，可直接审阅或继续补充。"
+                        if zh
+                        else f"Captured {len(proposed_judgments)} candidate(s). Review them on the right or add another angle."
+                    )
             else:
                 assistant_text = (
-                    "已记录您的想法，您可以继续补充具体案例、边界条件或附加材料。"
+                    "记下了。这类场景里你最常踩过的坑或底线是什么？"
                     if zh
-                    else "Noted. Feel free to share a concrete example, boundary, or attach materials."
+                    else "Noted. What trade-off or hard boundary matters most here?"
                 )
+
+        # Enforce hard <= 60 Chinese char / max 1 open question discipline.
+        assistant_text = enforce_concise_interview_reply(assistant_text, lang=lang)
 
         assistant_msg = _new_message(
             "assistant",
             assistant_text,
-            kind="question_card" if session.get("pending_question_card") else "message",
-            card=session.get("pending_question_card"),
+            kind="message",
             tool_events=tool_events,
         )
+        assistant_msg["id"] = assistant_msg_id
+        session["pending_question_card"] = None
         session["messages"].append(assistant_msg)
         saved = self.store.save_session(session)
 
-        self._emit(
-            "studio_token_delta",
-            {"draft_id": draft_id, "message_id": assistant_msg["id"], "delta": assistant_text},
-        )
+        if not streamed_live:
+            self._emit(
+                "studio_token_delta",
+                {"draft_id": draft_id, "message_id": assistant_msg["id"], "delta": assistant_text},
+            )
         judgments = saved.get("judgments") or []
         adopted_count = sum(1 for j in judgments if j.get("adoption") in ("personal", "research"))
         self._emit(
@@ -2472,6 +3357,7 @@ class CreationAgent:
                 "judgment_count": len(judgments),
                 "adopted_count": adopted_count,
                 "title": saved.get("title") or "",
+                "probe_coverage": saved.get("probe_coverage"),
             },
         )
 
@@ -2480,9 +3366,10 @@ class CreationAgent:
             "source": "llm",
             "session": saved,
             "assistant_message": assistant_msg,
-            "pending_question_card": saved.get("pending_question_card"),
+            "pending_question_card": None,
             "tool_events": tool_events,
             "proposed_judgments": proposed_judgments,
+            "probe_coverage": saved.get("probe_coverage"),
         }
 
 
@@ -2897,6 +3784,96 @@ def _run_closure_smoke_check(kdna_path: Path) -> dict[str, Any]:
     }
 
 
+def _remap_boundary_declarer(
+    boundaries_decl: Any,
+    exceptions_decl: Any,
+    actor_id: str,
+) -> tuple[Any, Any]:
+    """Ensure ``declared_by`` references an actor already present in ``payload.actors``."""
+    b_copy = copy.deepcopy(boundaries_decl)
+    e_copy = copy.deepcopy(exceptions_decl)
+    if isinstance(b_copy, dict) and b_copy.get("state") == "provided":
+        for item in b_copy.get("value") or []:
+            if isinstance(item, dict) and item.get("declared_by"):
+                item["declared_by"] = actor_id
+    if isinstance(e_copy, dict) and e_copy.get("state") == "provided":
+        for item in e_copy.get("value") or []:
+            if not isinstance(item, dict):
+                continue
+            repl = (item.get("effect") or {}).get("replacement")
+            if isinstance(repl, dict) and repl.get("declared_by"):
+                repl["declared_by"] = actor_id
+    return b_copy, e_copy
+
+
+def _extract_quote_strings(raw_quotes: Any) -> list[str]:
+    """Normalize Studio ``quotes`` entries (either bare strings or ``verify_quotes`` dicts)."""
+    if isinstance(raw_quotes, str) and raw_quotes.strip():
+        return [raw_quotes.strip()]
+    if not isinstance(raw_quotes, list):
+        return []
+    out: list[str] = []
+    for item in raw_quotes:
+        if isinstance(item, str) and item.strip():
+            out.append(item.strip())
+        elif isinstance(item, dict):
+            txt = _text(item.get("text") or item.get("quote"))
+            if txt:
+                out.append(txt)
+    return list(dict.fromkeys(out))
+
+
+def _apply_quotes_extension(judgment: dict[str, Any], jid: str, quotes: Any) -> bool:
+    """Sync the non-critical ``kdna.studio.quotes/1`` extension on ``judgment``."""
+    existing_exts = [
+        ext for ext in (judgment.get("extensions") or [])
+        if isinstance(ext, dict) and ext.get("definition") != STUDIO_QUOTES_EXTENSION_DEF
+    ]
+    new_ext = _encode_quotes_extension(jid, _extract_quote_strings(quotes))
+    next_exts = [*existing_exts, new_ext] if new_ext is not None else existing_exts
+    if (judgment.get("extensions") or []) != next_exts:
+        judgment["extensions"] = next_exts
+        return True
+    return False
+
+
+def _attach_quotes_to_compiled_kdna(
+    kdna_path: Path,
+    selected_judgments: list[dict[str, Any]],
+    out_dir: Path,
+) -> Path:
+    """Attach verified Studio quotes onto a freshly compiled Container 0.6.0 file via source-pack."""
+    quotes_by_jid = {
+        _text(j.get("id")): _extract_quote_strings(j.get("quotes"))
+        for j in selected_judgments
+        if isinstance(j, dict) and _text(j.get("id")) and _extract_quote_strings(j.get("quotes"))
+    }
+    if not quotes_by_jid:
+        return kdna_path
+    expected_a = _sha256_bytes(kdna_path.read_bytes())
+    opened = _native.source_open(str(kdna_path), expected_a)
+    if not opened.get("ok"):
+        return kdna_path
+    edits = copy.deepcopy((opened.get("result") or {}).get("edits") or {})
+    payload = edits.get("payload") or {}
+    changed = False
+    for raw_j in payload.get("judgments") or []:
+        if not isinstance(raw_j, dict):
+            continue
+        jid = _text(raw_j.get("id"))
+        if jid in quotes_by_jid and _apply_quotes_extension(raw_j, jid, quotes_by_jid[jid]):
+            changed = True
+    if not changed:
+        return kdna_path
+    edits_path = out_dir / "quotes-edits.json"
+    packed_path = out_dir / "with-quotes.kdna"
+    _authoring._write_private(edits_path, edits)
+    packed = _native.source_pack(str(kdna_path), str(edits_path), expected_a, str(packed_path))
+    if packed.get("ok") and packed_path.is_file():
+        return packed_path
+    return kdna_path
+
+
 def _build_same_work_revision_file(
     session: dict[str, Any],
     *,
@@ -2905,12 +3882,17 @@ def _build_same_work_revision_file(
     include_pending_for_preview: bool,
     source_passphrase: Optional[str] = None,
     revision_note: Optional[str] = None,
+    version_override: Optional[str] = None,
+    withdrawn_judgment_ids: Optional[list[str]] = None,
+    replacement_limits: Optional[dict[str, dict[str, str]]] = None,
     now: Optional[str] = None,
 ) -> dict[str, Any]:
     """Compile a same-work ``1.0.N`` revision via ``source-open`` + ``source-pack``.
 
     Preserves ``asset_id``, ``asset_uid``, ``judgment:<id>``, and EVERY untouched
-    judgment byte-identically, then generates ``kdna diff`` against the base asset.
+    judgment byte-identically, while losslessly applying edits to ALL Studio fields
+    (``boundaries``, ``exceptions``, ``misuse``, ``method``, ``source_refs``, ``quotes``,
+    ``reasons``, ``replacement_limits``, and ``withdrawn_judgment_ids``).
     """
     source_asset = session.get("source_asset") or {}
     base_asset_id = _text(source_asset.get("asset_id"))
@@ -2932,13 +3914,75 @@ def _build_same_work_revision_file(
     existing_list = [j for j in (payload.get("judgments") or []) if isinstance(j, dict) and j.get("id")]
     existing_by_id = {str(j["id"]): j for j in existing_list}
 
+    next_version = opened["next_version"]
+    if _text(version_override):
+        try:
+            norm_ver, _ = _authoring.normalize_version(_text(version_override))
+            base_tuple = tuple(int(p) for p in base_version.split("."))
+            new_tuple = tuple(int(p) for p in norm_ver.split("."))
+            if new_tuple <= base_tuple:
+                return {
+                    "ok": False,
+                    "code": "KDNA_REVISION_VERSION_NOT_NEW",
+                    "error": f"revision version '{norm_ver}' must be greater than base '{base_version}'",
+                }
+            next_version = norm_ver
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "ok": False,
+                "code": "KDNA_REVISION_VERSION_INVALID",
+                "error": f"invalid revision version '{version_override}': {exc}",
+            }
+
+    explicit_withdrawals = {
+        _text(jid)
+        for jid in (withdrawn_judgment_ids or [])
+        if _text(jid)
+    }
+    unknown_withdrawals = [jid for jid in explicit_withdrawals if jid not in existing_by_id]
+    if unknown_withdrawals:
+        return {
+            "ok": False,
+            "code": "KDNA_REVISION_WITHDRAWAL_UNKNOWN",
+            "error": f"withdrawal ids not found in base version: {unknown_withdrawals}",
+        }
+
+    repl_map: dict[str, dict[str, str]] = {}
+    if isinstance(replacement_limits, dict):
+        for rjid, rval in replacement_limits.items():
+            clean_jid = _text(rjid)
+            if not clean_jid or not isinstance(rval, dict):
+                continue
+            scope_v = _text(rval.get("scope"))
+            trigger_v = _text(rval.get("trigger"))
+            limit_v = _text(rval.get("limit"))
+            repl_v = _text(rval.get("replacement"))
+            if not (scope_v and trigger_v and limit_v and repl_v):
+                return {
+                    "ok": False,
+                    "code": "KDNA_AUTHORING_REPLACEMENT_LIMIT_INVALID",
+                    "error": f"replacement_limit for '{clean_jid}' requires scope, trigger, limit, and replacement",
+                }
+            repl_map[clean_jid] = {
+                "scope": scope_v,
+                "trigger": trigger_v,
+                "limit": limit_v,
+                "replacement": repl_v,
+            }
+
     lang = _normalize_language(session.get("language"))
     zh = lang == "zh"
     all_judgments = [j for j in (session.get("judgments") or []) if isinstance(j, dict)]
     if include_pending_for_preview:
-        kept_studio = [j for j in all_judgments if j.get("adoption") != "set_aside"]
+        kept_studio = [
+            j for j in all_judgments
+            if j.get("adoption") != "set_aside" and _text(j.get("id")) not in explicit_withdrawals
+        ]
     else:
-        kept_studio = [j for j in all_judgments if j.get("adoption") in ("personal", "research")]
+        kept_studio = [
+            j for j in all_judgments
+            if j.get("adoption") in ("personal", "research") and _text(j.get("id")) not in explicit_withdrawals
+        ]
         if not kept_studio:
             return {
                 "ok": False,
@@ -2949,47 +3993,84 @@ def _build_same_work_revision_file(
     kept_ids = {str(j.get("id")) for j in kept_studio if _text(j.get("id"))}
     withdrawn_ids = [
         jid for jid in existing_by_id
-        if jid not in kept_ids
+        if jid not in kept_ids or jid in explicit_withdrawals
     ]
 
-    # Compile any brand-new judgments through kdna.draft/1 -> compile_draft so they have full 0.6.0 structure.
-    new_studio_items = [j for j in kept_studio if _text(j.get("id")) not in existing_by_id]
-    compiled_new_by_id: dict[str, dict[str, Any]] = {}
-    if new_studio_items:
+    # Compile ALL brand-new AND edited existing judgments through canonical kdna.draft/1 -> compile_draft
+    # so boundaries, exceptions, misuse, method, reasons, conditions, sources, and source_uses are 100% lossless!
+    to_compile_items = [
+        j for j in kept_studio
+        if (_text(j.get("id")) not in existing_by_id) or (not j.get("untouched_from_source"))
+    ]
+    compiled_by_id: dict[str, dict[str, Any]] = {}
+    comp_payload: dict[str, Any] = {}
+    if to_compile_items:
         temp_session = copy.deepcopy(session)
-        temp_session["judgments"] = [{**j, "adoption": "personal"} for j in new_studio_items]
+        # Merge base payload sources so existing source_refs resolve during compile_draft.
+        merged_sources: list[dict[str, Any]] = []
+        seen_src_ids: set[str] = set()
+        for src in list(payload.get("sources") or []) + list(session.get("sources") or []):
+            if not isinstance(src, dict):
+                continue
+            sid = _text(src.get("id"))
+            ident = _text(src.get("identity")) or _text(src.get("name")) or sid
+            if not sid or sid in seen_src_ids:
+                continue
+            seen_src_ids.add(sid)
+            srec: dict[str, Any] = {"id": sid, "identity": ident}
+            title_s = _text(src.get("title") or src.get("name"))
+            if title_s:
+                srec["title"] = title_s
+            if _text(src.get("uri")):
+                srec["uri"] = _text(src.get("uri"))
+            merged_sources.append(srec)
+        temp_session["sources"] = merged_sources
+        temp_session["judgments"] = [{**j, "adoption": "personal"} for j in to_compile_items]
         temp_session["source_asset"] = None
         temp_draft, _, err = build_session_kdna_draft(
             temp_session,
             include_pending_for_preview=True,
-            version_override=opened["next_version"],
+            version_override=next_version,
             now=now,
         )
         if err or temp_draft is None:
-            return err or {"ok": False, "code": "KDNA_STUDIO_COMPILE_FAILED", "error": "could not build new judgment draft"}
-        temp_draft_path = out_dir / "new-judgments-draft.json"
+            return err or {"ok": False, "code": "KDNA_STUDIO_COMPILE_FAILED", "error": "could not build revision judgment draft"}
+        temp_draft_path = out_dir / "revision-judgments-draft.json"
         _authoring._write_private(temp_draft_path, temp_draft)
         comp = _native.compile_draft(str(temp_draft_path))
         if not comp.get("ok"):
             return {
                 "ok": False,
                 "code": "KDNA_STUDIO_COMPILE_FAILED",
-                "error": "failed to compile added judgments via kdna.draft/1",
+                "error": "failed to compile revised judgments via kdna.draft/1",
                 "detail": {"compile": comp},
             }
         comp_payload = (comp.get("authored") or {}).get("payload") or {}
         for cj in comp_payload.get("judgments") or []:
             if isinstance(cj, dict) and cj.get("id"):
-                compiled_new_by_id[str(cj["id"])] = cj
-        # Carry over conditions/reasons generated for new judgments.
-        existing_cond_ids = {c.get("id") for c in (payload.get("conditions") or []) if isinstance(c, dict)}
-        for cond in comp_payload.get("conditions") or []:
-            if isinstance(cond, dict) and cond.get("id") not in existing_cond_ids:
-                payload.setdefault("conditions", []).append(cond)
-        existing_reason_ids = {r.get("id") for r in (payload.get("reasons") or []) if isinstance(r, dict)}
-        for r in comp_payload.get("reasons") or []:
-            if isinstance(r, dict) and r.get("id") not in existing_reason_ids:
-                payload.setdefault("reasons", []).append(r)
+                compiled_by_id[str(cj["id"])] = cj
+
+    base_actors = payload.setdefault("actors", [])
+    base_actor_id = (
+        _text(base_actors[0].get("id"))
+        if base_actors and isinstance(base_actors[0], dict) and _text(base_actors[0].get("id"))
+        else "actor:author"
+    )
+    if not base_actors:
+        creator_meta = _normalize_creator(session.get("creator"), lang)
+        base_actor_id = f"actor:{creator_meta['id']}" if not creator_meta["id"].startswith("actor:") else creator_meta["id"]
+        base_actors.append({"id": base_actor_id, "kind": creator_meta["kind"], "name": creator_meta["name"]})
+
+    # Merge any newly introduced sources into payload["sources"] (never clobber existing source objects).
+    existing_source_ids = {str(s.get("id")) for s in (payload.get("sources") or []) if isinstance(s, dict) and s.get("id")}
+    for csrc in comp_payload.get("sources") or []:
+        if isinstance(csrc, dict) and _text(csrc.get("id")) and str(csrc["id"]) not in existing_source_ids:
+            payload.setdefault("sources", []).append(copy.deepcopy(csrc))
+            existing_source_ids.add(str(csrc["id"]))
+
+    comp_conditions = [c for c in (comp_payload.get("conditions") or []) if isinstance(c, dict)]
+    comp_reasons = [r for r in (comp_payload.get("reasons") or []) if isinstance(r, dict)]
+    comp_source_uses = [su for su in (comp_payload.get("source_uses") or []) if isinstance(su, dict)]
 
     final_judgments: list[dict[str, Any]] = []
     changed_ids: list[str] = []
@@ -2999,30 +4080,184 @@ def _build_same_work_revision_file(
     for j in kept_studio:
         jid = _text(j.get("id"))
         if jid in existing_by_id:
-            if j.get("untouched_from_source"):
+            if j.get("untouched_from_source") and jid not in repl_map:
                 # BYTE-IDENTICAL preservation of untouched judgment!
                 final_judgments.append(copy.deepcopy(existing_by_id[jid]))
                 preserved_ids.append(jid)
-            else:
-                issue = {
-                    "id": jid,
-                    "question": _text(j.get("focus")),
-                    "judgment": _text(j.get("statement")),
-                    "conditions": _text(j.get("applies_when")),
-                    "why": "; ".join(_normalize_string_list(j.get("reasons"))),
-                    "form": _text(j.get("form")),
-                    "answer_kind": _text(j.get("answer_kind")),
-                }
-                updated_j, did_change, _notes_list = _revision._update_existing(
-                    existing_by_id[jid], issue, language=lang
+                continue
+
+            issue = {
+                "id": jid,
+                "question": _text(j.get("focus")),
+                "judgment": _text(j.get("statement")),
+                "conditions": _text(j.get("applies_when")),
+                "why": "; ".join(_normalize_string_list(j.get("reasons"))),
+                "form": _text(j.get("form")),
+                "answer_kind": _text(j.get("answer_kind")),
+            }
+            updated_j, did_change, _notes_list = _revision._update_existing(
+                existing_by_id[jid], issue, language=lang
+            )
+
+            compiled_j = compiled_by_id.get(jid)
+            if isinstance(compiled_j, dict):
+                # 1. Boundaries & Exceptions (with actor_id remapping + condition table sync)
+                remapped_b, remapped_e = _remap_boundary_declarer(
+                    compiled_j.get("boundaries"),
+                    compiled_j.get("exceptions"),
+                    base_actor_id,
                 )
-                if did_change:
-                    changed_ids.append(jid)
+                if updated_j.get("boundaries") != remapped_b:
+                    updated_j["boundaries"] = remapped_b
+                    did_change = True
+                if updated_j.get("exceptions") != remapped_e:
+                    updated_j["exceptions"] = remapped_e
+                    did_change = True
+
+                # Sync exception-owned conditions for this judgment (preserve formation_rule condition_refs).
+                kept_rule_cids = {
+                    _text(ref.get("id"))
+                    for ref in ((updated_j.get("formation_rule") or {}).get("condition_refs") or [])
+                    if isinstance(ref, dict) and _text(ref.get("id"))
+                }
+                existing_conds = payload.get("conditions") or []
+                filtered_conds = [
+                    c for c in existing_conds
+                    if not (
+                        isinstance(c, dict)
+                        and isinstance(c.get("owner_ref"), dict)
+                        and c["owner_ref"].get("kind") == "judgment"
+                        and c["owner_ref"].get("id") == jid
+                        and _text(c.get("id")) not in kept_rule_cids
+                    )
+                ]
+                new_j_conds = [
+                    copy.deepcopy(c) for c in comp_conditions
+                    if isinstance(c.get("owner_ref"), dict)
+                    and c["owner_ref"].get("kind") == "judgment"
+                    and c["owner_ref"].get("id") == jid
+                ]
+                next_conds = filtered_conds + new_j_conds
+                if next_conds != existing_conds:
+                    payload["conditions"] = next_conds
+                    did_change = True
+
+                # 2. Misuse
+                comp_misuse = copy.deepcopy(compiled_j.get("misuse"))
+                if comp_misuse is not None and updated_j.get("misuse") != comp_misuse:
+                    updated_j["misuse"] = comp_misuse
+                    did_change = True
+
+                # 3. Method (structured 16-term method, feeling, or other)
+                comp_method = copy.deepcopy(compiled_j.get("method"))
+                if isinstance(comp_method, dict) and updated_j.get("method") != comp_method:
+                    updated_j["method"] = comp_method
+                    did_change = True
+
+                # 4. Reasons (payload.reasons + judgment.reason_refs)
+                new_j_reasons = [copy.deepcopy(r) for r in comp_reasons if r.get("judgment_ref") == jid]
+                existing_reasons = payload.get("reasons") or []
+                filtered_reasons = [
+                    r for r in existing_reasons
+                    if not (isinstance(r, dict) and r.get("judgment_ref") == jid)
+                ]
+                next_reasons = filtered_reasons + new_j_reasons
+                new_reason_refs = [str(r["id"]) for r in new_j_reasons if r.get("id")]
+                if next_reasons != existing_reasons or (updated_j.get("reason_refs") or []) != new_reason_refs:
+                    payload["reasons"] = next_reasons
+                    updated_j["reason_refs"] = new_reason_refs
+                    did_change = True
+
+                # 5. Source refs (payload.source_uses for target_kind == "judgment")
+                new_j_uses = [
+                    copy.deepcopy(su) for su in comp_source_uses
+                    if su.get("target_kind") == "judgment" and su.get("target_ref") == jid
+                ]
+                existing_uses = payload.get("source_uses") or []
+                filtered_uses = [
+                    su for su in existing_uses
+                    if not (isinstance(su, dict) and su.get("target_kind") == "judgment" and su.get("target_ref") == jid)
+                ]
+                next_uses = filtered_uses + new_j_uses
+                if next_uses != existing_uses:
+                    payload["source_uses"] = next_uses
+                    did_change = True
+
+            # 6. Quotes (non-critical Core 0.6.0 extension kdna.studio.quotes/1)
+            if _apply_quotes_extension(updated_j, jid, j.get("quotes")):
+                did_change = True
+
+            # 7. Explicit replacement_limit override from SavePanel (Studio mode)
+            if jid in repl_map:
+                rvals = repl_map[jid]
+                if isinstance(updated_j.get("scope"), dict):
+                    updated_j["scope"]["statement"] = rvals["scope"]
                 else:
-                    preserved_ids.append(jid)
-                final_judgments.append(updated_j)
-        elif jid in compiled_new_by_id:
-            final_judgments.append(compiled_new_by_id[jid])
+                    updated_j["scope"] = {"statement": rvals["scope"]}
+                repl_declarer = dict(_authoring._REPLACEMENT_DECLARER)
+                if not any(isinstance(a, dict) and a.get("id") == repl_declarer["id"] for a in base_actors):
+                    base_actors.append(repl_declarer)
+                r_boundary, r_exc, r_cond = _authoring._replacement_records(
+                    jid,
+                    {
+                        "trigger": rvals["trigger"],
+                        "limit": rvals["limit"],
+                        "replacement": rvals["replacement"],
+                    },
+                )
+                kept_rule_cids = {
+                    _text(ref.get("id"))
+                    for ref in ((updated_j.get("formation_rule") or {}).get("condition_refs") or [])
+                    if isinstance(ref, dict) and _text(ref.get("id"))
+                }
+                payload["conditions"] = [
+                    c for c in (payload.get("conditions") or [])
+                    if not (
+                        isinstance(c, dict)
+                        and isinstance(c.get("owner_ref"), dict)
+                        and c["owner_ref"].get("kind") == "judgment"
+                        and c["owner_ref"].get("id") == jid
+                        and _text(c.get("id")) not in kept_rule_cids
+                    )
+                ] + [r_cond]
+                updated_j["boundaries"] = {"state": "provided", "value": [r_boundary]}
+                updated_j["exceptions"] = {"state": "provided", "value": [r_exc]}
+                did_change = True
+
+            if did_change:
+                changed_ids.append(jid)
+            else:
+                preserved_ids.append(jid)
+            final_judgments.append(updated_j)
+        elif jid in compiled_by_id:
+            new_j = copy.deepcopy(compiled_by_id[jid])
+            new_j["boundaries"], new_j["exceptions"] = _remap_boundary_declarer(
+                new_j.get("boundaries"),
+                new_j.get("exceptions"),
+                base_actor_id,
+            )
+            _apply_quotes_extension(new_j, jid, j.get("quotes"))
+            # Carry over conditions, reasons, and source_uses generated for this new judgment.
+            existing_cond_ids = {c.get("id") for c in (payload.get("conditions") or []) if isinstance(c, dict)}
+            for cond in comp_conditions:
+                if (
+                    isinstance(cond.get("owner_ref"), dict)
+                    and cond["owner_ref"].get("id") == jid
+                    and cond.get("id") not in existing_cond_ids
+                ):
+                    payload.setdefault("conditions", []).append(copy.deepcopy(cond))
+                    existing_cond_ids.add(cond.get("id"))
+            existing_reason_ids = {r.get("id") for r in (payload.get("reasons") or []) if isinstance(r, dict)}
+            for r in comp_reasons:
+                if r.get("judgment_ref") == jid and r.get("id") not in existing_reason_ids:
+                    payload.setdefault("reasons", []).append(copy.deepcopy(r))
+                    existing_reason_ids.add(r.get("id"))
+            existing_su_ids = {su.get("id") for su in (payload.get("source_uses") or []) if isinstance(su, dict)}
+            for su in comp_source_uses:
+                if su.get("target_ref") == jid and su.get("id") not in existing_su_ids:
+                    payload.setdefault("source_uses", []).append(copy.deepcopy(su))
+                    existing_su_ids.add(su.get("id"))
+            final_judgments.append(new_j)
             added_ids.append(jid)
             changed_ids.append(jid)
 
@@ -3041,9 +4276,17 @@ def _build_same_work_revision_file(
         payload["asset_capability"] = "mixed"
 
     if withdrawn_ids:
-        _revision._prune_withdrawal(payload, manifest, existing_by_id, withdrawn_ids, None)
+        try:
+            _revision._prune_withdrawal(
+                payload,
+                manifest,
+                existing_by_id,
+                withdrawn_ids,
+                lambda v: _revision._open_historical_version(library, base_asset_id, v),
+            )
+        except _revision.RevisionError as exc:
+            return exc.as_dict()
 
-    next_version = opened["next_version"]
     timestamp = _authoring._normalize_timestamp(now)
     payload["asset"]["asset_version"] = next_version
     payload["asset"]["judgment_version"] = next_version
@@ -3262,6 +4505,8 @@ def publish_session(
     source_passphrase: Optional[str] = None,
     revision_note: Optional[str] = None,
     version_override: Optional[str] = None,
+    withdrawn_judgment_ids: Optional[list[str]] = None,
+    replacement_limits: Optional[dict[str, dict[str, str]]] = None,
     now: Optional[str] = None,
     on_library_changed: Optional[Callable[[dict[str, Any]], None]] = None,
 ) -> dict[str, Any]:
@@ -3293,6 +4538,18 @@ def publish_session(
     lib = library or KdnaLibrary()
     source_asset = session.get("source_asset") if isinstance(session.get("source_asset"), dict) else None
     is_same_work_revision = bool(source_asset and source_asset.get("mode") == "revise" and _text(source_asset.get("asset_id")))
+    # Also support revising a previously published Studio asset directly from SavePanel.
+    published_prev = session.get("published_asset") if isinstance(session.get("published_asset"), dict) else None
+    if not is_same_work_revision and published_prev and _text(published_prev.get("asset_id")) and _text(published_prev.get("version")):
+        if version_override or withdrawn_judgment_ids or replacement_limits or confirm_diff:
+            session = copy.deepcopy(session)
+            session["source_asset"] = {
+                "asset_id": _text(published_prev["asset_id"]),
+                "version": _text(published_prev["version"]),
+                "title": _text(session.get("title")),
+                "mode": "revise",
+            }
+            is_same_work_revision = True
 
     with tempfile.TemporaryDirectory(prefix="kdna-studio-publish-") as tmpdir:
         os.chmod(tmpdir, 0o700)
@@ -3310,6 +4567,9 @@ def publish_session(
                 include_pending_for_preview=False,
                 source_passphrase=source_passphrase,
                 revision_note=revision_note,
+                version_override=version_override,
+                withdrawn_judgment_ids=withdrawn_judgment_ids,
+                replacement_limits=replacement_limits,
                 now=now,
             )
             if not rev.get("ok"):
@@ -3360,6 +4620,8 @@ def publish_session(
                     "error": "native create --draft failed during publish",
                     "detail": {"create": created},
                 }
+            # Preserve literal quotes natively inside the published Container 0.6.0 file too.
+            out_path = _attach_quotes_to_compiled_kdna(out_path, adopted, base_dir)
             asset_id = f"asset:{asset_slug}" if asset_slug and not asset_slug.startswith("asset:") else asset_slug
             version = candidate_ver
 
@@ -3519,6 +4781,8 @@ def format_work_session_transcript(record: Any) -> Optional[dict[str, str]]:
 
 __all__ = [
     "ADOPTION_STATES",
+    "ASR_POLISH_MAX_RATIO",
+    "ASR_POLISH_MIN_RATIO",
     "CreationAgent",
     "CreationStudioStore",
     "DRAFT_ANSWER_KINDS",
@@ -3526,20 +4790,27 @@ __all__ = [
     "K05_NOTICE_EN",
     "K05_NOTICE_ZH",
     "MATERIAL_ORIGINS",
+    "PROBE_DIMENSIONS",
     "STARTING_PATHS",
     "STUDIO_DB_FILENAME",
     "authorize_research",
     "build_allowed_quote_text",
     "build_session_kdna_draft",
     "compile_preview_kdna",
+    "compute_probe_coverage",
     "create_studio_session",
     "delete_material",
+    "enforce_concise_interview_reply",
     "extract_text_from_bytes",
     "extract_text_from_file",
     "format_work_session_transcript",
+    "guard_asr_polish",
     "ingest_material",
     "is_online_licensed_entry",
+    "parse_json_resilient",
+    "polish_asr_transcript",
     "publish_session",
+    "restore_message_raw_text",
     "sanitize_public_query",
     "update_studio_judgment",
     "verify_quotes",

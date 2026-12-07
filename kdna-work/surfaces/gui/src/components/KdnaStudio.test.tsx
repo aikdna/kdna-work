@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import type { ReaderSource } from "../kdna-reader-core";
 import { initI18n } from "../i18n";
@@ -22,9 +22,44 @@ vi.mock("../api", async (importOriginal) => {
   };
 });
 
+const tauriMocks = vi.hoisted(() => ({
+  isTauri: vi.fn(() => false),
+  getDictationStatus: vi.fn(async () => ({
+    supported: true,
+    model_verified: true,
+    test_passed: true,
+  })),
+  startDictation: vi.fn(async () => "ok"),
+  stopStudioDictation: vi.fn(async () => ({
+    text: "熟悉主题先给结论陌生读者先给处境",
+    audio_b64: btoa("M4A_LOCAL_BYTES"),
+    audio_ext: "m4a",
+    duration_ms: 4200,
+    status: "ok",
+  })),
+  cancelDictation: vi.fn(async () => {}),
+  getDictationLevel: vi.fn(async () => 0.4),
+}));
+
+vi.mock("../tauri", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../tauri")>();
+  return {
+    ...original,
+    isTauri: () => tauriMocks.isTauri(),
+    getDictationStatus: () => tauriMocks.getDictationStatus(),
+    startDictation: (...args: unknown[]) => (tauriMocks.startDictation as (...a: unknown[]) => Promise<string>)(...args),
+    stopStudioDictation: (...args: unknown[]) =>
+      (tauriMocks.stopStudioDictation as (...a: unknown[]) => Promise<unknown>)(...args),
+    cancelDictation: (...args: unknown[]) => (tauriMocks.cancelDictation as (...a: unknown[]) => Promise<void>)(...args),
+    getDictationLevel: () => tauriMocks.getDictationLevel(),
+  };
+});
+
 beforeEach(async () => {
   await initI18n().changeLanguage("zh");
   wsHandler = null;
+  tauriMocks.isTauri.mockReturnValue(false);
+  vi.clearAllMocks();
 });
 
 afterEach(() => {
@@ -61,13 +96,23 @@ function makeSession(overrides: Partial<StudioDraftSession> = {}): StudioDraftSe
         tool_events: [{ tool: "propose_judgment", status: "done", label: "已整理候选判断" }],
       },
     ],
-    pending_question_card: {
-      question_id: "q-opening",
-      prompt: "面对时间很紧的陌生读者，你会优先给结论还是先给处境？",
-      context: "用来划清「熟悉度」和「紧急度」哪个优先级更高。",
-      option_a: { label: "先给结论，再补一句背景", description: "紧急性优先于熟悉度" },
-      option_b: { label: "仍先给 1 句处境，再给结论", description: "没有处境陌生人会误读结论" },
-      allow_rationale: true,
+    pending_question_card: null,
+    probe_coverage: {
+      covered_count: 2,
+      total_dimensions: 6,
+      next_probe: {
+        dimension: "rationale",
+        label_zh: "形成依据",
+        label_en: "Rationale",
+      },
+      dimensions: [
+        { id: "core_tradeoff", label_zh: "核心取舍", label_en: "Core trade-off", covered: true, covered_count: 1, total_count: 2 },
+        { id: "anchor_case", label_zh: "真实锚点案例", label_en: "Anchor case", covered: true, covered_count: 1, total_count: 2 },
+        { id: "rationale", label_zh: "形成依据", label_en: "Rationale", covered: false, covered_count: 0, total_count: 2 },
+        { id: "stage_preconditions", label_zh: "生效阶段与前提", label_en: "Stage & preconditions", covered: false, covered_count: 0, total_count: 2 },
+        { id: "boundaries_exceptions", label_zh: "刹车边界与例外", label_en: "Boundaries & exceptions", covered: false, covered_count: 0, total_count: 2 },
+        { id: "misuse_warning", label_zh: "防误用警示", label_en: "Misuse warning", covered: false, covered_count: 0, total_count: 2 },
+      ],
     },
     judgments: [
       {
@@ -133,33 +178,51 @@ function StatefulStudio({
 }
 
 describe("KdnaStudio Split-Pane Creation & Revision Studio", () => {
-  it("renders distinct user vs AI messages, submits A/B/neither dilemma cards, and streams WS events", async () => {
+  it("uses KDNA 创建助手 persona without A/B dilemma cards, renders 6-dim probe bar, and consumes true SSE streams", async () => {
     const turnBodies: unknown[] = [];
-    const initial = makeSession();
+    const initial = makeSession({
+      // Even if a legacy draft had pending_question_card, M1 must never render forced A/B/Neither card
+      pending_question_card: {
+        question_id: "q-legacy",
+        prompt: "legacy card",
+        option_a: { label: "A" },
+        option_b: { label: "B" },
+        allow_rationale: true,
+      },
+    });
+    const encoder = new TextEncoder();
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
         if (String(url).endsWith("/turn")) {
           const parsed = JSON.parse(String(init?.body));
           turnBodies.push(parsed);
+          const nextSession = {
+            ...initial,
+            pending_question_card: null,
+            messages: [
+              ...initial.messages,
+              { id: "m-u2", role: "user", text: "紧急事故必须先给结论" },
+              { id: "m-3", role: "assistant", text: "明白，紧急事故先给结论。那常规方案汇报怎么定？" },
+            ],
+          };
+          const ssePayload = [
+            `event: studio_tool_status\ndata: ${JSON.stringify({ tool: "propose_judgment", status: "running", label: "正在整理判断" })}\n\n`,
+            `event: studio_token_delta\ndata: ${JSON.stringify({ delta: "明白，紧急事故先给结论。" })}\n\n`,
+            `event: studio_turn_done\ndata: ${JSON.stringify({ ok: true, session: nextSession })}\n\n`,
+          ].join("");
+          const body = new ReadableStream({
+            start(controller) {
+              controller.enqueue(encoder.encode(ssePayload));
+              controller.close();
+            },
+          });
           return {
             ok: true,
-            json: async () => ({
-              ok: true,
-              session: {
-                ...initial,
-                pending_question_card: null,
-                messages: [
-                  ...initial.messages,
-                  {
-                    id: "m-3",
-                    role: "assistant",
-                    text: "已根据你的取舍更新了紧急场景的优先级边界。",
-                  },
-                ],
-              },
-            }),
-          };
+            status: 200,
+            headers: new Headers({ "content-type": "text/event-stream" }),
+            body,
+          } as unknown as Response;
         }
         return { ok: true, json: async () => ({ ok: true }) };
       }),
@@ -167,11 +230,16 @@ describe("KdnaStudio Split-Pane Creation & Revision Studio", () => {
 
     render(<StatefulStudio initial={initial} />);
 
-    // Clear visual distinction between "我说过的话" and "AI 整理的判断"
+    // Persona unified to KDNA 创建助手; zero forced A/B/Neither dilemma card
     expect(screen.getByTestId("kdna-msg-user").textContent).toContain("我说过的话");
-    expect(screen.getByTestId("kdna-msg-assistant").textContent).toContain("AI 整理的判断");
+    expect(screen.getByTestId("kdna-msg-assistant").textContent).toContain("KDNA 创建助手");
+    expect(screen.queryByTestId("kdna-dilemma-card")).toBeNull();
 
-    // Stream live tool status & token delta via /ws/events
+    // 6-dim probe coverage matrix + silent candidate counter badge
+    expect(screen.getByTestId("kdna-probe-coverage").textContent).toContain("2/6");
+    expect(screen.getByTestId("kdna-candidate-counter").textContent).toContain("2");
+
+    // Live WS streaming still updates cleanly
     expect(wsHandler).not.toBeNull();
     act(() => {
       wsHandler?.({
@@ -186,44 +254,247 @@ describe("KdnaStudio Split-Pane Creation & Revision Studio", () => {
     expect(screen.getByTestId("kdna-live-tool-pills").textContent).toContain("正在读取材料");
     expect(screen.getByTestId("kdna-studio-streaming").textContent).toContain("正在整理你的边界…");
 
-    // Submit A/B/neither dilemma card with custom rationale
-    const card = screen.getByTestId("kdna-dilemma-card");
-    fireEvent.click(within(card).getByTestId("kdna-dilemma-option-A"));
-    fireEvent.change(within(card).getByTestId("kdna-dilemma-rationale"), {
-      target: { value: "紧急事故必须第一时间给结论" },
-    });
-    fireEvent.click(within(card).getByTestId("kdna-dilemma-submit"));
-
-    await waitFor(() => expect(turnBodies.length).toBe(1));
-    expect(turnBodies[0]).toEqual({
-      answer_card: {
-        question_id: "q-opening",
-        choice: "A",
-        rationale: "紧急事故必须第一时间给结论",
-      },
-    });
-    await waitFor(() => expect(screen.queryByTestId("kdna-dilemma-card")).toBeNull());
-  });
-
-  it("handles offline/no_llm_configured gracefully while keeping draft editable", async () => {
-    const initial = makeSession({ pending_question_card: null });
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => ({
-        ok: true,
-        json: async () => ({ ok: false, code: "no_llm_configured", error: "no_llm_configured", session: initial }),
-      })),
-    );
-
-    render(<StatefulStudio initial={initial} />);
+    // Send a natural conversational turn over SSE
     fireEvent.change(screen.getByTestId("kdna-studio-composer-input"), {
-      target: { value: "我想再补一条关于长文的例外" },
+      target: { value: "紧急事故必须先给结论" },
     });
     fireEvent.click(screen.getByTestId("kdna-studio-send-btn"));
 
+    await waitFor(() => expect(turnBodies.length).toBe(1));
+    expect(turnBodies[0]).toMatchObject({ message: "紧急事故必须先给结论" });
+    await waitFor(() =>
+      expect(screen.getByTestId("kdna-studio-messages").textContent).toContain("那常规方案汇报怎么定？"),
+    );
+  });
+
+  it("preserves unsent user text on failure and genuinely retries the failed turn", async () => {
+    const turnBodies: unknown[] = [];
+    let attempt = 0;
+    const initial = makeSession({ pending_question_card: null });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (String(url).endsWith("/turn")) {
+          attempt += 1;
+          turnBodies.push(JSON.parse(String(init?.body)));
+          if (attempt === 1) {
+            return {
+              ok: true,
+              headers: new Headers({ "content-type": "application/json" }),
+              json: async () => ({ ok: false, code: "no_llm_configured", error: "no_llm_configured", session: initial }),
+            };
+          }
+          if (attempt === 2) {
+            return {
+              ok: true,
+              headers: new Headers({ "content-type": "application/json" }),
+              json: async () => ({ ok: false, code: "upstream_timeout", error: "模型连接超时", session: initial }),
+            };
+          }
+          return {
+            ok: true,
+            headers: new Headers({ "content-type": "application/json" }),
+            json: async () => ({
+              ok: true,
+              session: {
+                ...initial,
+                messages: [
+                  ...initial.messages,
+                  { id: "m-retry-u", role: "user", text: "我想再补一条关于长文的例外" },
+                  { id: "m-retry-a", role: "assistant", text: "收到，长文例外记下了。具体什么篇幅触发？" },
+                ],
+              },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      }),
+    );
+
+    render(<StatefulStudio initial={initial} />);
+    const input = screen.getByTestId("kdna-studio-composer-input") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "我想再补一条关于长文的例外" } });
+    fireEvent.click(screen.getByTestId("kdna-studio-send-btn"));
+
+    // First failure: no_llm_configured shows honest notice, restores unsent user text, keeps manual editor open
     expect((await screen.findByTestId("kdna-turn-error")).textContent).toContain("未配置可用模型");
-    // Manual add judgment still works cleanly
+    expect(input.value).toBe("我想再补一条关于长文的例外");
     expect(screen.getByTestId("kdna-add-judgment")).toBeTruthy();
+
+    // Second failure: transient error exposes Retry button; clicking Retry genuinely re-sends exact original turn
+    fireEvent.click(screen.getByTestId("kdna-studio-send-btn"));
+    expect((await screen.findByTestId("kdna-turn-error")).textContent).toContain("模型连接超时");
+    expect(input.value).toBe("我想再补一条关于长文的例外");
+    fireEvent.click(screen.getByTestId("kdna-turn-retry-btn"));
+    await waitFor(() => expect(turnBodies).toHaveLength(3));
+    expect(turnBodies[2]).toEqual(turnBodies[1]);
+    await waitFor(() => expect(screen.queryByTestId("kdna-turn-error")).toBeNull());
+    expect(screen.getByTestId("kdna-studio-messages").textContent).toContain("具体什么篇幅触发？");
+  });
+
+  it("auto-triggers the opening turn once when entering Studio with a seeded user message (P0-3)", async () => {
+    const turnCalls: unknown[] = [];
+    const seeded = makeSession({
+      draft_id: "draft-autostart-1",
+      messages: [
+        { id: "m-seed", role: "user", text: "我想把代码评审里的取舍整理成判断文件" },
+      ],
+      judgments: [],
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (String(url).endsWith("/turn")) {
+          turnCalls.push(JSON.parse(String(init?.body)));
+          return {
+            ok: true,
+            headers: new Headers({ "content-type": "application/json" }),
+            json: async () => ({
+              ok: true,
+              session: {
+                ...seeded,
+                messages: [
+                  ...seeded.messages,
+                  { id: "m-open-a", role: "assistant", text: "好，先聊一个最近让你犹豫的代码评审案例？" },
+                ],
+              },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      }),
+    );
+
+    render(<StatefulStudio initial={seeded} />);
+    await waitFor(() => expect(turnCalls).toHaveLength(1));
+    expect((await screen.findByTestId("kdna-studio-messages")).textContent).toContain("最近让你犹豫的代码评审案例");
+  });
+
+  it("supports offline voice recording, playable local .m4a bubble, auto-polish badge, and 1-click raw transcript restore", async () => {
+    tauriMocks.isTauri.mockReturnValue(true);
+    const uploadCalls: unknown[] = [];
+    const restoreCalls: string[] = [];
+    const turnCalls: unknown[] = [];
+    const initial = makeSession({
+      messages: [
+        {
+          id: "m-voice-1",
+          role: "user",
+          text: "我对熟悉同事直接给结论，对陌生读者先讲处境。",
+          raw_text: "我对熟悉同事直接给结论对陌生读者先讲处境",
+          polished_text: "我对熟悉同事直接给结论，对陌生读者先讲处境。",
+          polish_guard: { applied: true, rejected: false, length_ratio: 1.05 },
+          audio_id: "aud-existing",
+          audio_url: "/v1/kdna/studio/sessions/draft-studio-1/audio/aud-existing",
+          audio_duration_ms: 6300,
+          restored_raw: false,
+        },
+        {
+          id: "m-a1",
+          role: "assistant",
+          text: "清楚了。那时间紧的时候呢？",
+        },
+      ],
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const u = String(url);
+        if (u.endsWith("/restore-raw")) {
+          restoreCalls.push(u);
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              session: {
+                ...initial,
+                messages: initial.messages.map((m) =>
+                  m.id === "m-voice-1" ? { ...m, text: m.raw_text || m.text, restored_raw: true } : m,
+                ),
+              },
+            }),
+          };
+        }
+        if (u.endsWith("/audio")) {
+          uploadCalls.push(JSON.parse(String(init?.body)));
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              audio_id: "aud-new-1",
+              audio_url: "/v1/kdna/studio/sessions/draft-studio-1/audio/aud-new-1",
+              duration_ms: 4200,
+            }),
+          };
+        }
+        if (u.endsWith("/turn")) {
+          const parsed = JSON.parse(String(init?.body));
+          turnCalls.push(parsed);
+          return {
+            ok: true,
+            headers: new Headers({ "content-type": "application/json" }),
+            json: async () => ({
+              ok: true,
+              session: {
+                ...initial,
+                messages: [
+                  ...initial.messages,
+                  {
+                    id: "m-voice-2",
+                    role: "user",
+                    text: "熟悉主题先给结论，陌生读者先给处境。",
+                    raw_text: parsed.voice?.raw_text,
+                    polished_text: "熟悉主题先给结论，陌生读者先给处境。",
+                    polish_guard: { applied: true, rejected: false, length_ratio: 1.06 },
+                    audio_id: parsed.voice?.audio_id,
+                    audio_url: parsed.voice?.audio_url,
+                    audio_duration_ms: 4200,
+                    restored_raw: false,
+                  },
+                ],
+              },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      }),
+    );
+
+    render(<StatefulStudio initial={initial} />);
+
+    // Existing voice bubble shows duration, auto-polished badge, toggleable raw text, and 1-click restore (zero manual "改错字")
+    expect(screen.getByTestId("kdna-voice-bubble")).toBeTruthy();
+    expect(screen.getByTestId("kdna-voice-duration").textContent).toBe("0:06");
+    expect(screen.getByTestId("kdna-voice-polished-badge")).toBeTruthy();
+    expect(screen.queryByText("改错字")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("kdna-voice-view-raw-btn"));
+    expect(screen.getByTestId("kdna-voice-raw-text").textContent).toContain("我对熟悉同事直接给结论对陌生读者先讲处境");
+
+    fireEvent.click(screen.getByTestId("kdna-voice-restore-raw-btn"));
+    await waitFor(() => expect(restoreCalls).toHaveLength(1));
+    await waitFor(() =>
+      expect(screen.getByTestId("kdna-voice-transcript-text").textContent).toBe("我对熟悉同事直接给结论对陌生读者先讲处境"),
+    );
+
+    // Offline voice recording flow: start -> stop -> local upload -> silent-polish turn
+    fireEvent.click(screen.getByTestId("kdna-studio-voice-btn"));
+    expect(await screen.findByTestId("kdna-studio-voice-recording")).toBeTruthy();
+    expect(tauriMocks.startDictation).toHaveBeenCalledWith("studio:draft-studio-1");
+
+    fireEvent.click(screen.getByTestId("kdna-studio-voice-btn"));
+    await waitFor(() => expect(uploadCalls).toHaveLength(1));
+    expect(uploadCalls[0]).toMatchObject({ ext: "m4a", duration_ms: 4200 });
+    await waitFor(() => expect(turnCalls).toHaveLength(1));
+    expect(turnCalls[0]).toMatchObject({
+      voice: {
+        audio_id: "aud-new-1",
+        audio_url: "/v1/kdna/studio/sessions/draft-studio-1/audio/aud-new-1",
+        duration_ms: 4200,
+        raw_text: "熟悉主题先给结论陌生读者先给处境",
+      },
+    });
   });
 
   it("enforces K05 User Authorization Gate on research path and validates public HTTPS URLs", async () => {

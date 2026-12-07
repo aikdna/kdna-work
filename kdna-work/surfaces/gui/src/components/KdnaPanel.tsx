@@ -345,7 +345,7 @@ export function KdnaPanel({
             data-testid="kdna-manage"
             onClick={returnToLibrary}
           >
-            <Icon name="book" size={15} />
+            <Icon name="file" size={15} />
             {t("kdnaSpace.pillarLibrary")}
           </button>
         )

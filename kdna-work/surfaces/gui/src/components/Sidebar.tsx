@@ -1422,7 +1422,7 @@ export function Sidebar(props: Props) {
             aria-current={props.kdnaActiveView === "manage" ? "page" : undefined}
             onClick={() => props.onNavigateKdna?.("manage")}
           >
-            <Icon name="book" size={15} className="shrink-0" />
+            <Icon name="file" size={15} className="shrink-0" />
             <span className="flex-1 truncate">{t("kdnaSpace.pillarLibrary")}</span>
           </button>
           <button
@@ -1459,7 +1459,7 @@ export function Sidebar(props: Props) {
             onClick={() => props.onNavigateKdna?.("insights")}>
             <Icon name="sparkle" size={15} className="shrink-0" />
             <span className="flex-1 truncate">{t("kdnaSpace.pillarInsights")}</span>
-            {!!props.kdnaPendingInsights && <span className="text-caption" aria-label={t("kdnaLibrary.real.soulBookCandidates",{count:props.kdnaPendingInsights})}>{props.kdnaPendingInsights}</span>}
+            {!!props.kdnaPendingInsights && <span className="text-caption" aria-label={t("kdnaLibrary.real.soulAssetCandidates",{count:props.kdnaPendingInsights})}>{props.kdnaPendingInsights}</span>}
           </button>
         </div>
       )}

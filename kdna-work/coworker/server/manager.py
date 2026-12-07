@@ -15072,6 +15072,14 @@ class SessionManager:
     def provider_complete(self, model, messages, tools=None):
         return self.provider.complete(model=model, messages=messages, tools=tools)
 
+    def provider_stream(self, model, messages, tools=None):
+        stream_fn = getattr(self.provider, "stream", None)
+        if callable(stream_fn):
+            return stream_fn(model=model, messages=messages, tools=tools)
+        from ..providers.base import StreamChunk
+
+        return iter([StreamChunk(turn=self.provider.complete(model=model, messages=messages, tools=tools))])
+
     # -- model-call metering (upgrade plan §7 阶段 0②) --------------------------
     def usage_ledger(self) -> Any:
         """The metering ledger this process writes to.

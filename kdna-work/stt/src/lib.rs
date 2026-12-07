@@ -232,6 +232,77 @@ struct RecordedAudio {
     sample_rate: u32,
 }
 
+/// Output of a local offline voice capture: transcript + encoded audio clip bytes.
+#[derive(Debug, Clone)]
+pub struct TranscribedAudio {
+    pub text: String,
+    pub audio_bytes: Vec<u8>,
+    pub audio_ext: &'static str,
+    pub duration_ms: u64,
+}
+
+/// Encode mono f32 PCM samples (`-1.0..=1.0`) into a 16-bit PCM WAV byte buffer.
+pub fn encode_pcm_wav(samples: &[f32], sample_rate: u32) -> Vec<u8> {
+    let rate = sample_rate.max(8_000);
+    let data_len = (samples.len() * 2) as u32;
+    let riff_len = 36_u32.saturating_add(data_len);
+    let byte_rate = rate.saturating_mul(2);
+    let mut buf = Vec::with_capacity(44 + data_len as usize);
+    buf.extend_from_slice(b"RIFF");
+    buf.extend_from_slice(&riff_len.to_le_bytes());
+    buf.extend_from_slice(b"WAVE");
+    buf.extend_from_slice(b"fmt ");
+    buf.extend_from_slice(&16_u32.to_le_bytes()); // PCM chunk size
+    buf.extend_from_slice(&1_u16.to_le_bytes()); // PCM format
+    buf.extend_from_slice(&1_u16.to_le_bytes()); // mono
+    buf.extend_from_slice(&rate.to_le_bytes());
+    buf.extend_from_slice(&byte_rate.to_le_bytes());
+    buf.extend_from_slice(&2_u16.to_le_bytes()); // block align
+    buf.extend_from_slice(&16_u16.to_le_bytes()); // bits per sample
+    buf.extend_from_slice(b"data");
+    buf.extend_from_slice(&data_len.to_le_bytes());
+    for &sample in samples {
+        let clamped = sample.clamp(-1.0, 1.0);
+        let pcm = (clamped * i16::MAX as f32).round() as i16;
+        buf.extend_from_slice(&pcm.to_le_bytes());
+    }
+    buf
+}
+
+/// Encode captured samples offline into `.m4a` (AAC via macOS `afconvert`) or `.wav` fallback.
+pub fn encode_local_audio(samples: &[f32], sample_rate: u32) -> (Vec<u8>, &'static str) {
+    let wav = encode_pcm_wav(samples, sample_rate);
+    #[cfg(target_os = "macos")]
+    {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let pid = std::process::id();
+        let tmp_dir = std::env::temp_dir();
+        let wav_path = tmp_dir.join(format!("kdna-stt-{pid}-{stamp}.wav"));
+        let m4a_path = tmp_dir.join(format!("kdna-stt-{pid}-{stamp}.m4a"));
+        if fs::write(&wav_path, &wav).is_ok() {
+            let status = std::process::Command::new("/usr/bin/afconvert")
+                .args(["-f", "m4af", "-d", "aac"])
+                .arg(&wav_path)
+                .arg(&m4a_path)
+                .status();
+            let encoded = if status.map(|s| s.success()).unwrap_or(false) {
+                fs::read(&m4a_path).ok().filter(|b| !b.is_empty())
+            } else {
+                None
+            };
+            let _ = fs::remove_file(&wav_path);
+            let _ = fs::remove_file(&m4a_path);
+            if let Some(m4a_bytes) = encoded {
+                return (m4a_bytes, "m4a");
+            }
+        }
+    }
+    (wav, "wav")
+}
+
 impl Dictation {
     pub fn new(model_dir: impl Into<PathBuf>) -> Self {
         // CPAL's CoreAudio stream is intentionally !Send. Keep it on one dedicated owner thread
@@ -594,6 +665,49 @@ impl Dictation {
             &cfg.language,
             &resample_mono(&samples, sample_rate),
         )
+    }
+
+    /// Stops capture and returns BOTH the local offline transcript and encoded `.m4a`/`.wav`
+    /// audio bytes for local-only playback in Creation Studio (never uploaded to cloud).
+    pub fn stop_and_transcribe_with_audio(&self) -> Result<TranscribedAudio, String> {
+        let (reply, result) = mpsc::channel();
+        self.commands
+            .send(Command::Stop(reply))
+            .map_err(|_| "Dictation is unavailable because its audio worker stopped.".to_owned())?;
+        let RecordedAudio {
+            samples,
+            sample_rate,
+        } = result.recv().map_err(|_| {
+            "Dictation is unavailable because its audio worker stopped.".to_owned()
+        })??;
+        let duration_ms = if sample_rate > 0 {
+            ((samples.len() as u64) * 1000) / (sample_rate as u64)
+        } else {
+            0
+        };
+        if samples.len() < (sample_rate as usize / 4) {
+            return Ok(TranscribedAudio {
+                text: String::new(),
+                audio_bytes: Vec::new(),
+                audio_ext: "m4a",
+                duration_ms,
+            });
+        }
+        let cfg = self.current_config();
+        let (model_path, _, _) = self.model_paths(cfg.model);
+        let text = transcribe(
+            &model_path,
+            cfg.model,
+            &cfg.language,
+            &resample_mono(&samples, sample_rate),
+        )?;
+        let (audio_bytes, audio_ext) = encode_local_audio(&samples, sample_rate);
+        Ok(TranscribedAudio {
+            text,
+            audio_bytes,
+            audio_ext,
+            duration_ms,
+        })
     }
 
     /// Instantaneous input loudness of the in-flight recording, 0.0..=1.0 — RMS over the
@@ -1122,5 +1236,24 @@ mod tests {
             .any(|m| m.id == "ggml-base.en.bin" && m.installed && !m.active));
         drop(reopened);
         fs::remove_dir_all(legacy_dir).unwrap();
+    }
+
+    #[test]
+    fn encodes_local_offline_audio_as_valid_m4a_or_wav() {
+        let samples: Vec<f32> = (0..8_000)
+            .map(|i| ((i as f32) * 440.0 * std::f32::consts::TAU / 16_000.0).sin() * 0.25)
+            .collect();
+        let wav = crate::encode_pcm_wav(&samples, 16_000);
+        assert!(wav.starts_with(b"RIFF"));
+        assert_eq!(&wav[8..12], b"WAVE");
+        let (bytes, ext) = crate::encode_local_audio(&samples, 16_000);
+        assert!(!bytes.is_empty());
+        assert!(ext == "m4a" || ext == "wav");
+        #[cfg(target_os = "macos")]
+        assert_eq!(ext, "m4a");
+        if ext == "m4a" {
+            assert!(bytes.len() > 16);
+            assert_eq!(&bytes[4..8], b"ftyp");
+        }
     }
 }

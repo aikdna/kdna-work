@@ -3,11 +3,8 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { usePanelDialog } from "../usePanelDialog";
 
-// Creation doorway (owner decision 2026-08-07, narrative baseline §3.1):
-// creating a KDNA is A TASK, not a form. This modal collects the minimum —
-// one intent line + an optional material source — then hands off to a fresh
-// session where the agent interviews/refines (kdna_create / kdna_studio_create
-// tools). The legacy manual form stays behind "manual" for power users.
+// Creation doorway: collects an intent line + optional material source, then
+// routes straight into KDNA Creation Studio (unified creation surface).
 export type CreateSource = "none" | "obsidian" | "feishu";
 
 export function CreateKdnaModal({

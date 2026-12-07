@@ -135,14 +135,14 @@ function requireSaved(result: { ok?: boolean } | null | undefined) {
   if (result?.ok !== true) throw new Error("settings-save-failed");
 }
 
-const SET_TABS: { key: SetTab; labelKey: string; icon: "sliders" | "code" | "mic" | "sparkle" | "book" | "shield" | "plug" }[] = [
+const SET_TABS: { key: SetTab; labelKey: string; icon: "sliders" | "code" | "mic" | "sparkle" | "wrench" | "shield" | "plug" }[] = [
   { key: "appearance", labelKey: "shell.settingsGeneral", icon: "sliders" },
   { key: "memory", labelKey: "shell.settingsMemory", icon: "sparkle" },
   // 渠道面 (2026-09-20): where you make the coworker reachable in a chat. Its own section, apart
   // from Connectors/Tools — "can it talk to me on Telegram?" is not "is this tool connected".
   { key: "channels", labelKey: "shell.settingsChannels", icon: "plug" },
   { key: "models", labelKey: "shell.settingsModels", icon: "code" },
-  { key: "skills", labelKey: "shell.settingsSkills", icon: "book" },
+  { key: "skills", labelKey: "shell.settingsSkills", icon: "wrench" },
   { key: "voice", labelKey: "shell.settingsVoice", icon: "mic" },
   { key: "personas", labelKey: "shell.settingsPersonas", icon: "sparkle" },
   { key: "account", labelKey: "shell.settingsAccount", icon: "shield" },

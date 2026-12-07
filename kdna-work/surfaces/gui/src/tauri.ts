@@ -126,6 +126,15 @@ export const getDictationStatus = () => invoke<DictationStatus>("get_dictation_s
 export const getDictationLevel = () => invoke<number>("dictation_level");
 export const startDictation = (owner: string) => invokeStrict<DictationStatus>("start_dictation", {owner});
 export const stopDictation = (owner: string) => invokeStrict<DictationStatus>("stop_dictation", {owner});
+export type StudioDictationResult = {
+  text: string;
+  audio_b64: string;
+  audio_ext: string;
+  duration_ms: number;
+  status: DictationStatus;
+};
+export const stopStudioDictation = (owner: string) =>
+  invokeStrict<StudioDictationResult>("stop_studio_dictation", { owner });
 export const cancelDictation = (owner: string) => invokeStrict<void>("cancel_dictation", {owner});
 export type DictationResult = {id:number;text:string|null;error:string|null};
 export const readDictationResult = (owner:string) => invokeStrict<DictationResult>("dictation_result",{owner});

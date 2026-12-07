@@ -220,6 +220,43 @@ export type StudioQuestionCard = {
   source_quotes?: Array<{ label?: string; text: string }>;
 };
 
+export type StudioVoicePolishGuard = {
+  applied: boolean;
+  rejected: boolean;
+  length_ratio: number;
+};
+
+export type StudioVoiceTurnInput = {
+  raw_text: string;
+  audio_id?: string;
+  audio_url?: string;
+  duration_ms?: number;
+};
+
+export type StudioProbeDimension = {
+  id: string;
+  label_zh: string;
+  label_en: string;
+  covered: boolean;
+  covered_count: number;
+  total_count: number;
+};
+
+export type StudioProbeCoverage = {
+  dimensions: StudioProbeDimension[];
+  covered_count: number;
+  total_dimensions: number;
+  next_probe: {
+    dimension: string;
+    label_zh: string;
+    label_en: string;
+    target_judgment_id?: string | null;
+    target_focus?: string | null;
+    prompt_hint_zh?: string;
+    prompt_hint_en?: string;
+  } | null;
+};
+
 export type StudioMessage = {
   id: string;
   role: "user" | "assistant" | "system";
@@ -228,6 +265,13 @@ export type StudioMessage = {
   card?: StudioQuestionCard | null;
   tool_events?: StudioToolEvent[];
   citations?: Array<{ title?: string; uri?: string; url?: string; quote?: string }>;
+  raw_text?: string;
+  polished_text?: string;
+  polish_guard?: StudioVoicePolishGuard;
+  audio_id?: string;
+  audio_url?: string;
+  audio_duration_ms?: number;
+  restored_raw?: boolean;
   created_at?: string;
 };
 
@@ -293,6 +337,8 @@ export type StudioDraftSummary = {
   judgment_count: number;
   adopted_count: number;
   material_count: number;
+  has_voice_messages?: boolean;
+  voice_message_count?: number;
   source_asset?: StudioSourceAssetRef | null;
   published_asset?: StudioPublishedAsset | null;
   created_at?: string;
@@ -319,6 +365,7 @@ export type StudioDraftSession = {
   messages: StudioMessage[];
   pending_question_card: StudioQuestionCard | null;
   judgments: StudioJudgment[];
+  probe_coverage?: StudioProbeCoverage | null;
   published_asset: StudioPublishedAsset | null;
   created_at?: string;
   updated_at: string;

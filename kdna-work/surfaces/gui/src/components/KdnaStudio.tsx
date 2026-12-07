@@ -11,11 +11,22 @@ import {
   patchStudioSession,
   previewStudioKdna,
   publishStudioSession,
+  restoreStudioMessageRaw,
   sendStudioTurn,
+  studioAudioUrl,
   subscribeStudioEvents,
+  uploadStudioAudio,
   uploadStudioMaterialFiles,
   type PublishStudioRequest,
 } from "../api/creationStudio";
+import {
+  cancelDictation,
+  getDictationLevel,
+  getDictationStatus,
+  isTauri,
+  startDictation,
+  stopStudioDictation,
+} from "../tauri";
 import type { ReaderSource } from "../kdna-reader-core";
 import { Icon } from "./Icon";
 import { KdnaReaderHost } from "./KdnaEmbeddedReader";
@@ -34,9 +45,11 @@ import type {
   StudioDiffSummary,
   StudioDraftSession,
   StudioJudgment,
+  StudioMessage,
   StudioPreviewDiagnostic,
   StudioPublishResult,
   StudioToolEvent,
+  StudioVoiceTurnInput,
 } from "./KdnaStudioTypes";
 
 type RightTab = "draft" | "preview";
@@ -129,6 +142,135 @@ export interface KdnaStudioProps {
   previewReadSourceOverride?: ReaderSource<unknown>;
 }
 
+type PendingTurnPayload = {
+  text?: string;
+  voice?: StudioVoiceTurnInput;
+  focusedJudgmentId?: string;
+  isAutoOpening?: boolean;
+};
+
+function formatAudioDuration(ms?: number): string {
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return "0:00";
+  const totalSec = Math.max(1, Math.round(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+function StudioVoiceBubble({
+  msg,
+  draftId,
+  onRestored,
+}: {
+  msg: StudioMessage;
+  draftId: string;
+  onRestored: (session: StudioDraftSession) => void;
+}) {
+  const { t } = useTranslation();
+  const [playing, setPlaying] = useState(false);
+  const [showRaw, setShowRaw] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const resolvedAudioSrc = useMemo(() => studioAudioUrl(msg.audio_url), [msg.audio_url]);
+  const hasPolishedDiff = Boolean(msg.raw_text && msg.raw_text.trim() !== msg.text.trim());
+  const canToggleRestore = Boolean(msg.raw_text && (hasPolishedDiff || msg.restored_raw || msg.polished_text));
+
+  const togglePlay = () => {
+    const el = audioRef.current;
+    if (!el || !resolvedAudioSrc) return;
+    if (playing) {
+      el.pause();
+      setPlaying(false);
+    } else {
+      void el.play().then(
+        () => setPlaying(true),
+        () => setPlaying(false),
+      );
+    }
+  };
+
+  const handleRestoreToggle = async () => {
+    if (restoring || !msg.raw_text) return;
+    setRestoring(true);
+    try {
+      const nextRestore = !msg.restored_raw;
+      const res = await restoreStudioMessageRaw(draftId, msg.id, nextRestore);
+      if (res.ok && res.session) onRestored(res.session);
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  return (
+    <div className="kdna-voice-bubble" data-testid="kdna-voice-bubble">
+      {resolvedAudioSrc && (
+        <div className="kdna-voice-bar">
+          <button
+            type="button"
+            className="kdna-voice-play-btn"
+            onClick={togglePlay}
+            aria-label={t(playing ? "kdnaStudio.voicePause" : "kdnaStudio.voicePlay")}
+            data-testid="kdna-voice-play-btn"
+          >
+            <Icon name={playing ? "pause" : "play"} size={13} />
+          </button>
+          <span className="kdna-voice-wave" aria-hidden="true" />
+          <span className="kdna-voice-duration" data-testid="kdna-voice-duration">
+            {formatAudioDuration(msg.audio_duration_ms)}
+          </span>
+          <audio
+            ref={audioRef}
+            src={resolvedAudioSrc}
+            preload="metadata"
+            onEnded={() => setPlaying(false)}
+            onPause={() => setPlaying(false)}
+          />
+        </div>
+      )}
+      <details className="kdna-voice-transcript" open>
+        <summary className="kdna-voice-transcript-summary">
+          <span>{t("kdnaStudio.voiceTranscriptToggle")}</span>
+          {msg.polish_guard?.applied && !msg.restored_raw && (
+            <span className="kdna-voice-polish-badge" data-testid="kdna-voice-polished-badge">
+              {t("kdnaStudio.voiceAutoPolished")}
+            </span>
+          )}
+        </summary>
+        <p className="kdna-studio-msg-body" data-testid="kdna-voice-transcript-text">
+          {msg.text}
+        </p>
+        {canToggleRestore && (
+          <div className="kdna-voice-raw-controls">
+            <button
+              type="button"
+              className="kdna-studio-text-button"
+              onClick={() => setShowRaw((prev) => !prev)}
+              data-testid="kdna-voice-view-raw-btn"
+            >
+              {t(showRaw ? "kdnaStudio.voiceHideRaw" : "kdnaStudio.voiceViewRaw")}
+            </button>
+            <button
+              type="button"
+              className="kdna-studio-text-button"
+              disabled={restoring}
+              onClick={() => void handleRestoreToggle()}
+              data-testid="kdna-voice-restore-raw-btn"
+            >
+              {t(msg.restored_raw ? "kdnaStudio.voiceUsePolished" : "kdnaStudio.voiceRestoreRaw")}
+            </button>
+          </div>
+        )}
+        {showRaw && msg.raw_text && (
+          <div className="kdna-voice-raw-box" data-testid="kdna-voice-raw-text">
+            <small>{t("kdnaStudio.voiceRawLabel")}</small>
+            <p>{msg.raw_text}</p>
+          </div>
+        )}
+      </details>
+    </div>
+  );
+}
+
 export function KdnaStudio({
   active,
   session,
@@ -137,7 +279,7 @@ export function KdnaStudio({
   onReadReal,
   previewReadSourceOverride,
 }: KdnaStudioProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
   // Pane / tab / overlay state
   const [mobilePane, setMobilePane] = useState<"conversation" | "draft" | "preview">("conversation");
@@ -150,13 +292,16 @@ export function KdnaStudio({
   const [focusedJudgmentId, setFocusedJudgmentId] = useState<string>("");
   const [sendingTurn, setSendingTurn] = useState(false);
   const [turnError, setTurnError] = useState<{ code?: string; message: string } | null>(null);
+  const [lastFailedTurn, setLastFailedTurn] = useState<PendingTurnPayload | null>(null);
   const [streamingText, setStreamingText] = useState("");
   const [liveToolEvents, setLiveToolEvents] = useState<StudioToolEvent[]>([]);
 
-  // Dilemma card state
-  const [selectedChoice, setSelectedChoice] = useState<"A" | "B" | "neither" | "">("");
-  const [rationaleText, setRationaleText] = useState("");
-  const [submittingCard, setSubmittingCard] = useState(false);
+  // First-class offline STT voice interview state (kdna-work/stt via Tauri)
+  const [voicePhase, setVoicePhase] = useState<"idle" | "starting" | "recording" | "transcribing">("idle");
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
+  const [voiceLevel, setVoiceLevel] = useState(0);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const studioVoiceOwner = `studio:${session.draft_id}`;
 
   // Research Authorization Gate state
   const [researchScope, setResearchScope] = useState(
@@ -204,6 +349,8 @@ export function KdnaStudio({
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const previewSeqRef = useRef(0);
+  const sseActiveRef = useRef(false);
+  const autoStartedDraftsRef = useRef<Set<string>>(new Set());
 
   // Sync editable metadata when switching drafts or receiving backend updates
   useEffect(() => {
@@ -218,20 +365,44 @@ export function KdnaStudio({
     }
   }, [session.draft_id, session.title, session.summary, session.domain, session.epistemic_mode, session.research_plan]);
 
-  // Reset pending choice whenever a new dilemma card arrives
+  // Offline voice recording timer + loudness meter while recording
   useEffect(() => {
-    setSelectedChoice("");
-    setRationaleText("");
-  }, [session.pending_question_card?.question_id]);
+    if (voicePhase !== "recording") {
+      setVoiceSeconds(0);
+      setVoiceLevel(0);
+      return;
+    }
+    const secTimer = window.setInterval(() => setVoiceSeconds((s) => s + 1), 1000);
+    const lvlTimer = window.setInterval(() => {
+      void getDictationLevel().then((lvl) => {
+        if (typeof lvl === "number" && Number.isFinite(lvl)) setVoiceLevel(lvl);
+      });
+    }, 120);
+    return () => {
+      window.clearInterval(secTimer);
+      window.clearInterval(lvlTimer);
+    };
+  }, [voicePhase]);
 
-  // Subscribe to real-time `/ws/events` streaming for this draft
+  // Cancel active mic capture cleanly if Studio unmounts while recording
+  useEffect(() => {
+    return () => {
+      if (isTauri()) {
+        void cancelDictation(studioVoiceOwner).catch(() => {});
+      }
+    };
+  }, [studioVoiceOwner]);
+
+  // Subscribe to real-time `/ws/events` streaming for this draft (deduped when SSE is active)
   useEffect(() => {
     if (!active || !session.draft_id) return;
     return subscribeStudioEvents(session.draft_id, {
       onTokenDelta: ({ delta }) => {
+        if (sseActiveRef.current) return;
         setStreamingText((prev) => prev + delta);
       },
       onToolStatus: ({ event }) => {
+        if (sseActiveRef.current) return;
         setLiveToolEvents((prev) => {
           const idx = prev.findIndex((item) => item.tool === event.tool && item.label === event.label);
           if (idx >= 0) {
@@ -242,13 +413,8 @@ export function KdnaStudio({
           return [...prev.slice(-7), event];
         });
       },
-      onQuestionCard: ({ card }) => {
-        onSessionChange({
-          ...sessionRef.current,
-          pending_question_card: card,
-        });
-      },
       onCandidateProposed: ({ judgment }) => {
+        if (sseActiveRef.current) return;
         const cur = sessionRef.current;
         const exists = cur.judgments.some((j) => j.id === judgment.id);
         const nextJudgments = exists
@@ -257,6 +423,7 @@ export function KdnaStudio({
         onSessionChange({ ...cur, judgments: nextJudgments });
       },
       onDraftUpdated: () => {
+        if (sseActiveRef.current) return;
         void getStudioSession(session.draft_id).then((res) => {
           if (res.ok && res.session) onSessionChange(res.session);
         });
@@ -269,7 +436,7 @@ export function KdnaStudio({
     const el = dialogueScrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [session.messages.length, streamingText, session.pending_question_card?.question_id]);
+  }, [session.messages.length, streamingText]);
 
   const stats = useMemo(() => computeAdoptionStats(session.judgments), [session.judgments]);
   const focusedJudgment = useMemo(
@@ -402,69 +569,182 @@ export function KdnaStudio({
     }
   };
 
-  const handleSendMessage = async (retryText?: string) => {
-    const text = (retryText ?? composerText).trim();
-    if (!text || sendingTurn) return;
-    setSendingTurn(true);
-    setTurnError(null);
-    setStreamingText("");
-    setLiveToolEvents([]);
-    if (!retryText) setComposerText("");
-    try {
-      const res = await sendStudioTurn(session.draft_id, {
-        message: text,
-        ...(focusedJudgmentId ? { focused_judgment_id: focusedJudgmentId } : {}),
-      });
-      if (res.session) onSessionChange(res.session);
-      if (!res.ok) {
-        setTurnError({
-          code: res.code || res.error,
-          message:
-            res.code === "no_llm_configured" || res.error === "no_llm_configured"
-              ? t("kdnaStudio.composerModelUnavailable")
-              : res.error || t("kdnaStudio.composerTurnFailed"),
-        });
-      } else {
-        setFocusedJudgmentId("");
-      }
-    } finally {
-      setSendingTurn(false);
-      setStreamingText("");
-    }
-  };
+  const handleSendMessage = useCallback(
+    async (override?: PendingTurnPayload) => {
+      const isAutoOpening = Boolean(override?.isAutoOpening);
+      const voice = override?.voice;
+      const text = (override?.text ?? (isAutoOpening ? "" : composerText)).trim();
+      const targetFocusId = override?.focusedJudgmentId ?? focusedJudgmentId;
+      if (!isAutoOpening && !text && !voice) return;
+      if (sendingTurn) return;
 
-  const handleAnswerDilemma = async (event: FormEvent) => {
-    event.preventDefault();
-    const card = session.pending_question_card;
-    if (!card || !selectedChoice || submittingCard) return;
-    setSubmittingCard(true);
-    setTurnError(null);
-    setStreamingText("");
-    setLiveToolEvents([]);
-    try {
-      const res = await sendStudioTurn(session.draft_id, {
-        answer_card: {
-          question_id: card.question_id,
-          choice: selectedChoice,
-          ...(rationaleText.trim() ? { rationale: rationaleText.trim() } : {}),
-        },
-      });
-      if (res.session) onSessionChange(res.session);
-      if (!res.ok) {
-        setTurnError({
-          code: res.code || res.error,
-          message:
-            res.code === "no_llm_configured" || res.error === "no_llm_configured"
-              ? t("kdnaStudio.composerModelUnavailable")
-              : res.error || t("kdnaStudio.composerTurnFailed"),
-        });
-      } else {
-        setSelectedChoice("");
-        setRationaleText("");
-      }
-    } finally {
-      setSubmittingCard(false);
+      const attemptPayload: PendingTurnPayload = {
+        text: text || undefined,
+        voice,
+        focusedJudgmentId: targetFocusId || undefined,
+        isAutoOpening,
+      };
+
+      setSendingTurn(true);
+      setTurnError(null);
+      setLastFailedTurn(null);
       setStreamingText("");
+      setLiveToolEvents([]);
+      const prevComposerText = composerText;
+      if (!override && text) setComposerText("");
+      sseActiveRef.current = true;
+
+      try {
+        const res = await sendStudioTurn(
+          sessionRef.current.draft_id,
+          {
+            ...(text ? { message: text } : {}),
+            ...(voice ? { voice } : {}),
+            ...(targetFocusId ? { focused_judgment_id: targetFocusId } : {}),
+          },
+          {
+            onTokenDelta: ({ delta }) => {
+              setStreamingText((prev) => prev + delta);
+            },
+            onToolStatus: ({ event }) => {
+              setLiveToolEvents((prev) => {
+                const idx = prev.findIndex((item) => item.tool === event.tool && item.label === event.label);
+                if (idx >= 0) {
+                  const copy = [...prev];
+                  copy[idx] = event;
+                  return copy;
+                }
+                return [...prev.slice(-7), event];
+              });
+            },
+            onCandidateProposed: ({ judgment }) => {
+              const cur = sessionRef.current;
+              const exists = cur.judgments.some((j) => j.id === judgment.id);
+              const nextJudgments = exists
+                ? cur.judgments.map((j) => (j.id === judgment.id ? judgment : j))
+                : [...cur.judgments, judgment];
+              onSessionChange({ ...cur, judgments: nextJudgments });
+            },
+          },
+        );
+        if (res.session) onSessionChange(res.session);
+        if (!res.ok) {
+          setLastFailedTurn(attemptPayload);
+          // Preserve unsent user text on failure so Retry or edit never drops their words!
+          if (!override && prevComposerText.trim()) {
+            setComposerText((current) => (current.trim() ? current : prevComposerText));
+          }
+          setTurnError({
+            code: res.code || res.error,
+            message:
+              res.code === "no_llm_configured" || res.error === "no_llm_configured"
+                ? t("kdnaStudio.composerModelUnavailable")
+                : res.error || t("kdnaStudio.composerTurnFailed"),
+          });
+        } else {
+          setLastFailedTurn(null);
+          setFocusedJudgmentId("");
+        }
+      } finally {
+        sseActiveRef.current = false;
+        setSendingTurn(false);
+        setStreamingText("");
+      }
+    },
+    [composerText, focusedJudgmentId, onSessionChange, sendingTurn, t],
+  );
+
+  // P0-3: Auto-trigger opening turn when entering Studio with opening_text, uploaded materials,
+  // or a brand-new blank interview so the user never stares at a silent cold room!
+  useEffect(() => {
+    if (!active || sendingTurn || needsResearchAuthorization) return;
+    const did = session.draft_id;
+    if (!did || autoStartedDraftsRef.current.has(did)) return;
+    const hasAssistant = session.messages.some((m) => m.role === "assistant");
+    if (hasAssistant) {
+      autoStartedDraftsRef.current.add(did);
+      return;
+    }
+    const hasSeededUser = session.messages.some((m) => m.role === "user");
+    const hasMaterials = session.materials.length > 0;
+    const isFreshBlankInterview =
+      session.starting_path === "interview" && session.judgments.length === 0 && session.messages.length === 0;
+    if (!hasSeededUser && !hasMaterials && !isFreshBlankInterview) return;
+
+    autoStartedDraftsRef.current.add(did);
+    void handleSendMessage({ isAutoOpening: true });
+  }, [
+    active,
+    handleSendMessage,
+    needsResearchAuthorization,
+    sendingTurn,
+    session.draft_id,
+    session.judgments.length,
+    session.materials.length,
+    session.messages,
+    session.starting_path,
+  ]);
+
+  // First-class offline STT voice recording (kdna-work/stt via Tauri, zero cloud audio upload)
+  const handleToggleVoice = async () => {
+    if (sendingTurn || voicePhase === "starting" || voicePhase === "transcribing") return;
+    setVoiceNotice(null);
+    if (!isTauri()) {
+      setVoiceNotice(t("kdnaStudio.voiceDesktopOnly"));
+      return;
+    }
+    if (voicePhase === "recording") {
+      setVoicePhase("transcribing");
+      try {
+        const captured = await stopStudioDictation(studioVoiceOwner);
+        const rawText = (captured?.text || "").trim();
+        if (!rawText) {
+          setVoicePhase("idle");
+          return;
+        }
+        let audioId: string | undefined;
+        let audioUrl: string | undefined;
+        if (captured.audio_b64) {
+          const uploaded = await uploadStudioAudio(sessionRef.current.draft_id, {
+            audio_b64: captured.audio_b64,
+            ext: captured.audio_ext || "m4a",
+            duration_ms: captured.duration_ms || 0,
+          });
+          if (uploaded.ok) {
+            audioId = uploaded.audio_id;
+            audioUrl = uploaded.audio_url;
+          }
+        }
+        setVoicePhase("idle");
+        await handleSendMessage({
+          text: rawText,
+          voice: {
+            raw_text: rawText,
+            audio_id: audioId,
+            audio_url: audioUrl,
+            duration_ms: captured.duration_ms || 0,
+          },
+        });
+      } catch (err) {
+        setVoiceNotice(err instanceof Error ? err.message : t("kdnaStudio.voiceSetupNeeded"));
+        setVoicePhase("idle");
+      }
+      return;
+    }
+
+    setVoicePhase("starting");
+    try {
+      const status = await getDictationStatus();
+      if (!status || !status.supported || !status.model_verified || !status.test_passed) {
+        setVoiceNotice(t("kdnaStudio.voiceSetupNeeded"));
+        setVoicePhase("idle");
+        return;
+      }
+      await startDictation(studioVoiceOwner);
+      setVoicePhase("recording");
+    } catch (err) {
+      setVoiceNotice(err instanceof Error ? err.message : t("kdnaStudio.voiceSetupNeeded"));
+      setVoicePhase("idle");
     }
   };
 
@@ -667,7 +947,7 @@ export function KdnaStudio({
             label={t("kdnaStudio.save")}
             data-testid="kdna-save-open"
           >
-            <Icon name="book" size={15} />
+            <Icon name="file" size={15} />
             <span>{t(isRevisionSession ? "kdnaStudio.stickyReviseCta" : "kdnaStudio.save")}</span>
           </PageAction>
         </PageActions>
@@ -722,6 +1002,40 @@ export function KdnaStudio({
         >
           <div className="kdna-studio-context-strip" data-testid="kdna-studio-context">
             <span className="kdna-studio-mode-pill">{modeLabel}</span>
+            <span
+              className="kdna-studio-candidate-pill"
+              data-testid="kdna-candidate-counter"
+            >
+              {t("kdnaStudio.candidateCountBadge", { count: session.judgments.length })}
+            </span>
+            {session.probe_coverage && (
+              <div className="kdna-probe-strip" data-testid="kdna-probe-coverage">
+                <span className="kdna-probe-score">
+                  {t("kdnaStudio.probeProgress", {
+                    covered: session.probe_coverage.covered_count,
+                    total: session.probe_coverage.total_dimensions,
+                  })}
+                </span>
+                <span className="kdna-probe-dots" aria-hidden="true">
+                  {session.probe_coverage.dimensions.map((d) => (
+                    <span
+                      key={d.id}
+                      className={`kdna-probe-dot${d.covered ? " is-covered" : ""}`}
+                      title={i18n.language.startsWith("zh") ? d.label_zh : d.label_en}
+                    />
+                  ))}
+                </span>
+                <span className="kdna-probe-next">
+                  {session.probe_coverage.next_probe
+                    ? t("kdnaStudio.probeNextLabel", {
+                        label: i18n.language.startsWith("zh")
+                          ? session.probe_coverage.next_probe.label_zh
+                          : session.probe_coverage.next_probe.label_en,
+                      })
+                    : t("kdnaStudio.probeAllCovered")}
+                </span>
+              </div>
+            )}
             {session.source_asset && (
               <span className="kdna-studio-lineage-pill" data-testid="kdna-studio-lineage-banner">
                 <Icon name="branch" size={13} />
@@ -836,22 +1150,23 @@ export function KdnaStudio({
             )}
 
             {/* Empty conversation guidance */}
-            {session.messages.length === 0 && !session.pending_question_card && !needsResearchAuthorization && (
+            {session.messages.length === 0 && !sendingTurn && !needsResearchAuthorization && (
               <div className="kdna-studio-empty-chat" data-testid="kdna-studio-empty-chat">
                 <Icon name="chat" size={20} />
                 <p>{t("kdnaStudio.emptyConversation")}</p>
               </div>
             )}
 
-            {/* Real conversation turns: distinct "我说过的话" vs "AI 整理的判断" */}
+            {/* Real conversation turns: distinct "我说过的话" vs "KDNA 创建助手" */}
             <div className="kdna-studio-messages" data-testid="kdna-studio-messages">
               {session.messages.map((msg) => {
                 const isUser = msg.role === "user";
                 const isSystem = msg.role === "system";
+                const isVoiceMsg = isUser && (msg.kind === "voice" || Boolean(msg.audio_url) || Boolean(msg.raw_text));
                 return (
                   <article
                     key={msg.id}
-                    className={`kdna-studio-msg is-${msg.role}`}
+                    className={`kdna-studio-msg is-${msg.role}${isVoiceMsg ? " is-voice" : ""}`}
                     data-testid={`kdna-msg-${msg.role}`}
                     data-origin={msg.role}
                   >
@@ -873,7 +1188,15 @@ export function KdnaStudio({
                         ))}
                       </div>
                     )}
-                    <p className="kdna-studio-msg-body">{msg.text}</p>
+                    {isVoiceMsg ? (
+                      <StudioVoiceBubble
+                        msg={msg}
+                        draftId={session.draft_id}
+                        onRestored={onSessionChange}
+                      />
+                    ) : (
+                      <p className="kdna-studio-msg-body">{msg.text}</p>
+                    )}
                     {msg.citations && msg.citations.length > 0 && (
                       <div className="kdna-studio-citations" data-testid="kdna-msg-citations">
                         <span className="kdna-studio-citations-label">{t("kdnaStudio.researchCitations")}</span>
@@ -898,7 +1221,7 @@ export function KdnaStudio({
               })}
 
               {/* Live streaming tool pills + assistant token delta */}
-              {(sendingTurn || submittingCard || streamingText || liveToolEvents.length > 0) && (
+              {(sendingTurn || streamingText || liveToolEvents.length > 0) && (
                 <article className="kdna-studio-msg is-assistant is-streaming" data-testid="kdna-studio-streaming">
                   <div className="kdna-studio-msg-meta">
                     <span className="kdna-studio-msg-origin">{t("kdnaStudio.aiSynthesisBadge")}</span>
@@ -919,102 +1242,7 @@ export function KdnaStudio({
               )}
             </div>
 
-            {/* Interactive A/B/neither Dilemma Card */}
-            {session.pending_question_card && (
-              <form
-                className="kdna-dilemma-card"
-                data-testid="kdna-dilemma-card"
-                onSubmit={(e) => void handleAnswerDilemma(e)}
-              >
-                <div className="kdna-dilemma-head">
-                  <span className="kdna-dilemma-eyebrow">{t("kdnaStudio.dilemmaTitle")}</span>
-                  {session.pending_question_card.k05_scope_only && (
-                    <span className="kdna-dilemma-k05">{t("kdnaStudio.dilemmaK05Tag")}</span>
-                  )}
-                </div>
-                <h3 className="kdna-dilemma-prompt">{session.pending_question_card.prompt}</h3>
-                {session.pending_question_card.context && (
-                  <p className="kdna-dilemma-context">{session.pending_question_card.context}</p>
-                )}
-                {session.pending_question_card.source_quotes &&
-                  session.pending_question_card.source_quotes.length > 0 && (
-                    <div className="kdna-studio-source-pair">
-                      {session.pending_question_card.source_quotes.map((q, idx) => (
-                        <blockquote key={idx}>
-                          {q.label && <small>{q.label}</small>}
-                          <p>{q.text}</p>
-                        </blockquote>
-                      ))}
-                    </div>
-                  )}
-                <div className="kdna-studio-choices" role="radiogroup" aria-label={session.pending_question_card.prompt}>
-                  {(
-                    [
-                      {
-                        key: "A" as const,
-                        label: session.pending_question_card.option_a.label,
-                        desc: session.pending_question_card.option_a.description,
-                      },
-                      {
-                        key: "B" as const,
-                        label: session.pending_question_card.option_b.label,
-                        desc: session.pending_question_card.option_b.description,
-                      },
-                      {
-                        key: "neither" as const,
-                        label:
-                          session.pending_question_card.neither_label || t("kdnaStudio.dilemmaNeither"),
-                        desc: undefined,
-                      },
-                    ] as const
-                  ).map((opt) => (
-                    <label
-                      key={opt.key}
-                      className={selectedChoice === opt.key ? "is-selected" : ""}
-                      data-testid={`kdna-dilemma-option-${opt.key}`}
-                    >
-                      <input
-                        type="radio"
-                        name={`dilemma-${session.pending_question_card!.question_id}`}
-                        value={opt.key}
-                        checked={selectedChoice === opt.key}
-                        onChange={() => setSelectedChoice(opt.key)}
-                      />
-                      <span className="kdna-studio-option-letter">
-                        {opt.key === "neither" ? "…" : opt.key}
-                      </span>
-                      <span>
-                        <strong>{opt.label}</strong>
-                        {opt.desc && <small>{opt.desc}</small>}
-                      </span>
-                    </label>
-                  ))}
-                </div>
-                {session.pending_question_card.allow_rationale && (
-                  <label className="kdna-studio-field">
-                    <span>{t("kdnaStudio.dilemmaRationaleLabel")}</span>
-                    <textarea
-                      rows={2}
-                      value={rationaleText}
-                      placeholder={t("kdnaStudio.dilemmaRationalePlaceholder")}
-                      onChange={(e) => setRationaleText(e.target.value)}
-                      data-testid="kdna-dilemma-rationale"
-                    />
-                  </label>
-                )}
-                <button
-                  type="submit"
-                  className="kdna-studio-primary"
-                  disabled={!selectedChoice || submittingCard}
-                  data-testid="kdna-dilemma-submit"
-                >
-                  {submittingCard ? t("kdnaStudio.dilemmaSubmitting") : t("kdnaStudio.dilemmaSubmit")}
-                  <Icon name="chevronRight" size={15} />
-                </button>
-              </form>
-            )}
-
-            {/* Turn error banner (e.g. no_llm_configured) */}
+            {/* Turn error banner with REAL retry preserving user input */}
             {turnError && (
               <div className="kdna-studio-turn-error" role="alert" data-testid="kdna-turn-error">
                 <p>{turnError.message}</p>
@@ -1022,7 +1250,15 @@ export function KdnaStudio({
                   <button
                     type="button"
                     className="kdna-studio-secondary"
-                    onClick={() => setTurnError(null)}
+                    data-testid="kdna-turn-retry-btn"
+                    disabled={sendingTurn}
+                    onClick={() => {
+                      if (lastFailedTurn) {
+                        void handleSendMessage(lastFailedTurn);
+                      } else {
+                        setTurnError(null);
+                      }
+                    }}
                   >
                     {t("kdnaStudio.composerRetry")}
                   </button>
@@ -1048,6 +1284,25 @@ export function KdnaStudio({
                 </button>
               </div>
             )}
+            {voicePhase === "recording" && (
+              <div className="kdna-studio-voice-banner" role="status" data-testid="kdna-studio-voice-recording">
+                <span className="kdna-voice-dot" aria-hidden="true" />
+                <span>{t("kdnaStudio.voiceRecording", { seconds: voiceSeconds })}</span>
+                <span className="kdna-voice-meter" aria-hidden="true">
+                  <span style={{ width: `${Math.max(8, Math.round(voiceLevel * 100))}%` }} />
+                </span>
+              </div>
+            )}
+            {voicePhase === "transcribing" && (
+              <p className="kdna-studio-voice-banner" role="status" data-testid="kdna-studio-voice-transcribing">
+                {t("kdnaStudio.voiceTranscribing")}
+              </p>
+            )}
+            {voiceNotice && (
+              <p className="kdna-studio-form-error" role="status" data-testid="kdna-studio-voice-notice">
+                {voiceNotice}
+              </p>
+            )}
             <form
               className="kdna-live-composer"
               onSubmit={(e) => {
@@ -1061,7 +1316,7 @@ export function KdnaStudio({
                 rows={2}
                 value={composerText}
                 placeholder={t("kdnaStudio.composerPlaceholder")}
-                disabled={sendingTurn}
+                disabled={sendingTurn || voicePhase === "transcribing"}
                 onChange={(e) => setComposerText(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -1087,6 +1342,17 @@ export function KdnaStudio({
                   />
                   <button
                     type="button"
+                    className={`kdna-studio-ghost-btn kdna-studio-voice-btn${voicePhase === "recording" ? " is-recording" : ""}`}
+                    onClick={() => void handleToggleVoice()}
+                    disabled={sendingTurn || voicePhase === "starting" || voicePhase === "transcribing"}
+                    aria-pressed={voicePhase === "recording"}
+                    data-testid="kdna-studio-voice-btn"
+                  >
+                    <Icon name={voicePhase === "recording" ? "stop" : "mic"} size={14} />
+                    <span>{t(voicePhase === "recording" ? "kdnaStudio.voiceStop" : "kdnaStudio.voiceStart")}</span>
+                  </button>
+                  <button
+                    type="button"
                     className="kdna-studio-ghost-btn"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={materialBusy}
@@ -1108,7 +1374,7 @@ export function KdnaStudio({
                 <button
                   type="submit"
                   className="kdna-studio-primary"
-                  disabled={!composerText.trim() || sendingTurn}
+                  disabled={!composerText.trim() || sendingTurn || voicePhase === "recording" || voicePhase === "transcribing"}
                   data-testid="kdna-studio-send-btn"
                 >
                   {sendingTurn ? t("kdnaStudio.composerSending") : t("kdnaStudio.composerSend")}
@@ -1329,7 +1595,7 @@ export function KdnaStudio({
                   onClick={() => setRightTab("preview")}
                   data-testid="kdna-tab-preview"
                 >
-                  <Icon name="book" size={14} />
+                  <Icon name="file" size={14} />
                   <span>{t("kdnaStudio.panePreview")}</span>
                 </button>
               </div>

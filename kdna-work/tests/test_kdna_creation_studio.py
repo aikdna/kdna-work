@@ -38,13 +38,21 @@ from fastapi.testclient import TestClient
 from coworker.kdna_creation_studio import (
     CreationAgent,
     CreationStudioStore,
+    _STUDIO_TOOL_SCHEMAS,
+    _build_studio_system_prompt,
+    _studio_judgments_from_authored_payload,
     authorize_research,
     build_session_kdna_draft,
     compile_preview_kdna,
+    compute_probe_coverage,
     create_studio_session,
+    enforce_concise_interview_reply,
     extract_text_from_bytes,
+    guard_asr_polish,
     ingest_material,
+    parse_json_resilient,
     publish_session,
+    restore_message_raw_text,
     sanitize_public_query,
     update_studio_judgment,
     verify_quotes,
@@ -54,7 +62,7 @@ from coworker.kdna_feedback_loop import (
     handoff_proposal_to_studio,
     propose_judgment_from_feedback,
 )
-from coworker.providers.base import AssistantTurn, ToolCall
+from coworker.providers.base import AssistantTurn, StreamChunk, ToolCall
 from coworker.server.creation_studio_routes import register_creation_studio_routes
 from coworker.server.kdna_feedback_routes import register_kdna_feedback_routes
 from coworker.tools import kdna_native
@@ -396,7 +404,10 @@ def test_blank_start_interview_dilemma_card_and_offline_fallback(tmp_path: Path)
     assert offline_res["code"] == "no_llm_configured"
     assert len(offline_res["session"]["messages"]) == 1  # user message persisted!
 
-    # (b) Live 5-tool bounded agent with blank start -> ask_author A/B/neither card.
+    # (b) Live 4-tool bounded KDNA Creation Assistant (ZERO ask_author A/B cards, <= 60 char concise replies).
+    tool_names = [t["function"]["name"] for t in _STUDIO_TOOL_SCHEMAS]
+    assert "ask_author" not in tool_names
+
     seen_kwargs: list[dict[str, Any]] = []
     emitted_events: list[tuple[str, dict[str, Any]]] = []
     step_counter = {"n": 0}
@@ -406,24 +417,12 @@ def test_blank_start_interview_dilemma_card_and_offline_fallback(tmp_path: Path)
         step_counter["n"] += 1
         if step_counter["n"] == 1:
             return AssistantTurn(
-                text="<think>Should probe structure preference first.</think>我们先确认一个最关键的取舍：",
-                tool_calls=[
-                    ToolCall(
-                        id="tc-1",
-                        name="ask_author",
-                        arguments={
-                            "prompt": "给管理层写周报时，你更倾向哪种开篇结构？",
-                            "option_a_label": "先给结论与风险，再展开进展明细",
-                            "option_a_description": "让读者 30 秒抓住决策点",
-                            "option_b_label": "按时间线或任务列表平铺进展",
-                            "option_b_description": "完整保留过程细节",
-                        },
-                    )
-                ],
+                text="<think>Probe core tradeoff openly.</think>明白了。给管理层写周报时，你最看重先呈现哪类信息？",
+                tool_calls=[],
             )
         if step_counter["n"] == 2:
             return AssistantTurn(
-                text="<think>User picked A with rationale; propose judgment now.</think>",
+                text="<think>User stated stance; silently propose judgment now.</think>",
                 tool_calls=[
                     ToolCall(
                         id="tc-2",
@@ -456,7 +455,7 @@ def test_blank_start_interview_dilemma_card_and_offline_fallback(tmp_path: Path)
                 ],
             )
         return AssistantTurn(
-            text="<think>done</think>```markdown\n已为你生成第一条候选判断，请确认。\n```",
+            text="<think>done</think>```markdown\n已静默收进第一条候选。还有其他必须先给结论的场景吗？\n```",
             tool_calls=[],
         )
 
@@ -469,37 +468,35 @@ def test_blank_start_interview_dilemma_card_and_offline_fallback(tmp_path: Path)
     t1 = agent.run_turn(draft_id)
     assert t1["ok"] is True
     assert "<think>" not in t1["assistant_message"]["text"]
-    assert t1["pending_question_card"] is not None
-    qid = t1["pending_question_card"]["question_id"]
-    assert t1["pending_question_card"]["option_a"]["label"].startswith("先给结论")
+    assert t1["pending_question_card"] is None
+    assert len(t1["assistant_message"]["text"]) <= 60
+    assert t1["assistant_message"]["text"].count("？") <= 1
 
     # Never combines tools with response_format/json_schema.
     assert seen_kwargs[0]["tools_passed"] is True
     assert "response_format" not in seen_kwargs[0]["extra_kwargs"]
     assert "json_schema" not in seen_kwargs[0]["extra_kwargs"]
 
-    # User answers dilemma card -> proposes judgment with exact quote verification!
+    # User answers openly -> proposes judgment with exact quote verification!
     t2 = agent.run_turn(
         draft_id,
-        answer_card={
-            "question_id": qid,
-            "choice": "A",
-            "rationale": "管理层需要30秒看到结论和风险，否则会漏掉关键阻塞。",
-        },
+        message="管理层需要30秒看到结论和风险，否则会漏掉关键阻塞。",
     )
     assert t2["ok"] is True
     assert t2["pending_question_card"] is None
     assert "<think>" not in t2["assistant_message"]["text"]
     assert "```" not in t2["assistant_message"]["text"]
+    assert len(t2["assistant_message"]["text"]) <= 60
     assert len(t2["session"]["judgments"]) == 1
     j = t2["session"]["judgments"][0]
     assert j["adoption"] == "pending"
     assert j["quote_verified"] is True
     assert j["method"]["term"] == "tradeoff"
+    assert t2["probe_coverage"]["covered_count"] == 6
 
     event_types = [et for et, _ in emitted_events]
     assert "studio_tool_status" in event_types
-    assert "studio_question_card" in event_types
+    assert "studio_question_card" not in event_types
     assert "studio_candidate_proposed" in event_types
     assert "studio_token_delta" in event_types
     assert "studio_draft_updated" in event_types
@@ -630,7 +627,7 @@ def test_k05_research_gate_privacy_stripping_and_quote_verification(tmp_path: Pa
     assert "/Users/alice" not in cleaned
     assert "OWASP LLM security" in cleaned
 
-    # 5. Now search_public succeeds with sanitized query AND ask_author carries k05_scope_only=True!
+    # 5. Now search_public succeeds with sanitized query AND retired ask_author is cleanly rejected (never emits A/B card)!
     step = {"n": 0}
 
     def authorized_complete(model: str, messages: list[dict[str, Any]], tools: Any = None) -> AssistantTurn:
@@ -651,7 +648,7 @@ def test_k05_research_gate_privacy_stripping_and_quote_verification(tmp_path: Pa
                     ),
                 ],
             )
-        return AssistantTurn(text="Collected OWASP references and awaiting scope preference.", tool_calls=[])
+        return AssistantTurn(text="Collected OWASP references. Which public source scope should we check next?", tool_calls=[])
 
     agent2 = CreationAgent(
         store,
@@ -665,7 +662,8 @@ def test_k05_research_gate_privacy_stripping_and_quote_verification(tmp_path: Pa
     assert len(searched_queries) == 1
     assert "Project Nightingale" not in searched_queries[0]
     assert "alice@example.com" not in searched_queries[0]
-    assert res2["pending_question_card"]["k05_scope_only"] is True
+    assert res2["pending_question_card"] is None
+    assert any(ev["tool"] == "ask_author" and ev["detail"] == "ask_author_retired" for ev in res2["tool_events"])
 
     # 6. Exact quote verification distinguishes real substrings vs fabricated quotes.
     sess_after = store.get_session(draft_id)
@@ -1298,3 +1296,495 @@ def test_live_session_manager_seam_session_store_live_engine_and_none_provider(t
     assert fb_resp.status_code == 200
     assert fb_resp.json()["ok"] is True
     assert fb_resp.json()["proposal"]["draft"]["distillation_source"] == "deterministic"
+
+
+# --------------------------------------------------------------------------- #
+# 10. M1 P0-1: Lossless Same-Work Revision (6 Core Fields + Withdrawal + Limit)
+# --------------------------------------------------------------------------- #
+
+
+def test_m1_same_work_revision_preserves_all_six_fields_withdrawal_and_replacement(tmp_path: Path) -> None:
+    store = CreationStudioStore(tmp_path / "state")
+    lib = KdnaLibrary(tmp_path / "library")
+
+    # Step 1: Publish v1.0.0 with 3 judgments (j:1 to edit, j:2 untouched, j:3 to withdraw).
+    s1 = create_studio_session(
+        store,
+        starting_path="materials",
+        epistemic_mode="works",
+        title="发布前评审判断",
+        domain="软件工程",
+        language="zh",
+    )["session"]
+    ingest_material(
+        store,
+        s1["draft_id"],
+        ownership="works",
+        title="2026 事故复盘",
+        text="发布前先跑真实链路冒烟；零证据不得宣称已修复；紧急止血例外可直接回滚。",
+    )
+    s1 = store.get_session(s1["draft_id"])
+    assert s1 is not None
+    src_id = s1["sources"][0]["id"]
+    s1["judgments"] = [
+        {
+            "id": "j:1",
+            "focus": "发版前必须验证什么？",
+            "statement": "发版前先跑核心链路实测，再合并发布。",
+            "form": "rule",
+            "answer_kind": "guidance",
+            "method": "other",
+            "reasons": ["旧理由"],
+            "applies_when": "常规发版前",
+            "boundaries": "旧边界",
+            "exceptions": [],
+            "misuse": [],
+            "source_refs": [src_id],
+            "quotes": ["发布前先跑真实链路冒烟"],
+            "quote_verified": True,
+            "adoption": "personal",
+            "origin": "user_edited",
+            "untouched_from_source": False,
+        },
+        {
+            "id": "j:2",
+            "focus": "无证据时能宣称修复完成吗？",
+            "statement": "没有实测证据前，绝不宣称问题已经修复。",
+            "form": "rule",
+            "answer_kind": "guidance",
+            "method": "other",
+            "reasons": ["防止假绿"],
+            "applies_when": "任何缺陷修复与验收",
+            "boundaries": "不适用于纯假设讨论阶段。",
+            "exceptions": [],
+            "misuse": ["禁止把单测通过等同于真机体验通过"],
+            "source_refs": [src_id],
+            "quotes": ["零证据不得宣称已修复"],
+            "quote_verified": True,
+            "adoption": "personal",
+            "origin": "user_edited",
+            "untouched_from_source": False,
+        },
+        {
+            "id": "j:3",
+            "focus": "临时过渡规则",
+            "statement": "旧版手工检查表。",
+            "form": "conclusion",
+            "answer_kind": "preference",
+            "method": "other",
+            "reasons": [],
+            "applies_when": "旧流程",
+            "boundaries": "",
+            "exceptions": [],
+            "misuse": [],
+            "source_refs": [],
+            "quotes": [],
+            "quote_verified": False,
+            "adoption": "personal",
+            "origin": "user_edited",
+            "untouched_from_source": False,
+        },
+    ]
+    store.save_session(s1)
+    pub1 = publish_session(store, s1["draft_id"], library=lib)
+    assert pub1["ok"] is True, pub1
+    asset_id = pub1["asset_id"]
+    base_version = pub1["version"]
+
+    # Snapshot original j:2 bytes from v1.0.0 to assert byte-identical preservation later.
+    v1_path = lib.root / pub1["file"]
+    v1_open = kdna_native.source_open(str(v1_path), "sha256:" + hashlib.sha256(v1_path.read_bytes()).hexdigest())
+    assert v1_open["ok"] is True
+    v1_j2 = next(j for j in v1_open["result"]["edits"]["payload"]["judgments"] if j["id"] == "j:2")
+
+    # Step 2: Open for same-work revision in Studio, add a new source, edit ALL 6 fields on j:1,
+    # keep j:2 untouched, and withdraw j:3 explicitly.
+    rev_created = create_studio_session(
+        store,
+        starting_path="revise_or_derive",
+        source_asset_id=asset_id,
+        source_asset_version=base_version,
+        revision_mode="revise",
+        library=lib,
+    )
+    assert rev_created["ok"] is True, rev_created
+    rev_id = rev_created["session"]["draft_id"]
+
+    # Verify initial quotes round-tripped from v1.0.0!
+    loaded_j2 = next(j for j in rev_created["session"]["judgments"] if j["id"] == "j:2")
+    assert loaded_j2["quotes"] == ["零证据不得宣称已修复"]
+
+    ingest_material(
+        store,
+        rev_id,
+        ownership="works",
+        title="新增复盘补充",
+        text="紧急回滚必须保留现场日志，不能直接删库或清空日志。",
+    )
+    rev_sess = store.get_session(rev_id)
+    assert rev_sess is not None
+    new_src_id = rev_sess["sources"][-1]["id"]
+
+    upd = update_studio_judgment(
+        store,
+        rev_id,
+        "j:1",
+        {
+            "statement": "发版前必须完成端到端真机冒烟并留存证据，再放行合并。",
+            "boundaries": "不适用于只修改注释或文档且零逻辑变动的提交。",
+            "exceptions": [
+                {
+                    "when": "线上 P0 严重故障需要立即止血",
+                    "statement": "可先执行回滚止血，随后 30 分钟内补齐回滚验证记录",
+                    "then": "replace_boundary",
+                    "replace_boundary": "止血回滚仅限已验证过的上一稳定包，且必须保留现场日志",
+                }
+            ],
+            "misuse": ["禁止为了赶工把冒烟范围缩水到只看编译通过"],
+            "method": {
+                "term": "criteria_comparison",
+                "roles": {
+                    "criterion": "端到端真实可用性与可回滚性",
+                    "comparison_method": "对比实测证据与单测假绿",
+                    "decision_rule": "缺实测证据一律阻塞发版",
+                },
+            },
+            "source_refs": [new_src_id],
+            "quotes": ["紧急回滚必须保留现场日志"],
+        },
+    )
+    assert upd["ok"] is True, upd
+
+    pub2 = publish_session(
+        store,
+        rev_id,
+        library=lib,
+        confirm_diff=True,
+        withdrawn_judgment_ids=["j:3"],
+        revision_note="M1 补全 6 类核心字段并撤回旧规则",
+    )
+    assert pub2["ok"] is True, pub2
+    assert pub2["asset_id"] == asset_id
+    assert pub2["version"] == "1.0.1"
+
+    # Step 3: Open published v1.0.1 natively & validate --system -> verify 100% lossless preservation!
+    v2_path = lib.root / pub2["file"]
+    val2 = kdna_native.validate(str(v2_path), system=True)
+    assert val2["ok"] is True, val2
+    v2_open = kdna_native.source_open(str(v2_path), "sha256:" + hashlib.sha256(v2_path.read_bytes()).hexdigest())
+    assert v2_open["ok"] is True
+    v2_payload = v2_open["result"]["edits"]["payload"]
+    v2_judgments = {j["id"]: j for j in v2_payload["judgments"]}
+
+    # Withdrawn j:3 is gone; untouched j:2 is byte-identical!
+    assert "j:3" not in v2_judgments
+    assert v2_judgments["j:2"] == v1_j2
+
+    # Round-trip v1.0.1 back into Studio model and verify ALL 6 fields!
+    reloaded = {j["id"]: j for j in _studio_judgments_from_authored_payload(v2_payload)}
+    rj1 = reloaded["j:1"]
+    assert "注释或文档" in rj1["boundaries"]
+    assert len(rj1["exceptions"]) == 1
+    assert rj1["exceptions"][0]["then"] == "replace_boundary"
+    assert "保留现场日志" in rj1["exceptions"][0]["replace_boundary"]
+    assert rj1["misuse"] == ["禁止为了赶工把冒烟范围缩水到只看编译通过"]
+    assert isinstance(rj1["method"], dict) and rj1["method"]["term"] == "criteria_comparison"
+    assert new_src_id in rj1["source_refs"]
+    assert rj1["quotes"] == ["紧急回滚必须保留现场日志"]
+
+    # Step 4: Test explicit replacement_limits override on v1.0.1 -> v1.0.2!
+    rev2 = create_studio_session(
+        store,
+        starting_path="revise_or_derive",
+        source_asset_id=asset_id,
+        source_asset_version="1.0.1",
+        revision_mode="revise",
+        library=lib,
+    )["session"]
+    pub3 = publish_session(
+        store,
+        rev2["draft_id"],
+        library=lib,
+        confirm_diff=True,
+        version_override="1.0.2",
+        replacement_limits={
+            "j:1": {
+                "scope": "所有生产分支发版评审",
+                "trigger": "安全漏洞热修紧急窗口",
+                "limit": "常规必须等待全量回归",
+                "replacement": "热修至少跑完安全复现用例与核心登录链路冒烟",
+            }
+        },
+    )
+    assert pub3["ok"] is True, pub3
+    assert pub3["version"] == "1.0.2"
+    v3_path = lib.root / pub3["file"]
+    assert kdna_native.validate(str(v3_path), system=True)["ok"] is True
+    v3_open = kdna_native.source_open(str(v3_path), "sha256:" + hashlib.sha256(v3_path.read_bytes()).hexdigest())
+    v3_reloaded = {j["id"]: j for j in _studio_judgments_from_authored_payload(v3_open["result"]["edits"]["payload"])}
+    assert "常规必须等待全量回归" in v3_reloaded["j:1"]["boundaries"]
+    assert v3_reloaded["j:1"]["exceptions"][0]["then"] == "replace_boundary"
+    assert "安全复现用例" in v3_reloaded["j:1"]["exceptions"][0]["replace_boundary"]
+    store.close()
+
+
+# --------------------------------------------------------------------------- #
+# 11. M1 P0-2: True Async SSE Streaming + Persist-Before-Broadcast + 4-Tier JSON
+# --------------------------------------------------------------------------- #
+
+
+def test_m1_true_sse_streaming_persist_before_broadcast_and_4tier_json_recovery(tmp_path: Path) -> None:
+    # (a) 4-tier JSON / control-char recovery
+    d1, t1 = parse_json_resilient('{"focus": "ok", "statement": "s"}')
+    assert t1 == 1 and d1 == {"focus": "ok", "statement": "s"}
+
+    # Tier 2: markdown fence + raw control chars + unescaped newline inside string
+    d2, t2 = parse_json_resilient('<think>hmm</think>\n```json\n{"focus": "测试\x07标题", "statement": "第一行\n第二行"}\n```')
+    assert t2 == 2 and d2 is not None and d2["focus"] == "测试标题" and "第一行\n第二行" == d2["statement"]
+
+    # Tier 3: trailing comma + unescaped inner quote + truncated closing brace
+    d3, t3 = parse_json_resilient('prose before {"focus": "所谓"快捷"方案", "statement": "先核验再合并",')
+    assert t3 == 3 and d3 is not None and d3["statement"] == "先核验再合并"
+
+    # Tier 4: severely broken JSON recovered via known-field regex extractor
+    d4, t4 = parse_json_resilient('broken { "focus": "核心取舍" ;;; "statement": "绝不牺牲真实性" ??? "misuse": ["生搬硬套"]')
+    assert t4 == 4 and d4 is not None and d4["focus"] == "核心取舍" and d4["misuse"] == ["生搬硬套"]
+
+    # (b) Persist-before-broadcast: step 1 proposes judgment, step 2 crashes -> card survives in SQLite!
+    store = CreationStudioStore(tmp_path / "state")
+    draft_id = create_studio_session(store, starting_path="interview", domain="测试")["session"]["draft_id"]
+    step_n = {"n": 0}
+
+    def crashing_step2(model: str, messages: list[dict[str, Any]], tools: Any = None) -> AssistantTurn:
+        step_n["n"] += 1
+        if step_n["n"] == 1:
+            return AssistantTurn(
+                text="",
+                tool_calls=[
+                    ToolCall(
+                        id="tc-p1",
+                        name="propose_judgment",
+                        arguments='{"focus": "中断后已提炼卡片必须落盘", "statement": "每步工具调用先存库再广播", "applies_when": "多步共创对话"}',
+                    )
+                ],
+            )
+        raise RuntimeError("simulated network drop on step 2")
+
+    emitted: list[tuple[str, dict[str, Any]]] = []
+    agent = CreationAgent(
+        store,
+        complete=crashing_step2,
+        model="fake",
+        emit_event=lambda et, d: emitted.append((et, d)),
+    )
+    crash_res = agent.run_turn(draft_id, message="先提炼一条，哪怕后面断网也不能丢")
+    assert crash_res["ok"] is False
+    assert crash_res["code"] == "llm_call_failed"
+    assert len(crash_res["session"]["judgments"]) == 1
+    # Verify freshly reloaded from SQLite disk!
+    reloaded = store.get_session(draft_id)
+    assert reloaded is not None and len(reloaded["judgments"]) == 1
+    assert reloaded["judgments"][0]["focus"] == "中断后已提炼卡片必须落盘"
+
+    # (c) True async SSE streaming over POST /v1/kdna/studio/sessions/{draft_id}/turn
+    def fake_stream(model: str, messages: list[dict[str, Any]], tools: Any = None):
+        yield StreamChunk(text_delta="<think>hidden reasoning")
+        yield StreamChunk(text_delta="</think>明白了。")
+        yield StreamChunk(text_delta="什么情况下你会例外放行？")
+        yield StreamChunk(
+            turn=AssistantTurn(text="<think>hidden reasoning</think>明白了。什么情况下你会例外放行？", tool_calls=[])
+        )
+
+    app = FastAPI()
+    register_creation_studio_routes(
+        app,
+        state_dir_override=tmp_path / "state",
+        complete_provider=lambda: (lambda m, msgs, tools=None: AssistantTurn(text="ok"), "fake-stream"),
+        stream_complete_provider=lambda: (fake_stream, "fake-stream"),
+    )
+    client = TestClient(app)
+    with client.stream(
+        "POST",
+        f"/v1/kdna/studio/sessions/{draft_id}/turn",
+        headers={"Accept": "text/event-stream"},
+        json={"message": "我平时会严格卡边界"},
+    ) as resp:
+        assert resp.status_code == 200
+        assert "text/event-stream" in resp.headers.get("content-type", "")
+        raw_sse = "".join(resp.iter_text())
+
+    assert "event: studio_token_delta" in raw_sse
+    assert "event: studio_turn_done" in raw_sse
+    assert "hidden reasoning" not in raw_sse
+    assert "明白了。" in raw_sse
+    store.close()
+
+
+# --------------------------------------------------------------------------- #
+# 12. M1 Soul Alignment: 6-Dim InterviewProbeCoverage & <= 60 Char Reply Guard
+# --------------------------------------------------------------------------- #
+
+
+def test_m1_probe_coverage_matrix_and_concise_reply_discipline(tmp_path: Path) -> None:
+    store = CreationStudioStore(tmp_path / "state")
+    sess = create_studio_session(
+        store,
+        starting_path="interview",
+        title="内容写作标准",
+        domain="内容写作",
+        language="zh",
+    )["session"]
+
+    # Initially 0/6 covered; next probe is core_tradeoff
+    cov0 = compute_probe_coverage(sess)
+    assert cov0["covered_count"] == 0
+    assert cov0["total_dimensions"] == 6
+    assert cov0["next_probe"]["dimension"] == "core_tradeoff"
+
+    prompt0 = _build_studio_system_prompt(sess)
+    assert "KDNA 创建助手" in prompt0
+    assert "Write in the same language the user used" in prompt0
+    assert "core_tradeoff" in prompt0
+    assert "ask_author" not in prompt0
+
+    # Add a judgment covering core_tradeoff only -> next probe advances to anchor_example!
+    sess["judgments"] = [
+        {
+            "id": "j:1",
+            "focus": "开头怎么抓人？",
+            "statement": "先说具体处境，不讲空泛概念。",
+            "applies_when": "内容写作",  # generic -> stage_and_preconditions still missing
+            "reasons": [],
+            "method": "other",
+            "boundaries": "",
+            "exceptions": [],
+            "misuse": [],
+            "quotes": [],
+            "adoption": "pending",
+        }
+    ]
+    cov1 = compute_probe_coverage(sess)
+    assert cov1["covered_count"] == 1
+    assert cov1["next_probe"]["dimension"] == "anchor_example"
+
+    # Concise reply hard guard: long rambling multi-question reply trimmed strictly to <= 60 zh chars and <= 1 question!
+    rambling = (
+        "非常感谢你的分享，这是一个非常深刻且有价值的写作经验总结，我完全理解你对读者注意力的重视。"
+        "那么请问你最近有没有一个具体的文章开头修改案例可以讲讲？另外你还想聊聊结尾怎么收束吗？还有配图风格呢？"
+    )
+    enforced = enforce_concise_interview_reply(rambling, lang="zh")
+    assert len(enforced) <= 60, enforced
+    assert enforced.count("？") + enforced.count("?") <= 1, enforced
+    store.close()
+
+
+# --------------------------------------------------------------------------- #
+# 13. M1 Offline Voice: Local .m4a Audio + 0.65-1.45 ASR Polish Guard + Restore
+# --------------------------------------------------------------------------- #
+
+
+def test_m1_offline_voice_audio_asr_polish_guard_and_raw_restore(tmp_path: Path) -> None:
+    # (a) Deterministic 0.65-1.45 anti-truncation / anti-inflation guard
+    raw = "我们做代码评审的时候，如果只改了注释或者错别字，就不用拉两个人一起看了，直接一个人看一眼合并就行。"
+    good_polish = "我们做代码评审时，如果只改了注释或错别字，不用拉两个人一起看，直接一个人看一眼合并就行。"
+    g_ok = guard_asr_polish(raw, good_polish)
+    assert g_ok["applied"] is True and g_ok["rejected"] is False
+    assert 0.65 <= g_ok["length_ratio"] <= 1.45
+    assert g_ok["text"] == good_polish
+    assert g_ok["raw_text"] == raw
+
+    # Over-shortened (< 0.65) MUST be rejected and fall back strictly to raw_text!
+    too_short = "小改动单人评审即可。"
+    g_short = guard_asr_polish(raw, too_short)
+    assert g_short["applied"] is False and g_short["rejected"] is True
+    assert g_short["length_ratio"] < 0.65
+    assert g_short["text"] == raw
+
+    # Over-expanded (> 1.45) MUST be rejected and fall back strictly to raw_text!
+    too_long = raw + "此外还需要补充完整的架构设计文档、性能基准测试、安全审计清单以及跨团队复盘会议纪要。" * 2
+    g_long = guard_asr_polish(raw, too_long)
+    assert g_long["applied"] is False and g_long["rejected"] is True
+    assert g_long["length_ratio"] > 1.45
+    assert g_long["text"] == raw
+
+    # (b) Local loopback .m4a persistence, silent same-turn ASR polish, immutable raw_text, 1-click restore
+    def fake_complete(model: str, messages: list[dict[str, Any]], tools: Any = None) -> AssistantTurn:
+        sys_text = str(messages[0].get("content") or "")
+        if "语音转写轻校对助手" in sys_text:
+            return AssistantTurn(text=json.dumps({"polished_text": good_polish}, ensure_ascii=False))
+        return AssistantTurn(text="收到。如果改动涉及安全配置，也会单人放行吗？")
+
+    app = FastAPI()
+    register_creation_studio_routes(
+        app,
+        state_dir_override=tmp_path / "state",
+        complete_provider=lambda: (fake_complete, "fake-voice"),
+    )
+    client = TestClient(app)
+
+    draft_id = client.post(
+        "/v1/kdna/studio/sessions",
+        json={"starting_path": "interview", "title": "语音访谈测试"},
+    ).json()["session"]["draft_id"]
+
+    fake_m4a = b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00M4A isom"
+    up_res = client.post(
+        f"/v1/kdna/studio/sessions/{draft_id}/audio",
+        json={"audio_b64": base64.b64encode(fake_m4a).decode("ascii"), "ext": "m4a", "duration_ms": 6400},
+    )
+    assert up_res.status_code == 200, up_res.text
+    up_body = up_res.json()
+    assert up_body["ok"] is True
+    audio_id = up_body["audio_id"]
+    assert audio_id.endswith(".m4a")
+
+    # Local audio playback serves exact bytes & rejects traversal
+    get_res = client.get(f"/v1/kdna/studio/sessions/{draft_id}/audio/{audio_id}")
+    assert get_res.status_code == 200
+    assert get_res.content == fake_m4a
+    assert "audio/mp4" in get_res.headers.get("content-type", "")
+    assert client.get(f"/v1/kdna/studio/sessions/{draft_id}/audio/..%2Fsecret.m4a").status_code == 404
+
+    # Send voice turn -> silently polishes transcript while preserving immutable raw_text
+    turn_res = client.post(
+        f"/v1/kdna/studio/sessions/{draft_id}/turn",
+        json={
+            "message": raw,
+            "voice": {
+                "raw_text": raw,
+                "audio_id": audio_id,
+                "audio_url": up_body["audio_url"],
+                "duration_ms": 6400,
+            },
+        },
+    )
+    assert turn_res.status_code == 200, turn_res.text
+    tbody = turn_res.json()
+    assert tbody["ok"] is True
+    user_msg = next(m for m in tbody["session"]["messages"] if m["role"] == "user")
+    assert user_msg["kind"] == "voice"
+    assert user_msg["text"] == good_polish
+    assert user_msg["raw_text"] == raw
+    assert user_msg["audio_id"] == audio_id
+    assert user_msg["polish_guard"]["applied"] is True
+
+    # Draft summary flags has_voice_messages=True for delete-draft save-to-notes prompt
+    sessions_list = client.get("/v1/kdna/studio/sessions").json()["sessions"]
+    row = next(s for s in sessions_list if s["draft_id"] == draft_id)
+    assert row["has_voice_messages"] is True
+    assert row["voice_message_count"] == 1
+
+    # One-click restore immutable raw_text!
+    rest = client.post(
+        f"/v1/kdna/studio/sessions/{draft_id}/messages/{user_msg['id']}/restore-raw",
+        json={"restore": True},
+    )
+    assert rest.status_code == 200 and rest.json()["ok"] is True
+    restored_msg = next(m for m in rest.json()["session"]["messages"] if m["id"] == user_msg["id"])
+    assert restored_msg["text"] == raw
+    assert restored_msg["restored_raw"] is True
+
+    # Deleting session cleans up local audio directory cleanly
+    del_res = client.delete(f"/v1/kdna/studio/sessions/{draft_id}")
+    assert del_res.status_code == 200
+    assert client.get(f"/v1/kdna/studio/sessions/{draft_id}/audio/{audio_id}").status_code == 404

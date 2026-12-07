@@ -795,9 +795,9 @@ export function KdnaRealLibrarySection({
   const needsSoulSetup = soulStatus?.initialized === false && !soulStatus.locked && !soulAsset;
   const soulVersion = soulStatus?.initialized ? soulStatus.version : soulAsset?.version;
   let soulStatusLabel = "";
-  if (soulStatus?.locked) soulStatusLabel = t("kdnaLibrary.real.soulBookLocked");
-  else if (soulVersion) soulStatusLabel = t("kdnaLibrary.real.soulBookReady", { version: soulVersion });
-  else if (needsSoulSetup) soulStatusLabel = t("kdnaLibrary.real.soulBookEmpty");
+  if (soulStatus?.locked) soulStatusLabel = t("kdnaLibrary.real.soulAssetLocked");
+  else if (soulVersion) soulStatusLabel = t("kdnaLibrary.real.soulAssetReady", { version: soulVersion });
+  else if (needsSoulSetup) soulStatusLabel = t("kdnaLibrary.real.soulAssetEmpty");
 
   // Filter built-in KDNA Whitepaper out of Featured Official Exemplars (it already sits in top Hero Shelf).
   const displayCatalogItems = useMemo(
@@ -909,17 +909,17 @@ export function KdnaRealLibrarySection({
             <h3 className="kdna-hero-title">
               {soulAsset
                 ? protectedEntry(soulAsset)
-                  ? displayPersonalTitle(soulAsset, t("kdnaLibrary.real.soulBookTitle"))
-                  : soulAsset.title || t("kdnaLibrary.real.soulBookTitle")
-                : t("kdnaLibrary.real.soulBookTitle")}
+                  ? displayPersonalTitle(soulAsset, t("kdnaLibrary.real.soulAssetTitle"))
+                  : soulAsset.title || t("kdnaLibrary.real.soulAssetTitle")
+                : t("kdnaLibrary.real.soulAssetTitle")}
             </h3>
             {!soulStatus?.locked && soulCandidateCount > 0 && (
               <span className="kdna-hero-pill" data-testid="kdna-hero-soul-candidates">
-                {t("kdnaLibrary.real.soulBookCandidates", { count: soulCandidateCount })}
+                {t("kdnaLibrary.real.soulAssetCandidates", { count: soulCandidateCount })}
               </span>
             )}
           </div>
-          <p className="kdna-hero-desc">{t("kdnaLibrary.real.soulBookDesc")}</p>
+          <p className="kdna-hero-desc">{t("kdnaLibrary.real.soulAssetDesc")}</p>
           <div className="kdna-hero-footer">
             <span className="kdna-hero-status">{soulStatusLabel}</span>
             <button
@@ -943,7 +943,7 @@ export function KdnaRealLibrarySection({
                 }
               }}
             >
-              {t(needsSoulSetup ? "kdnaLibrary.real.soulBookCreate" : "kdnaLibrary.real.soulBookOpen")}
+              {t(needsSoulSetup ? "kdnaLibrary.real.soulAssetCreate" : "kdnaLibrary.real.soulAssetOpen")}
             </button>
           </div>
         </article>
