@@ -1,6 +1,6 @@
 [package]
 name = "kdna-work-desktop"
-version = "0.1.8"
+version = "0.1.9"
 description = "kdna work — judgment-asset desktop workspace"
 edition = "2021"
 rust-version = "1.94"
