@@ -468,7 +468,24 @@ def create_app(manager: SessionManager) -> FastAPI:
                     member_message = bool(lease) and request.method == "POST" and bool(
                         re.fullmatch(r"/v1/projects/p[0-9a-f]{12}/members/[^/]+/messages", path)
                     )
-                    if request.method != "GET" and not (explicit_start or owner_decision or member_message):
+                    # Owner supremacy: users always own and can organize/take over projects
+                    # created with Super Assistant (rename, pin, archive, unarchive, pause,
+                    # resume, reveal folder, delete project record without touching files).
+                    # Lease ownership was already verified by `project_store.get(...)` above.
+                    owner_project_manage = bool(lease) and (
+                        (request.method in {"PATCH", "DELETE"} and bool(
+                            re.fullmatch(r"/v1/projects/p[0-9a-f]{12}", path)
+                        ))
+                        or (request.method == "POST" and bool(
+                            re.fullmatch(
+                                r"/v1/projects/p[0-9a-f]{12}/(archive|unarchive|pause|resume|workspace/reveal)",
+                                path,
+                            )
+                        ))
+                    )
+                    if request.method != "GET" and not (
+                        explicit_start or owner_decision or member_message or owner_project_manage
+                    ):
                         raise ProjectError("assistant_project_execution_not_enabled")
                 except ProjectError as exc:
                     code = ("assistant_project_execution_not_enabled"
@@ -1171,13 +1188,21 @@ def create_app(manager: SessionManager) -> FastAPI:
         # **W25 前置（2026-09-27 第 68 回合）**：暂停／恢复／立即停的稳定 code ⇒ HTTP 状态。
         # 一律 409：**不是参数不对**，是"对象自己现在的状态与这次请求冲突"（与上面 member_* 同一分类规则）。
         "project_archived": 409,
+        "project_not_archived": 409,
         "project_not_paused": 409,
         "project_not_running": 409,
+        "project_running": 409,
+        "project_worktree_unmerged": 409,
         "project_run_unavailable": 409,
         "project_missing": 404,
+        "project_workspace_missing": 404,
+        "project_title_invalid": 400,
+        "project_pinned_invalid": 400,
+        "project_update_empty": 400,
         "project_revision_conflict": 409,
         "project_contract_task_changed": 409,
         "project_contract_closed": 409,
+        "assistant_project_unavailable": 403,
         "assistant_project_execution_not_enabled": 403,
         "assistant_project_state_write_refused": 409,
         "assistant_project_run_unavailable": 409,
@@ -1189,6 +1214,62 @@ def create_app(manager: SessionManager) -> FastAPI:
         human = raw.split("：", 1)[1].strip() if "：" in raw else raw
         return JSONResponse({"ok": False, "error": human, "code": code},
                             status_code=MEMBER_WRITE_STATUS.get(code, 400))
+
+    @app.patch("/v1/projects/{project_id}")
+    def project_update_metadata(project_id: str, body: dict | None = None) -> Any:
+        """用户整理项目元信息：重命名（title）与置顶（pinned）；普通与超级助手项目均放行。"""
+        from ..projects import ProjectError
+
+        payload = body or {}
+        title = payload["title"] if "title" in payload else None
+        pinned = payload["pinned"] if "pinned" in payload else None
+        try:
+            return manager.update_project_metadata(project_id, title=title, pinned=pinned)
+        except ProjectError as exc:
+            return member_refusal(exc)
+
+    @app.post("/v1/projects/{project_id}/archive")
+    def project_archive(project_id: str) -> Any:
+        """归档项目（绝不删文件）；有运行中任务时拒。"""
+        from ..projects import ProjectError
+
+        try:
+            return manager.archive_project(project_id)
+        except ProjectError as exc:
+            return member_refusal(exc)
+
+    @app.post("/v1/projects/{project_id}/unarchive")
+    def project_unarchive(project_id: str) -> Any:
+        """取消归档（恢复项目到活跃列表）。"""
+        from ..projects import ProjectError
+
+        try:
+            return manager.unarchive_project(project_id)
+        except ProjectError as exc:
+            return member_refusal(exc)
+
+    @app.delete("/v1/projects/{project_id}")
+    def project_delete(project_id: str) -> Any:
+        """移除项目控制面记录及项目专属会话/审批/衍生记忆；铁律：绝不删除工作目录中的任何文件。"""
+        from ..projects import ProjectError
+
+        try:
+            return manager.delete_project(project_id)
+        except ProjectError as exc:
+            return member_refusal(exc)
+
+    @app.post("/v1/projects/{project_id}/workspace/reveal")
+    def project_workspace_reveal(project_id: str) -> Any:
+        """在系统文件管理器（Finder / Explorer / xdg-open）中打开项目工作目录。"""
+        from ..projects import ProjectError
+
+        try:
+            result = manager.reveal_project_workspace(project_id)
+        except ProjectError as exc:
+            return member_refusal(exc)
+        if not result.get("ok"):
+            return JSONResponse(result, status_code=500)
+        return result
 
     @app.patch("/v1/projects/{project_id}/contract")
     def project_contract_update(project_id: str, body: dict | None = None) -> Any:

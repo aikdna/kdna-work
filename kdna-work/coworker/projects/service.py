@@ -2806,7 +2806,111 @@ class ProjectService:
         return {"agent": agent, "assignments_ended": True}
 
     def archive_project(self, project_id: str) -> Project:
-        return self.store.archive(project_id)
+        """归档项目（绝不删文件）：仅改状态为 archived 并记时间；运行中项目拒绝归档。"""
+        if not self.store.exists(project_id) and not self.store._origin_path(project_id).exists():
+            raise ProjectError(f"project_missing：项目不存在（{project_id}）")
+
+        def mutate(project: Project) -> None:
+            if any(t.status == TaskStatus.RUNNING.value for t in project.tasks):
+                raise ProjectError("project_running：这个项目还有任务正在运行，请先停止任务再归档")
+            if project.status != ProjectStatus.ARCHIVED.value:
+                project.status = ProjectStatus.ARCHIVED.value
+                project.archived_at = time.time()
+
+        project = self._state_write(
+            project_id, mutate,
+            allowed_fields={"status", "archived_at"},
+        )
+        self._publish_state_change("project_archived", project)
+        return project
+
+    def unarchive_project(self, project_id: str) -> Project:
+        """取消归档（恢复项目到活跃列表）。"""
+        if not self.store.exists(project_id) and not self.store._origin_path(project_id).exists():
+            raise ProjectError(f"project_missing：项目不存在（{project_id}）")
+
+        def mutate(project: Project) -> None:
+            if project.status != ProjectStatus.ARCHIVED.value:
+                raise ProjectError(
+                    f"project_not_archived：这个项目当前未归档（{project.status}），无需恢复"
+                )
+            project.status = ProjectStatus.ACTIVE.value
+            project.archived_at = None
+
+        project = self._state_write(
+            project_id, mutate,
+            allowed_fields={"status", "archived_at"},
+        )
+        self._publish_state_change("project_unarchived", project)
+        return project
+
+    def update_project(
+        self,
+        project_id: str,
+        *,
+        title: Optional[str] = None,
+        pinned: Optional[bool] = None,
+    ) -> Project:
+        """用户显式整理项目显示信息（重命名 / 置顶）；普通项目与超级助手创建的项目均放行。"""
+        if not self.store.exists(project_id) and not self.store._origin_path(project_id).exists():
+            raise ProjectError(f"project_missing：项目不存在（{project_id}）")
+        if title is None and pinned is None:
+            raise ProjectError("project_update_empty：请提供需要修改的项目字段（title 或 pinned）")
+        cleaned_title: Optional[str] = None
+        if title is not None:
+            if not isinstance(title, str):
+                raise ProjectError("project_title_invalid：项目名称必须是文本")
+            cleaned_title = title.strip()
+            if not cleaned_title or len(cleaned_title) > 200:
+                raise ProjectError("project_title_invalid：项目名称不能为空，且不超过 200 个字符")
+        if pinned is not None and not isinstance(pinned, bool):
+            raise ProjectError("project_pinned_invalid：pinned 必须是布尔值")
+
+        def mutate(project: Project) -> None:
+            if cleaned_title is not None:
+                project.title = cleaned_title
+            if pinned is not None:
+                project.pinned = pinned
+                project.pinned_at = time.time() if pinned else 0.0
+
+        project = self._state_write(
+            project_id, mutate,
+            allowed_fields={"title", "pinned", "pinned_at"},
+        )
+        self._publish_state_change("project_updated", project)
+        return project
+
+    @staticmethod
+    def check_unmerged_worktrees(project: Project) -> list[str]:
+        """检查项目下是否有存在未提交改动或未合并提交的隔离分支工作树（绝不删除任何工作树）。"""
+        from .worktree import STATE_REMOVED, TaskWorktree
+
+        risky: list[str] = []
+        main_ws = Path(project.workspace).expanduser() if project.workspace else None
+        for task in project.tasks:
+            iso = task.isolation
+            if not isinstance(iso, dict) or str(iso.get("state") or "") == STATE_REMOVED:
+                continue
+            raw_path = str(iso.get("path") or "").strip()
+            if not raw_path:
+                continue
+            wt_path = Path(raw_path).expanduser()
+            if not wt_path.is_dir() or not (wt_path / ".git").exists():
+                continue
+            status_res = TaskWorktree._git(wt_path, "status", "--porcelain", timeout=10.0)
+            if status_res.returncode != 0 or status_res.stdout.strip():
+                risky.append(str(wt_path))
+                continue
+            if main_ws and main_ws.is_dir():
+                head_res = TaskWorktree._git(wt_path, "rev-parse", "HEAD", timeout=10.0)
+                wt_head = head_res.stdout.strip() if head_res.returncode == 0 else ""
+                if wt_head:
+                    merged_res = TaskWorktree._git(
+                        main_ws, "merge-base", "--is-ancestor", wt_head, "HEAD", timeout=10.0
+                    )
+                    if merged_res.returncode != 0:
+                        risky.append(str(wt_path))
+        return risky
 
     # ── W25 两种停止的**动作**（2026-09-27 第 68 回合）──────────────────────────
     # 状态位与停手条件在第 44 回合已落；这里补"谁能按、按了写什么"——**只做动作，不改语义**：

@@ -2766,7 +2766,8 @@ describe("PPT feedback preparation through the actual App/Sidebar/project panel/
       return { ok: true, json: async () => data } as Response;
     });
     await enter(); await ready();
-    fireEvent.click(await screen.findByRole("button",{name:"Course feedback · Project details"}));
+    fireEvent.click(await screen.findByTestId(`project-menu-${pid}`));
+    fireEvent.click(screen.getByTestId("project-menu-details"));
     expect(await screen.findByTestId("project-detail")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button",{name:"Artwork feedback"}));
     await screen.findByText(entry.text);
@@ -3002,7 +3003,8 @@ describe("员工与普通会话共用中间内容列的输入框", () => {
     await enter(); await ready();
     // A member's connection error belongs to their own session, not the
     // ordinary conversation previously visible behind the employee view.
-    fireEvent.click(await screen.findByRole("button", { name: "Course · Project details" }));
+    fireEvent.click(await screen.findByTestId("project-menu-p1"));
+    fireEvent.click(screen.getByTestId("project-menu-details"));
     await screen.findByTestId("employee-conversation");
     const memberSocket = api.sockets[api.sockets.length - 1]!;
     expect(memberSocket.id).toBe(memberSession);
@@ -3224,7 +3226,8 @@ describe("点项目 ⇒ 首屏＝负责人会话那一条流（不是旧任务�
       return { ok: true, json: async () => data } as Response;
     });
     await enter(); await ready();
-    fireEvent.click(await screen.findByRole("button", { name: "Course · Project details" }));
+    fireEvent.click(await screen.findByTestId("project-menu-p1"));
+    fireEvent.click(screen.getByTestId("project-menu-details"));
   }
   it("opens one project home beside the member conversation and preserves its task actions", async () => {
     await openProject();
@@ -4630,7 +4633,8 @@ describe("employee conversation ownership and visible work", () => {
     const model=await setupEmployee();
     const ordinary=api.sockets[api.sockets.length-1]!;
     model.members.splice(0);await announce(PROJECTS_CHANGED);
-    fireEvent.click(screen.getByRole("button",{name:`Meeting preparation · ${i18n.t("projectNav.details")}`}));
+    fireEvent.click(screen.getByTestId("project-menu-p-ui"));
+    fireEvent.click(screen.getByTestId("project-menu-details"));
     await screen.findByTestId("employee-member-unavailable");
     const box=screen.getByRole("textbox");
     expect(box.getAttribute("placeholder")).toBe("This project has no members yet.");

@@ -4995,6 +4995,19 @@ export function App() {
           setProjectSelection(current=>rawSurface==="employee"&&current?.id===id?current:{id,memberId});
           setSurface("employee");openProjectPage(id);
         }}
+        onProjectDeleted={(id) => {
+          setProjectPage((current) => (current?.id === id ? null : current));
+          setProjectSelection((current) => {
+            if (current?.id === id) {
+              setSurface("session");
+              return null;
+            }
+            return current;
+          });
+        }}
+        onProjectRenamed={(id, title) => {
+          setProjectPage((current) => (current?.id === id ? { ...current, title } : current));
+        }}
         updateCenterActive={surface === "updates"}
         collapsed={navCollapsed}
         sessionActive={surface === "session"}

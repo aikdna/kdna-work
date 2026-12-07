@@ -306,6 +306,8 @@ interface Props {
   companionEdge?: CompanionEdgeCapability;
   onOpenProject?: (id: string, taskId?: string, memberId?: string) => void;
   onOpenProjectDetails?: (id: string, coordinatorId?: string) => void;
+  onProjectDeleted?: (id: string) => void;
+  onProjectRenamed?: (id: string, title: string) => void;
   /** 左栏"现在打开的是谁"（Owner 22:5x）：非空 ⇒ 项目/员工行的选中态；空 ⇒ 会话行照旧。 */
   projectSelection?: { projectId?: string; memberId?: string } | null;
   tasksActive?: boolean;
@@ -1497,6 +1499,8 @@ export function Sidebar(props: Props) {
           <ProjectNavigation state={projects.state} view={projectView} onRefresh={projects.reload}
             onCreateProject={props.onCreateProject}
             onDetails={props.onOpenProjectDetails}
+            onProjectDeleted={props.onProjectDeleted}
+            onProjectRenamed={props.onProjectRenamed}
             selected={props.projectSelection || null}
             onOpen={(id, taskId, memberId) => {
               // 点**员工行** ⇒ 进"员工界面"（Owner 20:5x 定稿）。会话绑定留待下一步，

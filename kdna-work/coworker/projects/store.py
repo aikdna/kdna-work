@@ -181,7 +181,7 @@ class ProjectStore:
         version = raw.get("schema_version", raw.get("version", SCHEMA_VERSION))
         # v8 也在可读集合里：schema 9 加的都是**带默认值的新字段**（修订号／暂停三件／可并行组）
         # ⇒ 老项目文件逐字读得回来（缺的字段走 dataclass 默认值），不触发迁移。
-        if version not in {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, SCHEMA_VERSION}:
+        if version not in {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, SCHEMA_VERSION}:
             raise ProjectError(
                 f"项目文件是 schema_version={version}，本代码只认 {SCHEMA_VERSION}；"
                 "升级前先跑 scripts/check_project_contract.py"
@@ -269,7 +269,14 @@ class ProjectStore:
                     ProjectStatus.ACTIVE.value, ProjectStatus.PAUSED.value,
                 ):
                     projects.append(project)
-            return sorted(projects, key=lambda p: p.updated_at, reverse=True)
+            return sorted(
+                projects,
+                key=lambda p: (
+                    0 if bool(getattr(p, "pinned", False)) else 1,
+                    -(float(getattr(p, "pinned_at", 0.0) or 0.0)) if bool(getattr(p, "pinned", False)) else 0.0,
+                    -(float(getattr(p, "updated_at", 0.0) or 0.0)),
+                ),
+            )
 
     def _index_ids(self) -> Optional[list[str]]:
         try:
@@ -385,6 +392,20 @@ class ProjectStore:
                 project.archived_at = time.time()
             return self.save(project)
 
+    def delete(self, project_id: str) -> Project:
+        """移除项目控制面记录（<state>/projects/<id>.json 与索引）；绝不触碰 project.workspace 文件。"""
+        with self._lock:
+            project = self.get(project_id)
+            path = self.path_for(project_id)
+            backup = path.with_name(f"{path.name}.bak")
+            origin_marker = self._origin_path(project_id)
+            path.unlink(missing_ok=True)
+            backup.unlink(missing_ok=True)
+            origin_marker.unlink(missing_ok=True)
+            _fsync_dir(self.root)
+            self._rewrite_index()
+            return project
+
     def _rewrite_index(self) -> None:
         entries: list[dict[str, Any]] = []
         for path in sorted(self.root.glob("p*.json")):
@@ -399,10 +420,18 @@ class ProjectStore:
                     "id": raw.get("id", path.stem),
                     "title": raw.get("title", ""),
                     "status": raw.get("status", ProjectStatus.ACTIVE.value),
+                    "pinned": bool(raw.get("pinned", False)),
+                    "pinned_at": float(raw.get("pinned_at", 0.0) or 0.0),
                     "updated_at": raw.get("updated_at", 0),
                 }
             )
-        entries.sort(key=lambda e: e.get("updated_at") or 0, reverse=True)
+        entries.sort(
+            key=lambda e: (
+                0 if e.get("pinned") else 1,
+                -(float(e.get("pinned_at") or 0.0)) if e.get("pinned") else 0.0,
+                -(float(e.get("updated_at") or 0.0)),
+            )
+        )
         payload = {"version": SCHEMA_VERSION, "projects": entries}
         _atomic_write(self.index_path, json.dumps(payload, indent=2, ensure_ascii=False))
 

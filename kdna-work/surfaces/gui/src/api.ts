@@ -848,6 +848,100 @@ export async function stopProjectTask(projectId: string): Promise<ProjectActionR
   return readProjectAction(res);
 }
 
+/** 更新项目显示元信息（重命名 / 置顶）；普通与超级助手创建的项目均放行。 */
+export async function updateProjectMetadata(
+  projectId: string,
+  patch: { title?: string; pinned?: boolean },
+): Promise<ProjectActionResult & { project?: { id: string; title: string; pinned: boolean; pinned_at: number; status: string } }> {
+  const res = await fetch(`${httpBase()}/v1/projects/${encodeURIComponent(projectId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+    cache: "no-store",
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || data?.ok !== true) {
+    return {
+      ok: false,
+      code: typeof data?.code === "string" ? data.code : undefined,
+      error: String(data?.error || ""),
+    };
+  }
+  announceProjectsChanged();
+  return { ok: true, status: String(data?.project?.status || ""), project: data.project };
+}
+
+/** 归档项目（绝不删任何本地文件；可随时一键取消归档）。 */
+export async function archiveProject(projectId: string): Promise<ProjectActionResult> {
+  const res = await fetch(`${httpBase()}/v1/projects/${encodeURIComponent(projectId)}/archive`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+    cache: "no-store",
+  });
+  const result = await readProjectAction(res);
+  if (result.ok) announceProjectsChanged();
+  return result;
+}
+
+/** 取消归档项目（恢复到活跃项目列表）。 */
+export async function unarchiveProject(projectId: string): Promise<ProjectActionResult> {
+  const res = await fetch(`${httpBase()}/v1/projects/${encodeURIComponent(projectId)}/unarchive`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+    cache: "no-store",
+  });
+  const result = await readProjectAction(res);
+  if (result.ok) announceProjectsChanged();
+  return result;
+}
+
+/** 删除项目控制面记录（成员对话/待处理审批/项目卡片），铁律：绝不删除本地工作目录中的任何文件。 */
+export async function deleteProject(
+  projectId: string,
+): Promise<ProjectActionResult & { workspace?: string; workspace_preserved?: boolean }> {
+  const res = await fetch(`${httpBase()}/v1/projects/${encodeURIComponent(projectId)}`, {
+    method: "DELETE",
+    cache: "no-store",
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || data?.ok !== true) {
+    return {
+      ok: false,
+      code: typeof data?.code === "string" ? data.code : undefined,
+      error: String(data?.error || ""),
+    };
+  }
+  announceProjectsChanged();
+  return {
+    ok: true,
+    workspace: typeof data?.workspace === "string" ? data.workspace : "",
+    workspace_preserved: data?.workspace_preserved !== false,
+  };
+}
+
+/** 在系统文件管理器中打开该项目的工作目录。 */
+export async function revealProjectWorkspace(
+  projectId: string,
+): Promise<ProjectActionResult & { workspace?: string }> {
+  const res = await fetch(`${httpBase()}/v1/projects/${encodeURIComponent(projectId)}/workspace/reveal`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+    cache: "no-store",
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || data?.ok !== true) {
+    return {
+      ok: false,
+      code: typeof data?.code === "string" ? data.code : undefined,
+      error: String(data?.error || ""),
+    };
+  }
+  return { ok: true, workspace: typeof data?.workspace === "string" ? data.workspace : "" };
+}
+
 export async function getArtifacts(sessionId: string, history = false): Promise<ArtifactInfo[]> {
   const res = await fetch(`${httpBase()}/v1/sessions/${encodeURIComponent(sessionId)}/artifacts${history ? "?history=true" : ""}`);
   if (!res.ok) throw new Error(i18n.t("api.fileListFailed", { status: res.status }));
@@ -3446,6 +3540,8 @@ export interface ProjectRow {
   created_at: number;
   updated_at: number;
   archived_at: number | null;
+  pinned?: boolean;
+  pinned_at?: number;
   members: ProjectMemberRow[];
   archived_members: ProjectMemberRow[];
   tasks: Record<string, number>;

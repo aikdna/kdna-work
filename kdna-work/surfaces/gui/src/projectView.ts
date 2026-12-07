@@ -48,6 +48,8 @@ export interface RailProject {
   workspace: string;
   status: string;
   archived: boolean;
+  pinned?: boolean;
+  pinnedAt?: number;
   /** **W25（第 69 回合）**：项目级暂停的三件只读审计信息——**就是后端那份字段的投影**
    *  （第 68 件已进 `/v1/projects`），不是界面新造的第二份状态；没暂停时是空串／0／空串。 */
   pausedBy: string;
@@ -164,6 +166,8 @@ const toProject = (p: ProjectRow): RailProject => {
     workspace: p.workspace,
     status: p.status,
     archived: p.status === "archived",
+    pinned: p.pinned === true,
+    pinnedAt: p.pinned_at || 0,
     pausedBy: p.paused_by || "",
     pausedAt: p.paused_at || 0,
     pausedReason: p.paused_reason || "",

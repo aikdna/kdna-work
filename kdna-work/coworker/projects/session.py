@@ -263,6 +263,16 @@ class ProjectSessionStore:
                 return record
             raise SessionRefusal("SESSION_NOT_FOUND", f"会话不存在: {record.id!r}")
 
+    def delete_for(self, project_id: str) -> int:
+        """移除指定项目的全部会话契约注册记录；不影响工作目录文件。"""
+        with self._lock:
+            records = self.load()
+            kept = [r for r in records if r.project_id != project_id]
+            removed = len(records) - len(kept)
+            if removed:
+                self._write(kept)
+            return removed
+
     def _write(self, records: Sequence[ProjectSession]) -> None:
         payload = {
             "contract": SESSION_CONTRACT,
