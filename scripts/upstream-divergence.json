@@ -72,7 +72,7 @@
     "coworker/risk.py": "eb2aecddee5a0d709528e5dd5a3feadf79470629b8b2709b3e0315f19e923f20",
     "coworker/roots.py": "c35f925fa4067d30aa463831558114353c7799db13272bbad136812d3728ae6e",
     "coworker/secrets.py": "0cc47e28c89aa703e9da7b9e6ce51ad9a9892f0efecb7b2621763b2a70a3394d",
-    "coworker/server/app.py": "6937ed06facaad820af675fee1010ab12687947cdecff577e9db6d5cfbe966d8",
+    "coworker/server/app.py": "d55a3b2264454d075a69d358425f3a4dd302f8b0d451077f7e2a0b26876793cc",
     "coworker/server/manager.py": "519818955244796eb7ed7197d372f1d5dc369e7dde2df83e68c067e1d6240a91",
     "coworker/server/run.py": "4dd6010d97627b91dc204c42e1e3de7716ad19d72bc09d5795fc81d642443ce3",
     "coworker/sessions.py": "d830658e81eab73c50e57cdfa51fa64def683c7eb49120d57790067b43522151",

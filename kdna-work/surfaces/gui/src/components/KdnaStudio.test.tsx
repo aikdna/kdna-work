@@ -332,6 +332,71 @@ describe("KdnaStudio Split-Pane Creation & Revision Studio", () => {
     expect(screen.getByTestId("kdna-studio-messages").textContent).toContain("具体什么篇幅触发？");
   });
 
+  it("retries idempotently via retry_last_user_turn when server already persisted the user turn before failing", async () => {
+    const turnBodies: unknown[] = [];
+    let attempt = 0;
+    const initial = makeSession({ pending_question_card: null });
+    const persistedUserMsg = { id: "m-persisted-u", role: "user" as const, text: "上线前必须有灰度方案" };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (String(url).endsWith("/turn")) {
+          attempt += 1;
+          turnBodies.push(JSON.parse(String(init?.body)));
+          if (attempt === 1) {
+            // Backend persisted user message, then LLM failed
+            return {
+              ok: true,
+              headers: new Headers({ "content-type": "application/json" }),
+              json: async () => ({
+                ok: false,
+                code: "llm_call_failed",
+                error: "LLM call failed: 502",
+                session: {
+                  ...initial,
+                  messages: [...initial.messages, persistedUserMsg],
+                },
+              }),
+            };
+          }
+          return {
+            ok: true,
+            headers: new Headers({ "content-type": "application/json" }),
+            json: async () => ({
+              ok: true,
+              session: {
+                ...initial,
+                messages: [
+                  ...initial.messages,
+                  persistedUserMsg,
+                  { id: "m-retry-ok", role: "assistant", text: "收到，灰度方案记下了。有紧急止血例外吗？" },
+                ],
+              },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      }),
+    );
+
+    render(<StatefulStudio initial={initial} />);
+    const input = screen.getByTestId("kdna-studio-composer-input") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "上线前必须有灰度方案" } });
+    fireEvent.click(screen.getByTestId("kdna-studio-send-btn"));
+
+    expect((await screen.findByTestId("kdna-turn-error")).textContent).toContain("502");
+    // User message is already persisted in the thread, so composer stays clean instead of duplicating
+    expect(input.value).toBe("");
+
+    fireEvent.click(screen.getByTestId("kdna-turn-retry-btn"));
+    await waitFor(() => expect(turnBodies).toHaveLength(2));
+    expect(turnBodies[1]).toMatchObject({ retry_last_user_turn: true });
+    expect(turnBodies[1]).not.toHaveProperty("message");
+    await waitFor(() => expect(screen.queryByTestId("kdna-turn-error")).toBeNull());
+    // Strictly one newly added user bubble (1 original + 1 persisted = 2 total)
+    expect(screen.getAllByTestId("kdna-msg-user")).toHaveLength(2);
+  });
+
   it("auto-triggers the opening turn once when entering Studio with a seeded user message (P0-3)", async () => {
     const turnCalls: unknown[] = [];
     const seeded = makeSession({

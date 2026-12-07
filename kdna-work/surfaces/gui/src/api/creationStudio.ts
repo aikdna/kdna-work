@@ -109,6 +109,7 @@ export interface StudioTurnRequest {
   focused_judgment_id?: string;
   voice?: StudioVoiceTurnInput;
   stream?: boolean;
+  retry_last_user_turn?: boolean;
 }
 
 export interface StudioReplacementLimitInput {

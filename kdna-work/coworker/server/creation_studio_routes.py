@@ -452,6 +452,9 @@ def register_creation_studio_routes(
         answer_card = body.get("answer_card") if isinstance(body.get("answer_card"), dict) else None
         focused_jid = body.get("focused_judgment_id") or body.get("focusedJudgmentId")
         message_arg = body.get("message")
+        retry_last_user = bool(
+            body.get("retry_last_user_turn") is True or body.get("retryLastUserTurn") is True
+        )
 
         if not wants_sse:
             agent = CreationAgent(
@@ -471,6 +474,7 @@ def register_creation_studio_routes(
                 answer_card=answer_card,
                 focused_judgment_id=focused_jid,
                 voice=voice_arg,
+                retry_last_user_turn=retry_last_user,
             )
             if result.get("ok") is False and result.get("code") == "KDNA_STUDIO_SESSION_NOT_FOUND":
                 return JSONResponse(result, status_code=404)
@@ -514,6 +518,7 @@ def register_creation_studio_routes(
                     answer_card=answer_card,
                     focused_judgment_id=focused_jid,
                     voice=voice_arg,
+                    retry_last_user_turn=retry_last_user,
                 )
                 event_name = "studio_turn_done" if result.get("ok") else "studio_turn_error"
                 await queue.put((event_name, result))
@@ -607,7 +612,7 @@ def register_creation_studio_routes(
         res = store.save_audio(draft_id, raw_bytes, ext=ext, duration_ms=duration_ms)
         return _result_response(res)
 
-    @app.get("/v1/kdna/studio/sessions/{draft_id}/audio/{audio_id}")
+    @app.api_route("/v1/kdna/studio/sessions/{draft_id}/audio/{audio_id}", methods=["GET", "HEAD"])
     def studio_get_audio(draft_id: str, audio_id: str) -> Any:
         resolved = _resolve_store().resolve_audio_path(draft_id, audio_id)
         if resolved is None:
@@ -616,7 +621,12 @@ def register_creation_studio_routes(
                 status_code=404,
             )
         path, mime = resolved
-        return FileResponse(str(path), media_type=mime, filename=path.name)
+        return FileResponse(
+            str(path),
+            media_type=mime,
+            filename=path.name,
+            headers={"Cache-Control": "private, no-store"},
+        )
 
     @app.post("/v1/kdna/studio/sessions/{draft_id}/messages/{message_id}/restore-raw")
     def studio_restore_message_raw(draft_id: str, message_id: str, body: Optional[dict[str, Any]] = None) -> Any:

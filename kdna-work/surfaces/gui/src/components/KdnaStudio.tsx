@@ -147,6 +147,7 @@ type PendingTurnPayload = {
   voice?: StudioVoiceTurnInput;
   focusedJudgmentId?: string;
   isAutoOpening?: boolean;
+  retryLastUserTurn?: boolean;
 };
 
 function formatAudioDuration(ms?: number): string {
@@ -572,19 +573,26 @@ export function KdnaStudio({
   const handleSendMessage = useCallback(
     async (override?: PendingTurnPayload) => {
       const isAutoOpening = Boolean(override?.isAutoOpening);
-      const voice = override?.voice;
-      const text = (override?.text ?? (isAutoOpening ? "" : composerText)).trim();
+      const isIdempotentRetry = Boolean(override?.retryLastUserTurn);
+      const voice = isIdempotentRetry ? undefined : override?.voice;
+      const text = isIdempotentRetry ? "" : (override?.text ?? (isAutoOpening ? "" : composerText)).trim();
       const targetFocusId = override?.focusedJudgmentId ?? focusedJudgmentId;
-      if (!isAutoOpening && !text && !voice) return;
+      if (!isAutoOpening && !isIdempotentRetry && !text && !voice) return;
       if (sendingTurn) return;
 
-      const attemptPayload: PendingTurnPayload = {
-        text: text || undefined,
-        voice,
-        focusedJudgmentId: targetFocusId || undefined,
-        isAutoOpening,
-      };
+      const attemptPayload: PendingTurnPayload = isIdempotentRetry
+        ? {
+            focusedJudgmentId: targetFocusId || undefined,
+            retryLastUserTurn: true,
+          }
+        : {
+            text: text || undefined,
+            voice,
+            focusedJudgmentId: targetFocusId || undefined,
+            isAutoOpening,
+          };
 
+      const prevMessageCount = sessionRef.current.messages.length;
       setSendingTurn(true);
       setTurnError(null);
       setLastFailedTurn(null);
@@ -597,11 +605,16 @@ export function KdnaStudio({
       try {
         const res = await sendStudioTurn(
           sessionRef.current.draft_id,
-          {
-            ...(text ? { message: text } : {}),
-            ...(voice ? { voice } : {}),
-            ...(targetFocusId ? { focused_judgment_id: targetFocusId } : {}),
-          },
+          isIdempotentRetry
+            ? {
+                retry_last_user_turn: true,
+                ...(targetFocusId ? { focused_judgment_id: targetFocusId } : {}),
+              }
+            : {
+                ...(text ? { message: text } : {}),
+                ...(voice ? { voice } : {}),
+                ...(targetFocusId ? { focused_judgment_id: targetFocusId } : {}),
+              },
           {
             onTokenDelta: ({ delta }) => {
               setStreamingText((prev) => prev + delta);
@@ -629,10 +642,25 @@ export function KdnaStudio({
         );
         if (res.session) onSessionChange(res.session);
         if (!res.ok) {
-          setLastFailedTurn(attemptPayload);
-          // Preserve unsent user text on failure so Retry or edit never drops their words!
-          if (!override && prevComposerText.trim()) {
-            setComposerText((current) => (current.trim() ? current : prevComposerText));
+          const returnedMsgs = res.session?.messages || [];
+          const serverPersistedUserTurn = Boolean(
+            res.session &&
+              returnedMsgs.length > 0 &&
+              returnedMsgs[returnedMsgs.length - 1]?.role === "user" &&
+              (returnedMsgs.length > prevMessageCount || isIdempotentRetry),
+          );
+          if (serverPersistedUserTurn) {
+            // Server already saved the user turn before LLM failed — retry idempotently without re-appending!
+            setLastFailedTurn({
+              focusedJudgmentId: targetFocusId || undefined,
+              retryLastUserTurn: true,
+            });
+          } else {
+            setLastFailedTurn(attemptPayload);
+            // Only refill composer when server never persisted the user message (e.g. network drop).
+            if (!override && prevComposerText.trim()) {
+              setComposerText((current) => (current.trim() ? current : prevComposerText));
+            }
           }
           setTurnError({
             code: res.code || res.error,

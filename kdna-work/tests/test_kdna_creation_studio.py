@@ -1788,3 +1788,132 @@ def test_m1_offline_voice_audio_asr_polish_guard_and_raw_restore(tmp_path: Path)
     del_res = client.delete(f"/v1/kdna/studio/sessions/{draft_id}")
     assert del_res.status_code == 200
     assert client.get(f"/v1/kdna/studio/sessions/{draft_id}/audio/{audio_id}").status_code == 404
+
+
+def test_m1_fix_audio_query_token_auth_with_sidecar_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real packaged sidecar runs with COWORKER_API_TOKEN enabled:
+    - GET/HEAD /v1/kdna/studio/sessions/{draft_id}/audio/{audio_id}?token=valid -> 200
+    - missing/wrong token -> 401
+    - POST/DELETE with ?token=valid (even on audio paths) -> 401 (W-7 fail-closed boundary)
+    """
+    from coworker.server.app import create_app
+    from coworker.server.manager import SessionManager
+
+    sidecar_token = "m1-sidecar-secret-token-0123456789"
+    monkeypatch.setenv("COWORKER_API_TOKEN", sidecar_token)
+    monkeypatch.setenv("COWORKER_STATE_DIR", str(tmp_path / "state"))
+
+    mgr = SessionManager(data_dir=tmp_path / "state", provider=None, model="")
+    app = create_app(mgr)
+    client = TestClient(app)
+    auth_headers = {"X-Kdna-Work-Token": sidecar_token}
+
+    # Create session and upload local .m4a clip via header auth
+    sess_res = client.post(
+        "/v1/kdna/studio/sessions",
+        json={"starting_path": "interview", "language": "zh"},
+        headers=auth_headers,
+    )
+    assert sess_res.status_code == 200, sess_res.text
+    draft_id = sess_res.json()["session"]["draft_id"]
+
+    fake_m4a = b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00M4A isom"
+    up_res = client.post(
+        f"/v1/kdna/studio/sessions/{draft_id}/audio",
+        json={"audio_b64": base64.b64encode(fake_m4a).decode("ascii"), "ext": "m4a", "duration_ms": 3100},
+        headers=auth_headers,
+    )
+    assert up_res.status_code == 200, up_res.text
+    audio_id = up_res.json()["audio_id"]
+    audio_path = f"/v1/kdna/studio/sessions/{draft_id}/audio/{audio_id}"
+
+    # 1. GET and HEAD with valid ?token= succeed (native <audio src> playback in packaged app)
+    get_ok = client.get(audio_path, params={"token": sidecar_token})
+    assert get_ok.status_code == 200, get_ok.text
+    assert get_ok.content == fake_m4a
+    assert "no-store" in get_ok.headers.get("cache-control", "")
+
+    head_ok = client.head(audio_path, params={"token": sidecar_token})
+    assert head_ok.status_code == 200
+
+    # 2. Missing or wrong ?token= MUST fail closed with 401
+    assert client.get(audio_path).status_code == 401
+    assert client.get(audio_path, params={"token": "wrong-token"}).status_code == 401
+    assert client.head(audio_path, params={"token": "wrong-token"}).status_code == 401
+
+    # 3. Mutating methods (POST/DELETE) with ?token= MUST fail closed with 401 everywhere
+    assert (
+        client.post(
+            f"/v1/kdna/studio/sessions/{draft_id}/audio",
+            params={"token": sidecar_token},
+            json={"audio_b64": base64.b64encode(fake_m4a).decode("ascii"), "ext": "m4a"},
+        ).status_code
+        == 401
+    )
+    assert client.post(audio_path, params={"token": sidecar_token}).status_code == 401
+    assert client.delete(f"/v1/kdna/studio/sessions/{draft_id}", params={"token": sidecar_token}).status_code == 401
+    assert (
+        client.get(f"/v1/kdna/studio/sessions/{draft_id}", params={"token": sidecar_token}).status_code == 401
+    )
+
+
+def test_m1_fix_idempotent_retry_last_user_turn_no_duplicate_user_or_asr(tmp_path: Path) -> None:
+    """When LLM fails after user turn is persisted, retrying with retry_last_user_turn=True
+    must resume model inference without duplicating the user bubble or re-running ASR polish.
+    """
+    raw_voice = "熟悉同事直接给结论陌生读者先讲背景"
+    polished_voice = "熟悉同事直接给结论，陌生读者先讲背景。"
+    asr_calls = {"n": 0}
+    agent_calls = {"n": 0}
+
+    def fake_complete(model: str, messages: list[dict[str, Any]], tools: Any = None) -> AssistantTurn:
+        # Distinguish silent ASR polish call (no tools) from agent turn call (with tools)
+        if not tools:
+            asr_calls["n"] += 1
+            return AssistantTurn(text=polished_voice, tool_calls=[])
+        agent_calls["n"] += 1
+        if agent_calls["n"] == 1:
+            raise RuntimeError("upstream_502_transient")
+        return AssistantTurn(text="收到，熟悉同事先结论、陌生人先背景。那时间很紧时怎么定？", tool_calls=[])
+
+    client, _mgr, _lib = _build_test_client(tmp_path, model="fake-llm", complete_fn=fake_complete)
+    draft_id = client.post(
+        "/v1/kdna/studio/sessions",
+        json={"starting_path": "interview", "language": "zh"},
+    ).json()["session"]["draft_id"]
+
+    # Attempt 1: voice turn persists user bubble (after 1 ASR polish), then LLM raises transient error
+    r1 = client.post(
+        f"/v1/kdna/studio/sessions/{draft_id}/turn",
+        json={
+            "message": raw_voice,
+            "voice": {
+                "raw_text": raw_voice,
+                "audio_id": "aud-retry-1.m4a",
+                "duration_ms": 4800,
+            },
+        },
+    ).json()
+    assert r1["ok"] is False
+    assert r1["code"] == "llm_call_failed"
+    assert asr_calls["n"] == 1
+    assert agent_calls["n"] == 1
+    user_msgs_after_fail = [m for m in r1["session"]["messages"] if m["role"] == "user"]
+    assert len(user_msgs_after_fail) == 1
+    assert user_msgs_after_fail[0]["text"] == polished_voice
+
+    # Attempt 2: Retry with retry_last_user_turn=True -> succeeds, STRICTLY 1 user message, 0 second ASR polish!
+    r2 = client.post(
+        f"/v1/kdna/studio/sessions/{draft_id}/turn",
+        json={"retry_last_user_turn": True},
+    ).json()
+    assert r2["ok"] is True
+    assert asr_calls["n"] == 1, "ASR polish must NOT run a second time on retry"
+    assert agent_calls["n"] == 2
+    user_msgs_after_retry = [m for m in r2["session"]["messages"] if m["role"] == "user"]
+    assistant_msgs_after_retry = [m for m in r2["session"]["messages"] if m["role"] == "assistant"]
+    assert len(user_msgs_after_retry) == 1, "User message must NOT be duplicated on retry"
+    assert len(assistant_msgs_after_retry) == 1
+    assert user_msgs_after_retry[0]["raw_text"] == raw_voice

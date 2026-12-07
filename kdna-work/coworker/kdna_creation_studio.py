@@ -3107,6 +3107,7 @@ class CreationAgent:
         answer_card: Optional[dict[str, Any]] = None,
         focused_judgment_id: Optional[str] = None,
         voice: Optional[dict[str, Any]] = None,
+        retry_last_user_turn: bool = False,
     ) -> dict[str, Any]:
         """Run one persistent co-authoring turn (works cleanly from blank start & offline voice!)."""
         session = self.store.get_session(draft_id)
@@ -3117,10 +3118,18 @@ class CreationAgent:
         zh = lang == "zh"
         session["pending_question_card"] = None
 
-        # 1. Record incoming user message (voice with silent ASR polish + immutable raw_text, or typed text).
+        # 1. Record incoming user message unless idempotently retrying an already-persisted pending user turn.
+        existing_msgs = session.get("messages") or []
+        can_reuse_last_user = bool(
+            retry_last_user_turn
+            and existing_msgs
+            and existing_msgs[-1].get("role") == "user"
+        )
         user_text = _text(message)
         voice_payload = voice if isinstance(voice, dict) else None
-        if voice_payload is not None:
+        if can_reuse_last_user:
+            pass
+        elif voice_payload is not None:
             raw_utterance = _text(voice_payload.get("raw_text")) or user_text
             if raw_utterance:
                 polish_res = polish_asr_transcript(
