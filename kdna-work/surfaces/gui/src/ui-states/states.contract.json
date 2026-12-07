@@ -830,6 +830,12 @@
           "question-preview"
         ],
         [
+          "question-submit"
+        ],
+        [
+          "HTMLInputElement"
+        ],
+        [
           "HTMLHeadingElement"
         ],
         [
@@ -860,22 +866,28 @@
           "ProvenanceList"
         ],
         [
-          "shrink-0"
-        ],
-        [
           "items-center"
         ],
         [
-          "question-review"
+          "justify-center"
+        ],
+        [
+          "shrink-0"
+        ],
+        [
+          "response-actions"
+        ],
+        [
+          "justify-between"
+        ],
+        [
+          "question-skip"
         ],
         [
           "question-step-back"
         ],
         [
           "question-fieldset"
-        ],
-        [
-          "question-skip"
         ],
         [
           "plan-card"
@@ -890,7 +902,10 @@
           "inbox-question-card"
         ],
         [
-          "justify-between"
+          "Add other thoughts (optional)…"
+        ],
+        [
+          "补充其他想法（可选）…"
         ],
         [
           "Or type your own answer…"
@@ -901,9 +916,9 @@
       ],
       "covered_by": {
         "vitest": [
-          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×4 (handle: Markdown)",
-          "kdna-work/surfaces/gui/src/components/ApprovalCard.test.tsx ×42 (handle: ApprovalCard)",
-          "kdna-work/surfaces/gui/src/components/AuditView.test.tsx ×1 (handle: ApprovalCard)"
+          "kdna-work/surfaces/gui/src/App.entry.test.tsx ×1 (handle: question-submit)",
+          "kdna-work/surfaces/gui/src/Wave3FrontendPolish.test.tsx ×4 (handle: HTMLInputElement)",
+          "kdna-work/surfaces/gui/src/components/AccountSignIn.test.tsx ×2 (handle: HTMLInputElement)"
         ],
         "e2e": [
           "kdna-work/surfaces/gui/e2e/approval-card.spec.ts ×1 (handle: ApprovalCard)",
@@ -942,7 +957,7 @@
       "covered_by": {
         "vitest": [
           "kdna-work/surfaces/gui/src/App.entry.test.tsx ×5 (handle: inbox + kind: \"question\")",
-          "kdna-work/surfaces/gui/src/components/InboxItemCard.test.tsx ×2 (handle: inbox + kind: \"question\")"
+          "kdna-work/surfaces/gui/src/components/InboxItemCard.test.tsx ×3 (handle: inbox + kind: \"question\")"
         ],
         "e2e": [
           "kdna-work/surfaces/gui/e2e/ask-upgrades.spec.ts ×2 (handle: inbox + kind: \"question\")",

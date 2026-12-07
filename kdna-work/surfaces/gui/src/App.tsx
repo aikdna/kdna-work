@@ -6380,7 +6380,7 @@ function resolvePrompt(item: Item, identity: PromptIdentity, resolution: unknown
   if (item.kind === "approval") {
     const decisions: Record<string, ApprovalDecision> = { allow: "once", once: "once", always: "always_tool",
       always_tool: "always_tool", always_command: "always_command", always_task: "always_task",
-      project_scope: "project_scope", deny: "deny" };
+      project_scope: "project_scope", allow_public_web_turn: "allow_public_web_turn", deny: "deny" };
     const decision = typeof resolution === "string" && Object.prototype.hasOwnProperty.call(decisions, resolution) ? decisions[resolution] : undefined;
     return decision ? { ...item, resolved: decision } : item; // Unknown is never rendered as approved.
   }

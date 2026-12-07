@@ -6537,7 +6537,16 @@ class SessionManager:
         if engine is not None and engine._cancel.is_set():
             return ApprovalOutcome.DENY
         if getattr(request, "reconfirmation", None):
+            from ..permissions import PUBLIC_READONLY_WEB_TOOLS
+
+            if (
+                resolution == "allow_public_web_turn"
+                and getattr(request, "tool_name", "") in PUBLIC_READONLY_WEB_TOOLS
+            ):
+                return ApprovalOutcome.ALLOW_PUBLIC_WEB_TURN
             return ApprovalOutcome.ONCE if resolution in {"once", "allow"} else ApprovalOutcome.DENY
+        if resolution == "allow_public_web_turn":
+            return ApprovalOutcome.DENY
         if getattr(request, "tool_name", None) == START_PLANNED_TASK:
             confirm = getattr(engine, "confirm_planned_start", None)
             if resolution in {"once", "allow"} and confirm and confirm(request.arguments):

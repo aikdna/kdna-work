@@ -4360,18 +4360,28 @@ def create_app(manager: SessionManager) -> FastAPI:
                 return
 
             if expected_kind == "approval":
+                from ..permissions import PUBLIC_READONLY_WEB_TOOLS
+
                 resolution = message.get("decision")
                 if not isinstance(resolution, str) or resolution not in {
-                    "once", "always_tool", "always_command", "always_task", "project_scope", "deny",
+                    "once", "always_tool", "always_command", "always_task", "project_scope",
+                    "allow_public_web_turn", "deny",
                 }:
                     await reject("Invalid approval decision.")
                     return
+                tool_name = str((item.data or {}).get("tool", ""))
                 # "project_scope" answers the project-delegation card only: it is one
                 # approval for that project's own workspace, never a tool-wide grant.
-                if resolution == "project_scope" and str((item.data or {}).get("tool", "")) not in EXPLICIT_PROJECT_APPROVAL_TOOLS:
+                if resolution == "project_scope" and tool_name not in EXPLICIT_PROJECT_APPROVAL_TOOLS:
                     await reject("This approval does not offer project scope.")
                     return
-                if (item.data or {}).get("reconfirmation") and resolution not in {"once", "deny"}:
+                is_reconfirm = bool((item.data or {}).get("reconfirmation"))
+                if resolution == "allow_public_web_turn" and (
+                    not is_reconfirm or tool_name not in PUBLIC_READONLY_WEB_TOOLS
+                ):
+                    await reject("This approval does not offer turn-wide public web access.")
+                    return
+                if is_reconfirm and resolution not in {"once", "allow_public_web_turn", "deny"}:
                     await reject("This confirmation only applies to this action.")
                     return
             elif expected_kind == "question":

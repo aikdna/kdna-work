@@ -129,11 +129,12 @@ test("grouped questions step through the header chips and resolve as one answer 
   await expect(stepper).toContainText("1 of 2");
   await expect(page.getByPlaceholder("Or type your own answer…")).not.toBeVisible();
 
-  // Answering advances to step 2 (its free-text escape is back — allow_text: true).
+  // Answering advances to step 2 (its optional supplement input is back — allow_text: true, multi: true).
   await page.getByRole("button", { name: "Bar", exact: true }).click();
   await expect(stepper).toContainText("2 of 2");
+  await expect(stepper).toContainText("Multi-select");
   await expect(page.getByText("Which distribution?")).toBeVisible();
-  await expect(page.getByPlaceholder("Or type your own answer…")).toBeVisible();
+  await expect(page.getByPlaceholder("Add other thoughts (optional)…")).toBeVisible();
 
   // ‹ steps back with the first answer re-askable; answer forward again.
   await page.getByRole("button", { name: "Previous question" }).click();
@@ -141,23 +142,21 @@ test("grouped questions step through the header chips and resolve as one answer 
   await page.getByRole("button", { name: "Bar", exact: true }).click();
   await expect(stepper).toContainText("2 of 2");
 
-  const review = page.getByRole("button", { name: "Review answers", exact: true });
-  await expect(review).toHaveCount(1);
-  await expect(review).toBeDisabled();
+  const submit = page.getByTestId("question-submit");
+  await expect(submit).toHaveCount(1);
+  await expect(submit).toBeDisabled();
   await page.getByRole("button", { name: "Stacked", exact: true }).click();
   await page.getByRole("button", { name: "Grouped", exact: true }).click();
   await expect(page.getByRole("button", { name: "Stacked", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "Grouped", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(review).toBeEnabled();
-  await page.getByPlaceholder("Or type your own answer…").fill("Show regional differences");
-  await review.click();
-  await expect(page.getByRole("heading", { name: "Review answers" })).toBeVisible();
+  await expect(submit).toBeEnabled();
+  await page.getByPlaceholder("Add other thoughts (optional)…").fill("Show regional differences");
 
-  // The explicit review action sends the whole card as one JSON map keyed by header.
+  // Submitting on the final step resolves the whole card directly as one JSON map keyed by header.
   const resolved = page.waitForRequest(
     (r) => r.url().includes("/resolve") && r.method() === "POST",
   );
-  await page.getByRole("button", { name: "Send answers", exact: true }).click();
+  await submit.click();
   expect((await resolved).postDataJSON().resolution).toBe(
     JSON.stringify({ "Chart style": "Bar", Distribution: "Stacked, Grouped, Show regional differences" }),
   );

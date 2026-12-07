@@ -307,7 +307,12 @@ function ApprovalChip({ resolved }: { resolved: ApprovalDecision | undefined }) 
     <span
       className="text-micro px-1.5 rounded-full bg-okSoft text-ok shrink-0"
       title={resolved ? t("transcript.approvedDetailTitle", {
-        detail: resolved === "project_scope" ? t("approval.projectScope") : resolved.replace(/_/g, " "),
+        detail:
+          resolved === "project_scope"
+            ? t("approval.projectScope")
+            : resolved === "allow_public_web_turn"
+              ? t("approval.allowPublicWebTurn")
+              : resolved.replace(/_/g, " "),
       }) : t("transcript.approvedTitle")}
     >
       {t("transcript.approvedChip")}

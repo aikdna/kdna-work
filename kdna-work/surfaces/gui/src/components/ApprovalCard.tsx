@@ -410,7 +410,9 @@ function Buttons({
   denyLabel?: string;
 }) {
   const connector = item.category === "connector";
-  const onceOnly = item.reconfirmation || item.name === "web_search" || item.name === "web_fetch";
+  const publicWebTool = item.name === "web_search" || item.name === "web_fetch" || item.name === "research";
+  const onceOnly = item.reconfirmation || publicWebTool;
+  const offerPublicWebTurn = Boolean(item.reconfirmation && publicWebTool);
   const offerStanding = !onceOnly && item.name!==PLANNED_START && !!(runTask && item.standingTarget);
   if (isProjectAction(item.name)) return <div className="approval-btns approval-project-buttons" aria-busy={submitting}>
     <button className="btn quiet-deny" disabled={submitting} onClick={() => onApprove("deny")}>{denyLabel}</button>
@@ -424,6 +426,20 @@ function Buttons({
       <button className="btn approval-primary" disabled={submitting} onClick={() => onApprove("once")}>
         {primaryLabel}
       </button>
+      {offerPublicWebTurn && (
+        <button
+          className="btn"
+          disabled={submitting}
+          data-testid="approval-allow-public-web-turn"
+          title={tr(
+            "approval.allowPublicWebTurnTitle",
+            "Allow read-only public web search and page reads for the rest of this turn only (never covers messages, browser sessions, or shell commands); resets next turn.",
+          )}
+          onClick={() => onApprove("allow_public_web_turn")}
+        >
+          {tr("approval.allowPublicWebTurn", "Allow public web this turn")}
+        </button>
+      )}
       {offerStanding && (
         <button
           className="btn"

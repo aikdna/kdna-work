@@ -694,3 +694,56 @@ it('a project-deletion card speaks the product language too',()=>{
   expect(document.body.textContent).not.toContain('project deletion requires confirmation');
   expect(document.body.textContent).toContain('需要你确认');
 });
+it('public web reconfirmation offers turn-scoped public web approval, while real outbound tools stay once-only', () => {
+  const onApprove = vi.fn();
+  const { rerender } = render(
+    <ApprovalCard
+      item={sendApproval({
+        name: 'web_fetch',
+        args: { url: 'https://www.njmuseum.com/' },
+        reconfirmation: true,
+        externalSources: [{ tool: 'web_search', target: '南京博物院 官网' }],
+      })}
+      onApprove={onApprove}
+    />,
+  );
+  const turnBtn = screen.getByTestId('approval-allow-public-web-turn');
+  expect(turnBtn.textContent).toBe('本轮允许公开网页访问');
+  fireEvent.click(turnBtn);
+  expect(onApprove).toHaveBeenCalledWith('allow_public_web_turn');
+
+  rerender(
+    <ApprovalCard
+      item={sendApproval({
+        name: 'send_message',
+        args: { target: 'chat:1', text: 'hi' },
+        reconfirmation: true,
+        externalSources: [{ tool: 'web_search', target: '南京博物院 官网' }],
+      })}
+      onApprove={onApprove}
+    />,
+  );
+  expect(screen.queryByTestId('approval-allow-public-web-turn')).toBeNull();
+});
+it('resolved InboxItemCard renders the localized label for allow_public_web_turn', () => {
+  render(
+    <InboxItemCard
+      item={{
+        id: 'i-pub-web',
+        session_id: 's1',
+        kind: 'approval',
+        title: '允许读取网页',
+        body: '',
+        state: 'resolved',
+        resolution: 'allow_public_web_turn',
+        inbox: 'default',
+        created_at: '',
+        resolved_at: '',
+        data: { tool: 'web_fetch', reconfirmation: 'external_source' },
+      } as InboxItem}
+      onResolve={vi.fn()}
+    />,
+  );
+  expect(screen.getByText(/已记录：本轮允许公开网页访问/)).toBeTruthy();
+  expect(screen.queryByText(/allow_public_web_turn/)).toBeNull();
+});
