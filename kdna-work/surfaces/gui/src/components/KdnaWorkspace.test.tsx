@@ -414,4 +414,67 @@ describe("KdnaWorkspace Two-Step Creation Card, Combinable Channels, Persistence
     await waitFor(() => expect(deleteCalls).toHaveLength(1));
     await waitFor(() => expect(screen.queryByTestId("kdna-voice-delete-modal")).toBeNull());
   });
+
+  it("M2: lists persisted Master Vaults in Channel 4 and launches 1-click next-version iteration", async () => {
+    const iterateCalls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = (init?.method || "GET").toUpperCase();
+        const u = String(url);
+        if (u.endsWith("/v1/kdna/studio/vaults") && method === "GET") {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              vaults: [
+                {
+                  asset_uid: "vault-release-01",
+                  asset_id: "asset:work:release-gov",
+                  title: "高可靠上线治理体系",
+                  domain: "软件工程",
+                  tier: 2,
+                  current_version: "1.0.0",
+                  audio_count: 3,
+                  source_count: 5,
+                  release_count: 1,
+                  raw_claims_count: 12,
+                },
+              ],
+            }),
+          };
+        }
+        if (u.endsWith("/v1/kdna/studio/vaults/vault-release-01/iterate") && method === "POST") {
+          iterateCalls.push(u);
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              session: {
+                ...SAMPLE_SESSION,
+                draft_id: "draft-iter-2",
+                title: "高可靠上线治理体系",
+                vault_uid: "vault-release-01",
+                tier: 2,
+              },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true, sessions: [], assets: [] }) };
+      }),
+    );
+
+    render(<KdnaWorkspace active assetRequest={{ key: 1, view: "create" }} />);
+    fireEvent.click(await screen.findByTestId("kdna-step1-next"));
+    fireEvent.click(await screen.findByTestId("kdna-channel-revise"));
+
+    const vaultList = await screen.findByTestId("kdna-vault-list");
+    expect(vaultList.textContent).toContain("高可靠上线治理体系");
+    expect(vaultList.textContent).toContain("3 段录音");
+    expect(vaultList.textContent).toContain("5 份语料");
+
+    fireEvent.click(screen.getByTestId("kdna-vault-iterate-vault-release-01"));
+    await waitFor(() => expect(iterateCalls).toHaveLength(1));
+    expect(await screen.findByTestId("kdna-studio")).toBeTruthy();
+  });
 });

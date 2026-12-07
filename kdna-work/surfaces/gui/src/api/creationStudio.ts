@@ -3,9 +3,12 @@ import {
   normalizeDiagnostics,
   normalizeDiffSummary,
   normalizeJudgment,
+  normalizeMasterVaultSummary,
   normalizeMaterial,
   normalizeMessage,
   normalizeQuestionCard,
+  normalizeStageABlueprint,
+  normalizeStageBTriage,
   normalizeStudioSession,
   normalizeStudioSummary,
   normalizeToolEvent,
@@ -19,10 +22,16 @@ import type {
   StudioDraftSession,
   StudioDraftSummary,
   StudioJudgment,
+  StudioMasterVaultSummary,
   StudioMaterialItem,
   StudioPreviewResult,
   StudioPublishResult,
   StudioQuestionCard,
+  StudioReadingSection,
+  StudioRelationship,
+  StudioStageABlueprint,
+  StudioStageATopic,
+  StudioStageBTriage,
   StudioToolEvent,
   StudioTurnResult,
   StudioVoiceTurnInput,
@@ -917,5 +926,369 @@ export function subscribeStudioEvents(
     });
   } catch {
     return () => {};
+  }
+}
+
+/* ── M2 APIs: Git/Feedback Ingest, Map-Reduce, Stage A/B, Hybrid Graph, Master Vault ── */
+
+export async function ingestStudioGitMaterials(
+  draftId: string,
+  payload: {
+    repo_path: string;
+    include_commits?: boolean;
+    include_prs?: boolean;
+    include_adrs?: boolean;
+    max_commits?: number;
+  },
+): Promise<{
+  ok: boolean;
+  repo_name?: string;
+  counts?: { commits?: number; prs?: number; adrs?: number };
+  materials?: StudioMaterialItem[];
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/materials/git`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      repo_name: typeof data.repo_name === "string" ? data.repo_name : undefined,
+      counts: data.counts && typeof data.counts === "object" ? (data.counts as { commits?: number; prs?: number; adrs?: number }) : undefined,
+      materials: Array.isArray(data.materials) ? data.materials.map((m, i) => normalizeMaterial(m, i)) : [],
+      session: normalizeStudioSession(data.session),
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function ingestStudioFeedbackMaterials(
+  draftId: string,
+  payload: { proposal_ids?: string[]; asset_id?: string } = {},
+): Promise<{
+  ok: boolean;
+  imported_count?: number;
+  materials?: StudioMaterialItem[];
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/materials/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      imported_count: typeof data.imported_count === "number" ? data.imported_count : 0,
+      materials: Array.isArray(data.materials) ? data.materials.map((m, i) => normalizeMaterial(m, i)) : [],
+      session: normalizeStudioSession(data.session),
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function runStudioMapReduce(
+  draftId: string,
+  payload: { force?: boolean } = {},
+): Promise<{
+  ok: boolean;
+  ran?: boolean;
+  total_claims?: number;
+  conflicts_resolved?: number;
+  vault_uid?: string;
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/map-reduce`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      ran: Boolean(data.ran),
+      total_claims: typeof data.total_claims === "number" ? data.total_claims : 0,
+      conflicts_resolved: typeof data.conflicts_resolved === "number" ? data.conflicts_resolved : 0,
+      vault_uid: typeof data.vault_uid === "string" ? data.vault_uid : undefined,
+      session: normalizeStudioSession(data.session),
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function generateStudioStageA(
+  draftId: string,
+  payload: { force_map_reduce?: boolean } = {},
+): Promise<{
+  ok: boolean;
+  blueprint?: StudioStageABlueprint | null;
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/stage-a/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      blueprint: normalizeStageABlueprint(data.blueprint),
+      session: normalizeStudioSession(data.session),
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function patchStudioStageA(
+  draftId: string,
+  patch: {
+    topics?: StudioStageATopic[];
+    delete_topic_ids?: string[];
+    merge_topic_ids?: string[];
+    merged_focus?: string;
+    merged_stance?: string;
+    selected_tier?: 1 | 2 | 3;
+    highest_question?: string;
+    asset_boundaries?: string;
+  },
+): Promise<{
+  ok: boolean;
+  blueprint?: StudioStageABlueprint | null;
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/stage-a`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      blueprint: normalizeStageABlueprint(data.blueprint),
+      session: normalizeStudioSession(data.session),
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function lockStudioStageA(
+  draftId: string,
+  payload: { auto_ready_clear?: boolean } = {},
+): Promise<{
+  ok: boolean;
+  blueprint?: StudioStageABlueprint | null;
+  triage?: StudioStageBTriage | null;
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/stage-a/lock`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      blueprint: normalizeStageABlueprint(data.blueprint),
+      triage: normalizeStageBTriage(data.triage),
+      session: normalizeStudioSession(data.session),
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function runStudioStageBTriage(
+  draftId: string,
+  payload: { auto_ready_clear?: boolean } = {},
+): Promise<{
+  ok: boolean;
+  triage?: StudioStageBTriage | null;
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/stage-b/triage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      triage: normalizeStageBTriage(data.triage),
+      session: normalizeStudioSession(data.session),
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function updateStudioGraph(
+  draftId: string,
+  patch: {
+    tier?: 1 | 2 | 3;
+    highest_question?: string;
+    asset_boundaries?: string;
+    worldview?: string[];
+    value_order?: string[];
+    relationships?: StudioRelationship[];
+    reading_sections?: StudioReadingSection[];
+  },
+): Promise<{
+  ok: boolean;
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/graph`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return { ok: true, session: normalizeStudioSession(data.session) };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function listStudioMasterVaults(): Promise<{
+  ok: boolean;
+  vaults: StudioMasterVaultSummary[];
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch("/v1/kdna/studio/vaults", { cache: "no-store" });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false) {
+      return {
+        ok: false,
+        vaults: [],
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    const rawList = Array.isArray(data.vaults) ? data.vaults : [];
+    return {
+      ok: true,
+      vaults: rawList
+        .map(normalizeMasterVaultSummary)
+        .filter((v): v is StudioMasterVaultSummary => Boolean(v)),
+    };
+  } catch (exc) {
+    return { ...networkFailure(exc), vaults: [] };
+  }
+}
+
+export async function iterateStudioMasterVault(
+  assetUid: string,
+  payload: { source_passphrase?: string } = {},
+): Promise<{
+  ok: boolean;
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/vaults/${encodeURIComponent(assetUid)}/iterate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return { ok: true, session: normalizeStudioSession(data.session) };
+  } catch (exc) {
+    return networkFailure(exc);
   }
 }

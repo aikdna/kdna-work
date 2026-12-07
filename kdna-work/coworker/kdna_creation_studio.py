@@ -40,6 +40,26 @@ from typing import Any, Callable, Optional
 from urllib.parse import urlparse
 
 from .secrets import SecretStore, state_dir as default_state_dir
+from .kdna_studio_corpus import (
+    AUTHORITY_RANK_AUTHOR,
+    AUTHORITY_RANK_FEEDBACK,
+    assign_authority_rank,
+    enrich_material_unit,
+    extract_feedback_history_corpus,
+    extract_git_repo_corpus,
+    run_map_reduce_corpus,
+    should_run_map_reduce,
+)
+from .kdna_studio_graph import (
+    apply_stage_a_patch,
+    build_stage_a_blueprint,
+    compute_stage_b_triage,
+    expand_locked_stage_a_into_session,
+    normalize_example_obj,
+    normalize_reading_sections,
+    normalize_relationships,
+)
+from .kdna_studio_vault import MasterVaultManager, derive_asset_uid
 from .tools import kdna_authoring as _authoring
 from .tools import kdna_native as _native
 from .tools import kdna_notes as _notes
@@ -86,6 +106,10 @@ MATERIAL_ORIGINS = (
     "web",
     "asset",
     "work_session",
+    "git_commit",
+    "git_pr",
+    "git_adr",
+    "feedback",
 )
 ADOPTION_STATES = ("pending", "personal", "research", "set_aside")
 
@@ -1618,9 +1642,16 @@ class CreationStudioStore:
         except ValueError:
             return None
         path = (directory / aid).resolve()
-        if not path.is_relative_to(directory) or not path.is_file():
-            return None
-        return path, SUPPORTED_AUDIO_MIMES[ext]
+        if path.is_relative_to(directory) and path.is_file():
+            return path, SUPPORTED_AUDIO_MIMES[ext]
+        # Fallback to persistent Master Vault audio archive for published/iterated sessions
+        sess = self.get_session(did)
+        vault_uid = _text((sess or {}).get("vault_uid"))
+        if vault_uid:
+            vault_hit = MasterVaultManager().resolve_audio_path(vault_uid, aid)
+            if vault_hit is not None:
+                return vault_hit
+        return None
 
     def delete_session(self, draft_id: str) -> bool:
         did = _text(draft_id)
@@ -1730,8 +1761,10 @@ def _append_material_to_session(
     uri: Optional[str] = None,
     filename: Optional[str] = None,
     fetched_at: Optional[str] = None,
+    authority_rank: Optional[int] = None,
+    local_path: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Attach a lossless material + provenance source entry onto ``session``."""
+    """Attach a lossless material + provenance source entry onto ``session`` with Authority Rank 1..4."""
     resolved_origin = origin if origin in MATERIAL_ORIGINS else "paste"
     resolved_ownership = (
         ownership
@@ -1743,9 +1776,11 @@ def _append_material_to_session(
     mat_id = f"mat-{uuid.uuid4().hex[:10]}"
     now = _utc_now()
     clean_title = _text(title) or filename or uri or f"Material {len(session.get('materials') or []) + 1}"
+    lang = _normalize_language(session.get("language"))
 
     material: dict[str, Any] = {
         "material_id": mat_id,
+        "source_id": f"src:{mat_id}",
         "title": clean_title[:200],
         "origin": resolved_origin,
         "ownership": resolved_ownership,
@@ -1762,6 +1797,9 @@ def _append_material_to_session(
         material["filename"] = filename
     if fetched_at:
         material["fetched_at"] = fetched_at
+    if local_path:
+        material["local_path"] = local_path
+    material = enrich_material_unit(material, lang=lang, explicit_rank=authority_rank)
 
     session.setdefault("materials", []).append(material)
 
@@ -1775,6 +1813,7 @@ def _append_material_to_session(
     if fetched_at:
         id_parts.append(f"fetched {fetched_at}")
     id_parts.append(f"ownership={resolved_ownership}")
+    id_parts.append(f"rank={material['authority_rank']}")
     id_parts.append(digest)
 
     source_entry: dict[str, Any] = {
@@ -1785,6 +1824,8 @@ def _append_material_to_session(
         "origin": resolved_origin,
         "ownership": resolved_ownership,
         "material_id": mat_id,
+        "unit_id": material["unit_id"],
+        "authority_rank": material["authority_rank"],
     }
     if uri:
         source_entry["uri"] = uri
@@ -1865,6 +1906,15 @@ def create_studio_session(
             else None
         ),
         "source_asset": None,
+        "tier": 1,
+        "highest_question": "",
+        "asset_boundaries": "",
+        "relationships": [],
+        "reading_sections": [],
+        "stage": "interview",
+        "stage_a_blueprint": None,
+        "stage_b_triage": None,
+        "vault_uid": None,
         "messages": [],
         "pending_question_card": None,
         "judgments": [],
@@ -1917,6 +1967,40 @@ def create_studio_session(
                     session["worldview"] = [str(x).strip() for x in sd["value"] if str(x).strip()]
                 elif sd.get("kind") == "value_order" and isinstance(sd.get("value"), list):
                     session["value_order"] = [str(x).strip() for x in sd["value"] if str(x).strip()]
+            # Preserve highest_question, asset_boundaries, relationships & reading_sections from payload.
+            hq_block = payload.get("highest_question")
+            if isinstance(hq_block, dict) and hq_block.get("state") == "provided" and _text(hq_block.get("value")):
+                session["highest_question"] = _text(hq_block["value"])
+            ab_block = payload.get("boundaries")
+            if isinstance(ab_block, dict) and ab_block.get("state") == "provided" and isinstance(ab_block.get("value"), list):
+                ab_stmts = [_text(b.get("statement")) for b in ab_block["value"] if isinstance(b, dict) and _text(b.get("statement"))]
+                if ab_stmts:
+                    session["asset_boundaries"] = ("；" if lang == "zh" else "; ").join(ab_stmts)
+            # Extract reading sections from kdna.reading-sections/1 extension if present.
+            loaded_sections: list[dict[str, Any]] = []
+            for ext in payload.get("extensions") or []:
+                if not isinstance(ext, dict) or ext.get("definition") != "kdna.reading-sections/1":
+                    continue
+                fields = ((ext.get("value") or {}).get("fields") or []) if isinstance(ext.get("value"), dict) else []
+                for fld in fields:
+                    if isinstance(fld, dict) and fld.get("name") == "sections":
+                        for item in ((fld.get("value") or {}).get("items") or []):
+                            if not isinstance(item, dict):
+                                continue
+                            fmap = {
+                                f.get("name"): f.get("value")
+                                for f in (item.get("fields") or [])
+                                if isinstance(f, dict)
+                            }
+                            s_title = _text((fmap.get("title") or {}).get("value") if isinstance(fmap.get("title"), dict) else "")
+                            s_id = _text((fmap.get("id") or {}).get("value") if isinstance(fmap.get("id"), dict) else "")
+                            s_jids = [
+                                _text(j_it.get("value"))
+                                for j_it in ((fmap.get("judgment_ids") or {}).get("items") or [])
+                                if isinstance(j_it, dict) and _text(j_it.get("value"))
+                            ]
+                            if s_title and s_jids:
+                                loaded_sections.append({"id": s_id or f"section:{len(loaded_sections) + 1}", "title": s_title, "judgments": s_jids})
             # Map base sources so existing source_refs stay valid.
             for src in payload.get("sources") or []:
                 if isinstance(src, dict) and _text(src.get("id")):
@@ -1932,10 +2016,38 @@ def create_studio_session(
                 payload,
                 default_adoption="personal" if rev_mode == "revise" else "pending",
             )
+            # Attach per-judgment examples from payload.examples if present.
+            ex_by_jid: dict[str, dict[str, str]] = {}
+            for ex in payload.get("examples") or []:
+                if not isinstance(ex, dict):
+                    continue
+                target_jids = [
+                    _text(ref)
+                    for ref in (ex.get("judgment_refs") or [])
+                    if _text(ref)
+                ]
+                norm_ex = normalize_example_obj(ex)
+                if norm_ex:
+                    for tjid in target_jids:
+                        ex_by_jid.setdefault(tjid, norm_ex)
+            for lj in loaded_judgments:
+                if lj["id"] in ex_by_jid:
+                    lj["example"] = ex_by_jid[lj["id"]]
             if rev_mode == "derive":
                 for j in loaded_judgments:
                     j["untouched_from_source"] = False
             session["judgments"] = loaded_judgments
+            loaded_jid_list = [j["id"] for j in loaded_judgments]
+            loaded_jid_set = set(loaded_jid_list)
+            loaded_rels = normalize_relationships(payload.get("relationships"), loaded_jid_set, tier=2)
+            if loaded_rels or loaded_sections or len(loaded_judgments) >= 6:
+                session["tier"] = 3 if len(loaded_judgments) >= 16 else 2
+                session["relationships"] = loaded_rels
+                session["reading_sections"] = normalize_reading_sections(
+                    loaded_sections, loaded_jid_list, tier=session["tier"], lang=lang
+                )
+            else:
+                session["tier"] = 1
             session["title"] = session["title"] or (
                 src_title if rev_mode == "revise" else (f"{src_title}（派生版）" if lang == "zh" else f"{src_title} (Derived)")
             )
@@ -1951,6 +2063,48 @@ def create_studio_session(
                 "protected": bool(opened["protected"]),
                 "original_judgment_ids": [j["id"] for j in loaded_judgments],
             }
+            # Inherit persistent Master Vault (audio/*.m4a, sources/*, staging/raw_claims.jsonl) on revise!
+            if rev_mode == "revise":
+                vault_mgr = MasterVaultManager()
+                vproj = vault_mgr.find_by_asset_id(opened["asset_id"])
+                if vproj:
+                    vuid = _text(vproj.get("asset_uid"))
+                    session["vault_uid"] = vuid
+                    if vproj.get("tier") in (1, 2, 3):
+                        session["tier"] = int(vproj["tier"])
+                    # Restore archived sources into session materials (without touching originals on disk)
+                    existing_digests = {_text(m.get("sha256")) for m in session["materials"]}
+                    for am in vault_mgr.load_archived_materials(vuid):
+                        if _text(am.get("sha256")) and _text(am.get("sha256")) in existing_digests:
+                            continue
+                        if _text(am.get("original_text")):
+                            _append_material_to_session(
+                                session,
+                                title=_text(am.get("title")) or _text(am.get("unit_id")),
+                                original_text=str(am["original_text"]),
+                                origin=_text(am.get("origin")) or "paste",
+                                ownership=_text(am.get("ownership")) or "works",
+                                uri=_text(am.get("uri")) or None,
+                                authority_rank=int(am.get("authority_rank") or 3),
+                                local_path=_text(am.get("original_path")) or None,
+                            )
+                            existing_digests.add(_text(am.get("sha256")))
+                    # Restore archived offline audio clips into this iteration draft so bubbles play cleanly
+                    vault_mgr.restore_audio_to_dir(vuid, store.audio_dir(draft_id))
+                    for vh in vproj.get("voice_history") or []:
+                        if isinstance(vh, dict) and _text(vh.get("audio_id")) and _text(vh.get("text")):
+                            aid_clip = _text(vh["audio_id"])
+                            session["messages"].append(
+                                _new_message(
+                                    "user",
+                                    _text(vh["text"]),
+                                    kind="voice",
+                                    raw_text=_text(vh.get("raw_text")) or _text(vh["text"]),
+                                    audio_id=aid_clip,
+                                    audio_url=f"/v1/kdna/studio/sessions/{draft_id}/audio/{aid_clip}",
+                                    audio_duration_ms=vh.get("audio_duration_ms"),
+                                )
+                            )
             if rev_mode == "revise":
                 hint = (
                     f"已载入《{src_title}》v{opened['version']}（共 {len(loaded_judgments)} 条判断）。"
@@ -2487,6 +2641,10 @@ _STUDIO_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "misuse": {"type": "array", "items": {"type": "string"}, "description": "Foreseeable misuse warnings."},
                     "source_refs": {"type": "array", "items": {"type": "string"}, "description": "Exact source ids from session sources[]."},
                     "quotes": {"type": "array", "items": {"type": "string"}, "description": "Exact literal substrings from ingested materials or author turns."},
+                    "example": {
+                        "type": "object",
+                        "description": "Optional concrete anchor case: {summary, context, input?, application, result}.",
+                    },
                 },
                 "required": ["focus", "statement", "applies_when"],
             },
@@ -2514,8 +2672,59 @@ _STUDIO_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "misuse": {"type": "array", "items": {"type": "string"}},
                     "source_refs": {"type": "array", "items": {"type": "string"}},
                     "quotes": {"type": "array", "items": {"type": "string"}},
+                    "example": {"type": "object"},
                 },
                 "required": ["judgment_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_asset_structure",
+            "description": (
+                "Update asset-level 0.6.0 structure: highest_question, asset_boundaries, worldview, "
+                "value_order, reading_sections, and tier (1|2|3). Respect Tier 1 restraint: NEVER invent "
+                "sections or forced worldview for lightweight 1-15 item taste assets unless Tier 2/3 is warranted."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tier": {"type": "integer", "enum": [1, 2, 3]},
+                    "highest_question": {"type": "string"},
+                    "asset_boundaries": {"type": "string"},
+                    "worldview": {"type": "array", "items": {"type": "string"}},
+                    "value_order": {"type": "array", "items": {"type": "string"}},
+                    "reading_sections": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "Tier 2/3 reading sections: [{title, judgments: [judgment_id, ...]}].",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "link_judgments",
+            "description": (
+                "Declare a typed Container 0.6.0 hybrid-graph relationship between two distinct judgments "
+                "(Tier 2/3 only). Allowed kinds: conflict (conflicts_with), qualify (qualifies), "
+                "support (supports), complement (depends_on)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["conflict", "qualify", "support", "complement", "conflicts_with", "qualifies", "supports", "depends_on"],
+                    },
+                    "from_id": {"type": "string", "description": "Source judgment_id."},
+                    "to_id": {"type": "string", "description": "Target judgment_id."},
+                    "statement": {"type": "string", "description": "Why/how the two judgments relate."},
+                },
+                "required": ["kind", "from_id", "to_id", "statement"],
             },
         },
     },
@@ -2922,11 +3131,25 @@ class CreationAgent:
 
             verified_quotes, quote_verified = verify_quotes(args.get("quotes") or [], session)
             existing_ids = {str(j.get("id")) for j in (session.get("judgments") or []) if isinstance(j, dict)}
-            idx = len(existing_ids) + 1
-            jid = f"j:{idx}"
-            while jid in existing_ids:
-                idx += 1
+            requested_id = _text(args.get("id"))
+            if requested_id and re.fullmatch(r"[A-Za-z0-9:._-]{2,64}", requested_id) and requested_id not in existing_ids:
+                jid = requested_id
+            else:
+                idx = len(existing_ids) + 1
                 jid = f"j:{idx}"
+                while jid in existing_ids:
+                    idx += 1
+                    jid = f"j:{idx}"
+
+            raw_method = args.get("method")
+            method_term_arg = args.get("method_term")
+            method_roles_arg = args.get("method_roles")
+            if method_term_arg is None and isinstance(raw_method, str):
+                method_term_arg = raw_method
+            elif method_term_arg is None and isinstance(raw_method, dict):
+                method_term_arg = raw_method.get("term")
+                if method_roles_arg is None:
+                    method_roles_arg = raw_method.get("roles")
 
             judgment: dict[str, Any] = {
                 "id": jid,
@@ -2934,7 +3157,7 @@ class CreationAgent:
                 "statement": statement[:1500],
                 "form": form,
                 "answer_kind": answer_kind,
-                "method": _normalize_method_arg(args.get("method_term"), args.get("method_roles")),
+                "method": _normalize_method_arg(method_term_arg, method_roles_arg),
                 "reasons": _normalize_string_list(args.get("reasons")),
                 "applies_when": applies_when[:600],
                 "boundaries": _text(args.get("boundaries"))[:600],
@@ -2945,8 +3168,12 @@ class CreationAgent:
                 "quote_verified": quote_verified,
                 "adoption": "pending",
                 "origin": "ai_proposed",
+                "authority_rank": AUTHORITY_RANK_AUTHOR,
                 "untouched_from_source": False,
             }
+            norm_ex = normalize_example_obj(args.get("example"))
+            if norm_ex:
+                judgment["example"] = norm_ex
             session.setdefault("judgments", []).append(judgment)
             if not session.get("title"):
                 session["title"] = focus[:48]
@@ -2987,6 +3214,12 @@ class CreationAgent:
                 verified_quotes, quote_verified = verify_quotes(args["quotes"], session)
                 target["quotes"] = verified_quotes
                 target["quote_verified"] = quote_verified
+            if "example" in args:
+                norm_ex = normalize_example_obj(args.get("example"))
+                if norm_ex:
+                    target["example"] = norm_ex
+                elif args.get("example") is None:
+                    target.pop("example", None)
             target["untouched_from_source"] = False
             target["adoption"] = "pending"
             # PERSIST BEFORE BROADCAST: guarantee revised draft survives mid-turn failure!
@@ -2996,6 +3229,85 @@ class CreationAgent:
             proposed_judgments.append(copy.deepcopy(target))
             self._emit("studio_candidate_proposed", {"draft_id": draft_id, "judgment": target, "action": "revised"})
             return {"ok": True, "judgment_id": jid, "quote_verified": target.get("quote_verified", False)}
+
+        if name == "set_asset_structure":
+            cur_tier = int(session.get("tier") or 1)
+            if args.get("tier") in (1, 2, 3):
+                cur_tier = int(args["tier"])
+                session["tier"] = cur_tier
+            if _text(args.get("highest_question")):
+                session["highest_question"] = _text(args["highest_question"])[:300]
+            if _text(args.get("asset_boundaries")):
+                session["asset_boundaries"] = _text(args["asset_boundaries"])[:800]
+            if "worldview" in args and args["worldview"] is not None:
+                session["worldview"] = _normalize_string_list(args["worldview"])[:8]
+            if "value_order" in args and args["value_order"] is not None:
+                session["value_order"] = _normalize_string_list(args["value_order"])[:8]
+            if "reading_sections" in args and args["reading_sections"] is not None:
+                if cur_tier <= 1:
+                    session["reading_sections"] = []
+                else:
+                    active_jids = [
+                        str(j.get("id"))
+                        for j in (session.get("judgments") or [])
+                        if isinstance(j, dict) and j.get("adoption") != "set_aside" and _text(j.get("id"))
+                    ]
+                    session["reading_sections"] = normalize_reading_sections(
+                        args["reading_sections"],
+                        active_jids,
+                        tier=cur_tier,
+                        lang=_normalize_language(session.get("language")),
+                    )
+            saved = self.store.save_session(session)
+            session["updated_at"] = saved.get("updated_at")
+            self._emit(
+                "studio_draft_updated",
+                {
+                    "draft_id": draft_id,
+                    "title": session.get("title"),
+                    "tier": session.get("tier"),
+                    "updated_at": session.get("updated_at"),
+                },
+            )
+            return {"ok": True, "tier": session.get("tier"), "sections": len(session.get("reading_sections") or [])}
+
+        if name == "link_judgments":
+            cur_tier = int(session.get("tier") or 1)
+            if cur_tier <= 1:
+                cur_tier = 2
+                session["tier"] = 2
+            all_jids = {
+                str(j.get("id"))
+                for j in (session.get("judgments") or [])
+                if isinstance(j, dict) and _text(j.get("id"))
+            }
+            candidate_edge = {
+                "kind": args.get("kind"),
+                "from": args.get("from_id") or args.get("from"),
+                "to": args.get("to_id") or args.get("to"),
+                "statement": args.get("statement"),
+            }
+            combined = list(session.get("relationships") or []) + [candidate_edge]
+            normalized = normalize_relationships(combined, all_jids, tier=cur_tier)
+            if len(normalized) == len(session.get("relationships") or []):
+                return {
+                    "ok": False,
+                    "error": "relationship rejected (invalid kind/endpoints, self-loop, duplicate, or support/conflict contradiction)",
+                }
+            session["relationships"] = normalized
+            saved = self.store.save_session(session)
+            session["updated_at"] = saved.get("updated_at")
+            self._emit(
+                "studio_draft_updated",
+                {
+                    "draft_id": draft_id,
+                    "title": session.get("title"),
+                    "tier": session.get("tier"),
+                    "relationship_count": len(normalized),
+                    "updated_at": session.get("updated_at"),
+                },
+            )
+            return {"ok": True, "relationship": normalized[-1], "total_relationships": len(normalized)}
 
         if name == "search_public":
             if not session.get("research_authorized"):
@@ -3479,6 +3791,16 @@ def update_studio_judgment(
         target["quote_verified"] = quote_verified
         content_modified = True
 
+    if "example" in updates:
+        raw_ex = updates["example"]
+        new_ex = normalize_example_obj(raw_ex) if raw_ex is not None else None
+        if new_ex != target.get("example"):
+            if new_ex is not None:
+                target["example"] = new_ex
+            else:
+                target.pop("example", None)
+            content_modified = True
+
     if content_modified:
         target["untouched_from_source"] = False
         target["origin"] = "user_edited"
@@ -3673,6 +3995,9 @@ def build_session_kdna_draft(
         srefs = list(dict.fromkeys(r for r in _normalize_string_list(j.get("source_refs")) if r in valid_source_ids))
         if srefs:
             jdoc["source_refs"] = srefs
+        norm_ex = normalize_example_obj(j.get("example"))
+        if norm_ex:
+            jdoc["example"] = norm_ex
 
         draft_judgments.append(jdoc)
 
@@ -3683,14 +4008,20 @@ def build_session_kdna_draft(
             "error": "at least one judgment with a non-empty statement is required",
         }
 
+    compiled_jid_list = [j["id"] for j in draft_judgments]
+    compiled_jid_set = set(compiled_jid_list)
+    asset_tier = session.get("tier") if session.get("tier") in (1, 2, 3) else 1
+    highest_q = _text(session.get("highest_question")) or draft_judgments[0]["focus"]
+    asset_bounds = _text(session.get("asset_boundaries")) or None
+
     doc: dict[str, Any] = {
         "format": _authoring.DRAFT_FORMAT,
         "asset": asset_block,
         "scope": scope_text,
         "actors": actors,
         "creator": creator["id"],
-        "highest_question": draft_judgments[0]["focus"],
-        "boundaries": None,
+        "highest_question": highest_q,
+        "boundaries": asset_bounds,
         "judgments": draft_judgments,
     }
     if draft_sources:
@@ -3701,6 +4032,20 @@ def build_session_kdna_draft(
     value_order = _normalize_string_list(session.get("value_order"))
     if value_order:
         doc["value_order"] = value_order
+    # Tier 1 anti-bloat restraint (MP4): strictly omit reading_sections and relationships on Tier 1;
+    # emit full hybrid-graph relationships + 1-to-1 partitioned sections on Tier 2 / Tier 3.
+    if asset_tier >= 2:
+        clean_rels = normalize_relationships(session.get("relationships"), compiled_jid_set, tier=asset_tier)
+        if clean_rels:
+            doc["relationships"] = clean_rels
+        clean_secs = normalize_reading_sections(
+            session.get("reading_sections"),
+            compiled_jid_list,
+            tier=asset_tier,
+            lang=lang,
+        )
+        if clean_secs:
+            doc["sections"] = clean_secs
     if now:
         doc["timestamp"] = _authoring._normalize_timestamp(now)
 
@@ -4276,7 +4621,93 @@ def _build_same_work_revision_file(
     base_identity = dict(payload.get("asset") or {})
     payload["judgments"] = final_judgments
     payload["reading_order"] = [j["id"] for j in final_judgments]
-    forms = [j.get("form") for j in final_judgments]
+
+    # M2 Hybrid Graph preservation/update on same-work revision:
+    # highest_question, asset_boundaries, worldview, value_order, relationships, reading_sections, examples
+    final_jid_list = [j["id"] for j in final_judgments]
+    final_jid_set = set(final_jid_list)
+    rev_tier = session.get("tier") if session.get("tier") in (1, 2, 3) else 1
+    if _text(session.get("highest_question")):
+        payload["highest_question"] = {"state": "provided", "value": _text(session["highest_question"])}
+    if _text(session.get("asset_boundaries")):
+        payload["boundaries"] = {
+            "state": "provided",
+            "value": [
+                {
+                    "id": "boundary:asset:1",
+                    "effect": "limit",
+                    "statement": _text(session["asset_boundaries"]),
+                    "declared_by": base_actor_id,
+                    "applies_to": {"kind": "asset"},
+                    "exception_refs": [],
+                }
+            ],
+        }
+    rev_wv = _normalize_string_list(session.get("worldview"))
+    rev_vo = _normalize_string_list(session.get("value_order"))
+    if rev_wv or rev_vo:
+        existing_sd = [
+            sd for sd in (payload.get("shared_declarations") or [])
+            if isinstance(sd, dict) and sd.get("kind") not in (
+                ({"worldview"} if rev_wv else set()) | ({"value_order"} if rev_vo else set())
+            )
+        ]
+        if rev_wv:
+            existing_sd.append({
+                "id": "shared:worldview",
+                "kind": "worldview",
+                "name": "共同认识" if zh else "Worldview",
+                "subject": {"actor_ids": [base_actor_id], "statement": manifest.get("title") or base_asset_id},
+                "applies_to": {"kind": "asset"},
+                "value": rev_wv,
+            })
+        if rev_vo:
+            existing_sd.append({
+                "id": "shared:value-order",
+                "kind": "value_order",
+                "name": "取舍优先序" if zh else "Value Order",
+                "subject": {"actor_ids": [base_actor_id], "statement": manifest.get("title") or base_asset_id},
+                "applies_to": {"kind": "asset"},
+                "value": rev_vo,
+            })
+        payload["shared_declarations"] = existing_sd
+    if rev_tier >= 2:
+        clean_rels = normalize_relationships(session.get("relationships"), final_jid_set, tier=rev_tier)
+        if clean_rels:
+            payload["relationships"] = _authoring._compile_relationships(clean_rels, final_jid_set)
+        clean_secs = normalize_reading_sections(
+            session.get("reading_sections"),
+            final_jid_list,
+            tier=rev_tier,
+            lang=lang,
+        )
+        if clean_secs:
+            sec_exts, sec_order, sec_ordered_js = _authoring._compile_reading_sections(
+                clean_secs, final_judgments, lang
+            )
+            payload["judgments"] = sec_ordered_js
+            payload["reading_order"] = sec_order
+            non_sec_exts = [
+                ext for ext in (payload.get("extensions") or [])
+                if not (isinstance(ext, dict) and ext.get("definition") == "kdna.reading-sections/1")
+            ]
+            payload["extensions"] = non_sec_exts + sec_exts
+    # Sync per-judgment examples compiled via temp draft
+    comp_examples = comp_payload.get("examples") or []
+    if comp_examples:
+        existing_ex = [
+            ex for ex in (payload.get("examples") or [])
+            if isinstance(ex, dict)
+            and not any(r in compiled_by_id for r in (ex.get("judgment_refs") or []))
+        ]
+        valid_comp_ex = [
+            copy.deepcopy(ex) for ex in comp_examples
+            if isinstance(ex, dict)
+            and all(r in final_jid_set for r in (ex.get("judgment_refs") or []))
+        ]
+        payload["examples"] = existing_ex + valid_comp_ex
+
+    forms = [j.get("form") for j in payload["judgments"]]
     if all(f == "conclusion" for f in forms):
         payload["asset_capability"] = "asserted_answers"
     elif all(f == "rule" for f in forms):
@@ -4715,6 +5146,46 @@ def publish_session(
         "protected": is_protected,
         "published_at": _utc_now(),
     }
+
+    # Persistent local Master Vault (NEVER deleted after publish!):
+    # Archive offline audio/*.m4a, sources/* (with SHA-256, leaving originals untouched),
+    # and immutable releases/vX.Y.Z.draft.json for lossless future v0.1.0 -> v0.2.0 iterations!
+    vault_mgr = MasterVaultManager()
+    vault_uid = _text(session.get("vault_uid")) or derive_asset_uid(published_meta["asset_id"], draft_id)
+    release_draft_doc, _rw, _rerr = build_session_kdna_draft(
+        session,
+        include_pending_for_preview=False,
+        version_override=published_meta["version"],
+        now=now,
+    )
+    vault_mgr.ensure_vault(
+        vault_uid,
+        asset_id=published_meta["asset_id"],
+        title=_text(session.get("title")) or _text(entry.get("title")),
+        domain=_text(session.get("domain")),
+        language=_normalize_language(session.get("language")),
+        tier=session.get("tier") if session.get("tier") in (1, 2, 3) else 1,
+        draft_id=draft_id,
+        now=now,
+    )
+    try:
+        vault_mgr.archive_audio_from_dir(vault_uid, store.audio_dir(draft_id), now=now)
+    except ValueError:
+        pass
+    vault_mgr.archive_sources(vault_uid, session.get("materials") or [], now=now)
+    vault_rec = vault_mgr.record_release(
+        vault_uid,
+        version=published_meta["version"],
+        draft_doc=release_draft_doc,
+        asset_id=published_meta["asset_id"],
+        sha256=final_sha,
+        file_rel=entry.get("file"),
+        session=session,
+        now=now,
+    )
+    published_meta["vault_uid"] = vault_rec["asset_uid"]
+    published_meta["vault_dir"] = vault_rec["vault_dir"]
+    session["vault_uid"] = vault_rec["asset_uid"]
     session["published_asset"] = published_meta
     saved = store.save_session(session)
 
@@ -4736,6 +5207,9 @@ def publish_session(
         "sha256": final_sha,
         "file": entry.get("file"),
         "library_root": str(lib.root),
+        "vault_uid": vault_rec["asset_uid"],
+        "vault_dir": vault_rec["vault_dir"],
+        "release_draft_file": vault_rec.get("release_draft_file"),
         "entry": entry,
         "library_entry": entry,
         "diff": diff_obj,
@@ -4788,6 +5262,459 @@ def format_work_session_transcript(record: Any) -> Optional[dict[str, str]]:
     }
 
 
+# --------------------------------------------------------------------------- #
+# M2 Facade: Git/PR/ADR & Feedback Ingest, Map-Reduce, Stage A/B, Master Vault
+# --------------------------------------------------------------------------- #
+
+
+def ingest_git_materials(
+    store: CreationStudioStore,
+    draft_id: str,
+    repo_path: str | Path,
+    *,
+    include_commits: bool = True,
+    include_prs: bool = True,
+    include_adrs: bool = True,
+    max_commits: int = 40,
+) -> dict[str, Any]:
+    """Extract local Git Commits / PR Reviews / ADRs (read-only) and ingest into a Studio session."""
+    session = store.get_session(draft_id)
+    if session is None:
+        return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
+
+    extracted = extract_git_repo_corpus(
+        repo_path,
+        include_commits=include_commits,
+        include_prs=include_prs,
+        include_adrs=include_adrs,
+        max_commits=max_commits,
+    )
+    if not extracted.get("ok"):
+        return extracted
+
+    added: list[dict[str, Any]] = []
+    for item in extracted.get("items") or []:
+        if not _text(item.get("text")):
+            continue
+        mat = _append_material_to_session(
+            session,
+            title=_text(item.get("title")) or "Git corpus",
+            original_text=str(item["text"]),
+            origin=_text(item.get("origin")) or "git_commit",
+            ownership="works",
+            authority_rank=int(item.get("authority_rank") or 3),
+            local_path=_text(item.get("local_path")) or None,
+        )
+        added.append(mat)
+
+    if not added:
+        return {
+            "ok": False,
+            "code": "KDNA_STUDIO_NO_GIT_CORPUS",
+            "error": "no readable commits, PR notes, or ADR markdown files found in repository",
+        }
+    saved = store.save_session(session)
+    return {
+        "ok": True,
+        "repo_name": extracted.get("repo_name"),
+        "counts": extracted.get("counts"),
+        "materials": added,
+        "session": saved,
+    }
+
+
+def ingest_feedback_materials(
+    store: CreationStudioStore,
+    draft_id: str,
+    *,
+    proposal_ids: Optional[list[str]] = None,
+    asset_id: Optional[str] = None,
+) -> dict[str, Any]:
+    """Import persisted user corrections from ``kdna_feedback_loop.py`` as Rank 1 material units."""
+    session = store.get_session(draft_id)
+    if session is None:
+        return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
+
+    extracted = extract_feedback_history_corpus(
+        store.state_dir,
+        proposal_ids=proposal_ids,
+        asset_id=asset_id,
+    )
+    added: list[dict[str, Any]] = []
+    existing_digests = {_text(m.get("sha256")) for m in (session.get("materials") or []) if isinstance(m, dict)}
+    for item in extracted.get("items") or []:
+        body = _text(item.get("text"))
+        if not body:
+            continue
+        digest = _sha256_text(body)
+        if digest in existing_digests:
+            continue
+        mat = _append_material_to_session(
+            session,
+            title=_text(item.get("title")) or "现场纠偏",
+            original_text=body,
+            origin="feedback",
+            ownership="works",
+            authority_rank=AUTHORITY_RANK_FEEDBACK,
+        )
+        added.append(mat)
+        existing_digests.add(digest)
+
+    saved = store.save_session(session)
+    return {
+        "ok": True,
+        "imported_count": len(added),
+        "materials": added,
+        "session": saved,
+    }
+
+
+def run_studio_map_reduce(
+    store: CreationStudioStore,
+    draft_id: str,
+    *,
+    complete: Optional[Callable[..., Any]] = None,
+    model: str = "",
+    force: bool = False,
+) -> dict[str, Any]:
+    """Run or resume conditional on-device concurrent Map-Reduce over a Studio session's corpus."""
+    session = store.get_session(draft_id)
+    if session is None:
+        return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
+
+    vault_mgr = MasterVaultManager()
+    vault_uid = _text(session.get("vault_uid")) or derive_asset_uid(
+        _text((session.get("source_asset") or {}).get("asset_id")) or None,
+        draft_id,
+    )
+    session["vault_uid"] = vault_uid
+    res = run_map_reduce_corpus(
+        session,
+        vault=vault_mgr,
+        asset_uid=vault_uid,
+        complete=complete,
+        model=model,
+        parse_json_fn=parse_json_resilient,
+        force=force,
+    )
+    saved = store.save_session(session)
+    return {**res, "vault_uid": vault_uid, "session": saved}
+
+
+def generate_stage_a(
+    store: CreationStudioStore,
+    draft_id: str,
+    *,
+    complete: Optional[Callable[..., Any]] = None,
+    model: str = "",
+    force_map_reduce: bool = False,
+) -> dict[str, Any]:
+    """Generate Stage A Topic Blueprint (auto-running concurrent Map-Reduce if >12K chars or >=5 files)."""
+    session = store.get_session(draft_id)
+    if session is None:
+        return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
+
+    vault_mgr = MasterVaultManager()
+    vault_uid = _text(session.get("vault_uid")) or derive_asset_uid(
+        _text((session.get("source_asset") or {}).get("asset_id")) or None,
+        draft_id,
+    )
+    session["vault_uid"] = vault_uid
+
+    mr_trigger = should_run_map_reduce(session)
+    has_materials_no_judgments = bool(session.get("materials")) and not bool(session.get("judgments"))
+    mr_meta = run_map_reduce_corpus(
+        session,
+        vault=vault_mgr,
+        asset_uid=vault_uid,
+        complete=complete,
+        model=model,
+        parse_json_fn=parse_json_resilient,
+        force=bool(force_map_reduce or mr_trigger["should_run"] or has_materials_no_judgments),
+    )
+    bp = build_stage_a_blueprint(
+        session,
+        reduced_topics=mr_meta.get("topics") or [],
+        map_reduce_meta=mr_meta,
+    )
+    session["stage_a_blueprint"] = bp
+    session["stage"] = "stage_a"
+    session["tier"] = bp["selected_tier"]
+    saved = store.save_session(session)
+    return {
+        "ok": True,
+        "blueprint": bp,
+        "map_reduce": {
+            "ran": mr_meta.get("ran", False),
+            "total_claims": mr_meta.get("total_claims", 0),
+            "conflicts_resolved": mr_meta.get("conflicts_resolved", 0),
+            "resumed_material_count": mr_meta.get("resumed_material_count", 0),
+            "trigger": mr_meta.get("trigger"),
+        },
+        "vault_uid": vault_uid,
+        "session": saved,
+    }
+
+
+def patch_stage_a(
+    store: CreationStudioStore,
+    draft_id: str,
+    *,
+    topics: Optional[list[dict[str, Any]]] = None,
+    delete_topic_ids: Optional[list[str]] = None,
+    merge_topic_ids: Optional[list[str]] = None,
+    merged_focus: Optional[str] = None,
+    merged_stance: Optional[str] = None,
+    selected_tier: Optional[int] = None,
+    highest_question: Optional[str] = None,
+    asset_boundaries: Optional[str] = None,
+) -> dict[str, Any]:
+    """Edit, delete, or merge Stage A blueprint topics and Tier 1/2/3 setting."""
+    session = store.get_session(draft_id)
+    if session is None:
+        return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
+    current_bp = session.get("stage_a_blueprint")
+    if not isinstance(current_bp, dict):
+        current_bp = build_stage_a_blueprint(session)
+    updated_bp = apply_stage_a_patch(
+        current_bp,
+        topics=topics,
+        delete_topic_ids=delete_topic_ids,
+        merge_topic_ids=merge_topic_ids,
+        merged_focus=merged_focus,
+        merged_stance=merged_stance,
+        selected_tier=selected_tier,
+        highest_question=highest_question,
+        asset_boundaries=asset_boundaries,
+        lang=_normalize_language(session.get("language")),
+    )
+    session["stage_a_blueprint"] = updated_bp
+    if updated_bp.get("selected_tier") in (1, 2, 3):
+        session["tier"] = int(updated_bp["selected_tier"])
+    if _text(updated_bp.get("highest_question")):
+        session["highest_question"] = _text(updated_bp["highest_question"])
+    if updated_bp.get("asset_boundaries") is not None:
+        session["asset_boundaries"] = _text(updated_bp.get("asset_boundaries"))
+    saved = store.save_session(session)
+    return {"ok": True, "blueprint": updated_bp, "session": saved}
+
+
+def lock_stage_a(
+    store: CreationStudioStore,
+    draft_id: str,
+    *,
+    complete: Optional[Callable[..., Any]] = None,
+    model: str = "",
+    auto_ready_clear: bool = True,
+) -> dict[str, Any]:
+    """Lock Stage A blueprint -> expand into full judgments + Tier-aware 0.6.0 graph -> run Stage B triage."""
+    session = store.get_session(draft_id)
+    if session is None:
+        return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
+    expand_locked_stage_a_into_session(
+        session,
+        complete=complete,
+        model=model,
+        parse_json_fn=parse_json_resilient,
+    )
+    vault_uid = _text(session.get("vault_uid"))
+    raw_claims = MasterVaultManager().read_raw_claims(vault_uid) if vault_uid else []
+    triage = compute_stage_b_triage(
+        session,
+        build_draft_fn=build_session_kdna_draft,
+        raw_claims=raw_claims,
+        auto_ready_clear=auto_ready_clear,
+    )
+    saved = store.save_session(session)
+    return {
+        "ok": True,
+        "blueprint": saved.get("stage_a_blueprint"),
+        "triage": triage,
+        "session": saved,
+    }
+
+
+def run_stage_b_triage(
+    store: CreationStudioStore,
+    draft_id: str,
+    *,
+    auto_ready_clear: bool = True,
+) -> dict[str, Any]:
+    """Run Stage B 100% quote check + CLI 0.47.5 validate-input & validate --system + exception split."""
+    session = store.get_session(draft_id)
+    if session is None:
+        return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
+    vault_uid = _text(session.get("vault_uid"))
+    raw_claims = MasterVaultManager().read_raw_claims(vault_uid) if vault_uid else []
+    triage = compute_stage_b_triage(
+        session,
+        build_draft_fn=build_session_kdna_draft,
+        raw_claims=raw_claims,
+        auto_ready_clear=auto_ready_clear,
+    )
+    session["stage"] = "stage_b"
+    saved = store.save_session(session)
+    return {"ok": True, "triage": triage, "session": saved}
+
+
+def update_session_graph(
+    store: CreationStudioStore,
+    draft_id: str,
+    *,
+    tier: Optional[int] = None,
+    highest_question: Optional[str] = None,
+    asset_boundaries: Optional[str] = None,
+    worldview: Optional[list[str]] = None,
+    value_order: Optional[list[str]] = None,
+    relationships: Optional[list[dict[str, Any]]] = None,
+    reading_sections: Optional[list[dict[str, Any]]] = None,
+) -> dict[str, Any]:
+    """Directly edit hybrid-graph structure (Tier 1/2/3, worldview, value_order, relationships, sections)."""
+    session = store.get_session(draft_id)
+    if session is None:
+        return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
+    cur_tier = int(tier) if tier in (1, 2, 3) else int(session.get("tier") or 1)
+    session["tier"] = cur_tier
+    if highest_question is not None:
+        session["highest_question"] = _text(highest_question)[:300]
+    if asset_boundaries is not None:
+        session["asset_boundaries"] = _text(asset_boundaries)[:800]
+    if worldview is not None:
+        session["worldview"] = _normalize_string_list(worldview)[:8]
+    if value_order is not None:
+        session["value_order"] = _normalize_string_list(value_order)[:8]
+
+    active_jids = [
+        str(j.get("id"))
+        for j in (session.get("judgments") or [])
+        if isinstance(j, dict) and j.get("adoption") != "set_aside" and _text(j.get("id"))
+    ]
+    active_jid_set = set(active_jids)
+    lang = _normalize_language(session.get("language"))
+
+    if cur_tier <= 1:
+        # Enforce Tier 1 restraint cleanly when user downgrades back to Tier 1
+        session["relationships"] = []
+        session["reading_sections"] = []
+    else:
+        if relationships is not None:
+            session["relationships"] = normalize_relationships(relationships, active_jid_set, tier=cur_tier)
+        if reading_sections is not None:
+            session["reading_sections"] = normalize_reading_sections(
+                reading_sections, active_jids, tier=cur_tier, lang=lang
+            )
+
+    saved = store.save_session(session)
+    return {"ok": True, "session": saved}
+
+
+def iterate_from_vault(
+    store: CreationStudioStore,
+    asset_uid: str,
+    *,
+    library: Optional[KdnaLibrary] = None,
+    source_passphrase: Optional[str] = None,
+) -> dict[str, Any]:
+    """One-click load a persistent Master Vault into a fresh Studio revision session (v0.1.0 -> v0.2.0)."""
+    vault_mgr = MasterVaultManager()
+    proj = vault_mgr.read_project(asset_uid)
+    if not proj:
+        return {
+            "ok": False,
+            "code": "KDNA_STUDIO_VAULT_NOT_FOUND",
+            "error": f"Master Vault '{asset_uid}' was not found",
+        }
+    asset_id = _text(proj.get("asset_id"))
+    lib = library or KdnaLibrary()
+    if asset_id and lib.entry(asset_id, _text(proj.get("current_version")) or None).get("ok"):
+        res = create_studio_session(
+            store,
+            starting_path="revise_or_derive",
+            epistemic_mode="works",
+            title=_text(proj.get("title")),
+            domain=_text(proj.get("domain")),
+            language=_text(proj.get("language")) or "zh",
+            source_asset_id=asset_id,
+            source_asset_version=_text(proj.get("current_version")) or None,
+            source_passphrase=source_passphrase,
+            revision_mode="revise",
+            library=lib,
+        )
+        return res
+
+    # Fallback: reconstruct directly from latest release draft + archived vault sources/audio if library entry absent
+    res = create_studio_session(
+        store,
+        starting_path="materials",
+        epistemic_mode="works",
+        title=_text(proj.get("title")),
+        domain=_text(proj.get("domain")),
+        language=_text(proj.get("language")) or "zh",
+        library=lib,
+    )
+    if not res.get("ok"):
+        return res
+    session = res["session"]
+    draft_id = session["draft_id"]
+    session["vault_uid"] = proj["asset_uid"]
+    session["tier"] = int(proj.get("tier") or 1)
+    struct = proj.get("structure") if isinstance(proj.get("structure"), dict) else {}
+    for k in ("highest_question", "asset_boundaries", "worldview", "value_order", "relationships", "reading_sections", "keywords", "summary"):
+        if struct.get(k):
+            session[k] = copy.deepcopy(struct[k])
+    rel_draft = vault_mgr.read_release_draft(asset_uid)
+    if isinstance(rel_draft, dict):
+        for j in rel_draft.get("judgments") or []:
+            if isinstance(j, dict) and _text(j.get("statement")):
+                session["judgments"].append({
+                    "id": _text(j.get("id")) or f"j:{len(session['judgments']) + 1}",
+                    "focus": _text(j.get("focus")),
+                    "statement": _text(j.get("statement")),
+                    "form": _text(j.get("form")) or "conclusion",
+                    "answer_kind": _text(j.get("answer_kind")) or "guidance",
+                    "method": j.get("method") or "other",
+                    "reasons": _normalize_string_list(j.get("reasons")),
+                    "applies_when": _text(j.get("applies_when")),
+                    "boundaries": _text(j.get("boundaries")),
+                    "exceptions": _normalize_exceptions_arg(j.get("exceptions")),
+                    "misuse": _normalize_string_list(j.get("misuse")),
+                    "source_refs": _normalize_string_list(j.get("source_refs")),
+                    "quotes": [],
+                    "quote_verified": True,
+                    "adoption": "personal",
+                    "origin": "source_asset",
+                })
+    for am in vault_mgr.load_archived_materials(asset_uid):
+        if _text(am.get("original_text")):
+            _append_material_to_session(
+                session,
+                title=_text(am.get("title")) or _text(am.get("unit_id")),
+                original_text=str(am["original_text"]),
+                origin=_text(am.get("origin")) or "paste",
+                ownership=_text(am.get("ownership")) or "works",
+                uri=_text(am.get("uri")) or None,
+                authority_rank=int(am.get("authority_rank") or 3),
+                local_path=_text(am.get("original_path")) or None,
+            )
+    vault_mgr.restore_audio_to_dir(asset_uid, store.audio_dir(draft_id))
+    for vh in proj.get("voice_history") or []:
+        if isinstance(vh, dict) and _text(vh.get("audio_id")) and _text(vh.get("text")):
+            aid_clip = _text(vh["audio_id"])
+            session["messages"].append(
+                _new_message(
+                    "user",
+                    _text(vh["text"]),
+                    kind="voice",
+                    raw_text=_text(vh.get("raw_text")) or _text(vh["text"]),
+                    audio_id=aid_clip,
+                    audio_url=f"/v1/kdna/studio/sessions/{draft_id}/audio/{aid_clip}",
+                    audio_duration_ms=vh.get("audio_duration_ms"),
+                )
+            )
+    saved = store.save_session(session)
+    return {"ok": True, "session": saved}
+
+
 __all__ = [
     "ADOPTION_STATES",
     "ASR_POLISH_MAX_RATIO",
@@ -4813,14 +5740,23 @@ __all__ = [
     "extract_text_from_bytes",
     "extract_text_from_file",
     "format_work_session_transcript",
+    "generate_stage_a",
     "guard_asr_polish",
+    "ingest_feedback_materials",
+    "ingest_git_materials",
     "ingest_material",
     "is_online_licensed_entry",
+    "iterate_from_vault",
+    "lock_stage_a",
     "parse_json_resilient",
+    "patch_stage_a",
     "polish_asr_transcript",
     "publish_session",
     "restore_message_raw_text",
+    "run_stage_b_triage",
+    "run_studio_map_reduce",
     "sanitize_public_query",
+    "update_session_graph",
     "update_studio_judgment",
     "verify_quotes",
 ]

@@ -11,16 +11,26 @@ import type {
   StudioDraftSession,
   StudioDraftSummary,
   StudioJudgment,
+  StudioJudgmentExample,
+  StudioMasterVaultSummary,
   StudioMaterialItem,
   StudioMessage,
   StudioPreviewDiagnostic,
   StudioProbeCoverage,
   StudioPublishedAsset,
   StudioQuestionCard,
+  StudioReadingSection,
+  StudioRelationship,
+  StudioRelationshipKind,
   StudioResearchPlan,
   StudioSourceAssetRef,
   StudioSourceRecord,
+  StudioStageABlueprint,
+  StudioStageATopic,
+  StudioStageBTriage,
+  StudioStageBTriageItem,
   StudioToolEvent,
+  StudioTriageReason,
 } from "./KdnaStudioTypes";
 
 export interface StartingPathMeta {
@@ -361,12 +371,44 @@ export function normalizeQuestionCard(raw: unknown): StudioQuestionCard | null {
   };
 }
 
+function normalizeTier(raw: unknown): 1 | 2 | 3 {
+  if (raw === 2 || raw === "2") return 2;
+  if (raw === 3 || raw === "3") return 3;
+  return 1;
+}
+
+function normalizeExample(raw: unknown): StudioJudgmentExample | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const summary = asString(r.summary).trim();
+  const context = asString(r.context).trim();
+  const application = asString(r.application).trim();
+  const result = asString(r.result).trim();
+  if (!summary || !context || !application || !result) return null;
+  const input = asString(r.input).trim();
+  return { summary, context, ...(input ? { input } : {}), application, result };
+}
+
+function normalizeTriageReasons(raw: unknown): StudioTriageReason[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((item) => ({
+      code: asString(item.code, "review"),
+      label: asString(item.label || item.message || item.code),
+    }))
+    .filter((item) => Boolean(item.label));
+}
+
 export function normalizeJudgment(raw: unknown, index = 0): StudioJudgment {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const quotes = asStringArray(r.quotes);
   if (!quotes.length && typeof r.source_quote === "string" && r.source_quote.trim()) {
     quotes.push(r.source_quote.trim());
   }
+  const example = normalizeExample(r.example);
+  const fabricatedQuotes = asStringArray(r.fabricated_quotes);
+  const triageReasons = normalizeTriageReasons(r.triage_reasons);
   return {
     id: asString(r.id || r.judgment_id, `judgment-${index + 1}`),
     focus: asString(r.focus || r.question).trim(),
@@ -379,9 +421,16 @@ export function normalizeJudgment(raw: unknown, index = 0): StudioJudgment {
     boundaries: asString(r.boundaries).trim(),
     exceptions: asStringArray(r.exceptions),
     misuse: asStringArray(r.misuse),
+    ...(example ? { example } : {}),
     source_refs: asStringArray(r.source_refs),
     quotes,
     quote_verified: Boolean(r.quote_verified),
+    ...(fabricatedQuotes.length ? { fabricated_quotes: fabricatedQuotes } : {}),
+    ...(typeof r.authority_rank === "number" ? { authority_rank: r.authority_rank } : {}),
+    ...(r.has_conflict ? { has_conflict: true } : {}),
+    ...(asString(r.conflict_summary).trim() ? { conflict_summary: asString(r.conflict_summary).trim() } : {}),
+    ...(asString(r.triage_bucket).trim() ? { triage_bucket: asString(r.triage_bucket).trim() } : {}),
+    ...(triageReasons.length ? { triage_reasons: triageReasons } : {}),
     adoption: normalizeAdoption(r.adoption),
     origin: asString(r.origin).trim() || undefined,
     untouched_from_source: Boolean(r.untouched_from_source),
@@ -392,9 +441,12 @@ export function normalizeMaterial(raw: unknown, index = 0): StudioMaterialItem {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   return {
     material_id: asString(r.material_id || r.id, `mat-${index + 1}`),
+    unit_id: asString(r.unit_id).trim() || undefined,
     title: asString(r.title || r.filename || r.uri, `Material ${index + 1}`),
     origin: asString(r.origin, "paste"),
     ownership: r.ownership === "research" ? "research" : "works",
+    authority_rank: typeof r.authority_rank === "number" ? r.authority_rank : undefined,
+    authority_label: asString(r.authority_label).trim() || undefined,
     sha256: asString(r.sha256).trim() || undefined,
     char_count: typeof r.char_count === "number" ? r.char_count : undefined,
     chunk_count: typeof r.chunk_count === "number" ? r.chunk_count : undefined,
@@ -641,6 +693,158 @@ export function normalizeDiagnostics(raw: unknown): StudioPreviewDiagnostic[] {
   return out;
 }
 
+function normalizeRelationships(raw: unknown): StudioRelationship[] {
+  if (!Array.isArray(raw)) return [];
+  const validKinds: StudioRelationshipKind[] = ["support", "qualify", "conflict", "complement"];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((item, idx) => {
+      const k = asString(item.kind, "qualify") as StudioRelationshipKind;
+      return {
+        id: asString(item.id, `rel:${idx + 1}`),
+        kind: validKinds.includes(k) ? k : "qualify",
+        from: asString(item.from || item.from_id).trim(),
+        to: asString(item.to || item.to_id).trim(),
+        statement: asString(item.statement).trim(),
+      };
+    })
+    .filter((rel) => Boolean(rel.from && rel.to && rel.from !== rel.to));
+}
+
+function normalizeReadingSections(raw: unknown): StudioReadingSection[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((item, idx) => ({
+      id: asString(item.id, `sec:${idx + 1}`),
+      number: asString(item.number).trim() || undefined,
+      title: asString(item.title, `Section ${idx + 1}`),
+      range: asString(item.range).trim() || undefined,
+      judgments: asStringArray(item.judgments ?? item.judgment_ids),
+    }))
+    .filter((sec) => Boolean(sec.title));
+}
+
+export function normalizeStageABlueprint(raw: unknown): StudioStageABlueprint | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const rawTopics = Array.isArray(r.topics) ? r.topics : [];
+  const topics: StudioStageATopic[] = rawTopics
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((item, idx) => ({
+      topic_id: asString(item.topic_id, `topic-${idx + 1}`),
+      judgment_id: asString(item.judgment_id).trim() || null,
+      focus: asString(item.focus),
+      stance: asString(item.stance),
+      form: asString(item.form).trim() || undefined,
+      applies_when: asString(item.applies_when).trim() || undefined,
+      boundaries: asString(item.boundaries).trim() || undefined,
+      exceptions: Array.isArray(item.exceptions) ? item.exceptions : [],
+      misuse: asStringArray(item.misuse),
+      source_refs: asStringArray(item.source_refs),
+      source_count: typeof item.source_count === "number" ? item.source_count : asStringArray(item.source_refs).length,
+      quotes: asStringArray(item.quotes),
+      highest_rank: typeof item.highest_rank === "number" ? item.highest_rank : 3,
+      authority_label: asString(item.authority_label).trim() || undefined,
+      has_conflict: Boolean(item.has_conflict),
+      conflict_summary: asString(item.conflict_summary).trim() || undefined,
+      missing_brake: Boolean(item.missing_brake),
+      section_title: asString(item.section_title).trim() || undefined,
+    }))
+    .filter((t) => Boolean(t.focus || t.stance));
+  return {
+    status: asString(r.status, "draft"),
+    recommended_tier: normalizeTier(r.recommended_tier),
+    selected_tier: normalizeTier(r.selected_tier ?? r.recommended_tier),
+    tier_rationale: asString(r.tier_rationale),
+    highest_question: asString(r.highest_question),
+    asset_boundaries: asString(r.asset_boundaries),
+    map_reduce_used: Boolean(r.map_reduce_used),
+    raw_claims_count: typeof r.raw_claims_count === "number" ? r.raw_claims_count : 0,
+    conflicts_resolved: typeof r.conflicts_resolved === "number" ? r.conflicts_resolved : 0,
+    topics,
+  };
+}
+
+export function normalizeStageBTriage(raw: unknown): StudioStageBTriage | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const mapItem = (item: unknown, idx: number): StudioStageBTriageItem | null => {
+    if (!item || typeof item !== "object") return null;
+    const rec = item as Record<string, unknown>;
+    const judgment_id = asString(rec.judgment_id || rec.id).trim();
+    if (!judgment_id) return null;
+    return {
+      judgment_id,
+      focus: asString(rec.focus, `judgment-${idx + 1}`),
+      statement: asString(rec.statement),
+      authority_rank: typeof rec.authority_rank === "number" ? rec.authority_rank : 2,
+      quote_verified: rec.quote_verified !== false,
+      fabricated_quotes: asStringArray(rec.fabricated_quotes),
+      reasons: normalizeTriageReasons(rec.reasons),
+      adoption: normalizeAdoption(rec.adoption),
+    };
+  };
+  const needs_decision = (Array.isArray(r.needs_decision) ? r.needs_decision : [])
+    .map(mapItem)
+    .filter((x): x is StudioStageBTriageItem => Boolean(x));
+  const ready_to_review = (Array.isArray(r.ready_to_review) ? r.ready_to_review : [])
+    .map(mapItem)
+    .filter((x): x is StudioStageBTriageItem => Boolean(x));
+  const qa = (r.quote_audit && typeof r.quote_audit === "object" ? r.quote_audit : {}) as Record<string, unknown>;
+  const vi = (r.cli_validate_input && typeof r.cli_validate_input === "object" ? r.cli_validate_input : {}) as Record<string, unknown>;
+  const vs = (r.cli_validate_system && typeof r.cli_validate_system === "object" ? r.cli_validate_system : {}) as Record<string, unknown>;
+  return {
+    needs_decision,
+    ready_to_review,
+    needs_decision_count: typeof r.needs_decision_count === "number" ? r.needs_decision_count : needs_decision.length,
+    ready_to_review_count: typeof r.ready_to_review_count === "number" ? r.ready_to_review_count : ready_to_review.length,
+    quote_audit: {
+      total_quotes: typeof qa.total_quotes === "number" ? qa.total_quotes : 0,
+      verified_quotes: typeof qa.verified_quotes === "number" ? qa.verified_quotes : 0,
+      rejected_quotes: typeof qa.rejected_quotes === "number" ? qa.rejected_quotes : 0,
+      all_verified: qa.all_verified !== false,
+    },
+    cli_validate_input: {
+      ok: typeof vi.ok === "boolean" ? vi.ok : null,
+      available: Boolean(vi.available),
+      advisories: Array.isArray(vi.advisories) ? (vi.advisories as Array<{ code?: string; path?: string; message?: string }>) : [],
+      diagnostics: Array.isArray(vi.diagnostics) ? (vi.diagnostics as Array<{ code?: string; path?: string; field?: string; message?: string }>) : [],
+    },
+    cli_validate_system: {
+      ok: typeof vs.ok === "boolean" ? vs.ok : null,
+      status: asString(vs.status).trim() || null,
+      available: Boolean(vs.available),
+      warnings: Array.isArray(vs.warnings) ? (vs.warnings as Array<{ code?: string; message?: string }>) : [],
+      checks: Array.isArray(vs.checks) ? (vs.checks as Array<Record<string, unknown>>) : [],
+      diagnostics: Array.isArray(vs.diagnostics) ? (vs.diagnostics as Array<{ code?: string; message?: string }>) : [],
+    },
+    tier: normalizeTier(r.tier),
+  };
+}
+
+export function normalizeMasterVaultSummary(raw: unknown): StudioMasterVaultSummary | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const asset_uid = asString(r.asset_uid).trim();
+  if (!asset_uid) return null;
+  return {
+    asset_uid,
+    asset_id: asString(r.asset_id).trim() || null,
+    title: asString(r.title, asset_uid),
+    domain: asString(r.domain).trim() || undefined,
+    language: asString(r.language).trim() || undefined,
+    tier: normalizeTier(r.tier),
+    current_version: asString(r.current_version).trim() || null,
+    vault_dir: asString(r.vault_dir).trim() || undefined,
+    audio_count: typeof r.audio_count === "number" ? r.audio_count : 0,
+    source_count: typeof r.source_count === "number" ? r.source_count : 0,
+    release_count: typeof r.release_count === "number" ? r.release_count : 0,
+    raw_claims_count: typeof r.raw_claims_count === "number" ? r.raw_claims_count : 0,
+    updated_at: asString(r.updated_at).trim() || undefined,
+  };
+}
+
 export function normalizeStudioSession(raw: unknown): StudioDraftSession {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const starting_path = normalizePath(r.starting_path);
@@ -715,6 +919,15 @@ export function normalizeStudioSession(raw: unknown): StudioDraftSession {
     keywords: asStringArray(r.keywords),
     worldview: asStringArray(r.worldview),
     value_order: asStringArray(r.value_order),
+    tier: normalizeTier(r.tier),
+    highest_question: asString(r.highest_question),
+    asset_boundaries: asString(r.asset_boundaries),
+    relationships: normalizeRelationships(r.relationships),
+    reading_sections: normalizeReadingSections(r.reading_sections),
+    stage: asString(r.stage, "interview"),
+    stage_a_blueprint: normalizeStageABlueprint(r.stage_a_blueprint),
+    stage_b_triage: normalizeStageBTriage(r.stage_b_triage),
+    vault_uid: asString(r.vault_uid).trim() || null,
     creator:
       r.creator && typeof r.creator === "object"
         ? (r.creator as { id?: string; name?: string; kind?: string })

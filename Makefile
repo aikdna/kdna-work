@@ -61,6 +61,9 @@ lint:
 	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_mcp.py
 	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_draft.py
 	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_creation_studio.py
+	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_studio_vault.py
+	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_studio_corpus.py
+	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_studio_graph.py
 	cd kdna-work && $(PYTHON) -m py_compile coworker/server/creation_studio_routes.py
 	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_signals.py
 	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_injection.py

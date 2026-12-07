@@ -896,4 +896,340 @@ describe("KdnaStudio Split-Pane Creation & Revision Studio", () => {
     expect(card.textContent).toContain("我写下的");
     expect(card.textContent).not.toContain("AI 整理");
   });
+
+  it("M2: executes Stage A blueprint generate/merge/re-interview/lock -> Stage B exception-first triage & Tier 2 hybrid graph", async () => {
+    const initial = makeSession({ tier: 1, judgments: [] });
+    const stageABlueprint = {
+      status: "draft",
+      recommended_tier: 2 as const,
+      selected_tier: 2 as const,
+      tier_rationale: "包含跨议题冲突，建议 Tier 2。",
+      highest_question: "核心发布如何在速度与安全间裁决？",
+      asset_boundaries: "适用于线上核心服务。",
+      map_reduce_used: true,
+      raw_claims_count: 14,
+      conflicts_resolved: 2,
+      topics: [
+        {
+          topic_id: "topic-1",
+          focus: "核心发布是否必须先灰度？",
+          stance: "核心改动必须先走 5% 金丝雀灰度 15 分钟。",
+          source_refs: ["src-1", "src-2"],
+          source_count: 2,
+          quotes: ["核心改动必须先走 5% 金丝雀"],
+          highest_rank: 1,
+          has_conflict: true,
+          conflict_summary: "已按 Rank 1 > Rank 4 采纳新立场",
+          missing_brake: false,
+        },
+        {
+          topic_id: "topic-2",
+          focus: "企业版折扣底线怎么守？",
+          stance: "企业版必须坚持年付绝不打折。",
+          source_refs: ["src-2"],
+          source_count: 1,
+          quotes: [],
+          highest_rank: 3,
+          has_conflict: false,
+          missing_brake: true,
+        },
+      ],
+    };
+
+    const lockedSession: StudioDraftSession = {
+      ...initial,
+      tier: 2,
+      stage: "stage_b",
+      highest_question: "核心发布如何在速度与安全间裁决？",
+      asset_boundaries: "适用于线上核心服务。",
+      worldview: ["稳定性的底线是可控爆炸半径"],
+      value_order: ["止血与数据安全", "交付速度"],
+      relationships: [
+        {
+          id: "rel:1:qualify",
+          kind: "qualify",
+          from: "j:canary",
+          to: "j:discount",
+          statement: "灰度底线约束了发布节奏承诺。",
+        },
+      ],
+      reading_sections: [
+        { id: "sec:1", title: "核心发布与底线", judgments: ["j:canary", "j:discount"] },
+      ],
+      stage_a_blueprint: { ...stageABlueprint, status: "locked" },
+      stage_b_triage: {
+        needs_decision: [
+          {
+            judgment_id: "j:discount",
+            focus: "企业版折扣底线怎么守？",
+            statement: "企业版必须坚持年付绝不打折。",
+            authority_rank: 3,
+            quote_verified: false,
+            fabricated_quotes: ["幻觉编造的原话"],
+            reasons: [{ code: "unverified_quote", label: "已拦截 1 条未在原语料中找到的引文" }],
+            adoption: "pending",
+          },
+        ],
+        ready_to_review: [
+          {
+            judgment_id: "j:canary",
+            focus: "核心发布是否必须先灰度？",
+            statement: "核心改动必须先走 5% 金丝雀灰度 15 分钟。",
+            authority_rank: 1,
+            quote_verified: true,
+            fabricated_quotes: [],
+            reasons: [],
+            adoption: "personal",
+          },
+        ],
+        needs_decision_count: 1,
+        ready_to_review_count: 1,
+        quote_audit: { total_quotes: 2, verified_quotes: 1, rejected_quotes: 1, all_verified: false },
+        cli_validate_input: {
+          ok: true,
+          available: true,
+          advisories: [{ code: "unbounded_absolutism", path: "judgments[1]", message: "建议补充例外" }],
+          diagnostics: [],
+        },
+        cli_validate_system: { ok: true, status: "clean", available: true, warnings: [], checks: [], diagnostics: [] },
+        tier: 2,
+      },
+      judgments: [
+        {
+          id: "j:discount",
+          focus: "企业版折扣底线怎么守？",
+          statement: "企业版必须坚持年付绝不打折。",
+          reasons: [],
+          applies_when: "企业客户报价",
+          boundaries: "",
+          exceptions: [],
+          misuse: [],
+          source_refs: ["src-2"],
+          quotes: [],
+          quote_verified: false,
+          fabricated_quotes: ["幻觉编造的原话"],
+          authority_rank: 3,
+          triage_bucket: "needs_decision",
+          triage_reasons: [{ code: "unverified_quote", label: "已拦截 1 条未在原语料中找到的引文" }],
+          adoption: "pending",
+        },
+        {
+          id: "j:canary",
+          focus: "核心发布是否必须先灰度？",
+          statement: "核心改动必须先走 5% 金丝雀灰度 15 分钟。",
+          reasons: ["锁死爆炸半径"],
+          applies_when: "常规版本发布",
+          boundaries: "P0 止血热修除外",
+          exceptions: [],
+          misuse: [],
+          source_refs: ["src-1"],
+          quotes: ["核心改动必须先走 5% 金丝雀"],
+          quote_verified: true,
+          authority_rank: 1,
+          triage_bucket: "ready_to_review",
+          triage_reasons: [],
+          adoption: "personal",
+        },
+      ],
+    };
+
+    const mergePayloads: Array<Record<string, unknown>> = [];
+    const graphPayloads: Array<Record<string, unknown>> = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const u = String(url);
+        const method = (init?.method || "GET").toUpperCase();
+        const body = init?.body && typeof init.body === "string" ? JSON.parse(init.body) : {};
+        if (u.includes("/stage-a/generate") && method === "POST") {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              blueprint: stageABlueprint,
+              session: { ...initial, tier: 2, stage: "stage_a", stage_a_blueprint: stageABlueprint },
+            }),
+          };
+        }
+        if (u.endsWith("/stage-a") && method === "PATCH") {
+          mergePayloads.push(body);
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              blueprint: stageABlueprint,
+              session: { ...initial, tier: 2, stage: "stage_a", stage_a_blueprint: stageABlueprint },
+            }),
+          };
+        }
+        if (u.includes("/stage-a/lock") && method === "POST") {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              blueprint: lockedSession.stage_a_blueprint,
+              triage: lockedSession.stage_b_triage,
+              session: lockedSession,
+            }),
+          };
+        }
+        if (u.endsWith("/graph") && method === "PATCH") {
+          graphPayloads.push(body);
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              session: {
+                ...lockedSession,
+                tier: body.tier ?? lockedSession.tier,
+                relationships: body.relationships ?? lockedSession.relationships,
+              },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true, session: lockedSession }) };
+      }),
+    );
+
+    render(<StatefulStudio initial={initial} />);
+
+    // 1. Switch to Stage A tab & generate blueprint
+    fireEvent.click(screen.getByTestId("kdna-tab-stage-a"));
+    fireEvent.click(screen.getByTestId("kdna-stage-a-generate-btn"));
+    expect(await screen.findByTestId("kdna-stage-a-mr-badge")).toBeTruthy();
+    expect(screen.getByTestId("kdna-stage-a-topic-topic-1")).toBeTruthy();
+
+    // 2. Select 2 topics -> Merge button appears and submits PATCH /stage-a
+    fireEvent.click(screen.getByTestId("kdna-stage-a-select-topic-1"));
+    fireEvent.click(screen.getByTestId("kdna-stage-a-select-topic-2"));
+    fireEvent.click(screen.getByTestId("kdna-stage-a-merge-btn"));
+    await waitFor(() => expect(mergePayloads).toHaveLength(1));
+    expect(mergePayloads[0]).toMatchObject({ merge_topic_ids: ["topic-1", "topic-2"] });
+
+    // 3. Re-interview single topic prefills composer
+    fireEvent.click(screen.getByTestId("kdna-stage-a-reinterview-topic-1"));
+    const composer = screen.getByTestId("kdna-studio-composer-input") as HTMLTextAreaElement;
+    expect(composer.value).toContain("核心发布是否必须先灰度");
+
+    // 4. Lock Stage A -> switches to Stage B exception-first triage!
+    fireEvent.click(screen.getByTestId("kdna-stage-a-lock-btn"));
+    expect(await screen.findByTestId("kdna-triage-needs-decision")).toBeTruthy();
+    expect(screen.getByTestId("kdna-triage-ready")).toBeTruthy();
+    expect(screen.getByTestId("kdna-stage-b-quote-pill").textContent).toContain("已拦截 1");
+    expect(screen.getByTestId("kdna-stage-b-advisories")).toBeTruthy();
+    expect(screen.getByTestId("kdna-triage-reasons-j:discount").textContent).toContain("未在原语料中找到");
+
+    // 5. Tier 2 Hybrid Graph editor is visible; switching to Tier 1 enforces Tier 1 restraint view
+    expect(screen.getByTestId("kdna-graph-tier23-editor")).toBeTruthy();
+    expect(screen.getByTestId("kdna-rel-row-rel:1:qualify")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("kdna-graph-tier-1"));
+    expect(await screen.findByTestId("kdna-graph-tier1-restraint")).toBeTruthy();
+    expect(graphPayloads[0]).toMatchObject({ tier: 1 });
+  });
+
+  it("M2: ingests local Git/PR/ADR and Rank 1 feedback corrections from the Materials Drawer", async () => {
+    const initial = makeSession();
+    const gitCalls: Array<Record<string, unknown>> = [];
+    let feedbackCalled = 0;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const u = String(url);
+        const method = (init?.method || "GET").toUpperCase();
+        const body = init?.body && typeof init.body === "string" ? JSON.parse(init.body) : {};
+        if (u.endsWith("/materials/git") && method === "POST") {
+          gitCalls.push(body);
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              counts: { commits: 3, prs: 1, adrs: 2 },
+              materials: [
+                {
+                  material_id: "m-git-1",
+                  title: "ADR 0001 Local First",
+                  origin: "git_adr",
+                  ownership: "works",
+                  authority_rank: 2,
+                },
+              ],
+              session: {
+                ...initial,
+                materials: [
+                  {
+                    material_id: "m-git-1",
+                    title: "ADR 0001 Local First",
+                    origin: "git_adr",
+                    ownership: "works",
+                    authority_rank: 2,
+                  },
+                ],
+              },
+            }),
+          };
+        }
+        if (u.endsWith("/materials/feedback") && method === "POST") {
+          feedbackCalled += 1;
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              imported_count: 1,
+              materials: [
+                {
+                  material_id: "m-fb-1",
+                  title: "现场纠偏 · 缓存策略",
+                  origin: "feedback",
+                  ownership: "works",
+                  authority_rank: 1,
+                },
+              ],
+              session: {
+                ...initial,
+                materials: [
+                  {
+                    material_id: "m-git-1",
+                    title: "ADR 0001 Local First",
+                    origin: "git_adr",
+                    ownership: "works",
+                    authority_rank: 2,
+                  },
+                  {
+                    material_id: "m-fb-1",
+                    title: "现场纠偏 · 缓存策略",
+                    origin: "feedback",
+                    ownership: "works",
+                    authority_rank: 1,
+                  },
+                ],
+              },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true, session: initial }) };
+      }),
+    );
+
+    render(<StatefulStudio initial={initial} />);
+    fireEvent.click(screen.getByTestId("kdna-inline-materials-btn"));
+    expect(await screen.findByTestId("kdna-materials")).toBeTruthy();
+
+    // Git / PR / ADR ingest tab
+    fireEvent.click(screen.getByTestId("kdna-material-tab-git"));
+    fireEvent.change(screen.getByTestId("kdna-material-payload-input"), {
+      target: { value: "/tmp/example-repo" },
+    });
+    fireEvent.click(screen.getByTestId("kdna-material-add-btn"));
+    await waitFor(() => expect(gitCalls).toHaveLength(1));
+    expect(gitCalls[0]).toMatchObject({ repo_path: "/tmp/example-repo" });
+    expect(await screen.findByTestId("kdna-material-row-m-git-1")).toBeTruthy();
+
+    // Rank 1 feedback 1-click import
+    fireEvent.click(screen.getByTestId("kdna-material-import-feedback"));
+    await waitFor(() => expect(feedbackCalled).toBe(1));
+    const fbRow = await screen.findByTestId("kdna-material-row-m-fb-1");
+    expect(fbRow.textContent).toContain("Rank 1");
+  });
 });

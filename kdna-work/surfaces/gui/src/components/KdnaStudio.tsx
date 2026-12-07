@@ -7,6 +7,8 @@ import {
   authorizeStudioResearch,
   deleteStudioMaterial,
   getStudioSession,
+  ingestStudioFeedbackMaterials,
+  ingestStudioGitMaterials,
   patchStudioJudgment,
   patchStudioSession,
   previewStudioKdna,
@@ -31,6 +33,7 @@ import type { ReaderSource } from "../kdna-reader-core";
 import { Icon } from "./Icon";
 import { KdnaReaderHost } from "./KdnaEmbeddedReader";
 import { KdnaRealSavePanel } from "./KdnaRealSavePanel";
+import { HybridGraphPanel, StageABlueprintPane, StageBTriageHeader } from "./KdnaStudioStagePanels";
 import { PageAction, PageActions } from "./PageShell";
 import {
   computeAdoptionStats,
@@ -48,14 +51,15 @@ import type {
   StudioMessage,
   StudioPreviewDiagnostic,
   StudioPublishResult,
+  StudioStageATopic,
   StudioToolEvent,
   StudioVoiceTurnInput,
 } from "./KdnaStudioTypes";
 
-type RightTab = "draft" | "preview";
+type RightTab = "stage_a" | "draft" | "preview";
 type SideOverlay = "none" | "materials" | "save";
 type JudgmentFilter = "all" | "adopted" | "pending" | "set_aside";
-type MaterialInputTab = "paste" | "local_paths" | "obsidian" | "feishu" | "web";
+type MaterialInputTab = "paste" | "local_paths" | "git" | "obsidian" | "feishu" | "web";
 
 type JudgmentEditorState = {
   id: string;
@@ -878,6 +882,24 @@ export function KdnaStudio({
     setMaterialBusy(true);
     setMaterialNotice(null);
     try {
+      if (materialTab === "git") {
+        const gitRes = await ingestStudioGitMaterials(session.draft_id, { repo_path: raw });
+        if (!gitRes.ok) {
+          setMaterialNotice({ tone: "error", text: gitRes.error || t("kdnaStudio.materialAddFailed") });
+          return;
+        }
+        if (gitRes.session) onSessionChange(gitRes.session);
+        setMaterialPayload("");
+        setMaterialNotice({
+          tone: "ok",
+          text: t("kdnaStudio.gitIngestedOk", {
+            commits: gitRes.counts?.commits || 0,
+            prs: gitRes.counts?.prs || 0,
+            adrs: gitRes.counts?.adrs || 0,
+          }),
+        });
+        return;
+      }
       const obsidianLines = parseLinesList(raw);
       const res = await addStudioMaterial(session.draft_id, {
         origin: materialTab,
@@ -914,6 +936,33 @@ export function KdnaStudio({
     } finally {
       setMaterialBusy(false);
     }
+  };
+
+  const handleImportFeedback = async () => {
+    if (materialBusy) return;
+    setMaterialBusy(true);
+    setMaterialNotice(null);
+    try {
+      const res = await ingestStudioFeedbackMaterials(session.draft_id);
+      if (!res.ok) {
+        setMaterialNotice({ tone: "error", text: res.error || t("kdnaStudio.materialAddFailed") });
+        return;
+      }
+      if (res.session) onSessionChange(res.session);
+      setMaterialNotice({
+        tone: "ok",
+        text: t("kdnaStudio.feedbackImportedOk", { count: res.imported_count || 0 }),
+      });
+    } finally {
+      setMaterialBusy(false);
+    }
+  };
+
+  const handleReinterviewTopic = (topic: StudioStageATopic) => {
+    if (topic.judgment_id) setFocusedJudgmentId(topic.judgment_id);
+    setComposerText(t("kdnaStudio.stageAReinterviewPrompt", { focus: topic.focus }));
+    setMobilePane("conversation");
+    composerInputRef.current?.focus();
   };
 
   const handleRemoveMaterial = async (materialId: string) => {
@@ -1494,6 +1543,7 @@ export function KdnaStudio({
                   [
                     ["paste", "kdnaStudio.tabPaste"],
                     ["local_paths", "kdnaStudio.tabPaths"],
+                    ["git", "kdnaStudio.tabGit"],
                     ["obsidian", "kdnaStudio.tabObsidian"],
                     ["feishu", "kdnaStudio.tabFeishu"],
                     ["web", "kdnaStudio.tabUrl"],
@@ -1513,6 +1563,19 @@ export function KdnaStudio({
                     {t(labelKey)}
                   </button>
                 ))}
+              </div>
+
+              <div className="kdna-material-quick-actions">
+                <button
+                  type="button"
+                  className="kdna-studio-ghost-btn"
+                  disabled={materialBusy}
+                  onClick={() => void handleImportFeedback()}
+                  data-testid="kdna-material-import-feedback"
+                >
+                  <Icon name="shield" size={14} />
+                  <span>{t("kdnaStudio.importFeedbackRank1")}</span>
+                </button>
               </div>
 
               <form className="kdna-studio-material-form" onSubmit={(e) => void handleAddStructuredMaterial(e)}>
@@ -1537,11 +1600,13 @@ export function KdnaStudio({
                       ? "kdnaStudio.pasteLongPlaceholder"
                       : materialTab === "local_paths"
                         ? "kdnaStudio.pathsPlaceholder"
-                        : materialTab === "obsidian"
-                          ? "kdnaStudio.obsidianPlaceholder"
-                          : materialTab === "feishu"
-                            ? "kdnaStudio.feishuPlaceholder"
-                            : "kdnaStudio.urlPlaceholder",
+                        : materialTab === "git"
+                          ? "kdnaStudio.gitRepoPlaceholder"
+                          : materialTab === "obsidian"
+                            ? "kdnaStudio.obsidianPlaceholder"
+                            : materialTab === "feishu"
+                              ? "kdnaStudio.feishuPlaceholder"
+                              : "kdnaStudio.urlPlaceholder",
                   )}
                   data-testid="kdna-material-payload-input"
                 />
@@ -1576,10 +1641,15 @@ export function KdnaStudio({
                 ) : (
                   session.materials.map((mat) => (
                     <div className="kdna-studio-material-row" key={mat.material_id} data-testid={`kdna-material-row-${mat.material_id}`}>
-                      <Icon name={mat.origin === "web" ? "globe" : "file"} size={18} />
+                      <Icon name={mat.origin === "web" ? "globe" : mat.origin.startsWith("git_") ? "code" : "file"} size={18} />
                       <span>
                         <strong>{mat.title}</strong>
                         <small>
+                          {typeof mat.authority_rank === "number" && (
+                            <span className="kdna-rank-badge" data-rank={mat.authority_rank}>
+                              {t("kdnaStudio.rankBadge", { rank: mat.authority_rank })}
+                            </span>
+                          )}{" "}
                           {mat.ownership === "research"
                             ? t("kdnaStudio.ownershipResearch")
                             : t("kdnaStudio.ownershipWorks")}
@@ -1602,9 +1672,22 @@ export function KdnaStudio({
               </div>
             </section>
           ) : (
-            /* Main 2-Tab Right Pane: Draft & Review | Live 3D & Reader Preview */
+            /* Main 3-Tab Right Pane: Stage A Blueprint | Stage B Review & Graph | Live 3D Preview */
             <div className="kdna-studio-right-shell">
               <div className="kdna-studio-right-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === "stage_a"}
+                  onClick={() => setRightTab("stage_a")}
+                  data-testid="kdna-tab-stage-a"
+                >
+                  <Icon name="sparkle" size={14} />
+                  <span>{t("kdnaStudio.paneStageA")}</span>
+                  {session.stage_a_blueprint?.topics.length ? (
+                    <span className="kdna-tab-count">{session.stage_a_blueprint.topics.length}</span>
+                  ) : null}
+                </button>
                 <button
                   type="button"
                   role="tab"
@@ -1628,7 +1711,14 @@ export function KdnaStudio({
                 </button>
               </div>
 
-              {rightTab === "draft" ? (
+              {rightTab === "stage_a" ? (
+                <StageABlueprintPane
+                  session={session}
+                  onSessionChange={onSessionChange}
+                  onLockSuccess={() => setRightTab("draft")}
+                  onReinterviewTopic={handleReinterviewTopic}
+                />
+              ) : rightTab === "draft" ? (
                 <>
                   <div className="kdna-studio-right-scroll hairline-scroll" data-testid="kdna-draft-review-pane">
                     {/* Editable Title & Summary */}
@@ -1654,6 +1744,10 @@ export function KdnaStudio({
                         data-testid="kdna-draft-summary-input"
                       />
                     </div>
+
+                    {/* Stage B Verification Strip & Tier-Aware 0.6.0 Hybrid Graph Structure */}
+                    <StageBTriageHeader session={session} onSessionChange={onSessionChange} />
+                    <HybridGraphPanel session={session} onSessionChange={onSessionChange} />
 
                     {/* Filter & Manual Add toolbar */}
                     <div className="kdna-judgment-toolbar">
@@ -1801,23 +1895,49 @@ export function KdnaStudio({
                         </button>
                       </div>
                     ) : (
-                      <div className="kdna-judgment-cards" data-testid="kdna-judgment-list">
-                        {filteredJudgments.map((j) => {
+                      (() => {
+                        const hasTriageSplit =
+                          Boolean(session.stage_b_triage) ||
+                          filteredJudgments.some(
+                            (j) => j.triage_bucket === "needs_decision" || j.triage_bucket === "ready_to_review",
+                          );
+                        const needsDecisionList = hasTriageSplit
+                          ? filteredJudgments.filter((j) => j.triage_bucket === "needs_decision")
+                          : [];
+                        const readyList = hasTriageSplit
+                          ? filteredJudgments.filter((j) => j.triage_bucket !== "needs_decision")
+                          : filteredJudgments;
+
+                        const renderJudgmentCard = (j: StudioJudgment) => {
                           const isAdopted = j.adoption === "personal" || j.adoption === "research";
                           const isSetAside = j.adoption === "set_aside";
+                          const isNeedsDecision = j.triage_bucket === "needs_decision";
                           const busy = updatingJudgmentId === j.id;
                           return (
                             <article
                               key={j.id}
-                              className={`kdna-judgment-card${isAdopted ? " is-adopted" : ""}${isSetAside ? " is-set-aside" : ""}`}
+                              className={`kdna-judgment-card${isAdopted ? " is-adopted" : ""}${isSetAside ? " is-set-aside" : ""}${isNeedsDecision ? " is-needs-decision" : ""}`}
                               data-testid={`kdna-judgment-card-${j.id}`}
                               data-adoption={j.adoption}
+                              data-triage-bucket={j.triage_bucket || undefined}
                             >
                               <header className="kdna-judgment-card-head">
                                 <h3 className="kdna-judgment-focus">{j.focus || j.id}</h3>
                                 <div className="kdna-judgment-badges">
+                                  {typeof j.authority_rank === "number" && (
+                                    <span className="kdna-rank-badge" data-rank={j.authority_rank}>
+                                      {t("kdnaStudio.rankBadge", { rank: j.authority_rank })}
+                                    </span>
+                                  )}
                                   <span className="kdna-origin-badge">{t(originLabelKey(j.origin))}</span>
-                                  {j.quote_verified ? (
+                                  {j.fabricated_quotes && j.fabricated_quotes.length > 0 ? (
+                                    <span
+                                      className="kdna-quote-badge is-unverified"
+                                      data-testid={`kdna-quote-unverified-${j.id}`}
+                                    >
+                                      {t("kdnaStudio.quoteRejectedBadge", { count: j.fabricated_quotes.length })}
+                                    </span>
+                                  ) : j.quote_verified ? (
                                     <span
                                       className="kdna-quote-badge is-verified"
                                       data-testid={`kdna-quote-verified-${j.id}`}
@@ -1835,6 +1955,14 @@ export function KdnaStudio({
                                 </div>
                               </header>
 
+                              {j.triage_reasons && j.triage_reasons.length > 0 && (
+                                <ul className="kdna-triage-reasons" data-testid={`kdna-triage-reasons-${j.id}`}>
+                                  {j.triage_reasons.map((r, rIdx) => (
+                                    <li key={`${r.code}-${rIdx}`}>{r.label}</li>
+                                  ))}
+                                </ul>
+                              )}
+
                               <p className="kdna-judgment-statement">{j.statement}</p>
 
                               {(j.method ||
@@ -1843,6 +1971,7 @@ export function KdnaStudio({
                                 j.boundaries ||
                                 j.exceptions.length > 0 ||
                                 j.misuse.length > 0 ||
+                                j.example ||
                                 j.source_refs.length > 0 ||
                                 j.quotes.length > 0) && (
                                 <details className="kdna-judgment-details">
@@ -1882,6 +2011,14 @@ export function KdnaStudio({
                                       <div>
                                         <dt>{t("kdnaStudio.misuseLabel")}</dt>
                                         <dd>{j.misuse.join("；")}</dd>
+                                      </div>
+                                    )}
+                                    {j.example && (
+                                      <div>
+                                        <dt>{t("kdnaStudio.exampleLabel")}</dt>
+                                        <dd>
+                                          {j.example.summary} — {j.example.result}
+                                        </dd>
                                       </div>
                                     )}
                                     {j.source_refs.length > 0 && (
@@ -1951,8 +2088,45 @@ export function KdnaStudio({
                               </footer>
                             </article>
                           );
-                        })}
-                      </div>
+                        };
+
+                        return (
+                          <div className="kdna-judgment-cards" data-testid="kdna-judgment-list">
+                            {hasTriageSplit ? (
+                              <>
+                                {needsDecisionList.length > 0 && (
+                                  <section
+                                    className="kdna-triage-group is-needs-decision"
+                                    data-testid="kdna-triage-needs-decision"
+                                  >
+                                    <h4 className="kdna-triage-group-heading">
+                                      {t("kdnaStudio.triageNeedsDecisionTitle", {
+                                        count: needsDecisionList.length,
+                                      })}
+                                    </h4>
+                                    {needsDecisionList.map(renderJudgmentCard)}
+                                  </section>
+                                )}
+                                {readyList.length > 0 && (
+                                  <section
+                                    className="kdna-triage-group is-ready"
+                                    data-testid="kdna-triage-ready"
+                                  >
+                                    <h4 className="kdna-triage-group-heading">
+                                      {t("kdnaStudio.triageReadyTitle", {
+                                        count: readyList.length,
+                                      })}
+                                    </h4>
+                                    {readyList.map(renderJudgmentCard)}
+                                  </section>
+                                )}
+                              </>
+                            ) : (
+                              filteredJudgments.map(renderJudgmentCard)
+                            )}
+                          </div>
+                        );
+                      })()
                     )}
                   </div>
 

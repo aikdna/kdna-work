@@ -48,6 +48,10 @@ import {
   createStudioSession,
   deleteStudioSession,
   getStudioSession,
+  ingestStudioFeedbackMaterials,
+  ingestStudioGitMaterials,
+  iterateStudioMasterVault,
+  listStudioMasterVaults,
   listStudioSessions,
   uploadStudioMaterialFiles,
 } from "../api/creationStudio";
@@ -68,6 +72,7 @@ import type {
   StudioDocument,
   StudioDraftSession,
   StudioDraftSummary,
+  StudioMasterVaultSummary,
 } from "./KdnaStudioTypes";
 import { KdnaPersonalSavePanel } from "./KdnaPersonalSavePanel";
 import { nextPersonalVersion, protectedEntry } from "./KdnaPersonalCopy";
@@ -116,7 +121,7 @@ type FragmentedNote = {
   createdAt: string;
 };
 
-type EntryMaterialTab = "paste" | "local_paths" | "obsidian" | "feishu" | "web";
+type EntryMaterialTab = "paste" | "local_paths" | "git" | "obsidian" | "feishu" | "web";
 
 const NOTES_STORAGE_KEY = "kdna-work:fragmented-notes";
 
@@ -235,6 +240,7 @@ export function KdnaWorkspace({
   const [entryFiles, setEntryFiles] = useState<File[]>([]);
   const [entryMaterialTab, setEntryMaterialTab] = useState<EntryMaterialTab>("paste");
   const [entryMaterialExtra, setEntryMaterialExtra] = useState("");
+  const [entryIncludeFeedback, setEntryIncludeFeedback] = useState(false);
   const [entryResearchUrls, setEntryResearchUrls] = useState("");
   const [entryResearchQueries, setEntryResearchQueries] = useState("");
   const [entryDragOver, setEntryDragOver] = useState(false);
@@ -246,8 +252,9 @@ export function KdnaWorkspace({
   const [workSessionsLoading, setWorkSessionsLoading] = useState(false);
   const [selectedWorkSessionIds, setSelectedWorkSessionIds] = useState<string[]>([]);
 
-  // Revise / Derive library picker state (`revise_or_derive` path)
+  // Revise / Derive library picker & persistent Master Vault state (`revise_or_derive` path)
   const [editableLibraryAssets, setEditableLibraryAssets] = useState<LibraryAssetEntry[]>([]);
+  const [masterVaults, setMasterVaults] = useState<StudioMasterVaultSummary[]>([]);
   const [reviseMode, setReviseMode] = useState<"revise" | "derive">("revise");
   const [reviseSearch, setReviseSearch] = useState("");
   const [revisePassphrase, setRevisePassphrase] = useState("");
@@ -304,13 +311,16 @@ export function KdnaWorkspace({
 
   const loadLibraryCatalogForPicker = useCallback(async () => {
     try {
-      const [pubRes, protRes] = await Promise.all([
+      const [pubRes, protRes, vaultsRes] = await Promise.all([
         libraryAssets().catch(() => ({ ok: false, assets: [] as LibraryAssetEntry[] })),
         libraryPersonalAssets().catch(() => ({ ok: false, assets: [] as LibraryAssetEntry[] })),
+        listStudioMasterVaults().catch(() => ({ ok: false, vaults: [] as StudioMasterVaultSummary[] })),
       ]);
       setEditableLibraryAssets([...(pubRes.assets || []), ...(protRes.assets || [])]);
+      setMasterVaults(vaultsRes.vaults || []);
     } catch {
       setEditableLibraryAssets([]);
+      setMasterVaults([]);
     }
   }, []);
 
@@ -1006,27 +1016,38 @@ export function KdnaWorkspace({
           if (uploaded.ok && uploaded.session) currentSession = uploaded.session;
         }
 
-        // Ingest optional pasted text / local folder / code repo paths / Obsidian / Feishu / URL
+        // Ingest optional pasted text / local folder / Git repo / Obsidian / Feishu / URL
         const extra = entryMaterialExtra.trim();
         if (useMaterials && extra) {
-          const lines = parseLinesList(extra);
-          const added = await addStudioMaterial(currentSession.draft_id, {
-            origin: entryMaterialTab,
-            ownership: entryMaterialTab === "web" ? "research" : entryOwnership,
-            ...(entryMaterialTab === "paste" ? { text: extra, content: extra } : {}),
-            ...(entryMaterialTab === "local_paths" ? { local_paths: lines } : {}),
-            ...(entryMaterialTab === "obsidian"
-              ? {
-                  obsidian: {
-                    vault: lines[0] || extra,
-                    ...(lines.length > 1 ? { paths: lines.slice(1) } : {}),
-                  },
-                }
-              : {}),
-            ...(entryMaterialTab === "feishu" ? { feishu: { doc: extra } } : {}),
-            ...(entryMaterialTab === "web" ? { urls: parsePublicHttpsUrls(extra).valid } : {}),
-          });
-          if (added.ok && added.session) currentSession = added.session;
+          if (entryMaterialTab === "git") {
+            const gitRes = await ingestStudioGitMaterials(currentSession.draft_id, { repo_path: extra });
+            if (gitRes.ok && gitRes.session) currentSession = gitRes.session;
+          } else {
+            const lines = parseLinesList(extra);
+            const added = await addStudioMaterial(currentSession.draft_id, {
+              origin: entryMaterialTab,
+              ownership: entryMaterialTab === "web" ? "research" : entryOwnership,
+              ...(entryMaterialTab === "paste" ? { text: extra, content: extra } : {}),
+              ...(entryMaterialTab === "local_paths" ? { local_paths: lines } : {}),
+              ...(entryMaterialTab === "obsidian"
+                ? {
+                    obsidian: {
+                      vault: lines[0] || extra,
+                      ...(lines.length > 1 ? { paths: lines.slice(1) } : {}),
+                    },
+                  }
+                : {}),
+              ...(entryMaterialTab === "feishu" ? { feishu: { doc: extra } } : {}),
+              ...(entryMaterialTab === "web" ? { urls: parsePublicHttpsUrls(extra).valid } : {}),
+            });
+            if (added.ok && added.session) currentSession = added.session;
+          }
+        }
+
+        // Optional Rank 1 historical feedback import
+        if (useMaterials && entryIncludeFeedback) {
+          const fbRes = await ingestStudioFeedbackMaterials(currentSession.draft_id);
+          if (fbRes.ok && fbRes.session) currentSession = fbRes.session;
         }
 
         // Pre-populate research plan draft URLs & queries locally for the K05 Authorization Gate
@@ -1695,6 +1716,57 @@ export function KdnaWorkspace({
                   </p>
                 )}
 
+                {masterVaults.length > 0 && (
+                  <div className="kdna-revise-group" data-testid="kdna-vault-list">
+                    <h3>{t("kdnaStudio.masterVaultsTitle")}</h3>
+                    <p className="kdna-entry-sub">{t("kdnaStudio.masterVaultsHint")}</p>
+                    {masterVaults.map((vault) => (
+                      <div key={vault.asset_uid} className="kdna-revise-asset-row is-recommended">
+                        <div>
+                          <strong>{vault.title || vault.asset_uid}</strong>
+                          <small>
+                            {vault.current_version ? `v${vault.current_version} · ` : ""}
+                            {t("kdnaStudio.masterVaultStats", {
+                              audio: vault.audio_count,
+                              sources: vault.source_count,
+                              releases: vault.release_count,
+                            })}
+                          </small>
+                        </div>
+                        <button
+                          type="button"
+                          className="kdna-studio-primary"
+                          disabled={entryBusy}
+                          onClick={() => {
+                            void (async () => {
+                              setEntryError("");
+                              setEntryBusy(true);
+                              try {
+                                const res = await iterateStudioMasterVault(vault.asset_uid, {
+                                  ...(revisePassphrase.trim() ? { source_passphrase: revisePassphrase.trim() } : {}),
+                                });
+                                if (!res.ok || !res.session) {
+                                  setEntryError(res.error || t("kdnaStudio.createFailed"));
+                                  return;
+                                }
+                                setActiveStudioSession(res.session);
+                                setView("studio");
+                                void refreshDraftSummaries();
+                              } finally {
+                                setEntryBusy(false);
+                              }
+                            })();
+                          }}
+                          data-testid={`kdna-vault-iterate-${vault.asset_uid}`}
+                        >
+                          {t("kdnaStudio.masterVaultIterateCta")}
+                          <Icon name="chevronRight" size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {libraryMatches.sameDomain.length > 0 && (
                   <div className="kdna-revise-group" data-testid="kdna-revise-same-domain">
                     <h3>{t("kdnaStudio.revisePrioritizedTitle")}</h3>
@@ -1960,6 +2032,7 @@ export function KdnaWorkspace({
                         [
                           ["paste", "kdnaStudio.tabPaste"],
                           ["local_paths", "kdnaStudio.tabPaths"],
+                          ["git", "kdnaStudio.tabGit"],
                           ["obsidian", "kdnaStudio.tabObsidian"],
                           ["feishu", "kdnaStudio.tabFeishu"],
                           ["web", "kdnaStudio.tabUrl"],
@@ -1971,6 +2044,7 @@ export function KdnaWorkspace({
                           role="tab"
                           aria-selected={entryMaterialTab === tabId}
                           onClick={() => setEntryMaterialTab(tabId)}
+                          data-testid={`kdna-entry-material-tab-${tabId}`}
                         >
                           {t(labelKey)}
                         </button>
@@ -1986,14 +2060,25 @@ export function KdnaWorkspace({
                           ? "kdnaStudio.pasteLongPlaceholder"
                           : entryMaterialTab === "local_paths"
                             ? "kdnaStudio.pathsPlaceholder"
-                            : entryMaterialTab === "obsidian"
-                              ? "kdnaStudio.obsidianPlaceholder"
-                              : entryMaterialTab === "feishu"
-                                ? "kdnaStudio.feishuPlaceholder"
-                                : "kdnaStudio.urlPlaceholder",
+                            : entryMaterialTab === "git"
+                              ? "kdnaStudio.gitRepoPlaceholder"
+                              : entryMaterialTab === "obsidian"
+                                ? "kdnaStudio.obsidianPlaceholder"
+                                : entryMaterialTab === "feishu"
+                                  ? "kdnaStudio.feishuPlaceholder"
+                                  : "kdnaStudio.urlPlaceholder",
                       )}
                       data-testid="kdna-entry-material-extra"
                     />
+                    <label className="kdna-entry-feedback-check">
+                      <input
+                        type="checkbox"
+                        checked={entryIncludeFeedback}
+                        onChange={(e) => setEntryIncludeFeedback(e.target.checked)}
+                        data-testid="kdna-entry-include-feedback"
+                      />
+                      <span>{t("kdnaStudio.importFeedbackRank1")}</span>
+                    </label>
                   </div>
                 )}
 

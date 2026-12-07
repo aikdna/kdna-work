@@ -81,9 +81,10 @@ PINNED_CLI_JS = (
 
 
 @pytest.fixture(autouse=True)
-def _bind_pinned_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+def _bind_pinned_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert PINNED_CLI_JS.is_file(), f"pinned CLI 0.47.1 missing at {PINNED_CLI_JS}"
     monkeypatch.setenv(kdna_native.ENV_CLI_JS, str(PINNED_CLI_JS))
+    monkeypatch.setenv("COWORKER_KDNA_WORKSPACES_DIR", str(tmp_path / "kdna-workspaces"))
 
 
 def _make_minimal_pdf_bytes(text: str) -> bytes:

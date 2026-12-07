@@ -119,7 +119,11 @@ export type MaterialOrigin =
   | "asset"
   | "work_session"
   | "local_paths"
-  | "notes";
+  | "notes"
+  | "git_commit"
+  | "git_pr"
+  | "git_adr"
+  | "feedback";
 
 export type JudgmentAdoption = "pending" | "personal" | "research" | "set_aside";
 
@@ -149,9 +153,12 @@ export type CreationStudioSeed = {
 
 export type StudioMaterialItem = {
   material_id: string;
+  unit_id?: string;
   title: string;
   origin: MaterialOrigin | string;
   ownership: MaterialOwnership;
+  authority_rank?: 1 | 2 | 3 | 4 | number;
+  authority_label?: string;
   sha256?: string;
   char_count?: number;
   chunk_count?: number;
@@ -275,6 +282,126 @@ export type StudioMessage = {
   created_at?: string;
 };
 
+export type StudioJudgmentExample = {
+  summary: string;
+  context: string;
+  input?: string;
+  application: string;
+  result: string;
+};
+
+export type StudioTriageReason = {
+  code: string;
+  label: string;
+};
+
+export type StudioRelationshipKind = "support" | "qualify" | "conflict" | "complement";
+
+export type StudioRelationship = {
+  id: string;
+  kind: StudioRelationshipKind;
+  from: string;
+  to: string;
+  statement: string;
+};
+
+export type StudioReadingSection = {
+  id: string;
+  number?: string;
+  title: string;
+  range?: string;
+  judgments: string[];
+};
+
+export type StudioStageATopic = {
+  topic_id: string;
+  judgment_id?: string | null;
+  focus: string;
+  stance: string;
+  form?: "rule" | "conclusion" | string;
+  applies_when?: string;
+  boundaries?: string;
+  exceptions?: Array<Record<string, unknown> | string>;
+  misuse?: string[];
+  source_refs: string[];
+  source_count: number;
+  quotes: string[];
+  highest_rank: number;
+  authority_label?: string;
+  has_conflict: boolean;
+  conflict_summary?: string;
+  missing_brake: boolean;
+  section_title?: string;
+};
+
+export type StudioStageABlueprint = {
+  status: "draft" | "locked" | string;
+  recommended_tier: 1 | 2 | 3;
+  selected_tier: 1 | 2 | 3;
+  tier_rationale: string;
+  highest_question: string;
+  asset_boundaries: string;
+  map_reduce_used: boolean;
+  raw_claims_count: number;
+  conflicts_resolved: number;
+  topics: StudioStageATopic[];
+};
+
+export type StudioStageBTriageItem = {
+  judgment_id: string;
+  focus: string;
+  statement: string;
+  authority_rank: number;
+  quote_verified: boolean;
+  fabricated_quotes: string[];
+  reasons: StudioTriageReason[];
+  adoption: JudgmentAdoption;
+};
+
+export type StudioStageBTriage = {
+  needs_decision: StudioStageBTriageItem[];
+  ready_to_review: StudioStageBTriageItem[];
+  needs_decision_count: number;
+  ready_to_review_count: number;
+  quote_audit: {
+    total_quotes: number;
+    verified_quotes: number;
+    rejected_quotes: number;
+    all_verified: boolean;
+  };
+  cli_validate_input: {
+    ok: boolean | null;
+    available: boolean;
+    advisories: Array<{ code?: string; path?: string; message?: string }>;
+    diagnostics: Array<{ code?: string; path?: string; field?: string; message?: string }>;
+  };
+  cli_validate_system: {
+    ok: boolean | null;
+    status?: string | null;
+    available: boolean;
+    warnings: Array<{ code?: string; message?: string }>;
+    checks: Array<Record<string, unknown>>;
+    diagnostics: Array<{ code?: string; message?: string }>;
+  };
+  tier: 1 | 2 | 3;
+};
+
+export type StudioMasterVaultSummary = {
+  asset_uid: string;
+  asset_id?: string | null;
+  title: string;
+  domain?: string;
+  language?: string;
+  tier: 1 | 2 | 3;
+  current_version?: string | null;
+  vault_dir?: string;
+  audio_count: number;
+  source_count: number;
+  release_count: number;
+  raw_claims_count: number;
+  updated_at?: string;
+};
+
 export type StudioJudgment = {
   id: string;
   focus: string;
@@ -287,9 +414,16 @@ export type StudioJudgment = {
   boundaries: string;
   exceptions: string[];
   misuse: string[];
+  example?: StudioJudgmentExample | null;
   source_refs: string[];
   quotes: string[];
   quote_verified: boolean;
+  fabricated_quotes?: string[];
+  authority_rank?: number;
+  has_conflict?: boolean;
+  conflict_summary?: string;
+  triage_bucket?: "needs_decision" | "ready_to_review" | string;
+  triage_reasons?: StudioTriageReason[];
   adoption: JudgmentAdoption;
   origin?: string;
   untouched_from_source?: boolean;
@@ -356,6 +490,15 @@ export type StudioDraftSession = {
   keywords: string[];
   worldview: string[];
   value_order: string[];
+  tier?: 1 | 2 | 3;
+  highest_question?: string;
+  asset_boundaries?: string;
+  relationships?: StudioRelationship[];
+  reading_sections?: StudioReadingSection[];
+  stage?: "interview" | "stage_a" | "stage_b" | string;
+  stage_a_blueprint?: StudioStageABlueprint | null;
+  stage_b_triage?: StudioStageBTriage | null;
+  vault_uid?: string | null;
   creator?: { id?: string; name?: string; kind?: string } | null;
   materials: StudioMaterialItem[];
   sources: StudioSourceRecord[];
@@ -398,6 +541,8 @@ export type StudioPublishResult = {
   sha256?: string;
   file?: string;
   library_root?: string;
+  vault_uid?: string;
+  vault_dir?: string;
   entry?: LibraryAssetEntry;
   library_entry?: LibraryAssetEntry;
   diff?: unknown;

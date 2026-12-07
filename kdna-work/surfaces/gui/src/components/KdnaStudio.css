@@ -624,3 +624,354 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+
+
+/* ── M2: Stage A Blueprint, Stage B Exception-First Triage, Hybrid Graph & Rank Badges ── */
+.kdna-material-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.kdna-entry-feedback-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 0.82rem;
+  color: var(--ink);
+  cursor: pointer;
+}
+.kdna-rank-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--muted);
+}
+.kdna-rank-badge[data-rank="1"] {
+  border-color: var(--accent);
+  background: var(--accent-soft, rgba(59, 130, 246, 0.14));
+  color: var(--accent);
+}
+.kdna-rank-badge[data-rank="2"] {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+  color: #10b981;
+}
+.kdna-stage-pill,
+.kdna-ok-pill,
+.kdna-warn-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--muted);
+}
+.kdna-ok-pill {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+  color: #10b981;
+}
+.kdna-warn-pill {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.14);
+  color: #f59e0b;
+}
+.kdna-stage-a-panel {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 14px 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.kdna-stage-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.kdna-stage-banner h3 {
+  margin: 0 0 4px;
+  font-size: 0.92rem;
+  color: var(--ink);
+}
+.kdna-stage-banner p {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.kdna-stage-tier-box {
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.kdna-stage-tier-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+}
+.kdna-tier-switcher {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.kdna-tier-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.kdna-tier-btn strong {
+  font-size: 0.78rem;
+}
+.kdna-tier-btn small {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.kdna-tier-btn.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft, rgba(59, 130, 246, 0.12));
+}
+.kdna-stage-rationale {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.kdna-stage-meta-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+.kdna-stage-topic-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.kdna-stage-topic-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.kdna-stage-topic-card {
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kdna-stage-topic-card.is-selected {
+  border-color: var(--accent);
+}
+.kdna-stage-topic-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.kdna-stage-topic-check {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.86rem;
+  color: var(--ink);
+  cursor: pointer;
+}
+.kdna-stage-topic-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.kdna-stage-topic-stance {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--ink);
+}
+.kdna-stage-topic-conflict {
+  margin: 0;
+  font-size: 0.76rem;
+  color: #f59e0b;
+}
+.kdna-stage-topic-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.kdna-stage-topic-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kdna-stage-a-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 6px;
+}
+.kdna-stage-b-verification {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kdna-stage-b-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.kdna-stage-b-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.kdna-stage-b-advisories summary {
+  font-size: 0.76rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+.kdna-stage-b-advisories ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.kdna-triage-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.kdna-triage-group-heading {
+  margin: 4px 0 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.kdna-triage-group.is-needs-decision .kdna-triage-group-heading {
+  color: #f59e0b;
+}
+.kdna-judgment-card.is-needs-decision {
+  border-color: rgba(245, 158, 11, 0.55);
+}
+.kdna-triage-reasons {
+  margin: 0;
+  padding: 6px 10px 6px 22px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.1);
+  color: #f59e0b;
+  font-size: 0.76rem;
+}
+.kdna-graph-structure {
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  padding: 8px 12px;
+}
+.kdna-graph-structure > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+.kdna-graph-body {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.kdna-graph-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kdna-graph-rels h4,
+.kdna-graph-sections h4 {
+  margin: 0 0 6px;
+  font-size: 0.8rem;
+  color: var(--ink);
+}
+.kdna-graph-rel-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  margin-bottom: 6px;
+}
+.kdna-graph-rel-text {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.76rem;
+}
+.kdna-graph-rel-text small {
+  color: var(--muted);
+}
+.kdna-graph-rel-add {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.kdna-graph-rel-add input {
+  grid-column: 1 / span 2;
+}
+.kdna-graph-sections ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.78rem;
+}
+.kdna-graph-sections li {
+  display: flex;
+  flex-direction: column;
+}
+.kdna-graph-sections small {
+  color: var(--muted);
+}

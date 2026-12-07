@@ -30,12 +30,22 @@ from ..kdna_creation_studio import (
     create_studio_session,
     delete_material,
     format_work_session_transcript,
+    generate_stage_a,
+    ingest_feedback_materials,
+    ingest_git_materials,
     ingest_material,
+    iterate_from_vault,
+    lock_stage_a,
+    patch_stage_a,
     publish_session,
     restore_message_raw_text,
+    run_stage_b_triage,
+    run_studio_map_reduce,
+    update_session_graph,
     update_studio_judgment,
     verify_quotes,
 )
+from ..kdna_studio_vault import MasterVaultManager
 from ..secrets import state_dir as default_state_dir
 from ..tools.kdna_library import KdnaLibrary
 
@@ -857,6 +867,183 @@ def register_creation_studio_routes(
             "session": session,
             "imported_sessions": imported,
         }
+
+    # ------------------------------------------------------------------ #
+    # M2: Git/PR/ADR & Feedback Ingest, Map-Reduce, Stage A/B, Master Vault
+    # ------------------------------------------------------------------ #
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/materials/git")
+    async def studio_ingest_git(draft_id: str, body: dict[str, Any]) -> Any:
+        body = body or {}
+        repo_path = _text(body.get("repo_path") or body.get("repoPath"))
+        if not repo_path:
+            return JSONResponse(
+                {"ok": False, "code": "KDNA_GIT_REPO_REQUIRED", "error": "repo_path is required"},
+                status_code=400,
+            )
+        result = await asyncio.to_thread(
+            ingest_git_materials,
+            _resolve_store(),
+            draft_id,
+            repo_path,
+            include_commits=bool(body.get("include_commits", body.get("includeCommits", True))),
+            include_prs=bool(body.get("include_prs", body.get("includePrs", True))),
+            include_adrs=bool(body.get("include_adrs", body.get("includeAdrs", True))),
+            max_commits=int(body.get("max_commits") or body.get("maxCommits") or 40),
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/materials/feedback")
+    async def studio_ingest_feedback(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        raw_pids = body.get("proposal_ids") if body.get("proposal_ids") is not None else body.get("proposalIds")
+        result = await asyncio.to_thread(
+            ingest_feedback_materials,
+            _resolve_store(),
+            draft_id,
+            proposal_ids=raw_pids if isinstance(raw_pids, list) else None,
+            asset_id=_text(body.get("asset_id") or body.get("assetId")) or None,
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/map-reduce")
+    async def studio_map_reduce(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        complete, model = _configured_complete()
+        result = await asyncio.to_thread(
+            run_studio_map_reduce,
+            _resolve_store(),
+            draft_id,
+            complete=complete,
+            model=model,
+            force=bool(body.get("force", False)),
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/stage-a/generate")
+    async def studio_stage_a_generate(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        complete, model = _configured_complete()
+        result = await asyncio.to_thread(
+            generate_stage_a,
+            _resolve_store(),
+            draft_id,
+            complete=complete,
+            model=model,
+            force_map_reduce=bool(body.get("force_map_reduce", body.get("forceMapReduce", False))),
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.patch("/v1/kdna/studio/sessions/{draft_id}/stage-a")
+    def studio_stage_a_patch(draft_id: str, body: dict[str, Any]) -> Any:
+        body = body or {}
+        result = patch_stage_a(
+            _resolve_store(),
+            draft_id,
+            topics=body.get("topics") if isinstance(body.get("topics"), list) else None,
+            delete_topic_ids=body.get("delete_topic_ids") if isinstance(body.get("delete_topic_ids"), list) else None,
+            merge_topic_ids=body.get("merge_topic_ids") if isinstance(body.get("merge_topic_ids"), list) else None,
+            merged_focus=body.get("merged_focus") if isinstance(body.get("merged_focus"), str) else None,
+            merged_stance=body.get("merged_stance") if isinstance(body.get("merged_stance"), str) else None,
+            selected_tier=body.get("selected_tier") if body.get("selected_tier") in (1, 2, 3) else None,
+            highest_question=body.get("highest_question") if isinstance(body.get("highest_question"), str) else None,
+            asset_boundaries=body.get("asset_boundaries") if isinstance(body.get("asset_boundaries"), str) else None,
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/stage-a/lock")
+    async def studio_stage_a_lock(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        complete, model = _configured_complete()
+        result = await asyncio.to_thread(
+            lock_stage_a,
+            _resolve_store(),
+            draft_id,
+            complete=complete,
+            model=model,
+            auto_ready_clear=bool(body.get("auto_ready_clear", True)),
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/stage-b/triage")
+    async def studio_stage_b_triage(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        result = await asyncio.to_thread(
+            run_stage_b_triage,
+            _resolve_store(),
+            draft_id,
+            auto_ready_clear=bool(body.get("auto_ready_clear", True)),
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.patch("/v1/kdna/studio/sessions/{draft_id}/graph")
+    def studio_update_graph(draft_id: str, body: dict[str, Any]) -> Any:
+        body = body or {}
+        result = update_session_graph(
+            _resolve_store(),
+            draft_id,
+            tier=body.get("tier") if body.get("tier") in (1, 2, 3) else None,
+            highest_question=body.get("highest_question") if "highest_question" in body else None,
+            asset_boundaries=body.get("asset_boundaries") if "asset_boundaries" in body else None,
+            worldview=body.get("worldview") if isinstance(body.get("worldview"), list) else None,
+            value_order=body.get("value_order") if isinstance(body.get("value_order"), list) else None,
+            relationships=body.get("relationships") if isinstance(body.get("relationships"), list) else None,
+            reading_sections=body.get("reading_sections") if isinstance(body.get("reading_sections"), list) else None,
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.get("/v1/kdna/studio/vaults")
+    def studio_list_vaults() -> dict[str, Any]:
+        vault_mgr = MasterVaultManager()
+        return {"ok": True, "vaults": vault_mgr.list_vaults()}
+
+    @app.get("/v1/kdna/studio/vaults/{asset_uid}")
+    def studio_get_vault(asset_uid: str) -> Any:
+        vault_mgr = MasterVaultManager()
+        proj = vault_mgr.read_project(asset_uid)
+        if not proj:
+            return JSONResponse(
+                {"ok": False, "code": "KDNA_STUDIO_VAULT_NOT_FOUND", "error": f"vault '{asset_uid}' not found"},
+                status_code=404,
+            )
+        claims = vault_mgr.read_raw_claims(asset_uid)
+        return {
+            "ok": True,
+            "vault": {
+                **proj,
+                "vault_dir": str(vault_mgr.vault_dir(asset_uid)),
+                "raw_claims_count": len(claims),
+            },
+        }
+
+    @app.post("/v1/kdna/studio/vaults/{asset_uid}/iterate")
+    def studio_iterate_vault(asset_uid: str, body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        result = iterate_from_vault(
+            _resolve_store(),
+            asset_uid,
+            library=_resolve_library(),
+            source_passphrase=_text(body.get("source_passphrase") or body.get("sourcePassphrase")) or None,
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
 
 
 __all__ = ["register_creation_studio_routes"]
