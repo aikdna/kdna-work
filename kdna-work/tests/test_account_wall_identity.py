@@ -236,7 +236,7 @@ def test_late_refresh_cannot_publish_state_of_account_that_replaced_it(isolated,
 
 
 def test_sidecar_watcher_rotates_when_due_without_a_window(isolated, monkeypatch, tmp_path):
-    """RL-04 zero-heartbeat: sidecar runs no 1s background poll; explicit refresh rotates when due."""
+    """Zero Cloud Heartbeat: sidecar runs no 1s background poll; explicit refresh rotates when due."""
     from fastapi.testclient import TestClient
     from coworker.server import SessionManager, create_app
 

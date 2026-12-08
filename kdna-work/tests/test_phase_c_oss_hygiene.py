@@ -295,7 +295,7 @@ def test_edge_mode_env_override_preserves_legacy_contract(monkeypatch):
 
 # --------------------------------------------------------------------------- #
 # 3. HTTP routes: GET /v1/capabilities, /v1/channels, /v1/auth/status, /v1/wall/status
-#    + zero-network-call guarantee (RL-04)
+#    + zero-network-call guarantee (Zero Cloud Heartbeat)
 # --------------------------------------------------------------------------- #
 
 

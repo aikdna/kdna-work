@@ -297,7 +297,7 @@ def test_retired_commercial_and_cloud_routes_are_removed(isolated_env):
 def test_resolve_region_makes_zero_outbound_http_calls_when_cloud_signin_disabled(
     isolated_env, monkeypatch
 ):
-    """RL-04 / RL-07 regression: default optional local-first mode must never probe cloud endpoints."""
+    """Zero Cloud Heartbeat / Free-Tier Guard regression: default optional local-first mode must never probe cloud endpoints."""
     ws, state = isolated_env
     monkeypatch.setattr(account_wall, "_region_cache", None)
     monkeypatch.setenv("TZ", "America/Los_Angeles")

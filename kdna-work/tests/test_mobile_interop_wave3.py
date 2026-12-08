@@ -655,7 +655,7 @@ def test_structured_material_handoff_strips_superseded_attachments_and_guards_ta
 
 
 # --------------------------------------------------------------------------- #
-# 4. Updater & Cross-Platform Native Pins Hygiene (RL-03, RL-04)
+# 4. Updater & Cross-Platform Native Pins Hygiene (CDN Mirrors & Zero Cloud Heartbeat)
 # --------------------------------------------------------------------------- #
 
 
@@ -667,7 +667,7 @@ def test_updater_requires_a_build_time_feed_and_is_strictly_one_shot() -> None:
     assert conf["plugins"]["updater"]["endpoints"] == []
 
     src = updater_rs_path.read_text(encoding="utf-8")
-    # RL-04: zero periodic polling timers or infinite loops in updater.rs.
+    # Zero Cloud Heartbeat: zero periodic polling timers or infinite loops in updater.rs.
     assert "setInterval" not in src
     assert "tokio::time::interval" not in src
     assert "loop {" not in src

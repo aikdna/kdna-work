@@ -8,7 +8,7 @@
 
 ## 1. 声明范围
 
-kdna work 统一通过捆绑的官方 **`@aikdna/kdna-cli@0.47.5`**（`@aikdna/kdna-core@0.37.15` / `@aikdna/kdna-read@0.13.9`）处理 Container `0.6.0` 资产，并保留内置纯 Python 遗留 `0.1.0` 容器兼容适配器（原 `vendor/kdna-python-sdk` 已退场），对上游官方 fixture 集运行完整消费合同：
+kdna work 面向 Container `0.6.0` 官方稳定工具链 **`@aikdna/kdna-cli@0.47.7`**（`@aikdna/kdna-core@0.37.16` / `@aikdna/kdna-read@0.13.10`；当前 `v0.2.0` 公证 DMG 内置 `0.47.5` 与其完全兼容 Container `0.6.0`，将在下一版桌面包锁步升级）处理资产，并保留内置纯 Python 遗留 `0.1.0` 容器兼容适配器（原 `vendor/kdna-python-sdk` 已退场），对上游官方 fixture 集运行完整消费合同：
 `inspect → validate → plan-load → load`，全部通过。
 
 **声明（按上游 Public Claim Format）：**
@@ -19,7 +19,7 @@ kdna work 统一通过捆绑的官方 **`@aikdna/kdna-cli@0.47.5`**（`@aikdna/k
 
 | 坐标 | 值 |
 |---|---|
-| 实现 | kdna work (`@aikdna/kdna-cli@0.47.5` + legacy 0.1.0 adapter) |
+| 实现 | kdna work (`@aikdna/kdna-cli@0.47.7` Container `0.6.0` compatible + legacy 0.1.0 adapter) |
 | 实现仓库提交 | 见 `kdna-conformance-last-run.json` |
 | 上游协议仓库 | `github.com/aikdna/kdna` @ `32aa3ff` |
 | SPEC 合同 | `format_version: 0.1.0` · `compatibility.profile_version: 0.1.0`（SPEC.md「stable current contract」）|

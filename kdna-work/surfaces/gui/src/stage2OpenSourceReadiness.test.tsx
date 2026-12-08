@@ -165,7 +165,7 @@ describe("Stage 2 optional-login welcome UX & cloud gate", () => {
     });
   });
 
-  it("makes zero /v1/wall/resolve-region or refresh calls on Welcome mount when cloudSignInEnabled is false (RL-04/RL-07)", async () => {
+  it("makes zero /v1/wall/resolve-region or refresh calls on Welcome mount when cloudSignInEnabled is false (Zero Cloud Heartbeat / Free-Tier Guard)", async () => {
     const regionSpy = vi.spyOn(wallAuth, "resolveAuthRegion").mockResolvedValue({
       region: "overseas",
       source: "fallback",

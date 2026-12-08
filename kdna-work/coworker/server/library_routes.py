@@ -139,7 +139,7 @@ def find_bundled_encyclopedia_file(language_or_slug: str = "zh-CN") -> tuple[Opt
 def _bundled_catalog_document() -> dict[str, Any]:
     """Bundled-first ``kdna.library.catalog/2.0.0`` document.
 
-    Follows RL-01: built-in starter is bilingual KDNA Whitepaper 2.1.0 with
+    Follows Built-in Starter Boundary: built-in starter is bilingual KDNA Whitepaper 2.1.0 with
     ``urls.domestic: null``; official exemplars and whitepaper editions
     download zero-login from Cloudflare R2 (``dl.aikdna.com``) or public
     GitHub Releases (never CN ECS).
@@ -340,7 +340,7 @@ def _validate_remote_catalog(raw_bytes: bytes) -> Optional[dict[str, Any]]:
                 "bytes": int(ed.get("bytes") or 0),
                 "sha256": sha,
                 "urls": {
-                    # RL-01: never pull .kdna binaries from domestic CN ECS.
+                    # Built-in Starter Boundary: never pull .kdna binaries from domestic CN ECS.
                     "domestic": None,
                     "overseas": overseas_url,
                     **({"fallback": fallback_url} if fallback_url else {}),
@@ -392,7 +392,7 @@ def _write_catalog_cache(doc: dict[str, Any]) -> None:
 
 
 def _fetch_remote_catalog_once(url: str = OVERSEAS_CATALOG_URL) -> Optional[dict[str, Any]]:
-    """Explicit one-shot remote catalog fetch (zero periodic polling / RL-04)."""
+    """Explicit one-shot remote catalog fetch (Zero Cloud Heartbeat, no periodic polling)."""
     req = urllib.request.Request(
         url,
         headers={"Accept": "application/json", "User-Agent": "KDNA-Work/1.0"},
@@ -734,7 +734,7 @@ def register_library_routes(app, manager) -> None:
                 ed["installed"] = downloaded
                 any_built_in = any_built_in or built_in
                 any_downloaded = any_downloaded or downloaded
-                # Enforce RL-01 invariant on outgoing payload as well.
+                # Enforce Built-in Starter Boundary invariant on outgoing payload as well.
                 urls = ed.get("urls") if isinstance(ed.get("urls"), dict) else {}
                 urls["domestic"] = None
                 ed["urls"] = urls

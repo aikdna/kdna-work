@@ -341,7 +341,7 @@ def create_app(manager: SessionManager) -> FastAPI:
             import traceback
 
             traceback.print_exc()
-        # Zero-heartbeat account lifecycle (RL-04 / Reader parity): never run a
+        # Zero-heartbeat account lifecycle (Reader parity): never run a
         # 1s background refresh loop and never interrupt local tasks on network
         # disconnect or short lease expiry. Explicit POST /v1/wall/logout calls
         # access.invalidate() to interrupt only account-protected assistant sessions.

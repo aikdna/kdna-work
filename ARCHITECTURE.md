@@ -84,7 +84,7 @@ flowchart TB
 - **Credential Isolation**: API keys and connector tokens live in `0600` local storage or OS Keyring and are never injected into model prompts, transcripts, or shell subprocess environments.
 
 ### 2. Local-First vs Optional Overlay Boundary
-KDNA Work ships account-free with **zero background cloud heartbeat (`RL-04`)**:
+KDNA Work ships account-free with **zero background cloud heartbeat**:
 
 | Capability | Default OSS (`product.json`) | Self-Hosted / Distribution Overlay | Network Traffic |
 | :--- | :--- | :--- | :--- |
