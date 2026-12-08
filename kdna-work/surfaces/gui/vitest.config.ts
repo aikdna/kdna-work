@@ -27,7 +27,7 @@ export default defineConfig({
     // the 8-core macOS runner with the backend (pytest) and visual (playwright/
     // build) jobs. Vitest's default `threads` pool spawns one worker per core and
     // runs files in parallel, oversubscribing the machine and starving the 1000ms
-    // findBy*/waitFor budget of the deepest async component tests (KdnaCreateForm,
+    // findBy*/waitFor budget of the deepest async component tests (KdnaStudio,
     // PacksView, PersonaView) — a load-only timeout flake, green locally, red under
     // runner load. Bound the footprint to a single serial worker so the gui tests
     // get a deterministic CPU slice instead of 8-way contention. This is a resource

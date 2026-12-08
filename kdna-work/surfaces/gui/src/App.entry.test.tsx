@@ -875,8 +875,6 @@ describe("ordinary waiting line follows current tool facts",()=>{
     const dock = within(screen.getByTestId("conversation-response-dock"));
     fireEvent.click(dock.getByRole("button", { name: "Three days" }));
     fireEvent.click(dock.getByRole("button", { name: "Skip this question" }));
-    const send = dock.getByRole("button", { name: "Send answers" });
-    fireEvent.click(send);
     const resolution = JSON.stringify({ Days: "Three days" });
     expect(api.respondQuestion).toHaveBeenCalledExactlyOnceWith(resolution, prompt);
     expect(hasUpdates()).toBe(false);
@@ -884,7 +882,7 @@ describe("ordinary waiting line follows current tool facts",()=>{
     expect(hasUpdates()).toBe(false);
     await event("input_rejected", { ...prompt, code: "prompt_response_rejected", message: "Please try again." });
     expect(hasUpdates()).toBe(false);
-    fireEvent.click(dock.getByRole("button", { name: "Send answers" }));
+    fireEvent.click(dock.getByRole("button", { name: "Skip this question" }));
     expect(api.respondQuestion).toHaveBeenCalledTimes(2);
     await event("prompt_response_accepted", { ...prompt, resolution });
     const received = i18n.t("transcript.progressAnswerReceived");
@@ -5247,7 +5245,8 @@ describe("sidebar session deletion outcomes", () => {
   }
   function requestDelete(title: string) {
     openMenu(title); fireEvent.click(screen.getByTestId("row-menu-delete"));
-    fireEvent.click(screen.getByTestId("row-menu-delete"));
+    expect(screen.getByTestId("session-delete-modal")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("session-delete-confirm"));
   }
 
   it("shows a retained-source refusal after the menu closes and keeps Archive usable", async () => {
@@ -5551,16 +5550,14 @@ describe("Phase 2 regressions: hard stop recovery, wallGate shortcuts, and en se
     });
     const response = within(screen.getByTestId("conversation-response-dock"));
     fireEvent.click(response.getByRole("button", { name: "Three days" }));
-    fireEvent.click(response.getByRole("button", { name: "Skip this question" }));
-    expect(api.respondQuestion).not.toHaveBeenCalled();
-    const send = response.getByRole("button", { name: "Send answers" });
-    fireEvent.click(send);
-    fireEvent.click(send);
+    const skip = response.getByRole("button", { name: "Skip this question" });
+    fireEvent.click(skip);
+    fireEvent.click(skip);
     const resolution = JSON.stringify({ Days: "Three days" });
     expect(api.respondQuestion).toHaveBeenCalledExactlyOnceWith(resolution, identity);
-    expect(send).toHaveProperty("disabled", true);
+    expect(skip.closest("fieldset")).toHaveProperty("disabled", true);
     await act(async () => socket.callbacks.onEvent({ type: "prompt_response_accepted", data: { ...identity, resolution } }));
-    expect(response.queryByRole("button", { name: "Send answers" })).toBeNull();
+    expect(response.queryByRole("button", { name: "Skip this question" })).toBeNull();
   });
 
   it("keeps a four-step question's multi-select on the same live request through a rerender", async () => {
@@ -5585,18 +5582,18 @@ describe("Phase 2 regressions: hard stop recovery, wallGate shortcuts, and en se
     for (const label of ["Weekday", "Two adults", "Slow"]) fireEvent.click(dock.getByRole("button", { name: label }));
     const first = dock.getByRole("button", { name: /Citywalk and coffee/ });
     const second = dock.getByRole("button", { name: /Shanghainese food/ });
-    const review = dock.getByRole("button", { name: "Review answers" });
+    const submit = dock.getByTestId("question-submit");
     expect(first.getAttribute("aria-pressed")).toBe("false");
-    expect(review).toHaveProperty("disabled", true);
+    expect(submit).toHaveProperty("disabled", true);
     fireEvent.click(first);
     await event("question_requested", question());
     expect(dock.getByRole("button", { name: /Citywalk and coffee/ })).toBe(first);
     expect(first.getAttribute("aria-pressed")).toBe("true");
-    expect(review).toHaveProperty("disabled", false);
+    expect(submit).toHaveProperty("disabled", false);
     fireEvent.click(second);
     await event("assistant_delta", { text: "waiting" });
     expect(second.getAttribute("aria-pressed")).toBe("true");
-    expect(review).toHaveProperty("disabled", false);
+    expect(submit).toHaveProperty("disabled", false);
 
     const input = dock.getByRole("textbox", { name: "What do you want to do?" });
     fireEvent.change(input, { target: { value: "Include bookshops" } });
@@ -5604,15 +5601,12 @@ describe("Phase 2 regressions: hard stop recovery, wallGate shortcuts, and en se
     expect(input).toHaveProperty("value", "Include bookshops");
     fireEvent.click(first);
     fireEvent.click(second);
-    expect(review).toHaveProperty("disabled", false); // Text alone can continue.
+    expect(submit).toHaveProperty("disabled", false); // Text alone can continue.
     fireEvent.click(first);
     fireEvent.click(second);
-    fireEvent.click(review);
-    expect(dock.getByText("French Concession Citywalk and coffee, Shanghainese food, Include bookshops")).toBeTruthy();
     expect(api.respondQuestion).not.toHaveBeenCalled();
-    const send = dock.getByRole("button", { name: "Send answers" });
-    fireEvent.click(send);
-    fireEvent.click(send);
+    fireEvent.click(submit);
+    fireEvent.click(submit);
     const resolution = JSON.stringify({ Dates: "Weekday", Group: "Two adults", Pace: "Slow",
       Interests: "French Concession Citywalk and coffee, Shanghainese food, Include bookshops" });
     expect(api.respondQuestion).toHaveBeenCalledExactlyOnceWith(resolution, identity);

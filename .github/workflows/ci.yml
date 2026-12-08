@@ -84,8 +84,6 @@ jobs:
           python3 tests/test_kdna_tools.py
           python3 tests/test_kdna_mcp.py
           python3 tests/test_kdna_notes.py
-          python3 tests/test_kdna_extract.py
-          python3 tests/test_kdna_interview.py
           python3 tests/test_kdna_signals.py
 
       - name: Neutrality & declaration surface gates

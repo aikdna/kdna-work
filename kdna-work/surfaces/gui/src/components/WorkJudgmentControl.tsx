@@ -621,7 +621,7 @@ export function WorkJudgmentControl({
                   setView("read");
                 }}
               >
-                <Icon name="book" size={12} className="shrink-0" />
+                <Icon name="file" size={12} className="shrink-0" />
                 <span className="truncate">
                   {readItems.length === 1
                     ? [

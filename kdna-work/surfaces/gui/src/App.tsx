@@ -3311,25 +3311,28 @@ export function App() {
       showPromptResponseError(error instanceof Error ? error.message : String(error),sessionId);
     }
   };
-  // Creation is a TASK (owner decision 2026-08-07, baseline §3.1): the modal
-  // collects intent + optional source, then a fresh session carries the
-  // creation conversation (agent interviews via kdna_create tools).
+  // Creation Studio doorway: routes intent + optional material source directly
+  // into KDNA Creation Studio so every creation entry shares one unified flow.
   const startKdnaCreation = (intent: string, source: CreateSource) => {
     reading.capture();
     setCreateKdnaOpen(false);
-    const src =
+    const trimmedIntent = intent.trim();
+    const srcHint =
       source === "obsidian"
         ? t("createModal.sourceObsidian")
         : source === "feishu"
           ? t("createModal.sourceFeishuPart")
           : "";
-    const targetSessionId = startNewSession();
-    prefillComposer(
-      intent
-        ? t("createModal.taskPrefill", { intent, source: src })
-        : t("createModal.taskPrefillNoIntent", { source: src }),
-      undefined, targetSessionId,
-    );
+    const openingText = trimmedIntent
+      ? srcHint
+        ? `${trimmedIntent} (${srcHint})`
+        : trimmedIntent
+      : srcHint || undefined;
+    const seed: CreationStudioSeed = {
+      startingPath: source === "none" ? "interview" : "materials",
+      openingText,
+    };
+    window.dispatchEvent(new CustomEvent("coworker:open-creation-studio", { detail: seed }));
   };
 
   const prefillComposer = (text: string, attachments?: Attachment[], targetSessionId = sessionId) => {
@@ -5506,7 +5509,7 @@ export function App() {
                     aria-expanded={chatDrawerOpen}
                     onClick={() => openChatDrawer("history")}
                   >
-                    <Icon name="book" size={18} />
+                    <Icon name="file" size={18} />
                   </button>}
                   {(
                     <button
@@ -6380,7 +6383,7 @@ function resolvePrompt(item: Item, identity: PromptIdentity, resolution: unknown
   if (item.kind === "approval") {
     const decisions: Record<string, ApprovalDecision> = { allow: "once", once: "once", always: "always_tool",
       always_tool: "always_tool", always_command: "always_command", always_task: "always_task",
-      project_scope: "project_scope", deny: "deny" };
+      project_scope: "project_scope", allow_public_web_turn: "allow_public_web_turn", deny: "deny" };
     const decision = typeof resolution === "string" && Object.prototype.hasOwnProperty.call(decisions, resolution) ? decisions[resolution] : undefined;
     return decision ? { ...item, resolved: decision } : item; // Unknown is never rendered as approved.
   }

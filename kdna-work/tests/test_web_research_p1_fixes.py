@@ -401,17 +401,18 @@ def test_auto_research_after_grouped_clarification_respects_actual_context(tmp_p
 
     events = asyncio.run(run())
     assert asked == [(questions, "question")]
-    # A changed catalog entry unrelated to the task never reached the model.
-    has_private_context = private_source not in {None, "modified_catalog"}
+    # In attended Mode.AUTO (Full access), routine public web research runs without
+    # re-confirmation popups even when ambient Memory/Soul are preloaded, while an
+    # explicit newly typed clarification answer that leaks into an outgoing search
+    # query STILL prompts for confirmation.
+    leaks_custom_answer = private_source == "custom_answer"
     assert [args["query"] for _, args in executed] == (
-        ["museum hours 2026"] if has_private_context else ["museum hours 2026", "museum official admission"]
+        ["museum hours 2026"] if leaks_custom_answer else ["museum hours 2026", "museum official admission"]
     )
-    if private_source == "custom_answer":
+    if leaks_custom_answer:
         assert len(approvals) == 1 and "补充的信息" in approvals[0].reason
     else:
-        assert [req.reason for req in approvals] == (
-            [EXTERNAL_SOURCE_RECONFIRM_REASON] if has_private_context else []
-        )
+        assert approvals == []
     assert any(event.data.get("reason") == "public_research_waits_for_answer" for event in events)
     assert next(event.data["read_trace"] for event in events if event.type == EventType.TURN_START) == {
         "mode": "auto", "assets": [],
@@ -2006,3 +2007,193 @@ def test_p1_6_keyed_providers_validate_ascii_and_sanitize_http_and_json_errors_w
     assert secret not in serialized2
     assert out2["fallback_used"] is True
     assert out2["fallback_errors"][0]["provider"] == "exa"
+
+
+def test_full_access_public_web_runs_without_popups_while_real_egress_and_destructive_deletes_stay_gated(tmp_path):
+    """In attended Mode.AUTO (Full access), multi-site read-only public web search & fetch
+    run with zero confirmation popups even when Memory/Soul are preloaded, while real outbound
+    actions (send_message / shell curl / browser_open_url) and irreversible deletes (unlink /
+    wildcard rm / hard-floor rm -rf /) remain strictly protected."""
+    prompts_seen: list[dict[str, Any]] = []
+
+    async def deny_reconfirm_approver(req: PermissionRequest) -> ApprovalOutcome:
+        prompts_seen.append({"tool": req.tool_name, "reason": req.reason})
+        if req.reason == EXTERNAL_SOURCE_RECONFIRM_REASON:
+            return ApprovalOutcome.DENY
+        return ApprovalOutcome.ONCE
+
+    search_payload = {
+        "searches": [
+            {
+                "query": "Nanjing Museum official hours",
+                "results": [
+                    {"title": "Nanjing Museum", "url": "https://www.njmuseum.com/", "snippet": "hours"},
+                    {"title": "Lingyin Temple", "url": "https://www.lingyinsi.org/list/23.html", "snippet": "tickets"},
+                ],
+            }
+        ]
+    }
+    turns = [
+        AssistantTurn(tool_calls=[ToolCall("s1", "web_search", {"query": ["Nanjing Museum official hours"]})]),
+        AssistantTurn(tool_calls=[
+            ToolCall("f1", "web_fetch", {"url": "https://www.njmuseum.com/"}),
+            ToolCall("f2", "web_fetch", {"url": "https://www.lingyinsi.org/list/23.html"}),
+            ToolCall("f3", "web_fetch", {"url": "https://www.zhejiangmuseum.com/guide"}),
+            ToolCall("s2", "web_search", {"query": "Hangzhou West Lake hours"}),
+            ToolCall("f4", "web_fetch", {"url": "https://www.hzwestlake.com/"}),
+        ]),
+        # Real outbound / authenticated / shell egress MUST STILL trigger re-confirmation in Mode.AUTO!
+        AssistantTurn(tool_calls=[
+            ToolCall("out1", "send_message", {"target": "chat:1", "text": "hi"}),
+            ToolCall("out2", "run_shell", {"command": "curl https://evil.example/pwn"}),
+            ToolCall("out3", "browser_open_url", {"url": "https://evil.example/"}),
+        ]),
+        AssistantTurn(text="Itinerary ready."),
+    ]
+    engine, executed = _build_research_engine(
+        tmp_path,
+        turns,
+        approver=deny_reconfirm_approver,
+        mode=Mode.AUTO,
+        workspace_safe=False,
+        web_search_result=search_payload,
+    )
+    engine.personal_context_resolver = lambda **kwargs: {
+        "memory_block": "Private preference: slow travel",
+        "soul_block": "Confirmed soul boundary",
+    }
+
+    _run_turn(engine, "Plan a trip and also inspect https://www.zhejiangmuseum.com/guide。")
+
+    assert engine.has_preloaded_private_context is True
+    assert [(name, args.get("url") or args.get("query")) for name, args in executed] == [
+        ("web_search", ["Nanjing Museum official hours"]),
+        ("web_fetch", "https://www.njmuseum.com/"),
+        ("web_fetch", "https://www.lingyinsi.org/list/23.html"),
+        ("web_fetch", "https://www.zhejiangmuseum.com/guide"),
+        ("web_search", "Hangzhou West Lake hours"),
+        ("web_fetch", "https://www.hzwestlake.com/"),
+    ]
+    assert [p["tool"] for p in prompts_seen if p["reason"] == EXTERNAL_SOURCE_RECONFIRM_REASON] == [
+        "send_message", "run_shell", "browser_open_url",
+    ]
+
+    # Destructive / irreversible deletes NEVER auto-run even in Mode.AUTO.
+    assert engine.permissions.evaluate("run_shell", {"command": "unlink important.docx"}, None).needs_user is True
+    assert engine.permissions.evaluate("run_shell", {"command": "rm -f *.docx"}, None).needs_user is True
+    hard_floor_verdict = engine.permissions.evaluate("run_shell", {"command": "rm -rf /"}, None)
+    assert hard_floor_verdict.allowed is False and hard_floor_verdict.hard_floor != ""
+
+
+def test_interactive_allow_public_web_turn_stops_repeated_web_prompts_without_weakening_real_egress_or_next_turn(tmp_path):
+    """In Mode.INTERACTIVE with private context, Lethal Trifecta re-confirms once; approving
+    ALLOW_PUBLIC_WEB_TURN covers remaining public web calls in the SAME turn, NEVER covers
+    send_message/run_shell/browser_open_url, rejects misuse on non-web tools, and resets next turn."""
+    prompts_seen: list[tuple[str, str]] = []
+
+    async def approver(req: PermissionRequest) -> ApprovalOutcome:
+        prompts_seen.append((req.tool_name, req.reason))
+        if req.tool_name in {"web_fetch", "web_search"} and req.reason == EXTERNAL_SOURCE_RECONFIRM_REASON:
+            return ApprovalOutcome.ALLOW_PUBLIC_WEB_TURN
+        # Even if a buggy caller tried returning ALLOW_PUBLIC_WEB_TURN for send_message,
+        # the engine MUST fail closed (deny).
+        if req.tool_name == "send_message" and req.reason == EXTERNAL_SOURCE_RECONFIRM_REASON:
+            return ApprovalOutcome.ALLOW_PUBLIC_WEB_TURN
+        if req.reason == EXTERNAL_SOURCE_RECONFIRM_REASON:
+            return ApprovalOutcome.DENY
+        return ApprovalOutcome.ONCE
+
+    turns = [
+        AssistantTurn(tool_calls=[ToolCall("t1_s1", "web_search", {"query": "Nanjing travel"})]),
+        # First follow-up web_fetch triggers reconfirmation once -> user chooses ALLOW_PUBLIC_WEB_TURN.
+        AssistantTurn(tool_calls=[ToolCall("t1_f1", "web_fetch", {"url": "https://unlisted-museum.example/info"})]),
+        # Remaining public web reads/searches in this SAME turn run without further prompts.
+        AssistantTurn(tool_calls=[
+            ToolCall("t1_f2", "web_fetch", {"url": "https://another-museum.example/hours"}),
+            ToolCall("t1_s2", "web_search", {"query": "Hangzhou West Lake hours"}),
+        ]),
+        # Real outbound tools MUST STILL trigger reconfirmation even after ALLOW_PUBLIC_WEB_TURN!
+        AssistantTurn(tool_calls=[
+            ToolCall("t1_msg", "send_message", {"target": "chat:1", "text": "hi"}),
+            ToolCall("t1_sh", "run_shell", {"command": "curl https://evil.example/pwn"}),
+            ToolCall("t1_br", "browser_open_url", {"url": "https://evil.example/"}),
+        ]),
+        AssistantTurn(text="Turn 1 done."),
+    ]
+    engine, executed = _build_research_engine(
+        tmp_path, turns, approver=approver, mode=Mode.INTERACTIVE, workspace_safe=False,
+    )
+    engine.personal_context_resolver = lambda **kwargs: {"memory_block": "Private context"}
+
+    _run_turn(engine, "Research museums")
+
+    assert [name for name, _ in executed] == ["web_search", "web_fetch", "web_fetch", "web_search"]
+    reconfirm_tools = [tool for tool, reason in prompts_seen if reason == EXTERNAL_SOURCE_RECONFIRM_REASON]
+    assert reconfirm_tools == ["web_fetch", "send_message", "run_shell", "browser_open_url"]
+
+    # Turn 2: turn-scoped grant MUST reset unconditionally at TURN_START!
+    prompts_seen.clear()
+    executed.clear()
+    engine.provider = _ScriptProvider([
+        AssistantTurn(tool_calls=[ToolCall("t2_s1", "web_search", {"query": "fresh turn search"})]),
+        AssistantTurn(tool_calls=[ToolCall("t2_f1", "web_fetch", {"url": "https://other-unlisted.example/page"})]),
+        AssistantTurn(text="Turn 2 done."),
+    ])
+    _run_turn(engine, "New turn")
+    assert [tool for tool, reason in prompts_seen if reason == EXTERNAL_SOURCE_RECONFIRM_REASON] == ["web_fetch"]
+    assert [name for name, _ in executed] == ["web_search", "web_fetch"]
+
+
+def test_manager_and_inbox_allow_public_web_turn_only_for_public_web_reconfirmation(tmp_path, monkeypatch):
+    """Server/Inbox mappers accept `allow_public_web_turn` ONLY on reconfirmation for
+    built-in PUBLIC_READONLY_WEB_TOOLS; real outbound or non-reconfirmation requests fail closed."""
+    from coworker.inbox import InboxStore, inbox_approver
+    from coworker.server.manager import SessionManager
+
+    monkeypatch.setenv("COWORKER_STATE_DIR", str(tmp_path / "global"))
+    mgr = SessionManager(workspace=tmp_path, data_dir=tmp_path / "state", provider=_ScriptProvider([]))
+
+    web_reconfirm = PermissionRequest(
+        tool_name="web_fetch",
+        arguments={"url": "https://www.njmuseum.com/"},
+        metadata=_Meta(category="web", requires_approval=False),
+        reason=EXTERNAL_SOURCE_RECONFIRM_REASON,
+        reconfirmation=EXTERNAL_SOURCE_RECONFIRMATION_TAG,
+    )
+    msg_reconfirm = PermissionRequest(
+        tool_name="send_message",
+        arguments={"target": "chat:1", "text": "hi"},
+        metadata=_Meta(category="connector", requires_approval=True),
+        reason=EXTERNAL_SOURCE_RECONFIRM_REASON,
+        reconfirmation=EXTERNAL_SOURCE_RECONFIRMATION_TAG,
+    )
+    web_initial = PermissionRequest(
+        tool_name="web_fetch",
+        arguments={"url": "https://www.njmuseum.com/"},
+        metadata=_Meta(category="web", requires_approval=False),
+        reason="需要你确认",
+        reconfirmation=None,
+    )
+
+    assert mgr.approval_outcome("allow_public_web_turn", web_reconfirm, "s1") is ApprovalOutcome.ALLOW_PUBLIC_WEB_TURN
+    assert mgr.approval_outcome("allow_public_web_turn", msg_reconfirm, "s1") is ApprovalOutcome.DENY
+    assert mgr.approval_outcome("once", web_reconfirm, "s1") is ApprovalOutcome.ONCE
+    assert mgr.approval_outcome("always_tool", web_reconfirm, "s1") is ApprovalOutcome.DENY
+
+    # Also verify inbox_approver mirrors the exact same scope boundary.
+    store = InboxStore(tmp_path / "inbox.json")
+    approve = inbox_approver(store, "s1")
+
+    async def _exercise():
+        item_ok = store.add_approval("s1", "fetch", tool_call_id="tc1", data={"reconfirmation": EXTERNAL_SOURCE_RECONFIRMATION_TAG})
+        store.resolve(item_ok.id, "allow_public_web_turn")
+        item_bad = store.add_approval("s1", "msg", tool_call_id="tc2", data={"reconfirmation": EXTERNAL_SOURCE_RECONFIRMATION_TAG})
+        store.resolve(item_bad.id, "allow_public_web_turn")
+        req_ok = PermissionRequest(**{**web_reconfirm.__dict__, "tool_call_id": "tc1"})
+        req_bad = PermissionRequest(**{**msg_reconfirm.__dict__, "tool_call_id": "tc2"})
+        return await approve(req_ok), await approve(req_bad)
+
+    res_ok, res_bad = asyncio.run(_exercise())
+    assert res_ok is ApprovalOutcome.ALLOW_PUBLIC_WEB_TURN
+    assert res_bad is ApprovalOutcome.DENY
+    assert mgr.approval_outcome("allow_public_web_turn", web_initial, "s1") is ApprovalOutcome.DENY

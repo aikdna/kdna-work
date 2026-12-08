@@ -85,7 +85,7 @@ _WRAPPERS = frozenset({"sudo", "doas", "env", "nohup", "setsid", "nice", "ionice
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
 # Substitution / eval shapes make the target list unknowable without running the command.
 _OPAQUE = re.compile(r"\$\(|`|\$\{|<\(|>\(")
-_UNCCOUNTABLE_HEADS = frozenset({"unlink"})
+_UNCCOUNTABLE_HEADS = frozenset({"unlink", "shred", "srm"})
 
 
 @dataclass(frozen=True)
@@ -202,8 +202,11 @@ def delete_targets(command: str) -> Optional[DeleteTargets]:
             unknown = unknown or rm_unknown
             heads.append("rm")
         elif name in _UNCCOUNTABLE_HEADS:
+            # Non-recoverable erase commands (`unlink`/`shred`/`srm`) bypass shell trash
+            # rewriting and must always require explicit user confirmation even in Mode.AUTO.
             saw_delete = True
             count += max(0, len(head) - 1)
+            unknown = True
             heads.append(name)
         elif name == "find" and any(t == "-delete" for t in head[1:]):
             saw_delete = True

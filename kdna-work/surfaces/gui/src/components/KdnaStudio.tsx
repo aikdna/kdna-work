@@ -7,19 +7,34 @@ import {
   authorizeStudioResearch,
   deleteStudioMaterial,
   getStudioSession,
+  ingestStudioFeedbackMaterials,
+  ingestStudioGitMaterials,
   patchStudioJudgment,
   patchStudioSession,
   previewStudioKdna,
   publishStudioSession,
+  restoreStudioMessageRaw,
   sendStudioTurn,
+  studioAudioUrl,
   subscribeStudioEvents,
+  uploadStudioAudio,
   uploadStudioMaterialFiles,
   type PublishStudioRequest,
 } from "../api/creationStudio";
+import {
+  cancelDictation,
+  getDictationLevel,
+  getDictationStatus,
+  isTauri,
+  startDictation,
+  stopStudioDictation,
+} from "../tauri";
 import type { ReaderSource } from "../kdna-reader-core";
 import { Icon } from "./Icon";
 import { KdnaReaderHost } from "./KdnaEmbeddedReader";
 import { KdnaRealSavePanel } from "./KdnaRealSavePanel";
+import { HybridGraphPanel, StageABlueprintPane, StageBTriageHeader } from "./KdnaStudioStagePanels";
+import { EvidenceInspectorPane, HealthMeterAndSandboxPane } from "./KdnaStudioWorkbenchPanels";
 import { PageAction, PageActions } from "./PageShell";
 import {
   computeAdoptionStats,
@@ -33,16 +48,23 @@ import type {
   MaterialOwnership,
   StudioDiffSummary,
   StudioDraftSession,
+  StudioEvidenceTarget,
+  StudioHealthMetrics,
   StudioJudgment,
+  StudioMessage,
   StudioPreviewDiagnostic,
   StudioPublishResult,
+  StudioStageATopic,
   StudioToolEvent,
+  StudioVoiceTurnInput,
 } from "./KdnaStudioTypes";
 
-type RightTab = "draft" | "preview";
+type LeftTab = "chat" | "evidence";
+type RightTab = "stage_a" | "draft" | "preview" | "sandbox";
+type ThirdPaneTab = "health" | "preview";
 type SideOverlay = "none" | "materials" | "save";
 type JudgmentFilter = "all" | "adopted" | "pending" | "set_aside";
-type MaterialInputTab = "paste" | "local_paths" | "obsidian" | "feishu" | "web";
+type MaterialInputTab = "paste" | "local_paths" | "git" | "obsidian" | "feishu" | "web";
 
 type JudgmentEditorState = {
   id: string;
@@ -69,6 +91,7 @@ type LivePreviewState =
       byteSize: number;
       diagnostics: StudioPreviewDiagnostic[];
       diffSummary: StudioDiffSummary | null;
+      healthMetrics: StudioHealthMetrics | null;
       nonce: number;
     };
 
@@ -129,6 +152,136 @@ export interface KdnaStudioProps {
   previewReadSourceOverride?: ReaderSource<unknown>;
 }
 
+type PendingTurnPayload = {
+  text?: string;
+  voice?: StudioVoiceTurnInput;
+  focusedJudgmentId?: string;
+  isAutoOpening?: boolean;
+  retryLastUserTurn?: boolean;
+};
+
+function formatAudioDuration(ms?: number): string {
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return "0:00";
+  const totalSec = Math.max(1, Math.round(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+function StudioVoiceBubble({
+  msg,
+  draftId,
+  onRestored,
+}: {
+  msg: StudioMessage;
+  draftId: string;
+  onRestored: (session: StudioDraftSession) => void;
+}) {
+  const { t } = useTranslation();
+  const [playing, setPlaying] = useState(false);
+  const [showRaw, setShowRaw] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const resolvedAudioSrc = useMemo(() => studioAudioUrl(msg.audio_url), [msg.audio_url]);
+  const hasPolishedDiff = Boolean(msg.raw_text && msg.raw_text.trim() !== msg.text.trim());
+  const canToggleRestore = Boolean(msg.raw_text && (hasPolishedDiff || msg.restored_raw || msg.polished_text));
+
+  const togglePlay = () => {
+    const el = audioRef.current;
+    if (!el || !resolvedAudioSrc) return;
+    if (playing) {
+      el.pause();
+      setPlaying(false);
+    } else {
+      void el.play().then(
+        () => setPlaying(true),
+        () => setPlaying(false),
+      );
+    }
+  };
+
+  const handleRestoreToggle = async () => {
+    if (restoring || !msg.raw_text) return;
+    setRestoring(true);
+    try {
+      const nextRestore = !msg.restored_raw;
+      const res = await restoreStudioMessageRaw(draftId, msg.id, nextRestore);
+      if (res.ok && res.session) onRestored(res.session);
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  return (
+    <div className="kdna-voice-bubble" data-testid="kdna-voice-bubble">
+      {resolvedAudioSrc && (
+        <div className="kdna-voice-bar">
+          <button
+            type="button"
+            className="kdna-voice-play-btn"
+            onClick={togglePlay}
+            aria-label={t(playing ? "kdnaStudio.voicePause" : "kdnaStudio.voicePlay")}
+            data-testid="kdna-voice-play-btn"
+          >
+            <Icon name={playing ? "pause" : "play"} size={13} />
+          </button>
+          <span className="kdna-voice-wave" aria-hidden="true" />
+          <span className="kdna-voice-duration" data-testid="kdna-voice-duration">
+            {formatAudioDuration(msg.audio_duration_ms)}
+          </span>
+          <audio
+            ref={audioRef}
+            src={resolvedAudioSrc}
+            preload="metadata"
+            onEnded={() => setPlaying(false)}
+            onPause={() => setPlaying(false)}
+          />
+        </div>
+      )}
+      <details className="kdna-voice-transcript" open>
+        <summary className="kdna-voice-transcript-summary">
+          <span>{t("kdnaStudio.voiceTranscriptToggle")}</span>
+          {msg.polish_guard?.applied && !msg.restored_raw && (
+            <span className="kdna-voice-polish-badge" data-testid="kdna-voice-polished-badge">
+              {t("kdnaStudio.voiceAutoPolished")}
+            </span>
+          )}
+        </summary>
+        <p className="kdna-studio-msg-body" data-testid="kdna-voice-transcript-text">
+          {msg.text}
+        </p>
+        {canToggleRestore && (
+          <div className="kdna-voice-raw-controls">
+            <button
+              type="button"
+              className="kdna-studio-text-button"
+              onClick={() => setShowRaw((prev) => !prev)}
+              data-testid="kdna-voice-view-raw-btn"
+            >
+              {t(showRaw ? "kdnaStudio.voiceHideRaw" : "kdnaStudio.voiceViewRaw")}
+            </button>
+            <button
+              type="button"
+              className="kdna-studio-text-button"
+              disabled={restoring}
+              onClick={() => void handleRestoreToggle()}
+              data-testid="kdna-voice-restore-raw-btn"
+            >
+              {t(msg.restored_raw ? "kdnaStudio.voiceUsePolished" : "kdnaStudio.voiceRestoreRaw")}
+            </button>
+          </div>
+        )}
+        {showRaw && msg.raw_text && (
+          <div className="kdna-voice-raw-box" data-testid="kdna-voice-raw-text">
+            <small>{t("kdnaStudio.voiceRawLabel")}</small>
+            <p>{msg.raw_text}</p>
+          </div>
+        )}
+      </details>
+    </div>
+  );
+}
+
 export function KdnaStudio({
   active,
   session,
@@ -137,11 +290,17 @@ export function KdnaStudio({
   onReadReal,
   previewReadSourceOverride,
 }: KdnaStudioProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
-  // Pane / tab / overlay state
+  // Pane / tab / overlay state (2-pane default on narrow/standard + 3-pane Desktop Workbench)
   const [mobilePane, setMobilePane] = useState<"conversation" | "draft" | "preview">("conversation");
+  const [threePane, setThreePane] = useState<boolean>(
+    () => typeof window !== "undefined" && window.innerWidth >= 1360,
+  );
+  const [leftTab, setLeftTab] = useState<LeftTab>("chat");
   const [rightTab, setRightTab] = useState<RightTab>("draft");
+  const [thirdPaneTab, setThirdPaneTab] = useState<ThirdPaneTab>("health");
+  const [evidenceTarget, setEvidenceTarget] = useState<StudioEvidenceTarget | null>(null);
   const [overlay, setOverlay] = useState<SideOverlay>("none");
   const [savePanelStarted, setSavePanelStarted] = useState(false);
 
@@ -150,13 +309,16 @@ export function KdnaStudio({
   const [focusedJudgmentId, setFocusedJudgmentId] = useState<string>("");
   const [sendingTurn, setSendingTurn] = useState(false);
   const [turnError, setTurnError] = useState<{ code?: string; message: string } | null>(null);
+  const [lastFailedTurn, setLastFailedTurn] = useState<PendingTurnPayload | null>(null);
   const [streamingText, setStreamingText] = useState("");
   const [liveToolEvents, setLiveToolEvents] = useState<StudioToolEvent[]>([]);
 
-  // Dilemma card state
-  const [selectedChoice, setSelectedChoice] = useState<"A" | "B" | "neither" | "">("");
-  const [rationaleText, setRationaleText] = useState("");
-  const [submittingCard, setSubmittingCard] = useState(false);
+  // First-class offline STT voice interview state (kdna-work/stt via Tauri)
+  const [voicePhase, setVoicePhase] = useState<"idle" | "starting" | "recording" | "transcribing">("idle");
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
+  const [voiceLevel, setVoiceLevel] = useState(0);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const studioVoiceOwner = `studio:${session.draft_id}`;
 
   // Research Authorization Gate state
   const [researchScope, setResearchScope] = useState(
@@ -204,6 +366,8 @@ export function KdnaStudio({
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const previewSeqRef = useRef(0);
+  const sseActiveRef = useRef(false);
+  const autoStartedDraftsRef = useRef<Set<string>>(new Set());
 
   // Sync editable metadata when switching drafts or receiving backend updates
   useEffect(() => {
@@ -218,20 +382,44 @@ export function KdnaStudio({
     }
   }, [session.draft_id, session.title, session.summary, session.domain, session.epistemic_mode, session.research_plan]);
 
-  // Reset pending choice whenever a new dilemma card arrives
+  // Offline voice recording timer + loudness meter while recording
   useEffect(() => {
-    setSelectedChoice("");
-    setRationaleText("");
-  }, [session.pending_question_card?.question_id]);
+    if (voicePhase !== "recording") {
+      setVoiceSeconds(0);
+      setVoiceLevel(0);
+      return;
+    }
+    const secTimer = window.setInterval(() => setVoiceSeconds((s) => s + 1), 1000);
+    const lvlTimer = window.setInterval(() => {
+      void getDictationLevel().then((lvl) => {
+        if (typeof lvl === "number" && Number.isFinite(lvl)) setVoiceLevel(lvl);
+      });
+    }, 120);
+    return () => {
+      window.clearInterval(secTimer);
+      window.clearInterval(lvlTimer);
+    };
+  }, [voicePhase]);
 
-  // Subscribe to real-time `/ws/events` streaming for this draft
+  // Cancel active mic capture cleanly if Studio unmounts while recording
+  useEffect(() => {
+    return () => {
+      if (isTauri()) {
+        void cancelDictation(studioVoiceOwner).catch(() => {});
+      }
+    };
+  }, [studioVoiceOwner]);
+
+  // Subscribe to real-time `/ws/events` streaming for this draft (deduped when SSE is active)
   useEffect(() => {
     if (!active || !session.draft_id) return;
     return subscribeStudioEvents(session.draft_id, {
       onTokenDelta: ({ delta }) => {
+        if (sseActiveRef.current) return;
         setStreamingText((prev) => prev + delta);
       },
       onToolStatus: ({ event }) => {
+        if (sseActiveRef.current) return;
         setLiveToolEvents((prev) => {
           const idx = prev.findIndex((item) => item.tool === event.tool && item.label === event.label);
           if (idx >= 0) {
@@ -242,13 +430,8 @@ export function KdnaStudio({
           return [...prev.slice(-7), event];
         });
       },
-      onQuestionCard: ({ card }) => {
-        onSessionChange({
-          ...sessionRef.current,
-          pending_question_card: card,
-        });
-      },
       onCandidateProposed: ({ judgment }) => {
+        if (sseActiveRef.current) return;
         const cur = sessionRef.current;
         const exists = cur.judgments.some((j) => j.id === judgment.id);
         const nextJudgments = exists
@@ -257,6 +440,7 @@ export function KdnaStudio({
         onSessionChange({ ...cur, judgments: nextJudgments });
       },
       onDraftUpdated: () => {
+        if (sseActiveRef.current) return;
         void getStudioSession(session.draft_id).then((res) => {
           if (res.ok && res.session) onSessionChange(res.session);
         });
@@ -269,7 +453,7 @@ export function KdnaStudio({
     const el = dialogueScrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [session.messages.length, streamingText, session.pending_question_card?.question_id]);
+  }, [session.messages.length, streamingText]);
 
   const stats = useMemo(() => computeAdoptionStats(session.judgments), [session.judgments]);
   const focusedJudgment = useMemo(
@@ -319,15 +503,25 @@ export function KdnaStudio({
       byteSize: res.byte_size || bytes.byteLength,
       diagnostics: res.diagnostics || [],
       diffSummary: res.diff_summary ?? null,
+      healthMetrics: res.health_metrics ?? null,
       nonce: seq,
     });
   }, [t]);
 
+  const previewVisible =
+    overlay === "none" && (threePane ? thirdPaneTab === "preview" : rightTab === "preview");
+
   useEffect(() => {
-    if (rightTab === "preview" && overlay === "none") {
+    if (previewVisible) {
       void loadLivePreview();
     }
-  }, [rightTab, overlay, session.updated_at, loadLivePreview]);
+  }, [previewVisible, session.updated_at, loadLivePreview]);
+
+  const handleJumpToEvidence = (target: StudioEvidenceTarget) => {
+    setEvidenceTarget(target);
+    setLeftTab("evidence");
+    setMobilePane("conversation");
+  };
 
   const openOverlay = (next: SideOverlay) => {
     setOverlay(next);
@@ -402,69 +596,209 @@ export function KdnaStudio({
     }
   };
 
-  const handleSendMessage = async (retryText?: string) => {
-    const text = (retryText ?? composerText).trim();
-    if (!text || sendingTurn) return;
-    setSendingTurn(true);
-    setTurnError(null);
-    setStreamingText("");
-    setLiveToolEvents([]);
-    if (!retryText) setComposerText("");
-    try {
-      const res = await sendStudioTurn(session.draft_id, {
-        message: text,
-        ...(focusedJudgmentId ? { focused_judgment_id: focusedJudgmentId } : {}),
-      });
-      if (res.session) onSessionChange(res.session);
-      if (!res.ok) {
-        setTurnError({
-          code: res.code || res.error,
-          message:
-            res.code === "no_llm_configured" || res.error === "no_llm_configured"
-              ? t("kdnaStudio.composerModelUnavailable")
-              : res.error || t("kdnaStudio.composerTurnFailed"),
-        });
-      } else {
-        setFocusedJudgmentId("");
-      }
-    } finally {
-      setSendingTurn(false);
-      setStreamingText("");
-    }
-  };
+  const handleSendMessage = useCallback(
+    async (override?: PendingTurnPayload) => {
+      const isAutoOpening = Boolean(override?.isAutoOpening);
+      const isIdempotentRetry = Boolean(override?.retryLastUserTurn);
+      const voice = isIdempotentRetry ? undefined : override?.voice;
+      const text = isIdempotentRetry ? "" : (override?.text ?? (isAutoOpening ? "" : composerText)).trim();
+      const targetFocusId = override?.focusedJudgmentId ?? focusedJudgmentId;
+      if (!isAutoOpening && !isIdempotentRetry && !text && !voice) return;
+      if (sendingTurn) return;
 
-  const handleAnswerDilemma = async (event: FormEvent) => {
-    event.preventDefault();
-    const card = session.pending_question_card;
-    if (!card || !selectedChoice || submittingCard) return;
-    setSubmittingCard(true);
-    setTurnError(null);
-    setStreamingText("");
-    setLiveToolEvents([]);
-    try {
-      const res = await sendStudioTurn(session.draft_id, {
-        answer_card: {
-          question_id: card.question_id,
-          choice: selectedChoice,
-          ...(rationaleText.trim() ? { rationale: rationaleText.trim() } : {}),
-        },
-      });
-      if (res.session) onSessionChange(res.session);
-      if (!res.ok) {
-        setTurnError({
-          code: res.code || res.error,
-          message:
-            res.code === "no_llm_configured" || res.error === "no_llm_configured"
-              ? t("kdnaStudio.composerModelUnavailable")
-              : res.error || t("kdnaStudio.composerTurnFailed"),
-        });
-      } else {
-        setSelectedChoice("");
-        setRationaleText("");
-      }
-    } finally {
-      setSubmittingCard(false);
+      const attemptPayload: PendingTurnPayload = isIdempotentRetry
+        ? {
+            focusedJudgmentId: targetFocusId || undefined,
+            retryLastUserTurn: true,
+          }
+        : {
+            text: text || undefined,
+            voice,
+            focusedJudgmentId: targetFocusId || undefined,
+            isAutoOpening,
+          };
+
+      const prevMessageCount = sessionRef.current.messages.length;
+      setSendingTurn(true);
+      setTurnError(null);
+      setLastFailedTurn(null);
       setStreamingText("");
+      setLiveToolEvents([]);
+      const prevComposerText = composerText;
+      if (!override && text) setComposerText("");
+      sseActiveRef.current = true;
+
+      try {
+        const res = await sendStudioTurn(
+          sessionRef.current.draft_id,
+          isIdempotentRetry
+            ? {
+                retry_last_user_turn: true,
+                ...(targetFocusId ? { focused_judgment_id: targetFocusId } : {}),
+              }
+            : {
+                ...(text ? { message: text } : {}),
+                ...(voice ? { voice } : {}),
+                ...(targetFocusId ? { focused_judgment_id: targetFocusId } : {}),
+              },
+          {
+            onTokenDelta: ({ delta }) => {
+              setStreamingText((prev) => prev + delta);
+            },
+            onToolStatus: ({ event }) => {
+              setLiveToolEvents((prev) => {
+                const idx = prev.findIndex((item) => item.tool === event.tool && item.label === event.label);
+                if (idx >= 0) {
+                  const copy = [...prev];
+                  copy[idx] = event;
+                  return copy;
+                }
+                return [...prev.slice(-7), event];
+              });
+            },
+            onCandidateProposed: ({ judgment }) => {
+              const cur = sessionRef.current;
+              const exists = cur.judgments.some((j) => j.id === judgment.id);
+              const nextJudgments = exists
+                ? cur.judgments.map((j) => (j.id === judgment.id ? judgment : j))
+                : [...cur.judgments, judgment];
+              onSessionChange({ ...cur, judgments: nextJudgments });
+            },
+          },
+        );
+        if (res.session) onSessionChange(res.session);
+        if (!res.ok) {
+          const returnedMsgs = res.session?.messages || [];
+          const serverPersistedUserTurn = Boolean(
+            res.session &&
+              returnedMsgs.length > 0 &&
+              returnedMsgs[returnedMsgs.length - 1]?.role === "user" &&
+              (returnedMsgs.length > prevMessageCount || isIdempotentRetry),
+          );
+          if (serverPersistedUserTurn) {
+            // Server already saved the user turn before LLM failed — retry idempotently without re-appending!
+            setLastFailedTurn({
+              focusedJudgmentId: targetFocusId || undefined,
+              retryLastUserTurn: true,
+            });
+          } else {
+            setLastFailedTurn(attemptPayload);
+            // Only refill composer when server never persisted the user message (e.g. network drop).
+            if (!override && prevComposerText.trim()) {
+              setComposerText((current) => (current.trim() ? current : prevComposerText));
+            }
+          }
+          setTurnError({
+            code: res.code || res.error,
+            message:
+              res.code === "no_llm_configured" || res.error === "no_llm_configured"
+                ? t("kdnaStudio.composerModelUnavailable")
+                : res.error || t("kdnaStudio.composerTurnFailed"),
+          });
+        } else {
+          setLastFailedTurn(null);
+          setFocusedJudgmentId("");
+        }
+      } finally {
+        sseActiveRef.current = false;
+        setSendingTurn(false);
+        setStreamingText("");
+      }
+    },
+    [composerText, focusedJudgmentId, onSessionChange, sendingTurn, t],
+  );
+
+  // P0-3: Auto-trigger opening turn when entering Studio with opening_text, uploaded materials,
+  // or a brand-new blank interview so the user never stares at a silent cold room!
+  useEffect(() => {
+    if (!active || sendingTurn || needsResearchAuthorization) return;
+    const did = session.draft_id;
+    if (!did || autoStartedDraftsRef.current.has(did)) return;
+    const hasAssistant = session.messages.some((m) => m.role === "assistant");
+    if (hasAssistant) {
+      autoStartedDraftsRef.current.add(did);
+      return;
+    }
+    const hasSeededUser = session.messages.some((m) => m.role === "user");
+    const hasMaterials = session.materials.length > 0;
+    const isFreshBlankInterview =
+      session.starting_path === "interview" && session.judgments.length === 0 && session.messages.length === 0;
+    if (!hasSeededUser && !hasMaterials && !isFreshBlankInterview) return;
+
+    autoStartedDraftsRef.current.add(did);
+    void handleSendMessage({ isAutoOpening: true });
+  }, [
+    active,
+    handleSendMessage,
+    needsResearchAuthorization,
+    sendingTurn,
+    session.draft_id,
+    session.judgments.length,
+    session.materials.length,
+    session.messages,
+    session.starting_path,
+  ]);
+
+  // First-class offline STT voice recording (kdna-work/stt via Tauri, zero cloud audio upload)
+  const handleToggleVoice = async () => {
+    if (sendingTurn || voicePhase === "starting" || voicePhase === "transcribing") return;
+    setVoiceNotice(null);
+    if (!isTauri()) {
+      setVoiceNotice(t("kdnaStudio.voiceDesktopOnly"));
+      return;
+    }
+    if (voicePhase === "recording") {
+      setVoicePhase("transcribing");
+      try {
+        const captured = await stopStudioDictation(studioVoiceOwner);
+        const rawText = (captured?.text || "").trim();
+        if (!rawText) {
+          setVoicePhase("idle");
+          return;
+        }
+        let audioId: string | undefined;
+        let audioUrl: string | undefined;
+        if (captured.audio_b64) {
+          const uploaded = await uploadStudioAudio(sessionRef.current.draft_id, {
+            audio_b64: captured.audio_b64,
+            ext: captured.audio_ext || "m4a",
+            duration_ms: captured.duration_ms || 0,
+          });
+          if (uploaded.ok) {
+            audioId = uploaded.audio_id;
+            audioUrl = uploaded.audio_url;
+          }
+        }
+        setVoicePhase("idle");
+        await handleSendMessage({
+          text: rawText,
+          voice: {
+            raw_text: rawText,
+            audio_id: audioId,
+            audio_url: audioUrl,
+            duration_ms: captured.duration_ms || 0,
+          },
+        });
+      } catch (err) {
+        setVoiceNotice(err instanceof Error ? err.message : t("kdnaStudio.voiceSetupNeeded"));
+        setVoicePhase("idle");
+      }
+      return;
+    }
+
+    setVoicePhase("starting");
+    try {
+      const status = await getDictationStatus();
+      if (!status || !status.supported || !status.model_verified || !status.test_passed) {
+        setVoiceNotice(t("kdnaStudio.voiceSetupNeeded"));
+        setVoicePhase("idle");
+        return;
+      }
+      await startDictation(studioVoiceOwner);
+      setVoicePhase("recording");
+    } catch (err) {
+      setVoiceNotice(err instanceof Error ? err.message : t("kdnaStudio.voiceSetupNeeded"));
+      setVoicePhase("idle");
     }
   };
 
@@ -570,6 +904,24 @@ export function KdnaStudio({
     setMaterialBusy(true);
     setMaterialNotice(null);
     try {
+      if (materialTab === "git") {
+        const gitRes = await ingestStudioGitMaterials(session.draft_id, { repo_path: raw });
+        if (!gitRes.ok) {
+          setMaterialNotice({ tone: "error", text: gitRes.error || t("kdnaStudio.materialAddFailed") });
+          return;
+        }
+        if (gitRes.session) onSessionChange(gitRes.session);
+        setMaterialPayload("");
+        setMaterialNotice({
+          tone: "ok",
+          text: t("kdnaStudio.gitIngestedOk", {
+            commits: gitRes.counts?.commits || 0,
+            prs: gitRes.counts?.prs || 0,
+            adrs: gitRes.counts?.adrs || 0,
+          }),
+        });
+        return;
+      }
       const obsidianLines = parseLinesList(raw);
       const res = await addStudioMaterial(session.draft_id, {
         origin: materialTab,
@@ -608,6 +960,33 @@ export function KdnaStudio({
     }
   };
 
+  const handleImportFeedback = async () => {
+    if (materialBusy) return;
+    setMaterialBusy(true);
+    setMaterialNotice(null);
+    try {
+      const res = await ingestStudioFeedbackMaterials(session.draft_id);
+      if (!res.ok) {
+        setMaterialNotice({ tone: "error", text: res.error || t("kdnaStudio.materialAddFailed") });
+        return;
+      }
+      if (res.session) onSessionChange(res.session);
+      setMaterialNotice({
+        tone: "ok",
+        text: t("kdnaStudio.feedbackImportedOk", { count: res.imported_count || 0 }),
+      });
+    } finally {
+      setMaterialBusy(false);
+    }
+  };
+
+  const handleReinterviewTopic = (topic: StudioStageATopic) => {
+    if (topic.judgment_id) setFocusedJudgmentId(topic.judgment_id);
+    setComposerText(t("kdnaStudio.stageAReinterviewPrompt", { focus: topic.focus }));
+    setMobilePane("conversation");
+    composerInputRef.current?.focus();
+  };
+
   const handleRemoveMaterial = async (materialId: string) => {
     const res = await deleteStudioMaterial(session.draft_id, materialId);
     if (res.ok && res.session) onSessionChange(res.session);
@@ -634,12 +1013,130 @@ export function KdnaStudio({
 
   const modeLabel = t(`kdnaStudio.modes.${session.epistemic_mode}`);
   const adoptTarget = defaultAdoptionForMode(session.epistemic_mode);
+  const voiceEvidenceCount = useMemo(
+    () =>
+      session.messages.filter(
+        (m) => m.role === "user" && (m.kind === "voice" || Boolean(m.audio_url) || Boolean(m.raw_text)),
+      ).length,
+    [session.messages],
+  );
+  const totalEvidenceCount = session.materials.length + voiceEvidenceCount;
+  const previewHealthMetrics = previewState.status === "ready" ? previewState.healthMetrics : null;
+
+  const toggleThreePane = () => {
+    setThreePane((prev) => {
+      const next = !prev;
+      if (next) {
+        if (rightTab === "preview") {
+          setThirdPaneTab("preview");
+          setRightTab("draft");
+        } else if (rightTab === "sandbox") {
+          setThirdPaneTab("health");
+          setRightTab("draft");
+        }
+      }
+      return next;
+    });
+  };
+
+  const renderLivePreviewPane = () => (
+    <div className="kdna-studio-preview-pane" data-testid="kdna-live-preview-pane">
+      <div className="kdna-preview-toolbar">
+        <span>
+          {previewState.status === "ready"
+            ? t("kdnaStudio.previewCompiledMeta", {
+                size: Math.max(1, Math.round(previewState.byteSize / 1024)),
+              })
+            : t("kdnaStudio.panePreview")}
+        </span>
+        <button
+          type="button"
+          className="kdna-studio-ghost-btn"
+          onClick={() => void loadLivePreview()}
+          disabled={previewState.status === "loading"}
+          data-testid="kdna-preview-refresh"
+        >
+          <Icon name="refresh" size={14} />
+          <span>{t("kdnaStudio.previewRefresh")}</span>
+        </button>
+      </div>
+
+      {previewState.status === "ready" && previewState.diffSummary && (
+        <div className="kdna-preview-diff-banner" data-testid="kdna-preview-diff-banner">
+          {t("kdnaStudio.previewDiffBanner", {
+            added: previewState.diffSummary.added.length,
+            modified: previewState.diffSummary.modified.length,
+            unchanged: previewState.diffSummary.unchanged_count,
+            withdrawn: previewState.diffSummary.withdrawn.length,
+          })}
+        </div>
+      )}
+
+      {(previewState.status === "ready" || previewState.status === "error") &&
+        previewState.diagnostics.length > 0 && (
+          <details className="kdna-preview-diagnostics" data-testid="kdna-preview-diagnostics">
+            <summary>
+              {t("kdnaStudio.previewDiagnostics", {
+                count: previewState.diagnostics.length,
+              })}
+            </summary>
+            <ul>
+              {previewState.diagnostics.map((d, idx) => (
+                <li key={idx}>{d.message}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+
+      {previewState.status === "loading" && (
+        <p className="kdna-preview-status" role="status" data-testid="kdna-preview-loading">
+          {t("kdnaStudio.previewLoading")}
+        </p>
+      )}
+
+      {previewState.status === "idle" && (
+        <p className="kdna-preview-status" data-testid="kdna-preview-empty">
+          {t("kdnaStudio.previewEmpty")}
+        </p>
+      )}
+
+      {previewState.status === "error" && (
+        <div className="kdna-preview-error" role="alert" data-testid="kdna-preview-error">
+          <p>{previewState.message}</p>
+          <button
+            type="button"
+            className="kdna-studio-secondary"
+            onClick={() => void loadLivePreview()}
+          >
+            {t("kdnaStudio.previewRefresh")}
+          </button>
+        </div>
+      )}
+
+      {previewState.status === "ready" && (
+        <div className="kdna-preview-reader-host" data-testid="kdna-preview-reader-host">
+          <KdnaReaderHost
+            tabId={`studio-preview-${session.draft_id}-${previewState.nonce}`}
+            active={active && previewVisible}
+            descriptor={{
+              kind: "bytes",
+              fileName: previewState.filename,
+              bytes: previewState.bytes,
+              sha256: previewState.sha256,
+            }}
+            readSourceOverride={previewReadSourceOverride}
+          />
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <section
       className="kdna-studio"
       data-testid="kdna-studio"
       data-pane={mobilePane}
+      data-layout={threePane ? "three-pane" : "two-pane"}
       data-starting-path={session.starting_path}
       data-epistemic-mode={session.epistemic_mode}
     >
@@ -649,6 +1146,15 @@ export function KdnaStudio({
             <span className="kdna-studio-dot" />
             {session.published_asset ? t("kdnaStudio.realSavedState") : modeLabel}
           </span>
+          <PageAction
+            className="kdna-studio-action"
+            onClick={toggleThreePane}
+            label={t(threePane ? "kdnaStudio.layoutTwoPane" : "kdnaStudio.layoutThreePane")}
+            data-testid="kdna-layout-toggle"
+          >
+            <Icon name="sidebarRight" size={15} />
+            <span>{t(threePane ? "kdnaStudio.layoutTwoPane" : "kdnaStudio.layoutThreePane")}</span>
+          </PageAction>
           <PageAction
             className="kdna-studio-action"
             onClick={() => openOverlay(overlay === "materials" ? "none" : "materials")}
@@ -667,7 +1173,7 @@ export function KdnaStudio({
             label={t("kdnaStudio.save")}
             data-testid="kdna-save-open"
           >
-            <Icon name="book" size={15} />
+            <Icon name="file" size={15} />
             <span>{t(isRevisionSession ? "kdnaStudio.stickyReviseCta" : "kdnaStudio.save")}</span>
           </PageAction>
         </PageActions>
@@ -722,6 +1228,40 @@ export function KdnaStudio({
         >
           <div className="kdna-studio-context-strip" data-testid="kdna-studio-context">
             <span className="kdna-studio-mode-pill">{modeLabel}</span>
+            <span
+              className="kdna-studio-candidate-pill"
+              data-testid="kdna-candidate-counter"
+            >
+              {t("kdnaStudio.candidateCountBadge", { count: session.judgments.length })}
+            </span>
+            {session.probe_coverage && (
+              <div className="kdna-probe-strip" data-testid="kdna-probe-coverage">
+                <span className="kdna-probe-score">
+                  {t("kdnaStudio.probeProgress", {
+                    covered: session.probe_coverage.covered_count,
+                    total: session.probe_coverage.total_dimensions,
+                  })}
+                </span>
+                <span className="kdna-probe-dots" aria-hidden="true">
+                  {session.probe_coverage.dimensions.map((d) => (
+                    <span
+                      key={d.id}
+                      className={`kdna-probe-dot${d.covered ? " is-covered" : ""}`}
+                      title={i18n.language.startsWith("zh") ? d.label_zh : d.label_en}
+                    />
+                  ))}
+                </span>
+                <span className="kdna-probe-next">
+                  {session.probe_coverage.next_probe
+                    ? t("kdnaStudio.probeNextLabel", {
+                        label: i18n.language.startsWith("zh")
+                          ? session.probe_coverage.next_probe.label_zh
+                          : session.probe_coverage.next_probe.label_en,
+                      })
+                    : t("kdnaStudio.probeAllCovered")}
+                </span>
+              </div>
+            )}
             {session.source_asset && (
               <span className="kdna-studio-lineage-pill" data-testid="kdna-studio-lineage-banner">
                 <Icon name="branch" size={13} />
@@ -764,6 +1304,40 @@ export function KdnaStudio({
             )}
           </div>
 
+          {/* Left Pane Mode Switcher: Co-Authoring Chat | Source & Voice Evidence Inspector */}
+          <div className="kdna-left-subtabs" role="tablist" aria-label={t("kdnaStudio.paneConversation")}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={leftTab === "chat"}
+              onClick={() => setLeftTab("chat")}
+              data-testid="kdna-left-tab-chat"
+            >
+              <Icon name="chat" size={13} />
+              <span>{t("kdnaStudio.leftTabChat")}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={leftTab === "evidence"}
+              onClick={() => setLeftTab("evidence")}
+              data-testid="kdna-left-tab-evidence"
+            >
+              <Icon name="quote" size={13} />
+              <span>{t("kdnaStudio.leftTabEvidence")}</span>
+              {totalEvidenceCount > 0 && <span className="kdna-tab-count">{totalEvidenceCount}</span>}
+            </button>
+          </div>
+
+          {leftTab === "evidence" ? (
+            <EvidenceInspectorPane
+              session={session}
+              evidenceTarget={evidenceTarget}
+              onClearTarget={() => setEvidenceTarget(null)}
+              onOpenMaterials={() => openOverlay("materials")}
+            />
+          ) : (
+            <>
           <div className="kdna-studio-dialogue-scroll hairline-scroll" ref={dialogueScrollRef}>
             {/* Explicit User Authorization Gate for Research path (K05) */}
             {needsResearchAuthorization && (
@@ -836,22 +1410,23 @@ export function KdnaStudio({
             )}
 
             {/* Empty conversation guidance */}
-            {session.messages.length === 0 && !session.pending_question_card && !needsResearchAuthorization && (
+            {session.messages.length === 0 && !sendingTurn && !needsResearchAuthorization && (
               <div className="kdna-studio-empty-chat" data-testid="kdna-studio-empty-chat">
                 <Icon name="chat" size={20} />
                 <p>{t("kdnaStudio.emptyConversation")}</p>
               </div>
             )}
 
-            {/* Real conversation turns: distinct "我说过的话" vs "AI 整理的判断" */}
+            {/* Real conversation turns: distinct "我说过的话" vs "KDNA 创建助手" */}
             <div className="kdna-studio-messages" data-testid="kdna-studio-messages">
               {session.messages.map((msg) => {
                 const isUser = msg.role === "user";
                 const isSystem = msg.role === "system";
+                const isVoiceMsg = isUser && (msg.kind === "voice" || Boolean(msg.audio_url) || Boolean(msg.raw_text));
                 return (
                   <article
                     key={msg.id}
-                    className={`kdna-studio-msg is-${msg.role}`}
+                    className={`kdna-studio-msg is-${msg.role}${isVoiceMsg ? " is-voice" : ""}`}
                     data-testid={`kdna-msg-${msg.role}`}
                     data-origin={msg.role}
                   >
@@ -873,7 +1448,15 @@ export function KdnaStudio({
                         ))}
                       </div>
                     )}
-                    <p className="kdna-studio-msg-body">{msg.text}</p>
+                    {isVoiceMsg ? (
+                      <StudioVoiceBubble
+                        msg={msg}
+                        draftId={session.draft_id}
+                        onRestored={onSessionChange}
+                      />
+                    ) : (
+                      <p className="kdna-studio-msg-body">{msg.text}</p>
+                    )}
                     {msg.citations && msg.citations.length > 0 && (
                       <div className="kdna-studio-citations" data-testid="kdna-msg-citations">
                         <span className="kdna-studio-citations-label">{t("kdnaStudio.researchCitations")}</span>
@@ -898,7 +1481,7 @@ export function KdnaStudio({
               })}
 
               {/* Live streaming tool pills + assistant token delta */}
-              {(sendingTurn || submittingCard || streamingText || liveToolEvents.length > 0) && (
+              {(sendingTurn || streamingText || liveToolEvents.length > 0) && (
                 <article className="kdna-studio-msg is-assistant is-streaming" data-testid="kdna-studio-streaming">
                   <div className="kdna-studio-msg-meta">
                     <span className="kdna-studio-msg-origin">{t("kdnaStudio.aiSynthesisBadge")}</span>
@@ -919,102 +1502,7 @@ export function KdnaStudio({
               )}
             </div>
 
-            {/* Interactive A/B/neither Dilemma Card */}
-            {session.pending_question_card && (
-              <form
-                className="kdna-dilemma-card"
-                data-testid="kdna-dilemma-card"
-                onSubmit={(e) => void handleAnswerDilemma(e)}
-              >
-                <div className="kdna-dilemma-head">
-                  <span className="kdna-dilemma-eyebrow">{t("kdnaStudio.dilemmaTitle")}</span>
-                  {session.pending_question_card.k05_scope_only && (
-                    <span className="kdna-dilemma-k05">{t("kdnaStudio.dilemmaK05Tag")}</span>
-                  )}
-                </div>
-                <h3 className="kdna-dilemma-prompt">{session.pending_question_card.prompt}</h3>
-                {session.pending_question_card.context && (
-                  <p className="kdna-dilemma-context">{session.pending_question_card.context}</p>
-                )}
-                {session.pending_question_card.source_quotes &&
-                  session.pending_question_card.source_quotes.length > 0 && (
-                    <div className="kdna-studio-source-pair">
-                      {session.pending_question_card.source_quotes.map((q, idx) => (
-                        <blockquote key={idx}>
-                          {q.label && <small>{q.label}</small>}
-                          <p>{q.text}</p>
-                        </blockquote>
-                      ))}
-                    </div>
-                  )}
-                <div className="kdna-studio-choices" role="radiogroup" aria-label={session.pending_question_card.prompt}>
-                  {(
-                    [
-                      {
-                        key: "A" as const,
-                        label: session.pending_question_card.option_a.label,
-                        desc: session.pending_question_card.option_a.description,
-                      },
-                      {
-                        key: "B" as const,
-                        label: session.pending_question_card.option_b.label,
-                        desc: session.pending_question_card.option_b.description,
-                      },
-                      {
-                        key: "neither" as const,
-                        label:
-                          session.pending_question_card.neither_label || t("kdnaStudio.dilemmaNeither"),
-                        desc: undefined,
-                      },
-                    ] as const
-                  ).map((opt) => (
-                    <label
-                      key={opt.key}
-                      className={selectedChoice === opt.key ? "is-selected" : ""}
-                      data-testid={`kdna-dilemma-option-${opt.key}`}
-                    >
-                      <input
-                        type="radio"
-                        name={`dilemma-${session.pending_question_card!.question_id}`}
-                        value={opt.key}
-                        checked={selectedChoice === opt.key}
-                        onChange={() => setSelectedChoice(opt.key)}
-                      />
-                      <span className="kdna-studio-option-letter">
-                        {opt.key === "neither" ? "…" : opt.key}
-                      </span>
-                      <span>
-                        <strong>{opt.label}</strong>
-                        {opt.desc && <small>{opt.desc}</small>}
-                      </span>
-                    </label>
-                  ))}
-                </div>
-                {session.pending_question_card.allow_rationale && (
-                  <label className="kdna-studio-field">
-                    <span>{t("kdnaStudio.dilemmaRationaleLabel")}</span>
-                    <textarea
-                      rows={2}
-                      value={rationaleText}
-                      placeholder={t("kdnaStudio.dilemmaRationalePlaceholder")}
-                      onChange={(e) => setRationaleText(e.target.value)}
-                      data-testid="kdna-dilemma-rationale"
-                    />
-                  </label>
-                )}
-                <button
-                  type="submit"
-                  className="kdna-studio-primary"
-                  disabled={!selectedChoice || submittingCard}
-                  data-testid="kdna-dilemma-submit"
-                >
-                  {submittingCard ? t("kdnaStudio.dilemmaSubmitting") : t("kdnaStudio.dilemmaSubmit")}
-                  <Icon name="chevronRight" size={15} />
-                </button>
-              </form>
-            )}
-
-            {/* Turn error banner (e.g. no_llm_configured) */}
+            {/* Turn error banner with REAL retry preserving user input */}
             {turnError && (
               <div className="kdna-studio-turn-error" role="alert" data-testid="kdna-turn-error">
                 <p>{turnError.message}</p>
@@ -1022,7 +1510,15 @@ export function KdnaStudio({
                   <button
                     type="button"
                     className="kdna-studio-secondary"
-                    onClick={() => setTurnError(null)}
+                    data-testid="kdna-turn-retry-btn"
+                    disabled={sendingTurn}
+                    onClick={() => {
+                      if (lastFailedTurn) {
+                        void handleSendMessage(lastFailedTurn);
+                      } else {
+                        setTurnError(null);
+                      }
+                    }}
                   >
                     {t("kdnaStudio.composerRetry")}
                   </button>
@@ -1048,6 +1544,25 @@ export function KdnaStudio({
                 </button>
               </div>
             )}
+            {voicePhase === "recording" && (
+              <div className="kdna-studio-voice-banner" role="status" data-testid="kdna-studio-voice-recording">
+                <span className="kdna-voice-dot" aria-hidden="true" />
+                <span>{t("kdnaStudio.voiceRecording", { seconds: voiceSeconds })}</span>
+                <span className="kdna-voice-meter" aria-hidden="true">
+                  <span style={{ width: `${Math.max(8, Math.round(voiceLevel * 100))}%` }} />
+                </span>
+              </div>
+            )}
+            {voicePhase === "transcribing" && (
+              <p className="kdna-studio-voice-banner" role="status" data-testid="kdna-studio-voice-transcribing">
+                {t("kdnaStudio.voiceTranscribing")}
+              </p>
+            )}
+            {voiceNotice && (
+              <p className="kdna-studio-form-error" role="status" data-testid="kdna-studio-voice-notice">
+                {voiceNotice}
+              </p>
+            )}
             <form
               className="kdna-live-composer"
               onSubmit={(e) => {
@@ -1061,7 +1576,7 @@ export function KdnaStudio({
                 rows={2}
                 value={composerText}
                 placeholder={t("kdnaStudio.composerPlaceholder")}
-                disabled={sendingTurn}
+                disabled={sendingTurn || voicePhase === "transcribing"}
                 onChange={(e) => setComposerText(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -1087,6 +1602,17 @@ export function KdnaStudio({
                   />
                   <button
                     type="button"
+                    className={`kdna-studio-ghost-btn kdna-studio-voice-btn${voicePhase === "recording" ? " is-recording" : ""}`}
+                    onClick={() => void handleToggleVoice()}
+                    disabled={sendingTurn || voicePhase === "starting" || voicePhase === "transcribing"}
+                    aria-pressed={voicePhase === "recording"}
+                    data-testid="kdna-studio-voice-btn"
+                  >
+                    <Icon name={voicePhase === "recording" ? "stop" : "mic"} size={14} />
+                    <span>{t(voicePhase === "recording" ? "kdnaStudio.voiceStop" : "kdnaStudio.voiceStart")}</span>
+                  </button>
+                  <button
+                    type="button"
                     className="kdna-studio-ghost-btn"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={materialBusy}
@@ -1108,7 +1634,7 @@ export function KdnaStudio({
                 <button
                   type="submit"
                   className="kdna-studio-primary"
-                  disabled={!composerText.trim() || sendingTurn}
+                  disabled={!composerText.trim() || sendingTurn || voicePhase === "recording" || voicePhase === "transcribing"}
                   data-testid="kdna-studio-send-btn"
                 >
                   {sendingTurn ? t("kdnaStudio.composerSending") : t("kdnaStudio.composerSend")}
@@ -1117,6 +1643,8 @@ export function KdnaStudio({
               </div>
             </form>
           </div>
+            </>
+          )}
         </div>
 
         {/* ── RIGHT PANE: Draft & Review / Live 3D Reader Preview / Overlays ── */}
@@ -1200,6 +1728,7 @@ export function KdnaStudio({
                   [
                     ["paste", "kdnaStudio.tabPaste"],
                     ["local_paths", "kdnaStudio.tabPaths"],
+                    ["git", "kdnaStudio.tabGit"],
                     ["obsidian", "kdnaStudio.tabObsidian"],
                     ["feishu", "kdnaStudio.tabFeishu"],
                     ["web", "kdnaStudio.tabUrl"],
@@ -1219,6 +1748,19 @@ export function KdnaStudio({
                     {t(labelKey)}
                   </button>
                 ))}
+              </div>
+
+              <div className="kdna-material-quick-actions">
+                <button
+                  type="button"
+                  className="kdna-studio-ghost-btn"
+                  disabled={materialBusy}
+                  onClick={() => void handleImportFeedback()}
+                  data-testid="kdna-material-import-feedback"
+                >
+                  <Icon name="shield" size={14} />
+                  <span>{t("kdnaStudio.importFeedbackRank1")}</span>
+                </button>
               </div>
 
               <form className="kdna-studio-material-form" onSubmit={(e) => void handleAddStructuredMaterial(e)}>
@@ -1243,11 +1785,13 @@ export function KdnaStudio({
                       ? "kdnaStudio.pasteLongPlaceholder"
                       : materialTab === "local_paths"
                         ? "kdnaStudio.pathsPlaceholder"
-                        : materialTab === "obsidian"
-                          ? "kdnaStudio.obsidianPlaceholder"
-                          : materialTab === "feishu"
-                            ? "kdnaStudio.feishuPlaceholder"
-                            : "kdnaStudio.urlPlaceholder",
+                        : materialTab === "git"
+                          ? "kdnaStudio.gitRepoPlaceholder"
+                          : materialTab === "obsidian"
+                            ? "kdnaStudio.obsidianPlaceholder"
+                            : materialTab === "feishu"
+                              ? "kdnaStudio.feishuPlaceholder"
+                              : "kdnaStudio.urlPlaceholder",
                   )}
                   data-testid="kdna-material-payload-input"
                 />
@@ -1282,10 +1826,15 @@ export function KdnaStudio({
                 ) : (
                   session.materials.map((mat) => (
                     <div className="kdna-studio-material-row" key={mat.material_id} data-testid={`kdna-material-row-${mat.material_id}`}>
-                      <Icon name={mat.origin === "web" ? "globe" : "file"} size={18} />
+                      <Icon name={mat.origin === "web" ? "globe" : mat.origin.startsWith("git_") ? "code" : "file"} size={18} />
                       <span>
                         <strong>{mat.title}</strong>
                         <small>
+                          {typeof mat.authority_rank === "number" && (
+                            <span className="kdna-rank-badge" data-rank={mat.authority_rank}>
+                              {t("kdnaStudio.rankBadge", { rank: mat.authority_rank })}
+                            </span>
+                          )}{" "}
                           {mat.ownership === "research"
                             ? t("kdnaStudio.ownershipResearch")
                             : t("kdnaStudio.ownershipWorks")}
@@ -1308,9 +1857,22 @@ export function KdnaStudio({
               </div>
             </section>
           ) : (
-            /* Main 2-Tab Right Pane: Draft & Review | Live 3D & Reader Preview */
+            /* Main 3-Tab Right Pane: Stage A Blueprint | Stage B Review & Graph | Live 3D Preview */
             <div className="kdna-studio-right-shell">
               <div className="kdna-studio-right-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === "stage_a"}
+                  onClick={() => setRightTab("stage_a")}
+                  data-testid="kdna-tab-stage-a"
+                >
+                  <Icon name="sparkle" size={14} />
+                  <span>{t("kdnaStudio.paneStageA")}</span>
+                  {session.stage_a_blueprint?.topics.length ? (
+                    <span className="kdna-tab-count">{session.stage_a_blueprint.topics.length}</span>
+                  ) : null}
+                </button>
                 <button
                   type="button"
                   role="tab"
@@ -1322,19 +1884,40 @@ export function KdnaStudio({
                   <span>{t("kdnaStudio.paneDraft")}</span>
                   <span className="kdna-tab-count">{session.judgments.length}</span>
                 </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={rightTab === "preview"}
-                  onClick={() => setRightTab("preview")}
-                  data-testid="kdna-tab-preview"
-                >
-                  <Icon name="book" size={14} />
-                  <span>{t("kdnaStudio.panePreview")}</span>
-                </button>
+                {!threePane && (
+                  <>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={rightTab === "preview"}
+                      onClick={() => setRightTab("preview")}
+                      data-testid="kdna-tab-preview"
+                    >
+                      <Icon name="file" size={14} />
+                      <span>{t("kdnaStudio.panePreview")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={rightTab === "sandbox"}
+                      onClick={() => setRightTab("sandbox")}
+                      data-testid="kdna-tab-sandbox"
+                    >
+                      <Icon name="shield" size={14} />
+                      <span>{t("kdnaStudio.paneHealthSandbox")}</span>
+                    </button>
+                  </>
+                )}
               </div>
 
-              {rightTab === "draft" ? (
+              {rightTab === "stage_a" ? (
+                <StageABlueprintPane
+                  session={session}
+                  onSessionChange={onSessionChange}
+                  onLockSuccess={() => setRightTab("draft")}
+                  onReinterviewTopic={handleReinterviewTopic}
+                />
+              ) : rightTab === "draft" ? (
                 <>
                   <div className="kdna-studio-right-scroll hairline-scroll" data-testid="kdna-draft-review-pane">
                     {/* Editable Title & Summary */}
@@ -1360,6 +1943,10 @@ export function KdnaStudio({
                         data-testid="kdna-draft-summary-input"
                       />
                     </div>
+
+                    {/* Stage B Verification Strip & Tier-Aware 0.6.0 Hybrid Graph Structure */}
+                    <StageBTriageHeader session={session} onSessionChange={onSessionChange} />
+                    <HybridGraphPanel session={session} onSessionChange={onSessionChange} />
 
                     {/* Filter & Manual Add toolbar */}
                     <div className="kdna-judgment-toolbar">
@@ -1507,23 +2094,49 @@ export function KdnaStudio({
                         </button>
                       </div>
                     ) : (
-                      <div className="kdna-judgment-cards" data-testid="kdna-judgment-list">
-                        {filteredJudgments.map((j) => {
+                      (() => {
+                        const hasTriageSplit =
+                          Boolean(session.stage_b_triage) ||
+                          filteredJudgments.some(
+                            (j) => j.triage_bucket === "needs_decision" || j.triage_bucket === "ready_to_review",
+                          );
+                        const needsDecisionList = hasTriageSplit
+                          ? filteredJudgments.filter((j) => j.triage_bucket === "needs_decision")
+                          : [];
+                        const readyList = hasTriageSplit
+                          ? filteredJudgments.filter((j) => j.triage_bucket !== "needs_decision")
+                          : filteredJudgments;
+
+                        const renderJudgmentCard = (j: StudioJudgment) => {
                           const isAdopted = j.adoption === "personal" || j.adoption === "research";
                           const isSetAside = j.adoption === "set_aside";
+                          const isNeedsDecision = j.triage_bucket === "needs_decision";
                           const busy = updatingJudgmentId === j.id;
                           return (
                             <article
                               key={j.id}
-                              className={`kdna-judgment-card${isAdopted ? " is-adopted" : ""}${isSetAside ? " is-set-aside" : ""}`}
+                              className={`kdna-judgment-card${isAdopted ? " is-adopted" : ""}${isSetAside ? " is-set-aside" : ""}${isNeedsDecision ? " is-needs-decision" : ""}`}
                               data-testid={`kdna-judgment-card-${j.id}`}
                               data-adoption={j.adoption}
+                              data-triage-bucket={j.triage_bucket || undefined}
                             >
                               <header className="kdna-judgment-card-head">
                                 <h3 className="kdna-judgment-focus">{j.focus || j.id}</h3>
                                 <div className="kdna-judgment-badges">
+                                  {typeof j.authority_rank === "number" && (
+                                    <span className="kdna-rank-badge" data-rank={j.authority_rank}>
+                                      {t("kdnaStudio.rankBadge", { rank: j.authority_rank })}
+                                    </span>
+                                  )}
                                   <span className="kdna-origin-badge">{t(originLabelKey(j.origin))}</span>
-                                  {j.quote_verified ? (
+                                  {j.fabricated_quotes && j.fabricated_quotes.length > 0 ? (
+                                    <span
+                                      className="kdna-quote-badge is-unverified"
+                                      data-testid={`kdna-quote-unverified-${j.id}`}
+                                    >
+                                      {t("kdnaStudio.quoteRejectedBadge", { count: j.fabricated_quotes.length })}
+                                    </span>
+                                  ) : j.quote_verified ? (
                                     <span
                                       className="kdna-quote-badge is-verified"
                                       data-testid={`kdna-quote-verified-${j.id}`}
@@ -1541,6 +2154,14 @@ export function KdnaStudio({
                                 </div>
                               </header>
 
+                              {j.triage_reasons && j.triage_reasons.length > 0 && (
+                                <ul className="kdna-triage-reasons" data-testid={`kdna-triage-reasons-${j.id}`}>
+                                  {j.triage_reasons.map((r, rIdx) => (
+                                    <li key={`${r.code}-${rIdx}`}>{r.label}</li>
+                                  ))}
+                                </ul>
+                              )}
+
                               <p className="kdna-judgment-statement">{j.statement}</p>
 
                               {(j.method ||
@@ -1549,6 +2170,7 @@ export function KdnaStudio({
                                 j.boundaries ||
                                 j.exceptions.length > 0 ||
                                 j.misuse.length > 0 ||
+                                j.example ||
                                 j.source_refs.length > 0 ||
                                 j.quotes.length > 0) && (
                                 <details className="kdna-judgment-details">
@@ -1590,17 +2212,58 @@ export function KdnaStudio({
                                         <dd>{j.misuse.join("；")}</dd>
                                       </div>
                                     )}
+                                    {j.example && (
+                                      <div>
+                                        <dt>{t("kdnaStudio.exampleLabel")}</dt>
+                                        <dd>
+                                          {j.example.summary} — {j.example.result}
+                                        </dd>
+                                      </div>
+                                    )}
                                     {j.source_refs.length > 0 && (
                                       <div>
                                         <dt>{t("kdnaStudio.sourceRefsLabel")}</dt>
-                                        <dd>{j.source_refs.join(" · ")}</dd>
+                                        <dd className="kdna-source-ref-chips">
+                                          {j.source_refs.map((ref, refIdx) => (
+                                            <button
+                                              key={`${ref}-${refIdx}`}
+                                              type="button"
+                                              className="kdna-evidence-jump-chip"
+                                              onClick={() =>
+                                                handleJumpToEvidence({
+                                                  sourceRef: ref,
+                                                  quote: j.quotes[0],
+                                                  judgmentId: j.id,
+                                                })
+                                              }
+                                              data-testid={`kdna-source-jump-${j.id}-${refIdx}`}
+                                            >
+                                              {ref}
+                                            </button>
+                                          ))}
+                                        </dd>
                                       </div>
                                     )}
                                   </dl>
                                   {j.quotes.length > 0 && (
                                     <div className="kdna-judgment-quotes">
                                       {j.quotes.map((q, idx) => (
-                                        <blockquote key={idx}>{q}</blockquote>
+                                        <button
+                                          key={idx}
+                                          type="button"
+                                          className="kdna-quote-jump-btn"
+                                          onClick={() =>
+                                            handleJumpToEvidence({
+                                              quote: q,
+                                              sourceRef: j.source_refs[0],
+                                              judgmentId: j.id,
+                                            })
+                                          }
+                                          data-testid={`kdna-quote-jump-${j.id}-${idx}`}
+                                        >
+                                          <blockquote>{q}</blockquote>
+                                          <small>{t("kdnaStudio.jumpToEvidence")}</small>
+                                        </button>
                                       ))}
                                     </div>
                                   )}
@@ -1647,6 +2310,7 @@ export function KdnaStudio({
                                   className="kdna-studio-text-button"
                                   onClick={() => {
                                     setFocusedJudgmentId(j.id);
+                                    setLeftTab("chat");
                                     setMobilePane("conversation");
                                     composerInputRef.current?.focus();
                                   }}
@@ -1654,11 +2318,65 @@ export function KdnaStudio({
                                   <Icon name="chat" size={12} />
                                   {t("kdnaStudio.discussThis")}
                                 </button>
+                                {(j.quotes.length > 0 || j.source_refs.length > 0) && (
+                                  <button
+                                    type="button"
+                                    className="kdna-studio-text-button"
+                                    onClick={() =>
+                                      handleJumpToEvidence({
+                                        quote: j.quotes[0],
+                                        sourceRef: j.source_refs[0],
+                                        judgmentId: j.id,
+                                      })
+                                    }
+                                    data-testid={`kdna-evidence-jump-${j.id}`}
+                                  >
+                                    <Icon name="quote" size={12} />
+                                    {t("kdnaStudio.jumpToEvidence")}
+                                  </button>
+                                )}
                               </footer>
                             </article>
                           );
-                        })}
-                      </div>
+                        };
+
+                        return (
+                          <div className="kdna-judgment-cards" data-testid="kdna-judgment-list">
+                            {hasTriageSplit ? (
+                              <>
+                                {needsDecisionList.length > 0 && (
+                                  <section
+                                    className="kdna-triage-group is-needs-decision"
+                                    data-testid="kdna-triage-needs-decision"
+                                  >
+                                    <h4 className="kdna-triage-group-heading">
+                                      {t("kdnaStudio.triageNeedsDecisionTitle", {
+                                        count: needsDecisionList.length,
+                                      })}
+                                    </h4>
+                                    {needsDecisionList.map(renderJudgmentCard)}
+                                  </section>
+                                )}
+                                {readyList.length > 0 && (
+                                  <section
+                                    className="kdna-triage-group is-ready"
+                                    data-testid="kdna-triage-ready"
+                                  >
+                                    <h4 className="kdna-triage-group-heading">
+                                      {t("kdnaStudio.triageReadyTitle", {
+                                        count: readyList.length,
+                                      })}
+                                    </h4>
+                                    {readyList.map(renderJudgmentCard)}
+                                  </section>
+                                )}
+                              </>
+                            ) : (
+                              filteredJudgments.map(renderJudgmentCard)
+                            )}
+                          </div>
+                        );
+                      })()
                     )}
                   </div>
 
@@ -1685,101 +2403,60 @@ export function KdnaStudio({
                     </button>
                   </div>
                 </>
+              ) : rightTab === "sandbox" ? (
+                <HealthMeterAndSandboxPane
+                  session={session}
+                  initialHealthMetrics={previewHealthMetrics}
+                  onSessionChange={onSessionChange}
+                />
               ) : (
-                /* Tab 2: Live 3D & Embedded Reader Preview */
-                <div className="kdna-studio-preview-pane" data-testid="kdna-live-preview-pane">
-                  <div className="kdna-preview-toolbar">
-                    <span>
-                      {previewState.status === "ready"
-                        ? t("kdnaStudio.previewCompiledMeta", {
-                            size: Math.max(1, Math.round(previewState.byteSize / 1024)),
-                          })
-                        : t("kdnaStudio.panePreview")}
-                    </span>
-                    <button
-                      type="button"
-                      className="kdna-studio-ghost-btn"
-                      onClick={() => void loadLivePreview()}
-                      disabled={previewState.status === "loading"}
-                      data-testid="kdna-preview-refresh"
-                    >
-                      <Icon name="refresh" size={14} />
-                      <span>{t("kdnaStudio.previewRefresh")}</span>
-                    </button>
-                  </div>
-
-                  {previewState.status === "ready" && previewState.diffSummary && (
-                    <div className="kdna-preview-diff-banner" data-testid="kdna-preview-diff-banner">
-                      {t("kdnaStudio.previewDiffBanner", {
-                        added: previewState.diffSummary.added.length,
-                        modified: previewState.diffSummary.modified.length,
-                        unchanged: previewState.diffSummary.unchanged_count,
-                        withdrawn: previewState.diffSummary.withdrawn.length,
-                      })}
-                    </div>
-                  )}
-
-                  {(previewState.status === "ready" || previewState.status === "error") &&
-                    previewState.diagnostics.length > 0 && (
-                      <details className="kdna-preview-diagnostics" data-testid="kdna-preview-diagnostics">
-                        <summary>
-                          {t("kdnaStudio.previewDiagnostics", {
-                            count: previewState.diagnostics.length,
-                          })}
-                        </summary>
-                        <ul>
-                          {previewState.diagnostics.map((d, idx) => (
-                            <li key={idx}>{d.message}</li>
-                          ))}
-                        </ul>
-                      </details>
-                    )}
-
-                  {previewState.status === "loading" && (
-                    <p className="kdna-preview-status" role="status" data-testid="kdna-preview-loading">
-                      {t("kdnaStudio.previewLoading")}
-                    </p>
-                  )}
-
-                  {previewState.status === "idle" && (
-                    <p className="kdna-preview-status" data-testid="kdna-preview-empty">
-                      {t("kdnaStudio.previewEmpty")}
-                    </p>
-                  )}
-
-                  {previewState.status === "error" && (
-                    <div className="kdna-preview-error" role="alert" data-testid="kdna-preview-error">
-                      <p>{previewState.message}</p>
-                      <button
-                        type="button"
-                        className="kdna-studio-secondary"
-                        onClick={() => void loadLivePreview()}
-                      >
-                        {t("kdnaStudio.previewRefresh")}
-                      </button>
-                    </div>
-                  )}
-
-                  {previewState.status === "ready" && (
-                    <div className="kdna-preview-reader-host" data-testid="kdna-preview-reader-host">
-                      <KdnaReaderHost
-                        tabId={`studio-preview-${session.draft_id}-${previewState.nonce}`}
-                        active={active && rightTab === "preview" && overlay === "none"}
-                        descriptor={{
-                          kind: "bytes",
-                          fileName: previewState.filename,
-                          bytes: previewState.bytes,
-                          sha256: previewState.sha256,
-                        }}
-                        readSourceOverride={previewReadSourceOverride}
-                      />
-                    </div>
-                  )}
-                </div>
+                renderLivePreviewPane()
               )}
             </div>
           )}
         </aside>
+
+        {/* ── THIRD PANE (Desktop 3-Pane Co-Creation Workbench): Live Reader + 4-Metric Health + Sandbox A/B ── */}
+        {threePane && (
+          <aside
+            className="kdna-studio-workbench-right"
+            aria-label={t("kdnaStudio.paneHealthSandbox")}
+            data-testid="kdna-workbench-col-right"
+          >
+            <div className="kdna-studio-right-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={thirdPaneTab === "health"}
+                onClick={() => setThirdPaneTab("health")}
+                data-testid="kdna-right3-tab-health"
+              >
+                <Icon name="shield" size={14} />
+                <span>{t("kdnaStudio.paneHealthSandbox")}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={thirdPaneTab === "preview"}
+                onClick={() => setThirdPaneTab("preview")}
+                data-testid="kdna-right3-tab-preview"
+              >
+                <Icon name="file" size={14} />
+                <span>{t("kdnaStudio.panePreview")}</span>
+              </button>
+            </div>
+            {thirdPaneTab === "health" ? (
+              <HealthMeterAndSandboxPane
+                session={session}
+                initialHealthMetrics={previewHealthMetrics}
+                onSessionChange={onSessionChange}
+                compact
+              />
+            ) : (
+              renderLivePreviewPane()
+            )}
+          </aside>
+        )}
       </div>
     </section>
   );

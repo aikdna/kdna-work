@@ -78,10 +78,10 @@ const PLURAL_SUFFIXES = ["_zero", "_one", "_two", "_few", "_many", "_other"];
 //    · 新增一条零引用 key ⇒ 红（要么用上它，要么把它加进这份基线并写清为什么）；
 //    · 基线里某条后来被用上 ⇒ 也红（**只许变短**——逼你剪掉它，别让基线长成垃圾场）。
 const ZERO_REF_BASELINE: string[] = [
-  "channels.lede", "common.backArrow", "composer.attachPdfTooLarge", "composer.attachReason_count_limit", "composer.attachReason_oversize", "composer.attachReason_pdf_failed",
+  "common.backArrow", "composer.attachPdfTooLarge", "composer.attachReason_count_limit", "composer.attachReason_oversize", "composer.attachReason_pdf_failed",
   "composer.attachReason_pdf_pages", "composer.attachReason_pdf_size", "composer.attachReason_pdf_unchecked", "composer.attachReason_readerror", "composer.attachReason_text_limit", "composer.attachReason_unsupported",
   "composer.modeSegments", "composer.personaDaily", "composer.personaDev", "composer.personaKdna", "composer.personaTask", "conn.mcpSub",
-  "create.extractKindAxiom", "create.extractKindBoundary", "create.extractKindRole", "create.extractKindValue", "hud.background", "hud.changesUnknown",
+  "hud.background", "hud.changesUnknown",
   "hud.dockArtifacts", "hud.dockIdentity", "hud.dockPending", "hud.dockRunning", "hud.noWorkspace", "hud.pending",
   "inbox.disconnected", "inbox.resumedTurn", "mcpSrv.status_authorizing", "mcpSrv.status_configured", "mcpSrv.status_connected", "mcpSrv.status_disabled",
   "mcpSrv.status_needs_auth", "mcpSrv.trust_blocked", "mcpSrv.trust_gated", "mcpSrv.trust_trusted", "packs.facetDomain", "packs.facetFrequency",

@@ -37,7 +37,7 @@ it("retained inactive KDNA content removes its header portals without losing the
  const {container,rerender}=render(content(true));
  await waitFor(()=>expect(container.querySelector(".page-back-slot button")).not.toBeNull());
  expect(screen.queryByTestId("kdna-intent-composer")).toBeNull();
- fireEvent.click(screen.getByTestId("kdna-start-interview"));
+ fireEvent.click(screen.getByTestId("kdna-step1-next"));
  const draft=within(screen.getByTestId("kdna-intent-composer")).getByRole("textbox");fireEvent.change(draft,{target:{value:"我的判断草稿"}});
  rerender(content(false));
  expect(container.querySelector(".page-back-slot button")).toBeNull();expect(container.querySelector(".page-title-slot h1")).toBeNull();

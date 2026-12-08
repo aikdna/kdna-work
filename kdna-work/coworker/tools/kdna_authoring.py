@@ -30,7 +30,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from ..kdna_extract import pasted_material_snapshot
 from . import kdna_native as _native
 from .kdna_library import (
     PROTECTED_NEUTRAL_SUMMARY,
@@ -58,6 +57,30 @@ ASSET_TYPES = frozenset({
 BOUNDARY_EFFECTS = frozenset({"exclude", "limit", "out_of_domain"})
 UNPROVIDED_DECLARATION_STATES = frozenset({"none", "unknown", "not_applicable"})
 REASON_ROLES = frozenset({"support", "counter", "qualification", "calibration"})
+
+PASTED_MATERIAL_SOURCE = "paste"
+_MAX_PASTED_MATERIAL_CHARS = 4000
+
+
+def pasted_material_snapshot(material: Any) -> dict[str, str]:
+    """Describe the exact normalized pasted text sent for extraction."""
+    if not isinstance(material, dict):
+        raise ValueError("invalid_pasted_material")
+    title = material.get("title")
+    content = material.get("content")
+    if not isinstance(title, str) or not isinstance(content, str):
+        raise ValueError("invalid_pasted_material")
+    title, content = title.strip(), content.strip()
+    if not title or len(title) > 200 or not content:
+        raise ValueError("invalid_pasted_material")
+    if len(content) > _MAX_PASTED_MATERIAL_CHARS:
+        raise ValueError("material_too_long")
+    return {
+        "source": PASTED_MATERIAL_SOURCE,
+        "title": title,
+        "content": content,
+        "digest": "sha256:" + hashlib.sha256(content.encode("utf-8")).hexdigest(),
+    }
 ACTOR_KINDS = frozenset({
     "person",
     "organization",

@@ -29,8 +29,6 @@ from ..tools import kdna_notes as _notes
 from ..tools.kdna_activation import KdnaActivationStore
 from .. import kdna_mcp as _mcp
 from .. import kdna_draft as _draft
-from .. import kdna_extract as _extract
-from .. import kdna_interview as _interview
 from ..kdna_signals import SignalStore
 from ..mcp.config import read_global as _read_global_mcp
 from ..secrets import state_dir
@@ -654,54 +652,6 @@ def register_kdna_routes(app, manager) -> None:
         intent = body.get("intent", "")
         complete, model = _configured_complete()
         return _draft.generate_draft(intent, complete=complete, model=model)
-
-    # POST /v1/kdna/create/extract — Wave 7.4 material -> candidate judgments.
-    #   Takes staged note material + intent, returns ordinary-language
-    #   candidate cards (ai_generated, human reviews one by one). No template
-    #   fallback: without an LLM this is an honest no_llm_configured refusal,
-    #   not fabricated candidates.
-    @app.post("/v1/kdna/create/extract")
-    def kdna_create_extract(body: dict[str, Any]) -> dict[str, Any]:
-        complete, model = _configured_complete()
-        return _extract.extract_candidates(
-            str(body.get("intent", "")),
-            body.get("materials"),
-            complete=complete,
-            model=model,
-        )
-
-    # ── Interview mode (Wave 6.2) ────────────────────────────────────────────
-    # Structured eliciting over extracted candidates: deterministic gap
-    # analysis, verbatim answer integration, template degradation without LLM.
-    # Read-only: sessions live in memory, nothing touches disk.
-
-    _interview_store = _interview.InterviewStore()
-
-    @app.post("/v1/kdna/interview/start")
-    def kdna_interview_start(body: dict[str, Any]) -> dict[str, Any]:
-        complete, model = _configured_complete()
-        materials = body.get("materials") or []
-        titles = [str(m.get("title", "")) for m in materials if isinstance(m, dict)]
-        return _interview.start_interview(
-            _interview_store,
-            str(body.get("intent", "")),
-            titles,
-            body.get("candidates") or [],
-            complete=complete,
-            model=model,
-        )
-
-    @app.post("/v1/kdna/interview/answer")
-    def kdna_interview_answer(body: dict[str, Any]) -> dict[str, Any]:
-        complete, model = _configured_complete()
-        return _interview.answer_interview(
-            _interview_store,
-            str(body.get("session_id", "")),
-            str(body.get("answer", "")),
-            skip=bool(body.get("skip", False)),
-            complete=complete,
-            model=model,
-        )
 
     # ── Judgment-in-work signals (Wave 8 evidence loop) ──────────────────────
     # Opt-in (off by default), local-only JSONL, no task content by

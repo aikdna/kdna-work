@@ -3632,15 +3632,8 @@ html[data-theme="dark"] .kdna-space-primary { background: var(--accent-fill); bo
 .conversation-response-dock .response-actions input { min-width:0; }
 .question-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .question-step-back { min-width: 24px; min-height: 24px; }
-.question-skip { margin-top: 8px; }
-.question-review h3 { margin: 0 0 8px; color: var(--ink); font-weight: 600; }
-.question-review dl { margin: 0 0 10px; }
-.question-review dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) auto; gap: 6px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); }
-.question-review dt { color: var(--muted); }
-.question-review dd { margin: 0; overflow-wrap: anywhere; }
-.question-review > button { display: inline-flex; align-items: center; gap: 6px; }
-.question-review button, .question-fieldset button { min-height: 24px; }
-.question-review button:focus-visible, .question-fieldset :is(button, input):focus-visible,
+.question-fieldset button { min-height: 24px; }
+.question-fieldset :is(button, input):focus-visible,
 .question-step-back:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .conversation-response-dock .conversation-record-response { min-width:0; }
 .conversation-response-dock .conversation-record-response + .conversation-record-response { border-top:1px solid var(--line); padding-top:8px; }

@@ -573,7 +573,7 @@ export function SoulKdnaScreen({
         kind: "bytes",
         fileName: res.filename || "soul.kdna",
         bytes: res.bytes,
-        title: t("kdnaLibrary.real.soulBookTitle"),
+        title: t("kdnaLibrary.real.soulAssetTitle"),
         version: res.version || status?.version,
         sha256: res.sha256,
       });
@@ -1413,7 +1413,7 @@ export function SoulKdnaScreen({
                     disabled={openingReader}
                     onClick={() => void handleOpenInReader()}
                   >
-                    <Icon name="book" size={14} />
+                    <Icon name="file" size={14} />
                     {openingReader ? t("soulScreen.openingReader") : t("soulScreen.openInReader")}
                   </button>
                 )}
@@ -1463,7 +1463,7 @@ export function SoulKdnaScreen({
               data-testid="soul-tab-read"
               onClick={() => switchTab("read")}
             >
-              <Icon name="book" size={14} />
+              <Icon name="file" size={14} />
               <span>{t("soulScreen.tabRead")}</span>
               {topics.length > 0 && <span className="soul-tab-count is-subtle">{topics.length}</span>}
             </button>

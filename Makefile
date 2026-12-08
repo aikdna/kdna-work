@@ -33,8 +33,6 @@ test:
 	cd kdna-work && $(PYTHON) tests/test_kdna_tools.py
 	cd kdna-work && $(PYTHON) tests/test_kdna_mcp.py
 	cd kdna-work && $(PYTHON) tests/test_kdna_notes.py
-	cd kdna-work && $(PYTHON) tests/test_kdna_extract.py
-	cd kdna-work && $(PYTHON) tests/test_kdna_interview.py
 	cd kdna-work && $(PYTHON) tests/test_kdna_signals.py
 	$(PYTHON) scripts/check_neutrality.py
 	$(PYTHON) scripts/run_python_gates.py
@@ -62,8 +60,15 @@ lint:
 	cd kdna-work && $(PYTHON) -m py_compile coworker/tools/kdna_activation.py
 	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_mcp.py
 	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_draft.py
-	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_extract.py
-	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_interview.py
+	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_creation_studio.py
+	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_studio_vault.py
+	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_studio_corpus.py
+	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_studio_graph.py
+	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_studio_sandbox.py
+	cd kdna-work && $(PYTHON) -m py_compile bench/kdna_creation_benchmark/run_layer1_deterministic.py
+	cd kdna-work && $(PYTHON) -m py_compile bench/kdna_creation_benchmark/run_layer2_blind_eval.py
+	cd kdna-work && $(PYTHON) -m py_compile bench/kdna_creation_benchmark/run_layer3_interview_discipline.py
+	cd kdna-work && $(PYTHON) -m py_compile coworker/server/creation_studio_routes.py
 	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_signals.py
 	cd kdna-work && $(PYTHON) -m py_compile coworker/kdna_injection.py
 	cd kdna-work && $(PYTHON) -m py_compile coworker/tools/ollama_setup.py

@@ -2,8 +2,8 @@
   <img src="brand/svg-sources/kdnawork-logo-full.svg" width="84" height="84" alt="KDNA Work" />
   <h1>KDNA Work</h1>
   <p><strong>A local-first AI desktop app for working with files and coordinating projects.</strong></p>
-  <p><strong><a href="https://github.com/aikdna/kdna-work/releases/latest">Download KDNA Work Preview for Mac</a></strong><br />Apple Silicon · macOS 13.5 or later</p>
-  <p>Open a local folder and start a task with your own model. To reuse an author's standards, authorize a portable <code>.kdna</code> file. Work brings the relevant judgments, conditions, and limits into the task and lets you trace them back to the source.</p>
+  <p><strong><a href="https://github.com/aikdna/kdna-work/releases/latest">Download KDNA Work Preview for Mac</a></strong><br />0.2.0 Public preview · Apple Silicon · macOS 13.5 or later</p>
+  <p>Open a local folder and start a task with your own model. As you work, distill and evolve your own choices, taste, and boundaries into a portable <code>.kdna</code> judgment work—or attach others' <code>.kdna</code> standards when needed. Work brings the relevant judgments, conditions, and limits into the task and lets you trace them back to the source.</p>
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
     <a href="https://github.com/aikdna/kdna"><img src="https://img.shields.io/badge/.kdna%20Container-0.6.0-1f6feb.svg" alt=".kdna Container 0.6.0" /></a>
@@ -19,7 +19,7 @@ KDNA Work began as an independent fork of Andrew Ng’s MIT-licensed OpenWorker,
 
 ## Install on macOS
 
-KDNA Work versions before 1.0 are public previews. The DMG is notarized by Apple. The app is signed with the Developer ID Application certificate for **Gaoqing Shang Goutong (Shenzhen) Technology Co., Ltd.**
+KDNA Work `0.2.0` (and all releases before `1.0`) is a **Public preview**. The DMG is notarized by Apple. The app is signed with the Developer ID Application certificate for **Gaoqing Shang Goutong (Shenzhen) Technology Co., Ltd.**
 
 Download the Apple Silicon DMG and its matching `.dmg.sha256` file into an empty folder. Open Terminal in that folder and run the following command. [Latest preview](https://github.com/aikdna/kdna-work/releases/latest)
 
@@ -67,7 +67,7 @@ Pick two judgments from the public Code Review System and trace their sources. T
 
 KDNA Work keeps model-assisted tasks, local files, and project conversations in one workspace.
 
-1. **Judgment-Driven Execution with Provenance**: Attach portable [`.kdna`](https://github.com/aikdna/kdna) judgment files (Container `0.6.0`) to govern how real work gets executed — and inspect *which* judgment rule influenced a specific paragraph, recommendation, or calculation. No `.kdna` is required to begin; drop a folder, start a task, and layer judgment assets in whenever repeatability matters.
+1. **Your Own Choices, Taste & Boundaries—With Provenance**: Distill and evolve your own choices, taste, and stop-boundaries from real work into a portable [`.kdna`](https://github.com/aikdna/kdna) judgment work (Container `0.6.0`), and optionally attach others' `.kdna` standards when shared rules help. Inspect *which* judgment, condition, or limit shaped a specific paragraph, recommendation, or calculation. No `.kdna` is required to begin—open a local folder, start a task, and let your standards take shape through real work.
 2. **Local-First, Account-Free, Bring Your Own Model**. KDNA Work stores sessions, settings, and work on your computer. Connect a supported cloud model or use **Ollama** for on-device inference. Connected services use the network when called.
 3. **Real Deliverables & Defense-in-Depth Safety**: Produces and edits real **Word (`.docx`)**, **Excel (`.xlsx` with preserved formulas & formatting)**, PowerPoint (`.pptx`), code, and project folders — backed by turn checkpoints & undo, an explicit approval ladder, hard-floor command guards, optional container execution, and git worktree task isolation.
 
@@ -75,11 +75,12 @@ KDNA Work keeps model-assisted tasks, local files, and project conversations in 
 
 ## Capabilities at a Glance
 
-- **Judgment Library and Creation Studio**. Open, create, review, and revise Container `0.6.0` `.kdna` files. Read the selected judgment with its conditions and source, or open the optional exploration and local preview from the Library. Review candidate personal judgments under KDNA Insights.
+- **Judgment Library and Creation Studio**. Open, create, review, and revise Container `0.6.0` `.kdna` judgment works—starting from offline local Whisper voice interviews, local folders/documents/Git history, past work sessions, or an existing `.kdna` file. Compare revisions with field-level `kdna diff`, preview the live structure in the embedded 3D Reader, and test-drive bare-model vs. `.kdna`-guided outputs side by side before publishing.
+- **Soul KDNA & Judgment Insights (closed loop)**. As you correct AI drafts, push back on generic tone, or revise real deliverables, KDNA Work harvests the choices, taste shifts, and boundaries revealed by that everyday friction into candidate insights rather than silently rewriting your profile. Your judgment works stay read-only at runtime until you review each proposal through a human-reviewed `kdna diff` and decide what to keep, refine, or discard.
 - **Project collaboration**. The Super Assistant starts a project with its lead. The lead assigns work to specialists and reviewers. Member conversations show incoming messages, replies, and expandable work steps. The project panel shows assignments, progress, and deliverables.
-- **Local tools and checkpoints**. Work with files, run approved commands, schedule tasks, and inspect or undo workspace changes at turn checkpoints. [Action risk rules](kdna-work/coworker/risk.py) · [Task worktree isolation](docs/task-worktree-isolation-1.md)
+- **Local tools, channels, and checkpoints**. Work with files, run approved commands, schedule tasks, connect zero-public-IP chat channels (Feishu/Lark, Telegram, Slack, Email), and inspect or undo workspace changes at turn checkpoints. [Action risk rules](kdna-work/coworker/risk.py) · [Task worktree isolation](docs/task-worktree-isolation-1.md)
 - **Desktop runtime and MCP**. The desktop build includes KDNA Core `0.37.15`, Read `0.13.9`, and CLI `0.47.5` on Node.js 22 LTS. The optional KDNA MCP `0.8.9` server is installed separately and reads assets explicitly bound by the operator. [MCP setup](docs/CONFIGURATION.md#4-mcp-servers-mcpjson)
-- **Open-source distribution**. The bundled `product.json` disables cloud identity. Optional product overlays and the open Companion Edge protocol support separately configured deployments. [Companion Edge protocol](docs/protocols/companion-edge.md)
+- **Open-source distribution**. The bundled `product.json` keeps cloud sign-in disabled by default (`cloudIdentity.enabled: false`). Optional product overlays and the open Companion Edge protocol support separately configured deployments. [Companion Edge protocol](docs/protocols/companion-edge.md)
 
 ---
 
@@ -89,16 +90,16 @@ KDNA Work keeps model-assisted tasks, local files, and project conversations in 
 | :--- | :--- | :--- | :--- | :--- |
 | **Protocol, CLI, Skills & MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | Never required (`100%` local) | Developers, CI pipelines, and coding agents authoring or loading `.kdna` containers |
 | **KDNA Reader** | [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) | Free macOS binary | Zero login for local reading | Lightweight native `.kdna` viewer & 3D helix inspector |
-| **KDNA Work** *(this repo)* | [`aikdna/kdna-work`](https://github.com/aikdna/kdna-work) | **Apache-2.0** | **BYO-LLM** · Account-free local core | Open-source desktop AI workstation: real deliverables, Soul KDNA, Chat Channels, `.kdna` Studio & 3D Reader |
+| **KDNA Work** *(this repo)* | [`aikdna/kdna-work`](https://github.com/aikdna/kdna-work) | **Apache-2.0** | **BYO-LLM** · Account-free local core; optional `AIKDNA ID` for permissions & cross-device sharing | Open-source desktop AI workstation: real deliverables, Soul KDNA & Judgment Insights, Chat Channels, `.kdna` Creation Studio & embedded 3D Reader |
 | **Companion Edge (`sealed/1`)** | [`docs/protocols/companion-edge.md`](docs/protocols/companion-edge.md) | **Apache-2.0** (spec & desktop edge) | Self-hosted LAN/relay or optional overlay | End-to-end encrypted (RFC 9180 HPKE) protocol for external companion clients & mobile apps |
 
 ---
 
 ## Open-Core & Sustainability
 
-- **Forever Open Local Core (`Apache-2.0`)**: The `.kdna` format and KDNA Work's complete local workstation — including deliverables, Soul KDNA, Feishu/Telegram/Slack channels, Super Assistant, Studio, and 3D Reader — stay open source with zero vendor lock-in and **zero background cloud heartbeat**.
-- **Bring Your Own Model**: KDNA Work does not sell tokens or bundle hidden proxies; provider keys stay in local `0600` storage / OS Keyring and requests go straight to the provider you choose.
-- **Clean Distribution Overlays (`product.json`)**: Official OSS builds ship with `cloudIdentity.enabled: false` and `companionEdge.mode: "developer_only"`. Optional commercial or organizational overlays plug in cleanly via `product.json` / `KDNWORK_PRODUCT_JSON` without gating or modifying the open-source core.
+- **Forever Open Local Core (`Apache-2.0`)**: The `.kdna` format and KDNA Work's complete local workstation — including deliverables, Soul KDNA & Judgment Insights, Feishu/Telegram/Slack/Email channels, Super Assistant, `.kdna` Creation Studio, and embedded 3D Reader — stay open source with zero vendor lock-in, no account required for single-machine work, and **zero background cloud heartbeat**.
+- **Bring Your Own Model**: KDNA Work does not bundle free LLM credits, sell tokens, or proxy prompts through hidden servers; provider keys stay in local `0600` storage / OS Keyring and requests go straight to your chosen provider or local **Ollama**.
+- **Clean Distribution Overlays (`product.json`) & Optional `AIKDNA ID`**: Official OSS builds ship with `cloudIdentity.enabled: false` (cloud sign-in gated by default) and `companionEdge.mode: "developer_only"`. Optional organizational or cross-device overlays plug in cleanly via `product.json` / `KDNWORK_PRODUCT_JSON` — with `AIKDNA ID` governing permissions and cross-device sharing — without gating or modifying the open-source local core.
 
 Read the full transparency commitment in [`OPEN_CORE.md`](OPEN_CORE.md).
 
@@ -106,12 +107,14 @@ Read the full transparency commitment in [`OPEN_CORE.md`](OPEN_CORE.md).
 
 ## Documentation & Governance
 
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) — Tauri + Python sidecar architecture, module map, storage layout & security controls
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — Tauri + Python sidecar architecture, module map, storage layout & local/cloud security controls
 - [`docs/protocols/companion-edge.md`](docs/protocols/companion-edge.md) — Open RFC 9180 HPKE `sealed/1` Companion Edge Protocol & self-hosted relay guide
 - [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) — `config.toml`, `fallback_model`, BYO-LLM / Ollama setup & environment variables
+- [`docs/local-model-configuration.md`](docs/local-model-configuration.md) — Quick guide for local Ollama and custom OpenAI-compatible models
 - [`docs/channels/`](docs/channels/) — Zero-public-IP setup guides for [Feishu / Lark](docs/channels/feishu.md), [Telegram](docs/channels/telegram.md), [Slack](docs/channels/slack.md), and [Email](docs/channels/email.md)
 - [`OPEN_CORE.md`](OPEN_CORE.md) — Transparent open-core boundary, `product.json` overlay & sustainability model
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`SUPPORT.md`](SUPPORT.md) · [`SECURITY.md`](SECURITY.md) · [`TRADEMARK.md`](TRADEMARK.md) · [`UPSTREAM.md`](UPSTREAM.md) · [`LICENSE`](LICENSE) · [`NOTICE`](NOTICE)
+- [`SUPPORT.md`](SUPPORT.md) — Platform support tiers (Tier 1: macOS Apple Silicon; Tier 2: community source builds) & boundaries
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`SECURITY.md`](SECURITY.md) · [`TRADEMARK.md`](TRADEMARK.md) · [`UPSTREAM.md`](UPSTREAM.md) · [`LICENSE`](LICENSE) · [`NOTICE`](NOTICE)
 
 ---
 

@@ -39,7 +39,7 @@ import type { MessageSource } from "./api";
 
 // "always_task" persists to the owning automation's task record (standing scoped
 // approval, UX-DECISIONS §25) — offered only on automation-run approval cards, in-app.
-export type ApprovalDecision = "once" | "deny" | "always_tool" | "always_command" | "always_task" | "project_scope";
+export type ApprovalDecision = "once" | "deny" | "always_tool" | "always_command" | "always_task" | "project_scope" | "allow_public_web_turn";
 
 export type PromptKind = "approval" | "question" | "directory" | "plan";
 export interface PromptIdentity {

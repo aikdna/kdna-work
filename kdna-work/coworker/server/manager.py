@@ -6537,7 +6537,16 @@ class SessionManager:
         if engine is not None and engine._cancel.is_set():
             return ApprovalOutcome.DENY
         if getattr(request, "reconfirmation", None):
+            from ..permissions import PUBLIC_READONLY_WEB_TOOLS
+
+            if (
+                resolution == "allow_public_web_turn"
+                and getattr(request, "tool_name", "") in PUBLIC_READONLY_WEB_TOOLS
+            ):
+                return ApprovalOutcome.ALLOW_PUBLIC_WEB_TURN
             return ApprovalOutcome.ONCE if resolution in {"once", "allow"} else ApprovalOutcome.DENY
+        if resolution == "allow_public_web_turn":
+            return ApprovalOutcome.DENY
         if getattr(request, "tool_name", None) == START_PLANNED_TASK:
             confirm = getattr(engine, "confirm_planned_start", None)
             if resolution in {"once", "allow"} and confirm and confirm(request.arguments):
@@ -15062,6 +15071,14 @@ class SessionManager:
     # -- provider proxy ---------------------------------------------------------
     def provider_complete(self, model, messages, tools=None):
         return self.provider.complete(model=model, messages=messages, tools=tools)
+
+    def provider_stream(self, model, messages, tools=None):
+        stream_fn = getattr(self.provider, "stream", None)
+        if callable(stream_fn):
+            return stream_fn(model=model, messages=messages, tools=tools)
+        from ..providers.base import StreamChunk
+
+        return iter([StreamChunk(turn=self.provider.complete(model=model, messages=messages, tools=tools))])
 
     # -- model-call metering (upgrade plan §7 阶段 0②) --------------------------
     def usage_ledger(self) -> Any:

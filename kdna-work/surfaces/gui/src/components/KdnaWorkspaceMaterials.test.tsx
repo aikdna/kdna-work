@@ -80,11 +80,13 @@ describe("KdnaWorkspace materials & pillars integration", () => {
     );
 
     render(<KdnaWorkspace active assetRequest={{ key: 1, view: "create" }} />);
-    fireEvent.click(await screen.findByTestId("kdna-start-materials"));
+    fireEvent.change(await screen.findByTestId("kdna-step1-title"), { target: { value: "周报写作判断" } });
+    fireEvent.click(screen.getByTestId("kdna-step1-next"));
+    fireEvent.click(screen.getByTestId("kdna-channel-materials"));
+    fireEvent.click(screen.getByTestId("kdna-channel-interview"));
     expect(screen.getByTestId("kdna-entry-ownership-works")).toBeTruthy();
     expect(screen.getByTestId("kdna-entry-ownership-research")).toBeTruthy();
 
-    fireEvent.change(screen.getByTestId("kdna-entry-title"), { target: { value: "周报写作判断" } });
     fireEvent.change(screen.getByTestId("kdna-entry-material-extra"), {
       target: { value: LONG_MATERIAL },
     });
@@ -123,7 +125,7 @@ describe("KdnaWorkspace materials & pillars integration", () => {
     );
 
     const { container } = render(<KdnaWorkspace active assetRequest={{ key: 4, view: "create" }} />);
-    await screen.findByTestId("kdna-start-interview");
+    await screen.findByTestId("kdna-create-step1");
 
     expect(container.querySelector(".kdna-page-intro-title")?.textContent).toBe(
       "把你的思考、判断与经验，创作成可复用、可修订的判断文件",

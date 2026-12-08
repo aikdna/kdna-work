@@ -2,10 +2,14 @@ import { connectEvents, getSidecarReadConnection, type LibraryAssetEntry } from 
 import {
   normalizeDiagnostics,
   normalizeDiffSummary,
+  normalizeHealthMetrics,
   normalizeJudgment,
+  normalizeMasterVaultSummary,
   normalizeMaterial,
   normalizeMessage,
   normalizeQuestionCard,
+  normalizeStageABlueprint,
+  normalizeStageBTriage,
   normalizeStudioSession,
   normalizeStudioSummary,
   normalizeToolEvent,
@@ -18,14 +22,33 @@ import type {
   MaterialOwnership,
   StudioDraftSession,
   StudioDraftSummary,
+  StudioHealthMetrics,
   StudioJudgment,
+  StudioMasterVaultSummary,
   StudioMaterialItem,
   StudioPreviewResult,
   StudioPublishResult,
   StudioQuestionCard,
+  StudioReadingSection,
+  StudioRelationship,
+  StudioSandboxABResult,
+  StudioSandboxQuestion,
+  StudioStageABlueprint,
+  StudioStageATopic,
+  StudioStageBTriage,
   StudioToolEvent,
   StudioTurnResult,
+  StudioVoiceTurnInput,
 } from "../components/KdnaStudioTypes";
+
+export function studioAudioUrl(pathOrUrl?: string): string {
+  if (!pathOrUrl) return "";
+  if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
+  const { httpBase, authToken } = getSidecarReadConnection();
+  const base = `${httpBase.replace(/\/$/, "")}${pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`}`;
+  const token = authToken();
+  return token ? `${base}${base.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}` : base;
+}
 
 function studioUrl(path: string): string {
   const { httpBase } = getSidecarReadConnection();
@@ -96,12 +119,17 @@ export interface AuthorizeResearchRequest {
 
 export interface StudioTurnRequest {
   message?: string;
-  answer_card?: {
-    question_id: string;
-    choice: "A" | "B" | "neither";
-    rationale?: string;
-  };
   focused_judgment_id?: string;
+  voice?: StudioVoiceTurnInput;
+  stream?: boolean;
+  retry_last_user_turn?: boolean;
+}
+
+export interface StudioReplacementLimitInput {
+  scope: string;
+  trigger: string;
+  limit: string;
+  replacement: string;
 }
 
 export interface AddStudioJudgmentRequest {
@@ -142,6 +170,8 @@ export interface PublishStudioRequest {
   domain?: string;
   version?: string;
   note?: string;
+  withdrawn_judgment_ids?: string[];
+  replacement_limits?: Record<string, StudioReplacementLimitInput>;
 }
 
 export interface StudioEventHandlers {
@@ -438,40 +468,200 @@ export async function authorizeStudioResearch(
   }
 }
 
+function normalizeTurnPayload(data: Record<string, unknown>, status = 200): StudioTurnResult {
+  const session = data.session ? normalizeStudioSession(data.session) : undefined;
+  if (data.ok === false) {
+    return {
+      ok: false,
+      session,
+      code: typeof data.code === "string" ? data.code : undefined,
+      error: typeof data.error === "string" ? data.error : `HTTP ${status}`,
+      note: typeof data.note === "string" ? data.note : undefined,
+    };
+  }
+  return {
+    ok: true,
+    session,
+    assistant_message: data.assistant_message ? normalizeMessage(data.assistant_message) : null,
+    pending_question_card: null,
+    tool_events: Array.isArray(data.tool_events)
+      ? data.tool_events.map(normalizeToolEvent).filter((e): e is StudioToolEvent => Boolean(e))
+      : undefined,
+    proposed_judgments: Array.isArray(data.proposed_judgments)
+      ? data.proposed_judgments.map((j, idx) => normalizeJudgment(j, idx))
+      : undefined,
+    source: typeof data.source === "string" ? data.source : undefined,
+    note: typeof data.note === "string" ? data.note : undefined,
+  };
+}
+
 export async function sendStudioTurn(
   draftId: string,
   payload: StudioTurnRequest,
+  streamHandlers?: StudioEventHandlers,
 ): Promise<StudioTurnResult> {
   try {
+    const wantsStream = Boolean(streamHandlers);
     const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/turn`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      headers: {
+        "Content-Type": "application/json",
+        ...(wantsStream ? { Accept: "text/event-stream" } : {}),
+      },
+      body: JSON.stringify(wantsStream ? { ...payload, stream: true } : payload),
     });
+
+    const contentType = (res.headers?.get?.("content-type") || "").toLowerCase();
+    if (res.ok && contentType.includes("text/event-stream") && res.body && typeof res.body.getReader === "function") {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let finalResult: StudioTurnResult | null = null;
+
+      const dispatchFrame = (frame: string) => {
+        const lines = frame.split(/\r?\n/);
+        let evType = "message";
+        const dataLines: string[] = [];
+        for (const line of lines) {
+          if (line.startsWith("event:")) evType = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+        }
+        if (!dataLines.length) return;
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        if (evType === "studio_token_delta") {
+          streamHandlers?.onTokenDelta?.({
+            draft_id: draftId,
+            message_id: typeof parsed.message_id === "string" ? parsed.message_id : "",
+            delta: typeof parsed.delta === "string" ? parsed.delta : "",
+          });
+        } else if (evType === "studio_tool_status") {
+          const ev = normalizeToolEvent(parsed);
+          if (ev) streamHandlers?.onToolStatus?.({ draft_id: draftId, event: ev });
+        } else if (evType === "studio_candidate_proposed") {
+          const rawJudgment = parsed.judgment ?? parsed;
+          if (rawJudgment && typeof rawJudgment === "object") {
+            streamHandlers?.onCandidateProposed?.({
+              draft_id: draftId,
+              judgment: normalizeJudgment(rawJudgment),
+              action: typeof parsed.action === "string" ? parsed.action : undefined,
+            });
+          }
+        } else if (evType === "studio_draft_updated") {
+          streamHandlers?.onDraftUpdated?.({
+            draft_id: draftId,
+            updated_at: typeof parsed.updated_at === "string" ? parsed.updated_at : undefined,
+            judgment_count: typeof parsed.judgment_count === "number" ? parsed.judgment_count : undefined,
+            adopted_count: typeof parsed.adopted_count === "number" ? parsed.adopted_count : undefined,
+            title: typeof parsed.title === "string" ? parsed.title : undefined,
+          });
+        } else if (evType === "studio_turn_done" || evType === "studio_turn_error") {
+          finalResult = normalizeTurnPayload(parsed, res.status);
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (value) buffer += decoder.decode(value, { stream: !done });
+        let sepIdx = buffer.indexOf("\n\n");
+        while (sepIdx !== -1) {
+          const frame = buffer.slice(0, sepIdx);
+          buffer = buffer.slice(sepIdx + 2);
+          if (frame.trim()) dispatchFrame(frame);
+          sepIdx = buffer.indexOf("\n\n");
+        }
+        if (done) {
+          if (buffer.trim()) dispatchFrame(buffer);
+          break;
+        }
+      }
+      if (finalResult) return finalResult;
+      return { ok: false, code: "KDNA_STUDIO_STREAM_INCOMPLETE", error: "Stream closed without turn result" };
+    }
+
     const data = await parseJsonSafe(res);
-    const session = data.session ? normalizeStudioSession(data.session) : undefined;
-    if (!res.ok || data.ok === false) {
+    if (!res.ok) {
       return {
         ok: false,
-        session,
+        session: data.session ? normalizeStudioSession(data.session) : undefined,
         code: typeof data.code === "string" ? data.code : undefined,
         error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
         note: typeof data.note === "string" ? data.note : undefined,
       };
     }
+    return normalizeTurnPayload(data, res.status);
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function uploadStudioAudio(
+  draftId: string,
+  payload: { audio_b64: string; ext?: string; duration_ms?: number },
+): Promise<{
+  ok: boolean;
+  audio_id?: string;
+  audio_url?: string;
+  mime?: string;
+  duration_ms?: number;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/audio`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
     return {
       ok: true,
-      session,
-      assistant_message: data.assistant_message ? normalizeMessage(data.assistant_message) : null,
-      pending_question_card: normalizeQuestionCard(data.pending_question_card),
-      tool_events: Array.isArray(data.tool_events)
-        ? data.tool_events.map(normalizeToolEvent).filter((e): e is StudioToolEvent => Boolean(e))
-        : undefined,
-      proposed_judgments: Array.isArray(data.proposed_judgments)
-        ? data.proposed_judgments.map((j, idx) => normalizeJudgment(j, idx))
-        : undefined,
-      source: typeof data.source === "string" ? data.source : undefined,
-      note: typeof data.note === "string" ? data.note : undefined,
+      audio_id: typeof data.audio_id === "string" ? data.audio_id : undefined,
+      audio_url: typeof data.audio_url === "string" ? data.audio_url : undefined,
+      mime: typeof data.mime === "string" ? data.mime : undefined,
+      duration_ms: typeof data.duration_ms === "number" ? data.duration_ms : undefined,
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function restoreStudioMessageRaw(
+  draftId: string,
+  messageId: string,
+  restore = true,
+): Promise<{ ok: boolean; session?: StudioDraftSession; code?: string; error?: string }> {
+  try {
+    const res = await studioFetch(
+      `/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/messages/${encodeURIComponent(messageId)}/restore-raw`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ restore }),
+      },
+    );
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      session: data.session ? normalizeStudioSession(data.session) : undefined,
     };
   } catch (exc) {
     return networkFailure(exc);
@@ -579,6 +769,7 @@ export async function previewStudioKdna(draftId: string): Promise<StudioPreviewR
       version: typeof data.version === "string" ? data.version : undefined,
       diagnostics: normalizeDiagnostics(data.diagnostics),
       diff_summary: normalizeDiffSummary(data.diff_summary),
+      health_metrics: normalizeHealthMetrics(data.health_metrics),
     };
   } catch (exc) {
     return networkFailure(exc);
@@ -600,6 +791,12 @@ export async function publishStudioSession(
       ...(payload.title ? { title: payload.title } : {}),
       ...(payload.domain ? { domain: payload.domain } : {}),
       ...(payload.version ? { version: payload.version } : {}),
+      ...(payload.withdrawn_judgment_ids?.length
+        ? { withdrawn_judgment_ids: payload.withdrawn_judgment_ids }
+        : {}),
+      ...(payload.replacement_limits && Object.keys(payload.replacement_limits).length
+        ? { replacement_limits: payload.replacement_limits }
+        : {}),
     };
     const res = await studioFetch(
       `/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/publish`,
@@ -734,5 +931,483 @@ export function subscribeStudioEvents(
     });
   } catch {
     return () => {};
+  }
+}
+
+/* ── M2 APIs: Git/Feedback Ingest, Map-Reduce, Stage A/B, Hybrid Graph, Master Vault ── */
+
+export async function ingestStudioGitMaterials(
+  draftId: string,
+  payload: {
+    repo_path: string;
+    include_commits?: boolean;
+    include_prs?: boolean;
+    include_adrs?: boolean;
+    max_commits?: number;
+  },
+): Promise<{
+  ok: boolean;
+  repo_name?: string;
+  counts?: { commits?: number; prs?: number; adrs?: number };
+  materials?: StudioMaterialItem[];
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/materials/git`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      repo_name: typeof data.repo_name === "string" ? data.repo_name : undefined,
+      counts: data.counts && typeof data.counts === "object" ? (data.counts as { commits?: number; prs?: number; adrs?: number }) : undefined,
+      materials: Array.isArray(data.materials) ? data.materials.map((m, i) => normalizeMaterial(m, i)) : [],
+      session: normalizeStudioSession(data.session),
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function ingestStudioFeedbackMaterials(
+  draftId: string,
+  payload: { proposal_ids?: string[]; asset_id?: string } = {},
+): Promise<{
+  ok: boolean;
+  imported_count?: number;
+  materials?: StudioMaterialItem[];
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/materials/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      imported_count: typeof data.imported_count === "number" ? data.imported_count : 0,
+      materials: Array.isArray(data.materials) ? data.materials.map((m, i) => normalizeMaterial(m, i)) : [],
+      session: normalizeStudioSession(data.session),
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function runStudioMapReduce(
+  draftId: string,
+  payload: { force?: boolean } = {},
+): Promise<{
+  ok: boolean;
+  ran?: boolean;
+  total_claims?: number;
+  conflicts_resolved?: number;
+  vault_uid?: string;
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/map-reduce`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      ran: Boolean(data.ran),
+      total_claims: typeof data.total_claims === "number" ? data.total_claims : 0,
+      conflicts_resolved: typeof data.conflicts_resolved === "number" ? data.conflicts_resolved : 0,
+      vault_uid: typeof data.vault_uid === "string" ? data.vault_uid : undefined,
+      session: normalizeStudioSession(data.session),
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function generateStudioStageA(
+  draftId: string,
+  payload: { force_map_reduce?: boolean } = {},
+): Promise<{
+  ok: boolean;
+  blueprint?: StudioStageABlueprint | null;
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/stage-a/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      blueprint: normalizeStageABlueprint(data.blueprint),
+      session: normalizeStudioSession(data.session),
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function patchStudioStageA(
+  draftId: string,
+  patch: {
+    topics?: StudioStageATopic[];
+    delete_topic_ids?: string[];
+    merge_topic_ids?: string[];
+    merged_focus?: string;
+    merged_stance?: string;
+    selected_tier?: 1 | 2 | 3;
+    highest_question?: string;
+    asset_boundaries?: string;
+  },
+): Promise<{
+  ok: boolean;
+  blueprint?: StudioStageABlueprint | null;
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/stage-a`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      blueprint: normalizeStageABlueprint(data.blueprint),
+      session: normalizeStudioSession(data.session),
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function lockStudioStageA(
+  draftId: string,
+  payload: { auto_ready_clear?: boolean } = {},
+): Promise<{
+  ok: boolean;
+  blueprint?: StudioStageABlueprint | null;
+  triage?: StudioStageBTriage | null;
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/stage-a/lock`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      blueprint: normalizeStageABlueprint(data.blueprint),
+      triage: normalizeStageBTriage(data.triage),
+      session: normalizeStudioSession(data.session),
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function runStudioStageBTriage(
+  draftId: string,
+  payload: { auto_ready_clear?: boolean } = {},
+): Promise<{
+  ok: boolean;
+  triage?: StudioStageBTriage | null;
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/stage-b/triage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      triage: normalizeStageBTriage(data.triage),
+      session: normalizeStudioSession(data.session),
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function updateStudioGraph(
+  draftId: string,
+  patch: {
+    tier?: 1 | 2 | 3;
+    highest_question?: string;
+    asset_boundaries?: string;
+    worldview?: string[];
+    value_order?: string[];
+    relationships?: StudioRelationship[];
+    reading_sections?: StudioReadingSection[];
+  },
+): Promise<{
+  ok: boolean;
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/graph`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return { ok: true, session: normalizeStudioSession(data.session) };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function listStudioMasterVaults(): Promise<{
+  ok: boolean;
+  vaults: StudioMasterVaultSummary[];
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch("/v1/kdna/studio/vaults", { cache: "no-store" });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false) {
+      return {
+        ok: false,
+        vaults: [],
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    const rawList = Array.isArray(data.vaults) ? data.vaults : [];
+    return {
+      ok: true,
+      vaults: rawList
+        .map(normalizeMasterVaultSummary)
+        .filter((v): v is StudioMasterVaultSummary => Boolean(v)),
+    };
+  } catch (exc) {
+    return { ...networkFailure(exc), vaults: [] };
+  }
+}
+
+export async function iterateStudioMasterVault(
+  assetUid: string,
+  payload: { source_passphrase?: string } = {},
+): Promise<{
+  ok: boolean;
+  session?: StudioDraftSession;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/vaults/${encodeURIComponent(assetUid)}/iterate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return { ok: true, session: normalizeStudioSession(data.session) };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+/* ── M3 APIs: 4-Metric Health Meter, Real CLI 0.47.5 Sandbox A/B & Write-Back ── */
+
+export async function getStudioHealth(
+  draftId: string,
+  opts: { probeCli?: boolean } = {},
+): Promise<{
+  ok: boolean;
+  health_metrics?: StudioHealthMetrics | null;
+  suggested_questions?: StudioSandboxQuestion[];
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const qs = opts.probeCli === false ? "?probe_cli=false" : "";
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/health${qs}`, {
+      cache: "no-store",
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    const qsList = Array.isArray(data.suggested_questions)
+      ? (data.suggested_questions as StudioSandboxQuestion[])
+      : [];
+    return {
+      ok: true,
+      health_metrics: normalizeHealthMetrics(data.health_metrics),
+      suggested_questions: qsList,
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function runStudioSandboxAB(
+  draftId: string,
+  payload: {
+    prompt?: string;
+    case_kind?: string;
+    local_file_path?: string;
+    source_passphrase?: string;
+  } = {},
+): Promise<StudioSandboxABResult> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/sandbox-ab`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ...(data as unknown as StudioSandboxABResult),
+      ok: true,
+      health_metrics: normalizeHealthMetrics(data.health_metrics),
+    };
+  } catch (exc) {
+    return networkFailure(exc);
+  }
+}
+
+export async function writebackStudioSandbox(
+  draftId: string,
+  payload: {
+    judgment_id?: string;
+    field: "boundaries" | "exceptions" | "misuse";
+    note: string;
+    prompt?: string;
+  },
+): Promise<{
+  ok: boolean;
+  updated_judgment_id?: string;
+  field?: string;
+  session?: StudioDraftSession;
+  health_metrics?: StudioHealthMetrics | null;
+  code?: string;
+  error?: string;
+}> {
+  try {
+    const res = await studioFetch(`/v1/kdna/studio/sessions/${encodeURIComponent(draftId)}/sandbox-ab/writeback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || data.ok === false || !data.session) {
+      return {
+        ok: false,
+        code: typeof data.code === "string" ? data.code : undefined,
+        error: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      updated_judgment_id: typeof data.updated_judgment_id === "string" ? data.updated_judgment_id : undefined,
+      field: typeof data.field === "string" ? data.field : undefined,
+      session: normalizeStudioSession(data.session),
+      health_metrics: normalizeHealthMetrics(data.health_metrics),
+    };
+  } catch (exc) {
+    return networkFailure(exc);
   }
 }

@@ -264,7 +264,7 @@ def test_release_stages_test_as_an_independent_draft_prerelease():
 
 def test_locally_signed_releases_do_not_trigger_automated_packaging():
     events = yaml.load(RELEASE_YML.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["on"]
-    assert events["push"]["tags"] == ["v*", "!v0.1.2", "!v0.1.3", "!v0.1.4", "!v0.1.5", "!v0.1.6", "!v0.1.7", "!v0.1.8", "!v0.1.9"]
+    assert events["push"]["tags"] == ["v*", "!v0.1.2", "!v0.1.3", "!v0.1.4", "!v0.1.5", "!v0.1.6", "!v0.1.7", "!v0.1.8", "!v0.1.9", "!v0.2.0"]
     assert "workflow_dispatch" in events
 
 

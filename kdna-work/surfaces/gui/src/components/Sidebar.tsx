@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { KdnaNavigationView } from "./KdnaNavigationModel";
 import {
@@ -476,9 +477,10 @@ export function Sidebar(props: Props) {
   }, []);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
-  // Two-step delete inside the row's ⋮ menu: Delete arms ("Delete?"), a second click deletes.
-  // Archive is the primary way to put a conversation away — one click, reversible.
-  const [confirmDelId, setConfirmDelId] = useState<string | null>(null);
+  // Clicking Delete inside the row's ⋮ menu closes the menu and opens an explicit
+  // confirmation dialog (matching project deletion) so users never wonder whether the click registered.
+  // Archive stays one-click and reversible.
+  const [deleteTarget, setDeleteTarget] = useState<{ session: SessionInfo; title: string } | null>(null);
   // The open row-actions ⋮ menu (one at a time). Fixed-position, not absolute: the expanded
   // accordion group clips overflow (its rounded fill), so an absolute popover on its lower rows
   // would be cut off — same constraint as SlackDetail's person picker.
@@ -490,12 +492,18 @@ export function Sidebar(props: Props) {
   } | null>(null);
   const closeRowMenu = () => {
     setRowMenu(null);
-    setConfirmDelId(null);
   };
   const openRowMenu = (id: string, anchor: HTMLElement) => {
-    setConfirmDelId(null);
     setRowMenu({ ...rowMenuFromAnchor(id, anchor), anchor });
   };
+  useEffect(() => {
+    if (!deleteTarget) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDeleteTarget(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [deleteTarget]);
   useEffect(() => {
     if (!rowMenu) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRowMenu();
@@ -746,31 +754,19 @@ export function Sidebar(props: Props) {
                 props.onArchiveSession(s.session_id, !s.archived),
               )}
               <div className="h-px bg-line my-1 mx-2" />
-              {confirmDelId === s.session_id ? (
-                <button
-                  title={t("shell.deleteConfirm")}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-caption text-left font-medium text-danger hover:bg-paper"
-                  data-testid="row-menu-delete"
-                  role="menuitem"
-                  onClick={() => {
-                    closeRowMenu();
-                    props.onDeleteSession(s.session_id);
-                  }}
-                >
-                  <Icon name="trash" size={13} className="shrink-0" />
-                  <span className="flex-1">{t("shell.deleteQ")}</span>
-                </button>
-              ) : (
-                <button
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-caption text-left text-danger hover:bg-paper"
-                  data-testid="row-menu-delete"
-                  role="menuitem"
-                  onClick={() => setConfirmDelId(s.session_id)}
-                >
-                  <Icon name="trash" size={13} className="shrink-0" />
-                  <span className="flex-1">{t("shell.delete")}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 text-caption text-left text-danger hover:bg-paper"
+                data-testid="row-menu-delete"
+                role="menuitem"
+                onClick={() => {
+                  closeRowMenu();
+                  setDeleteTarget({ session: s, title });
+                }}
+              >
+                <Icon name="trash" size={13} className="shrink-0" />
+                <span className="flex-1">{t("shell.delete")}</span>
+              </button>
           </RowMenuPanel>
         )}
       </RowKebab>
@@ -1426,7 +1422,7 @@ export function Sidebar(props: Props) {
             aria-current={props.kdnaActiveView === "manage" ? "page" : undefined}
             onClick={() => props.onNavigateKdna?.("manage")}
           >
-            <Icon name="book" size={15} className="shrink-0" />
+            <Icon name="file" size={15} className="shrink-0" />
             <span className="flex-1 truncate">{t("kdnaSpace.pillarLibrary")}</span>
           </button>
           <button
@@ -1463,7 +1459,7 @@ export function Sidebar(props: Props) {
             onClick={() => props.onNavigateKdna?.("insights")}>
             <Icon name="sparkle" size={15} className="shrink-0" />
             <span className="flex-1 truncate">{t("kdnaSpace.pillarInsights")}</span>
-            {!!props.kdnaPendingInsights && <span className="text-caption" aria-label={t("kdnaLibrary.real.soulBookCandidates",{count:props.kdnaPendingInsights})}>{props.kdnaPendingInsights}</span>}
+            {!!props.kdnaPendingInsights && <span className="text-caption" aria-label={t("kdnaLibrary.real.soulAssetCandidates",{count:props.kdnaPendingInsights})}>{props.kdnaPendingInsights}</span>}
           </button>
         </div>
       )}
@@ -1868,6 +1864,84 @@ export function Sidebar(props: Props) {
           onClose={() => setSearchModalOpen(false)}
         />
       )}
+      {deleteTarget &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+            onClick={() => setDeleteTarget(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="session-delete-modal-title"
+              data-testid="session-delete-modal"
+              className="w-full max-w-md rounded-2xl border border-line bg-panel p-5 shadow-2xl space-y-4 text-ink"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <h3 id="session-delete-modal-title" className="text-body font-semibold text-ink">
+                  {t("shell.deleteSessionModalTitle")}
+                </h3>
+                <button
+                  type="button"
+                  aria-label={t("common.close")}
+                  className="w-6 h-6 grid place-items-center rounded text-faint hover:text-ink hover:bg-paper shrink-0"
+                  onClick={() => setDeleteTarget(null)}
+                >
+                  <Icon name="x" size={14} />
+                </button>
+              </div>
+
+              <p className="text-caption text-muted leading-relaxed">
+                {t("shell.deleteSessionModalBody", { title: deleteTarget.title })}
+              </p>
+
+              <div className="rounded-xl border border-line bg-paper p-3 flex items-start gap-2 text-caption text-muted">
+                <Icon name="shield" size={14} className="shrink-0 text-ok mt-0.5" />
+                <span>{t("shell.deleteSessionModalFilesSafe")}</span>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  data-testid="session-delete-cancel"
+                  className="px-3 py-1.5 rounded-lg border border-line bg-paper text-caption text-ink hover:bg-panel"
+                  onClick={() => setDeleteTarget(null)}
+                >
+                  {t("common.cancel")}
+                </button>
+                {!deleteTarget.session.archived && (
+                  <button
+                    type="button"
+                    data-testid="session-delete-archive-instead"
+                    className="px-3 py-1.5 rounded-lg border border-line bg-paper text-caption text-ink hover:bg-panel"
+                    onClick={() => {
+                      const targetId = deleteTarget.session.session_id;
+                      setDeleteTarget(null);
+                      props.onArchiveSession(targetId, true);
+                    }}
+                  >
+                    {t("shell.deleteSessionArchiveInstead")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="session-delete-confirm"
+                  className="px-3 py-1.5 rounded-lg bg-danger text-white text-caption font-medium hover:opacity-90"
+                  onClick={() => {
+                    const targetId = deleteTarget.session.session_id;
+                    setDeleteTarget(null);
+                    props.onDeleteSession(targetId);
+                  }}
+                >
+                  {t("shell.deleteSessionConfirm")}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </nav>
   );
 }

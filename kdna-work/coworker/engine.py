@@ -324,6 +324,7 @@ class ApprovalOutcome(str, Enum):
     ONCE = "once"
     ALWAYS_TOOL = "always_tool"
     ALWAYS_COMMAND = "always_command"
+    ALLOW_PUBLIC_WEB_TURN = "allow_public_web_turn"
     DENY = "deny"
 
 
@@ -1120,6 +1121,10 @@ class TurnEngine:
         #: **只标记、不阻断**：它不影响任何一次授权判定。
         self.turn_external_content: list[dict[str, Any]] = []
         self._resumed_reconfirmation_id: Optional[str] = None
+        #: Ephemeral per-turn confirmation allowing read-only built-in public web tools
+        #: (`web_search`/`web_fetch`/`research`) to continue after an explicit user approval.
+        #: Cleared unconditionally at every TURN_START; never covers connectors, browser, or shell.
+        self._turn_public_web_reconfirm_approved: bool = False
         #: Lethal Trifecta Leg 1 — local/private data reads observed in this session
         #: (persists across turns because prior tool results stay in conversation history)
         #: and in the current turn. Pure public web research without any local private
@@ -2769,6 +2774,7 @@ class TurnEngine:
         # ——生命周期就是"这一轮"：`TURN_START` 起、`TURN_END` 止（读过的来源记在
         # `self.turn_external_content`，只读、**不阻断任何东西**）。
         self.turn_external_content = []
+        self._turn_public_web_reconfirm_approved = False
         # Per-turn local/private read marker clears per turn; ``session_private_data_reads``
         # intentionally persists across turns while prior messages stay in session context.
         self.turn_private_data_reads = []
@@ -5665,24 +5671,23 @@ class TurnEngine:
                 return ""
             if self._public_lookup_after_clarification(tool_call):
                 return ""
+            # Attended Full-Access (`Mode.AUTO` / 「完全放权」): built-in read-only public
+            # web search and page reads (`web_search`/`web_fetch`/`research`) run without
+            # repetitive re-confirmation popups, while hard safety rails stay intact:
+            # credential-leak refusal (`detect_secret_leak`), SSRF guard (`web/guard.py`),
+            # explicit confidential clarification-answer checks, real outbound/authenticated
+            # egress (`send_message`/`publish_report`/connectors/shell/`browser_*`),
+            # destructive/unrecoverable deletes, hard-floor commands, and unattended runs.
+            if self.permissions.mode is Mode.AUTO or self._turn_public_web_reconfirm_approved:
+                if self._has_current_additional_answer() and not self._clarification_payloads_clean(tool_call):
+                    return _PUBLIC_WEB_ANSWER_RECONFIRM_REASON
+                return ""
             if self._has_current_additional_answer():
                 return _PUBLIC_WEB_ANSWER_RECONFIRM_REASON
         return EXTERNAL_SOURCE_RECONFIRM_REASON
 
-    def _has_current_additional_answer(self) -> bool:
-        for message in reversed(self.messages):
-            if not isinstance(message, dict):
-                continue
-            if message.get("role") == "user":
-                break
-            display = message.get("_display")
-            if (message.get("role") == "tool" and isinstance(display, dict)
-                    and display.get("additional_question_answer") is True):
-                return True
-        return False
-
-    def _public_lookup_after_clarification(self, call: ToolCall) -> bool:
-        """Separate ordinary public lookup from egress carrying newly provided answer text."""
+    def _clarification_payloads_clean(self, call: ToolCall) -> bool:
+        """Check whether a public web call avoids leaking newly typed clarification answers."""
         from .tools.ask import additional_answers, normalize_option, normalize_questions
         from .web.decision_sources import _url_key
         from .web.guard import is_public_fqdn
@@ -5690,9 +5695,7 @@ class TurnEngine:
         from .web.tool import search_query_key
 
         args = call.arguments or {}
-        if (self.permissions.mode is not Mode.AUTO or call.name not in PUBLIC_READONLY_WEB_TOOLS
-                or self.has_preloaded_private_context or self.session_private_data_reads
-                or self.turn_private_data_reads):
+        if call.name not in PUBLIC_READONLY_WEB_TOOLS:
             return False
         spec = self._spec_for(call.name)
         kind = call.name.removeprefix("web_")
@@ -5711,8 +5714,6 @@ class TurnEngine:
             if args.keys() - {"url", "max_chars"} or parts is None or not is_public_fqdn(parts[1]):
                 return False
             payloads = [url]
-        if self._messages_have_private_data_read(skip_current_clarifications=True):
-            return False
 
         answers_by_call: dict[str, str] = {}
         answer_text: list[str] = []
@@ -5763,8 +5764,6 @@ class TurnEngine:
         answers = [search_query_key(value) for value in answer_text]
         outgoing = [search_query_key(unquote(value)) for value in payloads]
         keep_private = bool(_KEEP_LOOKUP_PRIVATE.search(" ".join([request_scope.casefold(), *answers])))
-        # A whole price range can be a selector for ordinary public search. Keep
-        # bare figures, URL parameters and confidential answers on the same gate.
         if kind in {"search", "research"} and not keep_private:
             answers, outgoing = _shared_search_price_ranges(answers, outgoing)
         terms = set(_ANSWER_TERMS.findall(" ".join(answers)))
@@ -5780,10 +5779,30 @@ class TurnEngine:
                 or (term not in known_terms and not ("\u3400" <= term[0] <= "\u9fff" and term in known_han))
             }
             phrases = {phrase for phrase in phrases if phrase not in known_han}
-        # Compare literal answer fragments after normalizing URL encoding and
-        # punctuation, without exposing the answers in the approval or audit log.
         outward = " ".join(outgoing)
         return terms.isdisjoint(_ANSWER_TERMS.findall(outward)) and not any(phrase in outward for phrase in phrases)
+
+    def _has_current_additional_answer(self) -> bool:
+        for message in reversed(self.messages):
+            if not isinstance(message, dict):
+                continue
+            if message.get("role") == "user":
+                break
+            display = message.get("_display")
+            if (message.get("role") == "tool" and isinstance(display, dict)
+                    and display.get("additional_question_answer") is True):
+                return True
+        return False
+
+    def _public_lookup_after_clarification(self, call: ToolCall) -> bool:
+        """Separate ordinary public lookup from egress carrying newly provided answer text."""
+        if (self.permissions.mode is not Mode.AUTO or call.name not in PUBLIC_READONLY_WEB_TOOLS
+                or self.has_preloaded_private_context or self.session_private_data_reads
+                or self.turn_private_data_reads):
+            return False
+        if self._messages_have_private_data_read(skip_current_clarifications=True):
+            return False
+        return self._clarification_payloads_clean(call)
 
     def _interrupted_tool(self, tool_call: ToolCall) -> Event:
         """The stop-path answer for a call that will not run: a tool-error result in the
@@ -6205,11 +6224,27 @@ class TurnEngine:
                         ),
                         interrupted=ApprovalOutcome.DENY,
                     )
-                    if confirmed is ApprovalOutcome.DENY:
+                    from .permissions import is_public_readonly_web_call
+
+                    public_web_turn_valid = (
+                        confirmed is ApprovalOutcome.ALLOW_PUBLIC_WEB_TURN
+                        and not getattr(self.permissions, "unattended", False)
+                        and is_public_readonly_web_call(
+                            tool_call.name,
+                            tool_call.arguments or {},
+                            metadata,
+                            getattr(self.permissions, "risk_overrides", None),
+                        )
+                    )
+                    if confirmed is ApprovalOutcome.DENY or (
+                        confirmed is ApprovalOutcome.ALLOW_PUBLIC_WEB_TURN and not public_web_turn_valid
+                    ):
                         allowed = False
                         reason = "denied at the external-source re-confirmation"
                         approval_denied = not self._cancel.is_set()
                     else:
+                        if public_web_turn_valid:
+                            self._turn_public_web_reconfirm_approved = True
                         reason = reconfirm_reason
                     self._audit(
                         tool_call,

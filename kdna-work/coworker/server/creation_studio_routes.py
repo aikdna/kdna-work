@@ -9,13 +9,14 @@ Mount once in ``coworker.server.app.create_app``::
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from ..kdna_creation_studio import (
     ADOPTION_STATES,
@@ -29,11 +30,25 @@ from ..kdna_creation_studio import (
     create_studio_session,
     delete_material,
     format_work_session_transcript,
+    generate_stage_a,
+    get_studio_health,
+    ingest_feedback_materials,
+    ingest_git_materials,
     ingest_material,
+    iterate_from_vault,
+    lock_stage_a,
+    patch_stage_a,
     publish_session,
+    restore_message_raw_text,
+    run_stage_b_triage,
+    run_studio_map_reduce,
+    run_studio_sandbox_ab,
+    update_session_graph,
     update_studio_judgment,
     verify_quotes,
+    writeback_sandbox_counterexample,
 )
+from ..kdna_studio_vault import MasterVaultManager
 from ..secrets import state_dir as default_state_dir
 from ..tools.kdna_library import KdnaLibrary
 
@@ -61,6 +76,7 @@ def register_creation_studio_routes(
     library_provider: Optional[Callable[[], KdnaLibrary]] = None,
     state_dir_override: Optional[str | Path] = None,
     complete_provider: Optional[Callable[[], tuple[Any, str]]] = None,
+    stream_complete_provider: Optional[Callable[[], tuple[Any, str]]] = None,
     fetch_tool: Optional[Callable[..., Any]] = None,
     search_tool: Optional[Callable[..., Any]] = None,
 ) -> None:
@@ -108,6 +124,20 @@ def register_creation_studio_routes(
         if not model or not callable(complete):
             return None, ""
         return complete, model
+
+    def _configured_stream_complete() -> Any:
+        if callable(stream_complete_provider):
+            stream_fn, _ = stream_complete_provider()
+            return stream_fn
+        if callable(complete_provider):
+            # Tests passing explicit complete_provider don't expect implicit manager streaming.
+            return None
+        if manager is None:
+            return None
+        if hasattr(manager, "provider") and getattr(manager, "provider", None) is None:
+            return None
+        stream_fn = getattr(manager, "provider_stream", None)
+        return stream_fn if callable(stream_fn) else None
 
     def _emit_ws_event(event_type: str, data: dict[str, Any]) -> None:
         """Thread-safe fire-and-forget Studio event push over ``/ws/events``."""
@@ -408,33 +438,217 @@ def register_creation_studio_routes(
         return _result_response(result)
 
     # ------------------------------------------------------------------ #
-    # Bounded 5-Tool CreationAgent Turn (with /ws/events streaming)
+    # Bounded 4-Tool CreationAgent Turn (True Async SSE + WS streaming)
     # ------------------------------------------------------------------ #
 
     @app.post("/v1/kdna/studio/sessions/{draft_id}/turn")
-    def studio_turn(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
-        body = body or {}
+    async def studio_turn(draft_id: str, request: Request) -> Any:
+        try:
+            raw_body = await request.body()
+            body = json.loads(raw_body.decode("utf-8")) if raw_body.strip() else {}
+        except Exception:  # noqa: BLE001
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+
         complete, model = _configured_complete()
+        stream_complete = _configured_stream_complete()
         secrets = getattr(manager, "secrets", None) if manager is not None else None
+        accept = (request.headers.get("accept") or "").lower()
+        wants_sse = (
+            "text/event-stream" in accept
+            or request.query_params.get("stream") in ("1", "true", "yes")
+            or body.get("stream") is True
+        )
+
+        voice_arg = body.get("voice") if isinstance(body.get("voice"), dict) else None
+        answer_card = body.get("answer_card") if isinstance(body.get("answer_card"), dict) else None
+        focused_jid = body.get("focused_judgment_id") or body.get("focusedJudgmentId")
+        message_arg = body.get("message")
+        retry_last_user = bool(
+            body.get("retry_last_user_turn") is True or body.get("retryLastUserTurn") is True
+        )
+
+        if not wants_sse:
+            agent = CreationAgent(
+                _resolve_store(),
+                complete=complete,
+                stream_complete=stream_complete,
+                model=model,
+                emit_event=_emit_ws_event,
+                fetch_tool=fetch_tool,
+                search_tool=search_tool,
+                secrets=secrets,
+            )
+            result = await asyncio.to_thread(
+                agent.run_turn,
+                draft_id,
+                message=message_arg,
+                answer_card=answer_card,
+                focused_judgment_id=focused_jid,
+                voice=voice_arg,
+                retry_last_user_turn=retry_last_user,
+            )
+            if result.get("ok") is False and result.get("code") == "KDNA_STUDIO_SESSION_NOT_FOUND":
+                return JSONResponse(result, status_code=404)
+            return result
+
+        # Check existence before opening the SSE stream so missing sessions return clean 404.
+        store = _resolve_store()
+        if store.get_session(draft_id) is None:
+            return JSONResponse(
+                {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"},
+                status_code=404,
+            )
+
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[Optional[tuple[str, dict[str, Any]]]] = asyncio.Queue()
+
+        def _emit_both(event_type: str, data: dict[str, Any]) -> None:
+            _emit_ws_event(event_type, data)
+            try:
+                loop.call_soon_threadsafe(queue.put_nowait, (event_type, dict(data)))
+            except RuntimeError:
+                pass
+
         agent = CreationAgent(
-            _resolve_store(),
+            store,
             complete=complete,
+            stream_complete=stream_complete,
             model=model,
-            emit_event=_emit_ws_event,
+            emit_event=_emit_both,
             fetch_tool=fetch_tool,
             search_tool=search_tool,
             secrets=secrets,
         )
-        result = agent.run_turn(
-            draft_id,
-            message=body.get("message"),
-            answer_card=body.get("answer_card") if isinstance(body.get("answer_card"), dict) else None,
-            focused_judgment_id=body.get("focused_judgment_id") or body.get("focusedJudgmentId"),
+
+        async def _run_and_signal() -> None:
+            try:
+                result = await asyncio.to_thread(
+                    agent.run_turn,
+                    draft_id,
+                    message=message_arg,
+                    answer_card=answer_card,
+                    focused_judgment_id=focused_jid,
+                    voice=voice_arg,
+                    retry_last_user_turn=retry_last_user,
+                )
+                event_name = "studio_turn_done" if result.get("ok") else "studio_turn_error"
+                await queue.put((event_name, result))
+            except Exception as exc:  # noqa: BLE001
+                await queue.put((
+                    "studio_turn_error",
+                    {
+                        "ok": False,
+                        "code": "studio_turn_internal_error",
+                        "error": str(exc),
+                        "session": store.get_session(draft_id),
+                    },
+                ))
+            finally:
+                await queue.put(None)
+
+        async def _sse_generator():
+            task = asyncio.create_task(_run_and_signal())
+            try:
+                while True:
+                    item = await queue.get()
+                    if item is None:
+                        break
+                    ev_type, ev_data = item
+                    encoded = json.dumps(ev_data, ensure_ascii=False)
+                    yield f"event: {ev_type}\ndata: {encoded}\n\n"
+            finally:
+                if not task.done():
+                    task.cancel()
+
+        return StreamingResponse(
+            _sse_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
         )
-        if result.get("ok") is False and result.get("code") == "KDNA_STUDIO_SESSION_NOT_FOUND":
-            return JSONResponse(result, status_code=404)
-        # Note: no_llm_configured returns HTTP 200 with ok=False & updated persisted session.
-        return result
+
+    # ------------------------------------------------------------------ #
+    # Local Offline Voice Audio Persistence & Raw-Transcript Restore
+    # (100% local loopback only; zero cloud audio upload)
+    # ------------------------------------------------------------------ #
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/audio")
+    async def studio_save_audio(draft_id: str, request: Request) -> Any:
+        content_type = (request.headers.get("content-type") or "").lower()
+        store = _resolve_store()
+        if "multipart/form-data" in content_type:
+            form = await request.form()
+            file_item = form.get("file")
+            if not hasattr(file_item, "read"):
+                return JSONResponse(
+                    {"ok": False, "code": "KDNA_STUDIO_AUDIO_EMPTY", "error": "missing audio file"},
+                    status_code=400,
+                )
+            raw_bytes = bytes(await file_item.read())
+            fname = str(getattr(file_item, "filename", None) or "clip.m4a")
+            ext = Path(fname).suffix.lstrip(".") or _text(form.get("ext")) or "m4a"
+            try:
+                duration_ms = int(float(_text(form.get("duration_ms")) or "0"))
+            except ValueError:
+                duration_ms = 0
+        else:
+            try:
+                body = await request.json()
+            except Exception:  # noqa: BLE001
+                body = {}
+            if not isinstance(body, dict):
+                body = {}
+            b64 = _text(body.get("audio_b64") or body.get("audioBase64"))
+            if not b64:
+                return JSONResponse(
+                    {"ok": False, "code": "KDNA_STUDIO_AUDIO_EMPTY", "error": "audio_b64 is required"},
+                    status_code=400,
+                )
+            try:
+                raw_bytes = base64.b64decode(b64)
+            except Exception:  # noqa: BLE001
+                return JSONResponse(
+                    {"ok": False, "code": "KDNA_STUDIO_AUDIO_INVALID", "error": "invalid base64 audio payload"},
+                    status_code=400,
+                )
+            ext = _text(body.get("ext") or body.get("format")) or "m4a"
+            try:
+                duration_ms = int(float(body.get("duration_ms") or body.get("durationMs") or 0))
+            except (TypeError, ValueError):
+                duration_ms = 0
+
+        res = store.save_audio(draft_id, raw_bytes, ext=ext, duration_ms=duration_ms)
+        return _result_response(res)
+
+    @app.api_route("/v1/kdna/studio/sessions/{draft_id}/audio/{audio_id}", methods=["GET", "HEAD"])
+    def studio_get_audio(draft_id: str, audio_id: str) -> Any:
+        resolved = _resolve_store().resolve_audio_path(draft_id, audio_id)
+        if resolved is None:
+            return JSONResponse(
+                {"ok": False, "code": "KDNA_STUDIO_AUDIO_NOT_FOUND", "error": f"audio '{audio_id}' not found"},
+                status_code=404,
+            )
+        path, mime = resolved
+        return FileResponse(
+            str(path),
+            media_type=mime,
+            filename=path.name,
+            headers={"Cache-Control": "private, no-store"},
+        )
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/messages/{message_id}/restore-raw")
+    def studio_restore_message_raw(draft_id: str, message_id: str, body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        restore_flag = bool(body.get("restore", True))
+        res = restore_message_raw_text(_resolve_store(), draft_id, message_id, restore=restore_flag)
+        if res.get("ok") and isinstance(res.get("session"), dict):
+            _broadcast_draft_updated(res["session"])
+        return _result_response(res)
 
     # ------------------------------------------------------------------ #
     # Judgment Cards Review / Edit / Manual Add / Remove
@@ -581,6 +795,12 @@ def register_creation_studio_routes(
                 if _text(body.get("summary")):
                     sess["summary"] = _text(body.get("summary"))
                 store.save_session(sess)
+        withdrawn_ids = body.get("withdrawn_judgment_ids")
+        if withdrawn_ids is None:
+            withdrawn_ids = body.get("withdrawnJudgmentIds")
+        replacement_limits = body.get("replacement_limits")
+        if replacement_limits is None:
+            replacement_limits = body.get("replacementLimits")
         result = publish_session(
             store,
             draft_id,
@@ -590,6 +810,8 @@ def register_creation_studio_routes(
             source_passphrase=body.get("source_passphrase") or body.get("sourcePassphrase"),
             revision_note=body.get("revision_note") or body.get("revisionNote") or body.get("note"),
             version_override=_text(body.get("version")) or None,
+            withdrawn_judgment_ids=withdrawn_ids if isinstance(withdrawn_ids, list) else None,
+            replacement_limits=replacement_limits if isinstance(replacement_limits, dict) else None,
             on_library_changed=_notify_library_changed,
         )
         if result.get("ok") and isinstance(result.get("session"), dict):
@@ -648,6 +870,231 @@ def register_creation_studio_routes(
             "session": session,
             "imported_sessions": imported,
         }
+
+    # ------------------------------------------------------------------ #
+    # M2: Git/PR/ADR & Feedback Ingest, Map-Reduce, Stage A/B, Master Vault
+    # ------------------------------------------------------------------ #
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/materials/git")
+    async def studio_ingest_git(draft_id: str, body: dict[str, Any]) -> Any:
+        body = body or {}
+        repo_path = _text(body.get("repo_path") or body.get("repoPath"))
+        if not repo_path:
+            return JSONResponse(
+                {"ok": False, "code": "KDNA_GIT_REPO_REQUIRED", "error": "repo_path is required"},
+                status_code=400,
+            )
+        result = await asyncio.to_thread(
+            ingest_git_materials,
+            _resolve_store(),
+            draft_id,
+            repo_path,
+            include_commits=bool(body.get("include_commits", body.get("includeCommits", True))),
+            include_prs=bool(body.get("include_prs", body.get("includePrs", True))),
+            include_adrs=bool(body.get("include_adrs", body.get("includeAdrs", True))),
+            max_commits=int(body.get("max_commits") or body.get("maxCommits") or 40),
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/materials/feedback")
+    async def studio_ingest_feedback(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        raw_pids = body.get("proposal_ids") if body.get("proposal_ids") is not None else body.get("proposalIds")
+        result = await asyncio.to_thread(
+            ingest_feedback_materials,
+            _resolve_store(),
+            draft_id,
+            proposal_ids=raw_pids if isinstance(raw_pids, list) else None,
+            asset_id=_text(body.get("asset_id") or body.get("assetId")) or None,
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/map-reduce")
+    async def studio_map_reduce(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        complete, model = _configured_complete()
+        result = await asyncio.to_thread(
+            run_studio_map_reduce,
+            _resolve_store(),
+            draft_id,
+            complete=complete,
+            model=model,
+            force=bool(body.get("force", False)),
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/stage-a/generate")
+    async def studio_stage_a_generate(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        complete, model = _configured_complete()
+        result = await asyncio.to_thread(
+            generate_stage_a,
+            _resolve_store(),
+            draft_id,
+            complete=complete,
+            model=model,
+            force_map_reduce=bool(body.get("force_map_reduce", body.get("forceMapReduce", False))),
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.patch("/v1/kdna/studio/sessions/{draft_id}/stage-a")
+    def studio_stage_a_patch(draft_id: str, body: dict[str, Any]) -> Any:
+        body = body or {}
+        result = patch_stage_a(
+            _resolve_store(),
+            draft_id,
+            topics=body.get("topics") if isinstance(body.get("topics"), list) else None,
+            delete_topic_ids=body.get("delete_topic_ids") if isinstance(body.get("delete_topic_ids"), list) else None,
+            merge_topic_ids=body.get("merge_topic_ids") if isinstance(body.get("merge_topic_ids"), list) else None,
+            merged_focus=body.get("merged_focus") if isinstance(body.get("merged_focus"), str) else None,
+            merged_stance=body.get("merged_stance") if isinstance(body.get("merged_stance"), str) else None,
+            selected_tier=body.get("selected_tier") if body.get("selected_tier") in (1, 2, 3) else None,
+            highest_question=body.get("highest_question") if isinstance(body.get("highest_question"), str) else None,
+            asset_boundaries=body.get("asset_boundaries") if isinstance(body.get("asset_boundaries"), str) else None,
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/stage-a/lock")
+    async def studio_stage_a_lock(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        complete, model = _configured_complete()
+        result = await asyncio.to_thread(
+            lock_stage_a,
+            _resolve_store(),
+            draft_id,
+            complete=complete,
+            model=model,
+            auto_ready_clear=bool(body.get("auto_ready_clear", True)),
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/stage-b/triage")
+    async def studio_stage_b_triage(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        result = await asyncio.to_thread(
+            run_stage_b_triage,
+            _resolve_store(),
+            draft_id,
+            auto_ready_clear=bool(body.get("auto_ready_clear", True)),
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.patch("/v1/kdna/studio/sessions/{draft_id}/graph")
+    def studio_update_graph(draft_id: str, body: dict[str, Any]) -> Any:
+        body = body or {}
+        result = update_session_graph(
+            _resolve_store(),
+            draft_id,
+            tier=body.get("tier") if body.get("tier") in (1, 2, 3) else None,
+            highest_question=body.get("highest_question") if "highest_question" in body else None,
+            asset_boundaries=body.get("asset_boundaries") if "asset_boundaries" in body else None,
+            worldview=body.get("worldview") if isinstance(body.get("worldview"), list) else None,
+            value_order=body.get("value_order") if isinstance(body.get("value_order"), list) else None,
+            relationships=body.get("relationships") if isinstance(body.get("relationships"), list) else None,
+            reading_sections=body.get("reading_sections") if isinstance(body.get("reading_sections"), list) else None,
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    @app.get("/v1/kdna/studio/vaults")
+    def studio_list_vaults() -> dict[str, Any]:
+        vault_mgr = MasterVaultManager()
+        return {"ok": True, "vaults": vault_mgr.list_vaults()}
+
+    @app.get("/v1/kdna/studio/vaults/{asset_uid}")
+    def studio_get_vault(asset_uid: str) -> Any:
+        vault_mgr = MasterVaultManager()
+        proj = vault_mgr.read_project(asset_uid)
+        if not proj:
+            return JSONResponse(
+                {"ok": False, "code": "KDNA_STUDIO_VAULT_NOT_FOUND", "error": f"vault '{asset_uid}' not found"},
+                status_code=404,
+            )
+        claims = vault_mgr.read_raw_claims(asset_uid)
+        return {
+            "ok": True,
+            "vault": {
+                **proj,
+                "vault_dir": str(vault_mgr.vault_dir(asset_uid)),
+                "raw_claims_count": len(claims),
+            },
+        }
+
+    @app.post("/v1/kdna/studio/vaults/{asset_uid}/iterate")
+    def studio_iterate_vault(asset_uid: str, body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        result = iterate_from_vault(
+            _resolve_store(),
+            asset_uid,
+            library=_resolve_library(),
+            source_passphrase=_text(body.get("source_passphrase") or body.get("sourcePassphrase")) or None,
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
+
+    # ------------------------------------------------------------------ #
+    # M3: 4-Metric Deterministic Health Meter & Real CLI 0.47.5 Sandbox A/B
+    # ------------------------------------------------------------------ #
+
+    @app.get("/v1/kdna/studio/sessions/{draft_id}/health")
+    async def studio_get_health(draft_id: str, probe_cli: bool = True) -> Any:
+        result = await asyncio.to_thread(
+            get_studio_health,
+            _resolve_store(),
+            draft_id,
+            library=_resolve_library(),
+            probe_cli=probe_cli,
+        )
+        return _result_response(result)
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/sandbox-ab")
+    async def studio_sandbox_ab(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
+        body = body or {}
+        complete, model = _configured_complete()
+        result = await asyncio.to_thread(
+            run_studio_sandbox_ab,
+            _resolve_store(),
+            draft_id,
+            prompt=_text(body.get("prompt")) or None,
+            case_kind=_text(body.get("case_kind") or body.get("caseKind")) or "custom",
+            local_file_path=_text(body.get("local_file_path") or body.get("localFilePath")) or None,
+            complete=complete,
+            model=model,
+            library=_resolve_library(),
+            source_passphrase=_text(body.get("source_passphrase") or body.get("sourcePassphrase")) or None,
+        )
+        return _result_response(result)
+
+    @app.post("/v1/kdna/studio/sessions/{draft_id}/sandbox-ab/writeback")
+    def studio_sandbox_ab_writeback(draft_id: str, body: dict[str, Any]) -> Any:
+        body = body or {}
+        result = writeback_sandbox_counterexample(
+            _resolve_store(),
+            draft_id,
+            judgment_id=_text(body.get("judgment_id") or body.get("judgmentId")) or None,
+            field=_text(body.get("field")) or "boundaries",
+            note=_text(body.get("note")),
+            prompt=_text(body.get("prompt")),
+        )
+        if result.get("ok") and isinstance(result.get("session"), dict):
+            _broadcast_draft_updated(result["session"])
+        return _result_response(result)
 
 
 __all__ = ["register_creation_studio_routes"]

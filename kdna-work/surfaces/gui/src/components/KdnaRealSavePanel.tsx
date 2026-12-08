@@ -65,6 +65,7 @@ function receiptFromStudioDraft(draft: StudioDraftSession): RealSaveReceipt | nu
 
 function DiffSummaryCard({ diffSummary }: { diffSummary: StudioDiffSummary }) {
   const { t } = useTranslation();
+  const affected = diffSummary.affected_by_change || [];
   return (
     <section className="kdna-save-diff-card" data-testid="kdna-save-diff-summary">
       <div className="kdna-save-diff-heading">
@@ -98,12 +99,74 @@ function DiffSummaryCard({ diffSummary }: { diffSummary: StudioDiffSummary }) {
           ))}
         </ul>
       )}
+      {affected.length > 0 && (
+        <div className="kdna-save-diff-affected" data-testid="kdna-save-diff-affected">
+          <strong>{t("kdnaStudio.diffAffectedTitle", { count: affected.length })}</strong>
+          <ul>
+            {affected.map((item, idx) => (
+              <li key={`${item.id}-${idx}`}>
+                <code>{item.id}</code>
+                {item.relationship && <span className="kdna-stage-pill">{item.relationship}</span>}
+                {item.reason && <span>{item.reason}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {diffSummary.added.length > 0 && (
+        <ul className="kdna-save-diff-changes" data-testid="kdna-save-diff-added-list">
+          {diffSummary.added.map((item) => (
+            <li key={`add-${item.id}`} className="kdna-diff-change-item is-added">
+              <strong>+ {item.focus || item.id}</strong>
+              {item.statement && <span>{item.statement}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
       {diffSummary.modified.length > 0 && (
-        <ul className="kdna-save-diff-changes">
-          {diffSummary.modified.slice(0, 6).map((item) => (
-            <li key={item.id}>
-              <strong>{item.focus || item.id}</strong>
-              {item.after && <span>{item.after}</span>}
+        <ul className="kdna-save-diff-changes" data-testid="kdna-save-diff-modified-list">
+          {diffSummary.modified.map((item) => (
+            <li key={item.id} className="kdna-diff-change-item is-modified" data-testid={`kdna-diff-mod-${item.id}`}>
+              <strong>~ {item.focus || item.id}</strong>
+              {item.field_diffs && item.field_diffs.length > 0 ? (
+                <div className="kdna-diff-field-grid">
+                  {item.field_diffs.map((fd, fdIdx) => (
+                    <div key={`${item.id}-${fd.field}-${fdIdx}`} className="kdna-diff-field-row">
+                      <span className="kdna-diff-field-name">{fd.field}</span>
+                      <div className="kdna-diff-pair">
+                        <span className="kdna-diff-before" data-testid={`kdna-diff-before-${item.id}`}>
+                          {fd.before || t("kdnaStudio.diffEmptyValue")}
+                        </span>
+                        <span className="kdna-diff-after" data-testid={`kdna-diff-after-${item.id}`}>
+                          {fd.after || t("kdnaStudio.diffEmptyValue")}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (item.before || item.after) ? (
+                <div className="kdna-diff-pair">
+                  {item.before && (
+                    <span className="kdna-diff-before" data-testid={`kdna-diff-before-${item.id}`}>
+                      {item.before}
+                    </span>
+                  )}
+                  {item.after && (
+                    <span className="kdna-diff-after" data-testid={`kdna-diff-after-${item.id}`}>
+                      {item.after}
+                    </span>
+                  )}
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      {diffSummary.withdrawn.length > 0 && (
+        <ul className="kdna-save-diff-changes" data-testid="kdna-save-diff-withdrawn-list">
+          {diffSummary.withdrawn.map((item) => (
+            <li key={`wd-${item.id}`} className="kdna-diff-change-item is-withdrawn">
+              <strong>- {item.focus || item.id}</strong>
             </li>
           ))}
         </ul>
@@ -373,11 +436,12 @@ export function KdnaRealSavePanel({
     });
 
   const replacementEditors =
-    !isStudioMode &&
     !derivedDoc.personalSave &&
     activeIssues.map((issue, index) => {
       const stored = issue.replacement_limit;
-      if (issue.form !== "rule" || !issue.material_source_digest || (stored && !revising)) return null;
+      if (issue.form !== "rule") return null;
+      if (!isStudioMode && (!issue.material_source_digest || (stored && !revising))) return null;
+      if (isStudioMode && stored && !revising && !isStudioRevision) return null;
       const edit = replacementEdits.get(issue.id);
       const fieldId = `replacement-${sessionKey}-${index}`;
       return (
@@ -445,12 +509,38 @@ export function KdnaRealSavePanel({
     };
   };
 
+  const studioReplacementPayload = () => {
+    const out: Record<string, { scope: string; trigger: string; limit: string; replacement: string }> = {};
+    for (const issue of activeIssues) {
+      const edit = replacementEdits.get(issue.id);
+      if (edit && replacementFields.every(([field]) => edit[field].trim())) {
+        out[issue.id] = {
+          scope: edit.scope.trim(),
+          trigger: edit.trigger.trim(),
+          limit: edit.limit.trim(),
+          replacement: edit.replacement.trim(),
+        };
+      }
+    }
+    return Object.keys(out).length ? out : undefined;
+  };
+
   const publishStudio = async () => {
     if (!studioDraft || !onPublishStudio || saving) return;
-    const adoptedJudgments = studioDraft.judgments.filter((j) => j.adoption !== "set_aside");
+    const adoptedJudgments = studioDraft.judgments.filter(
+      (j) => j.adoption !== "set_aside" && !withdrawals.includes(j.id),
+    );
     if (!saveTitle.trim() || !saveVersion.trim() || adoptedJudgments.length === 0) {
       if (!saveVersion.trim()) setSaveOptionsOpen(true);
       setSaveError(t("kdnaStudio.validation"));
+      return;
+    }
+    if (withdrawals.length && !withdrawalConfirmed) {
+      setSaveError(t("kdnaStudio.withdrawalConfirmationRequired"));
+      return;
+    }
+    if (requiresReplacementFields) {
+      setSaveError(t("kdnaStudio.replacementIncomplete"));
       return;
     }
     if (isStudioRevision && (!activeDiff || !diffConfirmed)) {
@@ -470,12 +560,15 @@ export function KdnaRealSavePanel({
     setSaving(true);
     setSaveError("");
     try {
+      const replLimits = studioReplacementPayload();
       const result = await onPublishStudio({
         title: saveTitle.trim(),
         domain: saveDomain.trim() || undefined,
         version: saveVersion.trim(),
         note: saveNote.trim() || undefined,
         confirm_diff: isStudioRevision ? true : undefined,
+        ...(withdrawals.length ? { withdrawn_judgment_ids: withdrawals } : {}),
+        ...(replLimits ? { replacement_limits: replLimits } : {}),
         ...(protectEnabled ? { protect_password: protectPassword } : {}),
       });
       if (!result.ok) {
@@ -578,17 +671,40 @@ export function KdnaRealSavePanel({
   };
 
   const loadWithdrawalCatalog = async () => {
-    if (!savedView) return;
+    const asset_id = savedView?.receipt.asset_id || studioDraft?.source_asset?.asset_id;
+    const version = savedView?.receipt.version || studioDraft?.source_asset?.version;
+    if (!asset_id || !version) return;
     const request = ++withdrawalRequest.current;
-    const { asset_id, version } = savedView.receipt;
     setWithdrawalCatalog({ status: "loading" });
     try {
       const read = await libraryNativeRead({ asset_id, version, mode: "catalog" });
       if (request !== withdrawalRequest.current) return;
-      if (read.ok && read.catalog?.length) setWithdrawalCatalog({ status: "ready", rows: read.catalog });
-      else setWithdrawalCatalog({ status: "error" });
+      if (read.ok && read.catalog?.length) {
+        setWithdrawalCatalog({ status: "ready", rows: read.catalog });
+        return;
+      }
+      if (isStudioMode && studioDraft?.judgments.length) {
+        setWithdrawalCatalog({
+          status: "ready",
+          rows: studioDraft.judgments
+            .filter((j) => j.adoption !== "set_aside")
+            .map((j) => ({ judgment_id: j.id, focus: j.focus })),
+        });
+        return;
+      }
+      setWithdrawalCatalog({ status: "error" });
     } catch {
-      if (request === withdrawalRequest.current) setWithdrawalCatalog({ status: "error" });
+      if (request !== withdrawalRequest.current) return;
+      if (isStudioMode && studioDraft?.judgments.length) {
+        setWithdrawalCatalog({
+          status: "ready",
+          rows: studioDraft.judgments
+            .filter((j) => j.adoption !== "set_aside")
+            .map((j) => ({ judgment_id: j.id, focus: j.focus })),
+        });
+      } else {
+        setWithdrawalCatalog({ status: "error" });
+      }
     }
   };
 
@@ -610,14 +726,25 @@ export function KdnaRealSavePanel({
         setRevisionError(t("kdnaStudio.errorRevisionVersionNotNew"));
         return;
       }
+      if (withdrawals.length && !withdrawalConfirmed) {
+        setRevisionError(t("kdnaStudio.withdrawalConfirmationRequired"));
+        return;
+      }
+      if (requiresReplacementFields) {
+        setRevisionError(t("kdnaStudio.replacementIncomplete"));
+        return;
+      }
       setSaving(true);
       setRevisionError("");
       try {
+        const replLimits = studioReplacementPayload();
         const result = await onPublishStudio({
           title: revisionTitle.trim(),
           version: revisionVersion.trim(),
           note: revisionNote.trim() || undefined,
           confirm_diff: true,
+          ...(withdrawals.length ? { withdrawn_judgment_ids: withdrawals } : {}),
+          ...(replLimits ? { replacement_limits: replLimits } : {}),
         });
         if (!result.ok) {
           setRevisionError(errorFor(result));
@@ -793,8 +920,8 @@ export function KdnaRealSavePanel({
                   {t("kdnaStudio.reviseWithdrawalBoundary")}
                 </p>
                 <p className="kdna-studio-save-boundary">{t("kdnaStudio.reviseBoundary")}</p>
-                {!derivedDoc.personalSave && !isStudioMode && (
-                  <div className="kdna-studio-withdrawal">
+                {!derivedDoc.personalSave && (
+                  <div className="kdna-studio-withdrawal" data-testid="kdna-studio-withdrawal">
                     {withdrawalCatalog.status === "closed" && (
                       <button
                         type="button"
@@ -912,7 +1039,7 @@ export function KdnaRealSavePanel({
               <LineIllustration name="judgment-library" className="kdna-studio-save-illustration" />
               <p>{t("kdnaStudio.realSavedHint")}</p>
               <div className="kdna-studio-saved-work">
-                <Icon name="book" size={23} />
+                <Icon name="file" size={23} />
                 <strong>{savedView.receipt.title}</strong>
                 <span>{savedView.receipt.version}</span>
               </div>
@@ -1124,6 +1251,76 @@ export function KdnaRealSavePanel({
                         data-testid="kdna-save-protect-confirm"
                       />
                     </div>
+                  )}
+                </div>
+              )}
+
+              {isStudioRevision && !derivedDoc.personalSave && (
+                <div className="kdna-studio-withdrawal" data-testid="kdna-studio-revision-withdrawal">
+                  {withdrawalCatalog.status === "closed" && (
+                    <button
+                      type="button"
+                      className="kdna-studio-secondary"
+                      onClick={() => void loadWithdrawalCatalog()}
+                      disabled={saving}
+                      data-testid="kdna-withdrawal-open-btn"
+                    >
+                      {t("kdnaStudio.withdrawalOpen")}
+                    </button>
+                  )}
+                  {withdrawalCatalog.status === "loading" && (
+                    <p role="status">{t("kdnaStudio.withdrawalLoading")}</p>
+                  )}
+                  {withdrawalCatalog.status === "error" && (
+                    <>
+                      <p role="alert" className="kdna-studio-form-error">
+                        {t("kdnaStudio.withdrawalReadError")}
+                      </p>
+                      <button
+                        type="button"
+                        className="kdna-studio-secondary"
+                        onClick={() => void loadWithdrawalCatalog()}
+                        disabled={saving}
+                      >
+                        {t("kdnaStudio.withdrawalRetry")}
+                      </button>
+                    </>
+                  )}
+                  {withdrawalCatalog.status === "ready" && (
+                    <fieldset disabled={saving}>
+                      <legend>{t("kdnaStudio.withdrawalOpen")}</legend>
+                      <p>
+                        {t("kdnaStudio.withdrawalHelp", {
+                          version: studioDraft?.source_asset?.version || saveVersion,
+                        })}
+                      </p>
+                      {withdrawalCatalog.rows.map(({ judgment_id: id, focus }) => (
+                        <label className="kdna-studio-withdrawal-option" key={id}>
+                          <input
+                            type="checkbox"
+                            checked={withdrawals.includes(id)}
+                            onChange={(event) => updateWithdrawal(id, event.target.checked)}
+                          />
+                          <span>
+                            {focus || id}
+                            {focus && <code>{id}</code>}
+                          </span>
+                        </label>
+                      ))}
+                      {withdrawals.length > 0 && (
+                        <label className="kdna-studio-withdrawal-option">
+                          <input
+                            type="checkbox"
+                            checked={withdrawalConfirmed}
+                            onChange={(event) => {
+                              setWithdrawalConfirmed(event.target.checked);
+                              setSaveError("");
+                            }}
+                          />
+                          <span>{t("kdnaStudio.withdrawalConfirm", { count: withdrawals.length })}</span>
+                        </label>
+                      )}
+                    </fieldset>
                   )}
                 </div>
               )}

@@ -304,7 +304,7 @@ export function KdnaReaderTabs({
       {tabs.length === 0 ? (
         <>
           <div className="kdna-reader-empty" data-testid="kdna-reader-empty">
-            <Icon name="book" size={24} />
+            <Icon name="file" size={24} />
             <h3>{t("kdnaReader.emptyTitle")}</h3>
             <p>{t("kdnaReader.emptyHint")}</p>
             <p className="reading-note">{t("kdnaReader.dropHint")}</p>

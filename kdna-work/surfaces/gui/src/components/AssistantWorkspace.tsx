@@ -426,7 +426,7 @@ export function AssistantWorkspace({
   const legacyActions=<>
     {tabs.map(key=><PageAction key={key} id={`assistant-tab-${key}`} data-testid={`assistant-tab-${key}`} label={headerLabel(key)}
       className="assistant-top-action" aria-expanded={key==="responses"&&responsesInDock?undefined:shown&&!more&&tab===key} aria-controls={key==="responses"&&responsesInDock?"conversation-responses":"assistant-floating-panel"} onClick={event=>{openerRef.current=event.currentTarget;event.currentTarget.focus({preventScroll:true});if(key==="responses"&&responsesInDock){setOpen(false);onClosePreferences?.();requestAnimationFrame(onOpenResponses!);}else reveal(key);}}>
-      <Icon name={key==="plans"?"clock":key==="memories"?"book":"inbox"} size={18}/>
+      <Icon name={key==="plans"?"clock":key==="memories"?"file":"inbox"} size={18}/>
       {(key==="responses"?responseState==="ready":!loading&&!error)&&counts[key]>0&&<span className="assistant-top-count">{counts[key]}</span>}
     </PageAction>)}
     <PageAction id="assistant-more" data-testid="assistant-more" className="assistant-top-action" label={t("assistantDesk.more")} aria-expanded={shown&&more} aria-controls="assistant-floating-panel" onClick={event=>{openerRef.current=event.currentTarget;event.currentTarget.focus({preventScroll:true});setOpen(!(open&&more));setMore(true);}}><Icon name="moreHorizontal" size={19}/></PageAction>
@@ -467,7 +467,7 @@ export function AssistantWorkspace({
               <div className="assistant-form-actions"><button className="assistant-text-button" aria-label={t("common.refresh")} title={t("common.refresh")} onClick={()=>void refresh()}><Icon name="refresh" size={14}/></button><button className="assistant-text-button" onClick={()=>setSelection(previous=>({...previous,[key]:"new"}))}><Icon name="plus" size={14}/>{t("assistantDesk.add")}</button></div></div>
             {(key==="plans" ? plans : memories).length ? <div className="assistant-entry-list">{(key==="plans" ? plans : memories).map(entry=><button className="assistant-entry-row" key={entry.id} onClick={()=>setSelection(previous=>({...previous,[key]:entry}))}>
               <span className="assistant-entry-row-main"><strong>{entry.title}</strong><small>{key==="plans" ? (entry.due_at ? dateText(entry.due_at,i18n.resolvedLanguage) : t("assistantDesk.noDate")) + " · " + t(`assistantDesk.${entry.status}`) : entry.content || t("assistantDesk.manualMemory")}</small></span><Icon name="chevronRight" size={14}/>
-            </button>)}</div> : <div className="assistant-empty"><Icon name={key==="plans" ? "clock" : "book"} size={24}/><h2>{t(key==="plans" ? history ? "assistantDesk.historyEmpty" : "assistantDesk.plansEmpty" : "assistantDesk.memoriesEmpty")}</h2><p>{t(key==="plans" ? "assistantDesk.plansHelp" : "assistantDesk.memoriesHelp")}</p></div>}
+            </button>)}</div> : <div className="assistant-empty"><Icon name={key==="plans" ? "clock" : "file"} size={24}/><h2>{t(key==="plans" ? history ? "assistantDesk.historyEmpty" : "assistantDesk.plansEmpty" : "assistantDesk.memoriesEmpty")}</h2><p>{t(key==="plans" ? "assistantDesk.plansHelp" : "assistantDesk.memoriesHelp")}</p></div>}
             <p className="assistant-desk-footnote">{t(key==="plans" ? "assistantDesk.planScope" : "assistantDesk.memoryScope")}</p>
           </>}
         </>}
@@ -627,7 +627,7 @@ export function AssistantWorkspace({
                       data-testid="assistant-nav-memories"
                       onClick={() => openCardSubpanel("memories")}
                     >
-                      <Icon name="book" size={15} className="assistant-card-nav-icon" />
+                      <Icon name="file" size={15} className="assistant-card-nav-icon" />
                       <span className="assistant-card-nav-label">{t("assistantDesk.localMemories")}</span>
                       <span className="assistant-card-nav-count">{totalMemories}</span>
                       <Icon name="chevronRight" size={13} className="assistant-card-nav-chevron" />

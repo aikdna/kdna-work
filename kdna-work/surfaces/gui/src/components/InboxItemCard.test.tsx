@@ -47,7 +47,7 @@ it("R3: a typed answer stays verbatim (the user's own words)", () => {
   expect(screen.getByText(/已记录：把 3 页改成 2 页/)).toBeTruthy();
 });
 
-it("reviews a single question set, permits editing or skipping, and sends one answer map", async () => {
+it("steps through grouped questions, lets users step back to change an answer, and submits directly without an extra review screen", async () => {
   let acknowledge!: () => void;
   const onResolve = vi.fn(() => new Promise<void>(resolve => { acknowledge = resolve; }));
   const questions = [
@@ -56,24 +56,61 @@ it("reviews a single question set, permits editing or skipping, and sends one an
   ];
   const pending = item({ kind: "question", state: "pending", questions, data: undefined });
   const view = render(<InboxItemCard item={pending} onResolve={onResolve} />);
+  // Single-select step 1 advances immediately.
   fireEvent.click(screen.getByRole("button", { name: "三天" }));
   expect(document.activeElement).toBe(screen.getByRole("heading", { name: "和谁一起？" }));
-  fireEvent.click(screen.getByRole("button", { name: "跳过这题" }));
-  expect(onResolve).not.toHaveBeenCalled();
-  expect(screen.getByRole("heading", { name: "核对回答" })).toBeTruthy();
-  expect(screen.getByText("已跳过")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "编辑「天数」的回答" }));
+  // Step back preserves the prior choice so the user can revise it before finishing.
+  fireEvent.click(screen.getByRole("button", { name: "上一题" }));
   expect(screen.getByRole("button", { name: "三天" }).getAttribute("aria-pressed")).toBe("true");
   fireEvent.click(screen.getByRole("button", { name: "四天" }));
-  const send = screen.getByRole("button", { name: "发送回答" });
-  fireEvent.click(send);
-  fireEvent.click(send);
+  expect(onResolve).not.toHaveBeenCalled();
+  // Skipping the final step submits directly — no redundant "核对回答" review screen.
+  const skip = screen.getByRole("button", { name: "跳过这题" });
+  fireEvent.click(skip);
+  fireEvent.click(skip);
+  expect(screen.queryByRole("heading", { name: "核对回答" })).toBeNull();
   expect(onResolve).toHaveBeenCalledExactlyOnceWith("i1", JSON.stringify({ 天数: "四天" }));
-  expect(send).toHaveProperty("disabled", true);
   await act(async () => acknowledge());
   view.rerender(<InboxItemCard item={{ ...pending, state: "resolved", resolution: JSON.stringify({ 天数: "四天" }) }} onResolve={onResolve} />);
   expect(screen.getByText(/天数 · 四天/).textContent).toContain("同行人 · 已跳过");
-  expect(screen.queryByRole("button", { name: "发送回答" })).toBeNull();
+  expect(screen.queryByTestId("question-submit")).toBeNull();
+});
+
+it("separates optional text from the direct submit CTA on a grouped multi-select final step", async () => {
+  const onResolve = vi.fn();
+  const questions = [
+    { header: "天数", question: "玩几天？", options: ["三天", "四天"], allow_text: false },
+    {
+      header: "游玩偏好",
+      question: "这次出行更看重哪类体验？",
+      options: [
+        { label: "经典人文", description: "博物院与古迹", recommended: true },
+        { label: "轻松慢游", description: "少走路少早起" },
+      ],
+      multi: true,
+      allow_text: true,
+    },
+  ];
+  const pending = item({ kind: "question", state: "pending", questions, data: undefined });
+  render(<InboxItemCard item={pending} onResolve={onResolve} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "三天" }));
+  // Multi-select step explicitly signals "多选" and uses a direct submit button (never "核对回答").
+  expect(screen.getByTestId("question-stepper").textContent).toContain("多选");
+  expect(screen.queryByRole("button", { name: "核对回答" })).toBeNull();
+  const submit = screen.getByTestId("question-submit");
+  expect(submit).toHaveProperty("disabled", true);
+  expect(submit.textContent).toBe("提交回答");
+
+  fireEvent.click(screen.getByRole("button", { name: /轻松慢游/ }));
+  expect(submit).toHaveProperty("disabled", false);
+  expect(submit.textContent).toBe("提交回答（已选 1 项）");
+  // Clicking submit resolves immediately without an intermediate review screen.
+  fireEvent.click(submit);
+  expect(onResolve).toHaveBeenCalledExactlyOnceWith(
+    "i1",
+    JSON.stringify({ 天数: "三天", 游玩偏好: "轻松慢游" }),
+  );
 });
 
 const parkedPlan = (extra: Partial<InboxItem> = {}) => item({

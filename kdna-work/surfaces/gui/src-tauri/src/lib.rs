@@ -680,6 +680,46 @@ async fn stop_dictation(state: tauri::State<'_, Arc<Dictation>>, ownership: taur
 }
 
 #[derive(Serialize)]
+struct StudioVoiceResult {
+    text: String,
+    audio_b64: String,
+    audio_ext: String,
+    duration_ms: u64,
+    status: VoiceInputStatus,
+}
+
+#[tauri::command]
+async fn stop_studio_dictation(
+    state: tauri::State<'_, Arc<Dictation>>,
+    ownership: tauri::State<'_, VoiceOwner>,
+    owner: String,
+) -> Result<StudioVoiceResult, String> {
+    ownership.lock().unwrap().stop(&owner)?;
+    let dictation = state.inner().clone();
+    let ownership = ownership.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = dictation.stop_and_transcribe_with_audio();
+        let _ = ownership.lock().unwrap().finish_direct(&owner);
+        let captured = result?;
+        use base64::Engine as _;
+        let audio_b64 = if captured.audio_bytes.is_empty() {
+            String::new()
+        } else {
+            base64::engine::general_purpose::STANDARD.encode(&captured.audio_bytes)
+        };
+        Ok(StudioVoiceResult {
+            text: captured.text,
+            audio_b64,
+            audio_ext: captured.audio_ext.to_owned(),
+            duration_ms: captured.duration_ms,
+            status: voice_input_status(&dictation, &ownership),
+        })
+    })
+    .await
+    .map_err(|e| format!("Studio dictation stopped unexpectedly: {e}"))?
+}
+
+#[derive(Serialize)]
 struct VoiceResult { id: u64, text: Option<String>, error: Option<String> }
 #[tauri::command]
 fn dictation_result(ownership: tauri::State<VoiceOwner>, owner: String) -> Result<VoiceResult, String> {
@@ -924,6 +964,7 @@ pub fn run() {
             set_dictation_language,
             start_dictation,
             stop_dictation,
+            stop_studio_dictation,
             dictation_result,
             acknowledge_dictation_result,
             cancel_dictation,

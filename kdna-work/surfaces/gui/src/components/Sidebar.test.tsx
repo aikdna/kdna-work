@@ -256,12 +256,41 @@ describe("Chronological list row actions (⋮ menu)", () => {
     fireEvent.click(screen.getByTestId("row-menu-archive"));
     expect(baseProps.onArchiveSession).toHaveBeenCalledWith("s-ops-1", true);
 
-    // Delete is two-step: first click arms ("Delete?"), the second deletes.
+    // Delete opens an explicit confirmation modal (and closes the kebab menu); canceling does
+    // not delete, Archive-instead archives safely, and Confirm permanently deletes.
     openOpsMenu();
     fireEvent.click(screen.getByTestId("row-menu-delete"));
     expect(baseProps.onDeleteSession).not.toHaveBeenCalled();
-    expect(screen.getByTestId("row-menu-delete").textContent).toContain("删除？");
+    expect(screen.queryByTestId("row-menu-delete")).toBeNull();
+    expect(screen.getByTestId("session-delete-modal").textContent).toContain("incident watch");
+
+    // Cancel closes the modal without deleting.
+    fireEvent.click(screen.getByTestId("session-delete-cancel"));
+    expect(screen.queryByTestId("session-delete-modal")).toBeNull();
+    expect(baseProps.onDeleteSession).not.toHaveBeenCalled();
+
+    // Escape closes the modal without deleting.
+    openOpsMenu();
     fireEvent.click(screen.getByTestId("row-menu-delete"));
+    expect(screen.getByTestId("session-delete-modal")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("session-delete-modal")).toBeNull();
+    expect(baseProps.onDeleteSession).not.toHaveBeenCalled();
+
+    // Archive-instead closes the modal and archives safely instead of deleting.
+    openOpsMenu();
+    fireEvent.click(screen.getByTestId("row-menu-delete"));
+    fireEvent.click(screen.getByTestId("session-delete-archive-instead"));
+    expect(screen.queryByTestId("session-delete-modal")).toBeNull();
+    expect(baseProps.onArchiveSession).toHaveBeenCalledTimes(2);
+    expect(baseProps.onArchiveSession).toHaveBeenLastCalledWith("s-ops-1", true);
+    expect(baseProps.onDeleteSession).not.toHaveBeenCalled();
+
+    // Confirm closes the modal and deletes the session.
+    openOpsMenu();
+    fireEvent.click(screen.getByTestId("row-menu-delete"));
+    fireEvent.click(screen.getByTestId("session-delete-confirm"));
+    expect(screen.queryByTestId("session-delete-modal")).toBeNull();
     expect(baseProps.onDeleteSession).toHaveBeenCalledWith("s-ops-1");
   });
 

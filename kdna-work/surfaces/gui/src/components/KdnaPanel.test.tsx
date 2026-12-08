@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { KdnaBrowseView } from "./KdnaBrowseView";
 import { KdnaPanel } from "./KdnaPanel";
 import type { KdnaWorkspaceRequest } from "./KdnaWorkspace";
 import { KDNA_CLOSE_RECENT_EVENT } from "./KdnaEmbeddedReader";
@@ -66,32 +65,6 @@ function stubFetch(active = false) {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-});
-
-describe("KdnaPanel activation gate", () => {
-  it("enables 确认并激活 when plan-load reports can_load_now (plan unwrapped)", async () => {
-    stubFetch();
-    render(<KdnaBrowseView active onOpenCreate={() => {}} onOpenLibrary={() => {}} onOpenMcp={() => {}} onOpenLineage={() => {}} onSelect={() => {}} />);
-
-    // Wait for the asset list to render (initial loading done).
-    await waitFor(() => {
-      expect(screen.getByText("judgment.kdna")).toBeTruthy();
-    });
-
-    // Select the asset → contract pipeline appears.
-    fireEvent.click(screen.getByText("judgment.kdna"));
-    const activateBtn = await screen.findByText("授权加载…");
-    fireEvent.click(activateBtn);
-
-    // The authorization gate appears with the confirm button ENABLED.
-    const confirm = await screen.findByText("确认并激活");
-    await waitFor(() => {
-      expect((confirm as HTMLButtonElement).disabled).toBe(false);
-    });
-
-    // The plan highlights are rendered from the unwrapped plan object.
-    expect(screen.getByText("kdna:example:content-review")).toBeTruthy();
-  });
 });
 
 

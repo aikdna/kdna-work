@@ -51,9 +51,12 @@ _ALLOWED_HOST_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Query-param `?token=` auth is strictly limited to artifact streaming where native
-# <img>/<video> elements cannot attach custom request headers.
-_QUERY_TOKEN_PATH_RE = re.compile(r"^/v1/sessions/[^/]+/artifacts/stream$")
+# Query-param `?token=` auth is strictly limited to read-only GET/HEAD media streaming
+# where native <img>/<video>/<audio> elements cannot attach custom request headers.
+_QUERY_TOKEN_PATH_RE = re.compile(
+    r"^(?:/v1/sessions/[^/]+/artifacts/stream"
+    r"|/v1/kdna/studio/sessions/[A-Za-z0-9._-]+/audio/[A-Za-z0-9._-]+)$"
+)
 
 
 def _origin_allowed(origin: str | None) -> bool:
@@ -381,9 +384,9 @@ def create_app(manager: SessionManager) -> FastAPI:
     def _request_authenticated(request: Request) -> bool:
         provided = request.headers.get("x-kdna-work-token", "")
         if not provided:
-            # W-7 T2: <video>/<img> elements cannot set custom headers, so
-            # query-param `?token=` is permitted STRICTLY on GET/HEAD
-            # `/v1/sessions/{id}/artifacts/stream` and rejected on every other route.
+            # W-7 T2: <video>/<img>/<audio> elements cannot set custom headers, so
+            # query-param `?token=` is permitted STRICTLY on GET/HEAD media stream
+            # routes matched by `_QUERY_TOKEN_PATH_RE` and rejected everywhere else.
             req_path = request.scope.get("path") or request.url.path
             if request.method in ("GET", "HEAD") and _QUERY_TOKEN_PATH_RE.fullmatch(req_path):
                 provided = request.query_params.get("token", "")
@@ -4360,18 +4363,28 @@ def create_app(manager: SessionManager) -> FastAPI:
                 return
 
             if expected_kind == "approval":
+                from ..permissions import PUBLIC_READONLY_WEB_TOOLS
+
                 resolution = message.get("decision")
                 if not isinstance(resolution, str) or resolution not in {
-                    "once", "always_tool", "always_command", "always_task", "project_scope", "deny",
+                    "once", "always_tool", "always_command", "always_task", "project_scope",
+                    "allow_public_web_turn", "deny",
                 }:
                     await reject("Invalid approval decision.")
                     return
+                tool_name = str((item.data or {}).get("tool", ""))
                 # "project_scope" answers the project-delegation card only: it is one
                 # approval for that project's own workspace, never a tool-wide grant.
-                if resolution == "project_scope" and str((item.data or {}).get("tool", "")) not in EXPLICIT_PROJECT_APPROVAL_TOOLS:
+                if resolution == "project_scope" and tool_name not in EXPLICIT_PROJECT_APPROVAL_TOOLS:
                     await reject("This approval does not offer project scope.")
                     return
-                if (item.data or {}).get("reconfirmation") and resolution not in {"once", "deny"}:
+                is_reconfirm = bool((item.data or {}).get("reconfirmation"))
+                if resolution == "allow_public_web_turn" and (
+                    not is_reconfirm or tool_name not in PUBLIC_READONLY_WEB_TOOLS
+                ):
+                    await reject("This approval does not offer turn-wide public web access.")
+                    return
+                if is_reconfirm and resolution not in {"once", "allow_public_web_turn", "deny"}:
                     await reject("This confirmation only applies to this action.")
                     return
             elif expected_kind == "question":

@@ -106,8 +106,6 @@ collect_ignore = [
     "test_kdna_tools.py",
     "test_kdna_mcp.py",
     "test_kdna_notes.py",
-    "test_kdna_extract.py",
-    "test_kdna_interview.py",
     "test_kdna_signals.py",
 ]
 

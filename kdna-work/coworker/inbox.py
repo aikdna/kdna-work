@@ -483,6 +483,10 @@ def inbox_approver(store: InboxStore, session_id: str, *, inbox: str = "default"
         )
         resolution = await store.wait(item.id)
         if request.reconfirmation:
+            from .permissions import PUBLIC_READONLY_WEB_TOOLS
+
+            if resolution == "allow_public_web_turn" and request.tool_name in PUBLIC_READONLY_WEB_TOOLS:
+                return ApprovalOutcome.ALLOW_PUBLIC_WEB_TURN
             return ApprovalOutcome.ONCE if resolution in {"once", "allow"} else ApprovalOutcome.DENY
         if resolution == "always":
             return ApprovalOutcome.ALWAYS_TOOL
