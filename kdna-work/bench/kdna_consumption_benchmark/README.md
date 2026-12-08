@@ -1,7 +1,7 @@
 # KDNA Work Real-Deliverable 4-Arm Consumption Benchmark
 
 Reproducible true-code benchmark suite for evaluating KDNA Work's Container `0.6.0`
-consumption path (`@aikdna/kdna-cli@0.47.5`, `Core 0.37.15`, `Read 0.13.9`) on
+consumption path (`@aikdna/kdna-cli@0.47.7`, `Core 0.37.16`, `Read 0.13.10`) on
 real desktop office deliverables (`.docx`, `.xlsx` with live formulas, standalone
 `.html`, `.md`, runnable `.py`, and AEAD password-protected `.kdna` unlocked via
 POSIX `--password-fd`).

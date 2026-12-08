@@ -14,17 +14,17 @@ Everything required to author, inspect, encrypt, share, and execute `.kdna` judg
   - All local agent capabilities: Word/Excel/PowerPoint/code deliverables, file & terminal tools, turn checkpoints & undo, approval ladder, container/worktree isolation, MCP client, local connectors, scheduled routines, and optional `fallback_model` failover;
   - **Terminal-Sovereign Soul KDNA**: local personal judgment authoring, explicit diff-merge review, clickable turn attribution, and zero background auto-sync;
   - **Zero-Public-IP Two-Way Chat Channels**: Feishu/Lark WebSocket long connection, Slack Socket Mode, and **pure-`httpx` Apache-2.0 Telegram long-polling** (`coworker/connectors/telegram_poll.py`) — bundled directly into official macOS DMGs with **zero LGPL dependencies** (`python-telegram-bot` is permanently excluded from PyInstaller specs);
-  - **Super Assistant** (`local:default`), `.kdna` Authoring Studio (`kdna.draft/1`), the single-source bilingual *KDNA Whitepaper* (`1.0.2`), and embedded pure-ESM `kdna-reader-core` 3D Reader modules;
+  - **Super Assistant** (`local:default`), `.kdna` Authoring Studio (`kdna.draft/1`), the single-source bilingual *KDNA Whitepaper* (`2.1.0`), and embedded pure-ESM `kdna-reader-core` 3D Reader modules;
   - **Open Companion Edge Protocol (`sealed/1`)**: full RFC 9180 HPKE encryption, device registry, pairing handshake, and self-hosted LAN/relay support ([`docs/protocols/companion-edge.md`](docs/protocols/companion-edge.md)).
 
 You can clone, audit, self-build, fork, and run KDNA Work locally under [`LICENSE`](LICENSE) without ever creating an account.
 
 ---
 
-## 2. Zero Telemetry & Zero Cloud Heartbeat (`RL-04` / `RL-05` / `RL-07`)
+## 2. Zero Telemetry, Zero Cloud Heartbeat & Local-First Boundary
 
-- **No periodic network calls (`RL-04`)**: Default OSS installs never phone home, never run background telemetry beacons, and never poll cloud endpoints on boot or timers.
-- **Account-free local core (`RL-05`)**: Skipping sign-in unlocks 100% of single-machine capabilities, local Super Assistant, Soul KDNA, Chat Channels, `.kdna` Studio, and 3D Reader.
+- **No periodic network calls (Zero Cloud Heartbeat)**: Default OSS installs never phone home, never run background telemetry beacons, and never poll cloud endpoints on boot or timers.
+- **Account-free local core (Local-First)**: Skipping sign-in unlocks 100% of single-machine capabilities, local Super Assistant, Soul KDNA, Chat Channels, `.kdna` Studio, and 3D Reader.
 - **Pure-local capability resolution (`GET /v1/capabilities`)**: UI feature visibility is computed strictly from local `product.json`, local `config.toml`, environment variables, and local device state — making **0 outbound network calls**.
 - **Bring Your Own Model**: KDNA Work does not sell LLM tokens or proxy prompts through an AIKDNA server. Keys live in local `0600` storage / OS Keyring and requests go directly to your chosen provider or local **Ollama**.
 

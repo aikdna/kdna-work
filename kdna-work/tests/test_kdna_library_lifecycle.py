@@ -414,7 +414,7 @@ def test_encyclopedia_sample_and_catalog_routes_offline_and_verified(tmp_path, m
     assert sample_body["version"] == "2.1.0"
     assert "kdna-whitepaper" in str(sample_body.get("name") or sample_body.get("filename") or "")
 
-    # 3. /v1/library/catalog bundled-first (zero network calls) with RL-01 urls.domestic=None.
+    # 3. /v1/library/catalog bundled-first (zero network calls) with Built-in Starter Boundary urls.domestic=None.
     def _no_network(*_args, **_kwargs):
         raise AssertionError("network must not be called without ?refresh=1")
 

@@ -1055,7 +1055,7 @@ def test_dual_region_registration_and_bind_phone_http_e2e(
 
 
 # --------------------------------------------------------------------------- #
-# 4. Zero-heartbeat sidecar lifecycle (RL-04): disconnect never interrupts tasks
+# 4. Zero-heartbeat sidecar lifecycle: disconnect never interrupts tasks
 # --------------------------------------------------------------------------- #
 
 
@@ -1104,7 +1104,7 @@ def test_sidecar_disconnect_never_interrupts_local_tasks_and_logout_interrupts_o
         # Wait >1.2s while offline (and even if wall.status() briefly went signed_in=False
         # without explicit logout, there is no 1s background watcher killing local tasks).
         time.sleep(1.25)
-        assert outbound_calls == [], f"RL-04 zero-heartbeat violated: {outbound_calls}"
+        assert outbound_calls == [], f"Zero Cloud Heartbeat violated: {outbound_calls}"
         ordinary_engine.request_interrupt.assert_not_called()
         assistant_engine.request_interrupt.assert_not_called()
 

@@ -1,6 +1,6 @@
 """VS Code-style ``product.json`` overlay loader and pure-local capability resolver.
 
-This module is strictly local and performs **zero network calls** (RL-04). It separates
+This module is strictly local and performs **zero network calls** (Zero Cloud Heartbeat). It separates
 the Apache-2.0 open-source default posture (account-free local core, ``cloudIdentity.enabled: false``,
 ``companionEdge.mode: "developer_only"``) from optional self-hosted or commercial distribution
 overlays supplied via ``product.json`` or ``KDNWORK_PRODUCT_JSON``.

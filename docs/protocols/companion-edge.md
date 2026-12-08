@@ -110,7 +110,7 @@ In the default Apache-2.0 distribution ([`kdna-work/product.json`](../../kdna-wo
 }
 ```
 
-- Zero periodic network calls or cloud heartbeats (`RL-04`).
+- Zero periodic network calls or cloud heartbeats.
 - `GET /v1/capabilities` resolves 100% locally and reports `companion_edge.state = "developer_only"` with `edge_mode = "sealed"`.
 - Desktop keeps the sidebar and Super Assistant chrome uncluttered and places self-hosted pairing controls under a collapsed developer disclosure in **Settings → Channels**.
 
