@@ -138,12 +138,28 @@ def load_product_config(
     return _merge_product_config(loaded)
 
 
-def packaged_companion_disabled() -> bool:
-    """Only the product config bundled in the installer can enable phone pairing."""
+def packaged_companion_disabled(*, env: Mapping[str, str] | None = None) -> bool:
+    """Return True when running from a packaged bundle with companion edge disabled.
+
+    Respects explicit ``KDNWORK_COMPANION_EDGE=enabled`` / ``KDNWORK_MOBILE_PAIRING_MODE=enabled``
+    and ``KDNWORK_PRODUCT_JSON`` overlays via ``load_product_config()``, while keeping the
+    packaged default (``packagedEnabled: false``) disabled by default.
+    """
     bundle = getattr(sys, "_MEIPASS", None)
     if bundle is None:
         return False
-    config = load_product_config(Path(bundle) / "product.json")
+    env_map = os.environ if env is None else env
+    raw_ce = str(env_map.get(ENV_COMPANION_EDGE, "") or "").strip().lower()
+    raw_mp = str(env_map.get(ENV_MOBILE_PAIRING_MODE, "") or "").strip().lower()
+    if raw_ce == "enabled" or raw_mp == "enabled":
+        return False
+    if raw_ce in ("disabled", "0", "false", "off"):
+        return True
+    raw_override = str(env_map.get(ENV_PRODUCT_JSON, "") or "").strip()
+    if raw_override:
+        config = load_product_config(env=env_map)
+    else:
+        config = load_product_config(Path(bundle) / "product.json", env=env_map)
     return not config["companionEdge"]["packagedEnabled"]
 
 
@@ -245,7 +261,7 @@ def resolve_capabilities(
     }
 
     notice: str | None = None
-    if packaged_companion_disabled():
+    if packaged_companion_disabled(env=env_map):
         state = "disabled"
         show_sidebar_entry = False
         show_assistant_phone_tab = False
@@ -305,6 +321,7 @@ __all__ = [
     "ENV_MOBILE_PAIRING_MODE",
     "ENV_PRODUCT_JSON",
     "load_product_config",
+    "packaged_companion_disabled",
     "product_cloud_identity_enabled",
     "product_json_path",
     "product_provider_base_url",

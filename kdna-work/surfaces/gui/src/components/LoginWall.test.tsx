@@ -245,13 +245,11 @@ describe("account handoff safety", () => {
     await i18n.changeLanguage("en");
     render(<LoginWall onEntered={() => {}} onSkipLocal={() => {}} cloudSignInEnabled={false} />);
     const local = screen.getByTestId("auth-entry-skip-local");
-    const signup = screen.getByTestId("auth-entry-signup");
-    const login = screen.getByTestId("auth-entry-login");
 
-    expect(within(local.parentElement!).getAllByRole("button")).toEqual([local, signup, login]);
+    expect(within(local.parentElement!).getAllByRole("button")).toEqual([local]);
     expect(local.classList.contains("is-primary")).toBe(true);
-    expect(signup).toHaveProperty("disabled", true);
-    expect(login).toHaveProperty("disabled", true);
+    expect(screen.queryByTestId("auth-entry-signup")).toBeNull();
+    expect(screen.queryByTestId("auth-entry-login")).toBeNull();
     expect(screen.getByTestId("welcome-account-note").textContent).toContain("Download software updates without signing in");
     expect(screen.getByRole("status").textContent).toContain("Sign-up and sign-in are unavailable");
     expect(screen.queryByTestId("welcome-registration-note")).toBeNull();

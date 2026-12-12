@@ -13,8 +13,8 @@ import "./Onboarding.css";
 
 // Unified 3-step pure full-screen first-run onboarding:
 //   Step 0 — Name your Super Assistant (skipped when re-running setup from Settings).
-//   Step 1 — Configure a working model (Local Ollama OR Cloud provider list -> key -> test).
-//            Mandatory: cannot skip without a working model.
+//   Step 1 — Configure a working model (Local Ollama OR Cloud provider list -> key -> test),
+//            or skip for now to enter the workspace and browse the Whitepaper & .kdna files.
 //   Step 2 — Choose default workspace folder -> enter the app directly ready to work.
 
 const CLOUD_ORDER = [
@@ -61,7 +61,7 @@ export interface OnboardingProps {
   onSaveAssistantName?: (name: string) => Promise<{ id: string; name: string }>;
   defaultWorkspace?: string;
   onWorkspaceSelected?: (path: string) => void;
-  onDone: (next?: "work" | "gallery" | "automations" | "super-assistant") => void;
+  onDone: (next?: "work" | "gallery" | "automations" | "super-assistant" | "kdna") => void;
   onStartJudgment?: () => void;
 }
 
@@ -109,6 +109,7 @@ export function Onboarding({
   }, [ps.sel]);
 
   // Step 2 (Default Workspace)
+  const [modelSkipped, setModelSkipped] = useState(false);
   const [workspacePath, setWorkspacePath] = useState(defaultWorkspace);
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
   const [workspaceError, setWorkspaceError] = useState("");
@@ -207,6 +208,7 @@ export function Onboarding({
         }
       }
       setLocalReadyModel(selectedLocalModel);
+      setModelSkipped(false);
       if (typeof ps.refreshProviders === "function") {
         await ps.refreshProviders().catch(() => {});
       }
@@ -247,6 +249,12 @@ export function Onboarding({
     if (chosenCloud && chosenCloud.name !== "ollama") {
       await activateProviderDefault(chosenCloud);
     }
+    setModelSkipped(false);
+    setStep(2);
+  };
+
+  const skipModelSetup = () => {
+    setModelSkipped(true);
     setStep(2);
   };
 
@@ -278,7 +286,7 @@ export function Onboarding({
       if (typeof api.setOnboarded === "function") {
         await api.setOnboarded(true).catch(() => {});
       }
-      onDone("super-assistant");
+      onDone(modelSkipped && !anyReady ? "kdna" : "super-assistant");
     } catch {
       setWorkspaceError(t("onboarding.saveSetupError"));
     } finally {
@@ -661,7 +669,7 @@ export function Onboarding({
           </section>
         )}
 
-        {/* STEP 1: Model Setup (Mandatory — no skip) */}
+        {/* STEP 1: Model Setup (or skip to browse Whitepaper & .kdna files) */}
         {step === 1 && (
           <section data-testid="ob-step-model" className="w-full flex flex-col items-center">
             {ps.sel ? (
@@ -673,6 +681,7 @@ export function Onboarding({
                     onDone={() => {
                       setLocalWizard(false);
                       setLocalReadyModel("local");
+                      setModelSkipped(false);
                       setStep(2);
                     }}
                     onBack={() => setLocalWizard(false)}
@@ -771,7 +780,7 @@ export function Onboarding({
                           {t("onboarding.detectAgain")}
                         </button>
                       </div>
-                      <div className="mt-4 pt-3 border-t border-line">
+                      <div className="mt-4 pt-3 border-t border-line flex flex-wrap items-center justify-between gap-3">
                         <button
                           type="button"
                           className="ob-ext-link"
@@ -779,6 +788,16 @@ export function Onboarding({
                         >
                           {t("onboarding.switchToCloud")}
                         </button>
+                        {!anyReady && (
+                          <button
+                            type="button"
+                            className="ob-ext-link"
+                            data-testid="ob-skip-model"
+                            onClick={skipModelSetup}
+                          >
+                            {t("onboarding.skipModel")}
+                          </button>
+                        )}
                       </div>
                     </div>
                   ) : null}
@@ -824,7 +843,7 @@ export function Onboarding({
                   ))}
                 </div>
 
-                {anyReady && (
+                {anyReady ? (
                   <div className="ob-actions is-end">
                     <button
                       type="button"
@@ -834,6 +853,17 @@ export function Onboarding({
                     >
                       <span>{t("onboarding.continue")}</span>
                       <Icon name="arrowLeft" size={14} className="ob-arrow-right" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="ob-skip-row">
+                    <button
+                      type="button"
+                      className="ob-ext-link"
+                      data-testid="ob-skip-model"
+                      onClick={skipModelSetup}
+                    >
+                      {t("onboarding.skipModel")}
                     </button>
                   </div>
                 )}
@@ -881,7 +911,7 @@ export function Onboarding({
                   </button>
                 </div>
 
-                {anyReady && (
+                {anyReady ? (
                   <div className="ob-ready-bar">
                     <span className="ob-ready-pill">
                       <span className="ob-status-dot" />
@@ -900,6 +930,17 @@ export function Onboarding({
                     >
                       <span>{t("onboarding.continue")}</span>
                       <Icon name="arrowLeft" size={14} className="ob-arrow-right" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="ob-skip-row">
+                    <button
+                      type="button"
+                      className="ob-ext-link"
+                      data-testid="ob-skip-model"
+                      onClick={skipModelSetup}
+                    >
+                      {t("onboarding.skipModel")}
                     </button>
                   </div>
                 )}

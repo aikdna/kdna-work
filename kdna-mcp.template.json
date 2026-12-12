@@ -17,6 +17,8 @@
       "include_tools": [
         "kdna.binding-status",
         "kdna.inspect",
+        "kdna.overview",
+        "kdna.overview_all",
         "kdna.catalog",
         "kdna.catalog_all",
         "kdna.read",

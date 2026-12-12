@@ -23,6 +23,18 @@ KDNA_MCP_TOOLS: tuple[str, ...] = (
 ASSET_READ_TOOLS: tuple[str, ...] = (
     "kdna.binding-status",
     "kdna.inspect",
+    "kdna.overview",
+    "kdna.overview_all",
+    "kdna.catalog",
+    "kdna.catalog_all",
+    "kdna.read",
+    "kdna.expand",
+    "kdna.audit",
+    "kdna.cancel",
+)
+_LEGACY_ASSET_READ_TOOLS: tuple[str, ...] = (
+    "kdna.binding-status",
+    "kdna.inspect",
     "kdna.catalog",
     "kdna.catalog_all",
     "kdna.read",
@@ -212,7 +224,7 @@ def preset_snippet(
 
 # The published file-bound MCP server is configured through Work's generic MCP entry.
 MCP_NPM_PACKAGE = "@aikdna/kdna-mcp-server"
-ASSET_MCP_VERSION = "0.8.7"
+ASSET_MCP_VERSION = "0.8.11"
 
 # Env var a user can set to point at a local kdna-skills checkout's server bin.
 ENV_SERVER_BIN = "KDNA_MCP_SERVER_BIN"
@@ -382,8 +394,11 @@ def verify_tools(tool_names: list[str]) -> dict[str, Any]:
     """Identify the exact published file-bound or legacy workspace tool set."""
     actual = sorted(tool_names)
     asset_tools = sorted(ASSET_READ_TOOLS)
+    legacy_asset_tools = sorted(_LEGACY_ASSET_READ_TOOLS)
     if actual == asset_tools:
         return {"ok": True, "detail": "File-bound KDNA tools verified.", "expected": asset_tools, "actual": actual}
+    if actual == legacy_asset_tools:
+        return {"ok": True, "detail": "File-bound KDNA tools verified.", "expected": legacy_asset_tools, "actual": actual}
     expected = sorted(KDNA_MCP_TOOLS)
     missing = sorted(set(expected) - set(actual))
     extra = sorted(set(actual) - set(expected))

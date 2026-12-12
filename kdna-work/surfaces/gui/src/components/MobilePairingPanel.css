@@ -82,6 +82,27 @@
   image-rendering: pixelated;
 }
 
+.mpp-bundle-qr {
+  margin-top: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.mpp-bundle-uri-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.mpp-bundle-uri {
+  flex: 1;
+  min-width: 0;
+  word-break: break-all;
+}
+
 .mpp-fp-box {
   display: flex;
   align-items: center;

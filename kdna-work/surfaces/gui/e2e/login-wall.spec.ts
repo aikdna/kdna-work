@@ -37,10 +37,10 @@ for (const accountsAvailable of [true, false]) {
     const local = wall.getByTestId("auth-entry-skip-local");
     const signup = wall.getByTestId("auth-entry-signup");
     const login = wall.getByTestId("auth-entry-login");
-    await expect(wall.locator(".work-welcome-actions > button")).toHaveText(["暂不登录，直接本地使用", "免费注册", "登录"]);
     await expect(wall.getByTestId("welcome-account-note")).toContainText("下载软件更新也无需登录");
 
     if (accountsAvailable) {
+      await expect(wall.locator(".work-welcome-actions > button")).toHaveText(["暂不登录，直接本地使用", "免费注册", "登录"]);
       await expect(signup).toHaveClass("is-primary");
       await expect(login).toBeEnabled();
       await expect(wall.getByTestId("welcome-registration-note")).toContainText("可选接收产品更新邮件");
@@ -52,9 +52,10 @@ for (const accountsAvailable of [true, false]) {
       await expect(dialog.getByRole("checkbox", { name: /接收产品更新邮件/ })).not.toBeChecked();
       await page.screenshot({ path: testInfo.outputPath("welcome-signup-unchecked.png") });
     } else {
+      await expect(wall.locator(".work-welcome-actions > button")).toHaveText(["暂不登录，直接本地使用"]);
       await expect(local).toHaveClass("is-primary");
-      await expect(signup).toBeDisabled();
-      await expect(login).toBeDisabled();
+      await expect(signup).toHaveCount(0);
+      await expect(login).toHaveCount(0);
       await expect(wall.getByTestId("welcome-registration-note")).toHaveCount(0);
       await expect(wall.getByTestId("welcome-connect-phone")).toHaveCount(0);
       await page.screenshot({ path: testInfo.outputPath("welcome-local-only.png") });

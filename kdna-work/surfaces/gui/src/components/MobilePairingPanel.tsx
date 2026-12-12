@@ -15,6 +15,7 @@ import {
   type RelayConnectResponse,
 } from "../api/mobileDevices";
 import { Icon } from "./Icon";
+import { encodeQrSvg } from "./qrSvg";
 import "./MobilePairingPanel.css";
 
 export type MobilePairingTranslateFn = (key: string, opts?: Record<string, unknown>) => string;
@@ -47,6 +48,9 @@ interface ManualInvite {
   origin: "relay" | "local";
   relayUrl?: string;
   accountId?: string;
+  pairingUri?: string;
+  desktopUrl?: string;
+  desktopTlsSpkiSha256?: string;
   fallbackReason?: string;
   expiresAtMs: number | null;
 }
@@ -183,7 +187,7 @@ export function MobilePairingPanel({
   const [invite, setInvite] = useState<ActiveInvite | null>(null);
   const [pendingIdentityPairing, setPendingIdentityPairing] = useState<string | null>(null);
   const [countdownSec, setCountdownSec] = useState<number | null>(null);
-  const [copiedTarget, setCopiedTarget] = useState<"fingerprint" | "code" | null>(null);
+  const [copiedTarget, setCopiedTarget] = useState<"fingerprint" | "code" | "uri" | null>(null);
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -264,7 +268,7 @@ export function MobilePairingPanel({
     return () => clearInterval(timer);
   }, [invite]);
 
-  const handleCopy = async (kind: "fingerprint" | "code", value: string) => {
+  const handleCopy = async (kind: "fingerprint" | "code" | "uri", value: string) => {
     const ok = await copyTextToClipboard(value);
     if (ok) {
       setCopiedTarget(kind);
@@ -308,6 +312,9 @@ export function MobilePairingPanel({
             origin: "relay",
             relayUrl: relayRes.relay_url,
             accountId: relayRes.account_id,
+            pairingUri: relayRes.pairing_uri,
+            desktopUrl: relayRes.desktop_url,
+            desktopTlsSpkiSha256: relayRes.desktop_tls_spki_sha256,
             expiresAtMs: parseExpiryMs(relayRes),
           });
           setActionNotice(
@@ -354,6 +361,9 @@ export function MobilePairingPanel({
         pairing_id: localRes.pairing_id,
         code: localRes.code,
         origin: "local",
+        pairingUri: localRes.pairing_uri,
+        desktopUrl: localRes.desktop_url,
+        desktopTlsSpkiSha256: localRes.desktop_tls_spki_sha256,
         fallbackReason: relayFailureReason || undefined,
         expiresAtMs: parseExpiryMs(localRes),
       });
@@ -607,6 +617,10 @@ export function MobilePairingPanel({
     : null;
   const pendingQr = qrInvite && pendingPairings.some(request => request.pairing_id === qrInvite.pairing_id);
   const qrExpired = qrInvite && qrInvite.expiresAtMs <= Date.now();
+  const localBundleQr = useMemo(() => {
+    if (!invite || invite.origin === "account" || !invite.pairingUri) return null;
+    return encodeQrSvg(invite.pairingUri);
+  }, [invite]);
 
   return (
     <section
@@ -874,6 +888,12 @@ export function MobilePairingPanel({
                       <code className="mpp-mono-inline" data-testid="mobile-pairing-relay-url">{invite.relayUrl}</code>
                     </span>
                   )}
+                  {invite.desktopUrl && (
+                    <span>
+                      {copy("mobilePairing.desktopUrlLabel", "局域网直连：", "LAN direct URL: ")}
+                      <code className="mpp-mono-inline" data-testid="mobile-pairing-desktop-url">{invite.desktopUrl}</code>
+                    </span>
+                  )}
                   {invite.origin === "relay" && invite.accountId && (
                     <span>
                       {copy("mobilePairing.accountIdLabel", "账号标识：", "Account ID: ")}
@@ -896,6 +916,44 @@ export function MobilePairingPanel({
                     </span>
                   )}
                 </div>
+
+                {invite.pairingUri && (
+                  <div className="mpp-bundle-qr" data-testid="mobile-pairing-bundle-qr">
+                    {localBundleQr && (
+                      <svg
+                        className="mpp-pairing-qr"
+                        data-testid="mobile-pairing-local-qr"
+                        role="img"
+                        aria-label={copy("mobilePairing.qrAlt", "手机配对二维码", "Phone pairing QR code")}
+                        viewBox={`0 0 ${localBundleQr.viewBoxSize} ${localBundleQr.viewBoxSize}`}
+                        width={176}
+                        height={176}
+                        shapeRendering="crispEdges"
+                      >
+                        <rect width={localBundleQr.viewBoxSize} height={localBundleQr.viewBoxSize} fill="white" />
+                        <path d={localBundleQr.path} fill="black" />
+                      </svg>
+                    )}
+                    <div className="mpp-bundle-uri-row">
+                      <code className="mpp-mono-inline mpp-bundle-uri" data-testid="mobile-pairing-uri">
+                        {invite.pairingUri}
+                      </code>
+                      <button
+                        type="button"
+                        className="mpp-btn mpp-btn-ghost"
+                        data-testid="copy-pairing-uri-btn"
+                        onClick={() => void handleCopy("uri", invite.pairingUri!)}
+                      >
+                        <Icon name="copy" size={12} />
+                        <span>
+                          {copiedTarget === "uri"
+                            ? copy("mobilePairing.copied", "已复制", "Copied")
+                            : copy("mobilePairing.copyUri", "复制配对链接", "Copy invite URI")}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {invite.origin === "relay" && !invite.accountId && (
                   <p className="mpp-row-meta">

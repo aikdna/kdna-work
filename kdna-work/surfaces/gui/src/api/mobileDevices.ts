@@ -120,6 +120,11 @@ export interface PairingCodeResponse {
   expires_at?: string;
   expires_in?: number;
   pairing_qr_image?: string;
+  pairing_uri?: string;
+  pairing_bundle?: Record<string, unknown>;
+  desktop_url?: string;
+  desktop_tls_spki_sha256?: string;
+  desktop_fingerprint?: string;
   account_id?: string;
   relay_url?: string;
   origin?: "relay" | "local";
@@ -196,6 +201,21 @@ function normalizePairingCodeResponse(
   const qrImage = origin === "relay" && typeof raw.pairing_qr_image === "string"
     ? raw.pairing_qr_image
     : undefined;
+  const pairingUri = typeof raw.pairing_uri === "string" && raw.pairing_uri.startsWith("kdna-pair://invite?p=")
+    ? raw.pairing_uri
+    : undefined;
+  const desktopUrl = typeof raw.desktop_url === "string" && raw.desktop_url.startsWith("https://")
+    ? raw.desktop_url
+    : undefined;
+  const desktopTlsPin = typeof raw.desktop_tls_spki_sha256 === "string" && raw.desktop_tls_spki_sha256.trim().length > 0
+    ? raw.desktop_tls_spki_sha256.trim()
+    : undefined;
+  const desktopFp = typeof raw.desktop_fingerprint === "string" && raw.desktop_fingerprint.trim().length > 0
+    ? raw.desktop_fingerprint.trim()
+    : undefined;
+  const pairingBundle = raw.pairing_bundle && typeof raw.pairing_bundle === "object" && !Array.isArray(raw.pairing_bundle)
+    ? (raw.pairing_bundle as Record<string, unknown>)
+    : undefined;
   const ok = httpOk && raw.ok !== false && (rawCode.length > 0 || (raw.ok === true && Boolean(qrImage)));
   return {
     ok,
@@ -204,6 +224,11 @@ function normalizePairingCodeResponse(
     expires_at: typeof raw.expires_at === "string" ? raw.expires_at : undefined,
     expires_in: typeof raw.expires_in === "number" ? raw.expires_in : undefined,
     pairing_qr_image: ok ? qrImage : undefined,
+    pairing_uri: ok ? pairingUri : undefined,
+    pairing_bundle: ok ? pairingBundle : undefined,
+    desktop_url: ok ? desktopUrl : undefined,
+    desktop_tls_spki_sha256: ok ? desktopTlsPin : undefined,
+    desktop_fingerprint: ok ? desktopFp : undefined,
     account_id: typeof raw.account_id === "string" ? raw.account_id : undefined,
     relay_url: ok && origin === "relay" && typeof raw.relay_url === "string"
       ? raw.relay_url

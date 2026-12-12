@@ -316,3 +316,116 @@ def test_turn_start_event_omits_kdna_when_nothing_injected(tmp_path: Path) -> No
     ev = asyncio.run(_first_turn())
     assert ev is not None
     assert "kdna" not in ev.data  # absent (not null) so old GUI stays quiet
+
+
+# --------------------------------------------------------------------------- #
+# 0.6.0 selective read (3-way intent routing + exact_selection + safe fallback)
+# --------------------------------------------------------------------------- #
+
+from coworker.kdna_injection import active_capsule_context, classify_injection_intent  # noqa: E402
+
+
+def test_format_block_uses_060_selective_contract_wording(tmp_path: Path) -> None:
+    _write_ledger(tmp_path, _record(_fat_context()))
+    full_block = active_capsule_block(tmp_path, compact=False)
+    assert "inspect → validate → catalog → exact_selection" in full_block
+    assert "plan-load" not in full_block
+
+
+def test_three_way_intent_routing_classification() -> None:
+    assert classify_injection_intent(None) == "default"
+    assert classify_injection_intent("") == "none"
+    assert classify_injection_intent("hi") == "none"
+    assert classify_injection_intent("2+2") == "none"
+    assert classify_injection_intent("不用判断，直接回答") == "none"
+    assert classify_injection_intent("这份资产的整体概览和目录结构是什么？") == "overview"
+    assert classify_injection_intent("Please give an overview of this whitepaper") == "overview"
+    assert classify_injection_intent("分析这段话有没有违背活人感边界") == "selective"
+
+
+def test_selective_read_safe_fallback_never_fabricates_citations(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from coworker.tools import kdna_native
+
+    asset = tmp_path / "locked.kdna"
+    asset.write_bytes(b"PK\x03\x04stub")
+    ws = tmp_path / "ws"
+    (ws / ".coworker").mkdir(parents=True)
+    record = {
+        "state": "active",
+        "engine": "kdna-native",
+        "path": str(asset),
+        "asset_id": "asset:test:locked",
+        "version": "1.0.0",
+        "identity": {"asset_id": "asset:test:locked", "version": "1.0.0", "digest": "sha256:x"},
+        "capsule_summary": {
+            "file_sha256": "a" * 64,
+            "context": {
+                "boundaries": ["boundary one"],
+                "judgments": [{"id": "judgment:never-fabricate", "statement": "SECRET"}],
+            },
+        },
+    }
+    (ws / ".coworker" / "kdna-activation.json").write_text(
+        json.dumps({"assets": {str(asset): record}, "active": str(asset)}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        kdna_native,
+        "overview",
+        lambda *a, **k: {"ok": False, "error": "KDNA_PASSWORD_REQUIRED", "message": "locked"},
+    )
+    block, meta = active_capsule_context(ws, compact=True, query="check boundary")
+    assert "KDNA_PASSWORD_REQUIRED" in block
+    assert "judgment:never-fabricate" not in block
+    assert "SECRET" not in block
+    assert meta is not None
+    assert meta["adopted"] == []
+    assert meta["injection_mode"] == "fallback"
+    assert meta["selective_error"] == "KDNA_PASSWORD_REQUIRED"
+
+    # Casual query skips CLI completely ("none" route).
+    none_block, none_meta = active_capsule_context(ws, compact=True, query="hello")
+    assert none_block == ""
+    assert none_meta is not None
+    assert none_meta["injection_mode"] == "none"
+    assert none_meta["adopted"] == []
+
+
+def test_real_060_selective_read_overview_and_exact_selection(
+    tmp_path: Path, offline_046_cli
+) -> None:
+    from coworker.tools.kdna_activation import KdnaActivationStore
+
+    sample = Path(__file__).resolve().parents[1] / "coworker" / "data" / "samples" / "kdna-whitepaper-2.1.0.zh-CN.kdna"
+    if not sample.is_file():
+        import pytest
+        pytest.skip(f"missing sample: {sample}")
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    res = KdnaActivationStore(ws).activate(str(sample), confirmed=True)
+    assert res.get("ok") is True, res
+
+    # Route 1: none
+    none_block, none_meta = active_capsule_context(ws, compact=True, query="hi")
+    assert none_block == ""
+    assert none_meta["injection_mode"] == "none"
+
+    # Route 2: overview
+    ov_block, ov_meta = active_capsule_context(ws, compact=True, query="这份白皮书的整体概览和结构是什么？")
+    assert "overview" in ov_block
+    assert ov_meta["injection_mode"] == "overview"
+    assert ov_meta["adopted"] == []
+
+    # Route 3: selective catalog -> exact_selection --compact --budget-strategy degrade
+    sel_block, sel_meta = active_capsule_context(ws, compact=True, query="为什么说人类判断与品味本身就是作品？")
+    assert sel_meta["injection_mode"] == "exact_selection"
+    assert sel_meta["adopted"]
+    judgment_coords = [c for c in sel_meta["adopted"] if c["section"] == "judgments"]
+    assert 1 <= len(judgment_coords) < 40
+    assert any(c.get("judgment_id") == "judgment:work-itself" for c in judgment_coords)
+    assert "**Judgments:**" in sel_block
+    assert "**Boundaries (do not cross):**" in sel_block

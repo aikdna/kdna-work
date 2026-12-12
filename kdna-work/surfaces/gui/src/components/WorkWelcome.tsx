@@ -179,26 +179,28 @@ export function WorkWelcome({
               {t("wall.welcomeSkipLocal")}
             </button>
           )}
-          <button
-            type="button"
-            className={!cloudGated ? "is-primary" : undefined}
-            aria-haspopup="dialog"
-            aria-describedby={cloudGated ? undefined : "work-welcome-registration-note"}
-            disabled={cloudGated}
-            data-testid="auth-entry-signup"
-            onClick={() => onChoose("signup")}
-          >
-            {t("wall.welcomeSignup")}
-          </button>
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            disabled={cloudGated}
-            data-testid="auth-entry-login"
-            onClick={() => onChoose("login")}
-          >
-            {t("wall.welcomeLogin")}
-          </button>
+          {!cloudGated && (
+            <>
+              <button
+                type="button"
+                className="is-primary"
+                aria-haspopup="dialog"
+                aria-describedby="work-welcome-registration-note"
+                data-testid="auth-entry-signup"
+                onClick={() => onChoose("signup")}
+              >
+                {t("wall.welcomeSignup")}
+              </button>
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                data-testid="auth-entry-login"
+                onClick={() => onChoose("login")}
+              >
+                {t("wall.welcomeLogin")}
+              </button>
+            </>
+          )}
         </div>
         {cloudGated ? (
           <p className="work-welcome-gated-note" role="status" data-testid="welcome-cloud-gated-note">

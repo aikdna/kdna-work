@@ -385,8 +385,19 @@ class EdgeService:
         expires_in: Optional[int] = None,
         desktop_url: str = "",
         desktop_tls_spki_sha256: str = "",
+        lan_listener: Any = None,
     ) -> PairingInviteBundle:
         """Bundle all 4 pairing fields plus ``desktop_fingerprint`` (and optional pinned LAN HTTPS) for invite/QR copy."""
+        if lan_listener is not None and not (desktop_url and desktop_tls_spki_sha256):
+            listener_url = str(getattr(lan_listener, "base_url", "") or "").strip()
+            listener_spki = str(
+                getattr(lan_listener, "desktop_tls_spki_sha256", "")
+                or getattr(lan_listener, "tls_spki_sha256", "")
+                or ""
+            ).strip()
+            if listener_url and listener_spki:
+                desktop_url = desktop_url or listener_url
+                desktop_tls_spki_sha256 = desktop_tls_spki_sha256 or listener_spki
         return build_pairing_invite_bundle(
             relay_url=relay_url,
             account_id=account_id,
