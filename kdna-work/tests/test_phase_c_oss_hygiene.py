@@ -362,12 +362,16 @@ def test_packaged_phone_gate_ignores_legacy_configuration(isolated_env, monkeypa
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     (bundle / "product.json").write_bytes((KDNA_WORK_ROOT / "product.json").read_bytes())
+    overlay = tmp_path / "enabled.json"
+    overlay.write_text(json.dumps({"companionEdge": {"mode": "enabled", "packagedEnabled": True}}))
     monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
+    monkeypatch.setenv(ENV_PRODUCT_JSON, str(overlay))
+    monkeypatch.setenv(ENV_COMPANION_EDGE, "enabled")
     monkeypatch.setenv("COWORKER_MOBILE_RELAY_WS_URL", "wss://relay.example.test/ws")
     manager = SessionManager(workspace=workspace, data_dir=state)
     manager.devices.register(device_name="Previous phone", platform="ios", public_key="")
 
-    # Default packaged product.json (packagedEnabled: false) ignores legacy relay/devices.
+    # Frozen packaged bundle (bundled packagedEnabled: false) ignores env overrides, relay, and devices.
     with TestClient(create_app(manager)) as client:
         edge = client.get("/v1/capabilities", headers=AUTH_HEADERS).json()["companion_edge"]
         assert edge["state"] == "disabled"
@@ -382,14 +386,20 @@ def test_packaged_phone_gate_ignores_legacy_configuration(isolated_env, monkeypa
         direct = DirectBind(requested="lan", mode="lan", address="127.0.0.1", port=0, reason="test")
         assert start_direct_lan_listener(manager, bind=direct) is None
 
-    # Explicit KDNWORK_PRODUCT_JSON (packagedEnabled: true) or KDNWORK_COMPANION_EDGE=enabled enables Path A.
-    overlay = tmp_path / "enabled.json"
-    overlay.write_text(json.dumps({"companionEdge": {"mode": "enabled", "packagedEnabled": True}}))
-    monkeypatch.setenv(ENV_PRODUCT_JSON, str(overlay))
+    # Non-packaged dev/source mode (no sys._MEIPASS) honors KDNWORK_PRODUCT_JSON / KDNWORK_COMPANION_EDGE.
+    monkeypatch.delattr(sys, "_MEIPASS", raising=False)
     assert resolve_capabilities(env={ENV_PRODUCT_JSON: str(overlay)})["companion_edge"]["state"] == "ready"
-    monkeypatch.delenv(ENV_PRODUCT_JSON, raising=False)
-    monkeypatch.setenv(ENV_COMPANION_EDGE, "enabled")
     assert resolve_capabilities(env={ENV_COMPANION_EDGE: "enabled"})["companion_edge"]["state"] == "ready"
+
+    # A packaged bundle whose OWN bundled product.json enables packagedEnabled=true allows Path A.
+    enabled_bundle = tmp_path / "enabled_bundle"
+    enabled_bundle.mkdir()
+    (enabled_bundle / "product.json").write_text(
+        json.dumps({"companionEdge": {"mode": "enabled", "packagedEnabled": True}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys, "_MEIPASS", str(enabled_bundle), raising=False)
+    assert resolve_capabilities(env={})["companion_edge"]["state"] == "ready"
 
 
 # --------------------------------------------------------------------------- #

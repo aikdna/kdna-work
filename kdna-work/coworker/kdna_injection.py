@@ -19,9 +19,12 @@ Design constraints
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
+import os
 import re
+import threading
 from pathlib import Path
 from typing import Any, Optional
 
@@ -76,6 +79,97 @@ _OVERVIEW_RE = re.compile(
 )
 _CJK_RUN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]{2,}")
 _WORD_RE = re.compile(r"[a-z0-9_+-]{2,}")
+
+# Thread-safe in-process caches keyed by (resolved_path, mtime_ns, size, cli_env, fn_id, ...)
+# so per-turn 0.6.0 selective reads reuse unchanged overview/selection results instead of
+# re-spawning the Node CLI on every turn. Only `ok is True` responses are cached.
+_SELECTIVE_CACHE_LOCK = threading.Lock()
+_SELECTIVE_OVERVIEW_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
+_SELECTIVE_EXACT_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
+_SELECTIVE_OVERVIEW_CACHE_MAX = 32
+_SELECTIVE_EXACT_CACHE_MAX = 64
+
+
+def _asset_cache_fingerprint(asset_file: Path) -> Optional[tuple[str, int, int, str]]:
+    try:
+        st = asset_file.stat()
+        resolved = str(asset_file.resolve())
+    except OSError:
+        return None
+    return (resolved, st.st_mtime_ns, st.st_size, os.environ.get("COWORKER_KDNA_CLI_JS", ""))
+
+
+def _cached_native_overview(
+    native_mod: Any,
+    asset_file: Path,
+    *,
+    budget: int,
+    workspace: str,
+) -> dict[str, Any]:
+    fp = _asset_cache_fingerprint(asset_file)
+    key = (fp, id(native_mod.overview), int(budget)) if fp is not None else None
+    if key is not None:
+        with _SELECTIVE_CACHE_LOCK:
+            hit = _SELECTIVE_OVERVIEW_CACHE.get(key)
+            if hit is not None:
+                return copy.deepcopy(hit)
+    res = native_mod.overview(
+        str(asset_file),
+        budget=budget,
+        budget_strategy="degrade",
+        allow_read=True,
+        workspace=workspace,
+    )
+    if key is not None and isinstance(res, dict) and res.get("ok") is True:
+        with _SELECTIVE_CACHE_LOCK:
+            if len(_SELECTIVE_OVERVIEW_CACHE) >= _SELECTIVE_OVERVIEW_CACHE_MAX:
+                _SELECTIVE_OVERVIEW_CACHE.pop(next(iter(_SELECTIVE_OVERVIEW_CACHE)))
+            _SELECTIVE_OVERVIEW_CACHE[key] = copy.deepcopy(res)
+    return res
+
+
+def _cached_native_exact_selection(
+    native_mod: Any,
+    asset_file: Path,
+    *,
+    asset_id: str,
+    asset_version: str,
+    selected_ids: list[str],
+    budget: int,
+    workspace: str,
+) -> dict[str, Any]:
+    fp = _asset_cache_fingerprint(asset_file)
+    key = (
+        (fp, id(native_mod.read), asset_id, asset_version, tuple(selected_ids), int(budget))
+        if fp is not None
+        else None
+    )
+    if key is not None:
+        with _SELECTIVE_CACHE_LOCK:
+            hit = _SELECTIVE_EXACT_CACHE.get(key)
+            if hit is not None:
+                return copy.deepcopy(hit)
+    res = native_mod.read(
+        str(asset_file),
+        mode="exact_selection",
+        selection={
+            "asset_id": asset_id,
+            "asset_version": asset_version,
+            "judgment_ids": selected_ids,
+        },
+        budget=budget,
+        view="body",
+        compact=True,
+        budget_strategy="degrade",
+        allow_read=True,
+        workspace=workspace,
+    )
+    if key is not None and isinstance(res, dict) and res.get("ok") is True:
+        with _SELECTIVE_CACHE_LOCK:
+            if len(_SELECTIVE_EXACT_CACHE) >= _SELECTIVE_EXACT_CACHE_MAX:
+                _SELECTIVE_EXACT_CACHE.pop(next(iter(_SELECTIVE_EXACT_CACHE)))
+            _SELECTIVE_EXACT_CACHE[key] = copy.deepcopy(res)
+    return res
 
 
 def _load_ledger(workspace: str | Path) -> Optional[dict[str, Any]]:
@@ -494,11 +588,10 @@ def _try_native_selective_read(
 
     ws_str = str(workspace)
     ov_budget = budget_bytes or _SELECTIVE_OVERVIEW_BUDGET_BYTES
-    ov = _native.overview(
-        str(asset_file),
+    ov = _cached_native_overview(
+        _native,
+        asset_file,
         budget=ov_budget,
-        budget_strategy="degrade",
-        allow_read=True,
         workspace=ws_str,
     )
     if ov.get("ok") is not True:
@@ -554,36 +647,24 @@ def _try_native_selective_read(
         return block, meta
 
     ex_budget = budget_bytes or _SELECTIVE_EXACT_BUDGET_BYTES
-    exact_res = _native.read(
-        str(asset_file),
-        mode="exact_selection",
-        selection={
-            "asset_id": asset_id,
-            "asset_version": asset_version,
-            "judgment_ids": selected_ids,
-        },
+    exact_res = _cached_native_exact_selection(
+        _native,
+        asset_file,
+        asset_id=asset_id,
+        asset_version=asset_version,
+        selected_ids=selected_ids,
         budget=ex_budget,
-        view="body",
-        compact=True,
-        budget_strategy="degrade",
-        allow_read=True,
         workspace=ws_str,
     )
     if exact_res.get("ok") is not True and len(selected_ids) > 2:
         # Shrink selection cleanly rather than failing or fabricating citations.
-        exact_res = _native.read(
-            str(asset_file),
-            mode="exact_selection",
-            selection={
-                "asset_id": asset_id,
-                "asset_version": asset_version,
-                "judgment_ids": selected_ids[:2],
-            },
+        exact_res = _cached_native_exact_selection(
+            _native,
+            asset_file,
+            asset_id=asset_id,
+            asset_version=asset_version,
+            selected_ids=selected_ids[:2],
             budget=min(_SELECTIVE_MAX_BUDGET_BYTES, max(ex_budget, _SELECTIVE_EXACT_BUDGET_BYTES)),
-            view="body",
-            compact=True,
-            budget_strategy="degrade",
-            allow_read=True,
             workspace=ws_str,
         )
     if exact_res.get("ok") is not True:

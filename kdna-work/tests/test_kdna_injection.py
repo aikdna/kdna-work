@@ -429,3 +429,120 @@ def test_real_060_selective_read_overview_and_exact_selection(
     assert any(c.get("judgment_id") == "judgment:work-itself" for c in judgment_coords)
     assert "**Judgments:**" in sel_block
     assert "**Boundaries (do not cross):**" in sel_block
+
+
+def test_agent_build_engine_and_turn_loop_wire_three_way_selective_read(
+    tmp_path: Path, offline_046_cli
+) -> None:
+    """Integration test through coworker.agent.build_engine + TurnEngine.run proving
+    none / overview / query-matched exact_selection execute end-to-end in production."""
+    import asyncio
+    from coworker.agent import build_engine
+    from coworker.agents import code_agent
+    from coworker.events import EventType
+    from coworker.providers import AssistantTurn, ModelCapabilities, ProviderClient
+    from coworker.tools.kdna_activation import KdnaActivationStore
+
+    sample = Path(__file__).resolve().parents[1] / "coworker" / "data" / "samples" / "kdna-whitepaper-2.1.0.zh-CN.kdna"
+    if not sample.is_file():
+        import pytest
+        pytest.skip(f"missing sample: {sample}")
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    res = KdnaActivationStore(ws).activate(str(sample), confirmed=True)
+    assert res.get("ok") is True, res
+
+    seen_system_prompts: list[str] = []
+
+    class _RecordingProvider(ProviderClient):
+        def complete(self, *, model, messages, tools=None, **settings):
+            sys_msg = next((m.get("content", "") for m in messages if m.get("role") == "system"), "")
+            seen_system_prompts.append(sys_msg)
+            return AssistantTurn(text="ok", finish_reason="stop")
+
+        def capabilities(self, model):
+            return ModelCapabilities()
+
+    engine = build_engine(
+        agent=code_agent(),
+        workspace=ws,
+        model="ollama:qwen3.5:4b",
+        provider=_RecordingProvider(),
+    )
+
+    async def _run_turn(prompt: str):
+        turn_start = None
+        async for ev in engine.run(prompt):
+            if ev.type is EventType.TURN_START:
+                turn_start = ev
+        return turn_start
+
+    # Turn 1: casual greeting -> "none" route injects 0 KDNA bodies and omits attribution
+    ts_none = asyncio.run(_run_turn("hi"))
+    assert ts_none is not None
+    assert "kdna" not in ts_none.data
+    assert engine._last_workspace_capsule_meta is not None
+    assert engine._last_workspace_capsule_meta["injection_mode"] == "none"
+    assert len(seen_system_prompts) == 1
+    assert "## Active KDNA judgment asset" not in seen_system_prompts[-1]
+
+    # Turn 2: whole-asset summary -> "overview" route injects overview only (0 judgment bodies)
+    ts_overview = asyncio.run(_run_turn("这份白皮书的整体概览和结构是什么？"))
+    assert ts_overview is not None
+    assert ts_overview.data["kdna"]["injection_mode"] == "overview"
+    assert ts_overview.data["kdna"]["adopted"] == []
+    assert len(seen_system_prompts) == 2
+    assert "## Active KDNA judgment asset (overview)" in seen_system_prompts[-1]
+
+    # Turn 3: specific domain query -> "selective" route invokes query-matched exact_selection
+    ts_sel = asyncio.run(_run_turn("为什么说人类判断与品味本身就是作品？"))
+    assert ts_sel is not None
+    assert ts_sel.data["kdna"]["injection_mode"] == "exact_selection"
+    sel_ids = [
+        c.get("judgment_id")
+        for c in ts_sel.data["kdna"]["adopted"]
+        if c.get("section") == "judgments"
+    ]
+    assert "judgment:work-itself" in sel_ids
+    assert len(seen_system_prompts) == 3
+    assert "[judgment:work-itself]" in seen_system_prompts[-1]
+    assert "**Boundaries (do not cross):**" in seen_system_prompts[-1]
+
+
+def test_local_setup_demo_passes_demo_prompt_query_to_active_capsule_block(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Verify /v1/local-setup/demo wires query=_DEMO_PROMPT into active_capsule_block."""
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from coworker.providers import AssistantTurn
+    from coworker.server import local_setup_routes
+
+    captured: dict[str, object] = {}
+
+    def _spy_active_capsule_block(ws, *, compact=False, query=None):
+        captured["ws"] = ws
+        captured["compact"] = compact
+        captured["query"] = query
+        return "## Active KDNA judgment asset\nSpy block"
+
+    monkeypatch.setattr(local_setup_routes, "active_capsule_block", _spy_active_capsule_block)
+
+    class _FakeProvider:
+        def complete(self, *, model, messages):
+            return AssistantTurn(text="事实准确性优先", finish_reason="stop")
+
+    manager = SimpleNamespace(
+        current_workspace=str(tmp_path),
+        secrets={},
+        model="ollama:qwen3.5:4b",
+        provider=_FakeProvider(),
+    )
+    app = FastAPI()
+    local_setup_routes.register_local_setup_routes(app, manager)
+    route = next(r for r in app.routes if getattr(r, "path", "") == "/v1/local-setup/demo")
+    resp = route.endpoint({"model": "ollama:qwen3.5:4b"})
+    assert resp["ok"] is True
+    assert captured["compact"] is True
+    assert captured["query"] == local_setup_routes._DEMO_PROMPT

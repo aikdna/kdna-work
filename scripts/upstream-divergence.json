@@ -5,7 +5,7 @@
   "policy": "Post-fork (2026-08-04): this ledger is the permanent divergence record (cherry-pick cost table). Any content change to a ledgered file, or any modification of a baseline file not in the ledger, must update this file in the same commit (check_upstream_drift.py enforces). Self-contained: baseline_hashes removes any dependency on upstream git objects.",
   "modified": {
     "README.md": "ea5d7674895d18fde0269b98954db61f2054b15af41bce082c9acb1bf5b1c412",
-    "coworker/agent.py": "573396b960ba05825de99ec940a0857b3748e3f9ca4cb3fea1df0daef74324e5",
+    "coworker/agent.py": "d4b26ea8f344ea37ceb9e6d7ecdc9dafa8df612a4979e9072beecb1e2d38d23b",
     "coworker/agents/base.py": "5deb1a43aa9663f26a407bce2e1e2fb754754321a863344dd61c122d13af3500",
     "coworker/agents/code.py": "31a8ac8a689f25d01ce1fe9ee7ae5ef2ffb18d97586507ec6a27a8bdba49e86e",
     "coworker/agents/cowork.py": "63c93a12a965d8f07208ad3cf5c73a01719b18373baac265a47b6ae30c6f2993",
@@ -40,7 +40,7 @@
     "coworker/connectors/tool_defs.py": "d77d732dda6c9f50e2ecd1f3dc6ff32c05b405a9a6e06e253643dc81e3d0cabe",
     "coworker/connectors/tools.py": "d5032676e2589e5b00a9fdd1dc6f70c2c01b1bb49d409b0128c51f8f2d3c0ab1",
     "coworker/conversations.py": "d02b39a5905b5be7246769eaaf13f0b16bd1fd5c901a1b85dc579d031236d604",
-    "coworker/engine.py": "4a091d7291d5880f542751b44edec7b2a699a8595409f94fe1966733ab4f3885",
+    "coworker/engine.py": "9c8b7beca03c81692669a4b8c2075130f12f741fbfb7b2eddc883bad456aa534",
     "coworker/environment.py": "6a7ecbb36c5693ed02211757cfda2de7ee42e4b0ed58ad555fbb6bd015db016f",
     "coworker/inbox.py": "7faf5de9e5aabfb38d4598c4c57b2485246ee0720656db2408c705b9d0e55334",
     "coworker/inbox_routing.py": "9fbec8a0c8656c71ee4211f837077ab2508d4d6e6d958a28e05c3c77b53aaf29",

@@ -1115,6 +1115,12 @@ class TurnEngine:
         # at build time. Set by the builder (agent.py); engine.py stays workspace-
         # agnostic and just carries it on every turn_start. None when no asset.
         self.kdna_active: Optional[dict[str, Any]] = None
+        # Optional per-turn 0.6.0 selective-read resolver attached by build_engine
+        # for native workspace-active KDNA assets (no explicit task binding).
+        self._workspace_capsule_resolver: Optional[
+            Callable[[Optional[str]], Optional[tuple[str, Optional[dict[str, Any]], bool]]]
+        ] = None
+        self._last_workspace_capsule_meta: Optional[dict[str, Any]] = None
         #: **W28 前置小件**：**本轮**（`TURN_START`→`TURN_END`）**读过的外部内容来源**（只读标记）。
         #: 判定点＝**工具执行完成时**按风险类判（`egress`／`external` 两类都算"离开了这台机器"）；
         #: 记的是 `{tool, target}`（供"致命三件套"那条红线**再确认时说明来源**用）。
@@ -1330,6 +1336,8 @@ class TurnEngine:
         self._last_outbound_messages = None
         self._work_review_boundaries = ()
         self.kdna_active = None
+        self._workspace_capsule_resolver = None
+        self._last_workspace_capsule_meta = None
         self._refresh_tool_directory(force=True)
 
     # -- runtime budget & session cost controls ---------------------------------
@@ -2264,6 +2272,30 @@ class TurnEngine:
         self._work_auto_scope = None
         existing = conversation_binding(self.messages)
         if selection is None and existing is None:
+            # Per-turn 0.6.0 3-way selective read (none / overview / query-matched
+            # exact_selection) for native workspace-active assets when no explicit
+            # desktop work-judgment binding is active.
+            if self._workspace_capsule_resolver is not None and user_text is not None:
+                t_prep0 = time.perf_counter()
+                resolved_capsule = await self._interruptible(
+                    asyncio.to_thread(self._workspace_capsule_resolver, user_text),
+                    None,
+                )
+                prep_elapsed_ms = round((time.perf_counter() - t_prep0) * 1000.0, 2)
+                self._turn_timing_ms["kdna_read_ms"] = round(
+                    self._turn_timing_ms.get("kdna_read_ms", 0.0) + prep_elapsed_ms, 2
+                )
+                if resolved_capsule is not None:
+                    turn_instructions, turn_meta, has_block = resolved_capsule
+                    self._directory_base_instructions = turn_instructions
+                    self._current_instructions = turn_instructions
+                    self._refresh_tool_directory(force=True)
+                    self.kdna_active = turn_meta if has_block else None
+                    self._last_workspace_capsule_meta = turn_meta
+                    if has_block:
+                        self.has_preloaded_private_context = True
+                    self._turn_read_trace = build_read_trace(None, meta=self.kdna_active)
+                    return None
             # Reset base instructions cleanly on turns without explicit work judgment binding
             # so ephemeral/soul overrides from a previous turn never bleed into this turn,
             # while preserving any workspace-active capsule attached at engine creation.
