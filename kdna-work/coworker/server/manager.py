@@ -584,6 +584,8 @@ class SessionManager:
         # R4: the mobile relay speaks with its own operator-provisioned identity (below), and the
         # socket that carries it is separate from the Slack/GitHub relay socket on purpose.
         self._mobile_relay_hub = None
+        # Contract B Path A: optional pinned-HTTPS LAN body listener attached by run.py.
+        self.lan_listener: Any = None
         # Desktop → cloud outbound frames (阶段 2): the record/retry/whitelist layer. It never
         # opens a socket; RelayHub owns that and this asks it to write.
         self.mobile_relay = OutboundRelay(
@@ -7334,6 +7336,9 @@ class SessionManager:
             invite = await self._verified_pairing_qr(relay_url, payload)
             if invite is None or self._companion_account_session() != account_session:
                 return self._unverified_pairing()
+            desktop_url, desktop_spki = self._lan_pairing_endpoint()
+            if desktop_url and desktop_spki:
+                invite = {**invite, "desktop_url": desktop_url, "desktop_tls_spki_sha256": desktop_spki}
             self.notify_data_changed("devices")
             return invite
         self._record_inbox_audit(
@@ -7345,7 +7350,11 @@ class SessionManager:
         )
         if ok:
             self.notify_data_changed("devices")
-            return {**payload, "ok": True, "relay_url": relay_url, "account_id": account_id}
+            return self._attach_pairing_invite(
+                {**payload, "ok": True, "relay_url": relay_url, "account_id": account_id},
+                relay_url=relay_url,
+                account_id=account_id,
+            )
         return {**payload, "ok": False}
 
     async def _verified_pairing_qr(self, relay_url: str, payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -7439,6 +7448,71 @@ class SessionManager:
             )
         return result
 
+    def _lan_pairing_endpoint(self) -> tuple[str, str]:
+        """Return ``(desktop_url, desktop_tls_spki_sha256)`` when ``lan_listener`` is live."""
+        listener = getattr(self, "lan_listener", None)
+        if listener is None:
+            return "", ""
+        url = str(getattr(listener, "base_url", "") or "").strip()
+        pin = str(
+            getattr(listener, "desktop_tls_spki_sha256", "")
+            or getattr(listener, "tls_spki_sha256", "")
+            or ""
+        ).strip()
+        if url and pin:
+            return url, pin
+        return "", ""
+
+    def _attach_pairing_invite(
+        self,
+        result: dict[str, Any],
+        *,
+        relay_url: str = "",
+        account_id: str = "",
+    ) -> dict[str, Any]:
+        """Attach Contract B ``pairing_uri`` / ``pairing_bundle`` and LAN direct-body info."""
+        enriched = dict(result)
+        desktop_url, desktop_spki = self._lan_pairing_endpoint()
+        if desktop_url and desktop_spki:
+            enriched["desktop_url"] = desktop_url
+            enriched["desktop_tls_spki_sha256"] = desktop_spki
+
+        effective_relay = str(relay_url or enriched.get("relay_url") or desktop_url or "").strip()
+        effective_account = str(account_id or enriched.get("account_id") or "local").strip() or "local"
+        pairing_id = str(enriched.get("pairing_id") or "").strip()
+        code = str(enriched.get("code") or "").strip()
+        if not (effective_relay and pairing_id and code):
+            return enriched
+
+        try:
+            expires_in_raw = enriched.get("expires_in")
+            expires_in = (
+                int(expires_in_raw)
+                if isinstance(expires_in_raw, int)
+                and not isinstance(expires_in_raw, bool)
+                and expires_in_raw > 0
+                else None
+            )
+            bundle = self.edge.build_pairing_invite(
+                relay_url=effective_relay,
+                account_id=effective_account,
+                pairing_id=pairing_id,
+                code=code,
+                expires_at=str(enriched.get("expires_at") or ""),
+                expires_in=expires_in,
+                desktop_url=desktop_url,
+                desktop_tls_spki_sha256=desktop_spki,
+                lan_listener=getattr(self, "lan_listener", None),
+            )
+            copy_bundle = bundle.to_copy_bundle()
+            enriched["pairing_bundle"] = copy_bundle
+            enriched["pairing_uri"] = copy_bundle["qr_uri"]
+            if bundle.desktop_fingerprint:
+                enriched["desktop_fingerprint"] = bundle.desktop_fingerprint
+        except Exception:  # noqa: BLE001 — keep challenge issuance resilient on synthetic inputs
+            pass
+        return enriched
+
     def begin_device_pairing(self) -> dict[str, Any]:
         """Mint a pairing challenge the desktop displays (QR / short code). The code is returned
         once and never stored — only its salted hash is."""
@@ -7451,6 +7525,11 @@ class SessionManager:
                 pairing_id=str(out.get("pairing_id") or ""),
                 via="desktop",
                 result="challenge_created",
+            )
+            return self._attach_pairing_invite(
+                out,
+                relay_url=self._relay_base(),
+                account_id=str(out.get("account_id") or ""),
             )
         return out
 

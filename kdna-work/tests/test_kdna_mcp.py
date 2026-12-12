@@ -128,18 +128,23 @@ def _run_checks(captured: dict[str, dict], advertised: list[str]) -> None:
             "npm installation rejected by the legacy workspace bridge",
         )
         package = server_bin.parent.parent / "package.json"
-        package.write_text(json.dumps({"name": K.MCP_NPM_PACKAGE, "version": "0.8.7"}))
+        package.write_text(json.dumps({"name": K.MCP_NPM_PACKAGE, "version": "0.8.11"}))
         expect_error(
             lambda: K.build_server_config(workspace_root=ws, server_bin=str(server_bin), consent_file=consent),
-            "published 0.8.7 entry requires the file-bound configuration",
+            "published 0.8.11 entry requires the file-bound configuration",
         )
         with patch.dict(os.environ, {K.ENV_SERVER_BIN: str(server_bin)}), patch.object(
-            K, "_npm_registry_version", return_value="0.8.7"
+            K, "_npm_registry_version", return_value="0.8.11"
         ):
             readiness = K.assess_readiness(ws)
         check(not readiness["installable"] and not readiness["use_npx"],
               "workspace readiness does not offer the published file-bound server")
-        check(K.verify_tools(list(K.ASSET_READ_TOOLS))["ok"], "file-bound tool set verifies")
+        check(readiness["registry_version"] == "0.8.11" and K.ASSET_MCP_VERSION == "0.8.11",
+              "ASSET_MCP_VERSION tracks 0.8.11")
+        check(K.verify_tools(list(K.ASSET_READ_TOOLS))["ok"], "file-bound 0.8.11 tool set verifies (incl. overview)")
+        check("kdna.overview" in K.ASSET_READ_TOOLS and "kdna.overview_all" in K.ASSET_READ_TOOLS,
+              "0.8.11 overview tools included")
+        check(K.verify_tools(list(K._LEGACY_ASSET_READ_TOOLS))["ok"], "legacy 0.8.x 8-tool subset verifies")
         check(not K.verify_tools([*K.ASSET_READ_TOOLS, "extra"])["ok"],
               "file-bound tool set with an extra tool fails verification")
         package.unlink()

@@ -346,6 +346,7 @@ def main(argv=None) -> None:
         # having logged why — for every value of KDNWORK_MOBILE_DIRECT_BIND except the literal
         # "lan". Only the owning process starts it; an attach client inherits the owner's.
         lan_listener = start_direct_lan_listener(manager)
+        manager.lan_listener = lan_listener
         try:
             uvicorn.run(
                 app,
@@ -356,6 +357,7 @@ def main(argv=None) -> None:
                 timeout_graceful_shutdown=graceful_shutdown_seconds(),
             )
         finally:
+            manager.lan_listener = None
             if lan_listener is not None:
                 lan_listener.stop()
     finally:

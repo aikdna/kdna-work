@@ -540,4 +540,52 @@ describe("MobilePairingPanel", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("renders local SVG QR and kdna-pair://invite URI when Path A LAN pairing_uri is returned", async () => {
+    const inviteUri = "kdna-pair://invite?p=eyJhY2NvdW50X2lkIjoibG9jYWwiLCJjb2RlIjoiNzM5MTA0IiwiZGVza3RvcF90bHNfc3BraV9zaGEyNTYiOiJBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBIiwiZGVza3RvcF91cmwiOiJodHRwczovLzE5Mi4xNjguMS4xMDo4Nzg5IiwicGFpcmluZ19pZCI6InBhaXItbG9jYWwtMSJ9";
+    const desktopUrl = "https://192.168.1.10:8789";
+    const spkiPin = "A".repeat(43);
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      ok: true,
+      pairing_id: "0123456789abcdef0123456789abcdef",
+      code: "739104",
+      expires_in: 300,
+      pairing_uri: inviteUri,
+      desktop_url: desktopUrl,
+      desktop_tls_spki_sha256: spkiPin,
+    }))));
+    let normalized;
+    try {
+      normalized = await requestLocalPairingCode();
+      expect(normalized.pairing_uri).toBe(inviteUri);
+      expect(normalized.desktop_url).toBe(desktopUrl);
+      expect(normalized.desktop_tls_spki_sha256).toBe(spkiPin);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    const api = makeMockApi(makeSnapshot(), {
+      requestRelayCode: vi.fn(async () => ({
+        ok: false,
+        origin: "relay" as const,
+        error_code: "unwired",
+      })),
+      requestLocalCode: vi.fn(async () => normalized!),
+    });
+
+    const { container } = render(<MobilePairingPanel api={api} />);
+    fireEvent.click(await screen.findByTestId("mobile-generate-code-btn"));
+
+    const qrBox = await screen.findByTestId("mobile-pairing-bundle-qr");
+    expect(qrBox).toBeTruthy();
+    const svg = screen.getByTestId("mobile-pairing-local-qr");
+    expect(svg.tagName.toLowerCase()).toBe("svg");
+    expect(svg.querySelector("path")?.getAttribute("d")).toBeTruthy();
+    expect(screen.getByTestId("mobile-pairing-uri").textContent).toBe(inviteUri);
+    expect(screen.getByTestId("mobile-pairing-desktop-url").textContent).toBe(desktopUrl);
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(container.textContent || "").not.toContain("已连接");
+  });
 });

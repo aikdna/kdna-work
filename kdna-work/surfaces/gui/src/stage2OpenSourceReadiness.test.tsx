@@ -213,7 +213,7 @@ describe("Stage 2 optional-login welcome UX & cloud gate", () => {
     await waitFor(() => expect(regionSpy).toHaveBeenCalledTimes(1));
   });
 
-  it("disables cloud sign-in actions and promotes local mode when cloudSignInEnabled is false", () => {
+  it("hides cloud sign-in actions and promotes local mode when cloudSignInEnabled is false", () => {
     const onSkipLocal = vi.fn();
     render(
       <LoginWall
@@ -226,10 +226,8 @@ describe("Stage 2 optional-login welcome UX & cloud gate", () => {
     expect(screen.getByTestId("welcome-cloud-gated-note")).toBeTruthy();
     const skipBtn = screen.getByTestId("auth-entry-skip-local");
     expect(skipBtn.className).toContain("is-primary");
-    const signupBtn = screen.getByTestId("auth-entry-signup") as HTMLButtonElement;
-    const loginBtn = screen.getByTestId("auth-entry-login") as HTMLButtonElement;
-    expect(signupBtn.disabled).toBe(true);
-    expect(loginBtn.disabled).toBe(true);
+    expect(screen.queryByTestId("auth-entry-signup")).toBeNull();
+    expect(screen.queryByTestId("auth-entry-login")).toBeNull();
   });
 
   it("shows honest preview notice in AccountSection when cloud_signin_enabled is false", async () => {

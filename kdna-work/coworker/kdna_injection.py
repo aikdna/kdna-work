@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any, Optional
 
@@ -33,6 +34,11 @@ _MAX_CHARS = 6_000  # hard cap on the injected full block
 # than full on large assets.
 _COMPACT_TARGET_CHARS = 1_500
 _COMPACT_MAX_CHARS = 2_000
+_SELECTIVE_OVERVIEW_BUDGET_BYTES = 32_000
+_SELECTIVE_EXACT_BUDGET_BYTES = 64_000
+_SELECTIVE_MAX_BUDGET_BYTES = 256_000
+_SELECTIVE_DEFAULT_MAX_JUDGMENTS = 6
+_SELECTIVE_QUERY_MAX_JUDGMENTS = 5
 
 _FULL_TAIL_ANCHOR = (
     "These axioms and boundaries are standing judgment guidance. Apply them "
@@ -44,6 +50,32 @@ _COMPACT_TAIL_ANCHOR = (
 )
 _FULL_TRUNCATION_MARKER = "\n… (capsule truncated)"
 _COMPACT_TRUNCATION_MARKER = "\n… (additional items omitted for compact budget)"
+
+_CASUAL_EXACT = frozenset({
+    "hi", "hello", "hey", "yo", "sup", "ok", "okay", "k", "yes", "no", "yep", "nope",
+    "thanks", "thank you", "thx", "ty", "bye", "goodbye", "ping", "test", "hello world",
+    "你好", "你好啊", "你好呀", "您好", "嗨", "哈喽", "在吗", "早", "早安", "早上好",
+    "谢谢", "谢谢你", "感谢", "多谢", "好的", "好", "嗯", "收到", "明白", "了解", "再见", "测试",
+})
+_MECHANICAL_RE = re.compile(
+    r"^(?:\s*\d+(?:\.\d+)?\s*[+\-*/^%]\s*\d+(?:\.\d+)?\s*=?\s*[?？]?\s*"
+    r"|\s*(?:git\s+status|git\s+log|ls|pwd|date|whoami|echo\b|cat\b|wc\b).*)$",
+    re.IGNORECASE,
+)
+_DECLINE_RE = re.compile(
+    r"不(?:用|再用|使用|读|引用|参考|加载|采纳|采用)\s*(?:任何)?(?:判断|kdna|资产)"
+    r"|(?:不用|无需|别)\s*(?:kdna|判断)"
+    r"|\b(?:do not|don['’]t|no need to|skip|ignore|without)\s+(?:use\s+|read\s+|apply\s+)?kdna\b",
+    re.IGNORECASE,
+)
+_OVERVIEW_RE = re.compile(
+    r"(?:概览|总览|全景|结构|大纲|导读|目录|主线|核心框架|讲(?:了|的)?什么|有哪些(?:判断|原则|章节|边界|冲突|核心)"
+    r"|整体介绍|总结(?:一下|这份|该)?(?:资产|白皮书|判断|体系))"
+    r"|\b(?:overview|summarize|summary of|table of contents|what(?:'s| is) in|outline|structure of|list (?:the )?(?:judgments|sections|principles))\b",
+    re.IGNORECASE,
+)
+_CJK_RUN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]{2,}")
+_WORD_RE = re.compile(r"[a-z0-9_+-]{2,}")
 
 
 def _load_ledger(workspace: str | Path) -> Optional[dict[str, Any]]:
@@ -176,14 +208,449 @@ def _asset_meta(ledger: dict[str, Any], record: dict[str, Any]) -> Optional[dict
     return meta
 
 
+def classify_injection_intent(query: Optional[str]) -> str:
+    """3-way intent router for 0.6.0 active-asset consumption.
+
+    Returns one of:
+      * ``"none"``      — casual/mechanical query or explicit judgment decline (load 0 bodies);
+      * ``"overview"``  — whole-asset structure/summary request (``kdna read --mode overview``);
+      * ``"selective"`` — specific query needing ``catalog -> exact_selection``;
+      * ``"default"``   — no query supplied (session-start bounded selective read).
+    """
+    if query is None:
+        return "default"
+    text = str(query).strip()
+    if not text:
+        return "none"
+    lowered = text.lower()
+    if lowered in _CASUAL_EXACT or _MECHANICAL_RE.match(text) or _DECLINE_RE.search(text):
+        return "none"
+    if _OVERVIEW_RE.search(text):
+        return "overview"
+    return "selective"
+
+
+def _tokenize_query(text: str) -> set[str]:
+    low = (text or "").lower()
+    tokens: set[str] = set()
+    for w in _WORD_RE.findall(low):
+        tokens.add(w)
+    for run in _CJK_RUN_RE.findall(low):
+        tokens.add(run)
+        for i in range(len(run) - 1):
+            tokens.add(run[i : i + 2])
+    return tokens
+
+
+def _select_catalog_ids(
+    catalog: list[dict[str, Any]],
+    query: Optional[str],
+    *,
+    limit: int,
+) -> list[str]:
+    """Deterministically choose real judgment IDs from the catalog (never invent IDs)."""
+    valid_rows = [
+        row for row in catalog
+        if isinstance(row, dict) and isinstance(row.get("judgment_id"), str) and row["judgment_id"]
+    ]
+    if not valid_rows:
+        return []
+    if query:
+        q_tokens = _tokenize_query(query)
+        scored: list[tuple[int, int, str]] = []
+        for idx, row in enumerate(valid_rows):
+            jid = row["judgment_id"]
+            focus = str(row.get("focus") or "")
+            row_tokens = _tokenize_query(f"{jid} {focus}")
+            overlap = len(q_tokens & row_tokens)
+            if overlap > 0:
+                scored.append((-overlap, idx, jid))
+        if scored:
+            scored.sort()
+            return [jid for _, _, jid in scored[:limit]]
+    return [row["judgment_id"] for row in valid_rows[:limit]]
+
+
+def _extract_statement_list(raw: Any) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    if isinstance(raw, dict) and "value" in raw:
+        raw = raw.get("value")
+    if isinstance(raw, list):
+        for item in raw:
+            text = ""
+            if isinstance(item, str):
+                text = item.strip()
+            elif isinstance(item, dict):
+                text = str(item.get("statement") or item.get("text") or "").strip()
+            if text and text not in seen:
+                seen.add(text)
+                out.append(text)
+    elif isinstance(raw, str) and raw.strip():
+        out.append(raw.strip())
+    return out
+
+
+def _compact_view_to_compact_dict(
+    overview_res: dict[str, Any],
+    exact_res: Optional[dict[str, Any]],
+) -> dict[str, Any]:
+    """Convert CLI 0.47.5 overview / compact exact_selection into the standard compact dict."""
+    declarations = (
+        exact_res.get("declarations")
+        if isinstance(exact_res, dict) and isinstance(exact_res.get("declarations"), dict)
+        else {}
+    )
+    boundaries = _extract_statement_list(declarations.get("boundaries")) or _extract_statement_list(
+        overview_res.get("boundaries")
+    )
+    misuse = _extract_statement_list(declarations.get("misuse")) or _extract_statement_list(
+        overview_res.get("misuse")
+    )
+
+    hq_raw = declarations.get("highest_question")
+    hq = (
+        str(hq_raw.get("value") or "").strip()
+        if isinstance(hq_raw, dict)
+        else (str(hq_raw).strip() if isinstance(hq_raw, str) else "")
+    )
+
+    judgments_out: list[dict[str, Any]] = []
+    raw_judgments = exact_res.get("judgments") if isinstance(exact_res, dict) else None
+    if isinstance(raw_judgments, list):
+        for item in raw_judgments:
+            if not isinstance(item, dict):
+                continue
+            jid = str(item.get("id") or item.get("judgment_id") or "").strip()
+            if not jid:
+                continue
+            focus = str(item.get("focus") or "").strip()
+            body = item.get("body") if isinstance(item.get("body"), dict) else {}
+            core_expr = body.get("core_expression") if isinstance(body.get("core_expression"), dict) else {}
+            stmt = str(
+                core_expr.get("statement")
+                or item.get("statement")
+                or body.get("statement")
+                or ""
+            ).strip()
+            scope_raw = body.get("scope") if body else item.get("scope")
+            scope = (
+                str(scope_raw.get("statement") or "").strip()
+                if isinstance(scope_raw, dict)
+                else (str(scope_raw).strip() if isinstance(scope_raw, str) else "")
+            )
+            entry: dict[str, Any] = {
+                "id": jid,
+                "focus": focus,
+                "statement": stmt,
+            }
+            if scope:
+                entry["scope"] = scope
+            judgments_out.append(entry)
+
+    compact: dict[str, Any] = {
+        "boundaries": boundaries,
+        "misuse": misuse,
+        "judgments": judgments_out,
+    }
+    if hq:
+        compact["highest_question"] = hq
+    value_order = overview_res.get("value_order")
+    if isinstance(value_order, list) and value_order:
+        compact["value_order"] = value_order
+    return compact
+
+
+def _render_overview_only_block(
+    record: dict[str, Any],
+    overview_res: dict[str, Any],
+    *,
+    compact: bool,
+    two_step: bool = True,
+) -> str:
+    """Render bounded whole-asset overview (boundaries, misuse, sections, catalog) with zero fabricated citations."""
+    identity = record.get("identity") or {}
+    asset_info = overview_res.get("asset") if isinstance(overview_res.get("asset"), dict) else {}
+    asset_id = asset_info.get("asset_id") or identity.get("asset_id") or record.get("asset_id") or "unknown"
+    version = asset_info.get("asset_version") or identity.get("version") or record.get("version") or ""
+    title = asset_info.get("title") or identity.get("title") or record.get("title") or ""
+    digest = overview_res.get("artifact_digest") or identity.get("digest") or record.get("digest") or ""
+
+    compact_dict = _compact_view_to_compact_dict(overview_res, None)
+    warnings = _render_warnings(compact_dict)
+
+    body_lines: list[str] = []
+    sections = overview_res.get("sections")
+    if isinstance(sections, list) and sections:
+        sec_titles = [
+            str(s.get("title") or s.get("id") or "").strip()
+            for s in sections[:12]
+            if isinstance(s, dict)
+        ]
+        sec_titles = [s for s in sec_titles if s]
+        if sec_titles:
+            body_lines.append("**Sections:** " + " | ".join(sec_titles))
+    catalog = overview_res.get("catalog")
+    if isinstance(catalog, list) and catalog:
+        body_lines.append("**Catalog topics (overview only; full judgment bodies not loaded):**")
+        for row in catalog[: (10 if compact else 25)]:
+            if isinstance(row, dict) and row.get("judgment_id"):
+                focus = str(row.get("focus") or "").strip()
+                body_lines.append(f"- {row['judgment_id']}: {focus}" if focus else f"- {row['judgment_id']}")
+    body = "\n".join(body_lines)
+
+    if compact:
+        header = "\n".join([
+            "## Active KDNA judgment asset (overview)",
+            f"A judgment asset is ACTIVE: **{asset_id}** (mode: `overview` — structure and safety boundaries only).",
+        ])
+        footer = _COMPACT_TAIL_ANCHOR if two_step else ""
+        return _assemble_bounded_block(
+            header=header,
+            warnings=warnings,
+            body=body,
+            footer=footer,
+            max_chars=_COMPACT_MAX_CHARS,
+            truncation_marker=_COMPACT_TRUNCATION_MARKER,
+        )
+
+    lines = [
+        "## Active KDNA judgment asset",
+        f"A judgment asset is ACTIVE in this workspace: **{asset_id}**"
+        + (f" v{version}" if version else "")
+        + (f" — {title}" if title else "")
+        + ".",
+        "Its whole-asset overview (loaded via the official 0.6.0 `kdna read --mode overview --budget-strategy degrade` contract) follows. "
+        "Cite specific judgment IDs as applied ONLY when their bodies are loaded via `exact_selection`.",
+    ]
+    if digest:
+        lines.append(f"Provenance digest: `{digest}`")
+    return _assemble_bounded_block(
+        header="\n".join(lines),
+        warnings=warnings,
+        body=body,
+        footer=_FULL_TAIL_ANCHOR,
+        max_chars=_MAX_CHARS,
+        truncation_marker=_FULL_TRUNCATION_MARKER,
+    )
+
+
+def _render_safe_fallback_block(
+    record: dict[str, Any],
+    *,
+    error_code: str,
+    error_message: str,
+) -> str:
+    """Explicit safe fallback on live 0.6.0 CLI read failure — zero fabricated judgment citations."""
+    identity = record.get("identity") or {}
+    asset_id = identity.get("asset_id") or record.get("asset_id") or "unknown"
+    version = identity.get("version") or record.get("version") or ""
+    lines = [
+        "## Active KDNA judgment asset (unavailable)",
+        f"A judgment asset is registered in this workspace: **{asset_id}**"
+        + (f" v{version}" if version else "")
+        + ".",
+        f"Selective read could not load judgment bodies (`{error_code}`: {error_message}).",
+        "Do NOT fabricate or cite any judgment IDs or rules from memory; tell the user the active asset could not be read.",
+    ]
+    return "\n".join(lines)
+
+
+def _try_native_selective_read(
+    workspace: str | Path,
+    ledger: dict[str, Any],
+    record: dict[str, Any],
+    *,
+    compact: bool,
+    two_step: bool = True,
+    query: Optional[str] = None,
+    budget_bytes: Optional[int] = None,
+) -> Optional[tuple[str, Optional[dict[str, Any]]]]:
+    """Perform genuine 0.6.0 selective reading via bound ``kdna_native`` CLI when applicable.
+
+    Returns ``None`` when the record is synthetic/non-0.6.0 or when the CLI binary is
+    unavailable (allowing clean fallback to the previously authorized ledger capsule).
+    When the CLI runs against an existing 0.6.0 file and returns an explicit read/auth/
+    container error, returns an explicit safe fallback with zero fabricated citations.
+    """
+    active_path = ledger.get("active") or record.get("path")
+    if not isinstance(active_path, str) or not active_path:
+        return None
+    asset_file = Path(active_path)
+    if not asset_file.is_file():
+        return None
+    if record.get("engine") != "kdna-native":
+        return None
+
+    from .tools import kdna_native as _native
+
+    intent = classify_injection_intent(query)
+    meta = _asset_meta(ledger, record)
+    if intent == "none":
+        if meta is not None:
+            meta["adopted"] = []
+            meta["injection_mode"] = "none"
+        return "", meta
+
+    ws_str = str(workspace)
+    ov_budget = budget_bytes or _SELECTIVE_OVERVIEW_BUDGET_BYTES
+    ov = _native.overview(
+        str(asset_file),
+        budget=ov_budget,
+        budget_strategy="degrade",
+        allow_read=True,
+        workspace=ws_str,
+    )
+    if ov.get("ok") is not True:
+        err_code = str(ov.get("error") or ov.get("status") or "KDNA_SELECTIVE_READ_FAILED")
+        # If CLI binary itself isn't configured in a unit test environment, allow
+        # caller to fall back cleanly to the ledger's authorized capsule_summary.
+        if err_code in ("KDNA_CLI_UNAVAILABLE", "KDNA_NODE_UNAVAILABLE") and query is None:
+            return None
+        err_msg = str(ov.get("message") or ov.get("stderr") or err_code)
+        if meta is not None:
+            meta["adopted"] = []
+            meta["injection_mode"] = "fallback"
+            meta["selective_error"] = err_code
+        return _render_safe_fallback_block(record, error_code=err_code, error_message=err_msg), meta
+
+    if intent == "overview":
+        block = _render_overview_only_block(record, ov, compact=compact, two_step=two_step)
+        if meta is not None:
+            meta["adopted"] = []
+            meta["injection_mode"] = "overview"
+            if isinstance(ov.get("artifact_digest"), str) and ov["artifact_digest"].startswith("sha256:"):
+                meta["file_sha256"] = ov["artifact_digest"][7:]
+        return block, meta
+
+    catalog = ov.get("catalog") if isinstance(ov.get("catalog"), list) else []
+    asset_info = ov.get("asset") if isinstance(ov.get("asset"), dict) else {}
+    asset_id = str(asset_info.get("asset_id") or (meta or {}).get("asset_id") or "").strip()
+    asset_version = str(asset_info.get("asset_version") or (meta or {}).get("version") or "").strip()
+
+    # Fallback to explicit catalog read if overview omitted catalog rows.
+    if not catalog or not asset_id or not asset_version:
+        cat_res = _native.read(
+            str(asset_file),
+            mode="catalog",
+            budget=1_000_000,
+            view="raw",
+            allow_read=True,
+            workspace=ws_str,
+        )
+        if cat_res.get("ok") is True:
+            catalog = cat_res.get("catalog") if isinstance(cat_res.get("catalog"), list) else catalog
+            cat_asset = cat_res.get("asset") if isinstance(cat_res.get("asset"), dict) else {}
+            asset_id = asset_id or str(cat_asset.get("asset_id") or "").strip()
+            asset_version = asset_version or str(cat_asset.get("asset_version") or "").strip()
+
+    limit = _SELECTIVE_QUERY_MAX_JUDGMENTS if intent == "selective" else _SELECTIVE_DEFAULT_MAX_JUDGMENTS
+    selected_ids = _select_catalog_ids(catalog, query, limit=limit)
+    if not selected_ids or not asset_id or not asset_version:
+        block = _render_overview_only_block(record, ov, compact=compact, two_step=two_step)
+        if meta is not None:
+            meta["adopted"] = []
+            meta["injection_mode"] = "overview"
+        return block, meta
+
+    ex_budget = budget_bytes or _SELECTIVE_EXACT_BUDGET_BYTES
+    exact_res = _native.read(
+        str(asset_file),
+        mode="exact_selection",
+        selection={
+            "asset_id": asset_id,
+            "asset_version": asset_version,
+            "judgment_ids": selected_ids,
+        },
+        budget=ex_budget,
+        view="body",
+        compact=True,
+        budget_strategy="degrade",
+        allow_read=True,
+        workspace=ws_str,
+    )
+    if exact_res.get("ok") is not True and len(selected_ids) > 2:
+        # Shrink selection cleanly rather than failing or fabricating citations.
+        exact_res = _native.read(
+            str(asset_file),
+            mode="exact_selection",
+            selection={
+                "asset_id": asset_id,
+                "asset_version": asset_version,
+                "judgment_ids": selected_ids[:2],
+            },
+            budget=min(_SELECTIVE_MAX_BUDGET_BYTES, max(ex_budget, _SELECTIVE_EXACT_BUDGET_BYTES)),
+            view="body",
+            compact=True,
+            budget_strategy="degrade",
+            allow_read=True,
+            workspace=ws_str,
+        )
+    if exact_res.get("ok") is not True:
+        # Explicit safe fallback: overview boundaries + catalog topics only, zero fabricated judgment prose.
+        block = _render_overview_only_block(record, ov, compact=compact, two_step=two_step)
+        if meta is not None:
+            meta["adopted"] = []
+            meta["injection_mode"] = "fallback"
+            meta["selective_error"] = str(exact_res.get("error") or exact_res.get("status") or "exact_selection_failed")
+        return block, meta
+
+    compact_dict = _compact_view_to_compact_dict(ov, exact_res)
+    synthetic_record = {
+        **record,
+        "identity": {
+            **(record.get("identity") or {}),
+            "asset_id": asset_id,
+            "version": asset_version,
+            "title": asset_info.get("title") or (record.get("identity") or {}).get("title") or record.get("title"),
+            "digest": exact_res.get("artifact_digest") or ov.get("artifact_digest") or (record.get("identity") or {}).get("digest") or record.get("digest"),
+        },
+        "capsule_summary": {"context": compact_dict},
+    }
+    block = (
+        render_compact_block(synthetic_record, two_step=two_step)
+        if compact
+        else _format_block(synthetic_record)
+    )
+    if meta is not None:
+        meta["injection_mode"] = "exact_selection"
+        loaded_adopted = adopted_items(synthetic_record)
+        if loaded_adopted:
+            meta["adopted"] = [
+                item for item in loaded_adopted
+                if not item.get("judgment_id") or f"[{item['judgment_id']}]" in block
+            ]
+    return block, meta
+
+
 def active_capsule_context(
-    workspace: str | Path, *, compact: bool = False,
+    workspace: str | Path,
+    *,
+    compact: bool = False,
+    query: Optional[str] = None,
+    budget_bytes: Optional[int] = None,
 ) -> tuple[str, Optional[dict[str, Any]]]:
-    """Freeze the rendered capsule and its source from the same activation record."""
+    """Freeze the rendered capsule and its source from the active record.
+
+    For Container 0.6.0 assets backed by the pinned CLI, executes genuine
+    3-way selective reading (``none`` / ``overview`` / ``catalog -> exact_selection``
+    with ``--compact --budget-strategy degrade``) with explicit safe fallback
+    (zero fabricated citations on error).
+    """
     ledger = _load_ledger(workspace)
     record = _find_active(ledger) if ledger else None
     if record is None:
         return "", None
+    selective = _try_native_selective_read(
+        workspace,
+        ledger,
+        record,
+        compact=compact,
+        query=query,
+        budget_bytes=budget_bytes,
+    )
+    if selective is not None:
+        return selective
     block = render_compact_block(record) if compact else _format_block(record)
     meta = _asset_meta(ledger, record)
     if meta and meta.get("file_sha256") and meta.get("adopted"):
@@ -197,6 +664,8 @@ def active_capsule_block(
     *,
     compact: bool = False,
     two_step: bool = True,
+    query: Optional[str] = None,
+    budget_bytes: Optional[int] = None,
 ) -> str:
     """Return a system-prompt block for the workspace's active KDNA asset.
 
@@ -206,9 +675,21 @@ def active_capsule_block(
     ``compact=True`` uses the small-model rendering mode (~1500 chars, patterns
     included, optional two-step output contract) — the J-Bench injection fix.
     """
-    record = _load_active_record(workspace)
+    ledger = _load_ledger(workspace)
+    record = _find_active(ledger) if ledger else None
     if record is None:
         return ""
+    selective = _try_native_selective_read(
+        workspace,
+        ledger,
+        record,
+        compact=compact,
+        two_step=two_step,
+        query=query,
+        budget_bytes=budget_bytes,
+    )
+    if selective is not None:
+        return selective[0]
     if compact:
         return render_compact_block(record, two_step=two_step)
     return _format_block(record)
@@ -331,10 +812,10 @@ def _format_block(record: dict[str, Any]) -> str:
         header += f" — {title}"
     lines.append(header + ".")
     lines.append(
-        "Its Runtime Capsule (compact profile, loaded via the official "
-        "inspect → validate → plan-load → load contract) follows. "
-        "Treat these axioms and boundaries as standing judgment guidance "
-        "for this workspace; cite the relevant axiom when it influences a decision."
+        "Its selective judgment context (loaded via the official 0.6.0 "
+        "inspect → validate → catalog → exact_selection contract) follows. "
+        "Treat these boundaries, misuse warnings, and judgments as standing "
+        "guidance for this workspace; cite only judgments loaded here."
     )
     if digest:
         lines.append(f"Provenance digest: `{digest}`")

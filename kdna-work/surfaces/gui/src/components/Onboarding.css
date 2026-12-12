@@ -642,6 +642,12 @@ html[data-theme="dark"] .ob-primary-btn {
   padding: 20px;
 }
 
+.ob-skip-row {
+  margin-top: 16px;
+  display: flex;
+  justify-content: center;
+}
+
 /* Bottom subtle progress bar */
 .ob-progress-footer {
   flex: none;

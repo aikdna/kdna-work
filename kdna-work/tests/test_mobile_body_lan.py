@@ -513,6 +513,9 @@ def _run_launch(tmp_path, monkeypatch, *, env: dict) -> dict:
         probe["app"] = app
         probe["ws_max_size"] = kwargs.get("ws_max_size")
         probe["lan_open_during_run"] = _connectable(TEST_ADDRESS, port)
+        probe["manager_lan_listener_during_run"] = getattr(
+            getattr(app.state, "manager", None), "lan_listener", None
+        )
 
     monkeypatch.setattr(server_run, "_ensure_ca_bundle", lambda: None)
     monkeypatch.setattr(server_run, "_exit_when_orphaned", lambda: None)
@@ -538,6 +541,7 @@ def test_the_launch_path_publishes_no_lan_socket_when_the_switch_is_unset(
     )
     assert probe["lan_open_during_run"] is False, "不设开关时，局域网端口必须完全不可达"
     assert probe["lan_open_after_run"] is False
+    assert probe["manager_lan_listener_during_run"] is None
     assert probe["app"] is not None, "关掉局域网开关不能妨碍原来的回环 sidecar 启动"
     printed = capsys.readouterr().out
     assert ENV_BIND in printed and "默认关闭" in printed
@@ -563,6 +567,7 @@ def test_the_launch_path_opens_one_lan_socket_only_when_the_switch_says_lan(
     )
     assert probe["lan_open_during_run"] is True, "开关打开时正文路由必须在运行期间可达"
     assert probe["lan_open_after_run"] is False, "退出前必须 stop()，不能留下野生监听"
+    assert probe["manager_lan_listener_during_run"] is not None
     printed = capsys.readouterr().out
     assert "已开启" in printed and str(port) in printed
 
@@ -608,3 +613,48 @@ def test_contract_b_assistant_remote_delivery_refusal_emits_code_and_no_store(tm
         "code": "assistant_remote_delivery_not_enabled",
         "error": "assistant_remote_delivery_not_enabled",
     }
+
+
+def test_contract_b_path_a_pairing_emits_invite_uri_with_lan_listener_pin(tmp_path, monkeypatch):
+    """Contract B Path A: attached lan_listener feeds desktop_url + SPKI pin into pairing_uri."""
+    from coworker.edge.mode import EDGE_MODE_ENV
+    from coworker.edge.pairing import parse_pairing_invite_bundle
+
+    monkeypatch.setenv(EDGE_MODE_ENV, "sealed")
+    manager, _item = _paired(tmp_path)
+    listener = _launch(manager, port=0)
+    try:
+        manager.lan_listener = listener
+        challenge = manager.begin_device_pairing()
+        assert challenge["ok"] is True
+        assert challenge["desktop_url"] == listener.base_url
+        assert challenge["desktop_tls_spki_sha256"] == listener.desktop_tls_spki_sha256
+        assert challenge["pairing_uri"].startswith("kdna-pair://invite?p=")
+        parsed = parse_pairing_invite_bundle(challenge["pairing_uri"])
+        assert parsed.desktop_url == listener.base_url
+        assert parsed.desktop_tls_spki_sha256 == listener.desktop_tls_spki_sha256
+        assert parsed.pairing_id == challenge["pairing_id"]
+        assert parsed.code == challenge["code"]
+
+        # Relay pairing also embeds desktop_url + SPKI pin when lan_listener is live.
+        monkeypatch.setattr(manager, "_relay_base", lambda: "https://relay.example.invalid")
+        monkeypatch.setattr(
+            manager,
+            "_relay_http",
+            lambda path, *, payload=None, base=None: (
+                200,
+                {"ok": True, "pairing_id": "a" * 32, "code": "654321", "expires_in": 300},
+            ),
+        )
+        relay_challenge = asyncio.run(manager.begin_relay_pairing())
+        assert relay_challenge["ok"] is True
+        assert relay_challenge["desktop_url"] == listener.base_url
+        assert relay_challenge["desktop_tls_spki_sha256"] == listener.desktop_tls_spki_sha256
+        assert relay_challenge["pairing_uri"].startswith("kdna-pair://invite?p=")
+        parsed_relay = parse_pairing_invite_bundle(relay_challenge["pairing_uri"])
+        assert parsed_relay.relay_url == "https://relay.example.invalid"
+        assert parsed_relay.desktop_url == listener.base_url
+        assert parsed_relay.desktop_tls_spki_sha256 == listener.desktop_tls_spki_sha256
+    finally:
+        manager.lan_listener = None
+        listener.stop()

@@ -616,7 +616,7 @@ export const en = {
     notInstallable: "Not installable yet",
     connectFailed: "Could not reach the backend service.",
     previewNote:
-      "To connect KDNA MCP 0.8.7, use the file-bound template in the MCP Servers configuration. Select a local .kdna file and authorize reading it at startup. For the workspace bridge, set KDNA_MCP_SERVER_BIN to a compatible local workspace entry.",
+      "To connect KDNA MCP 0.8.11, use the file-bound template in the MCP Servers configuration. Select a local .kdna file and authorize reading it at startup. For the workspace bridge, set KDNA_MCP_SERVER_BIN to a compatible local workspace entry.",
     connStatus: "Connection",
     transport: "Transport: {{value}}",
     approvalGate: "Approval gate: {{value}}",
@@ -4654,6 +4654,7 @@ export const en = {
     setupLocalOllama: "Set up local Ollama",
     detectAgain: "Detect again",
     switchToCloud: "Use a cloud model provider instead →",
+    skipModel: "Skip for now — browse Whitepaper & .kdna files",
     workspaceTitle: "Choose a default workspace",
     workspaceSubNamed: "{{name}} reads and saves files here by default.",
     workspaceSubGeneric: "Files are read and saved here by default.",

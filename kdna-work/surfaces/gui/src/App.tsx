@@ -4577,6 +4577,9 @@ export function App() {
           } else if (next === "super-assistant") {
             setSurface("super-assistant");
             void openAssistant();
+          } else if (next === "kdna") {
+            setKdnaLibraryKey((k) => k + 1);
+            setSurface("kdna");
           }
         }}
       />
