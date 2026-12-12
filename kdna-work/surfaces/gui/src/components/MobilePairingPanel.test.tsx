@@ -10,6 +10,7 @@ import {
   type MobileDevicesSnapshot,
 } from "../api/mobileDevices";
 import { MobilePairingPanel, type MobilePairingApi } from "./MobilePairingPanel";
+import { encodeQrSvg } from "./qrSvg";
 
 initI18n();
 
@@ -587,5 +588,73 @@ describe("MobilePairingPanel", () => {
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(container.textContent || "").not.toContain("已连接");
+  });
+
+  it("draws row-6 and col-6 ISO/IEC 18004 alignment patterns for Version 7, 10, and 15 pairing URIs", () => {
+    const parseDarkModules = (qr: NonNullable<ReturnType<typeof encodeQrSvg>>) => {
+      const dark = new Set<string>();
+      const re = /M(\d+),(\d+)h1v1h-1z/g;
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(qr.path)) !== null) {
+        const c = Number(match[1]) - qr.quietZone;
+        const r = Number(match[2]) - qr.quietZone;
+        dark.add(`${r},${c}`);
+      }
+      return dark;
+    };
+
+    const expectAlignment5x5 = (dark: Set<string>, centerR: number, centerC: number) => {
+      for (let dr = -2; dr <= 2; dr += 1) {
+        for (let dc = -2; dc <= 2; dc += 1) {
+          const expectedDark = Math.max(Math.abs(dr), Math.abs(dc)) !== 1;
+          expect(
+            dark.has(`${centerR + dr},${centerC + dc}`),
+            `alignment (${centerR},${centerC}) offset (${dr},${dc})`,
+          ).toBe(expectedDark);
+        }
+      }
+    };
+
+    const cases: Array<{ label: string; text: string; expectedVersion: number; rowCol6Centers: number[] }> = [
+      {
+        label: "v7 boundary (150B)",
+        text: "kdna-pair://invite?p=" + "B".repeat(129),
+        expectedVersion: 7,
+        rowCol6Centers: [22],
+      },
+      {
+        label: "v10 realistic Contract B URI (261B)",
+        text: "kdna-pair://invite?p=eyJhY2NvdW50X2lkIjoibG9jYWwiLCJjb2RlIjoiNzM5MTA0IiwiZGVza3RvcF90bHNfc3BraV9zaGEyNTYiOiJBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBIiwiZGVza3RvcF91cmwiOiJodHRwczovLzE5Mi4xNjguMS4xMDo4Nzg5IiwicGFpcmluZ19pZCI6InBhaXItbG9jYWwtMSJ9",
+        expectedVersion: 10,
+        rowCol6Centers: [28],
+      },
+      {
+        label: "v15 full Contract B URI (504B)",
+        text: "kdna-pair://invite?p=" + "A".repeat(483),
+        expectedVersion: 15,
+        rowCol6Centers: [26, 48],
+      },
+    ];
+
+    for (const tc of cases) {
+      const qr = encodeQrSvg(tc.text);
+      expect(qr, tc.label).not.toBeNull();
+      const version = (qr!.size - 17) / 4;
+      expect(version, tc.label).toBe(tc.expectedVersion);
+      const dark = parseDarkModules(qr!);
+
+      // Verify every non-finder alignment pattern sitting on row 6 or col 6 is drawn intact
+      for (const pos of tc.rowCol6Centers) {
+        expectAlignment5x5(dark, 6, pos);
+        expectAlignment5x5(dark, pos, 6);
+      }
+
+      // Verify the three corner finder centers stay intact (finder overlap skipped)
+      expect(dark.has("3,3")).toBe(true);
+      expect(dark.has(`3,${qr!.size - 4}`)).toBe(true);
+      expect(dark.has(`${qr!.size - 4},3`)).toBe(true);
+      // Finder separator cells remain light
+      expect(dark.has("7,7")).toBe(false);
+    }
   });
 });

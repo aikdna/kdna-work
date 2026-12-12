@@ -266,7 +266,8 @@ def test_mobile_dispatch_persists_runtime_workspace_judgment_across_deactivation
     ws.mkdir()
     activation = KdnaActivationStore(ws).activate(str(STANDIN_SAMPLE), confirmed=True)
     assert activation["ok"] is True, activation
-    _, expected_meta = active_capsule_context(ws)
+    task_prompt = "用当前工作区判断审一下这份稿子"
+    _, expected_meta = active_capsule_context(ws, query=task_prompt)
     assert expected_meta and expected_meta["adopted"]
     assert expected_meta["file_sha256"] == hashlib.sha256(STANDIN_SAMPLE.read_bytes()).hexdigest()
 
@@ -277,7 +278,7 @@ def test_mobile_dispatch_persists_runtime_workspace_judgment_across_deactivation
 
     async def scenario() -> TaskRecord:
         res = await manager.accept_mobile_frame(
-            _mobile_task_frame(device, creds, task_id, "用当前工作区判断审一下这份稿子")
+            _mobile_task_frame(device, creds, task_id, task_prompt)
         )
         assert res["ok"] is True, res
         finished = await _wait_terminal(manager, task_id)

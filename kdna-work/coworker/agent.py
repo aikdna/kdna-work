@@ -405,6 +405,7 @@ def build_engine(
     # legacy active capsule (mode "none" means explicit no-injection). The block is
     # appended verbatim after the injection-budget assembly, so it is never truncated.
     kdna_task_context: Optional[dict[str, Any]] = None,
+    user_query: Optional[str] = None,
     kdna_library: Optional[Any] = None,
     session_id: Optional[str] = None,
     audit_sink: Optional[Any] = None,
@@ -787,7 +788,7 @@ def build_engine(
         # active asset. The legacy block is used only when there is no task context.
         if kdna_task_context is None:
             kdna_block, kdna_meta = active_capsule_context(
-                ws, compact=rendering_for_model(model) == "compact"
+                ws, compact=rendering_for_model(model) == "compact", query=user_query
             )
             if kdna_block:
                 injected["capsule"] = kdna_block
@@ -987,9 +988,12 @@ def build_engine(
     # per-turn facts. The session-invariant half of both guidance texts rides HERE, in the
     # stable prefix: the model still reads it on every request, but the provider caches it
     # instead of the block re-writing it on all of them (`context_block` rule 1).
+    trailing_guidance_parts: list[str] = []
     if roots_context is not None:
-        instructions = f"{instructions}\n\n{DIRECTORIES_GUIDANCE}"
-    instructions = f"{instructions}\n\n{SKILLS_GUIDANCE}"
+        trailing_guidance_parts.append(DIRECTORIES_GUIDANCE)
+    trailing_guidance_parts.append(SKILLS_GUIDANCE)
+    trailing_guidance = "\n\n".join(trailing_guidance_parts)
+    instructions = f"{instructions}\n\n{trailing_guidance}"
     if roots_context is not None:
         # The capped block list needs a live, on-demand full list to point at ("…+N more").
         # A callable (not a snapshot) so a folder granted mid-session shows up immediately.
@@ -1278,6 +1282,28 @@ def build_engine(
         )
     else:
         engine.kdna_active = kdna_meta if kdna_block else None
+        if ws is not None and kdna_meta is not None and "injection_mode" in kdna_meta:
+            def _resolve_workspace_capsule_for_turn(
+                turn_query: Optional[str],
+            ) -> tuple[str, Optional[dict[str, Any]], bool]:
+                eng = _engine_box[0] if _engine_box else None
+                active_model = getattr(eng, "model", model) if eng is not None else model
+                compact_mode = rendering_for_model(active_model) == "compact"
+                turn_block, turn_meta = active_capsule_context(
+                    ws, compact=compact_mode, query=turn_query
+                )
+                if turn_block:
+                    turn_injected = {**injected, "capsule": turn_block}
+                    assembled = with_injections(turn_injected)
+                    if turn_meta and turn_block not in assembled:
+                        turn_meta = {**turn_meta}
+                        turn_meta.pop("file_sha256", None)
+                    return f"{assembled}\n\n{trailing_guidance}", turn_meta, True
+                turn_injected = {k: v for k, v in injected.items() if k != "capsule"}
+                assembled = with_injections(turn_injected)
+                return f"{assembled}\n\n{trailing_guidance}", turn_meta, False
+
+            engine._workspace_capsule_resolver = _resolve_workspace_capsule_for_turn  # type: ignore[attr-defined]
     engine.skill_loader = skill_loader  # type: ignore[attr-defined]
     _engine_box.append(engine)  # late-bind for the countermand (see context_provider)
     _result_sink_box.append(engine)  # late-bind for emit_result_card's message sink

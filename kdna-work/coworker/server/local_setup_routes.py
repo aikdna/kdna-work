@@ -362,7 +362,17 @@ def register_local_setup_routes(app, manager) -> None:
         ws = _ws()
         if not ws:
             return {"ok": False, "error": "no workspace configured"}
-        block = active_capsule_block(ws, compact=True)
+        import inspect
+
+        sig = inspect.signature(active_capsule_block)
+        accepts_query = "query" in sig.parameters or any(
+            p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+        block = (
+            active_capsule_block(ws, compact=True, query=_DEMO_PROMPT)
+            if accepts_query
+            else active_capsule_block(ws, compact=True)
+        )
         if not block:
             return {"ok": False, "error": "no active judgment asset — finish setup first"}
         model = (body or {}).get("model") or ""

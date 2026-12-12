@@ -225,7 +225,11 @@ function createMatrix(version: number): { modules: Uint8Array; isFunc: Uint8Arra
   const align = ALIGNMENT_POS[version];
   for (const r of align) {
     for (const c of align) {
-      if (isFunc[r * size + c]) continue;
+      // ISO/IEC 18004 §6.3.6: skip only alignment patterns overlapping the three corner
+      // Finder Patterns (never skip row 6 / col 6 timing patterns for Version >= 7).
+      if ((r < 9 && c < 9) || (r < 9 && c >= size - 8) || (r >= size - 8 && c < 9)) {
+        continue;
+      }
       for (let dr = -2; dr <= 2; dr += 1) {
         for (let dc = -2; dc <= 2; dc += 1) {
           const dark = Math.max(Math.abs(dr), Math.abs(dc)) !== 1;

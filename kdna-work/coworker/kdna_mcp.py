@@ -32,6 +32,13 @@ ASSET_READ_TOOLS: tuple[str, ...] = (
     "kdna.audit",
     "kdna.cancel",
 )
+# Forward-compatible 13-tool file-bound MCP surface (0.9.0: adds diff, propose, reload).
+ASSET_READ_TOOLS_EXTENDED: tuple[str, ...] = (
+    *ASSET_READ_TOOLS,
+    "kdna.diff",
+    "kdna.propose",
+    "kdna.reload",
+)
 _LEGACY_ASSET_READ_TOOLS: tuple[str, ...] = (
     "kdna.binding-status",
     "kdna.inspect",
@@ -41,6 +48,21 @@ _LEGACY_ASSET_READ_TOOLS: tuple[str, ...] = (
     "kdna.expand",
     "kdna.audit",
     "kdna.cancel",
+)
+_LEGACY_SINGLE_ASSET_READ_TOOLS: tuple[str, ...] = (
+    "kdna.binding-status",
+    "kdna.inspect",
+    "kdna.catalog",
+    "kdna.read",
+    "kdna.expand",
+    "kdna.audit",
+    "kdna.cancel",
+)
+_ACCEPTED_ASSET_TOOL_SETS: tuple[tuple[str, ...], ...] = (
+    ASSET_READ_TOOLS,
+    ASSET_READ_TOOLS_EXTENDED,
+    _LEGACY_ASSET_READ_TOOLS,
+    _LEGACY_SINGLE_ASSET_READ_TOOLS,
 )
 
 # Default server name under mcpServers. Tool callables surface as mcp__kdna__kdna_workspace_*.
@@ -272,7 +294,7 @@ def _is_asset_server(entry: Path) -> bool:
     if not isinstance(package, dict) or package.get("name") != MCP_NPM_PACKAGE:
         return False
     version = package.get("version", "")
-    return isinstance(version, str) and version.startswith("0.8.")
+    return isinstance(version, str) and version.startswith(("0.8.", "0.9."))
 
 
 def _cli_version() -> Optional[str]:
@@ -393,12 +415,15 @@ def prepare_host_dir(base: str | Path) -> dict[str, Any]:
 def verify_tools(tool_names: list[str]) -> dict[str, Any]:
     """Identify the exact published file-bound or legacy workspace tool set."""
     actual = sorted(tool_names)
-    asset_tools = sorted(ASSET_READ_TOOLS)
-    legacy_asset_tools = sorted(_LEGACY_ASSET_READ_TOOLS)
-    if actual == asset_tools:
-        return {"ok": True, "detail": "File-bound KDNA tools verified.", "expected": asset_tools, "actual": actual}
-    if actual == legacy_asset_tools:
-        return {"ok": True, "detail": "File-bound KDNA tools verified.", "expected": legacy_asset_tools, "actual": actual}
+    for allowed_set in _ACCEPTED_ASSET_TOOL_SETS:
+        expected_asset = sorted(allowed_set)
+        if actual == expected_asset:
+            return {
+                "ok": True,
+                "detail": "File-bound KDNA tools verified.",
+                "expected": expected_asset,
+                "actual": actual,
+            }
     expected = sorted(KDNA_MCP_TOOLS)
     missing = sorted(set(expected) - set(actual))
     extra = sorted(set(actual) - set(expected))

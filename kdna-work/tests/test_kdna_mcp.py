@@ -144,9 +144,24 @@ def _run_checks(captured: dict[str, dict], advertised: list[str]) -> None:
         check(K.verify_tools(list(K.ASSET_READ_TOOLS))["ok"], "file-bound 0.8.11 tool set verifies (incl. overview)")
         check("kdna.overview" in K.ASSET_READ_TOOLS and "kdna.overview_all" in K.ASSET_READ_TOOLS,
               "0.8.11 overview tools included")
+        check(len(K.ASSET_READ_TOOLS_EXTENDED) == 13
+              and K.verify_tools(list(K.ASSET_READ_TOOLS_EXTENDED))["ok"],
+              "forward-compat 0.9.0 13-tool set verifies (incl. diff/propose/reload)")
+        check(
+            {"kdna.diff", "kdna.propose", "kdna.reload"} <= set(K.ASSET_READ_TOOLS_EXTENDED),
+            "0.9.0 diff/propose/reload tools included",
+        )
         check(K.verify_tools(list(K._LEGACY_ASSET_READ_TOOLS))["ok"], "legacy 0.8.x 8-tool subset verifies")
+        check(K.verify_tools(list(K._LEGACY_SINGLE_ASSET_READ_TOOLS))["ok"], "legacy 0.8.7 7-tool subset verifies")
         check(not K.verify_tools([*K.ASSET_READ_TOOLS, "extra"])["ok"],
               "file-bound tool set with an extra tool fails verification")
+        check(not K.verify_tools([*K.ASSET_READ_TOOLS_EXTENDED, "extra"])["ok"],
+              "0.9.0 13-tool set with an extra tool fails verification")
+        package.write_text(json.dumps({"name": K.MCP_NPM_PACKAGE, "version": "0.9.0"}))
+        expect_error(
+            lambda: K.build_server_config(workspace_root=ws, server_bin=str(server_bin), consent_file=consent),
+            "0.9.0 asset server entry also requires the file-bound configuration",
+        )
         package.unlink()
 
         print("\n4. install() registers through the (stubbed) global store")
