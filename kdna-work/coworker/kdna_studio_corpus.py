@@ -106,7 +106,7 @@ def assign_authority_rank(
         return AUTHORITY_RANK_EXTERNAL
     if orig in ("voice", "interview", "git_adr", "adr", "curated"):
         return AUTHORITY_RANK_AUTHOR
-    if orig in ("record", "notes", "note", "work_session", "git_commit", "git_pr"):
+    if orig in ("record", "notes", "note", "work_session", "git_commit", "git_pr", "git_diff"):
         return AUTHORITY_RANK_NOTES_TASKS
     # Author's own uploaded/pasted works (ownership == "works") default to Rank 2
     if own == "works" and orig in ("file", "paste", "obsidian", "feishu", "works"):
@@ -714,6 +714,7 @@ def extract_git_repo_corpus(
     include_commits: bool = True,
     include_prs: bool = True,
     include_adrs: bool = True,
+    include_diffs: bool = False,
     max_commits: int = 40,
 ) -> dict[str, Any]:
     """Read-only extraction of Git Commits, PR Merge/Review notes, and ADRs (strict ``shell=False``)."""
@@ -829,17 +830,50 @@ def extract_git_repo_corpus(
                 }
             )
 
-    return {
+    diff_traces: list[dict[str, Any]] = []
+    if include_diffs:
+        from .kdna_trace_crystallizer import extract_git_diff_traces
+
+        diff_out = extract_git_diff_traces(
+            root,
+            max_commits=limit,
+            _base_corpus={"ok": True, "repo_name": root.name, "repo_path": str(root), "items": list(items)},
+        )
+        if diff_out.get("ok"):
+            for tr in diff_out.get("traces") or []:
+                if tr.get("trace_kind") != "git_diff":
+                    continue
+                diff_traces.append(tr)
+                items.append(
+                    {
+                        "title": tr["title"],
+                        "origin": "git_diff",
+                        "ownership": "works",
+                        "authority_rank": tr["authority_rank"],
+                        "local_path": str(root),
+                        "text": tr["raw_text"],
+                        "trace": tr,
+                    }
+                )
+
+    counts: dict[str, int] = {
+        "commits": sum(1 for i in items if i["origin"] == "git_commit"),
+        "prs": sum(1 for i in items if i["origin"] == "git_pr"),
+        "adrs": sum(1 for i in items if i["origin"] == "git_adr"),
+    }
+    if include_diffs:
+        counts["diffs"] = len(diff_traces)
+
+    result: dict[str, Any] = {
         "ok": True,
         "repo_name": root.name,
         "repo_path": str(root),
         "items": items,
-        "counts": {
-            "commits": sum(1 for i in items if i["origin"] == "git_commit"),
-            "prs": sum(1 for i in items if i["origin"] == "git_pr"),
-            "adrs": sum(1 for i in items if i["origin"] == "git_adr"),
-        },
+        "counts": counts,
     }
+    if include_diffs:
+        result["diff_traces"] = diff_traces
+    return result
 
 
 def extract_feedback_history_corpus(
@@ -896,6 +930,13 @@ def extract_feedback_history_corpus(
     }
 
 
+def crystallize_trace_corpus(**kwargs: Any) -> dict[str, Any]:
+    """Run deterministic pure-text Trace-First Taste Crystallization on top of studio corpus extractors."""
+    from .kdna_trace_crystallizer import crystallize_traces_to_draft
+
+    return crystallize_traces_to_draft(**kwargs)
+
+
 __all__ = [
     "AUTHORITY_RANK_AUTHOR",
     "AUTHORITY_RANK_EXTERNAL",
@@ -905,6 +946,7 @@ __all__ = [
     "MAP_REDUCE_FILE_THRESHOLD",
     "assign_authority_rank",
     "authority_label",
+    "crystallize_trace_corpus",
     "enrich_material_unit",
     "extract_feedback_history_corpus",
     "extract_git_repo_corpus",
