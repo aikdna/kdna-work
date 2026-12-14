@@ -131,9 +131,9 @@ def test_resolve_exact_trio(tmp_path, monkeypatch):
     binding = kdna_native.resolve_cli()
     assert binding["js"] == str(cli_js)
     assert (binding["cli_version"], binding["core_version"], binding["read_version"]) == (
-        "0.47.5",
-        "0.37.15",
-        "0.13.9",
+        "0.47.8",
+        "0.37.17",
+        "0.13.11",
     )
     assert binding["max_judgment_ids"] is None
 
@@ -162,6 +162,8 @@ def test_resolve_checks_the_nested_companion_loaded_by_node(tmp_path, monkeypatc
         ("0.46.0", "0.37.11", "0.13.5", None),
         ("0.47.1", "0.37.12", "0.13.6", None),
         ("0.47.2", "0.37.13", "0.13.7", None),
+        ("0.47.5", "0.37.15", "0.13.9", None),
+        ("0.47.7", "0.37.16", "0.13.10", None),
     ],
 )
 def test_previous_cli_versions_require_an_explicit_binding(tmp_path, monkeypatch, cli, core, read, max_ids):
@@ -175,7 +177,7 @@ def test_previous_cli_versions_require_an_explicit_binding(tmp_path, monkeypatch
     result = kdna_native.status()
     assert result["ok"] is False
     assert result["error"] == "KDNA_CLI_VERSION_MISMATCH"
-    assert result["detail"]["expected"] == "0.47.5"
+    assert result["detail"]["expected"] == "0.47.8"
 
 
 def test_read_passes_multiple_judgment_flags(tmp_path, monkeypatch):
@@ -793,3 +795,134 @@ def test_password_transport_uses_fd_not_env_or_argv_on_posix():
         assert fd >= 3
         raw = os.read(fd, 4096).decode("utf-8")
         assert raw == secret + "\n"
+
+
+def test_create_rejects_invalid_compression_value(tmp_path, monkeypatch):
+    _, cli_src, _ = _fake_install(tmp_path, monkeypatch)
+    draft = tmp_path / "draft.json"
+    draft.write_text("{}", encoding="utf-8")
+    res = kdna_native.create(str(draft), str(tmp_path / "out.kdna"), draft=True, compression="gzip-bogus")
+    assert res["ok"] is False
+    assert res["error"] == "KDNA_COMPRESSION_INVALID"
+    assert not (cli_src / "argv.json").exists()
+
+
+def test_real_0478_rfc0024_tier1_compressed_and_stored_end_to_end_parity(
+    tmp_path, offline_046_cli, official_060_samples
+):
+    """End-to-end Python coworker & CLI 0.47.8 regression for RFC-0024 Tier-1 compressed and STORED 0.6.0 assets."""
+    import zipfile
+
+    from coworker.kdna_injection import active_capsule_context
+    from coworker.tools.kdna_activation import KdnaActivationStore
+
+    draft_json = official_060_samples / "reading-room.json"
+    checked_in_stored = official_060_samples / "reading-room.kdna"
+    checked_in_tier1 = official_060_samples / "reading-room-tier1.kdna"
+    assert draft_json.is_file() and checked_in_stored.is_file() and checked_in_tier1.is_file()
+
+    # 1. Freshly compile both STORED (--compression none) and RFC-0024 Tier-1 (--compression rfc0024-tier1)
+    #    from the same Apache-2.0 draft via pinned @aikdna/kdna-cli@0.47.8.
+    fresh_stored = tmp_path / "fresh-stored.kdna"
+    fresh_tier1 = tmp_path / "fresh-tier1.kdna"
+
+    res_stored = kdna_native.create(str(draft_json), str(fresh_stored), draft=True, compression="none")
+    assert res_stored["ok"] is True and fresh_stored.is_file(), res_stored
+
+    res_tier1 = kdna_native.create(str(draft_json), str(fresh_tier1), draft=True, compression="rfc0024-tier1")
+    assert res_tier1["ok"] is True and fresh_tier1.is_file(), res_tier1
+
+    # Verify wire-level container properties directly on disk.
+    with zipfile.ZipFile(fresh_stored) as zf_s, zipfile.ZipFile(fresh_tier1) as zf_t:
+        manifest_s = json.loads(zf_s.read("kdna.json"))
+        manifest_t = json.loads(zf_t.read("kdna.json"))
+        assert manifest_s["format_version"] == "0.6.0"
+        assert manifest_s["payload"]["encoding"] == "strict-cbor-frames"
+        assert zf_s.getinfo("mimetype").compress_type == zipfile.ZIP_STORED
+        assert zf_s.getinfo("kdna.json").compress_type == zipfile.ZIP_STORED
+
+        assert manifest_t["format_version"] == "0.6.0"
+        assert manifest_t["payload"]["encoding"] == "strict-cbor-frames-compressed/1"
+        assert zf_t.getinfo("mimetype").compress_type == zipfile.ZIP_STORED
+        assert zf_t.getinfo("kdna.json").compress_type == zipfile.ZIP_DEFLATED
+        assert any(
+            isinstance(row, dict) and row.get("compression") == "deflate-raw"
+            for row in manifest_t["payload"]["tables"]
+        )
+    assert fresh_tier1.stat().st_size < fresh_stored.stat().st_size
+
+    def _read_cli_and_coworker_semantics(asset_path: Path, ws_name: str) -> dict[str, Any]:
+        inspected = kdna_native.inspect(str(asset_path))
+        assert inspected["ok"] is True, inspected
+
+        validated = kdna_native.validate(str(asset_path), system=True)
+        assert validated["ok"] is True, validated
+        assert validated["system"]["status"] == "clean", validated
+
+        ov = kdna_native.overview(str(asset_path), budget=32_000)
+        assert ov["ok"] is True and ov["kind"] == "overview", ov
+
+        cat = kdna_native.read(str(asset_path), "catalog", 1_000_000)
+        assert cat["ok"] is True, cat
+        catalog_pairs = [(row["judgment_id"], row["focus"]) for row in cat["catalog"]]
+
+        exact = kdna_native.read(
+            str(asset_path),
+            "exact_selection",
+            selection={
+                "asset_id": "asset:reading-room-fixture",
+                "asset_version": "1.0.0",
+                "judgment_ids": ["judgment:due", "judgment:renew"],
+            },
+            view="body",
+            compact=True,
+            budget=64_000,
+        )
+        assert exact["ok"] is True and exact["kind"] == "compact_view", exact
+        statements = {
+            item["id"]: item["body"]["core_expression"]["statement"]
+            for item in exact["judgments"]
+        }
+
+        # Full coworker activation + selective injection pipeline.
+        ws = tmp_path / ws_name
+        ws.mkdir()
+        activated = KdnaActivationStore(ws).activate(str(asset_path), confirmed=True)
+        assert activated["ok"] is True, activated
+
+        sel_block, sel_meta = active_capsule_context(
+            ws, compact=True, query="When is a loan due on a closed day?"
+        )
+        assert sel_meta is not None and sel_meta["injection_mode"] == "exact_selection", sel_meta
+        assert "A loan due on a closed day may be returned on the next open day." in sel_block
+
+        return {
+            "asset_id": ov["asset"]["asset_id"],
+            "asset_version": ov["asset"]["asset_version"],
+            "title": ov["asset"]["title"],
+            "catalog": catalog_pairs,
+            "statements": statements,
+            "injected_judgments": sorted(
+                c["judgment_id"]
+                for c in sel_meta.get("adopted", [])
+                if c.get("section") == "judgments" and c.get("judgment_id")
+            ),
+        }
+
+    baseline = _read_cli_and_coworker_semantics(fresh_stored, "ws-fresh-stored")
+    tier1_sem = _read_cli_and_coworker_semantics(fresh_tier1, "ws-fresh-tier1")
+    checked_stored_sem = _read_cli_and_coworker_semantics(checked_in_stored, "ws-checked-stored")
+    checked_tier1_sem = _read_cli_and_coworker_semantics(checked_in_tier1, "ws-checked-tier1")
+
+    assert tier1_sem == baseline
+    assert checked_stored_sem == baseline
+    assert checked_tier1_sem == baseline
+    assert baseline["catalog"] == [
+        ("judgment:due", "When is a loan due?"),
+        ("judgment:renew", "When can a loan be renewed?"),
+    ]
+    assert baseline["statements"] == {
+        "judgment:due": "A loan due on a closed day may be returned on the next open day.",
+        "judgment:renew": "Renew a loan once if nobody else has reserved the same item.",
+    }
+    assert "judgment:due" in baseline["injected_judgments"]

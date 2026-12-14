@@ -23,6 +23,7 @@ The JSON drafts accompany the compiled test files.
 | Fixture | SHA-256 |
 | --- | --- |
 | `reading-room.kdna` | `29b4f2799b4da4b20da55426ef21af4205d55a22c791c01cc4ed128ed53c3966` |
+| `reading-room-tier1.kdna` | `5ed03c03cb3b80f951e6eda934cd31db661c655729a670e217d958a267df2bba` |
 | `reading-room-revision.kdna` | `be2eab4a1ba6da7d236e33bfafce73bf206b0aeb28370bfd1b251a21ae6d20` |
 
 Run each command against an unused output path with the KDNA CLI version pinned
@@ -30,5 +31,6 @@ by Work.
 
 ```sh
 kdna create --draft reading-room.json --output reading-room-check.kdna --allow-create
+kdna create --draft reading-room.json --output reading-room-tier1-check.kdna --allow-create --compression rfc0024-tier1
 kdna create --draft reading-room-revision.json --output reading-room-revision-check.kdna --allow-create
 ```

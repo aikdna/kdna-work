@@ -1,6 +1,11 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { inflateRawSync } from "node:zlib";
 import { aeskw, gcm } from "@noble/ciphers/aes";
 import { scryptAsync } from "@noble/hashes/scrypt.js";
 import { describe, expect, it } from "vitest";
+import { createPublicReadSource } from "./read-source.mjs";
 import {
   VIEW_STYLE_CATALOG,
   VIEW_STYLE_PROFILES,
@@ -1494,5 +1499,187 @@ describe("KDNA Reader v0.3.7 core modules", () => {
     } finally {
       unbind();
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Real Container 0.6.0 STORED vs RFC-0024 Tier-1 compressed end-to-end parity
+// ---------------------------------------------------------------------------
+
+function inspectZipEntries(archive: Uint8Array): Map<string, { method: number; data: Uint8Array }> {
+  const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength);
+  let eocdOffset = -1;
+  for (let i = archive.length - 22; i >= Math.max(0, archive.length - 65557); i -= 1) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) throw new Error("ZIP EOCD not found");
+  const entryCount = view.getUint16(eocdOffset + 10, true);
+  let cursor = view.getUint32(eocdOffset + 16, true);
+  const decoder = new TextDecoder();
+  const entries = new Map<string, { method: number; data: Uint8Array }>();
+
+  for (let i = 0; i < entryCount; i += 1) {
+    if (view.getUint32(cursor, true) !== 0x02014b50) {
+      throw new Error(`Invalid central directory header at ${cursor}`);
+    }
+    const method = view.getUint16(cursor + 10, true);
+    const compSize = view.getUint32(cursor + 20, true);
+    const nameLen = view.getUint16(cursor + 28, true);
+    const extraLen = view.getUint16(cursor + 30, true);
+    const commentLen = view.getUint16(cursor + 32, true);
+    const localOffset = view.getUint32(cursor + 42, true);
+    const name = decoder.decode(archive.subarray(cursor + 46, cursor + 46 + nameLen));
+
+    const localNameLen = view.getUint16(localOffset + 26, true);
+    const localExtraLen = view.getUint16(localOffset + 28, true);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    const rawSlice = archive.subarray(dataStart, dataStart + compSize);
+    const data =
+      method === 0
+        ? new Uint8Array(rawSlice)
+        : method === 8
+          ? new Uint8Array(inflateRawSync(rawSlice))
+          : (() => {
+              throw new Error(`Unexpected ZIP compression method ${method} for ${name}`);
+            })();
+    entries.set(name, { method, data });
+    cursor += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+describe("Container 0.6.0 STORED and RFC-0024 Tier-1 compressed reader parity", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const samplesDir = path.resolve(here, "../../../../tests/fixtures/native-060-samples");
+  const storedBytes = new Uint8Array(fs.readFileSync(path.join(samplesDir, "reading-room.kdna")));
+  const tier1Bytes = new Uint8Array(fs.readFileSync(path.join(samplesDir, "reading-room-tier1.kdna")));
+
+  async function readFullSemantics(
+    makeSource: () => ReturnType<typeof createPublicReadSource>,
+    name: string,
+    bytes: Uint8Array,
+  ) {
+    const source = makeSource();
+    try {
+      const opened = await source.open({ name, bytes }, { permission: "explicit-file-selection" });
+      expect(opened.status, JSON.stringify(opened)).toBe("available");
+      if (opened.status !== "available") throw new Error("open failed");
+      const { sessionId, asset } = opened.data;
+
+      const catalog = await source.catalog(sessionId);
+      expect(catalog.status, JSON.stringify(catalog)).toBe("available");
+      if (catalog.status !== "available") throw new Error("catalog failed");
+
+      const whole = await source.readAsset(sessionId);
+      expect(whole.status, JSON.stringify(whole)).toBe("available");
+      if (whole.status !== "available") throw new Error("readAsset failed");
+
+      const due = await source.select(sessionId, "judgment:due");
+      expect(due.status, JSON.stringify(due)).toBe("available");
+      if (due.status !== "available") throw new Error("select judgment:due failed");
+
+      const renew = await source.select(sessionId, "judgment:renew");
+      expect(renew.status, JSON.stringify(renew)).toBe("available");
+      if (renew.status !== "available") throw new Error("select judgment:renew failed");
+
+      await source.close(sessionId);
+      const assetBoundaries = (asset as unknown as { boundaries?: { items?: Array<{ statement?: string }> } })
+        .boundaries;
+      return {
+        assetId: asset.id,
+        version: asset.version,
+        title: asset.title,
+        summary: asset.summary,
+        highestQuestion: asset.highestQuestion,
+        catalog: catalog.data,
+        assetBoundaryStatements: (assetBoundaries?.items || []).map((b) => b.statement ?? ""),
+        wholePublicRead: whole.data.publicRead,
+        judgments: {
+          due: {
+            question: due.data.question,
+            statement: due.data.statement,
+            boundaries: due.data.boundaries.items.map((b) => b.statement ?? ""),
+          },
+          renew: {
+            question: renew.data.question,
+            statement: renew.data.statement,
+            boundaries: renew.data.boundaries.items.map((b) => b.statement ?? ""),
+          },
+        },
+      };
+    } finally {
+      await source.dispose();
+    }
+  }
+
+  it("verifies distinct on-disk wire encodings for STORED vs RFC-0024 Tier-1 fixtures", () => {
+    const storedZip = inspectZipEntries(storedBytes);
+    const tier1Zip = inspectZipEntries(tier1Bytes);
+    const decoder = new TextDecoder();
+
+    const storedManifest = JSON.parse(decoder.decode(storedZip.get("kdna.json")!.data));
+    const tier1Manifest = JSON.parse(decoder.decode(tier1Zip.get("kdna.json")!.data));
+
+    expect(storedManifest.format_version).toBe("0.6.0");
+    expect(storedManifest.payload.encoding).toBe("strict-cbor-frames");
+    expect(storedZip.get("mimetype")?.method).toBe(0);
+    expect(storedZip.get("kdna.json")?.method).toBe(0);
+
+    expect(tier1Manifest.format_version).toBe("0.6.0");
+    expect(tier1Manifest.payload.encoding).toBe("strict-cbor-frames-compressed/1");
+    expect(tier1Zip.get("mimetype")?.method).toBe(0);
+    expect(tier1Zip.get("kdna.json")?.method).toBe(8);
+    expect(
+      tier1Manifest.payload.tables.some((row: { compression?: string }) => row.compression === "deflate-raw"),
+    ).toBe(true);
+    expect(tier1Bytes.length).toBeLessThan(storedBytes.length);
+  });
+
+  it("reads both STORED and RFC-0024 Tier-1 assets losslessly via kdna-reader-core SDK", async () => {
+    const storedSemantics = await readFullSemantics(() => createPublicReadSource(), "reading-room.kdna", storedBytes);
+    const tier1Semantics = await readFullSemantics(
+      () => createPublicReadSource(),
+      "reading-room-tier1.kdna",
+      tier1Bytes,
+    );
+
+    expect(tier1Semantics).toEqual(storedSemantics);
+    expect(tier1Semantics.assetId).toBe("asset:reading-room-fixture");
+    expect(tier1Semantics.version).toBe("1.0.0");
+    expect(tier1Semantics.title).toBe("Reading room rules");
+    expect(tier1Semantics.catalog.map((c: { id: string }) => c.id)).toEqual(["judgment:due", "judgment:renew"]);
+    expect(tier1Semantics.judgments.due.statement).toBe(
+      "A loan due on a closed day may be returned on the next open day.",
+    );
+    expect(tier1Semantics.judgments.renew.statement).toBe(
+      "Renew a loan once if nobody else has reserved the same item.",
+    );
+  });
+
+  it("reads both STORED and RFC-0024 Tier-1 assets losslessly via vendored production browser bundle", async () => {
+    const bundleUrl = pathToFileURL(path.resolve(here, "../../vendor/kdna-reader-browser/public-read.mjs")).href;
+    const bundle = (await import(/* @vite-ignore */ bundleUrl)) as {
+      createPublicReadSource: typeof createPublicReadSource;
+    };
+
+    const storedSemantics = await readFullSemantics(
+      () => bundle.createPublicReadSource(),
+      "reading-room.kdna",
+      storedBytes,
+    );
+    const tier1Semantics = await readFullSemantics(
+      () => bundle.createPublicReadSource(),
+      "reading-room-tier1.kdna",
+      tier1Bytes,
+    );
+
+    expect(tier1Semantics).toEqual(storedSemantics);
+    expect(tier1Semantics.assetId).toBe("asset:reading-room-fixture");
+    expect(tier1Semantics.judgments.due.statement).toBe(
+      "A loan due on a closed day may be returned on the next open day.",
+    );
   });
 });
