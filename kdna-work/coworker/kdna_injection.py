@@ -324,15 +324,33 @@ def classify_injection_intent(query: Optional[str]) -> str:
     return "selective"
 
 
+_QUERY_STOPWORDS = frozenset({
+    # Pure grammatical English function words & interrogatives (avoid bogus overlap on "is"/"when"/etc.).
+    "am", "an", "and", "are", "as", "at", "be", "by", "can", "did", "do", "does",
+    "for", "from", "had", "has", "have", "how", "if", "in", "into", "is", "it",
+    "its", "of", "on", "or", "that", "the", "their", "them", "there", "these",
+    "they", "this", "those", "to", "was", "we", "were", "what", "when", "where",
+    "which", "who", "why", "will", "with", "would", "you", "your",
+    # Pure grammatical Chinese interrogatives / connectors / filler bigrams.
+    "如何", "怎么", "怎样", "么样", "什么", "为什么", "为何", "是否", "哪些", "哪个",
+    "哪里", "多少", "一下", "一个", "这个", "那个", "我们", "你们", "他们", "以及",
+    "或者", "但是", "因为", "所以", "如果", "就是", "不是", "还是", "关于", "对于",
+})
+
+
 def _tokenize_query(text: str) -> set[str]:
     low = (text or "").lower()
     tokens: set[str] = set()
     for w in _WORD_RE.findall(low):
-        tokens.add(w)
+        if w not in _QUERY_STOPWORDS:
+            tokens.add(w)
     for run in _CJK_RUN_RE.findall(low):
-        tokens.add(run)
+        if run not in _QUERY_STOPWORDS:
+            tokens.add(run)
         for i in range(len(run) - 1):
-            tokens.add(run[i : i + 2])
+            bg = run[i : i + 2]
+            if bg not in _QUERY_STOPWORDS:
+                tokens.add(bg)
     return tokens
 
 
@@ -342,27 +360,35 @@ def _select_catalog_ids(
     *,
     limit: int,
 ) -> list[str]:
-    """Deterministically choose real judgment IDs from the catalog (never invent IDs)."""
+    """Deterministically choose real judgment IDs matching ``query`` (never invent IDs).
+
+    When ``query`` has 0 token overlap with the catalog (or is empty/absent),
+    cleanly abstains and returns ``[]`` — never falls back to a catalog prefix.
+    """
+    if limit <= 0 or not query or not str(query).strip():
+        return []
     valid_rows = [
         row for row in catalog
         if isinstance(row, dict) and isinstance(row.get("judgment_id"), str) and row["judgment_id"]
     ]
     if not valid_rows:
         return []
-    if query:
-        q_tokens = _tokenize_query(query)
-        scored: list[tuple[int, int, str]] = []
-        for idx, row in enumerate(valid_rows):
-            jid = row["judgment_id"]
-            focus = str(row.get("focus") or "")
-            row_tokens = _tokenize_query(f"{jid} {focus}")
-            overlap = len(q_tokens & row_tokens)
-            if overlap > 0:
-                scored.append((-overlap, idx, jid))
-        if scored:
-            scored.sort()
-            return [jid for _, _, jid in scored[:limit]]
-    return [row["judgment_id"] for row in valid_rows[:limit]]
+    q_tokens = _tokenize_query(str(query))
+    if not q_tokens:
+        return []
+    scored: list[tuple[int, int, str]] = []
+    for idx, row in enumerate(valid_rows):
+        jid = row["judgment_id"]
+        jid_slug = jid.split(":", 1)[1] if ":" in jid else jid
+        focus = str(row.get("focus") or "")
+        row_tokens = _tokenize_query(f"{jid_slug} {focus}")
+        overlap = len(q_tokens & row_tokens)
+        if overlap > 0:
+            scored.append((-overlap, idx, jid))
+    if not scored:
+        return []
+    scored.sort()
+    return [jid for _, _, jid in scored[:limit]]
 
 
 def _extract_statement_list(raw: Any) -> list[str]:
@@ -616,6 +642,30 @@ def _try_native_selective_read(
                 meta["file_sha256"] = ov["artifact_digest"][7:]
         return block, meta
 
+    if intent == "default":
+        # Session-start / no-query render: reuse the already-authorized activation
+        # capsule (never silently select an arbitrary catalog prefix via CLI).
+        activated_compact = _dig_compact(record.get("capsule_summary") or {})
+        if activated_compact.get("judgments") or activated_compact.get("axioms"):
+            block = (
+                render_compact_block(record, two_step=two_step)
+                if compact
+                else _format_block(record)
+            )
+            if meta is not None:
+                meta["injection_mode"] = "default"
+                if meta.get("adopted"):
+                    meta["adopted"] = [
+                        item for item in meta["adopted"]
+                        if not item.get("judgment_id") or f"[{item['judgment_id']}]" in block
+                    ]
+            return block, meta
+        block = _render_overview_only_block(record, ov, compact=compact, two_step=two_step)
+        if meta is not None:
+            meta["adopted"] = []
+            meta["injection_mode"] = "overview"
+        return block, meta
+
     catalog = ov.get("catalog") if isinstance(ov.get("catalog"), list) else []
     asset_info = ov.get("asset") if isinstance(ov.get("asset"), dict) else {}
     asset_id = str(asset_info.get("asset_id") or (meta or {}).get("asset_id") or "").strip()
@@ -637,9 +687,14 @@ def _try_native_selective_read(
             asset_id = asset_id or str(cat_asset.get("asset_id") or "").strip()
             asset_version = asset_version or str(cat_asset.get("asset_version") or "").strip()
 
-    limit = _SELECTIVE_QUERY_MAX_JUDGMENTS if intent == "selective" else _SELECTIVE_DEFAULT_MAX_JUDGMENTS
-    selected_ids = _select_catalog_ids(catalog, query, limit=limit)
-    if not selected_ids or not asset_id or not asset_version:
+    selected_ids = _select_catalog_ids(catalog, query, limit=_SELECTIVE_QUERY_MAX_JUDGMENTS)
+    if not selected_ids:
+        # 0 matching judgments / out-of-scope query: cleanly abstain with zero bogus injection.
+        if meta is not None:
+            meta["adopted"] = []
+            meta["injection_mode"] = "none"
+        return "", meta
+    if not asset_id or not asset_version:
         block = _render_overview_only_block(record, ov, compact=compact, two_step=two_step)
         if meta is not None:
             meta["adopted"] = []

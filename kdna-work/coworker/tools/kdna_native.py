@@ -43,15 +43,17 @@ from typing import Any, Optional
 CLI_PACKAGE = "@aikdna/kdna-cli"
 CORE_PACKAGE = "@aikdna/kdna-core"
 READ_PACKAGE = "@aikdna/kdna-read"
-CLI_VERSION = "0.47.5"
-CORE_VERSION = "0.37.15"
-READ_VERSION = "0.13.9"
+CLI_VERSION = "0.47.8"
+CORE_VERSION = "0.37.17"
+READ_VERSION = "0.13.11"
 
 # The third value is the limit for one-shot exact reads. The pinned CLI sends
 # a catalog-ordered selection through Read; its disclosure budget still applies.
 _PINNED_CLI_COMPANIONS = (CORE_VERSION, READ_VERSION, None)
 # Older installations remain usable only through an explicit source binding.
 _EXPLICIT_CLI_COMPANIONS = {
+    "0.47.7": ("0.37.16", "0.13.10", None),
+    "0.47.5": ("0.37.15", "0.13.9", None),
     "0.47.2": ("0.37.13", "0.13.7", None),
     "0.47.1": ("0.37.12", "0.13.6", None),
     "0.46.0": ("0.37.11", "0.13.5", None),
@@ -2102,12 +2104,16 @@ def _command_result(
     }
 
 
+_CREATE_COMPRESSIONS = ("none", "rfc0024-tier0", "rfc0024-tier1")
+
+
 def create(
     authored_json: str,
     output: str,
     *,
     draft: bool = False,
     checksums: bool = True,
+    compression: Optional[str] = None,
     workspace: Optional[str] = None,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> dict[str, Any]:
@@ -2115,6 +2121,12 @@ def create(
 
     The CLI enforces no-replace; the adapter never rewrites output.
     """
+    if compression is not None and compression not in _CREATE_COMPRESSIONS:
+        return {
+            "ok": False,
+            "error": "KDNA_COMPRESSION_INVALID",
+            "message": f"compression must be one of {_CREATE_COMPRESSIONS}, got {compression!r}",
+        }
     try:
         abs_in = _abs(workspace, authored_json)
         abs_out = _abs(workspace, output)
@@ -2124,6 +2136,8 @@ def create(
     if draft:
         argv.append("--draft")
     argv += [abs_in, "--output", abs_out, "--allow-create"]
+    if compression is not None:
+        argv += ["--compression", compression]
     if not checksums:
         argv.append("--no-checksums")
     private_out = _is_private_dir(abs_out)

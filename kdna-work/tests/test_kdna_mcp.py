@@ -162,6 +162,16 @@ def _run_checks(captured: dict[str, dict], advertised: list[str]) -> None:
             lambda: K.build_server_config(workspace_root=ws, server_bin=str(server_bin), consent_file=consent),
             "0.9.0 asset server entry also requires the file-bound configuration",
         )
+        with patch.dict(os.environ, {K.ENV_SERVER_BIN: str(server_bin)}), patch.object(
+            K, "_npm_registry_version", return_value="0.9.0"
+        ):
+            readiness_090 = K.assess_readiness(ws)
+        check(
+            not readiness_090["installable"]
+            and readiness_090["registry_version"] == "0.9.0"
+            and K.ASSET_MCP_VERSION == "0.8.11",
+            "assess_readiness accepts live npm 0.9.0 while preserving 0.8.11 template pin",
+        )
         package.unlink()
 
         print("\n4. install() registers through the (stubbed) global store")
