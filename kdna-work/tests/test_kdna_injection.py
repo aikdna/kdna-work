@@ -322,7 +322,11 @@ def test_turn_start_event_omits_kdna_when_nothing_injected(tmp_path: Path) -> No
 # 0.6.0 selective read (3-way intent routing + exact_selection + safe fallback)
 # --------------------------------------------------------------------------- #
 
-from coworker.kdna_injection import active_capsule_context, classify_injection_intent  # noqa: E402
+from coworker.kdna_injection import (
+    _select_catalog_ids,
+    active_capsule_context,
+    classify_injection_intent,
+)  # noqa: E402
 
 
 def test_format_block_uses_060_selective_contract_wording(tmp_path: Path) -> None:
@@ -430,6 +434,56 @@ def test_real_060_selective_read_overview_and_exact_selection(
     assert "**Judgments:**" in sel_block
     assert "**Boundaries (do not cross):**" in sel_block
 
+    # Route 4 (negative control): out-of-scope / 0-match query cleanly abstains (zero prefix fallback)
+    for unrelated_query in (
+        "Write a pure Python quicksort implementation with unit tests",
+        "帮我规划一下周五晚上的家常晚餐买菜清单",
+    ):
+        abstain_block, abstain_meta = active_capsule_context(ws, compact=True, query=unrelated_query)
+        assert abstain_block == "", f"expected empty abstention block for {unrelated_query!r}"
+        assert abstain_meta is not None
+        assert abstain_meta["injection_mode"] == "none"
+        assert abstain_meta["adopted"] == []
+
+
+def test_select_catalog_ids_abstains_on_zero_overlap_and_matches_relevant_queries() -> None:
+    """Bidirectional regression for _select_catalog_ids (no silent valid_rows[:limit] prefix fallback)."""
+    catalog = [
+        {"judgment_id": "judgment:release-rollback", "focus": "生产发布前必须验证回滚脚本与数据库备份"},
+        {"judgment_id": "judgment:procurement-split", "focus": "严禁拆单规避五万元采购比价审批"},
+        {"judgment_id": "judgment:loan-due-date", "focus": "When is a library loan due on a closed day?"},
+    ]
+
+    # Negative controls: 0 token overlap, stopword-only overlap, or empty/absent query MUST return [].
+    assert _select_catalog_ids(catalog, "Write a Python quicksort algorithm", limit=5) == []
+    assert _select_catalog_ids(catalog, "What is the time complexity of quicksort in Python?", limit=5) == []
+    assert _select_catalog_ids(catalog, "When is the best time to water indoor plants?", limit=5) == []
+    assert _select_catalog_ids(catalog, "周五晚上做什么家常菜比较下饭", limit=5) == []
+    assert _select_catalog_ids(catalog, "如何用 SQL 查询订单表按日期分组汇总？", limit=5) == []
+    assert _select_catalog_ids(catalog, "", limit=5) == []
+    assert _select_catalog_ids(catalog, "   ", limit=5) == []
+    assert _select_catalog_ids(catalog, None, limit=5) == []
+    assert _select_catalog_ids(catalog, "?!...", limit=5) == []
+    assert _select_catalog_ids(catalog, "生产发布回滚脚本", limit=0) == []
+
+    # Positive controls: genuine matching queries accurately select only relevant judgments.
+    assert _select_catalog_ids(catalog, "生产发布时能跳过回滚脚本验证吗？", limit=5) == [
+        "judgment:release-rollback",
+    ]
+    assert _select_catalog_ids(catalog, "拆单规避采购审批", limit=5) == [
+        "judgment:procurement-split",
+    ]
+    assert _select_catalog_ids(catalog, "library loan due on closed day", limit=5) == [
+        "judgment:loan-due-date",
+    ]
+    assert _select_catalog_ids(catalog, "When is a loan due?", limit=5) == [
+        "judgment:loan-due-date",
+    ]
+    # Limit is honored when multiple judgments genuinely match.
+    multi = _select_catalog_ids(catalog, "生产发布回滚脚本 和 拆单采购审批", limit=1)
+    assert len(multi) == 1
+    assert multi[0] in {"judgment:release-rollback", "judgment:procurement-split"}
+
 
 def test_agent_build_engine_and_turn_loop_wire_three_way_selective_read(
     tmp_path: Path, offline_046_cli
@@ -508,6 +562,16 @@ def test_agent_build_engine_and_turn_loop_wire_three_way_selective_read(
     assert len(seen_system_prompts) == 3
     assert "[judgment:work-itself]" in seen_system_prompts[-1]
     assert "**Boundaries (do not cross):**" in seen_system_prompts[-1]
+
+    # Turn 4: unrelated out-of-scope coding task -> 0-match clean abstention (never prefix fallback)
+    ts_unrelated = asyncio.run(_run_turn("Write a pure Python quicksort helper with unit tests"))
+    assert ts_unrelated is not None
+    assert "kdna" not in ts_unrelated.data
+    assert engine._last_workspace_capsule_meta is not None
+    assert engine._last_workspace_capsule_meta["injection_mode"] == "none"
+    assert engine._last_workspace_capsule_meta["adopted"] == []
+    assert len(seen_system_prompts) == 4
+    assert "## Active KDNA judgment asset" not in seen_system_prompts[-1]
 
 
 def test_local_setup_demo_passes_demo_prompt_query_to_active_capsule_block(

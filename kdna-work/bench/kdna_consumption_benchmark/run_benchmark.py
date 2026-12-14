@@ -1,7 +1,7 @@
 """KDNA Work v0.1.8 real-deliverable 4-arm consumption benchmark runner.
 
 Runs real ``SessionManager`` + ``TurnEngine`` + ``KdnaLibrary`` + real bundled
-``@aikdna/kdna-cli@0.47.5`` + real workspace Office/file/shell tools across 4 arms:
+``@aikdna/kdna-cli@0.47.8`` + real workspace Office/file/shell tools across 4 arms:
   - A0: Pure model (no personal memory, judgment_selection="none")
   - A1: Model + personal memory (judgment_selection="none")
   - B1: Model + personal memory + single domain .kdna (incl. AEAD encrypted H3)
@@ -855,7 +855,10 @@ def main(argv: list[str] | None = None) -> int:
             print("[bench] Running pre-vs-post cleanup ablation...", flush=True)
             results["ablation"] = run_ablation(td_path / "ablation")
 
-        print("[bench] Building Container 0.6.0 benchmark assets via bundled @aikdna/kdna-cli@0.47.5...", flush=True)
+        print(
+            f"[bench] Building Container 0.6.0 benchmark assets via bundled @aikdna/kdna-cli@{kdna_native.CLI_VERSION}...",
+            flush=True,
+        )
         library_bundle = build_benchmark_library(td_path / "library", include_protected=True)
 
         for model_spec in args.models:
@@ -891,9 +894,7 @@ def main(argv: list[str] | None = None) -> int:
                         "deliverable_excerpt": cell["deliverable_excerpt"],
                         "deterministic_artifact_summary": (
                             f"exists={d['exists']}, bytes={d['bytes']}, valid_structure={d['valid_structure']}, "
-                            f"detail={d['detail']}, sha256={d['sha256']}, "
-                            f"unverified_citations={cell['read_trace']['unverified_citation_count']}, "
-                            f"protected_leaks={len(cell['protected_state_leaks'])}"
+                            f"detail={d['detail']}, sha256={d['sha256']}"
                         ),
                     }
 
