@@ -131,7 +131,7 @@ def test_resolve_exact_trio(tmp_path, monkeypatch):
     binding = kdna_native.resolve_cli()
     assert binding["js"] == str(cli_js)
     assert (binding["cli_version"], binding["core_version"], binding["read_version"]) == (
-        "0.47.8",
+        "0.47.9",
         "0.37.17",
         "0.13.11",
     )
@@ -164,6 +164,7 @@ def test_resolve_checks_the_nested_companion_loaded_by_node(tmp_path, monkeypatc
         ("0.47.2", "0.37.13", "0.13.7", None),
         ("0.47.5", "0.37.15", "0.13.9", None),
         ("0.47.7", "0.37.16", "0.13.10", None),
+        ("0.47.8", "0.37.17", "0.13.11", None),
     ],
 )
 def test_previous_cli_versions_require_an_explicit_binding(tmp_path, monkeypatch, cli, core, read, max_ids):
@@ -177,7 +178,7 @@ def test_previous_cli_versions_require_an_explicit_binding(tmp_path, monkeypatch
     result = kdna_native.status()
     assert result["ok"] is False
     assert result["error"] == "KDNA_CLI_VERSION_MISMATCH"
-    assert result["detail"]["expected"] == "0.47.8"
+    assert result["detail"]["expected"] == "0.47.9"
 
 
 def test_read_passes_multiple_judgment_flags(tmp_path, monkeypatch):
@@ -926,3 +927,34 @@ def test_real_0478_rfc0024_tier1_compressed_and_stored_end_to_end_parity(
         "judgment:renew": "Renew a loan once if nobody else has reserved the same item.",
     }
     assert "judgment:due" in baseline["injected_judgments"]
+
+
+def test_extract_trace_argv_and_format_validation(tmp_path, monkeypatch):
+    _, cli_src, scenario = _fake_install(tmp_path, monkeypatch)
+    bad = kdna_native.extract_trace(request={"traces": []}, format="xml")
+    assert bad["ok"] is False
+    assert bad["error"] == "KDNA_EXTRACT_TRACE_FORMAT_INVALID"
+    assert not (cli_src / "argv.json").exists()
+
+    scenario(
+        {
+            "extract-trace": {
+                "status": "extracted",
+                "ok": True,
+                "schema": "kdna.trace-crystallization/1",
+                "format": "json",
+                "draft": {"format": "kdna.draft/1", "judgments": []},
+            }
+        }
+    )
+    res = kdna_native.extract_trace(
+        request={"traces": [{"rationale": "Never log secrets."}]},
+        asset_id="smoke-id",
+        language="en",
+        format="json",
+    )
+    assert res["ok"] is True, res
+    argv = json.loads((cli_src / "argv.json").read_text(encoding="utf-8"))
+    assert argv[:3] == ["extract-trace", "--input", "-"]
+    assert "--asset-id" in argv and "smoke-id" in argv
+    assert "--format" in argv and "json" in argv

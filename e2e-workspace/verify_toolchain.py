@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 MIN_CORE_VERSION = (0, 6, 0)
-MIN_CLI_VERSION = (0, 47, 8)  # tracks the bundled native-runtime @aikdna/kdna-cli pin
+MIN_CLI_VERSION = (0, 47, 9)  # tracks the bundled native-runtime @aikdna/kdna-cli pin
 LOCAL_CLI = (Path(__file__).resolve().parents[1]
              / "kdna-work/packaging/native-runtime/node_modules/@aikdna/kdna-cli/src/cli.js")
 
