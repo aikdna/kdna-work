@@ -32,7 +32,7 @@ ASSET_READ_TOOLS: tuple[str, ...] = (
     "kdna.audit",
     "kdna.cancel",
 )
-# Forward-compatible 13-tool file-bound MCP surface (0.9.0: adds diff, propose, reload).
+# Forward-compatible 13-tool file-bound MCP surface (0.9.x: adds diff, propose, reload).
 ASSET_READ_TOOLS_EXTENDED: tuple[str, ...] = (
     *ASSET_READ_TOOLS,
     "kdna.diff",
@@ -248,7 +248,7 @@ def preset_snippet(
 MCP_NPM_PACKAGE = "@aikdna/kdna-mcp-server"
 # Keep the default file-bound MCP template pin at 0.8.11 (respecting the 7f94808 pin boundary
 # until the MCP template and locale copy migrate together); ASSET_READ_TOOLS_EXTENDED (13 tools)
-# and _is_asset_server() accept live npm 0.9.0 (paired with @aikdna/kdna-cli@0.47.8) forward-compatibly.
+# and _is_asset_server() accept live npm 0.9.x (0.9.0/0.9.1 paired with @aikdna/kdna-cli@0.47.9) forward-compatibly.
 ASSET_MCP_VERSION = "0.8.11"
 
 # Env var a user can set to point at a local kdna-skills checkout's server bin.

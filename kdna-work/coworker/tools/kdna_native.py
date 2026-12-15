@@ -43,7 +43,7 @@ from typing import Any, Optional
 CLI_PACKAGE = "@aikdna/kdna-cli"
 CORE_PACKAGE = "@aikdna/kdna-core"
 READ_PACKAGE = "@aikdna/kdna-read"
-CLI_VERSION = "0.47.8"
+CLI_VERSION = "0.47.9"
 CORE_VERSION = "0.37.17"
 READ_VERSION = "0.13.11"
 
@@ -52,6 +52,7 @@ READ_VERSION = "0.13.11"
 _PINNED_CLI_COMPANIONS = (CORE_VERSION, READ_VERSION, None)
 # Older installations remain usable only through an explicit source binding.
 _EXPLICIT_CLI_COMPANIONS = {
+    "0.47.8": ("0.37.17", "0.13.11", None),
     "0.47.7": ("0.37.16", "0.13.10", None),
     "0.47.5": ("0.37.15", "0.13.9", None),
     "0.47.2": ("0.37.13", "0.13.7", None),
@@ -2507,3 +2508,294 @@ def source_pack(
     if private_out and result.get("ok"):
         _enforce_private_file_mode(abs_out)
     return result
+
+
+# --------------------------------------------------------------------------- #
+# Trace-first extraction & lint-core delegation (`@aikdna/kdna-cli@0.47.9+`)
+# --------------------------------------------------------------------------- #
+
+_EXTRACT_TRACE_FORMATS = ("json", "human", "kdna", "agents-md", "okf")
+
+_TRACE_HELPER_ALLOWLIST: dict[str, frozenset[str]] = {
+    "./lint-core.js": frozenset(
+        {
+            "runTraceCheck",
+            "classifyStance",
+            "detectExemplarProseContradiction",
+            "normalizeJudgmentForTrace",
+        }
+    ),
+    "./extract-trace.js": frozenset(
+        {
+            "extractGitDiffTraces",
+            "parsePrReviewComments",
+            "parseDocumentRedlines",
+            "ingestPostmortemTraces",
+            "ingestFeedbackTraces",
+            "ingestExtraTraces",
+            "buildTriagePacket",
+            "applyHumanTriageDecisions",
+        }
+    ),
+}
+
+_TRACE_HELPER_RUNNER = """
+const fs = require('node:fs');
+const path = require('node:path');
+const fromCLI = require('node:module').createRequire(path.resolve(process.argv[1]));
+const req = JSON.parse(fs.readFileSync(0, 'utf8'));
+let mod;
+try {
+  mod = fromCLI(req.module);
+} catch (err) {
+  process.stdout.write(JSON.stringify({
+    ok: false,
+    error: 'KDNA_CLI_TRACE_UNSUPPORTED',
+    message: String((err && err.message) || err),
+  }));
+  process.exit(0);
+}
+const fn = mod && mod[req.fn];
+if (typeof fn !== 'function') {
+  process.stdout.write(JSON.stringify({
+    ok: false,
+    error: 'KDNA_CLI_TRACE_UNSUPPORTED',
+    message: `${req.module} does not export ${req.fn}`,
+  }));
+  process.exit(0);
+}
+const value = fn(...(Array.isArray(req.args) ? req.args : []));
+process.stdout.write(JSON.stringify({ ok: true, result: value === undefined ? null : value }));
+"""
+
+
+def extract_trace(
+    *,
+    request: Optional[dict[str, Any] | list[Any]] = None,
+    git_repos: Optional[list[str]] = None,
+    input_paths: Optional[list[str]] = None,
+    pr_comments: Optional[list[str]] = None,
+    redlines: Optional[list[str]] = None,
+    asset_id: Optional[str] = None,
+    title: Optional[str] = None,
+    language: Optional[str] = None,
+    max_judgments: Optional[int] = None,
+    max_commits: Optional[int] = None,
+    since: Optional[str] = None,
+    author: Optional[str] = None,
+    domain: Optional[str] = None,
+    version: Optional[str] = None,
+    summary: Optional[str] = None,
+    now: Optional[str] = None,
+    format: str = "json",
+    output: Optional[str] = None,
+    allow_create: bool = False,
+    confirm_human: bool = False,
+    allow_warnings: bool = False,
+    workspace: Optional[str] = None,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict[str, Any]:
+    """Run ``kdna extract-trace`` through the pinned native CLI (single source of truth)."""
+    if format not in _EXTRACT_TRACE_FORMATS:
+        return {
+            "ok": False,
+            "error": "KDNA_EXTRACT_TRACE_FORMAT_INVALID",
+            "message": f"format must be one of {_EXTRACT_TRACE_FORMATS}, got {format!r}",
+        }
+    argv = ["extract-trace"]
+    stdin_text: Optional[str] = None
+    try:
+        for repo in git_repos or []:
+            argv += ["--git", _abs(workspace, repo)]
+        for path in input_paths or []:
+            argv += ["--input", "-" if path == "-" else _abs(workspace, path)]
+        for path in pr_comments or []:
+            argv += ["--pr-comments", "-" if path == "-" else _abs(workspace, path)]
+        for path in redlines or []:
+            argv += ["--redlines", "-" if path == "-" else _abs(workspace, path)]
+        abs_out = _abs(workspace, output) if output is not None else None
+    except (ValueError, OSError) as exc:
+        return {"ok": False, "error": "KDNA_PATH_INVALID", "message": str(exc)}
+
+    if request is not None:
+        argv += ["--input", "-"]
+        stdin_text = json.dumps(request, ensure_ascii=False)
+
+    for flag, val in (
+        ("--asset-id", asset_id),
+        ("--title", title),
+        ("--language", language),
+        ("--since", since),
+        ("--author", author),
+        ("--domain", domain),
+        ("--version", version),
+        ("--summary", summary),
+        ("--now", now),
+    ):
+        if isinstance(val, str) and val.strip():
+            argv += [flag, val.strip()]
+    if isinstance(max_judgments, int) and not isinstance(max_judgments, bool) and max_judgments > 0:
+        argv += ["--max-judgments", str(max_judgments)]
+    if isinstance(max_commits, int) and not isinstance(max_commits, bool) and max_commits > 0:
+        argv += ["--max-commits", str(max_commits)]
+
+    argv += ["--format", format]
+    if abs_out is not None:
+        argv += ["--output", abs_out]
+    if allow_create is True:
+        argv.append("--allow-create")
+    if confirm_human is True:
+        argv.append("--confirm-human")
+    if allow_warnings is True:
+        argv.append("--allow-warnings")
+
+    private_out = abs_out is not None and _is_private_dir(abs_out)
+    run = _run(
+        argv,
+        stdin_text=stdin_text,
+        umask=0o077 if private_out else None,
+        timeout=timeout,
+    )
+    if run.get("ok") is not True:
+        return run
+
+    stdout = str(run.get("stdout") or "")
+    stderr = str(run.get("stderr") or "")
+    versions = run.get("versions")
+
+    if format in ("json", "kdna"):
+        try:
+            payload = _parse_json(stdout)
+        except KdnaNativeError as exc:
+            combined = f"{stdout}\n{stderr}".lower()
+            if any(tok in combined for tok in ("unknown command", "extract-trace", "unexpected command")):
+                return {
+                    "ok": False,
+                    "error": "KDNA_CLI_TRACE_UNSUPPORTED",
+                    "message": "Bound kdna CLI does not support `extract-trace` (requires >=0.47.9).",
+                    "exit_code": run["exit_code"],
+                    "stderr": stderr,
+                    "versions": versions,
+                }
+            exc.detail.update({"exit_code": run["exit_code"], "stderr": stderr, "versions": versions})
+            return exc.as_dict()
+        if not isinstance(payload, dict):
+            return {
+                "ok": False,
+                "error": "KDNA_CLI_OUTPUT_INVALID",
+                "message": "kdna extract-trace returned non-object JSON",
+                "exit_code": run["exit_code"],
+                "stderr": stderr,
+                "versions": versions,
+            }
+        ok = run["exit_code"] == 0 and payload.get("ok") is not False and payload.get("status") in ("extracted", "saved")
+        if private_out and ok and abs_out is not None:
+            _enforce_private_file_mode(abs_out)
+        return {
+            "ok": ok,
+            "kind": "extract_trace",
+            "format": format,
+            "status": payload.get("status"),
+            "exit_code": run["exit_code"],
+            "result": payload,
+            "stderr": stderr,
+            "stderr_truncated": run["stderr_truncated"],
+            "versions": versions,
+        }
+
+    # Text formats (`human`, `agents-md`, `okf`)
+    if run["exit_code"] != 0:
+        parsed_err: Optional[dict[str, Any]] = None
+        try:
+            maybe = _parse_json(stdout)
+            if isinstance(maybe, dict):
+                parsed_err = maybe
+        except KdnaNativeError:
+            parsed_err = None
+        return {
+            "ok": False,
+            "kind": "extract_trace",
+            "format": format,
+            "exit_code": run["exit_code"],
+            "result": parsed_err,
+            "content": stdout,
+            "stderr": stderr,
+            "stderr_truncated": run["stderr_truncated"],
+            "versions": versions,
+        }
+    return {
+        "ok": True,
+        "kind": "extract_trace",
+        "format": format,
+        "exit_code": run["exit_code"],
+        "content": stdout,
+        "stderr": stderr,
+        "stderr_truncated": run["stderr_truncated"],
+        "versions": versions,
+    }
+
+
+def invoke_cli_trace_helper(
+    module_rel: str,
+    fn_name: str,
+    args: list[Any],
+    *,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict[str, Any]:
+    """Invoke an allowlisted pure function from the bound CLI's ``lint-core.js`` or ``extract-trace.js``."""
+    allowed_fns = _TRACE_HELPER_ALLOWLIST.get(module_rel)
+    if allowed_fns is None or fn_name not in allowed_fns:
+        return {
+            "ok": False,
+            "error": "KDNA_CLI_HELPER_NOT_ALLOWED",
+            "message": f"Disallowed CLI helper target: {module_rel}:{fn_name}",
+        }
+    try:
+        binding = resolve_cli()
+    except KdnaNativeError as exc:
+        return exc.as_dict()
+    versions = binding_versions(binding)
+    payload_in = json.dumps({"module": module_rel, "fn": fn_name, "args": args}, ensure_ascii=False)
+    try:
+        proc = subprocess.run(
+            [binding["node"], "-e", _TRACE_HELPER_RUNNER, binding["js"]],
+            input=payload_in,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="strict",
+            env=_cli_env(),
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "KDNA_CLI_TIMEOUT", "message": f"CLI helper timed out after {timeout}s", "versions": versions}
+    except (OSError, UnicodeError) as exc:
+        return {"ok": False, "error": "KDNA_CLI_EXEC_FAILED", "message": str(exc), "versions": versions}
+
+    stdout = proc.stdout or ""
+    stderr = proc.stderr or ""
+    if len(stdout.encode("utf-8")) > MAX_JSON_BYTES:
+        return {"ok": False, "error": "KDNA_CLI_OUTPUT_LIMIT", "message": "CLI helper output exceeded byte limit", "versions": versions}
+    if proc.returncode != 0:
+        return {
+            "ok": False,
+            "error": "KDNA_CLI_HELPER_FAILED",
+            "message": (stderr or stdout or f"exit {proc.returncode}")[:400],
+            "exit_code": proc.returncode,
+            "versions": versions,
+        }
+    try:
+        decoded = _parse_json(stdout)
+    except KdnaNativeError as exc:
+        exc.detail.update({"exit_code": proc.returncode, "stderr": stderr[:400], "versions": versions})
+        return exc.as_dict()
+    if not isinstance(decoded, dict):
+        return {"ok": False, "error": "KDNA_CLI_OUTPUT_INVALID", "message": "CLI helper returned non-object JSON", "versions": versions}
+    if decoded.get("ok") is not True:
+        return {
+            "ok": False,
+            "error": str(decoded.get("error") or "KDNA_CLI_TRACE_UNSUPPORTED"),
+            "message": str(decoded.get("message") or "Bound CLI does not support native trace helper"),
+            "versions": versions,
+        }
+    return {"ok": True, "result": decoded.get("result"), "versions": versions}

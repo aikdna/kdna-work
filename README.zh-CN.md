@@ -101,7 +101,7 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 - **Soul KDNA 与「判断洞察」闭环**。当你打回空泛的 AI 草稿、调整语气分寸或反复修订真实成果时，KDNA Work 会从这些日常摩擦与修改里打捞你真实呈现出的选择、品味变化与停手边界，整理成候选洞察，而不会在后台静默改写你的判断文件。所有变更在执行期保持只读，直到你通过人工审阅的 `kdna diff` 亲手决定保留、修订或舍弃。
 - **项目协作**。超级助手与项目负责人启动项目，由负责人向专员和复核成员派单。成员会话显示收发消息和可展开的执行过程。项目面板汇集团队分工、进展和成果。
 - **本地工具、聊天频道与检查点**。处理文件、运行获准的命令、安排定时任务、接入免公网 IP 的双向聊天频道（飞书/Lark、Telegram、Slack、邮件），并通过逐轮检查点回看或撤销工作区变更。 [操作风险规则](kdna-work/coworker/risk.py) · [任务工作树隔离](docs/task-worktree-isolation-1.md)
-- **桌面运行时和 MCP**。`v0.2.0` 桌面版随附基于 Node.js 22 LTS 的 KDNA Core `0.37.15`、Read `0.13.9` 和 CLI `0.47.5`（与 npm `latest` `0.47.7` 完全兼容 Container `0.6.0`）。可选的 KDNA MCP `0.8.11` 独立安装，由操作者指定允许读取的资产。 [MCP 配置](docs/CONFIGURATION.md#4-mcp-servers-mcpjson)
+- **桌面运行时和 MCP**。`v0.2.0` 桌面版随附基于 Node.js 22 LTS 的 KDNA Core `0.37.15`、Read `0.13.9` 和 CLI `0.47.5`（与当前 CLI `0.47.9`、Core `0.37.17`、Read `0.13.11` 完全兼容 Container `0.6.0`）。可选的 KDNA MCP `0.9.1`（兼容 `0.8.11+`）独立安装，由操作者指定允许读取的资产。 [MCP 配置](docs/CONFIGURATION.md#4-mcp-servers-mcpjson)
 - **开源发行版**。随附的 `product.json` 默认关闭云端账号登录（`cloudIdentity.enabled: false`）。可选的产品配置和开放的 Companion Edge 协议支持独立部署。 [Companion Edge 协议](docs/protocols/companion-edge.md)
 
 ---
@@ -110,7 +110,7 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 
 | 产品 | 仓库 / 获取渠道 | 许可 | 账号与模型边界 | 适用场景 |
 | :--- | :--- | :--- | :--- | :--- |
-| **协议、CLI、Skills 与 MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | 永久免账号（100% 本地） | Container `0.6.0` 开放规范、CLI（`0.47.7`）、Skills、MCP（`0.8.11`）、白皮书 `v2.1.0` 与官方示范资产 |
+| **协议、CLI、Skills 与 MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | 永久免账号（100% 本地） | Container `0.6.0` 开放规范、CLI（`0.47.9`）、Skills、MCP（`0.9.1`）、白皮书 `2.2.0` 与官方示范资产 |
 | **KDNA Hub 与 Homebrew Tap** | [`kdnahub.com/zh/`](https://kdnahub.com/zh/)（[`aikdna/kdna-hub`](https://github.com/aikdna/kdna-hub)）· [`aikdna/homebrew-tap`](https://github.com/aikdna/homebrew-tap) | 公开目录 / Apache-2.0 | 永久免账号 | 公共 `.kdna` 判断资产索引目录与 macOS Homebrew Cask 官方分发源 |
 | **KDNA Reader** | [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) | 免费 macOS 二进制 | 本地阅读零登录 | 原生 `.kdna` 阅读与 3D 双螺旋检视 |
 | **KDNA Work** *（本仓）* | [`aikdna/kdna-work`](https://github.com/aikdna/kdna-work) | **Apache-2.0** | **自带模型** · 单机免登录；可选 `AIKDNA ID` 用于权限控制与跨设备共享 | 全开源本地桌面 AI 工作站：真实文件交付、Soul KDNA 与判断洞察、聊天频道、`.kdna` 创作工坊与内嵌 3D 阅读器 |
