@@ -12,19 +12,22 @@ Covers:
    ZERO `critical: true`, ZERO experimental carriers): contrastive before/after
    samples emitted via native `judgment.example` -> compiled `payload.examples[]`,
    and unresolved open tensions isolated cleanly in `authoring_notes` + Stage A/B
-   human triage — compiled and roundtripped with pinned CLI `0.47.8`.
+   human triage — distilled, linted, compiled, and roundtripped with native CLI `0.47.9`
+   (`kdna extract-trace` + `kdna lint --trace-check` as single source of truth).
 4. 100% Human-Sovereign Stage A/B triage (`human_only`, `auto_apply_allowed: False`)
    with strict fail-closed `confirmed_by_human is True` gating on triage & compile.
 5. Pre-compile trace-check negative suite (fail-closed): prose-vs-example
    contradiction, degenerate before/after pair, short/placeholder contrast note,
    unbraked platitude warning, forbidden `critical: true` / experimental extensions,
-   open-question isolation from `relationships[]`, and CLI `lint --trace-check`
-   honest fallback + direct passthrough.
+   open-question isolation from `relationships[]`, native CLI `lint --trace-check`,
+   `agents-md` / `okf` exports, and honest `CODE_CLI_TRACE_CHECK_UNSUPPORTED`
+   reporting on legacy `0.47.8` companions.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -69,8 +72,10 @@ PINNED_CLI_JS = (
 
 @pytest.fixture(autouse=True)
 def _bind_pinned_cli(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert PINNED_CLI_JS.is_file(), f"pinned CLI 0.47.8 missing at {PINNED_CLI_JS}"
-    monkeypatch.setenv(kdna_native.ENV_CLI_JS, str(PINNED_CLI_JS))
+    configured = os.environ.get(kdna_native.ENV_CLI_JS)
+    cli = Path(configured).expanduser() if configured else PINNED_CLI_JS
+    assert cli.is_file(), f"pinned CLI missing at {cli}"
+    monkeypatch.setenv(kdna_native.ENV_CLI_JS, str(cli.resolve()))
 
 
 def _git_env() -> dict[str, str]:
@@ -183,11 +188,11 @@ def test_modular_package_boundaries_and_facade_parity() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# 1. End-to-End: Real Git Diff + PR + Redlines + Feedback -> Pinned CLI 0.47.8
+# 1. End-to-End: Real Git Diff + PR + Redlines + Feedback -> Native CLI 0.47.9
 # --------------------------------------------------------------------------- #
 
 
-def test_e2e_pure_060_crystallize_triage_and_compile_with_pinned_cli_0478(tmp_path: Path) -> None:
+def test_e2e_pure_060_crystallize_triage_and_compile_with_native_cli_0479(tmp_path: Path) -> None:
     repo = tmp_path / "sample-repo"
     _init_sample_git_repo(repo)
 
@@ -447,15 +452,15 @@ def test_e2e_pure_060_crystallize_triage_and_compile_with_pinned_cli_0478(tmp_pa
     assert payload_check["warning_count"] == 0
     assert payload_check["example_count"] == len(with_examples)
 
-    # Pinned CLI 0.47.8 honestly degrades `--trace-check` to `local_fallback` while running native `kdna lint`
+    # Native CLI 0.47.9 directly executes `kdna lint --trace-check` (single source of truth)
     cli_tc = compiled["cli_trace_check"]
     assert cli_tc is not None
-    assert cli_tc["cli_supported"] is False
-    assert cli_tc["source"] == "local_fallback"
-    assert cli_tc["code"] == CODE_CLI_TRACE_CHECK_UNSUPPORTED
+    assert cli_tc["cli_supported"] is True, cli_tc
+    assert cli_tc["source"] == "cli"
     assert cli_tc["ok"] is True
-    assert isinstance(cli_tc.get("cli_lint"), dict)
     assert cli_tc["trace_check"]["example_count"] == len(with_examples)
+    assert cli_tc["versions"]["cli_version"] == kdna_native.CLI_VERSION
+    assert res["versions"]["cli_version"] == kdna_native.CLI_VERSION
 
 
 def test_git_diff_extraction_passes_fsmonitor_false_and_preserves_corpus_api(
@@ -714,7 +719,7 @@ def test_cli_trace_check_passthrough_when_cli_supports_flag(monkeypatch: pytest.
     assert res["action_authorized"] is False
 
 
-def test_zh_crystallize_and_compile_roundtrip_with_pinned_cli_0478(tmp_path: Path) -> None:
+def test_zh_crystallize_and_compile_roundtrip_with_native_cli_0479(tmp_path: Path) -> None:
     res = crystallize_traces_to_draft(
         document_redlines=[
             {
@@ -747,5 +752,91 @@ def test_zh_crystallize_and_compile_roundtrip_with_pinned_cli_0478(tmp_path: Pat
     assert compiled["ok"] is True, compiled
     assert compiled["validate_system"]["ok"] is True
     assert compiled["cli_trace_check"]["ok"] is True
+    assert compiled["cli_trace_check"]["cli_supported"] is True
+    assert compiled["cli_trace_check"]["source"] == "cli"
     assert compiled["cli_trace_check"]["trace_check"]["example_count"] == 1
+
+
+def test_single_source_of_truth_no_duplicated_python_stance_regexes() -> None:
+    """Verify duplicated bilingual stance/contradiction regexes were deleted from Python."""
+    pkg_dir = Path(pkg.__file__).resolve().parent
+    lint_src = (pkg_dir / "lint_bridge.py").read_text(encoding="utf-8")
+    for forbidden_symbol in (
+        "_NEGATED_ALLOW_RE",
+        "_NEGATED_PROTECT_RE",
+        "_PROHIBIT_RE",
+        "_ALLOW_RE",
+        "_OPPOSING_CONCEPT_PAIRS",
+        "_EXPLICIT_BRAKE_SIGNAL_RE",
+        "_LOCAL_NEGATION_WINDOW_RE",
+        "_QUOTED_LITERAL_RE",
+    ):
+        assert forbidden_symbol not in lint_src, f"Duplicated regex {forbidden_symbol} still in lint_bridge.py"
+
+    # Direct stance & contradiction helpers delegate cleanly to native CLI 0.47.9 lint-core
+    assert pkg.classify_stance("Never log plaintext tokens in production.")["polarity"] == "prohibit"
+    assert pkg.classify_stance("Allow unredacted plaintext debug logs.")["polarity"] == "allow"
+    contra = pkg.detect_exemplar_prose_contradiction(
+        {"accepted_after": "Allow plaintext unredacted email logging."},
+        {"id": "j:1", "statement": "Never log plaintext email addresses.", "boundaries": [], "misuse": []},
+    )
+    assert isinstance(contra, dict) and contra["reason"] == "parent_statement_polarity_contradiction"
+
+
+def test_native_extract_trace_exports_agents_md_and_okf() -> None:
+    req = {
+        "asset_id": "export-smoke",
+        "title": "Export Smoke Guardrails",
+        "language": "en",
+        "now": "2026-12-14T12:00:00Z",
+        "document_redlines": [
+            {
+                "id": "rl-export-1",
+                "path": "docs/logging.md",
+                "rejected_before": "print(user_email, token)",
+                "accepted_after": "logger.info('login ok', extra={'user_ref': redact_hash(user_id)})",
+                "contrast_note": "Never emit raw PII or bearer tokens in application logs.",
+                "boundaries": "Applies to production telemetry; synthetic local unit-test mocks excluded.",
+            }
+        ],
+    }
+    agents_md = kdna_native.extract_trace(request=req, format="agents-md")
+    assert agents_md["ok"] is True, agents_md
+    assert "## Guardrails" in agents_md["content"]
+    assert "## Contrastive Before/After Examples" in agents_md["content"]
+    assert agents_md["versions"]["cli_version"] == kdna_native.CLI_VERSION
+
+    okf = kdna_native.extract_trace(request=req, format="okf")
+    assert okf["ok"] is True, okf
+    assert 'okf_version: "0.3"' in okf["content"]
+    assert "human_review_required: true" in okf["content"]
+
+
+def test_legacy_cli_without_trace_check_reports_unsupported_honestly(monkeypatch: pytest.MonkeyPatch) -> None:
+    draft = _minimal_clean_draft()
+
+    def _fake_legacy_run(argv: list[str], **_kwargs: Any) -> dict[str, Any]:
+        if "--trace-check" in argv:
+            return {
+                "ok": True,
+                "exit_code": 2,
+                "stdout": "",
+                "stderr": "Unknown option: --trace-check",
+                "versions": {"cli_version": "0.47.8"},
+            }
+        return {
+            "ok": True,
+            "exit_code": 0,
+            "stdout": json.dumps({"format": "kdna.lint/1", "status": "clean", "errors": []}),
+            "stderr": "",
+            "versions": {"cli_version": "0.47.8"},
+        }
+
+    monkeypatch.setattr(kdna_native, "_run", _fake_legacy_run)
+    res = run_cli_trace_check(draft, allow_read=True)
+    assert res["ok"] is False
+    assert res["cli_supported"] is False
+    assert res["code"] == CODE_CLI_TRACE_CHECK_UNSUPPORTED
+    assert isinstance(res.get("cli_lint"), dict)
+    assert res["action_authorized"] is False
 
