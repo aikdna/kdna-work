@@ -5,6 +5,25 @@ All notable changes to KDNA Work will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] Preview
+
+### Added
+
+- **Locked KDNA Native Runtime (`@aikdna/kdna-cli@0.47.11` / `Core 0.37.17` / `Read 0.13.11`) & Compact MCP `0.9.3`**:
+  - Upgraded the pinned native KDNA toolchain to `@aikdna/kdna-cli@0.47.11` (including single-step `kdna read --all` for small assets, `kdna extract-trace`, `kdna lint --trace-check`, `kdna resolve --lock`, and OS keychain/command password sources) while keeping companion compatibility for `0.47.8`–`0.47.10`.
+  - Updated the built-in MCP client allowlist and template to support the compact 4-tool `@aikdna/kdna-mcp-server@0.9.3` surface (`kdna.catalog`, `kdna.read`, `kdna.diff`, `kdna.propose`) alongside existing tool aliases.
+  - Delegated trace-first taste crystallization directly to native `kdna extract-trace`, removing duplicated Python extraction logic and keeping pure Container `0.6.0` output aligned with the CLI.
+- **Bundled Bilingual AIKDNA Whitepaper `2.2.1` & Unified `16 MiB` `.kdna` Limit**:
+  - Updated the offline bundled bilingual AIKDNA Whitepaper samples (`zh-CN` and `en`) to `2.2.1` (Container `0.6.0`, 44 judgments, 7 conflict brakes).
+  - Raised the desktop `.kdna` file-open ceiling from `8 MiB` to `16 MiB` to match the unified cross-client Container `0.6.0` limit.
+
+### Fixed
+
+- **Selective Read, Onboarding & Benchmark Integrity**:
+  - Wired Container `0.6.0` selective catalog-to-exact-selection reading with clean abstention on zero catalog overlap and neutralized blind-judge rubrics.
+  - Resolved zero-key / zero-Ollama welcome onboarding skip flow so local-first browsing and setup work smoothly without an account or cloud heartbeat.
+  - Removed retired LAN companion references from public documentation and synchronized published tool versions across docs and templates.
+
 ## [0.2.0] Preview
 
 ### Added
