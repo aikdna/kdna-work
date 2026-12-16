@@ -4,7 +4,7 @@
 export const PROTECTED_READ_TUPLE=Object.freeze({container:'0.5.0',payload_profile:'kdna.payload.judgment',payload_version:'0.5.1',core:'kdna.core/0.8.2',ir:'kdna.canonical-ir/0.6.1',runtime:'kdna.runtime-capsule/0.3.1',plan:'kdna.consumption-plan/0.3.1',host:'kdna.agent-host/0.3.1',trace:'kdna.judgment-trace/0.3.1',read:'kdna.read/0.6.4'});
 export const PROTECTED_READ_TUPLE_06=Object.freeze({container:'0.6.0',payload_profile:'kdna.payload.judgment',payload_version:'0.5.1',core:'kdna.core/0.8.2',ir:'kdna.canonical-ir/0.6.1',runtime:'kdna.runtime-capsule/0.3.1',plan:'kdna.consumption-plan/0.3.1',host:'kdna.agent-host/0.3.1',trace:'kdna.judgment-trace/0.3.1',read:'kdna.read/0.7.0-candidate'});
 const SUPPORTED_PROTECTED_TUPLES=Object.freeze([PROTECTED_READ_TUPLE,PROTECTED_READ_TUPLE_06]);
-const defaults=Object.freeze({fileBytes:8*1024*1024,readBudgetBytes:4*1024*1024,controlBudgetBytes:4096,permissionMs:24*60*60*1000});
+const defaults=Object.freeze({fileBytes:16*1024*1024,readBudgetBytes:4*1024*1024,controlBudgetBytes:4096,permissionMs:24*60*60*1000});
 const MAX_PERMISSION_MS=7*24*60*60*1000;
 const requiredSdk=['admitProtectedBrowser','admitProtectedPayloadRequestJson','createProtectedPayloadReadAuthorityJson','admitProtectedSectionBrowser','inspectProtectedPayloadSnapshot','bindProtectedPayloadRequest','disposeProtectedSectionOperation','createTrustedProtectedPayloadHostJson','readProtectedSectionBrowser','commitProtectedSectionTransport'];
 const control=code=>({channel:'host_control',code});

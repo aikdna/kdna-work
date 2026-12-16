@@ -1,7 +1,7 @@
 // This module is packaged beside the pinned public Read bundle.
-import {createPublicReadSource} from './read-source.mjs';
+import {createPublicReadSource,PUBLIC_READ_POLICY} from './read-source.mjs';
 
-const source=createPublicReadSource();
+const source=createPublicReadSource({policy:{fileBytes:PUBLIC_READ_POLICY.fileBytes}});
 const operations=new Map();
 const methods=new Set(['open','openUnlocked','catalog','select','readAsset','expand','exportOriginal','close','dispose','readSpecimenProfiles']);
 

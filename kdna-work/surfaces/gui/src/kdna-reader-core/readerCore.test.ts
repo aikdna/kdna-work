@@ -5,7 +5,9 @@ import { inflateRawSync } from "node:zlib";
 import { aeskw, gcm } from "@noble/ciphers/aes";
 import { scryptAsync } from "@noble/hashes/scrypt.js";
 import { describe, expect, it } from "vitest";
-import { createPublicReadSource } from "./read-source.mjs";
+import { PUBLIC_READ_POLICY, createPublicReadHost, createPublicReadSource } from "./read-source.mjs";
+import { createProtectedReadHost } from "./protected-read-host.mjs";
+import { MAX_KDNA_DROP_BYTES } from "../openFile";
 import {
   VIEW_STYLE_CATALOG,
   VIEW_STYLE_PROFILES,
@@ -1072,7 +1074,7 @@ describe("dual ReadSource isomorphism (BrowserWorkerReadSource vs WorkKeychainSi
       ]);
       return {
         kind: "public-read",
-        policy: { fileBytes: 8 * 1024 * 1024, readBudgetBytes: 4 * 1024 * 1024 },
+        policy: { fileBytes: 16 * 1024 * 1024, readBudgetBytes: 4 * 1024 * 1024 },
         async open(file) {
           currentAsset = assetView(
             fx.wholeEnvelope,
@@ -1681,5 +1683,96 @@ describe("Container 0.6.0 STORED and RFC-0024 Tier-1 compressed reader parity", 
     expect(tier1Semantics.judgments.due.statement).toBe(
       "A loan due on a closed day may be returned on the next open day.",
     );
+  });
+});
+
+describe("16 MiB unified embedded reader file-size ceiling", () => {
+  const SIXTEEN_MIB = 16 * 1024 * 1024;
+
+  it("aligns PUBLIC_READ_POLICY, public/protected read hosts, and openFile cap on 16 MiB", () => {
+    expect(MAX_KDNA_DROP_BYTES).toBe(SIXTEEN_MIB);
+    expect(PUBLIC_READ_POLICY.fileBytes).toBe(SIXTEEN_MIB);
+    expect(createPublicReadHost().policy.fileBytes).toBe(SIXTEEN_MIB);
+    expect(createProtectedReadHost({ sdk: null }).policy.fileBytes).toBe(SIXTEEN_MIB);
+    expect(createPublicReadSource().policy.fileBytes).toBe(SIXTEEN_MIB);
+  });
+
+  it("passes > 8 MiB files through BrowserWorkerReadSource pre-check and rejects > 16 MiB fail-closed", async () => {
+    let innerCalledBytes = 0;
+    const stubInner: ReaderSource<{ name: string; bytes: Uint8Array }> = {
+      kind: "public-read",
+      policy: { fileBytes: SIXTEEN_MIB, readBudgetBytes: 4 * 1024 * 1024 },
+      async open(file) {
+        innerCalledBytes = file.bytes.length;
+        return { status: "failed", error: { code: "stub-reached" } };
+      },
+      async catalog() {
+        return { status: "failed", error: { code: "stub" } };
+      },
+      async select() {
+        return { status: "failed", error: { code: "stub" } };
+      },
+      async readAsset() {
+        return { status: "failed", error: { code: "stub" } };
+      },
+      async expand() {
+        return { status: "failed", error: { code: "stub" } };
+      },
+      async exportOriginal() {
+        return { status: "failed", error: { code: "stub" } };
+      },
+      async close() {
+        return { status: "available", data: null };
+      },
+      async dispose() {},
+    };
+
+    const source = new BrowserWorkerReadSource({
+      policy: { fileBytes: MAX_KDNA_DROP_BYTES },
+      innerSource: stubInner,
+    });
+    expect(source.policy.fileBytes).toBe(SIXTEEN_MIB);
+
+    const nineMiB = new Uint8Array(9 * 1024 * 1024);
+    const overEight = await source.open({ kind: "bytes", name: "large.kdna", bytes: nineMiB });
+    expect(overEight.status).toBe("failed");
+    if (overEight.status === "failed") {
+      expect(overEight.error?.code).toBe("stub-reached");
+    }
+    expect(innerCalledBytes).toBe(9 * 1024 * 1024);
+
+    const overSixteen = await source.open({
+      kind: "bytes",
+      name: "too-large.kdna",
+      bytes: new Uint8Array(SIXTEEN_MIB + 1),
+    });
+    expect(overSixteen.status).toBe("failed");
+    if (overSixteen.status === "failed") {
+      expect(overSixteen.error?.code).toBe("reader.file-size-or-type");
+    }
+  });
+
+  it("aligns public-read-worker policy binding and i18n limit strings on 16 MiB", () => {
+    const coreDir = path.dirname(fileURLToPath(import.meta.url));
+    const workerSource = fs.readFileSync(path.resolve(coreDir, "public-read-worker.mjs"), "utf8");
+    expect(workerSource).toContain("PUBLIC_READ_POLICY");
+    expect(workerSource).toContain("fileBytes:PUBLIC_READ_POLICY.fileBytes");
+
+    const hostSource = fs.readFileSync(
+      path.resolve(coreDir, "../components/KdnaEmbeddedReader/KdnaReaderHost.tsx"),
+      "utf8",
+    );
+    expect(hostSource).toContain("policy: { fileBytes: MAX_KDNA_DROP_BYTES }");
+
+    const prevLang = getLanguage();
+    try {
+      setLanguage("en");
+      expect(t("文件超过 16 MiB 读取限制。")).toBe("The file exceeds the 16 MiB reading limit.");
+      expect(
+        t("未取得可读取的文件内容：文件可能为空或超过本阅读器的大小限制。请选择大小符合限制的非空 .kdna 文件。"),
+      ).toContain("16 MiB max");
+    } finally {
+      setLanguage(prevLang);
+    }
   });
 });

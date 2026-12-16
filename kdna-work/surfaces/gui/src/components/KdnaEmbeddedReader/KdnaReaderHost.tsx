@@ -34,6 +34,7 @@ import {
   type WorkKeychainOpenTarget,
 } from "../../kdna-reader-core";
 import { getSidecarReadConnection } from "../../api";
+import { MAX_KDNA_DROP_BYTES } from "../../openFile";
 import {
   decodeBase64ToBytes,
   isTauri,
@@ -316,6 +317,7 @@ export function KdnaReaderHost({
     }
     return createBrowserWorkerReadSource({
       ...connection,
+      policy: { fileBytes: MAX_KDNA_DROP_BYTES },
       readClaimedBytes: async (selectionId) => {
         const claimed = await readClaimedKdnaBytes(selectionId);
         if (!claimed) throw new Error("reader.native-operation-failed");

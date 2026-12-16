@@ -81,6 +81,10 @@
     "work-aikdna-id-branding": {
       "summary": "Replace retired 'KDNA ID' branding with 'AIKDNA ID' in i18n.mjs per workspace branding contract.",
       "upstreamFeedback": true
+    },
+    "work-16mib-file-ceiling": {
+      "summary": "Align embedded Reader JS file-size ceiling with desktop Rust 16 MiB limit across read-host.mjs, protected-read-host.mjs, public-read-worker.mjs, and i18n.mjs.",
+      "upstreamFeedback": true
     }
   },
   "files": [
@@ -177,20 +181,24 @@
     {
       "localPath": "read-host.mjs",
       "upstreamPath": "src/public-read/read-host.mjs",
-      "mode": "verbatim",
+      "mode": "patched",
       "upstreamSha256": "70d05190389d8ae3bc0afae75297e2f28cc4ced49b425c5eb27397d8f3df67ed",
-      "localSha256": "70d05190389d8ae3bc0afae75297e2f28cc4ced49b425c5eb27397d8f3df67ed",
-      "bytes": 7038,
-      "patches": []
+      "localSha256": "9a211ce562272e386e2abb0c9702ed37aa54c35e89c26e7a98fdd82a48181b44",
+      "bytes": 7039,
+      "patches": [
+        "work-16mib-file-ceiling"
+      ]
     },
     {
       "localPath": "protected-read-host.mjs",
       "upstreamPath": "src/public-read/protected-read-host.mjs",
-      "mode": "verbatim",
+      "mode": "patched",
       "upstreamSha256": "a5fed0f66fdc61d7f4f1d57d74b6ad5cab7fe581418b5727fb41d232eee0b948",
-      "localSha256": "a5fed0f66fdc61d7f4f1d57d74b6ad5cab7fe581418b5727fb41d232eee0b948",
-      "bytes": 11384,
-      "patches": []
+      "localSha256": "968ef82d406e70b405d2e2672e3be1054eadbf6d59af23425affb976232dfdd1",
+      "bytes": 11385,
+      "patches": [
+        "work-16mib-file-ceiling"
+      ]
     },
     {
       "localPath": "read-source.mjs",
@@ -208,10 +216,11 @@
       "upstreamPath": "shells/tauri/src/public-read-worker.mjs",
       "mode": "patched",
       "upstreamSha256": "79ecb407d3628e6fe19c16e7a56866b3efb7db28f4639f8c6c8cde924d1f81d9",
-      "localSha256": "321ed5980c8b2eb3980fae59705f3bb5fe62772c23249b0a71f1c031cb63f920",
-      "bytes": 2986,
+      "localSha256": "eee0f669c5f855ce840b9a8dbdd7b28405352f55ad86d34954c5b22559b88115",
+      "bytes": 3054,
       "patches": [
-        "work-worker-source-import"
+        "work-worker-source-import",
+        "work-16mib-file-ceiling"
       ]
     },
     {
@@ -275,11 +284,12 @@
       "upstreamPath": "src/renderer/i18n.mjs",
       "mode": "patched",
       "upstreamSha256": "3a414db02bcb545504184cc23dd156ada0c646f48aa49a2222fada6b6babcf21",
-      "localSha256": "6d3c0b392f8ea36e9cf7b47747ade8e9ce93748e673fb44c51e44aa9181de4b9",
-      "bytes": 130694,
+      "localSha256": "868c896c3cd8bb6e698dc1d04f90ac00df99fbbb9134db771488565a5d5fbe3d",
+      "bytes": 130701,
       "patches": [
         "work-language-bridge",
-        "work-aikdna-id-branding"
+        "work-aikdna-id-branding",
+        "work-16mib-file-ceiling"
       ]
     },
     {

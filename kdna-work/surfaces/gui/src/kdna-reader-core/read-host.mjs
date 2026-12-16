@@ -5,7 +5,7 @@ import {createTrustedHostReadProviderJson,readRetainedSection} from '@aikdna/kdn
 // Exact public tuple of the pinned section-byte SDK, not an inferred file version.
 export const PUBLIC_READ_TUPLE=Object.freeze({container:'0.6.0',payload_profile:'kdna.payload.judgment',payload_version:'0.5.1',core:'kdna.core/0.8.2',ir:'kdna.canonical-ir/0.6.1',runtime:'kdna.runtime-capsule/0.3.1',plan:'kdna.consumption-plan/0.3.1',host:'kdna.agent-host/0.3.1',trace:'kdna.judgment-trace/0.3.1',read:'kdna.read/0.7.0-candidate'});
 // Reader policy, not protocol defaults. No judgment-count limit is imposed.
-export const PUBLIC_READ_POLICY=Object.freeze({fileBytes:8*1024*1024,readBudgetBytes:4*1024*1024,controlBudgetBytes:4096,permissionMs:24*60*60*1000});
+export const PUBLIC_READ_POLICY=Object.freeze({fileBytes:16*1024*1024,readBudgetBytes:4*1024*1024,controlBudgetBytes:4096,permissionMs:24*60*60*1000});
 const MAX_PERMISSION_MS=7*24*60*60*1000;
 const control=code=>({channel:'host_control',code});
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),byte=>byte.toString(16).padStart(2,'0')).join('');

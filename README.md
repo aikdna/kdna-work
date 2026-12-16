@@ -1,7 +1,7 @@
 <div align="center">
   <img src="brand/svg-sources/kdnawork-logo-full.svg" width="64" height="64" alt="KDNA Work" />
   <h1>KDNA Work</h1>
-  <p><strong>Apache-2.0, local-first, zero-login AI desktop workstation (BYO-LLM &amp; Ollama) for distilling, mounting, and reusing portable <a href="https://github.com/aikdna/kdna"><code>.kdna</code></a> judgment files across models.</strong></p>
+  <p><strong>Apache-2.0, local-first, zero-login AI desktop workstation (BYO-LLM &amp; Ollama) for forging, mounting, and reusing portable <a href="https://github.com/aikdna/kdna"><code>.kdna</code></a> judgment files across models.</strong></p>
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
     <a href="https://github.com/aikdna/kdna"><img src="https://img.shields.io/badge/Protocol-aikdna%2Fkdna%20(0.6.0)-1f6feb.svg" alt="Protocol: aikdna/kdna (Container 0.6.0)" /></a>
@@ -25,7 +25,7 @@ brew tap aikdna/tap && brew install --cask kdna-work
   <sub>Real <code>KDNA Work v0.2.0</code> capture (12s loop, Local Mode, zero login): mounting <code>code-review-system v1.0.2</code> locally → Judgment Library → Creation Studio.</sub>
 </p>
 
-Open a local folder and start a task with your own API key or local **Ollama** (zero cloud heartbeat, no account required). As you work, distill and evolve your own choices, taste, and stop-boundaries into a portable [`.kdna`](https://github.com/aikdna/kdna) judgment file—or attach public `.kdna` standards from [KDNA Hub](https://kdnahub.com). KDNA Work selectively loads the relevant judgments, conditions, and limits into each task and lets you trace every decision back to its source.
+Open a local folder and start a task with your own API key or local **Ollama** (zero cloud heartbeat, no account required). As you work, forge and evolve your own choices, taste, and stop-boundaries into a portable [`.kdna`](https://github.com/aikdna/kdna) judgment file—or attach public `.kdna` standards from [KDNA Hub](https://kdnahub.com). KDNA Work selectively loads the relevant judgments, conditions, and limits into each task and lets you trace every decision back to its source.
 
 ---
 
@@ -89,7 +89,7 @@ Pick two judgments from the public Code Review System and trace their sources. T
 
 KDNA Work keeps model-assisted tasks, local files, and project conversations in one workspace.
 
-1. **Your Own Choices, Taste & Boundaries—With Provenance**: Distill and evolve your own choices, taste, and stop-boundaries from real work into a portable [`.kdna`](https://github.com/aikdna/kdna) judgment work (Container `0.6.0`), and optionally attach others' `.kdna` standards when shared rules help. Inspect *which* judgment, condition, or limit shaped a specific paragraph, recommendation, or calculation. No `.kdna` is required to begin—open a local folder, start a task, and let your standards take shape through real work.
+1. **Your Own Choices, Taste & Boundaries—With Provenance**: Forge and evolve your own choices, taste, and stop-boundaries from real work into a portable [`.kdna`](https://github.com/aikdna/kdna) judgment work (Container `0.6.0`), and optionally attach others' `.kdna` standards when shared rules help. Inspect *which* judgment, condition, or limit shaped a specific paragraph, recommendation, or calculation. No `.kdna` is required to begin—open a local folder, start a task, and let your standards take shape through real work.
 2. **Local-First, Account-Free, Bring Your Own Model**. KDNA Work stores sessions, settings, and work on your computer. Connect a supported cloud model or use **Ollama** for on-device inference. Connected services use the network when called.
 3. **Real Deliverables & Defense-in-Depth Safety**: Produces and edits real **Word (`.docx`)**, **Excel (`.xlsx` with preserved formulas & formatting)**, PowerPoint (`.pptx`), code, and project folders — backed by turn checkpoints & undo, an explicit approval ladder, hard-floor command guards, optional container execution, and git worktree task isolation.
 
