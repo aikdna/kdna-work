@@ -159,7 +159,7 @@ def _ablate_web_research_concurrency() -> dict[str, Any]:
 
 def _ablate_named_title_false_positives() -> dict[str, Any]:
     samples = [
-        "本报告依据《KDNA 协议白皮书 2.1.0》的核心判断编写，明确给出边界与引用核验。",
+        "本报告依据《KDNA 协议白皮书 2.2.1》的核心判断编写，明确给出边界与引用核验。",
         "详见《生产发布与故障处置门禁规范》中的 j:no-unverified-prod-push 条款。",
         "审计依据《企业采购与预算风控审计准则》与《Q4 基础设施采购审计报告》交叉复核。",
         "请参考《跨端消费行为契约》与《软件发布合规指南》完成上线前最终审批。",

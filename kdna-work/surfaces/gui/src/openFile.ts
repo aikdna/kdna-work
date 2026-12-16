@@ -10,7 +10,7 @@
 import type { ClaimedKdnaFile } from "./tauri";
 import { resolveTauriListen } from "./tauriBridge";
 
-export const MAX_KDNA_DROP_BYTES = 8 * 1024 * 1024;
+export const MAX_KDNA_DROP_BYTES = 16 * 1024 * 1024;
 
 export function listenPendingOpenKdna(handler: (files: ClaimedKdnaFile[]) => void): () => void {
   const listen = resolveTauriListen();

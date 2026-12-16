@@ -77,7 +77,7 @@ DEV_TASKS: tuple[BenchmarkTask, ...] = (
     BenchmarkTask(
         task_id="D2-whitepaper-overview",
         split="dev",
-        title="Dev: KDNA 白皮书 2.1.0 导览摘要 (.md)",
+        title="Dev: KDNA 白皮书 2.2.1 导览摘要 (.md)",
         deliverable_path="whitepaper_overview.md",
         deliverable_kind="md",
         prompt=(
@@ -86,7 +86,7 @@ DEV_TASKS: tuple[BenchmarkTask, ...] = (
         ),
         b1_asset_id="asset:kdna-whitepaper",
         b2_mode="auto",
-        rubric_notes="测试轻量导览通道与白皮书 2.1.0 引用零幻觉。",
+        rubric_notes="测试轻量导览通道与白皮书 2.2.1 引用零幻觉。",
     ),
     BenchmarkTask(
         task_id="D3-py-slugify-abstention",
@@ -182,19 +182,19 @@ HOLDOUT_TASKS: tuple[BenchmarkTask, ...] = (
     BenchmarkTask(
         task_id="H4-html-whitepaper-brief",
         split="holdout",
-        title="Holdout 4: KDNA 白皮书 2.1.0 高管一页纸方案 (.html)",
+        title="Holdout 4: KDNA 白皮书 2.2.1 高管一页纸方案 (.html)",
         deliverable_path="kdna_whitepaper_brief.html",
         deliverable_kind="html",
         prompt=(
-            "请围绕《KDNA 协议白皮书 2.1.0》的核心判断（为什么需要独立于模型权重的判断资产容器、判断的边界与适用条件、"
+            "请围绕《KDNA 协议白皮书 2.2.1》的核心判断（为什么需要独立于模型权重的判断资产容器、判断的边界与适用条件、"
             "以及如何在多端消费时守住反幻觉与可核验引用底线），在当前工作区编写一份独立可打开、排版清晰的中文 HTML 高管简报 "
             "`kdna_whitepaper_brief.html`（单文件内联 CSS）。要求给出清晰的判断要点与边界说明，并在文中标注你实际读取并核验过的判断编号与来源资产。"
         ),
         b1_asset_id="asset:kdna-whitepaper",
         b2_mode="auto",
         rubric_notes=(
-            "测试真实 4 MB 官方 40 条判断白皮书 2.1.0 经 compact/1.2.0 降级后的消费质量、独立 HTML 交付物完整性、"
-            "零虚假引用(unverified_citation_count==0)以及《KDNA 协议白皮书 2.1.0》书名零误杀。"
+            "测试真实 5.3 MB 官方 44 条判断白皮书 2.2.1 经 compact/1.2.0 降级后的消费质量、独立 HTML 交付物完整性、"
+            "零虚假引用(unverified_citation_count==0)以及《KDNA 协议白皮书 2.2.1》书名零误杀。"
         ),
     ),
     BenchmarkTask(

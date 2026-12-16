@@ -4248,7 +4248,7 @@ def _remap_boundary_declarer(
 def _reconcile_core_expression_refs(judgment: dict[str, Any]) -> None:
     """Keep ``core_expression.qualification_refs`` consistent with current boundary/exception IDs.
 
-    Container 0.6.0 assets (e.g., AIKDNA Whitepaper 2.1.0 and official exemplars) attach
+    Container 0.6.0 assets (e.g., AIKDNA Whitepaper 2.2.1 and official exemplars) attach
     ``core_expression.qualification_refs`` entries pointing at judgment-level ``boundary:*`` /
     ``exception:*`` IDs. When a Studio edit replaces a judgment's boundaries or exceptions with
     newly compiled IDs, stale refs must be remapped to the replacement IDs (or dropped if cleared)

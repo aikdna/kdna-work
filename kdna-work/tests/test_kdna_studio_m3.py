@@ -482,13 +482,13 @@ def test_m3_full_field_level_diff_over_8_modified_judgments_no_truncation(tmp_pa
 
 
 def test_m3_lossless_revision_preserves_and_reconciles_core_qualification_refs(tmp_path: Path) -> None:
-    """Real Container 0.6.0 assets (Whitepaper 2.1.0 + exemplars) carry core_expression.qualification_refs
+    """Real Container 0.6.0 assets (Whitepaper 2.2.1 + exemplars) carry core_expression.qualification_refs
     pointing at judgment boundary IDs (e.g., boundary:origins). Revising statement-only must preserve
     original boundary/exception IDs losslessly; editing boundaries or exceptions must reconcile
     qualification_refs so kdna-core source-pack never fails with READ_CORE_INVALID."""
     repo_root = Path(__file__).resolve().parents[1]
     real_assets = [
-        repo_root / "coworker" / "data" / "samples" / "kdna-whitepaper-2.1.0.zh-CN.kdna",
+        repo_root / "coworker" / "data" / "samples" / "kdna-whitepaper-2.2.1.zh-CN.kdna",
         repo_root / "tests" / "fixtures" / "native-060-samples" / "kdna-human-writing-system-1.0.1.zh-CN.kdna",
         repo_root / "tests" / "fixtures" / "native-060-samples" / "kdna-code-review-system-1.0.2.zh-CN.kdna",
     ]

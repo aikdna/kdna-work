@@ -275,7 +275,7 @@ def test_entry_extracts_real_060_domain_keywords_summary_uid_and_digest_c(lib):
         / "coworker"
         / "data"
         / "samples"
-        / "kdna-whitepaper-2.1.0.zh-CN.kdna"
+        / "kdna-whitepaper-2.2.1.zh-CN.kdna"
     )
     assert whitepaper.is_file()
     res = lib.install(str(whitepaper), source="official-bundled")
@@ -390,14 +390,14 @@ def test_encyclopedia_sample_and_catalog_routes_offline_and_verified(tmp_path, m
     assert enc.status_code == 200
     enc_body = enc.json()
     assert enc_body["ok"] is True
-    assert enc_body["version"] == "2.1.0"
-    assert enc_body["judgmentCount"] == 40
+    assert enc_body["version"] == "2.2.1"
+    assert enc_body["judgmentCount"] == 44
     assert len(enc_body["variants"]) == 2
     assert len(enc_body["samples"]) == 2
     for lang_code in ("zh-CN", "en"):
         ed = enc_body["editions"][lang_code]
-        assert ed["version"] == "2.1.0"
-        assert ed["judgmentCount"] == 40
+        assert ed["version"] == "2.2.1"
+        assert ed["judgmentCount"] == 44
         assert ed["available"] is True
         assert ed["verified"] is True
         raw_resp = client.get(f"/v1/library/encyclopedia/raw-bytes?lang={lang_code}")
@@ -406,12 +406,12 @@ def test_encyclopedia_sample_and_catalog_routes_offline_and_verified(tmp_path, m
         assert digest == ed["sha256"]
         assert raw_resp.headers.get("X-KDNA-SHA256") == f"sha256:{digest}"
 
-    # 2. /v1/kdna/sample serves bundled Whitepaper 2.1.0 (not retired 0.1.0 judgment.kdna).
+    # 2. /v1/kdna/sample serves bundled Whitepaper 2.2.1 (not retired 0.1.0 judgment.kdna).
     sample = client.get("/v1/kdna/sample")
     assert sample.status_code == 200
     sample_body = sample.json()
     assert sample_body["ok"] is True
-    assert sample_body["version"] == "2.1.0"
+    assert sample_body["version"] == "2.2.1"
     assert "kdna-whitepaper" in str(sample_body.get("name") or sample_body.get("filename") or "")
 
     # 3. /v1/library/catalog bundled-first (zero network calls) with Built-in Starter Boundary urls.domestic=None.
@@ -433,10 +433,10 @@ def test_encyclopedia_sample_and_catalog_routes_offline_and_verified(tmp_path, m
         for ed in work["editions"].values():
             assert ed["urls"]["domestic"] is None
     wp_work = next(w for w in cat_body["works"] if w["workSlug"] == "kdna-whitepaper")
-    assert wp_work["version"] == "2.1.0"
-    assert wp_work["judgmentCount"] == 40
-    assert wp_work["editions"]["zh-CN"]["urls"]["overseas"].startswith("https://dl.aikdna.com/whitepaper/2.1.0/")
-    assert wp_work["editions"]["zh-CN"]["urls"]["fallback"].startswith("https://github.com/aikdna/kdna-assets/releases/download/kdna-whitepaper-2.1.0/")
+    assert wp_work["version"] == "2.2.1"
+    assert wp_work["judgmentCount"] == 44
+    assert wp_work["editions"]["zh-CN"]["urls"]["overseas"].startswith("https://dl.aikdna.com/whitepaper/2.2.1/")
+    assert wp_work["editions"]["zh-CN"]["urls"]["fallback"].startswith("https://github.com/aikdna/kdna-assets/releases/download/kdna-whitepaper-2.2.1/")
 
     # 4. Explicit ?refresh=1 writes atomically to catalog-cache.json (never a versioned cache filename).
     remote_doc = library_routes._bundled_catalog_document()

@@ -32,7 +32,7 @@ Please also review [TRADEMARK.md](TRADEMARK.md), [SECURITY.md](SECURITY.md),
 │   │   ├── connectors/             # Feishu WS, pure-httpx Telegram poll, Slack Socket Mode, 8-char pairing
 │   │   ├── edge/                   # Open RFC 9180 HPKE Companion Edge (sealed/1) implementation
 │   │   ├── tools/                  # Container 0.6.0 KDNA wrappers, Office, files, shell, browser
-│   │   └── data/samples/           # Single authoritative copy of bundled KDNA Whitepaper 2.1.0
+│   │   └── data/samples/           # Single authoritative copy of bundled KDNA Whitepaper 2.2.1
 │   ├── tests/                      # Backend pytest suite
 │   ├── surfaces/gui/
 │   │   ├── src/                    # React + Vite + TypeScript frontend & locales/{zh,en}.ts

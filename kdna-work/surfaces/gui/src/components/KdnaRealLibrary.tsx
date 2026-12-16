@@ -287,7 +287,7 @@ export function KdnaRealLibrarySection({
   const [protectedImport, setProtectedImport] = useState<ProtectedImportModalState | null>(null);
   const importFormatNote = useId();
 
-  // Built-in Bilingual KDNA Whitepaper 2.1.0 state
+  // Built-in Bilingual KDNA Whitepaper 2.2.1 state
   const [whitepaperLang, setWhitepaperLang] = useState<"zh-CN" | "en">(isZh ? "zh-CN" : "en");
   const [whitepaperEditions, setWhitepaperEditions] = useState<{
     fallback: { version: string; judgmentCount: number };
@@ -381,7 +381,7 @@ export function KdnaRealLibrarySection({
               if (!res?.ok) return;
               const topVersion = typeof res.version === "string" ? res.version.trim() : "";
               const topCount =
-                typeof res.judgmentCount === "number" && res.judgmentCount > 0 ? res.judgmentCount : 40;
+                typeof res.judgmentCount === "number" && res.judgmentCount > 0 ? res.judgmentCount : 44;
               const byLang: Record<string, { version: string; judgmentCount: number }> = {};
               const recordVariant = (langKey: string, item?: { version?: string; judgmentCount?: number }) => {
                 if (!langKey || !item) return;
@@ -406,7 +406,7 @@ export function KdnaRealLibrarySection({
                 "";
               if (fallbackVersion || Object.keys(byLang).length > 0) {
                 setWhitepaperEditions({
-                  fallback: { version: fallbackVersion || "2.1.0", judgmentCount: topCount },
+                  fallback: { version: fallbackVersion || "2.2.1", judgmentCount: topCount },
                   byLang,
                 });
               }
@@ -896,7 +896,7 @@ export function KdnaRealLibrarySection({
 
       {previewEntry}
 
-      {/* Top Featured Shelf: Soul KDNA + Built-in Bilingual Whitepaper 2.1.0 (Zero internal jargon) */}
+      {/* Top Featured Shelf: Soul KDNA + Built-in Bilingual Whitepaper 2.2.1 (Zero internal jargon) */}
       <div
         className="kdna-hero-shelf"
         role="region"
@@ -948,7 +948,7 @@ export function KdnaRealLibrarySection({
           </div>
         </article>
 
-        {/* Built-in Bilingual KDNA Whitepaper 2.1.0 */}
+        {/* Built-in Bilingual KDNA Whitepaper 2.2.1 */}
         <article className="kdna-hero-card kdna-hero-whitepaper" data-testid="kdna-hero-whitepaper">
           <div className="kdna-hero-top">
             <h3 className="kdna-hero-title">

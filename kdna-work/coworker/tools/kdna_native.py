@@ -43,21 +43,18 @@ from typing import Any, Optional
 CLI_PACKAGE = "@aikdna/kdna-cli"
 CORE_PACKAGE = "@aikdna/kdna-core"
 READ_PACKAGE = "@aikdna/kdna-read"
-CLI_VERSION = "0.47.9"
+CLI_VERSION = "0.47.11"
 CORE_VERSION = "0.37.17"
 READ_VERSION = "0.13.11"
 
 # The third value is the limit for one-shot exact reads. The pinned CLI sends
 # a catalog-ordered selection through Read; its disclosure budget still applies.
 _PINNED_CLI_COMPANIONS = (CORE_VERSION, READ_VERSION, None)
-# Older and forward-compatible CLI installations remain usable through an
-# explicit COWORKER_KDNA_CLI_JS binding. Once @aikdna/kdna-cli@0.47.11 lands on
-# npm, bump CLI_VERSION + native-runtime/package{,-lock}.json + kdna-native-pins.json
-# + stage_kdna_native.py + setup_dev.sh + verify_toolchain.py together and keep
-# 0.47.9 here for backward compatibility.
+# Older CLI installations remain usable through an explicit
+# COWORKER_KDNA_CLI_JS binding.
 _EXPLICIT_CLI_COMPANIONS = {
-    "0.47.11": ("0.37.17", "0.13.11", None),
     "0.47.10": ("0.37.17", "0.13.11", None),
+    "0.47.9": ("0.37.17", "0.13.11", None),
     "0.47.8": ("0.37.17", "0.13.11", None),
     "0.47.7": ("0.37.16", "0.13.10", None),
     "0.47.5": ("0.37.15", "0.13.9", None),

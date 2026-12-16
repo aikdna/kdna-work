@@ -134,13 +134,13 @@ def _run_checks(captured: dict[str, dict], advertised: list[str]) -> None:
             "published 0.8.11 entry requires the file-bound configuration",
         )
         with patch.dict(os.environ, {K.ENV_SERVER_BIN: str(server_bin)}), patch.object(
-            K, "_npm_registry_version", return_value="0.9.2"
+            K, "_npm_registry_version", return_value="0.9.3"
         ):
             readiness = K.assess_readiness(ws)
         check(not readiness["installable"] and not readiness["use_npx"],
               "workspace readiness does not offer the published file-bound server")
-        check(readiness["registry_version"] == "0.9.2" and K.ASSET_MCP_VERSION == "0.9.2",
-              "ASSET_MCP_VERSION tracks 0.9.2")
+        check(readiness["registry_version"] == "0.9.3" and K.ASSET_MCP_VERSION == "0.9.3",
+              "ASSET_MCP_VERSION tracks 0.9.3")
         check(len(K.ASSET_READ_TOOLS_SLIM) == 4
               and K.verify_tools(list(K.ASSET_READ_TOOLS_SLIM))["ok"],
               "slimmed 0.9.2/0.9.3 4-tool set verifies (catalog/read/diff/propose)")
@@ -181,7 +181,7 @@ def _run_checks(captured: dict[str, dict], advertised: list[str]) -> None:
             check(
                 not readiness_v["installable"]
                 and readiness_v["registry_version"] == ver
-                and K.ASSET_MCP_VERSION == "0.9.2",
+                and K.ASSET_MCP_VERSION == "0.9.3",
                 f"assess_readiness accepts live npm {ver} while preserving template pin {K.ASSET_MCP_VERSION}",
             )
         template_path = ROOT.parent / "kdna-mcp.template.json"

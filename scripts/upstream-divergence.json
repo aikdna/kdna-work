@@ -210,7 +210,7 @@
     "surfaces/gui/src-tauri/tauri.conf.json": "7c52e9d4c07f68818a0676e974fca4c738e360d7c8a7a994ec63ca4e8bd92b07",
     "surfaces/gui/src/App.tsx": "cbace09d7542d7a8492e65faef22b3e23d03bf4c4ff1ec063077e01aaab44b1d",
     "surfaces/gui/src/api.auth.test.ts": "bbfd2e7b75a4a34d09e70eb6621bbbf7bf3b2a8b2f6e0bc4097c75f3e191589b",
-    "surfaces/gui/src/api.ts": "f7f9d7b700b6ca9e11f4cbd0456d0a41dcaa4c70602b4829ecc12fb843e39f3a",
+    "surfaces/gui/src/api.ts": "dcb7dbb1718c1c6b4d4879622195e00f1b7d934f41f9180e6eb8946a830f1569",
     "surfaces/gui/src/attach.ts": "e389fb28ead73d8975b8b0c17da143acd38970cc0055d2125d281d1ce01a4132",
     "surfaces/gui/src/components/AccessSection.tsx": "58f340fe792af46f0d03895cae15f5d706193a3b611f683b79b7ea1e949c09d0",
     "surfaces/gui/src/components/AddFolderForm.tsx": "5ead0dda1e2086b4f3c30d593ed7dac69ccb6a30a7874007a4eaa9b53ea04c8a",
