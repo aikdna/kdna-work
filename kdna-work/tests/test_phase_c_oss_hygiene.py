@@ -540,9 +540,12 @@ def test_connectors_have_no_dead_cloud_or_managed_placeholder_copy():
 def test_whitepaper_samples_are_deduplicated_to_single_authoritative_source():
     canonical_dir = KDNA_WORK_ROOT / "coworker" / "data" / "samples"
     assert (canonical_dir / "index.json").is_file()
-    assert (canonical_dir / "kdna-whitepaper-2.1.0.zh-CN.kdna").is_file()
-    assert (canonical_dir / "kdna-whitepaper-2.1.0.en.kdna").is_file()
+    assert (canonical_dir / "kdna-whitepaper-2.2.1.zh-CN.kdna").is_file()
+    assert (canonical_dir / "kdna-whitepaper-2.2.1.en.kdna").is_file()
 
+    assert not (
+        KDNA_WORK_ROOT / "tests" / "fixtures" / "native-060-samples" / "kdna-whitepaper-2.2.1.zh-CN.kdna"
+    ).exists()
     assert not (
         KDNA_WORK_ROOT / "tests" / "fixtures" / "native-060-samples" / "kdna-whitepaper-2.1.0.zh-CN.kdna"
     ).exists()

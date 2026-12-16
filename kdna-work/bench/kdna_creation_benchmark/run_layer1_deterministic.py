@@ -1,6 +1,6 @@
 """Layer 1 (0 LLM cost, CI-required): Deterministic Protocol & Anti-Bloat Gate.
 
-Exercises real bundled ``@aikdna/kdna-cli@0.47.5`` through KDNA Work's Studio
+Exercises real bundled ``@aikdna/kdna-cli`` through KDNA Work's Studio
 compiler & verifier across both Tier 1 (lightweight restraint) and Tier 2
 (hybrid graph with relationships & reading sections) fixtures.
 """
@@ -260,7 +260,7 @@ def _build_tier2_fixture(store: CreationStudioStore) -> dict[str, Any]:
 
 
 def run_layer1() -> dict[str, Any]:
-    """Run all Layer 1 deterministic checks against real bundled CLI 0.47.5."""
+    """Run all Layer 1 deterministic checks against real bundled KDNA CLI."""
     _ensure_cli_env()
     checks: list[dict[str, Any]] = []
 

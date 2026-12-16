@@ -7,7 +7,7 @@
 //!   whose serialized metadata contains zero host directory paths.
 //! - Every file intake validates the `.kdna` extension (case-insensitive), refuses symlinks
 //!   and directories (including `O_NOFOLLOW` on Unix to close symlink races), and enforces
-//!   `1 <= bytes <= MAX_FILE_BYTES` (8 MiB).
+//!   `1 <= bytes <= MAX_FILE_BYTES` (16 MiB).
 //! - Leases expire after 24 hours (`LEASE_DURATION`), and all in-memory bytes are cleared on
 //!   app exit or explicit release.
 //! - Original export (`write_atomic_original`) refuses symlink/directory destinations, writes
@@ -29,8 +29,8 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use uuid::Uuid;
 
-/// Hard upper bound for a `.kdna` file read or exported through the desktop shell (8 MiB).
-pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
+/// Hard upper bound for a `.kdna` file read or exported through the desktop shell (16 MiB).
+pub const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum number of OS-opened `.kdna` files buffered in `pending_open` at one time.
 pub const MAX_PENDING_OPEN: usize = 32;
 /// Maximum number of `.kdna` files accepted from one native open dialog.
@@ -40,13 +40,13 @@ pub const MAX_ACTIVE_LEASES: usize = 128;
 /// Lease lifetime for a claimed `.kdna` selection (24 hours).
 pub const LEASE_DURATION: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Pinned SHA-256 digests for the bundled bilingual KDNA Whitepaper v2.1.0 editions.
+/// Pinned SHA-256 digests for the bundled bilingual KDNA Whitepaper 2.2.1 editions.
 pub const WHITEPAPER_ZH_SLUG: &str = "kdna-whitepaper";
 pub const WHITEPAPER_EN_SLUG: &str = "kdna-whitepaper-en";
 pub const WHITEPAPER_ZH_SHA256: &str =
-    "sha256:d62152e349ead0380d2becaac28a70cab787623e8f57daab984d650355d2ed24";
+    "sha256:3173893dccceea709fcc646ccdb53431c3d706644056c92a102d2cdbaf7f552a";
 pub const WHITEPAPER_EN_SHA256: &str =
-    "sha256:16fce819610990dfb9a01000804ca241728098878120cfe6d9f90adc35640c3b";
+    "sha256:9c9ea5fd8228679e2ada5b19cad01a22f1d756d313582e0d27985da910c65ef3";
 
 const RECENT_ASSETS_DIR: &str = "recent-assets";
 const RECENT_ASSETS_INDEX: &str = "index.json";
@@ -1584,6 +1584,14 @@ mod tests {
         let subdir = dir.join("folder.kdna");
         fs::create_dir_all(&subdir).unwrap();
 
+        assert_eq!(MAX_FILE_BYTES, 16 * 1024 * 1024);
+
+        let mid_sized = dir.join("nine-mib.kdna");
+        {
+            let f = fs::File::create(&mid_sized).unwrap();
+            f.set_len((9 * 1024 * 1024) as u64).unwrap();
+        }
+
         let oversized = dir.join("huge.kdna");
         {
             let f = fs::File::create(&oversized).unwrap();
@@ -1603,6 +1611,7 @@ mod tests {
             state.claim_path(&subdir, "test"),
             Err("kdna.directory-refused".to_owned())
         );
+        assert!(state.claim_path(&mid_sized, "test").is_ok());
         assert_eq!(
             state.claim_path(&oversized, "test"),
             Err("kdna.file-size-limit".to_owned())
@@ -1826,10 +1835,10 @@ mod tests {
             let bytes = fs::read(samples_dir.join(&entry.file_name)).unwrap();
             let digest = verify_bundled_sample_bytes(&entry.slug, &bytes).unwrap();
             if entry.slug == WHITEPAPER_ZH_SLUG {
-                assert_eq!(bytes.len(), 3_983_067);
+                assert_eq!(bytes.len(), 5_328_835);
                 assert_eq!(digest, WHITEPAPER_ZH_SHA256);
             } else if entry.slug == WHITEPAPER_EN_SLUG {
-                assert_eq!(bytes.len(), 4_056_299);
+                assert_eq!(bytes.len(), 5_440_175);
                 assert_eq!(digest, WHITEPAPER_EN_SHA256);
             } else {
                 panic!("unexpected sample slug: {}", entry.slug);
@@ -1866,15 +1875,15 @@ mod tests {
         let recorded = record_recent_asset_entry(
             &dir,
             "/secret/private-dir/KDNA Whitepaper",
-            "/secret/private-dir/kdna-whitepaper-2.1.0.zh-CN.kdna",
+            "/secret/private-dir/kdna-whitepaper-2.2.1.zh-CN.kdna",
             Some(WHITEPAPER_ZH_SLUG),
             Some("kdna-whitepaper"),
-            Some("2.1.0"),
+            Some("2.2.1"),
             Some(WHITEPAPER_ZH_SHA256),
         )
         .unwrap();
         assert_eq!(recorded.title, "KDNA Whitepaper");
-        assert_eq!(recorded.file_name, "kdna-whitepaper-2.1.0.zh-CN.kdna");
+        assert_eq!(recorded.file_name, "kdna-whitepaper-2.2.1.zh-CN.kdna");
 
         let index_path = dir.join("recent-assets").join("index.json");
         assert!(index_path.is_file());
@@ -1902,10 +1911,10 @@ mod tests {
         let again = record_recent_asset_entry(
             &dir,
             "KDNA 白皮书",
-            "kdna-whitepaper-2.1.0.zh-CN.kdna",
+            "kdna-whitepaper-2.2.1.zh-CN.kdna",
             Some(WHITEPAPER_ZH_SLUG),
             Some("kdna-whitepaper"),
-            Some("2.1.0"),
+            Some("2.2.1"),
             Some(WHITEPAPER_ZH_SHA256),
         )
         .unwrap();

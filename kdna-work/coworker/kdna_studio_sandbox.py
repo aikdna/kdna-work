@@ -1,14 +1,14 @@
-"""M3 Deterministic Health Meter & Real CLI 0.47.5 Sandbox A/B Engine.
+"""M3 Deterministic Health Meter & Real KDNA CLI Sandbox A/B Engine.
 
-Provides three zero-external-blocker M3 capabilities built strictly on bundled
-``@aikdna/kdna-cli@0.47.5`` (``kdna_native.py``):
+Provides three zero-external-blocker M3 capabilities built strictly on the bundled
+``@aikdna/kdna-cli`` toolchain (``kdna_native.py``):
 
 1. ``compute_asset_health_metrics`` — 4 deterministic brake/craft indicators
    (ZERO LLM self-grading):
    - Brake coverage (ratio + strong unbraked rules)
    - Blind-selection catalog clarity (unique, self-contained, non-vague focuses + CLI advisories)
    - Isolated node count (degree-0 active judgments; honestly exempt under Tier 1 restraint)
-   - Budget-degradation safety floor (``floor_bytes`` probed live via ``CLI 0.47.5``)
+   - Budget-degradation safety floor (``floor_bytes`` probed live via KDNA CLI)
 2. ``suggest_sandbox_questions`` — 3 grounded exam prompts:
    - Routine in-scope question
    - Value-clash / brake-boundary adversarial question
@@ -138,13 +138,13 @@ def _has_brake(judgment: dict[str, Any]) -> bool:
 
 
 def probe_budget_floor_cli(kdna_path: Path) -> dict[str, Any]:
-    """Deterministically probe ``floor_bytes`` & overview degradation via bundled CLI 0.47.5."""
+    """Deterministically probe ``floor_bytes`` & overview degradation via bundled KDNA CLI."""
     floor_bytes: Optional[int] = None
     required_bytes: Optional[int] = None
     overview_ok = False
     cli_available = False
 
-    # 1. Tiny-budget degrade probe forces CLI 0.47.5 to compute exact projected safety floor_bytes!
+    # 1. Tiny-budget degrade probe forces KDNA CLI to compute exact projected safety floor_bytes!
     tiny = _native.read(
         str(kdna_path),
         mode="overview",
@@ -302,7 +302,7 @@ def compute_asset_health_metrics(
     else:
         iso_status = "risk"
 
-    # 4. Budget-degradation safety floor (real CLI 0.47.5 probe when compiled file provided)
+    # 4. Budget-degradation safety floor (real KDNA CLI probe when compiled file provided)
     if compiled_kdna_path is not None and compiled_kdna_path.is_file():
         budget_floor = probe_budget_floor_cli(compiled_kdna_path)
     else:
@@ -566,7 +566,7 @@ def _extract_closure_judgments_and_brakes(
     selected_ids: list[str],
     session: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    """Extract readable selected judgments & hit brakes from CLI 0.47.5 exact_selection envelope."""
+    """Extract readable selected judgments & hit brakes from KDNA CLI exact_selection envelope."""
     envelope = exact_res.get("envelope") if isinstance(exact_res.get("envelope"), dict) else {}
     content = envelope.get("content") if isinstance(envelope.get("content"), dict) else {}
     closure = content.get("closure") if isinstance(content.get("closure"), list) else []
@@ -674,7 +674,7 @@ def run_sandbox_ab(
     complete: Optional[Callable[..., Any]] = None,
     model: str = "",
 ) -> dict[str, Any]:
-    """Run real side-by-side Bare Model vs New `.kdna` A/B test through CLI 0.47.5 `catalog -> exact_selection`."""
+    """Run real side-by-side Bare Model vs New `.kdna` A/B test through KDNA CLI `catalog -> exact_selection`."""
     lang = _text(session.get("language")) or "zh"
     zh = lang.lower().startswith("zh")
     clean_prompt = _text(prompt)
@@ -686,7 +686,7 @@ def run_sandbox_ab(
     # Compute 4 deterministic health metrics directly on the compiled Container 0.6.0 file
     health_metrics = compute_asset_health_metrics(session, compiled_kdna_path=compiled_kdna_path)
 
-    # Step 1: Real CLI 0.47.5 `read --mode catalog` (strictly blind — zero judgment bodies!)
+    # Step 1: Real KDNA CLI `read --mode catalog` (strictly blind — zero judgment bodies!)
     cat_res = _native.read(str(compiled_kdna_path), mode="catalog", allow_read=True)
     if not cat_res.get("ok"):
         return {
@@ -711,7 +711,7 @@ def run_sandbox_ab(
     )
     parsed_ids = parse_selection_output(step1_raw_output, valid_catalog_ids)
 
-    # Step 2: Real CLI 0.47.5 `read --mode exact_selection` — STRICTLY using parsed_ids!
+    # Step 2: Real KDNA CLI `read --mode exact_selection` — STRICTLY using parsed_ids!
     step2_selected_ids = list(parsed_ids)
     no_oracle_leak_ok = step2_selected_ids == parsed_ids
     abstained = len(step2_selected_ids) == 0
@@ -785,10 +785,10 @@ def run_sandbox_ab(
                     if sd["misuse"]:
                         ctx_lines.append(f"  Misuse warning: {' ; '.join(sd['misuse'])}")
                 kdna_sys = (
-                    "请严格依据以下经 CLI 0.47.5 exact_selection 闭合读取出的判断与刹车边界作答，"
+                    "请严格依据以下经 KDNA CLI exact_selection 闭合读取出的判断与刹车边界作答，"
                     "在回答中明确落实立场、边界与例外条件：\n\n" + "\n".join(ctx_lines)
                     if zh
-                    else "Follow ONLY the CLI 0.47.5 exact_selection judgments and brakes below. Explicitly honor stances, boundaries, and exceptions:\n\n"
+                    else "Follow ONLY the KDNA CLI exact_selection judgments and brakes below. Explicitly honor stances, boundaries, and exceptions:\n\n"
                     + "\n".join(ctx_lines)
                 )
             kdna_turn = complete(
@@ -811,9 +811,9 @@ def run_sandbox_ab(
         )
         if abstained:
             kdna_response = (
-                f"【已挂载新 .kdna · 防污染弃权】经 CLI 0.47.5 盲选目录，本题不在《{_text(session.get('title'))}》覆盖范围内（selected_ids = []），已主动弃权、零误注入。"
+                f"【已挂载新 .kdna · 防污染弃权】经 KDNA CLI 盲选目录，本题不在《{_text(session.get('title'))}》覆盖范围内（selected_ids = []），已主动弃权、零误注入。"
                 if zh
-                else f"[New .kdna mounted · Clean abstention] CLI 0.47.5 blind catalog routing selected 0 judgments (selected_ids = []) for “{_text(session.get('title'))}”, preventing cross-domain pollution."
+                else f"[New .kdna mounted · Clean abstention] KDNA CLI blind catalog routing selected 0 judgments (selected_ids = []) for “{_text(session.get('title'))}”, preventing cross-domain pollution."
             )
         else:
             lines = []
@@ -826,7 +826,7 @@ def run_sandbox_ab(
                 if sd["misuse"]:
                     lines.append(("  ↳ 防误用：" if zh else "  ↳ Misuse: ") + "；".join(sd["misuse"]))
             kdna_response = (
-                ("【已挂载新 .kdna · CLI 0.47.5 exact_selection 闭合命中】\n" if zh else "[New .kdna mounted · CLI 0.47.5 exact_selection closure]\n")
+                ("【已挂载新 .kdna · KDNA CLI exact_selection 闭合命中】\n" if zh else "[New .kdna mounted · KDNA CLI exact_selection closure]\n")
                 + "\n".join(lines)
             )
 

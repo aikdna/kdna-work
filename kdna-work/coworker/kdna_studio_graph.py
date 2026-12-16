@@ -1,7 +1,7 @@
 """True Container 0.6.0 hybrid graph normalization, Tier 1/2/3 restraint, and Stage A/B triage.
 
 Bridges KDNA Creation Studio directly into ``kdna_authoring.py`` (``_compile_relationships`` /
-``_compile_reading_sections``) and bundled ``@aikdna/kdna-cli@0.47.5`` (``validate-input``,
+``_compile_reading_sections``) and bundled ``@aikdna/kdna-cli`` (``validate-input``,
 ``create --draft``, ``validate --system``):
 
 1. Tier 1 / 2 / 3 classification & anti-bloat restraint (MP4):
@@ -17,7 +17,7 @@ Bridges KDNA Creation Studio directly into ``kdna_authoring.py`` (``_compile_rel
      edit, merge, single-topic "back to interview", and lock-to-expand workflow.
 3. Stage B (Exception-First Triage Review):
    - Deterministic 100% verbatim quote substring verification (rejects fabricated quotes).
-   - Surfaces bundled ``CLI 0.47.5`` ``validate-input`` (13 craft advisories) and
+   - Surfaces bundled ``KDNA CLI`` ``validate-input`` (13 craft advisories) and
      ``validate --system`` (5 graph system checks).
    - Splits judgments into pinned ``needs_decision`` (⚡ 需要你拍板) vs default-ready
      ``ready_to_review`` (✅ 清晰待览) so authors never manually check off 20 clear items.
@@ -89,7 +89,7 @@ def normalize_relationships(
     - Maps aliases (``conflicts_with`` -> ``conflict``, ``qualifies`` -> ``qualify``,
       ``supports`` -> ``support``, ``depends_on`` -> ``complement``).
     - Drops self-loops, unknown endpoints, duplicates, and contradictory ``support`` + ``conflict``
-      pairs so ``CLI 0.47.5 validate --system`` stays clean.
+      pairs so ``KDNA CLI validate --system`` stays clean.
     - Respects Tier 1 anti-bloat restraint: returns ``[]`` for Tier 1 unless explicitly upgraded.
     """
     if tier <= 1 or not isinstance(raw_rels, list) or not valid_judgment_ids:
@@ -215,7 +215,7 @@ def normalize_reading_sections(
 
 
 def normalize_example_obj(raw: Any) -> Optional[dict[str, str]]:
-    """Normalize a per-judgment ``example`` strictly matching ``CLI 0.47.5`` allowed keys."""
+    """Normalize a per-judgment ``example`` strictly matching ``KDNA CLI`` allowed keys."""
     if not isinstance(raw, dict):
         return None
     summary = _text(raw.get("summary"))
@@ -779,7 +779,7 @@ def compute_stage_b_triage(
     """Run Stage B verification and exception-first triage:
 
     1. 100% literal substring quote verification across all judgments.
-    2. Real bundled ``CLI 0.47.5`` ``validate-input`` (13 craft advisories) and
+    2. Real bundled ``KDNA CLI`` ``validate-input`` (13 craft advisories) and
        ``validate --system`` (5 system graph checks).
     3. Partition active judgments into:
        - ``needs_decision`` (⚡ 需要你拍板): conflicts, missing brakes, unverified/fabricated quotes, CLI errors.
@@ -789,7 +789,7 @@ def compute_stage_b_triage(
     zh = lang.lower().startswith("zh")
     quote_audit = verify_all_judgment_quotes(session, raw_claims=raw_claims)
 
-    # Run real bundled CLI 0.47.5 validate-input (13 craft advisories) & validate --system (5 graph checks)
+    # Run real bundled KDNA CLI validate-input (13 craft advisories) & validate --system (5 graph checks)
     cli_validate_input: dict[str, Any] = {"ok": None, "advisories": [], "diagnostics": [], "available": False}
     cli_validate_system: dict[str, Any] = {
         "ok": None,
@@ -895,7 +895,7 @@ def compute_stage_b_triage(
             reasons_for_decision.append(
                 {
                     "code": "cli_diagnostic",
-                    "label": "CLI 0.47.5 结构校验提示该条目需补充字段" if zh else "CLI 0.47.5 validate-input flagged a missing/invalid field",
+                    "label": "KDNA CLI 结构校验提示该条目需补充字段" if zh else "KDNA CLI validate-input flagged a missing/invalid field",
                 }
             )
 

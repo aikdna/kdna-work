@@ -17,7 +17,7 @@ respective licenses:
 
 - KDNA Protocol, Toolchain, Embedded Reader Core & Built-In Reference Work
   Copyright 2026 AIKDNA and KDNA Contributors
-  - Bundled native KDNA runtime (@aikdna/kdna-cli 0.47.9, @aikdna/kdna-core 0.37.17,
+  - Bundled native KDNA runtime (@aikdna/kdna-cli 0.47.11, @aikdna/kdna-core 0.37.17,
     @aikdna/kdna-read 0.13.11, and official Node.js 22 LTS runtime) — Apache License,
     Version 2.0 (see https://github.com/aikdna/kdna and https://github.com/aikdna/kdna-cli;
     Node.js licensed under the MIT License, https://nodejs.org/).
@@ -27,9 +27,9 @@ respective licenses:
     licensed by AIKDNA under the Apache License, Version 2.0, with transitive
     browser dependency notices preserved in
     kdna-work/surfaces/gui/vendor/kdna-reader-browser/distribution-notices/.
-  - AIKDNA Whitepaper (Bilingual Built-In Reference Work, version 2.1.0):
-    《AIKDNA 白皮书》 / AIKDNA Whitepaper (kdna-whitepaper-2.1.0.zh-CN.kdna and
-    kdna-whitepaper-2.1.0.en.kdna under kdna-work/coworker/data/samples/ and
+  - AIKDNA Whitepaper (Bilingual Built-In Reference Work, version 2.2.1):
+    《AIKDNA 白皮书》 / AIKDNA Whitepaper (kdna-whitepaper-2.2.1.zh-CN.kdna and
+    kdna-whitepaper-2.2.1.en.kdna under kdna-work/coworker/data/samples/ and
     kdna-work/surfaces/gui/src-tauri/resources/samples/)
     Author / Copyright: 张零 (Zhang Ling) / AIKDNA
     Licensed under the Creative Commons Attribution 4.0 International License

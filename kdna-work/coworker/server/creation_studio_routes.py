@@ -1049,7 +1049,7 @@ def register_creation_studio_routes(
         return _result_response(result)
 
     # ------------------------------------------------------------------ #
-    # M3: 4-Metric Deterministic Health Meter & Real CLI 0.47.5 Sandbox A/B
+    # M3: 4-Metric Deterministic Health Meter & Real KDNA CLI Sandbox A/B
     # ------------------------------------------------------------------ #
 
     @app.get("/v1/kdna/studio/sessions/{draft_id}/health")

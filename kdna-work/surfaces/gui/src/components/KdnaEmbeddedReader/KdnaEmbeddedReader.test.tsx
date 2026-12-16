@@ -1027,10 +1027,10 @@ describe("KdnaEmbeddedReader", () => {
               {
                 slug: "kdna-whitepaper",
                 title: "KDNA 白皮书",
-                version: "2.1.0",
+                version: "2.2.1",
                 language: "zh-CN",
-                fileName: "kdna-whitepaper-2.1.0.zh-CN.kdna",
-                sha256: "sha256:d62152e349ead0380d2becaac28a70cab787623e8f57daab984d650355d2ed24",
+                fileName: "kdna-whitepaper-2.2.1.zh-CN.kdna",
+                sha256: "sha256:3173893dccceea709fcc646ccdb53431c3d706644056c92a102d2cdbaf7f552a",
               },
             ],
           }),
@@ -1063,20 +1063,20 @@ describe("KdnaEmbeddedReader", () => {
           {
             slug: "kdna-whitepaper-en",
             title: "KDNA Whitepaper",
-            version: "2.1.0",
+            version: "2.2.1",
             language: "en",
-            fileName: "kdna-whitepaper-2.1.0.en.kdna",
-            sizeBytes: 4056299,
-            sha256: "sha256:16fce819610990dfb9a01000804ca241728098878120cfe6d9f90adc35640c3b",
+            fileName: "kdna-whitepaper-2.2.1.en.kdna",
+            sizeBytes: 5440175,
+            sha256: "sha256:9c9ea5fd8228679e2ada5b19cad01a22f1d756d313582e0d27985da910c65ef3",
           },
         ];
       }
       if (cmd === "select_bundled_sample") {
         return {
           selectionId: "kdna-sel-wp-en",
-          fileName: "kdna-whitepaper-2.1.0.en.kdna",
-          sizeBytes: 4056299,
-          sha256: "sha256:16fce819610990dfb9a01000804ca241728098878120cfe6d9f90adc35640c3b",
+          fileName: "kdna-whitepaper-2.2.1.en.kdna",
+          sizeBytes: 5440175,
+          sha256: "sha256:9c9ea5fd8228679e2ada5b19cad01a22f1d756d313582e0d27985da910c65ef3",
         };
       }
       return null;

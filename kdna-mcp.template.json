@@ -6,7 +6,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "@aikdna/kdna-mcp-server@0.8.11",
+        "@aikdna/kdna-mcp-server@0.9.3",
         "--asset",
         "/ABSOLUTE/PATH/TO/asset.kdna",
         "--allow-read"
@@ -15,16 +15,10 @@
         "KDNA_MCP_HOST_ID": "kdna-work"
       },
       "include_tools": [
-        "kdna.binding-status",
-        "kdna.inspect",
-        "kdna.overview",
-        "kdna.overview_all",
         "kdna.catalog",
-        "kdna.catalog_all",
         "kdna.read",
-        "kdna.expand",
-        "kdna.audit",
-        "kdna.cancel"
+        "kdna.diff",
+        "kdna.propose"
       ],
       "requires_approval": true,
       "enabled": true

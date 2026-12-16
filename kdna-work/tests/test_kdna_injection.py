@@ -403,7 +403,7 @@ def test_real_060_selective_read_overview_and_exact_selection(
 ) -> None:
     from coworker.tools.kdna_activation import KdnaActivationStore
 
-    sample = Path(__file__).resolve().parents[1] / "coworker" / "data" / "samples" / "kdna-whitepaper-2.1.0.zh-CN.kdna"
+    sample = Path(__file__).resolve().parents[1] / "coworker" / "data" / "samples" / "kdna-whitepaper-2.2.1.zh-CN.kdna"
     if not sample.is_file():
         import pytest
         pytest.skip(f"missing sample: {sample}")
@@ -497,7 +497,7 @@ def test_agent_build_engine_and_turn_loop_wire_three_way_selective_read(
     from coworker.providers import AssistantTurn, ModelCapabilities, ProviderClient
     from coworker.tools.kdna_activation import KdnaActivationStore
 
-    sample = Path(__file__).resolve().parents[1] / "coworker" / "data" / "samples" / "kdna-whitepaper-2.1.0.zh-CN.kdna"
+    sample = Path(__file__).resolve().parents[1] / "coworker" / "data" / "samples" / "kdna-whitepaper-2.2.1.zh-CN.kdna"
     if not sample.is_file():
         import pytest
         pytest.skip(f"missing sample: {sample}")

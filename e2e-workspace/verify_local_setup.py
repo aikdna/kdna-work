@@ -93,7 +93,7 @@ class FakeOllama(BaseHTTPRequestHandler):
 
 
 def main() -> int:
-    tmp = Path(tempfile.mkdtemp(prefix="local-setup-e2e-"))
+    tmp = Path(tempfile.mkdtemp(prefix="local-setup-e2e-")).resolve()
 
     # Fake Ollama server
     server = HTTPServer(("127.0.0.1", 0), FakeOllama)
@@ -240,7 +240,7 @@ def main() -> int:
             assert d["ok"], d
             assert d["model"] == "ollama:qwen3.5:4b"
             assert manager.model == "ollama:qwen3.5:4b"
-            sample = ROOT / "kdna-work/coworker/data/samples/kdna-whitepaper-2.1.0.zh-CN.kdna"
+            sample = ROOT / "kdna-work/coworker/data/samples/kdna-whitepaper-2.2.1.zh-CN.kdna"
             installed = Path(d["asset"])
             assert installed == ws / "kdna-samples" / sample.name
             assert installed.read_bytes() == sample.read_bytes()

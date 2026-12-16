@@ -611,7 +611,7 @@ export const zh = {
     notInstallable: "暂不可安装",
     connectFailed: "无法连接后端服务。",
     previewNote:
-      "连接 KDNA MCP 0.8.11 时，请在 MCP 服务器配置中使用文件绑定模板，选定本地 .kdna 文件并在启动时授权读取。使用工作区桥接时，可通过 KDNA_MCP_SERVER_BIN 指定兼容的本地入口。",
+      "连接 KDNA MCP 0.9.3（或 0.9.2+）时，请在 MCP 服务器配置中使用文件绑定模板，选定本地 .kdna 文件并在启动时授权读取。使用工作区桥接时，可通过 KDNA_MCP_SERVER_BIN 指定兼容的本地入口。",
     connStatus: "连接状态",
     transport: "传输：{{value}}",
     approvalGate: "审批门：{{value}}",

@@ -76,7 +76,7 @@ STANDIN_SAMPLE = (
 OFFICIAL_060_ASSETS = (
     ("kdna-human-writing-system-1.0.1.zh-CN.kdna", "asset:human-writing-system", "1.0.1", "「活人感写作」判断系统", 22),
     ("kdna-code-review-system-1.0.2.zh-CN.kdna", "asset:code-review-system", "1.0.2", "「代码审查」判断系统", 22),
-    ("kdna-whitepaper-2.1.0.zh-CN.kdna", "asset:kdna-whitepaper", "2.1.0", "AIKDNA白皮书", 40),
+    ("kdna-whitepaper-2.2.1.zh-CN.kdna", "asset:kdna-whitepaper", "2.2.1", "AIKDNA白皮书", 44),
 )
 
 
@@ -522,7 +522,11 @@ def test_real_0460_cli_activates_all_three_official_060_chinese_assets(
     assert planned["ok"] is True, planned
     assert planned["engine"] == "kdna-native"
     assert planned["plan"]["can_load_now"] is True
-    assert planned["plan"]["requires_read_consent"] is True
+    # @aikdna/kdna-cli >= 0.47.10 removed mandatory --allow-read friction on explicit
+    # file-path reads, so plan_load's catalog probe succeeds directly and returns catalog.
+    assert planned["plan"]["requires_read_consent"] is False
+    assert planned["plan"]["read_gate"]["status"] == "catalog_only"
+    assert len(planned["plan"]["catalog"]) == expected_count
     assert planned["plan"]["judgment_count"] == expected_count
 
     # Full workspace activation succeeds 100% via KdnaActivationStore.activate().

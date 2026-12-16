@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 PLATFORM = Path(__file__).resolve().parents[1] / "kdna-work"
-SAMPLE = PLATFORM / "coworker/data/samples/kdna-whitepaper-2.1.0.zh-CN.kdna"
+SAMPLE = PLATFORM / "coworker/data/samples/kdna-whitepaper-2.2.1.zh-CN.kdna"
 sys.path.insert(0, str(PLATFORM))
 
 from fastapi import FastAPI
@@ -49,7 +49,7 @@ def main() -> int:
     info = r["info"]
     assert info and info["ok"], f"sample lineage failed: {info}"
     assert info["title"] == "AIKDNA白皮书", info.get("title")
-    assert info["version"] == "2.1.0", info.get("version")
+    assert info["version"] == "2.2.1", info.get("version")
     assert info["asset_id"] == "asset:kdna-whitepaper"
     print(f"  ✓ GET /v1/kdna/sample → {info['title']} v{info['version']} ({r['size_bytes']} B)")
     checks += 1

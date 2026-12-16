@@ -4248,7 +4248,7 @@ def _remap_boundary_declarer(
 def _reconcile_core_expression_refs(judgment: dict[str, Any]) -> None:
     """Keep ``core_expression.qualification_refs`` consistent with current boundary/exception IDs.
 
-    Container 0.6.0 assets (e.g., AIKDNA Whitepaper 2.1.0 and official exemplars) attach
+    Container 0.6.0 assets (e.g., AIKDNA Whitepaper 2.2.1 and official exemplars) attach
     ``core_expression.qualification_refs`` entries pointing at judgment-level ``boundary:*`` /
     ``exception:*`` IDs. When a Studio edit replaces a judgment's boundaries or exceptions with
     newly compiled IDs, stale refs must be remapped to the replacement IDs (or dropped if cleared)
@@ -5782,7 +5782,7 @@ def run_stage_b_triage(
     *,
     auto_ready_clear: bool = True,
 ) -> dict[str, Any]:
-    """Run Stage B 100% quote check + CLI 0.47.5 validate-input & validate --system + exception split."""
+    """Run Stage B 100% quote check + KDNA CLI validate-input & validate --system + exception split."""
     session = store.get_session(draft_id)
     if session is None:
         return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
@@ -5958,7 +5958,7 @@ def iterate_from_vault(
 
 
 # --------------------------------------------------------------------------- #
-# M3 Facade: 4-Metric Deterministic Health Meter & Real CLI 0.47.5 Sandbox A/B
+# M3 Facade: 4-Metric Deterministic Health Meter & Real KDNA CLI Sandbox A/B
 # --------------------------------------------------------------------------- #
 
 
@@ -6012,7 +6012,7 @@ def run_studio_sandbox_ab(
     library: Optional[KdnaLibrary] = None,
     source_passphrase: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Compile the draft to a real Container 0.6.0 .kdna and execute Bare vs New .kdna A/B via CLI 0.47.5."""
+    """Compile the draft to a real Container 0.6.0 .kdna and execute Bare vs New .kdna A/B via KDNA CLI."""
     session = store.get_session(draft_id)
     if session is None:
         return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}

@@ -48,12 +48,12 @@ if getattr(_sys, "frozen", False):
     _SAMPLE_DIR = Path(_sys._MEIPASS) / "coworker" / "data" / "samples"  # type: ignore[attr-defined]
 else:
     _SAMPLE_DIR = Path(__file__).resolve().parent.parent / "data" / "samples"
-_SAMPLE_NAME = "kdna-whitepaper-2.1.0.zh-CN.kdna"
-_SAMPLE_NAME_EN = "kdna-whitepaper-2.1.0.en.kdna"
+_SAMPLE_NAME = "kdna-whitepaper-2.2.1.zh-CN.kdna"
+_SAMPLE_NAME_EN = "kdna-whitepaper-2.2.1.en.kdna"
 
 
 def sample_source_path(lang: str = "zh-CN") -> Optional[Path]:
-    """The bundled built-in starter sample asset path (bilingual KDNA Whitepaper 2.1.0)."""
+    """The bundled built-in starter sample asset path (bilingual KDNA Whitepaper 2.2.1)."""
     from .library_routes import find_bundled_encyclopedia_file
 
     _, found = find_bundled_encyclopedia_file(lang or "zh-CN")
@@ -219,7 +219,7 @@ def _resolve_contained_path(
 
 
 def install_sample_to(workspace: str, *, lang: str = "zh-CN") -> dict[str, Any]:
-    """Copy the bundled bilingual Whitepaper 2.1.0 into ``<workspace>/kdna-samples`` (idempotent)."""
+    """Copy the bundled bilingual Whitepaper 2.2.1 into ``<workspace>/kdna-samples`` (idempotent)."""
     src = sample_source_path(lang)
     if src is None:
         return {"ok": False, "error": "sample asset not bundled"}
@@ -377,7 +377,7 @@ def register_kdna_routes(app, manager) -> None:
         return _core.lineage(abs_asset, workspace=ws)
 
     # ------------------------------------------------------------------ #
-    # GET /v1/kdna/sample — metadata for the bundled bilingual Whitepaper 2.1.0
+    # GET /v1/kdna/sample — metadata for the bundled bilingual Whitepaper 2.2.1
     # ------------------------------------------------------------------ #
     @app.get("/v1/kdna/sample")
     def kdna_sample(lang: str = "zh-CN") -> dict[str, Any]:
@@ -395,7 +395,7 @@ def register_kdna_routes(app, manager) -> None:
             "available": True,
             "name": src.name,
             "asset_id": manifest.get("asset_id") or "asset:kdna-whitepaper",
-            "version": manifest.get("version") or "2.1.0",
+            "version": manifest.get("version") or "2.2.1",
             "title": manifest.get("title") or ("KDNA Whitepaper" if lang == "en" else "KDNA 白皮书"),
             "language": "en" if str(lang or "").strip().lower() == "en" else "zh-CN",
             "format_version": manifest.get("format_version") or "0.6.0",
@@ -404,7 +404,7 @@ def register_kdna_routes(app, manager) -> None:
             "info": {
                 "ok": True,
                 "asset_id": manifest.get("asset_id") or "asset:kdna-whitepaper",
-                "version": manifest.get("version") or "2.1.0",
+                "version": manifest.get("version") or "2.2.1",
                 "title": manifest.get("title") or "",
                 "summary": manifest.get("summary") or "",
                 "license": manifest.get("license"),
