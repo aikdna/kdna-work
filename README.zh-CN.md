@@ -101,8 +101,8 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 - **Soul KDNA 与「判断洞察」闭环**。当你打回空泛的 AI 草稿、调整语气分寸或反复修订真实成果时，KDNA Work 会从这些日常摩擦与修改里打捞你真实呈现出的选择、品味变化与停手边界，整理成候选洞察，而不会在后台静默改写你的判断文件。所有变更在执行期保持只读，直到你通过人工审阅的 `kdna diff` 亲手决定保留、修订或舍弃。
 - **项目协作**。超级助手与项目负责人启动项目，由负责人向专员和复核成员派单。成员会话显示收发消息和可展开的执行过程。项目面板汇集团队分工、进展和成果。
 - **本地工具、聊天频道与检查点**。处理文件、运行获准的命令、安排定时任务、接入免公网 IP 的双向聊天频道（飞书/Lark、Telegram、Slack、邮件），并通过逐轮检查点回看或撤销工作区变更。 [操作风险规则](kdna-work/coworker/risk.py) · [任务工作树隔离](docs/task-worktree-isolation-1.md)
-- **桌面运行时和 MCP**。`v0.2.0` 桌面版随附基于 Node.js 22 LTS 的 KDNA Core `0.37.15`、Read `0.13.9` 和 CLI `0.47.5`（与当前 CLI `0.47.9`、Core `0.37.17`、Read `0.13.11` 完全兼容 Container `0.6.0`）。可选的 KDNA MCP `0.9.1`（兼容 `0.8.11+`）独立安装，由操作者指定允许读取的资产。 [MCP 配置](docs/CONFIGURATION.md#4-mcp-servers-mcpjson)
-- **开源发行版**。随附的 `product.json` 默认关闭云端账号登录（`cloudIdentity.enabled: false`）。可选的产品配置和开放的 Companion Edge 协议支持独立部署。 [Companion Edge 协议](docs/protocols/companion-edge.md)
+- **桌面运行时和 MCP**。内置基于 Node.js 22 LTS 的 KDNA Core `0.37.17`、Read `0.13.11` 和 CLI `0.47.9`（Container `0.6.0`，向前兼容显式绑定的 CLI `0.47.10` / `0.47.11`）。可选的文件绑定 KDNA MCP 服务（`@aikdna/kdna-mcp-server@0.9.2+`，精简 4 工具面：`kdna.catalog`、`kdna.read`、`kdna.diff`、`kdna.propose`，同时兼容 `0.8.11+`）独立安装，只读取操作者显式绑定的资产。 [MCP 配置](docs/CONFIGURATION.md#4-mcp-servers-mcpjson)
+- **开源发行版与本地文件流转**。随附的 `product.json` 默认关闭云端账号登录（`cloudIdentity.enabled: false`），且零后台云端心跳。你的 `.kdna` 文件始终作为标准 Container `0.6.0` 文件保存在本机目录中（可通过标准文件夹同步如 `iCloud Drive/AIKDNA/` 跨设备使用），可选发行配置通过 `product.json` 独立叠加。
 
 ---
 
@@ -110,11 +110,10 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 
 | 产品 | 仓库 / 获取渠道 | 许可 | 账号与模型边界 | 适用场景 |
 | :--- | :--- | :--- | :--- | :--- |
-| **协议、CLI、Skills 与 MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | 永久免账号（100% 本地） | Container `0.6.0` 开放规范、CLI（`0.47.9`）、Skills、MCP（`0.9.1`）、白皮书 `2.2.0` 与官方示范资产 |
+| **协议、CLI、Skills 与 MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | 永久免账号（100% 本地） | Container `0.6.0` 开放规范、CLI（`0.47.10`）、Skills、MCP（`0.9.2+`）、白皮书 `2.2.0` 与官方示范资产 |
 | **KDNA Hub 与 Homebrew Tap** | [`kdnahub.com/zh/`](https://kdnahub.com/zh/)（[`aikdna/kdna-hub`](https://github.com/aikdna/kdna-hub)）· [`aikdna/homebrew-tap`](https://github.com/aikdna/homebrew-tap) | 公开目录 / Apache-2.0 | 永久免账号 | 公共 `.kdna` 判断资产索引目录与 macOS Homebrew Cask 官方分发源 |
 | **KDNA Reader** | [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) | 免费 macOS 二进制 | 本地阅读零登录 | 原生 `.kdna` 阅读与 3D 双螺旋检视 |
 | **KDNA Work** *（本仓）* | [`aikdna/kdna-work`](https://github.com/aikdna/kdna-work) | **Apache-2.0** | **自带模型** · 单机免登录；可选 `AIKDNA ID` 用于权限控制与跨设备共享 | 全开源本地桌面 AI 工作站：真实文件交付、Soul KDNA 与判断洞察、聊天频道、`.kdna` 创作工坊与内嵌 3D 阅读器 |
-| **Companion Edge (`sealed/1`)** | [`docs/protocols/companion-edge.md`](docs/protocols/companion-edge.md) | **Apache-2.0**（协议与桌面端） | 自托管局域网/中继或可选发行配置 | 面向外部伴侣客户端与移动端的端到端加密（RFC 9180 HPKE）协议 |
 
 ---
 
@@ -122,7 +121,7 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 
 - **本地开源内核永不锁定（`Apache-2.0`）**：`.kdna` 开放格式与 KDNA Work 完整本地桌面工作台——包括真实文件交付、Soul KDNA 与判断洞察、飞书/Telegram/Slack/邮件聊天频道、超级助手、`.kdna` 创作工坊与内嵌 3D 阅读器——持续以 `Apache-2.0` 开源、零供应商锁定；单机使用无需注册账号，且**零后台云端心跳**。
 - **自带模型**：KDNA Work 不捆绑免费 LLM 额度、不售卖 token，也不经隐藏服务器代理请求；模型密钥仅存于本机 `0600` 权限存储 / 系统钥匙串，请求直连你选择的模型服务商或本机 **Ollama**。
-- **清晰的发行叠加层（`product.json`）与可选 `AIKDNA ID`**：官方开源构建默认以 `cloudIdentity.enabled: false`（默认关闭云端登录入口）和 `companionEdge.mode: "developer_only"` 发布。可选的组织或跨设备发行配置可通过 `product.json` / `KDNWORK_PRODUCT_JSON` 独立叠加——其中 **`AIKDNA ID`** 仅用于**权限控制与跨设备信息共享**（如伴侣端配对与远程协作）——绝不封闭或改动本地开源内核。
+- **清晰的发行叠加层（`product.json`）与可选 `AIKDNA ID`**：官方开源构建默认以 `cloudIdentity.enabled: false`（默认关闭云端登录入口）发布，单机 100% 本地运行。可选的组织或跨设备发行配置可通过 `product.json` / `KDNWORK_PRODUCT_JSON` 独立叠加——其中 **`AIKDNA ID`** 仅用于**权限控制与跨设备信息共享**——绝不封闭或改动本地开源内核。
 
 完整说明请参阅 [`OPEN_CORE.md`](OPEN_CORE.md)。
 
@@ -131,7 +130,6 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 ## 文档导航
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — Tauri + Python 侧车架构、模块地图、本地存储布局与本地/云端安全边界
-- [`docs/protocols/companion-edge.md`](docs/protocols/companion-edge.md) — 开放的 RFC 9180 HPKE `sealed/1` Companion Edge 协议与自托管中继指南
 - [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) — `config.toml`、`fallback_model`、自带模型 / Ollama 与环境变量权威指南
 - [`docs/local-model-configuration.md`](docs/local-model-configuration.md) — 本地 Ollama 与自定义 OpenAI 兼容模型快速配置
 - [`docs/channels/`](docs/channels/) — 免公网 IP 双向聊天频道配置指南：[飞书 / Lark](docs/channels/feishu.md)、[Telegram](docs/channels/telegram.md)、[Slack](docs/channels/slack.md) 与 [邮件](docs/channels/email.md)

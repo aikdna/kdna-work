@@ -1,5 +1,7 @@
 # Companion Edge Protocol (`sealed/1`)
 
+> **Status: Legacy developer-only reference.** Direct LAN companion pairing is retired in favor of local-first storage and standard Container `0.6.0` folder sync (such as `iCloud Drive/AIKDNA/`). This specification is retained solely as an archive reference for legacy/developer-only code paths (`companionEdge.mode: "developer_only"`).
+
 The **Companion Edge Protocol** is an open, Apache-2.0 end-to-end encrypted protocol for pairing external companion devices (mobile apps, tablets, CLI clients, or custom self-hosted clients) with a local **KDNA Work** desktop instance over either a **local LAN connection** or an **untrusted WebSocket relay**.
 
 Reference implementation: [`kdna-work/coworker/edge/`](../../kdna-work/coworker/edge/).

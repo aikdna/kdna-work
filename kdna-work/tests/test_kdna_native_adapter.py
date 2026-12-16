@@ -165,6 +165,8 @@ def test_resolve_checks_the_nested_companion_loaded_by_node(tmp_path, monkeypatc
         ("0.47.5", "0.37.15", "0.13.9", None),
         ("0.47.7", "0.37.16", "0.13.10", None),
         ("0.47.8", "0.37.17", "0.13.11", None),
+        ("0.47.10", "0.37.17", "0.13.11", None),
+        ("0.47.11", "0.37.17", "0.13.11", None),
     ],
 )
 def test_previous_cli_versions_require_an_explicit_binding(tmp_path, monkeypatch, cli, core, read, max_ids):

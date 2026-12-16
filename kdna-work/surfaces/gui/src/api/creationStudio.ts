@@ -1298,7 +1298,7 @@ export async function iterateStudioMasterVault(
   }
 }
 
-/* ── M3 APIs: 4-Metric Health Meter, Real CLI 0.47.5 Sandbox A/B & Write-Back ── */
+/* ── M3 APIs: 4-Metric Health Meter, Real KDNA CLI Sandbox A/B & Write-Back ── */
 
 export async function getStudioHealth(
   draftId: string,

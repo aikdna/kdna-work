@@ -1,7 +1,7 @@
 """Deterministic Container 0.6.0 .kdna benchmark asset builder.
 
 Compiles four realistic office/engineering domain .kdna assets via Work's
-bundled ``@aikdna/kdna-cli@0.47.5`` (``kdna_native.create``), copies the
+bundled ``@aikdna/kdna-cli`` (``kdna_native.create``), copies the
 bundled official ``kdna-whitepaper-2.1.0.zh-CN.kdna`` (40 judgments), and
 builds an AEAD password-protected copy via ``kdna_native.protect`` (POSIX
 ``--password-fd``) for encrypted-vs-plaintext parity benchmarking.

@@ -20,6 +20,15 @@ KDNA_MCP_TOOLS: tuple[str, ...] = (
     "kdna.workspace-resolve",
     "kdna.workspace-load",
 )
+# Slimmed 4-tool file-bound MCP surface (0.9.2+ / 0.9.3):
+# catalog (supports overview/multi-asset options), read (supports expand handles), diff, propose.
+ASSET_READ_TOOLS_SLIM: tuple[str, ...] = (
+    "kdna.catalog",
+    "kdna.read",
+    "kdna.diff",
+    "kdna.propose",
+)
+# Legacy 10-tool file-bound MCP surface (0.8.11).
 ASSET_READ_TOOLS: tuple[str, ...] = (
     "kdna.binding-status",
     "kdna.inspect",
@@ -32,7 +41,7 @@ ASSET_READ_TOOLS: tuple[str, ...] = (
     "kdna.audit",
     "kdna.cancel",
 )
-# Forward-compatible 13-tool file-bound MCP surface (0.9.x: adds diff, propose, reload).
+# Legacy 13-tool file-bound MCP surface (0.9.0 / 0.9.1: adds diff, propose, reload).
 ASSET_READ_TOOLS_EXTENDED: tuple[str, ...] = (
     *ASSET_READ_TOOLS,
     "kdna.diff",
@@ -59,8 +68,9 @@ _LEGACY_SINGLE_ASSET_READ_TOOLS: tuple[str, ...] = (
     "kdna.cancel",
 )
 _ACCEPTED_ASSET_TOOL_SETS: tuple[tuple[str, ...], ...] = (
-    ASSET_READ_TOOLS,
+    ASSET_READ_TOOLS_SLIM,
     ASSET_READ_TOOLS_EXTENDED,
+    ASSET_READ_TOOLS,
     _LEGACY_ASSET_READ_TOOLS,
     _LEGACY_SINGLE_ASSET_READ_TOOLS,
 )
@@ -246,10 +256,11 @@ def preset_snippet(
 
 # The published file-bound MCP server is configured through Work's generic MCP entry.
 MCP_NPM_PACKAGE = "@aikdna/kdna-mcp-server"
-# Keep the default file-bound MCP template pin at 0.8.11 (respecting the 7f94808 pin boundary
-# until the MCP template and locale copy migrate together); ASSET_READ_TOOLS_EXTENDED (13 tools)
-# and _is_asset_server() accept live npm 0.9.x (0.9.0/0.9.1 paired with @aikdna/kdna-cli@0.47.9) forward-compatibly.
-ASSET_MCP_VERSION = "0.8.11"
+# Default file-bound MCP template pin tracks live npm 0.9.2 (slimmed 4-tool surface:
+# kdna.catalog, kdna.read, kdna.diff, kdna.propose). _is_asset_server() and
+# _ACCEPTED_ASSET_TOOL_SETS accept 0.9.2 / 0.9.3 forward-compatibly alongside older
+# 0.9.0/0.9.1 (13-tool) and 0.8.x (7/8/10-tool) releases.
+ASSET_MCP_VERSION = "0.9.2"
 
 # Env var a user can set to point at a local kdna-skills checkout's server bin.
 ENV_SERVER_BIN = "KDNA_MCP_SERVER_BIN"

@@ -90,13 +90,13 @@ pids = 256
 
 ## 3. Environment Variables Reference
 
-### Product Overlay & Companion Edge (`sealed/1`) Controls
+### Product Overlay Controls
 
 | Variable | Values | Default | Behavior |
 | :--- | :--- | :--- | :--- |
-| **`KDNWORK_PRODUCT_JSON`** | Path to JSON file | `kdna-work/product.json` | Overrides the VS Code-style distribution overlay (`cloudIdentity`, `companionEdge`, `distribution`) without modifying source code. Zero network calls. |
-| **`KDNWORK_COMPANION_EDGE`** | `enabled` \| *(unset)* | *(unset)* | Explicitly activates the Companion Edge UI (`GET /v1/capabilities` → `companion_edge.state = "ready"`) for self-hosted LAN or relay setups. |
-| **`KDNWORK_EDGE_MODE`** | `sealed` \| `plain` | `sealed` *(via `product.json`)* | Explicit runtime override for Companion Edge transport encryption (RFC 9180 HPKE `sealed/1` vs plaintext development frames). See [`protocols/companion-edge.md`](protocols/companion-edge.md). |
+| **`KDNWORK_PRODUCT_JSON`** | Path to JSON file | `kdna-work/product.json` | Overrides the VS Code-style distribution overlay (`cloudIdentity`, `distribution`) without modifying source code. Zero network calls. |
+
+> Cross-device `.kdna` file portability uses standard Container `0.6.0` folder sync (such as `iCloud Drive/AIKDNA/`) rather than direct LAN pairing. Legacy developer-only companion-edge overrides remain inactive by default in OSS builds.
 
 ### Authentication & Optional `AIKDNA ID` Controls
 
@@ -128,8 +128,8 @@ pids = 256
 
 ## 4. MCP Servers (`mcp.json`)
 
-Register external [MCP](https://modelcontextprotocol.io/) servers in `<state-dir>/mcp.json` (or `.coworker/mcp.json` inside a trusted workspace). The [KDNA MCP template](../kdna-mcp.template.json) starts the separately installed `@aikdna/kdna-mcp-server@0.8.11` with Node.js 22 or later.
+Register external [MCP](https://modelcontextprotocol.io/) servers in `<state-dir>/mcp.json` (or `.coworker/mcp.json` inside a trusted workspace). The [KDNA MCP template](../kdna-mcp.template.json) starts the separately installed `@aikdna/kdna-mcp-server@0.9.2` (compatible with `0.9.2+` / `0.9.3` slimmed 4-tool surface: `kdna.catalog`, `kdna.read`, `kdna.diff`, `kdna.propose`) with Node.js 22 or later.
 
 Copy the `kdna` entry to the local Host configuration at `<state-dir>/mcp.json`. The operator controls this file and keeps it outside the agent's writable workspace. Replace the value after `--asset` with the absolute path to your selected file. Include `--allow-read` only when you authorize that file. Workspace trust does not grant file access. With the read flag omitted, the server starts without a readable binding. Tool calls refer to the resulting binding. To change the selected file, update the Host startup arguments and reconnect. The template keeps Work's tool approval enabled.
 
-The older workspace bridge uses a separately configured local workspace server and a processing-consent document. Its three workspace tools have a different contract. Use the file-bound template for MCP 0.8.11. [MCP permissions and trust](general-tool-runtime.md)
+The older workspace bridge uses a separately configured local workspace server and a processing-consent document. Its three workspace tools have a different contract. Use the file-bound template for MCP `0.9.2+` (Work also remains backward-compatible with older `0.8.11`–`0.9.1` file-bound servers). [MCP permissions and trust](general-tool-runtime.md)

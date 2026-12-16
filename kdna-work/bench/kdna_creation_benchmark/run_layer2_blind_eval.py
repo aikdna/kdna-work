@@ -9,7 +9,7 @@ Hard Anti-Cheat Invariants:
    and randomizes candidate order before judging.
 4. Zero Fabricated Scores: ``--mode live`` requires >=2 distinct model families + a 3rd distinct
    judge family with valid API keys in environment variables (fails loudly if absent).
-   ``--mode offline-smoke`` verifies the real CLI 0.47.5 pipeline, zero-oracle-leak invariant,
+   ``--mode offline-smoke`` verifies the real KDNA CLI pipeline, zero-oracle-leak invariant,
    tamper detection, and anonymizer end-to-end while explicitly setting
    ``live_llm_scores_measured: false``.
 """
@@ -268,7 +268,7 @@ def validate_live_model_config(models: list[str], judge_model: str) -> tuple[boo
 
 
 def run_layer2_offline_smoke() -> dict[str, Any]:
-    """Run real CLI 0.47.5 4-arm harness verification offline (zero fabricated LLM scores)."""
+    """Run real KDNA CLI 4-arm harness verification offline (zero fabricated LLM scores)."""
     _ensure_cli_env()
     if not bool(_native.status().get("ok")):
         return {
@@ -276,7 +276,7 @@ def run_layer2_offline_smoke() -> dict[str, Any]:
             "execution_mode": "offline_smoke",
             "live_llm_scores_measured": False,
             "ok": False,
-            "error": "bundled @aikdna/kdna-cli@0.47.5 unavailable",
+            "error": "bundled @aikdna/kdna-cli unavailable",
         }
 
     with tempfile.TemporaryDirectory(prefix="kdna-bench-l2-") as tmpdir:
@@ -402,7 +402,7 @@ def run_layer2_offline_smoke() -> dict[str, Any]:
             "execution_mode": "offline_smoke",
             "live_llm_scores_measured": False,
             "note": (
-                "Offline harness smoke verified real CLI 0.47.5 C2/C3 compilation, "
+                "Offline harness smoke verified real KDNA CLI C2/C3 compilation, "
                 "catalog->exact_selection zero-oracle-leak parity, out-of-scope abstention, "
                 "negative tamper rejection, C3 brake coverage delta vs C2, and blind-judge anonymization. "
                 "No live dual-model LLM win/tie/loss scores were fabricated because no provider API keys were configured."

@@ -415,7 +415,7 @@ def _compact_view_to_compact_dict(
     overview_res: dict[str, Any],
     exact_res: Optional[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Convert CLI 0.47.5 overview / compact exact_selection into the standard compact dict."""
+    """Convert KDNA CLI overview / compact exact_selection into the standard compact dict."""
     declarations = (
         exact_res.get("declarations")
         if isinstance(exact_res, dict) and isinstance(exact_res.get("declarations"), dict)

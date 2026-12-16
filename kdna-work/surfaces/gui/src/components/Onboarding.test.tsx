@@ -179,3 +179,52 @@ it("allows skipping model configuration with zero API keys to read Whitepaper an
   expect(api.setOnboarded).toHaveBeenCalledWith(true);
   expect(onDone).toHaveBeenCalledWith("kdna");
 });
+
+it("allows skipping onboarding from zero-Ollama local panel with zero API keys", async () => {
+  vi.mocked(api.localSetupStatus).mockResolvedValueOnce({
+    ok: true,
+    binary: false,
+    server_alive: false,
+    base_url: "http://127.0.0.1:11434",
+    models: [],
+    recommended: [],
+    install: { url: "https://ollama.com", note: "", check_cmd: "ollama --version" },
+    param_profile: { think: false, temperature: 0.2, num_predict: 2048 },
+    param_profile_source: "default",
+    activation: { active: null, active_record: null },
+  });
+  const onSaveName = vi.fn(async (name: string) => ({ id: "sa-2", name }));
+  const onWorkspaceSelected = vi.fn();
+  const onDone = vi.fn();
+
+  render(
+    <Onboarding
+      needsName
+      defaultWorkspace="/Users/test/Documents/KDNA Work"
+      onSaveAssistantName={onSaveName}
+      onWorkspaceSelected={onWorkspaceSelected}
+      onDone={onDone}
+    />,
+  );
+
+  // Step 0: Name assistant
+  await screen.findByTestId("ob-step-name");
+  fireEvent.change(screen.getByTestId("ob-name-input"), { target: { value: "LocalUser" } });
+  fireEvent.click(screen.getByTestId("ob-name-submit"));
+  await waitFor(() => expect(onSaveName).toHaveBeenCalledWith("LocalUser"));
+
+  // Step 1: Enter local Ollama panel -> zero Ollama installed -> skip model setup
+  await screen.findByTestId("ob-step-model");
+  fireEvent.click(screen.getByTestId("ob-local-run"));
+  await screen.findByTestId("ob-local-wizard-open");
+  fireEvent.click(screen.getByTestId("ob-skip-model"));
+
+  // Step 2: Workspace -> enter directly into KDNA mode without API key or Ollama
+  await screen.findByTestId("ob-step-workspace");
+  fireEvent.click(screen.getByTestId("ob-start"));
+
+  await waitFor(() => expect(api.openWorkspace).toHaveBeenCalledWith("/Users/test/Documents/KDNA Work", true));
+  expect(onWorkspaceSelected).toHaveBeenCalledWith("/Users/test/Documents/KDNA Work");
+  expect(api.setOnboarded).toHaveBeenCalledWith(true);
+  expect(onDone).toHaveBeenCalledWith("kdna");
+});
