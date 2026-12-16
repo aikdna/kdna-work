@@ -39,7 +39,7 @@ uuid = { version = "1", features = ["v4"] }
 # stream to the webview intact (an escape sequence or a split UTF-8 character must not be
 # lossy) and `libc` is what signals the shell's whole process group when the tab or the app ends.
 portable-pty = "0.9"
-base64 = "0.22"
+base64 = "0.23"
 # Kept outside the Tauri shell so another product can depend on the same local STT engine.
 kdnawork-stt = { path = "../../../stt" }
 
