@@ -183,6 +183,182 @@ def test_previous_cli_versions_require_an_explicit_binding(tmp_path, monkeypatch
     assert result["detail"]["expected"] == "0.47.11"
 
 
+def _write_contract_binding(
+    cli_dir: Path,
+    *,
+    cli_version: str,
+    core_version: str,
+    read_version: str,
+    container: str = kdna_native.REQUIRED_CONTAINER_VERSION,
+    read_contract: str = kdna_native.REQUIRED_READ_CONTRACT,
+) -> Path:
+    path = cli_dir / "public-contract-binding.json"
+    _write_json(
+        path,
+        {
+            "format": "kdna.consumer-exact-binding/1",
+            "implementation": {"name": kdna_native.CLI_PACKAGE, "version": cli_version},
+            "tuple": {"container": container, "read": read_contract},
+            "accepted_core": {"version": core_version},
+            "accepted_read": {"version": read_version},
+        },
+    )
+    return path
+
+
+def test_env_cli_allows_same_minor_patch_updates_while_bundled_stays_pinned(tmp_path, monkeypatch):
+    cli_js, _, _ = _fake_install(
+        tmp_path,
+        monkeypatch,
+        cli_version="0.47.12",
+        core_version="0.37.18",
+        read_version="0.13.12",
+    )
+    _write_contract_binding(
+        cli_js.parent.parent,
+        cli_version="0.47.12",
+        core_version="0.37.18",
+        read_version="0.13.12",
+    )
+    binding = kdna_native.resolve_cli()
+    assert binding["source"] == "env"
+    assert (binding["cli_version"], binding["core_version"], binding["read_version"]) == (
+        "0.47.12",
+        "0.37.18",
+        "0.13.12",
+    )
+    assert binding["max_judgment_ids"] is None
+
+    # Bundled/app-private resolution MUST stay locked to exact pinned versions.
+    monkeypatch.delenv(kdna_native.ENV_CLI_JS)
+    monkeypatch.setattr(kdna_native, "DEFAULT_CLI_JS", cli_js)
+    result = kdna_native.status()
+    assert result["ok"] is False
+    assert result["error"] == "KDNA_CLI_VERSION_MISMATCH"
+    assert result["detail"]["expected"] == kdna_native.CLI_VERSION
+
+
+@pytest.mark.parametrize(
+    "cli,core,read,bad_pkg",
+    [
+        ("0.48.0", "0.37.17", "0.13.11", "@aikdna/kdna-cli"),
+        ("1.47.11", "0.37.17", "0.13.11", "@aikdna/kdna-cli"),
+        ("0.47.6", "0.37.16", "0.13.10", "@aikdna/kdna-cli"),
+        ("0.47.12-rc.1", "0.37.17", "0.13.11", "@aikdna/kdna-cli"),
+        ("0.47.12", "0.38.0", "0.13.11", "@aikdna/kdna-core"),
+        ("0.47.12", "0.37.15", "0.13.11", "@aikdna/kdna-core"),
+        ("0.47.12", "0.37.17", "0.14.0", "@aikdna/kdna-read"),
+        ("0.47.12", "0.37.17", "0.13.9", "@aikdna/kdna-read"),
+    ],
+)
+def test_env_cli_rejects_out_of_range_or_prerelease_versions(tmp_path, monkeypatch, cli, core, read, bad_pkg):
+    _fake_install(tmp_path, monkeypatch, cli_version=cli, core_version=core, read_version=read)
+    result = kdna_native.status()
+    assert result["ok"] is False
+    assert result["error"] == "KDNA_CLI_VERSION_MISMATCH"
+    assert result["detail"]["package"] == bad_pkg
+
+
+def test_env_cli_verifies_public_contract_binding_when_present(tmp_path, monkeypatch):
+    cli_js, _, _ = _fake_install(
+        tmp_path,
+        monkeypatch,
+        cli_version="0.47.14",
+        core_version="0.37.19",
+        read_version="0.13.12",
+    )
+    cli_dir = cli_js.parent.parent
+
+    # Mismatched accepted_core version fails closed.
+    _write_contract_binding(cli_dir, cli_version="0.47.14", core_version="0.37.17", read_version="0.13.12")
+    mismatch = kdna_native.status()
+    assert mismatch["ok"] is False
+    assert mismatch["error"] == "KDNA_CLI_VERSION_MISMATCH"
+
+    # Wrong container tuple fails closed.
+    _write_contract_binding(
+        cli_dir, cli_version="0.47.14", core_version="0.37.19", read_version="0.13.12", container="0.5.0"
+    )
+    wrong_container = kdna_native.status()
+    assert wrong_container["ok"] is False
+    assert wrong_container["error"] == "KDNA_CLI_VERSION_MISMATCH"
+
+    # Matching contract binding passes.
+    _write_contract_binding(cli_dir, cli_version="0.47.14", core_version="0.37.19", read_version="0.13.12")
+    binding = kdna_native.resolve_cli()
+    assert binding["cli_version"] == "0.47.14"
+
+
+def test_bundled_app_private_verifies_staged_manifest_sha256(tmp_path, monkeypatch):
+    cli_js, _, _ = _fake_install(tmp_path, monkeypatch)
+    monkeypatch.delenv(kdna_native.ENV_CLI_JS)
+    monkeypatch.setattr(kdna_native, "DEFAULT_CLI_JS", cli_js)
+
+    cli_dir = cli_js.parent.parent
+    bundle_root = cli_dir.parent.parent.parent
+    packages = cli_dir.parent
+    binding_path = _write_contract_binding(
+        cli_dir,
+        cli_version=kdna_native.CLI_VERSION,
+        core_version=kdna_native.CORE_VERSION,
+        read_version=kdna_native.READ_VERSION,
+    )
+
+    def digest(path: Path) -> str:
+        return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+    manifest_path = bundle_root / "manifest.json"
+    valid_manifest = {
+        "format": "kdna-work.native-bundle/1",
+        "pins_format": "kdna-work.native-pins/1",
+        "pins_verified": True,
+        "cli_version": kdna_native.CLI_VERSION,
+        "core_version": kdna_native.CORE_VERSION,
+        "read_version": kdna_native.READ_VERSION,
+        "cli_manifest_sha256": digest(cli_dir / "package.json"),
+        "core_manifest_sha256": digest(packages / "kdna-core" / "package.json"),
+        "read_manifest_sha256": digest(packages / "kdna-read" / "package.json"),
+        "binding_sha256": digest(binding_path),
+    }
+    _write_json(manifest_path, valid_manifest)
+
+    # Valid staged bundle passes.
+    binding = kdna_native.resolve_cli()
+    assert binding["source"] == "app-private"
+    assert binding["cli_version"] == kdna_native.CLI_VERSION
+
+    # Tampering with a pinned manifest (same version string, altered bytes) fails closed.
+    original_cli_pkg = (cli_dir / "package.json").read_bytes()
+    (cli_dir / "package.json").write_bytes(original_cli_pkg + b"\n")
+    tampered = kdna_native.status()
+    assert tampered["ok"] is False
+    assert tampered["error"] == "KDNA_CLI_INTEGRITY_MISMATCH"
+    assert tampered["detail"]["field"] == "cli_manifest_sha256"
+    (cli_dir / "package.json").write_bytes(original_cli_pkg)
+
+    # Tampering with public-contract-binding.json fails closed.
+    original_binding = binding_path.read_bytes()
+    binding_path.write_bytes(original_binding + b" ")
+    tampered_binding = kdna_native.status()
+    assert tampered_binding["ok"] is False
+    assert tampered_binding["error"] == "KDNA_CLI_INTEGRITY_MISMATCH"
+    assert tampered_binding["detail"]["field"] == "binding_sha256"
+    binding_path.write_bytes(original_binding)
+
+    # Unverified stage manifest fails closed.
+    _write_json(manifest_path, {**valid_manifest, "pins_verified": False})
+    unverified = kdna_native.status()
+    assert unverified["ok"] is False
+    assert unverified["error"] == "KDNA_CLI_INTEGRITY_MISMATCH"
+
+    # Frozen packaged build missing manifest.json fails closed.
+    manifest_path.unlink()
+    monkeypatch.setattr(kdna_native.sys, "frozen", True, raising=False)
+    missing = kdna_native.status()
+    assert missing["ok"] is False
+    assert missing["error"] == "KDNA_CLI_INTEGRITY_MISMATCH"
+
+
 def test_read_passes_multiple_judgment_flags(tmp_path, monkeypatch):
     _, cli_src, scenario = _fake_install(tmp_path, monkeypatch)
     selection = {"asset_id": "asset:test", "asset_version": "1.0.0", "judgment_ids": ["j:2", "j:1"]}

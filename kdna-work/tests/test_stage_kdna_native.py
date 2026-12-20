@@ -31,7 +31,7 @@ def _load_stage():
 stage = _load_stage()
 
 
-def test_macos_app_requires_both_viewers_with_only_one_type_export(tmp_path):
+def test_macos_app_requires_both_alternate_handlers_with_no_type_export(tmp_path):
     checker = REPO / "packaging" / "check_macos_kdna_associations.py"
     check = runpy.run_path(str(checker))["check_macos_kdna_associations"]
     app = tmp_path / "kdna work.app"
@@ -40,21 +40,14 @@ def test_macos_app_requires_both_viewers_with_only_one_type_export(tmp_path):
     work_type = "com.aikdna.kdna.asset"
     reader_type = "private.kdna.judgment-asset"
     work = {
-        "LSItemContentTypes": [work_type], "CFBundleTypeRole": "Viewer",
-        "LSHandlerRank": "Owner", "CFBundleTypeExtensions": ["kdna"],
+        "LSItemContentTypes": [work_type], "CFBundleTypeRole": "Editor",
+        "LSHandlerRank": "Alternate", "CFBundleTypeExtensions": ["kdna"],
     }
     reader = {
         "LSItemContentTypes": [reader_type], "CFBundleTypeRole": "Viewer",
         "LSHandlerRank": "Alternate",
     }
-    work_export = {
-        "UTTypeIdentifier": work_type,
-        "UTTypeConformsTo": ["public.data"],
-        "UTTypeTagSpecification": {
-            "public.filename-extension": ["kdna"], "public.mime-type": "application/vnd.kdna.asset",
-        },
-    }
-    info = {"CFBundleDocumentTypes": [work], "UTExportedTypeDeclarations": [work_export]}
+    info = {"CFBundleDocumentTypes": [work]}
     info_path.write_bytes(plistlib.dumps(info))
     with pytest.raises(SystemExit, match="expected one Alternate Viewer"):
         check(app)
@@ -63,15 +56,26 @@ def test_macos_app_requires_both_viewers_with_only_one_type_export(tmp_path):
     info_path.write_bytes(plistlib.dumps(info))
     check(app)
 
+    work["LSHandlerRank"] = "Owner"
+    info_path.write_bytes(plistlib.dumps(info))
+    with pytest.raises(SystemExit, match="expected one Alternate Editor/Viewer"):
+        check(app)
+
+    work["LSHandlerRank"] = "Alternate"
     reader["LSHandlerRank"] = "Owner"
     info_path.write_bytes(plistlib.dumps(info))
     with pytest.raises(SystemExit, match="expected one Alternate Viewer"):
         check(app)
 
     reader["LSHandlerRank"] = "Alternate"
-    info["UTExportedTypeDeclarations"].append({"UTTypeIdentifier": reader_type})
+    info["UTExportedTypeDeclarations"] = [{"UTTypeIdentifier": work_type}]
     info_path.write_bytes(plistlib.dumps(info))
-    with pytest.raises(SystemExit, match="only the Work UTI should be exported"):
+    with pytest.raises(SystemExit, match="must not export UTIs owned by KDNA Reader"):
+        check(app)
+
+    info["UTExportedTypeDeclarations"] = [{"UTTypeIdentifier": reader_type}]
+    info_path.write_bytes(plistlib.dumps(info))
+    with pytest.raises(SystemExit, match="must not export UTIs owned by KDNA Reader"):
         check(app)
 
 

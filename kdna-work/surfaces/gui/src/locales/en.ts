@@ -3508,7 +3508,6 @@ export const en = {
     welcomeIntro: "How you see the world and make trade-offs can become a work in its own right. KDNA preserves those judgments in an open file that people can read and share, and compatible agents can use.",
     welcomeAccountNote: "Use your own model and files to work locally. Download software updates without signing in.",
     welcomeSkipLocal: "Continue locally without signing in",
-    welcomeCloudGated: "You can work locally in this edition. Sign-up and sign-in are unavailable.",
     welcomeRegistrationNote: "You can opt in to product update emails when you sign up.",
     welcomePhoneDesc: "QR sign-in is currently unavailable. Sign in to the aikdna app on your phone, then sign in to Work with the same AIKDNA ID.",
     welcomePhoneSignIn: "Sign in to Work with the same account",

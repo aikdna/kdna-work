@@ -29,7 +29,7 @@ def check_macos_kdna_associations(app: Path) -> None:
     if not isinstance(declarations, list):
         raise SystemExit(f"{ERROR}: missing Finder document declarations")
     for uti, rank, extensions, allowed_roles in (
-        (WORK_TYPE, "Owner", ["kdna"], WORK_ALLOWED_ROLES),
+        (WORK_TYPE, "Alternate", ["kdna"], WORK_ALLOWED_ROLES),
         (READER_TYPE, "Alternate", [], READER_ALLOWED_ROLES),
     ):
         matches = [item for item in declarations if isinstance(item, dict) and item.get("LSItemContentTypes") == [uti]]
@@ -45,23 +45,13 @@ def check_macos_kdna_associations(app: Path) -> None:
         raise SystemExit(f"{ERROR}: extra Finder document declarations")
 
     exports = info.get("UTExportedTypeDeclarations")
-    if not isinstance(exports, list) or len(exports) != 1 or not isinstance(exports[0], dict):
-        raise SystemExit(f"{ERROR}: only the Work UTI should be exported")
-    exported = exports[0]
-    tags = exported.get("UTTypeTagSpecification")
-    if (
-        exported.get("UTTypeIdentifier") != WORK_TYPE
-        or exported.get("UTTypeConformsTo") != ["public.data"]
-        or not isinstance(tags, dict)
-        or tags.get("public.filename-extension") != ["kdna"]
-        or tags.get("public.mime-type") != WORK_MIME
-    ):
-        raise SystemExit(f"{ERROR}: Work's .kdna type or MIME declaration changed")
-    print("Finder .kdna Editor/Viewer declarations verified for Work and Reader assets")
+    if exports is not None and (not isinstance(exports, list) or len(exports) != 0):
+        raise SystemExit(f"{ERROR}: KDNA Work must not export UTIs owned by KDNA Reader")
+    print("Finder .kdna Alternate Editor/Viewer declarations verified for Work and Reader assets")
 
 
 def check_tauri_kdna_associations(conf_path: Path) -> None:
-    """Verify the source `tauri.conf.json` declares Work as Editor/Owner for `.kdna`."""
+    """Verify the source `tauri.conf.json` declares Work as Editor/Alternate for `.kdna` without exporting UTIs."""
     try:
         conf = json.loads(conf_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -74,13 +64,12 @@ def check_tauri_kdna_associations(conf_path: Path) -> None:
     if (
         len(work) != 1
         or work[0].get("role") != "Editor"
-        or work[0].get("rank") != "Owner"
+        or work[0].get("rank") != "Alternate"
         or work[0].get("ext") != ["kdna"]
         or work[0].get("mimeType") != WORK_MIME
-        or (work[0].get("exportedType") or {}).get("identifier") != WORK_TYPE
-        or (work[0].get("exportedType") or {}).get("conformsTo") != ["public.data"]
+        or "exportedType" in work[0]
     ):
-        raise SystemExit(f"{ERROR}: tauri.conf.json Work association must be Editor/Owner for {WORK_TYPE}")
+        raise SystemExit(f"{ERROR}: tauri.conf.json Work association must be Editor/Alternate for {WORK_TYPE} without exportedType")
     if (
         len(reader) != 1
         or reader[0].get("role") != "Viewer"
@@ -89,7 +78,7 @@ def check_tauri_kdna_associations(conf_path: Path) -> None:
         or "exportedType" in reader[0]
     ):
         raise SystemExit(f"{ERROR}: tauri.conf.json Reader association must be Viewer/Alternate for {READER_TYPE}")
-    print("tauri.conf.json .kdna Editor/Owner and Reader Alternate declarations verified")
+    print("tauri.conf.json .kdna Editor/Alternate and Reader Alternate declarations verified")
 
 
 if __name__ == "__main__":

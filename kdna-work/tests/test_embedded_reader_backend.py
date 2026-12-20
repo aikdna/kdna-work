@@ -24,7 +24,8 @@ Covers:
    - full scan of library, state dir, temp root, and Python logs confirms zero
      plaintext and zero credential residue.
 4. macOS ``tauri.conf.json`` & ``check_macos_kdna_associations.py`` contract
-   for ``com.aikdna.kdna.asset`` ``Editor`` / ``Owner``.
+   for ``com.aikdna.kdna.asset`` ``Editor`` / ``Alternate`` (so KDNA Reader
+   retains Finder double-click ownership without duplicate UTI exports).
 """
 
 from __future__ import annotations
@@ -619,21 +620,21 @@ def test_protected_import_rewraps_single_slot_password_into_two_slot_vault_with_
 
 
 # --------------------------------------------------------------------------- #
-# 4. macOS .kdna Editor/Owner file association gate
+# 4. macOS .kdna Editor/Alternate file association gate
 # --------------------------------------------------------------------------- #
 
 
-def test_tauri_conf_and_macos_association_checker_verify_editor_owner(tmp_path: Path):
+def test_tauri_conf_and_macos_association_checker_verify_editor_alternate(tmp_path: Path):
     checker_path = REPO / "packaging" / "check_macos_kdna_associations.py"
     tauri_conf = REPO / "surfaces" / "gui" / "src-tauri" / "tauri.conf.json"
     mod = runpy.run_path(str(checker_path))
     check_tauri = mod["check_tauri_kdna_associations"]
     check_app = mod["check_macos_kdna_associations"]
 
-    # Source tauri.conf.json must pass strict Editor/Owner check.
+    # Source tauri.conf.json must pass strict Editor/Alternate check (no exportedType).
     check_tauri(tauri_conf)
 
-    # Built .app Info.plist with Editor/Owner for Work + Viewer/Alternate for Reader passes.
+    # Built .app Info.plist with Editor/Alternate for Work + Viewer/Alternate for Reader passes.
     app = tmp_path / "kdna work.app"
     info_path = app / "Contents" / "Info.plist"
     info_path.parent.mkdir(parents=True)
@@ -642,7 +643,7 @@ def test_tauri_conf_and_macos_association_checker_verify_editor_owner(tmp_path: 
             {
                 "LSItemContentTypes": ["com.aikdna.kdna.asset"],
                 "CFBundleTypeRole": "Editor",
-                "LSHandlerRank": "Owner",
+                "LSHandlerRank": "Alternate",
                 "CFBundleTypeExtensions": ["kdna"],
             },
             {
@@ -651,24 +652,32 @@ def test_tauri_conf_and_macos_association_checker_verify_editor_owner(tmp_path: 
                 "LSHandlerRank": "Alternate",
             },
         ],
-        "UTExportedTypeDeclarations": [
-            {
-                "UTTypeIdentifier": "com.aikdna.kdna.asset",
-                "UTTypeConformsTo": ["public.data"],
-                "UTTypeTagSpecification": {
-                    "public.filename-extension": ["kdna"],
-                    "public.mime-type": "application/vnd.kdna.asset",
-                },
-            }
-        ],
     }
     info_path.write_bytes(plistlib.dumps(info))
     check_app(app)
 
+    # Reintroducing Owner rank or duplicate UTExportedTypeDeclarations fails closed.
+    info["CFBundleDocumentTypes"][0]["LSHandlerRank"] = "Owner"
+    info_path.write_bytes(plistlib.dumps(info))
+    with pytest.raises(SystemExit, match="expected one Alternate Editor/Viewer"):
+        check_app(app)
+
+    info["CFBundleDocumentTypes"][0]["LSHandlerRank"] = "Alternate"
+    info["UTExportedTypeDeclarations"] = [
+        {
+            "UTTypeIdentifier": "com.aikdna.kdna.asset",
+            "UTTypeConformsTo": ["public.data"],
+        }
+    ]
+    info_path.write_bytes(plistlib.dumps(info))
+    with pytest.raises(SystemExit, match="must not export UTIs owned by KDNA Reader"):
+        check_app(app)
+
+    info.pop("UTExportedTypeDeclarations")
     # Invalid role on Work UTI fails closed.
     info["CFBundleDocumentTypes"][0]["CFBundleTypeRole"] = "None"
     info_path.write_bytes(plistlib.dumps(info))
-    with pytest.raises(SystemExit, match="expected one Owner Editor/Viewer"):
+    with pytest.raises(SystemExit, match="expected one Alternate Editor/Viewer"):
         check_app(app)
 
 

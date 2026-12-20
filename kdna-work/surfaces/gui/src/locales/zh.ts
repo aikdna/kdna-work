@@ -3480,7 +3480,6 @@ export const zh = {
     welcomeIntro: "你理解世界、权衡取舍与把握分寸的方式，可以独立保存为作品。KDNA 用开放文件保存这些积累，让人能阅读与分享，也让兼容的 Agent 能理解与采用。",
     welcomeAccountNote: "用自己的模型和文件在本机工作，下载软件更新也无需登录。",
     welcomeSkipLocal: "暂不登录，直接本地使用",
-    welcomeCloudGated: "此版本可直接本地使用。注册和登录暂不可用。",
     welcomeRegistrationNote: "注册时可选接收产品更新邮件。",
     welcomePhoneDesc: "扫码登录暂不可用。请先在手机的 aikdna App 登录 AIKDNA ID，再用同一个账号登录 Work。",
     welcomePhoneSignIn: "使用同一个账号登录 Work",

@@ -241,7 +241,7 @@ describe("account handoff safety", () => {
     expect(within(dialog).getByRole("checkbox", { name: /接收产品更新邮件/ })).toHaveProperty("checked", false);
   });
 
-  it("makes account availability and update downloads clear on the local-only edition", async () => {
+  it("presents a clean local-first welcome without dormant cloud-gated chrome when cloudSignInEnabled is false", async () => {
     await i18n.changeLanguage("en");
     render(<LoginWall onEntered={() => {}} onSkipLocal={() => {}} cloudSignInEnabled={false} />);
     const local = screen.getByTestId("auth-entry-skip-local");
@@ -251,7 +251,9 @@ describe("account handoff safety", () => {
     expect(screen.queryByTestId("auth-entry-signup")).toBeNull();
     expect(screen.queryByTestId("auth-entry-login")).toBeNull();
     expect(screen.getByTestId("welcome-account-note").textContent).toContain("Download software updates without signing in");
-    expect(screen.getByRole("status").textContent).toContain("Sign-up and sign-in are unavailable");
+    expect(screen.queryByTestId("welcome-cloud-gated-note")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText(/Sign-up and sign-in are unavailable/i)).toBeNull();
     expect(screen.queryByTestId("welcome-registration-note")).toBeNull();
     expect(screen.queryByTestId("welcome-connect-phone")).toBeNull();
   });

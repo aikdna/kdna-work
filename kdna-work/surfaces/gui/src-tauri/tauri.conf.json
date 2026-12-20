@@ -26,13 +26,9 @@
         "ext": ["kdna"],
         "name": "KDNA Judgment Asset",
         "role": "Editor",
-        "rank": "Owner",
+        "rank": "Alternate",
         "mimeType": "application/vnd.kdna.asset",
-        "contentTypes": ["com.aikdna.kdna.asset"],
-        "exportedType": {
-          "identifier": "com.aikdna.kdna.asset",
-          "conformsTo": ["public.data"]
-        }
+        "contentTypes": ["com.aikdna.kdna.asset"]
       },
       {
         "ext": [],

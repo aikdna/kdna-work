@@ -7,7 +7,12 @@ The adapter binds one explicit JavaScript entry:
 * the bundled/app-private ``kdna-native`` tree (``_MEIPASS`` when frozen,
   ``~/.kdnawork/kdna-native`` otherwise).
 
-The companion manifests must match a verified CLI/Core/Read version tuple.
+The bundled/app-private runtime stays strictly pinned to ``CLI_VERSION`` /
+``CORE_VERSION`` / ``READ_VERSION`` and verifies staged SHA-256 manifest pins
+when present (and always when frozen). An explicit ``COWORKER_KDNA_CLI_JS``
+entry allows same-minor compatible CLI/Core/Read patch updates
+(``>=0.47.7 <0.48.0``, matching ``@aikdna/kdna-mcp-server``) plus verified
+legacy explicit bindings.
 Node is resolved explicitly: ``COWORKER_KDNA_NODE``
 > bundled/app-private node > a source-checkout ``which`` fallback (never in a
 packaged/frozen app). There is no CLI PATH probe and no ``npx --yes``.
@@ -30,6 +35,7 @@ import hashlib
 import json
 import os
 import queue
+import re
 import shutil
 import stat
 import subprocess
@@ -47,11 +53,24 @@ CLI_VERSION = "0.47.11"
 CORE_VERSION = "0.37.17"
 READ_VERSION = "0.13.11"
 
+# Minimum compatible versions within the same minor line for explicit external
+# (`COWORKER_KDNA_CLI_JS`) bindings — matches `@aikdna/kdna-mcp-server`
+# (`read-session.mjs`) so patch releases do not break dev/external CLI setups
+# while bundled/app-private runtimes stay strictly pinned and SHA-256 verified.
+MIN_COMPAT_CLI_VERSION = "0.47.7"
+MIN_COMPAT_CORE_VERSION = "0.37.16"
+MIN_COMPAT_READ_VERSION = "0.13.10"
+REQUIRED_CONTAINER_VERSION = "0.6.0"
+REQUIRED_READ_CONTRACT = "kdna.read/0.7.0-candidate"
+_SEMVER_STABLE_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
+_BUNDLE_FORMAT = "kdna-work.native-bundle/1"
+_PINS_FORMAT = "kdna-work.native-pins/1"
+
 # The third value is the limit for one-shot exact reads. The pinned CLI sends
 # a catalog-ordered selection through Read; its disclosure budget still applies.
 _PINNED_CLI_COMPANIONS = (CORE_VERSION, READ_VERSION, None)
-# Older CLI installations remain usable through an explicit
-# COWORKER_KDNA_CLI_JS binding.
+# Legacy pre-0.47.7 CLI installations remain usable through an explicit
+# COWORKER_KDNA_CLI_JS binding with exact companion verification.
 _EXPLICIT_CLI_COMPANIONS = {
     "0.47.10": ("0.37.17", "0.13.11", None),
     "0.47.9": ("0.37.17", "0.13.11", None),
@@ -169,6 +188,28 @@ def _find_package(cli_dir: Path, package: str, label: str) -> tuple[Path, dict[s
     )
 
 
+def is_compatible_same_minor(actual: Any, minimum: str) -> bool:
+    """Return True iff ``actual`` is a stable semver on the same major.minor as ``minimum`` with patch >= minimum.patch."""
+    if not isinstance(actual, str) or not isinstance(minimum, str):
+        return False
+    a = _SEMVER_STABLE_RE.match(actual)
+    m = _SEMVER_STABLE_RE.match(minimum)
+    if not a or not m:
+        return False
+    return (
+        int(a.group(1)) == int(m.group(1))
+        and int(a.group(2)) == int(m.group(2))
+        and int(a.group(3)) >= int(m.group(3))
+    )
+
+
+def _same_minor_range_label(minimum: str) -> str:
+    m = _SEMVER_STABLE_RE.match(minimum)
+    if not m:
+        return minimum
+    return f">={minimum},<{int(m.group(1))}.{int(m.group(2)) + 1}.0"
+
+
 def _check_version(
     manifest: dict[str, Any], package: str, expected: str, path: Path
 ) -> str:
@@ -181,6 +222,137 @@ def _check_version(
             {"package": package, "expected": expected, "found": found, "path": str(path)},
         )
     return str(found)
+
+
+def _check_compatible_version(
+    manifest: dict[str, Any], package: str, minimum: str, path: Path
+) -> str:
+    found = manifest.get("version")
+    name = manifest.get("name")
+    if name != package or not is_compatible_same_minor(found, minimum):
+        expected_range = _same_minor_range_label(minimum)
+        raise KdnaNativeError(
+            "KDNA_CLI_VERSION_MISMATCH",
+            f"{package} must satisfy {expected_range} (found {name!r} {found!r})",
+            {"package": package, "expected": expected_range, "found": found, "path": str(path)},
+        )
+    return str(found)
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return "sha256:" + digest.hexdigest()
+
+
+def _verify_public_contract_binding(
+    cli_dir: Path, cli_version: str, core_version: str, read_version: str
+) -> None:
+    """Verify ``public-contract-binding.json`` when shipped by the CLI package."""
+    binding_path = cli_dir / "public-contract-binding.json"
+    if not binding_path.is_file():
+        return
+    binding = _read_json(binding_path)
+    impl = binding.get("implementation") if isinstance(binding, dict) else None
+    tup = binding.get("tuple") if isinstance(binding, dict) else None
+    acc_core = binding.get("accepted_core") if isinstance(binding, dict) else None
+    acc_read = binding.get("accepted_read") if isinstance(binding, dict) else None
+    if (
+        not isinstance(binding, dict)
+        or not isinstance(impl, dict)
+        or not isinstance(tup, dict)
+        or not isinstance(acc_core, dict)
+        or not isinstance(acc_read, dict)
+        or impl.get("name") != CLI_PACKAGE
+        or impl.get("version") != cli_version
+        or tup.get("container") != REQUIRED_CONTAINER_VERSION
+        or tup.get("read") != REQUIRED_READ_CONTRACT
+        or acc_core.get("version") != core_version
+        or acc_read.get("version") != read_version
+    ):
+        raise KdnaNativeError(
+            "KDNA_CLI_VERSION_MISMATCH",
+            "CLI public-contract-binding.json does not match installed CLI/Core/Read versions or contract tuple",
+            {
+                "package": CLI_PACKAGE,
+                "cli_version": cli_version,
+                "core_version": core_version,
+                "read_version": read_version,
+                "path": str(binding_path),
+            },
+        )
+
+
+def _verify_bundled_manifest(
+    cli_dir: Path, cli_path: Path, core_path: Path, read_path: Path
+) -> None:
+    """Verify SHA-256 manifest pins for the bundled/staged ``app-private`` runtime.
+
+    Enforced whenever a staged ``manifest.json`` is present next to ``node_modules``
+    and unconditionally when running inside a frozen/packaged app bundle.
+    """
+    bundle_root = cli_dir.parent.parent.parent
+    manifest_path = bundle_root / "manifest.json"
+    is_frozen = bool(getattr(sys, "frozen", False))
+    if not manifest_path.is_file():
+        if not is_frozen:
+            return
+        raise KdnaNativeError(
+            "KDNA_CLI_INTEGRITY_MISMATCH",
+            "bundled KDNA runtime is missing its verified stage manifest",
+            {"path": str(manifest_path)},
+        )
+    manifest = _read_json(manifest_path)
+    if (
+        manifest is None
+        or manifest.get("format") != _BUNDLE_FORMAT
+        or manifest.get("pins_format") != _PINS_FORMAT
+        or manifest.get("pins_verified") is not True
+        or manifest.get("cli_version") != CLI_VERSION
+        or manifest.get("core_version") != CORE_VERSION
+        or manifest.get("read_version") != READ_VERSION
+    ):
+        raise KdnaNativeError(
+            "KDNA_CLI_INTEGRITY_MISMATCH",
+            "bundled KDNA runtime stage manifest is invalid or unverified",
+            {"path": str(manifest_path)},
+        )
+    binding_path = cli_dir / "public-contract-binding.json"
+    checks = (
+        ("cli_manifest_sha256", cli_path),
+        ("core_manifest_sha256", core_path),
+        ("read_manifest_sha256", read_path),
+        ("binding_sha256", binding_path),
+    )
+    for field, target in checks:
+        expected_hash = manifest.get(field)
+        if not isinstance(expected_hash, str) or not expected_hash.startswith("sha256:"):
+            raise KdnaNativeError(
+                "KDNA_CLI_INTEGRITY_MISMATCH",
+                f"bundled KDNA runtime manifest is missing {field}",
+                {"field": field, "path": str(manifest_path)},
+            )
+        try:
+            observed_hash = _file_sha256(target)
+        except OSError as exc:
+            raise KdnaNativeError(
+                "KDNA_CLI_INTEGRITY_MISMATCH",
+                f"bundled KDNA runtime file is unreadable ({field})",
+                {"field": field, "path": str(target)},
+            ) from exc
+        if observed_hash != expected_hash:
+            raise KdnaNativeError(
+                "KDNA_CLI_INTEGRITY_MISMATCH",
+                f"bundled KDNA runtime SHA-256 mismatch for {field}",
+                {
+                    "field": field,
+                    "expected": expected_hash,
+                    "observed": observed_hash,
+                    "path": str(target),
+                },
+            )
 
 
 def _resolve_node() -> tuple[str, str]:
@@ -238,25 +410,46 @@ def resolve_cli() -> dict[str, Any]:
     cli_dir = cli_js.parent.parent
     cli_path, cli_manifest = _package_json(cli_dir, CLI_PACKAGE, CLI_PACKAGE)
     cli_version = cli_manifest.get("version")
-    companions = None
-    if cli_version == CLI_VERSION:
-        companions = _PINNED_CLI_COMPANIONS
-    elif source == "env" and isinstance(cli_version, str):
-        companions = _EXPLICIT_CLI_COMPANIONS.get(cli_version)
-    if companions is None:
-        raise KdnaNativeError(
-            "KDNA_CLI_VERSION_MISMATCH",
-            f"{CLI_PACKAGE} must match a pinned version (found {cli_version!r})",
-            {"package": CLI_PACKAGE, "expected": CLI_VERSION, "found": cli_version, "path": str(cli_path)},
-        )
-    _check_version(cli_manifest, CLI_PACKAGE, cli_version, cli_path)
-    expected_core, expected_read, max_judgment_ids = companions
-
-    core_path, core_manifest = _find_package(cli_dir, CORE_PACKAGE, CORE_PACKAGE)
-    core_version = _check_version(core_manifest, CORE_PACKAGE, expected_core, core_path)
-
-    read_path, read_manifest = _find_package(cli_dir, READ_PACKAGE, READ_PACKAGE)
-    read_version = _check_version(read_manifest, READ_PACKAGE, expected_read, read_path)
+    if source == "app-private":
+        cli_version = _check_version(cli_manifest, CLI_PACKAGE, CLI_VERSION, cli_path)
+        expected_core, expected_read, max_judgment_ids = _PINNED_CLI_COMPANIONS
+        core_path, core_manifest = _find_package(cli_dir, CORE_PACKAGE, CORE_PACKAGE)
+        core_version = _check_version(core_manifest, CORE_PACKAGE, expected_core, core_path)
+        read_path, read_manifest = _find_package(cli_dir, READ_PACKAGE, READ_PACKAGE)
+        read_version = _check_version(read_manifest, READ_PACKAGE, expected_read, read_path)
+        _verify_public_contract_binding(cli_dir, cli_version, core_version, read_version)
+        _verify_bundled_manifest(cli_dir, cli_path, core_path, read_path)
+    else:
+        if cli_manifest.get("name") != CLI_PACKAGE or not isinstance(cli_version, str):
+            raise KdnaNativeError(
+                "KDNA_CLI_VERSION_MISMATCH",
+                f"{CLI_PACKAGE} must satisfy {_same_minor_range_label(MIN_COMPAT_CLI_VERSION)} (found {cli_manifest.get('name')!r} {cli_version!r})",
+                {"package": CLI_PACKAGE, "expected": _same_minor_range_label(MIN_COMPAT_CLI_VERSION), "found": cli_version, "path": str(cli_path)},
+            )
+        if is_compatible_same_minor(cli_version, MIN_COMPAT_CLI_VERSION):
+            core_path, core_manifest = _find_package(cli_dir, CORE_PACKAGE, CORE_PACKAGE)
+            core_version = _check_compatible_version(
+                core_manifest, CORE_PACKAGE, MIN_COMPAT_CORE_VERSION, core_path
+            )
+            read_path, read_manifest = _find_package(cli_dir, READ_PACKAGE, READ_PACKAGE)
+            read_version = _check_compatible_version(
+                read_manifest, READ_PACKAGE, MIN_COMPAT_READ_VERSION, read_path
+            )
+            _verify_public_contract_binding(cli_dir, cli_version, core_version, read_version)
+            max_judgment_ids = None
+        elif cli_version in _EXPLICIT_CLI_COMPANIONS:
+            expected_core, expected_read, max_judgment_ids = _EXPLICIT_CLI_COMPANIONS[cli_version]
+            core_path, core_manifest = _find_package(cli_dir, CORE_PACKAGE, CORE_PACKAGE)
+            core_version = _check_version(core_manifest, CORE_PACKAGE, expected_core, core_path)
+            read_path, read_manifest = _find_package(cli_dir, READ_PACKAGE, READ_PACKAGE)
+            read_version = _check_version(read_manifest, READ_PACKAGE, expected_read, read_path)
+        else:
+            expected_range = _same_minor_range_label(MIN_COMPAT_CLI_VERSION)
+            raise KdnaNativeError(
+                "KDNA_CLI_VERSION_MISMATCH",
+                f"{CLI_PACKAGE} must satisfy {expected_range} (found {cli_version!r})",
+                {"package": CLI_PACKAGE, "expected": expected_range, "found": cli_version, "path": str(cli_path)},
+            )
 
     node, node_source = _resolve_node()
 
@@ -1419,7 +1612,7 @@ def render_exact_read_human(envelope: dict[str, Any]) -> Optional[str]:
     """Format an existing exact read with the pinned CLI renderer, without reopening the asset."""
     try:
         binding = resolve_cli()
-        if binding["cli_version"] != CLI_VERSION:
+        if not is_compatible_same_minor(binding["cli_version"], CLI_VERSION):
             return None
         proc = subprocess.run(
             [binding["node"], "-e", _RENDER_READ_BODY, binding["js"]],

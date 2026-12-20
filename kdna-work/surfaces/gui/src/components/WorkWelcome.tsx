@@ -202,11 +202,7 @@ export function WorkWelcome({
             </>
           )}
         </div>
-        {cloudGated ? (
-          <p className="work-welcome-gated-note" role="status" data-testid="welcome-cloud-gated-note">
-            {t("wall.welcomeCloudGated")}
-          </p>
-        ) : (
+        {!cloudGated && (
           <p className="work-welcome-account-note" id="work-welcome-registration-note" data-testid="welcome-registration-note">
             {t("wall.welcomeRegistrationNote")}
           </p>
