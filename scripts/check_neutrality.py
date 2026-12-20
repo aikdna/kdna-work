@@ -108,13 +108,21 @@ check(
     and "_revision.revise_from_draft(" in kdna_src,
 )
 check(
-    "C1: older CLI compatibility requires an explicit source binding",
+    "C1: non-pinned CLI compatibility requires an explicit source binding",
     "LEGACY_CLI_VERSION" not in native_src
-    and native_src.count("_EXPLICIT_CLI_COMPANIONS.get(") == 1
     and re.search(
-        r'elif source == "env" and isinstance\(cli_version, str\):\s+'
-        r"companions = _EXPLICIT_CLI_COMPANIONS.get\(cli_version\)",
+        r'if source == "app-private":\s+'
+        r"cli_version = _check_version\(cli_manifest, CLI_PACKAGE, CLI_VERSION, cli_path\).*?"
+        r"_verify_bundled_manifest\(cli_dir, cli_path, core_path, read_path\)\s+"
+        r"else:",
         native_src,
+        re.DOTALL,
+    ) is not None
+    and re.search(
+        r"if is_compatible_same_minor\(cli_version, MIN_COMPAT_CLI_VERSION\):.*?"
+        r"elif cli_version in _EXPLICIT_CLI_COMPANIONS:",
+        native_src,
+        re.DOTALL,
     ) is not None,
 )
 legacy_json_count = (
