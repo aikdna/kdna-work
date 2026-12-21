@@ -5,9 +5,7 @@
 用 `-q` 把 `FAILED` / `ERROR` 行**原样点名**；任何红 ⇒ 退出码 1。
 
 历史退役的 5 个 `test_w8b_*` 红测文件已物理移除，本门不再维护排除列表，要求全部现存
-`test_w*.py` 达到 **0 failed / 0 error**。冻结历史证据文件
-``docs/checkpoints/work-general-correction-20260910/retirement/full-suite-contract-map.json``
-原字节保留仅作历史归档，不再作为运行排除依据。
+`test_w*.py` 达到 **0 failed / 0 error**。历史证据文件仅作归档，不再作为运行排除依据。
 
 跑：`python3 scripts/check_engine_tests_sweep.py`（`--list` 只列清单；
 `--verbose` 贴完整输出；`--self-test` 跑内置负向：故意弄红一处 ⇒ 必点名，且确认零排除）。

@@ -1,8 +1,7 @@
 """阶段 13 audit probe — one runnable report for the six fixes of 2026-09-19.
 
 Independent of the pytest suite (which is the actual gate): this script exists so the
-checkpoint evidence can be reproduced in one command and diffed against the raw output kept
-in `docs/checkpoints/general-agent-closure/evidence/PHASE13_AUDIT_FIXES_20260919.md`.
+checkpoint evidence can be reproduced in one command and diffed against a saved raw output.
 
 Run:
 
