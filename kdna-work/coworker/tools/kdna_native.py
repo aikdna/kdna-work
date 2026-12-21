@@ -49,9 +49,9 @@ from typing import Any, Optional
 CLI_PACKAGE = "@aikdna/kdna-cli"
 CORE_PACKAGE = "@aikdna/kdna-core"
 READ_PACKAGE = "@aikdna/kdna-read"
-CLI_VERSION = "0.47.11"
-CORE_VERSION = "0.37.17"
-READ_VERSION = "0.13.11"
+CLI_VERSION = "0.47.12"
+CORE_VERSION = "0.37.18"
+READ_VERSION = "0.13.12"
 
 # Minimum compatible versions within the same minor line for explicit external
 # (`COWORKER_KDNA_CLI_JS`) bindings — matches `@aikdna/kdna-mcp-server`
@@ -72,6 +72,7 @@ _PINNED_CLI_COMPANIONS = (CORE_VERSION, READ_VERSION, None)
 # Legacy pre-0.47.7 CLI installations remain usable through an explicit
 # COWORKER_KDNA_CLI_JS binding with exact companion verification.
 _EXPLICIT_CLI_COMPANIONS = {
+    "0.47.11": ("0.37.17", "0.13.11", None),
     "0.47.10": ("0.37.17", "0.13.11", None),
     "0.47.9": ("0.37.17", "0.13.11", None),
     "0.47.8": ("0.37.17", "0.13.11", None),

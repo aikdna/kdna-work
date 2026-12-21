@@ -70,9 +70,9 @@ These are the pinned versions used by local development and CI:
 | Node.js / npm | Node 22 LTS (`>=22`) | `.nvmrc`, `kdna-work/surfaces/gui/package.json` (`engines`) |
 | Rust (desktop shell) | 1.94+ | `kdna-work/surfaces/gui/src-tauri/Cargo.toml` |
 | Bundled Node runtime | 22.23.5 | `kdna-work/packaging/kdna-native-pins.json` |
-| `@aikdna/kdna-cli` | 0.47.11 | `kdna-work/packaging/native-runtime/package.json` |
-| `@aikdna/kdna-core` / `kdna-read` | 0.37.17 / 0.13.11 | `kdna-work/surfaces/gui/package.json`, `kdna-work/packaging/kdna-native-pins.json` |
-| `@aikdna/kdna-mcp-server` | 0.9.3 | `kdna-mcp.template.json`, `docs/CONFIGURATION.md` |
+| `@aikdna/kdna-cli` | 0.47.12 | `kdna-work/packaging/native-runtime/package.json` |
+| `@aikdna/kdna-core` / `kdna-read` | 0.37.18 / 0.13.12 | `kdna-work/surfaces/gui/package.json`, `kdna-work/packaging/kdna-native-pins.json` |
+| `@aikdna/kdna-mcp-server` | 0.9.4 | `kdna-mcp.template.json`, `docs/CONFIGURATION.md` |
 | Bundled KDNA Whitepaper | 2.2.1 | `kdna-work/coworker/data/samples/`, `kdna-work/coworker/server/library_routes.py` |
 
 Run `python3 scripts/check_native_pins.py` after changing any native pin.

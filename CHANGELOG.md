@@ -5,6 +5,15 @@ All notable changes to KDNA Work will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Locked KDNA Native Runtime (`@aikdna/kdna-cli@0.47.12` / `Core 0.37.18` / `Read 0.13.12`) & MCP `0.9.4`**:
+  - Upgraded the pinned native toolchain to `@aikdna/kdna-cli@0.47.12` (unified `16 MiB` / `24 MiB` encrypted and decode ceilings, JSON `Reality > File` handling, `kdna read --all` byte guards, and native `extract-trace` raw-material adapters) while keeping explicit companion compatibility for `0.47.8`–`0.47.11`.
+  - Updated the MCP template and readiness pin to `@aikdna/kdna-mcp-server@0.9.4` (still the slimmed 4-tool `kdna.catalog` / `kdna.read` / `kdna.diff` / `kdna.propose` surface).
+  - Rebuilt the embedded Reader browser bundles against Core `0.37.18` / Read `0.13.12`.
+
 ## [0.2.1] Preview
 
 ### Added

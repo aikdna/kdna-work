@@ -1,4 +1,4 @@
-"""Pytest coverage for KDNA MCP 0.9.2 / 0.9.3 4-tool surface & backward compatibility.
+"""Pytest coverage for KDNA MCP 0.9.2+ / 0.9.4 4-tool surface & backward compatibility.
 
 Exercises both unit-level allowlist checks (`coworker.kdna_mcp.verify_tools`),
 repository template (`kdna-mcp.template.json`), and end-to-end REST verification
@@ -47,7 +47,7 @@ input.on("line", (line) => {
     reply.result = {
       protocolVersion: request.params.protocolVersion,
       capabilities: { tools: {} },
-      serverInfo: { name: "kdna-mcp-fixture", version: "0.9.3" },
+      serverInfo: { name: "kdna-mcp-fixture", version: "0.9.4" },
     };
   } else if (request.method === "tools/list") {
     reply.result = { tools };

@@ -9,13 +9,13 @@
     },
     {
       "path": "src/kdna-reader-core/read-host.mjs",
-      "bytes": 7038,
-      "sha256": "70d05190389d8ae3bc0afae75297e2f28cc4ced49b425c5eb27397d8f3df67ed"
+      "bytes": 7039,
+      "sha256": "9a211ce562272e386e2abb0c9702ed37aa54c35e89c26e7a98fdd82a48181b44"
     },
     {
       "path": "src/kdna-reader-core/protected-read-host.mjs",
-      "bytes": 11384,
-      "sha256": "a5fed0f66fdc61d7f4f1d57d74b6ad5cab7fe581418b5727fb41d232eee0b948"
+      "bytes": 11385,
+      "sha256": "968ef82d406e70b405d2e2672e3be1054eadbf6d59af23425affb976232dfdd1"
     },
     {
       "path": "src/kdna-reader-core/read-view-model.mjs",
@@ -56,13 +56,13 @@
   "files": [
     {
       "path": "public-read.mjs",
-      "bytes": 1768168,
-      "sha256": "7159f19483ab580a6bf78327f5bf0203750134a324aa801dfc75313bf7d06d12"
+      "bytes": 1769067,
+      "sha256": "eb5e603c5828605325e3a9ba9280d6c30fa5c024f8039eed2e12ba53977acc44"
     },
     {
       "path": "public-read-protected.mjs",
-      "bytes": 1095673,
-      "sha256": "0fd37ecbd0f1215a4f9fffc96a1949551e614dcc411801d72bc78b5bf0c3c286"
+      "bytes": 1096556,
+      "sha256": "1777d5eada89e6c81427230085e0e69913c42e74c3657df4b0aace5ece681492"
     },
     {
       "path": "public-unlock.mjs",
