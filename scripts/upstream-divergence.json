@@ -181,7 +181,7 @@
     "surfaces/gui/e2e/usage-chip.spec.ts": "111e293f09fd73ea0f050dc166e8bb7126d7b5f2afbc81d28a16bd56d20e4dac",
     "surfaces/gui/index.html": "63dbceea3cf2f2d456a9458f02fc9bc1acad1a6bbbd63f669eedc683289d4f16",
     "surfaces/gui/package-lock.json": "a20838ebd6efef99149806268acb1002c97155136fe89edad6e114643ab0c197",
-    "surfaces/gui/package.json": "1797f5dd71f0e3225012ee429684342f9ff4588d5d63993b016436bb7449cd92",
+    "surfaces/gui/package.json": "9572934868a46a8248774f043f8e92cfc83a6aef0e4a612967bd658e840f5a9a",
     "surfaces/gui/playwright.live.config.ts": "ffb9428e5493af99bc4a4df9a5e7eb8645028a64ff8ba971d8e9d93248642a67",
     "surfaces/gui/postcss.config.js": "48093297530880a3331381da4465a1d4a653a7927c6bbe7c03950a64e516fdd4",
     "surfaces/gui/src-tauri/Cargo.lock": "9e031da420e19e61241401659f9534cb86d52901997e7bdd112f4c8eb3acfc66",
