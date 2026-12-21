@@ -9,7 +9,7 @@ is built by the same ``build_task_engine`` every spawned subagent uses; W10.2
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 EXPLORER_INSTRUCTIONS = """You are a read-only code explorer working inside the user's workspace. \
 Answer the research task you're given by searching and reading the code (`grep`, `read_file`, \

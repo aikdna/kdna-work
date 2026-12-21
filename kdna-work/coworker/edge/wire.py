@@ -178,7 +178,6 @@ __all__ = [
     "SAFE_VALUE",
     "SEALED_FIELDS",
     "SEALED_REQUIRED",
-    "SEALED_REQUIRED_WITH_IDENTITY",
     "WireError",
     "b64u_decode",
     "b64u_encode",

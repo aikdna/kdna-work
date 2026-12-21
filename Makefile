@@ -54,6 +54,7 @@ e2e:
 
 # ─── Lint & Contract Gates ─────────────────────────────────────────────────────
 lint:
+	cd kdna-work && $(PYTHON) -m ruff check coworker tests bench ../scripts ../e2e-workspace ../sdk
 	cd kdna-work && $(PYTHON) -m py_compile coworker/tools/kdna.py
 	cd kdna-work && $(PYTHON) -m py_compile coworker/tools/kdna_notes.py
 	cd kdna-work && $(PYTHON) -m py_compile coworker/tools/kdna_core.py
