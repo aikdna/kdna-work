@@ -129,6 +129,7 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 
 ## 文档导航
 
+- [`docs/README.md`](docs/README.md) — 完整文档索引（入门、架构、协议、兼容性、治理）
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — Tauri + Python 侧车架构、模块地图、本地存储布局与本地/云端安全边界
 - [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) — `config.toml`、`fallback_model`、自带模型 / Ollama 与环境变量权威指南
 - [`docs/local-model-configuration.md`](docs/local-model-configuration.md) — 本地 Ollama 与自定义 OpenAI 兼容模型快速配置

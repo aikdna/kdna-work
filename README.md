@@ -129,6 +129,7 @@ Read the full transparency commitment in [`OPEN_CORE.md`](OPEN_CORE.md).
 
 ## Documentation & Governance
 
+- [`docs/README.md`](docs/README.md) — Full documentation index (getting started, architecture, protocols, compatibility, governance)
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — Tauri + Python sidecar architecture, module map, storage layout & local/cloud security controls
 - [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) — `config.toml`, `fallback_model`, BYO-LLM / Ollama setup & environment variables
 - [`docs/local-model-configuration.md`](docs/local-model-configuration.md) — Quick guide for local Ollama and custom OpenAI-compatible models
