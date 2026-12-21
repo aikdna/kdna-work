@@ -22,12 +22,15 @@ from email.header import decode_header
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from coworker.tools import schema as ai
 
 from ..roots import RootDir
 from ..secrets import SecretStore
+
+if TYPE_CHECKING:
+    from .descriptors import AutofillResult
 
 _TIMEOUT = 30.0
 _BODY_CHAR_LIMIT = 20_000
