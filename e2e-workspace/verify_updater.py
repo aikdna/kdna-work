@@ -57,7 +57,7 @@ ARTIFACTS = {
     "kdna-work-windows-x86_64-setup.exe": "windows-x86_64",
 }
 
-# Upstream update endpoints that must NEVER reappear (see FORK_PHILOSOPHY §9).
+# Upstream update endpoints that must NEVER reappear (post-fork policy).
 FORBIDDEN_UPDATE_ENDPOINTS = [
     "download.openworker.com",
     "openworker.com/latest",

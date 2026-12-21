@@ -297,7 +297,7 @@
     "surfaces/gui/tailwind.config.js": "3c15e8a5cf80c5b8dfcc36552d0ec17cdbb4f63b8026d6a3a0412d4009b9cf54",
     "surfaces/gui/vite.config.ts": "7160bea66afed78f1471030c7b5b50df557cc78fbe5e3225a92b3dc29f66cd5c",
     "surfaces/gui/vitest.config.ts": "24e533ef3c18a0991c4b33b25c4bf2ff148c04a7009cfb56e071c1094d4d8366",
-    "tests/conftest.py": "e0642103906625552064deafcbce428c04b631386262d1aad203b42ff4315102",
+    "tests/conftest.py": "193fa86eeb997a790096ab2fca7e3f55f276a6e400dc37d364c38b3d88da5b1e",
     "tests/test_artifact_walk.py": "b92c9cda9f3bd83dad182ee290b3064f70c412cbefd6db6c82b5bef180da2410",
     "tests/test_attachments.py": "31d03626654cf1c99f673fba8ab09563b868382273bf88a42c70f754bfb01433",
     "tests/test_automation.py": "5f9dfcba9e72bb817cb7bf9881f32ac1b270b68d75dcb7e4b6a2b54640f3639c",

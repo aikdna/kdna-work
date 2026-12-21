@@ -1,9 +1,7 @@
 """Final-answer artifact-claim check (盘上事实核对).
 
-Red->green for the trust defect recorded in
-docs/checkpoints/general-agent-closure/evidence/WORK_SATELLITE_INTEGRATION_20260916.md
-§4.5: the agent's *final answer* listed files and sha256 values that were never on
-disk, and only an executor re-hashing the disk caught it.
+Red->green for the trust defect: the agent's *final answer* listed files and sha256
+values that were never on disk, and only an executor re-hashing the disk caught it.
 
 The negative control (`test_engine_without_auditor_passes_text_through_unchanged`)
 is the "before" behavior: the engine without an auditor ships the fabricated list

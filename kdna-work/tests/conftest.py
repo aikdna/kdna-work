@@ -9,9 +9,7 @@ end-to-end with no network, tokens, or the Slack app console. See
 from __future__ import annotations
 
 # ---------------------------------------------------------------------------
-# Checkout-identity import guard  (added 2026-09-15, evidence-reproducibility
-# checkpoint).  See docs/checkpoints/general-agent-closure/evidence/
-# EVIDENCE_REPRODUCIBILITY_AND_W6_BASELINE_20260915.md for the full record.
+# Checkout-identity import guard (added 2026-09-15 for evidence reproducibility).
 #
 # The repository `.venv` carries editable installs of `coworker` and `kdna`
 # whose `__editable__*.pth` finders map those packages to the MAIN checkout's

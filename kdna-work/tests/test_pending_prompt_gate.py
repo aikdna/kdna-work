@@ -7,8 +7,7 @@ following tool_calls") — and it would also drop the durable-resume anchor
 (``TurnEngine._unanswered_trailing_tool_calls`` stops at the new user message), so answering
 the prompt later silently no-ops.
 
-Regression for W3-A0 F1/F2:
-docs/checkpoints/general-agent-closure/evidence/W3A0_HEADLESS_DRIVER_20260915.md
+Regression for W3-A0 F1/F2.
 """
 
 from __future__ import annotations

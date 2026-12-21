@@ -1,8 +1,7 @@
 """Final-answer artifact-claim check (答复产物清单的盘上事实核对).
 
-Defect this closes (evidence: docs/checkpoints/general-agent-closure/evidence/
-WORK_SATELLITE_INTEGRATION_20260916.md §4.5, WORK_SATELLITE_MP4_20260916.md §8.3):
-a Work agent's *final answer* is free model text — ``engine._loop`` persists
+Defect this closes: a Work agent's *final answer* is free model text —
+``engine._loop`` persists
 ``AssistantTurn.text`` verbatim and yields it as ``ASSISTANT_MESSAGE``. An
 "artifact list" in that text is therefore an unverified self-report. In the
 recorded satellite runs the agent invented whole lists (file names that were

@@ -14,8 +14,7 @@ Covered:
   4. task disable — automations stop producing runs; the unattended toggle turns off;
   N2/N3/N4 regressions — durable-resume observability, inline-resume socket block, frame shape.
   (These three cases asserted the PRE-FIX defect state as audit reproductions; the contract was
-  flipped on 2026-09-15 by the defect fix, so they now assert the fixed contract. See
-  ``docs/checkpoints/general-agent-closure/evidence/W4_DEFECTS_FIX_20260915.md`` §11.)
+  flipped on 2026-09-15 by the defect fix, so they now assert the fixed contract.)
 
 ``kdna-work/coworker`` is not modified by this audit. No network, no model, no sidecar, no GUI.
 """

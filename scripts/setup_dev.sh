@@ -21,7 +21,7 @@ for candidate in python3.12 python3.13 python3.11 python3; do
     minor="${ver#*.}"
     # config.py imports tomllib (3.11+ stdlib) — a 3.10 venv passes a 3.10
     # floor but cannot run e2e. Cap below 3.14: 3.12 is the tested baseline
-    # (ROADMAP/CI) and bleeding-edge majors risk dependency incompatibility.
+    # (CI) and bleeding-edge majors risk dependency incompatibility.
     if [ "$major" -eq 3 ] && [ "$minor" -ge 11 ] && [ "$minor" -le 13 ]; then
       # Functional smoke: version match is not enough — a broken interpreter
       # build (e.g. a bottle linked against a newer system libexpat) passes

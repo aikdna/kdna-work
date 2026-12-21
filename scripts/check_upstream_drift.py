@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Upstream divergence ledger (post-fork drift guard).
 
-2026-08-04: kdna work executed the full fork (FORK_PHILOSOPHY §9). The
+2026-08-04: kdna work executed the full fork (post-fork policy). The
 upstream baseline is frozen at `01b6f83`; upstream is now a REFERENCE
 source, not a base. This ledger is the permanent record of which baseline
 files we have modified — i.e. the cherry-pick cost table: the larger the
