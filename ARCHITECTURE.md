@@ -16,7 +16,7 @@ flowchart TB
         Router["ProviderRouter<br/>Multi-Provider Dispatch · Optional Single-Hop fallback_model Failover"]
         KDNA["KDNA &amp; Soul Layer<br/>Pinned @aikdna/kdna-cli · Python Core · Terminal-Sovereign Soul KDNA · MCP"]
         Channels["Zero-Public-IP Chat Channels<br/>Feishu WS · Telegram Pure-httpx Poll · Slack Socket Mode · 8-Char Pairing"]
-        Edge["Open Companion Edge (sealed/1)<br/>RFC 9180 HPKE · DeviceRegistry · LAN Direct / Self-Hosted Relay"]
+        Edge["Companion Edge (sealed/1, legacy developer-only)<br/>RFC 9180 HPKE · DeviceRegistry · Opt-In Relay"]
         Storage["Local State (~/.kdnawork/state)<br/>SQLite · JSONL Event Logs · 0600 Secrets · OS Keyring"]
     end
 
@@ -38,7 +38,7 @@ flowchart TB
     Sidecar --> Edge
     Router -->|"User-Configured Provider"| LLM
     Channels <-->|"User Bot Credentials"| IM
-    Edge -.->|"LAN Direct or Opt-In Relay"| Relay
+    Edge -.->|"Opt-In Relay"| Relay
     Relay -.->|"sealed/1 Frames"| Companion
 ```
 
@@ -58,7 +58,7 @@ flowchart TB
 | `coworker/engine.py` | `TurnEngine`: multi-step tool loop, streaming, compaction, edit-guard, diagnostics, turn checkpoints |
 | `coworker/providers/` | `ProviderRouter` (with single-hop transient `fallback_model` failover), OpenAI/Anthropic/Gemini/Ollama/Bedrock/Vertex clients, hygiene |
 | `coworker/connectors/` | Zero-public-IP two-way chat channels (`feishu_ws.py`, pure-`httpx` `telegram_poll.py`, `adapters.py`, `channels.py`, `descriptors.py`), 8-char pairing |
-| `coworker/edge/` | Open Apache-2.0 Companion Edge `sealed/1` protocol: RFC 9180 HPKE (`crypto.py`), wire AAD (`wire.py`), sealing (`sealed.py`), key rings (`keys.py`), `service.py` |
+| `coworker/edge/` | Apache-2.0 Companion Edge `sealed/1` protocol (legacy developer-only; direct LAN pairing retired): RFC 9180 HPKE (`crypto.py`), wire AAD (`wire.py`), sealing (`sealed.py`), key rings (`keys.py`), `service.py` |
 | `coworker/soul_kdna.py` | Terminal-sovereign Soul KDNA compiler, candidate review, diff merge, and clickable attribution |
 | `coworker/tools/` | Native Container `0.6.0` wrappers (`kdna_native.py`, `kdna_authoring.py`, `kdna_library.py`), Office (`.docx`/`.xlsx`/`.pptx`), browser, container/local shell |
 | `coworker/account_wall.py` | Optional local-first identity layer reading `product.json` overlay flags/endpoints with zero background heartbeat |
@@ -93,7 +93,7 @@ KDNA Work ships account-free with **zero background cloud heartbeat**:
 | **Feishu / Telegram / Slack Two-Way Chat Channels** | Full (8-char pairing, pure-`httpx` Telegram) | Full | Direct to user-configured bot APIs (zero public IP) |
 | **Super Assistant, Projects, Checkpoints & Undo** | Full (`local:default`) | Full | None |
 | **`GET /v1/capabilities` & Background Heartbeat** | Pure local (0 periodic calls) | Pure local (0 periodic calls) | **Zero periodic heartbeat traffic** |
-| **Companion Edge (`sealed/1`)** | `developer_only` (collapsed disclosure; `edge_mode: "sealed"`) | `ready` via `mobile_relay_ws_url` / `KDNWORK_COMPANION_EDGE=enabled` / overlay | LAN direct or opt-in `sealed/1` WebSocket relay only |
+| **Companion Edge (`sealed/1`)** | `developer_only` (collapsed disclosure; `edge_mode: "sealed"`) | `ready` via `mobile_relay_ws_url` / `KDNWORK_COMPANION_EDGE=enabled` / overlay | Opt-in `sealed/1` WebSocket relay only (direct LAN pairing retired) |
 | **Optional Cloud Identity** | Disabled (`cloudIdentity.enabled: false`) | Opt-in via `KDNWORK_PRODUCT_JSON` or `KDNWORK_CLOUD_SIGNIN_ENABLED=1` | Authenticated calls only when explicitly invoked by the user |
 
 ### 3. Defense-in-Depth Loopback Security
@@ -104,4 +104,4 @@ KDNA Work ships account-free with **zero background cloud heartbeat**:
 5. **Hard-Floor Execution Safety**: Unbypassable command rules (`coworker/risk.py:HARD_FLOOR_RULES`), explicit three-rung approval ladder ([`docs/approval-ladder-1.md`](docs/approval-ladder-1.md)), optional Docker/Podman container isolation, and per-task git worktree isolation ([`docs/task-worktree-isolation-1.md`](docs/task-worktree-isolation-1.md)).
 
 ### 4. Multi-Host Authority Boundary
-When external companion clients or SDK clients (`sdk/python/kdna_session_client.py`) connect over LAN or a `sealed/1` relay, the **local KDNA Work server remains the sole source of truth** for devices, approvals, project event streams, and `.kdna` provenance (see [`docs/session-contract-1.md`](docs/session-contract-1.md), [`docs/session-relay-boundary.md`](docs/session-relay-boundary.md), and [`docs/protocols/companion-edge.md`](docs/protocols/companion-edge.md)).
+When external companion clients or SDK clients (`sdk/python/kdna_session_client.py`) connect over an opt-in `sealed/1` relay (legacy developer-only), the **local KDNA Work server remains the sole source of truth** for devices, approvals, project event streams, and `.kdna` provenance (see [`docs/session-contract-1.md`](docs/session-contract-1.md), [`docs/session-relay-boundary.md`](docs/session-relay-boundary.md), and [`docs/protocols/companion-edge.md`](docs/protocols/companion-edge.md)).
