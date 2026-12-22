@@ -32,14 +32,14 @@ url = "2"
 tokio = { version = "1", features = ["time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 uuid = { version = "1", features = ["v4"] }
 # The 终端 tab is a REAL pty (option A, Owner decision 2026-09-18): portable-pty gives us
 # `openpty`+`setsid` on unix and a ConPTY on Windows behind one API. `base64` carries the byte
 # stream to the webview intact (an escape sequence or a split UTF-8 character must not be
 # lossy) and `libc` is what signals the shell's whole process group when the tab or the app ends.
 portable-pty = "0.9"
-base64 = "0.22"
+base64 = "0.23"
 # Kept outside the Tauri shell so another product can depend on the same local STT engine.
 kdnawork-stt = { path = "../../../stt" }
 
