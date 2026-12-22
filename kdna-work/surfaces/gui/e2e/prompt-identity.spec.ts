@@ -67,6 +67,8 @@ for (const kind of ["approval", "question", "directory", "plan"] as const) {
       await expect.poll(() => frames.length).toBe(3);
       expect(frames[2]).toMatchObject({ prompt_id: "declined-next", decision: "deny" });
       socket!.send(JSON.stringify({ type: "prompt_response_accepted", data: { ...identity, prompt_id: "declined-next", resolution: "deny" } }));
+      const steps = page.locator("details.stepgroup").last();
+      if (await steps.getAttribute("open") === null) await steps.locator(":scope > summary").click();
       await expect(page.getByText("✕ declined", { exact: true })).toBeAttached();
     }
     if (kind === "question") await expect(page.getByPlaceholder("Your answer…")).toHaveCount(0);

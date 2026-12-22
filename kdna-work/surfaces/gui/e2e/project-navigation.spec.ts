@@ -1,4 +1,4 @@
-import { test, expect, SETTINGS, mockCompanionReady } from "./fixtures";
+import { test, expect, SETTINGS, mockCompanionReady, openProjectDetails } from "./fixtures";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -25,7 +25,7 @@ test("compact projects navigate to real detail; remote hub has no dispatcher", a
  await nav.getByRole("button",{name:"课程发布",exact:true}).click();
  await expect(nav.getByTestId("project-owner-line")).toHaveCount(0);
  await nav.getByRole("button",{name:"课程发布",exact:true}).click();
- await nav.getByRole("button",{name:"课程发布 · 项目详情",exact:true}).click();
+ await openProjectDetails(page,"course");
  await expect(page.getByTestId("project-detail").getByText("制作演示文稿",{exact:true})).toBeVisible();
  await page.getByTestId("rail-top-phone").click();
  await expect(page.getByTestId("tasks-surface")).toBeVisible();

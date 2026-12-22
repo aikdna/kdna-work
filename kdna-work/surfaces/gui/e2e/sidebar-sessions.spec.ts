@@ -1,4 +1,10 @@
+import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
+
+// The title lives on an inner span and is cleared while the row menu is open, so locate
+// the row container by its visible text instead of getByTitle(...).getByTestId(...).
+const rowFor = (page: Page, title: string) =>
+  page.locator("div.group").filter({ has: page.getByText(title, { exact: true }) }).last();
 
 // Sidebar session lifecycle (owner testing pass, 2026-07-03): the peek cap (sessions_peek=5 →
 // "Show more (2)" with 7 sessions), reversible archive with the Archived disclosure, and the
@@ -20,25 +26,25 @@ test("session list caps at the peek count with Show more", async ({ page }) => {
 
 test("archive via the row menu is reversible via the Archived disclosure", async ({ page }) => {
   await page.goto("/");
-  const row = page.getByTitle("Weekly plan 2");
+  const row = rowFor(page, "Weekly plan 2");
   await expect(row).toBeVisible();
 
   await row.hover();
   await row.getByTestId("row-menu").click();
-  await row.getByTestId("row-menu-archive").click();
+  await page.getByTestId("row-menu-archive").click();
 
   // Gone from the main list; parked under the Archived disclosure.
   await expect(page.getByTitle("Weekly plan 2")).toHaveCount(0);
   await page.getByRole("button", { name: /Archived \(1\)/ }).click();
-  const archivedRow = page.getByTitle("Weekly plan 2");
+  const archivedRow = rowFor(page, "Weekly plan 2");
   await expect(archivedRow).toBeVisible();
 
   // Unarchive (same menu slot on an archived row) brings it straight back; the disclosure
   // disappears with its last item.
   await archivedRow.hover();
   await archivedRow.getByTestId("row-menu").click();
-  await expect(archivedRow.getByTestId("row-menu-archive")).toHaveText("Unarchive");
-  await archivedRow.getByTestId("row-menu-archive").click();
+  await expect(page.getByTestId("row-menu-archive")).toHaveText("Unarchive");
+  await page.getByTestId("row-menu-archive").click();
   await expect(page.getByRole("button", { name: /Archived/ })).toHaveCount(0);
   await expect(page.getByTitle("Weekly plan 2")).toBeVisible();
 });
@@ -64,40 +70,42 @@ test("a mention-spawned conversation opens directly from the conversation list",
 
 test("pin via the row menu moves the session to the Pinned band and back", async ({ page }) => {
   await page.goto("/");
-  const row = page.getByTitle("Weekly plan 4");
+  const row = rowFor(page, "Weekly plan 4");
   await expect(row).toBeVisible();
 
   await row.hover();
   await row.getByTestId("row-menu").click();
-  await expect(row.getByTestId("row-menu-pin")).toHaveText("Pin");
-  await row.getByTestId("row-menu-pin").click();
+  await expect(page.getByTestId("row-menu-pin")).toHaveText("Pin");
+  await page.getByTestId("row-menu-pin").click();
 
   // Pinned rows live ONLY in the cross-persona Pinned band — no duplicate in the body.
   const pinnedBand = page.getByText("Pinned", { exact: true }).locator("..");
   await expect(pinnedBand.getByTitle("Weekly plan 4")).toBeVisible();
   await expect(page.getByTitle("Weekly plan 4")).toHaveCount(1);
 
-  const pinnedRow = pinnedBand.getByTitle("Weekly plan 4");
+  const pinnedRow = rowFor(page, "Weekly plan 4");
   await pinnedRow.hover();
   await pinnedRow.getByTestId("row-menu").click();
-  await expect(pinnedRow.getByTestId("row-menu-pin")).toHaveText("Unpin");
-  await pinnedRow.getByTestId("row-menu-pin").click();
+  await expect(page.getByTestId("row-menu-pin")).toHaveText("Unpin");
+  await page.getByTestId("row-menu-pin").click();
   await expect(pinnedBand.getByTitle("Weekly plan 4")).toHaveCount(0);
   await expect(page.getByTitle("Weekly plan 4")).toHaveCount(1);
 });
 
-test("delete is two-step: the menu's Delete arms, Delete? confirms", async ({ page }) => {
+test("delete requires an explicit confirmation from the session menu", async ({ page }) => {
   await page.goto("/");
-  const row = page.getByTitle("Weekly plan 3");
+  const row = rowFor(page, "Weekly plan 3");
   await expect(row).toBeVisible();
 
   await row.hover();
   await row.getByTestId("row-menu").click();
-  await row.getByTestId("row-menu-delete").click();
-  // First click only ARMS — the menu stays open showing the confirm affordance, the row remains.
-  await expect(row.getByTestId("row-menu-delete")).toHaveText("Delete?");
+  await page.getByTestId("row-menu-delete").click();
+  // First click only opens the confirmation modal — the row remains until confirmed.
+  const modal = page.getByTestId("session-delete-modal");
+  await expect(modal).toBeVisible();
   await expect(page.getByTitle("Weekly plan 3")).toHaveCount(1);
 
-  await row.getByTestId("row-menu-delete").click();
+  await page.getByTestId("session-delete-confirm").click();
+  await expect(modal).toHaveCount(0);
   await expect(page.getByTitle("Weekly plan 3")).toHaveCount(0);
 });

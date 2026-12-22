@@ -26,19 +26,25 @@ for (const view of [{width:1280,height:820,theme:'light'},{width:760,height:760,
     const input=page.getByTestId("composer-wrap").getByRole("textbox");
     await input.fill('Check the notes and keep the original draft.');
     await input.press('Enter');
-    await expect(page.getByTestId('turn-narration')).toHaveText('I will check the source notes before updating the draft.');
-    const first=page.locator('summary.stepgroup-head').first();
-    await expect(first).toContainText('Proposed');
-    await expect(first.locator('.spinner')).toHaveCount(0);
+    // Live Work state is presented as the compact turn-progress overview; the narration and
+    // operation rows stay available inside its disclosure (5ec534a task-progress redesign).
+    const progress=page.getByTestId('turn-progress');
+    await expect(progress).toBeVisible();
+    await expect(progress.getByRole('status')).toContainText('Proposed · Read file');
+    await page.getByTestId('turn-progress-toggle').click();
+    const progressDetails=page.locator('.turn-progress-details');
+    await expect(progressDetails).toContainText('I will check the source notes before updating the draft.');
+    const first=progressDetails.getByTestId('turn-process-step').first();
+    await expect(first.locator(':scope > summary')).toContainText('I will check the source notes before updating the draft.');
     emit!('tool_started',{name:'read_file',tool_call_id:'read-notes'});
-    await expect(first.locator('.spinner')).toHaveCount(1);
-    await first.click();
-    const readDetails=page.getByRole('button',{name:/^(View|Hide) operation details: Read file · source-notes\.md$/});
-    await readDetails.focus();
-    await readDetails.press('Enter');
-    await expect(readDetails).toHaveAttribute('aria-expanded','true');
-    await expect(page.locator('.operation-details')).toContainText('source-notes.md');
-    await readDetails.press('Enter');
+    await expect(progress.getByRole('status')).not.toContainText('Proposed');
+    await expect(progress.getByRole('status')).toContainText('Read file');
+    if (await first.getAttribute('open') === null) await first.locator(':scope > summary').click();
+    await expect(progressDetails).toContainText('Read file');
+    await expect(progressDetails).toContainText('Running');
+    // The live overview is public/summary-only: raw tool paths and operation details stay out
+    // until the completed-turn process is expanded after the turn ends.
+    await expect(progressDetails).not.toContainText('source-notes.md');
     emit!('tool_finished',{name:'read_file',tool_call_id:'read-notes',status:'ok',result_preview:'18 attendees; October 16.'});
     emit!('assistant_message',{text:'The notes are readable. I will check whether an earlier draft already exists.'});
     emit!('tool_proposed',{name:'run_shell',arguments:{description:'Check the earlier draft',command:'private-command-sentinel --verbose'},tool_call_id:'check-draft'});
@@ -59,7 +65,9 @@ for (const view of [{width:1280,height:820,theme:'light'},{width:760,height:760,
     await page.getByTestId('turn-process-step').last().locator('summary').click();
     await expect(page.getByTestId('turn-step')).toContainText('Failed');
     const commandDetails=page.getByRole('button',{name:/^(View|Hide) operation details: Run command · Check the earlier draft$/});
-    await commandDetails.click();
+    await commandDetails.focus();
+    await commandDetails.press('Enter');
+    await expect(commandDetails).toHaveAttribute('aria-expanded','true');
     await expect(page.locator('.operation-details')).toContainText('private-command-sentinel --verbose');
     await expect(page.locator('.operation-details')).toContainText('No matching file');
     expect(await page.locator('.main-scroll').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);

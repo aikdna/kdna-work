@@ -22,6 +22,17 @@ export async function sendAppEvent(page: Page, obj: unknown): Promise<void> {
   ws.send(JSON.stringify(obj));
 }
 
+/** Open a project's detail/home through its ⋮ menu (the old always-visible
+ * "${title} · 项目详情" slider button was removed in favor of project-menu-details). */
+export async function openProjectDetails(page: Page, projectId: string): Promise<void> {
+  const row = page.getByTestId(`project-row-${projectId}`);
+  await expect(row).toBeVisible();
+  await row.hover();
+  await row.getByTestId(`project-menu-${projectId}`).click();
+  await page.getByTestId("project-menu-details").click();
+  await expect(page.getByTestId("project-detail")).toBeVisible();
+}
+
 export async function openWorkTool(page: Page, target: string): Promise<void> {
   const more = page.getByTestId("nav-more-tools");
   await more.waitFor({ state: "visible" });

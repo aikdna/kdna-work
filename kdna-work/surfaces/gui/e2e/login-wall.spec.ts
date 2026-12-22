@@ -32,6 +32,7 @@ for (const accountsAvailable of [true, false]) {
         user_id: "",
       },
     }));
+    await mockCompanionReady(page);
     await page.goto("/");
     const wall = page.getByTestId("login-wall");
     const local = wall.getByTestId("auth-entry-skip-local");
