@@ -113,7 +113,7 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 | **协议、CLI、Skills 与 MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | 永久免账号（100% 本地） | Container `0.6.0` 开放规范、CLI（`0.47.12`）、Skills、MCP（`0.9.4`）、白皮书 `2.2.1` 与官方示范资产 |
 | **KDNA Hub 与 Homebrew Tap** | [`kdnahub.com/zh/`](https://kdnahub.com/zh/)（[`aikdna/kdna-hub`](https://github.com/aikdna/kdna-hub)）· [`aikdna/homebrew-tap`](https://github.com/aikdna/homebrew-tap) | 公开目录 / Apache-2.0 | 永久免账号 | 公共 `.kdna` 判断资产索引目录与 macOS Homebrew Cask 官方分发源 |
 | **KDNA Reader** | [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) | 免费 macOS 二进制 | 本地阅读零登录 | 原生 `.kdna` 阅读与 3D 双螺旋检视 |
-| **KDNA Work** *（本仓）* | [`aikdna/kdna-work`](https://github.com/aikdna/kdna-work) | **Apache-2.0** | **自带模型** · 单机免登录；可选 `AIKDNA ID` 用于权限控制与跨设备共享 | 全开源本地桌面 AI 工作站：真实文件交付、Soul KDNA 与判断洞察、聊天频道、`.kdna` 创作工坊与内嵌 3D 阅读器 |
+| **KDNA Work** *（本仓）* | [`aikdna/kdna-work`](https://github.com/aikdna/kdna-work) | **Apache-2.0** | 支持接入自有模型服务或本机 Ollama · 单机免登录；可选 `AIKDNA ID` 用于权限控制与跨设备共享 | 全开源本地桌面 AI 工作站：真实文件交付、Soul KDNA 与判断洞察、聊天频道、`.kdna` 创作工坊与内嵌 3D 阅读器 |
 
 ---
 
