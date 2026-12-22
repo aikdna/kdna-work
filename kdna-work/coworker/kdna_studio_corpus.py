@@ -242,15 +242,14 @@ def _deterministic_extract_claims_from_chunk(
             continue
         seen_quotes.add(norm_q)
         snippet = sent[:220].strip()
-        # Extract clean focus hint (15-25 Chinese chars / crisp English question)
-        topic_head = re.sub(r"^[#*\-\d.\s]+", "", snippet).split("：")[0].split(":")[0]
+        # Preserve the raw untruncated topic label as an explicit draft placeholder
+        # instead of mechanically chopping Chinese characters or minting templated questions.
+        topic_head = re.sub(r"^[#*\-\d.\s]+", "", snippet).split("：")[0].split(":")[0].strip()
         if zh:
-            core_phrase = re.sub(r"[，。；！？、]+.*$", "", topic_head)[:18] or title[:16]
-            focus = f"关于「{core_phrase}」应如何取舍？"
+            raw_label = re.sub(r"[，。；！？、]+.*$", "", topic_head).strip() or title.strip()
+            focus = raw_label
         else:
-            words = re.findall(r"[A-Za-z0-9_-]+", topic_head)[:6]
-            core_phrase = " ".join(words) or title[:24]
-            focus = f"How should {core_phrase} be decided?"
+            focus = topic_head or title.strip()
 
         boundaries = ""
         exceptions: list[dict[str, Any]] = []
@@ -273,9 +272,10 @@ def _deterministic_extract_claims_from_chunk(
                 "source_title": title,
                 "authority_rank": authority_rank,
                 "focus_hint": focus,
+                "focus_needs_authoring": True,
                 "stance": snippet,
                 "form": "rule" if is_rule else "conclusion",
-                "applies_when": f"涉及「{title}」相关场景" if zh else f"When working on {title}",
+                "applies_when": "",
                 "boundaries": boundaries,
                 "exceptions": exceptions,
                 "misuse": [],
@@ -296,10 +296,11 @@ def _deterministic_extract_claims_from_chunk(
                 "source_ref": source_ref,
                 "source_title": title,
                 "authority_rank": authority_rank,
-                "focus_hint": f"「{title[:18]}」的核心判断是什么？" if zh else f"What is the core judgment in {title[:28]}?",
+                "focus_hint": title.strip(),
+                "focus_needs_authoring": True,
                 "stance": first,
                 "form": "conclusion",
-                "applies_when": f"涉及「{title}」相关场景" if zh else f"When working on {title}",
+                "applies_when": "",
                 "boundaries": "",
                 "exceptions": [],
                 "misuse": [],

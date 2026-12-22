@@ -974,7 +974,7 @@ def register_creation_studio_routes(
             draft_id,
             complete=complete,
             model=model,
-            auto_ready_clear=bool(body.get("auto_ready_clear", True)),
+            auto_ready_clear=bool(body.get("auto_ready_clear", False)),
         )
         if result.get("ok") and isinstance(result.get("session"), dict):
             _broadcast_draft_updated(result["session"])
@@ -987,7 +987,7 @@ def register_creation_studio_routes(
             run_stage_b_triage,
             _resolve_store(),
             draft_id,
-            auto_ready_clear=bool(body.get("auto_ready_clear", True)),
+            auto_ready_clear=bool(body.get("auto_ready_clear", False)),
         )
         if result.get("ok") and isinstance(result.get("session"), dict):
             _broadcast_draft_updated(result["session"])

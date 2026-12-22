@@ -1,7 +1,7 @@
 <div align="center">
   <img src="brand/svg-sources/kdnawork-logo-full.svg" width="64" height="64" alt="KDNA Work" />
   <h1>KDNA Work</h1>
-  <p><strong>Apache-2.0、本地优先、零登录的开源桌面 AI 工作站（自带模型 / 本地 Ollama），面向跨模型复用的 <a href="https://github.com/aikdna/kdna"><code>.kdna</code></a> 判断资产。</strong></p>
+  <p><strong>Apache-2.0、本地优先、零登录的开源桌面 AI 工作站（支持配置自有模型服务商或本地 Ollama），面向跨模型复用的 <a href="https://github.com/aikdna/kdna"><code>.kdna</code></a> 判断资产。</strong></p>
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
     <a href="https://github.com/aikdna/kdna"><img src="https://img.shields.io/badge/Protocol-aikdna%2Fkdna%20(0.6.0)-1f6feb.svg" alt="Protocol: aikdna/kdna (Container 0.6.0)" /></a>
@@ -90,7 +90,7 @@ COWORKER_STATE_DIR="$PWD/.build/local-state" npm --prefix kdna-work/surfaces/gui
 KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 
 1. **沉淀你自己的选择、品味与边界，并全程可溯源**：把真实工作与反复修改中长出来的选择、品味与停手边界，编译为开放便携的 [`.kdna`](https://github.com/aikdna/kdna) 判断作品（Container `0.6.0`）；需要复用团队或他人标准时，也可按需挂入。每次产出都清楚标明**哪一条判断、适用条件或边界具体影响了哪句话、哪项建议或哪个数值**。初次使用也无需先备好 `.kdna`——打开一个本地文件夹直接开工，让标准在真实工作里自然成型。
-2. **本地优先，免账号，自带模型**。会话、设置和工作文件保存在本机。可以接入自带的模型服务，或使用本机 **Ollama**。调用已连接的在线服务时会使用网络。
+2. **本地优先，免账号，直连所选模型服务**。会话、设置和工作文件保存在本机。可连接你配置的模型服务商或使用本机 **Ollama**（当前不捆绑免费模型额度）。调用已连接的在线服务时会使用网络。
 3. **交付可改可复开的成品与纵深安全**。直接读写 **Word（`.docx`）**、**Excel（`.xlsx`，保留原公式与版式）**、PowerPoint（`.pptx`）、代码与项目目录，并配备逐轮检查点与撤销、分级审批、硬底线命令保护、可选容器执行和 Git worktree 任务隔离。
 
 ---
@@ -120,7 +120,7 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 ## 开源边界与可持续性
 
 - **本地开源内核永不锁定（`Apache-2.0`）**：`.kdna` 开放格式与 KDNA Work 完整本地桌面工作台——包括真实文件交付、Soul KDNA 与判断洞察、飞书/Telegram/Slack/邮件聊天频道、超级助手、`.kdna` 创作工坊与内嵌 3D 阅读器——持续以 `Apache-2.0` 开源、零供应商锁定；单机使用无需注册账号，且**零后台云端心跳**。
-- **自带模型**：KDNA Work 不捆绑免费 LLM 额度、不售卖 token，也不经隐藏服务器代理请求；模型密钥仅存于本机 `0600` 权限存储 / 系统钥匙串，请求直连你选择的模型服务商或本机 **Ollama**。
+- **模型连接**：KDNA Work 直连你配置的模型服务商或本机 **Ollama**，当前不捆绑免费 LLM 额度；模型密钥仅存于本机 `0600` 权限存储 / 系统钥匙串。
 - **清晰的发行叠加层（`product.json`）与可选 `AIKDNA ID`**：官方开源构建默认以 `cloudIdentity.enabled: false`（默认关闭云端登录入口）发布，单机 100% 本地运行。可选的组织或跨设备发行配置可通过 `product.json` / `KDNWORK_PRODUCT_JSON` 独立叠加——其中 **`AIKDNA ID`** 仅用于**权限控制与跨设备信息共享**——绝不封闭或改动本地开源内核。
 
 完整说明请参阅 [`OPEN_CORE.md`](OPEN_CORE.md)。
@@ -131,7 +131,7 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 
 - [`docs/README.md`](docs/README.md) — 完整文档索引（入门、架构、协议、兼容性、治理）
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — Tauri + Python 侧车架构、模块地图、本地存储布局与本地/云端安全边界
-- [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) — `config.toml`、`fallback_model`、自带模型 / Ollama 与环境变量权威指南
+- [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) — `config.toml`、`fallback_model`、模型服务商 / Ollama 与环境变量权威指南
 - [`docs/local-model-configuration.md`](docs/local-model-configuration.md) — 本地 Ollama 与自定义 OpenAI 兼容模型快速配置
 - [`docs/channels/`](docs/channels/) — 免公网 IP 双向聊天频道配置指南：[飞书 / Lark](docs/channels/feishu.md)、[Telegram](docs/channels/telegram.md)、[Slack](docs/channels/slack.md) 与 [邮件](docs/channels/email.md)
 - [`OPEN_CORE.md`](OPEN_CORE.md) — 透明的开闭源边界、`product.json` 叠加层与商业可持续说明

@@ -40,8 +40,8 @@ def test_agent_tool_factory_contract(tmp_path: Path) -> None:
     expected = {
         "kdna_inspect",
         "kdna_validate",
-        "kdna_plan_load",
-        "kdna_load",
+        "kdna_catalog",
+        "kdna_exact_selection",
         "kdna_diff",
         "kdna_review",
         "kdna_create",
@@ -56,8 +56,8 @@ def test_agent_tool_factory_contract(tmp_path: Path) -> None:
     read_tools = {
         "kdna_inspect",
         "kdna_validate",
-        "kdna_plan_load",
-        "kdna_load",
+        "kdna_catalog",
+        "kdna_exact_selection",
         "kdna_diff",
         "kdna_review",
     }
@@ -186,8 +186,8 @@ def main() -> None:
     expected = {
         "kdna_inspect",
         "kdna_validate",
-        "kdna_plan_load",
-        "kdna_load",
+        "kdna_catalog",
+        "kdna_exact_selection",
         "kdna_diff",
         "kdna_review",
         "kdna_create",

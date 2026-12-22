@@ -7,8 +7,8 @@ Provides:
    Feishu docs, organized Notes buckets, completed Work sessions, and authorized
    public web URLs) with SHA-256 digests, explicit ``works`` vs ``research``
    ownership separation, and exact substring quote verification.
-3. Bounded 4-tool ``CreationAgent`` (``read_material``, ``propose_judgment``,
-   ``revise_judgment``, ``search_public``) acting as KDNA Creation Assistant
+3. Tool-enabled ``CreationAgent`` (``read_material``, ``propose_judgment``,
+   ``revise_judgment``, ``set_asset_structure``, ``link_judgments``, ``search_public``) acting as KDNA Creation Assistant
    with deterministic 6-dimension ``InterviewProbeCoverage``, concise reply
    discipline, true streaming + persist-before-broadcast, 4-tier JSON recovery,
    local offline voice audio + silent ASR polish guard, K05 research scope-only
@@ -581,20 +581,13 @@ def _clean_reply_prose(text: str) -> str:
     return cleaned
 
 
-def _trim_zh_clause(clause: str, limit: int, *, ending: str) -> str:
-    text = clause.strip()
-    if len(text) <= limit:
-        return text
-    cut = text[: max(1, limit - 1)].rstrip("，,、；;：:。！？!? ")
-    return f"{cut}{ending}"
-
-
 def enforce_concise_interview_reply(text: str, *, lang: str = "zh") -> str:
-    """Enforce concise KDNA Creation Assistant reply discipline.
+    """Keep live interview replies focused on at most 1 ack + 1 complete question.
 
-    Chinese hard budget: total <= 60 chars (1 short ack <= 25 chars + 1 focused open
-    question <= 35 chars, max 1 question per turn).
-    English hard budget: total <= 180 chars, max 1 question per turn.
+    Never truncates a sentence or Chinese word by raw character index: only drops
+    *extra* sentences beyond the first complete acknowledgment and first complete
+    question. If a single sentence alone exceeds the soft target, it is returned
+    intact rather than chopped mid-clause.
     """
     cleaned = _clean_reply_prose(text)
     if not cleaned:
@@ -602,60 +595,36 @@ def enforce_concise_interview_reply(text: str, *, lang: str = "zh") -> str:
     zh = _normalize_language(lang) == "zh"
     if not zh:
         parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", cleaned) if p.strip()]
-        acks: list[str] = []
-        questions: list[str] = []
-        for p in parts:
-            if "?" in p:
-                questions.append(p)
-            else:
-                acks.append(p)
-        selected: list[str] = []
-        if acks:
-            selected.append(acks[0])
-        if questions:
-            # Keep at most 1 question mark
-            q = questions[0]
-            first_q = q.find("?")
-            selected.append(q[: first_q + 1] if first_q != -1 else q)
-        combined = " ".join(selected) if selected else cleaned
-        if len(combined) > MAX_INTERVIEW_REPLY_EN_CHARS:
-            end_ch = "?" if "?" in combined else "."
-            combined = combined[: MAX_INTERVIEW_REPLY_EN_CHARS - 1].rstrip(" ,;:.!?") + end_ch
-        return combined
+        acks = [p for p in parts if "?" not in p]
+        questions = [p for p in parts if "?" in p]
+        first_q = questions[0] if questions else ""
+        first_ack = acks[0] if acks else ""
+        if first_ack and first_q:
+            combined = f"{first_ack} {first_q}"
+            return combined if len(combined) <= MAX_INTERVIEW_REPLY_EN_CHARS else first_q
+        return first_q or first_ack or cleaned
 
-    # Chinese: split sentences keeping terminators
+    # Chinese: split strictly on complete sentence terminators (never slice inside a sentence).
     segments = [s.strip() for s in re.split(r"(?<=[。！？!?])", cleaned) if s.strip()]
     acks = [s for s in segments if "？" not in s and "?" not in s]
     questions = [s for s in segments if "？" in s or "?" in s]
 
-    # Normalize ASCII ? to Chinese ？ for clean single-question count
-    first_q = ""
-    if questions:
-        q = questions[0].replace("?", "？")
-        q_idx = q.find("？")
-        first_q = q[: q_idx + 1] if q_idx != -1 else q
-
+    first_q = questions[0].replace("?", "？") if questions else ""
+    if first_q:
+        # Keep only the first complete question sentence if multiple '?' were glued together.
+        q_idx = first_q.find("？")
+        if q_idx != -1:
+            first_q = first_q[: q_idx + 1]
     first_ack = acks[0] if acks else ""
 
     if first_ack and first_q:
-        ack_part = _trim_zh_clause(first_ack, MAX_INTERVIEW_ACK_ZH_CHARS, ending="。")
-        if ack_part and ack_part[-1] not in "。！!":
-            ack_part = ack_part.rstrip("，,、；;：:") + "。"
-        rem = max(12, MAX_INTERVIEW_REPLY_ZH_CHARS - len(ack_part))
-        q_budget = min(MAX_INTERVIEW_QUESTION_ZH_CHARS, rem)
-        q_part = _trim_zh_clause(first_q, q_budget, ending="？")
-        if q_part and not q_part.endswith("？"):
-            q_part = q_part.rstrip("。！!，,、；;：:") + "？"
-        result = f"{ack_part}{q_part}"
-    elif first_q:
-        result = _trim_zh_clause(first_q, MAX_INTERVIEW_REPLY_ZH_CHARS, ending="？")
-    else:
-        result = _trim_zh_clause(first_ack or cleaned, MAX_INTERVIEW_REPLY_ZH_CHARS, ending="。")
-
-    if len(result) > MAX_INTERVIEW_REPLY_ZH_CHARS:
-        end = "？" if "？" in result else "。"
-        result = _trim_zh_clause(result, MAX_INTERVIEW_REPLY_ZH_CHARS, ending=end)
-    return result
+        combined = f"{first_ack}{first_q}"
+        if len(combined) <= MAX_INTERVIEW_REPLY_ZH_CHARS:
+            return combined
+        return first_q
+    if first_q:
+        return first_q
+    return first_ack or cleaned
 
 
 # --------------------------------------------------------------------------- #
@@ -2913,9 +2882,16 @@ def _build_studio_system_prompt(session: dict[str, Any]) -> str:
         "4. Multi-point capture: if the user shares 2-4 distinct stances in one turn, silently call `propose_judgment` "
         "for each point (updating the top candidate counter) without interrupting their flow.\n"
         "5. Authority stays with the user: proposed judgments enter `pending` review — never claim they are published.\n"
-        "6. Never output raw JSON blocks or tool schemas in replies. Leave `method_term: \"other\"` unless stated.\n"
-        "7. Quotes must be EXACT verbatim substrings from materials or author turns; cite ONLY Available Sources.\n"
-        f"8. research_authorized={bool(session.get('research_authorized'))}.\n\n"
+        "6. Judgment focus quality (`kdna.quality-contract/1`): write each `focus` as ONE natural human question "
+        "(single `?`/`？`, never imperative+`?`, never strawman false binaries, never duplicate typos/phrases). "
+        "Keep Chinese `focus` around 10–28 weighted units (warn >30, error >38 or >64 chars) and English around "
+        "6–16 words (warn >18w or >115c, error >24w or >150c), excluding punctuation/whitespace. Put trigger "
+        "context inside `applies_when` (projects to catalog `when`) instead of stuffing `focus`. Outside "
+        "engineering domains, avoid lawyerese (`严禁`/`核实`), customer-support jargon (`用户`/`当事人`), "
+        "and boilerplate prefixes (`说明性情境：`). Never fabricate empty-graph edges or inject jargon `value_order`.\n"
+        "7. Never output raw JSON blocks or tool schemas in replies. Leave `method_term: \"other\"` unless stated.\n"
+        "8. Quotes must be EXACT verbatim substrings from materials or author turns; cite ONLY Available Sources.\n"
+        f"9. research_authorized={bool(session.get('research_authorized'))}.\n\n"
         f"Session metadata: title={session.get('title') or '(untitled)'} | domain={session.get('domain') or '(general)'} | "
         f"epistemic_mode={mode}\n"
         "Ingested Materials:\n"
@@ -2932,6 +2908,8 @@ def _tool_label(name: str, zh: bool) -> str:
         "read_material": ("正在阅读材料片段", "Reading material chunk"),
         "propose_judgment": ("正在静默收入候选判断", "Capturing candidate judgment"),
         "revise_judgment": ("正在更新判断草稿", "Updating judgment draft"),
+        "set_asset_structure": ("正在更新结构与价值序", "Updating asset structure"),
+        "link_judgments": ("正在关联判断关系", "Linking judgment relationships"),
         "search_public": ("正在执行授权公开调研", "Running authorized public research"),
     }
     pair = labels.get(name, (name, name))
@@ -2985,7 +2963,7 @@ class _ThinkStreamFilter:
 
 
 class CreationAgent:
-    """Bounded 4-tool KDNA Creation Assistant engine with persist-before-broadcast & SSE streaming."""
+    """Tool-enabled KDNA Creation Assistant engine with persist-before-broadcast & SSE streaming."""
 
     def __init__(
         self,
@@ -3159,7 +3137,7 @@ class CreationAgent:
 
             judgment: dict[str, Any] = {
                 "id": jid,
-                "focus": focus[:300],
+                "focus": focus,
                 "statement": statement[:1500],
                 "form": form,
                 "answer_kind": answer_kind,
@@ -3189,7 +3167,17 @@ class CreationAgent:
             session["updated_at"] = saved.get("updated_at")
             proposed_judgments.append(judgment)
             self._emit("studio_candidate_proposed", {"draft_id": draft_id, "judgment": judgment, "action": "proposed"})
-            return {"ok": True, "judgment_id": jid, "quote_verified": quote_verified, "source_refs": clean_refs}
+            from .kdna_quality_contract import check_judgment_craft
+
+            craft_findings = check_judgment_craft(judgment, lang_hint=_text(session.get("language")) or None)
+            return {
+                "ok": True,
+                "judgment_id": jid,
+                "quote_verified": quote_verified,
+                "source_refs": clean_refs,
+                "craft_errors": [f for f in craft_findings if f.get("severity") == "error"],
+                "craft_warnings": [f for f in craft_findings if f.get("severity") != "error"],
+            }
 
         if name == "revise_judgment":
             jid = _text(args.get("judgment_id"))
@@ -3234,7 +3222,16 @@ class CreationAgent:
             session["updated_at"] = saved.get("updated_at")
             proposed_judgments.append(copy.deepcopy(target))
             self._emit("studio_candidate_proposed", {"draft_id": draft_id, "judgment": target, "action": "revised"})
-            return {"ok": True, "judgment_id": jid, "quote_verified": target.get("quote_verified", False)}
+            from .kdna_quality_contract import check_judgment_craft
+
+            craft_findings = check_judgment_craft(target, lang_hint=_text(session.get("language")) or None)
+            return {
+                "ok": True,
+                "judgment_id": jid,
+                "quote_verified": target.get("quote_verified", False),
+                "craft_errors": [f for f in craft_findings if f.get("severity") == "error"],
+                "craft_warnings": [f for f in craft_findings if f.get("severity") != "error"],
+            }
 
         if name == "set_asset_structure":
             cur_tier = int(session.get("tier") or 1)
@@ -5747,7 +5744,7 @@ def lock_stage_a(
     *,
     complete: Optional[Callable[..., Any]] = None,
     model: str = "",
-    auto_ready_clear: bool = True,
+    auto_ready_clear: bool = False,
 ) -> dict[str, Any]:
     """Lock Stage A blueprint -> expand into full judgments + Tier-aware 0.6.0 graph -> run Stage B triage."""
     session = store.get_session(draft_id)
@@ -5780,7 +5777,7 @@ def run_stage_b_triage(
     store: CreationStudioStore,
     draft_id: str,
     *,
-    auto_ready_clear: bool = True,
+    auto_ready_clear: bool = False,
 ) -> dict[str, Any]:
     """Run Stage B 100% quote check + KDNA CLI validate-input & validate --system + exception split."""
     session = store.get_session(draft_id)

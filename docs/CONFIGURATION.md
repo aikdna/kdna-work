@@ -27,9 +27,9 @@ Key files inside `<state-dir>` (directory mode `0700`, secret files mode `0600`)
 
 ---
 
-## 2. BYO-LLM & Local Model Setup
+## 2. Model Provider & Local Ollama Setup
 
-Today, KDNA Work does **not** bundle free LLM credits or sell tokens. Configure any supported provider in **Settings → Models** (stored locally in `secrets.json` / OS Keyring) or set defaults in `config.toml`:
+KDNA Work connects directly to your chosen model provider or local **Ollama** and does **not** bundle free LLM credits. Configure any supported provider in **Settings → Models** (stored locally in `secrets.json` / OS Keyring) or set defaults in `config.toml`:
 
 - **Cloud API Providers**: OpenAI, Anthropic, Google Gemini, DeepSeek, Kimi (Moonshot), Qwen, MiniMax, Mistral, Grok (xAI), Together, Fireworks, OpenRouter, or custom OpenAI-compatible endpoints.
 - **Local Models (100% Offline)**: **Ollama** (`ollama:<model>`, e.g. `ollama:qwen3.5:4b` or `ollama:llama3.3`). See [`local-model-configuration.md`](local-model-configuration.md) for local Ollama & custom-endpoint instructions.

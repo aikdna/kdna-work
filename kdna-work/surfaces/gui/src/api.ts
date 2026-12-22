@@ -5456,14 +5456,7 @@ export interface KdnaDraftResult {
   draft?: KdnaDraft;
 }
 
-export async function kdnaCreateDraft(intent: string): Promise<KdnaDraftResult> {
-  const res = await fetch(`${httpBase()}/v1/kdna/create/draft`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ intent }),
-  });
-  return res.json();
-}
+// Legacy 0.1 POST /v1/kdna/create/draft client wrapper retired; use Creation Studio APIs.
 
 // --------------------------------------------------------------------------- //
 // KDNA note sources (Wave 7 materials layer) — read-only

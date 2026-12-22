@@ -36,12 +36,13 @@ _MAX_CHARS = 6_000  # hard cap on the injected full block
 # enforces a strict ceiling well below _MAX_CHARS so compact is always shorter
 # than full on large assets.
 _COMPACT_TARGET_CHARS = 1_500
-_COMPACT_MAX_CHARS = 2_000
+_COMPACT_MAX_CHARS = 4_800
 _SELECTIVE_OVERVIEW_BUDGET_BYTES = 32_000
 _SELECTIVE_EXACT_BUDGET_BYTES = 64_000
 _SELECTIVE_MAX_BUDGET_BYTES = 256_000
 _SELECTIVE_DEFAULT_MAX_JUDGMENTS = 6
 _SELECTIVE_QUERY_MAX_JUDGMENTS = 5
+_SELECTIVE_COMPACT_MAX_JUDGMENTS = 3
 
 _FULL_TAIL_ANCHOR = (
     "These axioms and boundaries are standing judgment guidance. Apply them "
@@ -105,21 +106,25 @@ def _cached_native_overview(
     *,
     budget: int,
     workspace: str,
+    passphrase: Optional[str] = None,
 ) -> dict[str, Any]:
     fp = _asset_cache_fingerprint(asset_file)
-    key = (fp, id(native_mod.overview), int(budget)) if fp is not None else None
+    pw_tag = hashlib.sha256(passphrase.encode("utf-8")).hexdigest()[:12] if passphrase else None
+    key = (fp, id(native_mod.overview), int(budget), pw_tag) if fp is not None else None
     if key is not None:
         with _SELECTIVE_CACHE_LOCK:
             hit = _SELECTIVE_OVERVIEW_CACHE.get(key)
             if hit is not None:
                 return copy.deepcopy(hit)
-    res = native_mod.overview(
-        str(asset_file),
-        budget=budget,
-        budget_strategy="degrade",
-        allow_read=True,
-        workspace=workspace,
-    )
+    kwargs: dict[str, Any] = {
+        "budget": budget,
+        "budget_strategy": "degrade",
+        "allow_read": True,
+        "workspace": workspace,
+    }
+    if passphrase:
+        kwargs["passphrase"] = passphrase
+    res = native_mod.overview(str(asset_file), **kwargs)
     if key is not None and isinstance(res, dict) and res.get("ok") is True:
         with _SELECTIVE_CACHE_LOCK:
             if len(_SELECTIVE_OVERVIEW_CACHE) >= _SELECTIVE_OVERVIEW_CACHE_MAX:
@@ -137,10 +142,12 @@ def _cached_native_exact_selection(
     selected_ids: list[str],
     budget: int,
     workspace: str,
+    passphrase: Optional[str] = None,
 ) -> dict[str, Any]:
     fp = _asset_cache_fingerprint(asset_file)
+    pw_tag = hashlib.sha256(passphrase.encode("utf-8")).hexdigest()[:12] if passphrase else None
     key = (
-        (fp, id(native_mod.read), asset_id, asset_version, tuple(selected_ids), int(budget))
+        (fp, id(native_mod.read), asset_id, asset_version, tuple(selected_ids), int(budget), pw_tag)
         if fp is not None
         else None
     )
@@ -149,21 +156,23 @@ def _cached_native_exact_selection(
             hit = _SELECTIVE_EXACT_CACHE.get(key)
             if hit is not None:
                 return copy.deepcopy(hit)
-    res = native_mod.read(
-        str(asset_file),
-        mode="exact_selection",
-        selection={
+    kwargs: dict[str, Any] = {
+        "mode": "exact_selection",
+        "selection": {
             "asset_id": asset_id,
             "asset_version": asset_version,
             "judgment_ids": selected_ids,
         },
-        budget=budget,
-        view="body",
-        compact=True,
-        budget_strategy="degrade",
-        allow_read=True,
-        workspace=workspace,
-    )
+        "budget": budget,
+        "view": "body",
+        "compact": True,
+        "budget_strategy": "degrade",
+        "allow_read": True,
+        "workspace": workspace,
+    }
+    if passphrase:
+        kwargs["passphrase"] = passphrase
+    res = native_mod.read(str(asset_file), **kwargs)
     if key is not None and isinstance(res, dict) and res.get("ok") is True:
         with _SELECTIVE_CACHE_LOCK:
             if len(_SELECTIVE_EXACT_CACHE) >= _SELECTIVE_EXACT_CACHE_MAX:
@@ -381,7 +390,9 @@ def _select_catalog_ids(
         jid = row["judgment_id"]
         jid_slug = jid.split(":", 1)[1] if ":" in jid else jid
         focus = str(row.get("focus") or "")
-        row_tokens = _tokenize_query(f"{jid_slug} {focus}")
+        when = str(row.get("when") or "")
+        section = str(row.get("section") or "")
+        row_tokens = _tokenize_query(f"{jid_slug} {focus} {when} {section}")
         overlap = len(q_tokens & row_tokens)
         if overlap > 0:
             scored.append((-overlap, idx, jid))
@@ -411,24 +422,142 @@ def _extract_statement_list(raw: Any) -> list[str]:
     return out
 
 
+def _extract_exception_list(raw: Any) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    if isinstance(raw, dict) and "value" in raw:
+        raw = raw.get("value")
+    if isinstance(raw, list):
+        for item in raw:
+            text = ""
+            if isinstance(item, str):
+                text = item.strip()
+            elif isinstance(item, dict):
+                when_raw = item.get("when")
+                when = (
+                    str(when_raw.get("statement") or when_raw.get("id") or "").strip()
+                    if isinstance(when_raw, dict)
+                    else str(when_raw or "").strip()
+                )
+                stmt = str(item.get("statement") or item.get("text") or "").strip()
+                eff = item.get("effect")
+                eff_kind = str(eff.get("kind") or "").strip() if isinstance(eff, dict) else str(item.get("then") or "").strip()
+                bits = []
+                if when:
+                    bits.append(f"When: {when}")
+                if stmt:
+                    bits.append(stmt)
+                if eff_kind:
+                    bits.append(f"[{eff_kind}]")
+                text = " — ".join(bits)
+            if text and text not in seen:
+                seen.add(text)
+                out.append(text)
+    return out
+
+
+def _normalize_compact_relationships(raw: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if not isinstance(raw, list):
+        return out
+    for rel in raw:
+        if not isinstance(rel, dict):
+            continue
+        kind_raw = rel.get("kind")
+        kind = str(kind_raw.get("term") or "").strip() if isinstance(kind_raw, dict) else str(kind_raw or "").strip()
+        if not kind:
+            continue
+        participants: list[str] = []
+        raw_parts = rel.get("participants")
+        if isinstance(raw_parts, list):
+            for p in raw_parts:
+                if isinstance(p, dict) and p.get("judgment_ref"):
+                    role_raw = p.get("role")
+                    role = str(role_raw.get("term") or "").strip() if isinstance(role_raw, dict) else str(role_raw or "").strip()
+                    ref = str(p["judgment_ref"]).strip()
+                    participants.append(f"{role}:{ref}" if role else ref)
+        if not participants:
+            for key in ("from", "to", "side_a", "side_b", "qualifier", "qualified"):
+                val = rel.get(key)
+                if isinstance(val, str) and val.strip():
+                    participants.append(f"{key}:{val.strip()}")
+        stmt = str(rel.get("statement") or rel.get("note") or "").strip()
+        item: dict[str, Any] = {"kind": kind}
+        if participants:
+            item["participants"] = participants
+        if stmt:
+            item["statement"] = stmt
+        out.append(item)
+    return out
+
+
+def _project_judgment_entry(item: dict[str, Any]) -> Optional[dict[str, Any]]:
+    jid = str(item.get("id") or item.get("judgment_id") or "").strip()
+    if not jid:
+        return None
+    focus = str(item.get("focus") or "").strip()
+    body = item.get("body") if isinstance(item.get("body"), dict) else {}
+    core_expr = body.get("core_expression") if isinstance(body.get("core_expression"), dict) else {}
+    stmt = str(
+        core_expr.get("statement")
+        or item.get("statement")
+        or body.get("statement")
+        or ""
+    ).strip()
+    scope_raw = body.get("scope") if body else item.get("scope")
+    scope = (
+        str(scope_raw.get("statement") or "").strip()
+        if isinstance(scope_raw, dict)
+        else (str(scope_raw).strip() if isinstance(scope_raw, str) else "")
+    )
+    j_boundaries = _extract_statement_list(body.get("boundaries")) or _extract_statement_list(item.get("boundaries"))
+    j_exceptions = _extract_exception_list(body.get("exceptions")) or _extract_exception_list(item.get("exceptions"))
+    j_misuse = _extract_statement_list(body.get("misuse")) or _extract_statement_list(item.get("misuse"))
+    entry: dict[str, Any] = {
+        "id": jid,
+        "focus": focus,
+        "statement": stmt,
+    }
+    if scope:
+        entry["scope"] = scope
+    if j_boundaries:
+        entry["boundaries"] = j_boundaries
+    if j_exceptions:
+        entry["exceptions"] = j_exceptions
+    if j_misuse:
+        entry["misuse"] = j_misuse
+    return entry
+
+
 def _compact_view_to_compact_dict(
     overview_res: dict[str, Any],
     exact_res: Optional[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Convert KDNA CLI overview / compact exact_selection into the standard compact dict."""
-    declarations = (
-        exact_res.get("declarations")
-        if isinstance(exact_res, dict) and isinstance(exact_res.get("declarations"), dict)
-        else {}
-    )
+    """Convert KDNA CLI overview / compact exact_selection into the standard compact dict.
+
+    Preserves the full RFC-0005 Tier-0 safety floor: asset & per-judgment
+    ``boundaries`` / ``exceptions`` / ``misuse``, ``related_judgments`` brake
+    neighbors, and ``relationships`` (``conflict`` / ``qualify`` brakes).
+    Falls back to nested ``payload`` dicts if a caller passed an unpromoted envelope.
+    """
+    ov_payload = overview_res.get("payload") if isinstance(overview_res, dict) and isinstance(overview_res.get("payload"), dict) else {}
+    ex_payload = exact_res.get("payload") if isinstance(exact_res, dict) and isinstance(exact_res.get("payload"), dict) else {}
+
+    def _pick(src: Optional[dict[str, Any]], payload: dict[str, Any], key: str) -> Any:
+        if isinstance(src, dict) and src.get(key) is not None:
+            return src.get(key)
+        return payload.get(key)
+
+    decl_raw = _pick(exact_res, ex_payload, "declarations")
+    declarations = decl_raw if isinstance(decl_raw, dict) else {}
     boundaries = _extract_statement_list(declarations.get("boundaries")) or _extract_statement_list(
-        overview_res.get("boundaries")
+        _pick(overview_res, ov_payload, "boundaries")
     )
     misuse = _extract_statement_list(declarations.get("misuse")) or _extract_statement_list(
-        overview_res.get("misuse")
+        _pick(overview_res, ov_payload, "misuse")
     )
 
-    hq_raw = declarations.get("highest_question")
+    hq_raw = declarations.get("highest_question") or _pick(exact_res, ex_payload, "highest_question")
     hq = (
         str(hq_raw.get("value") or "").strip()
         if isinstance(hq_raw, dict)
@@ -436,46 +565,41 @@ def _compact_view_to_compact_dict(
     )
 
     judgments_out: list[dict[str, Any]] = []
-    raw_judgments = exact_res.get("judgments") if isinstance(exact_res, dict) else None
+    raw_judgments = _pick(exact_res, ex_payload, "judgments")
     if isinstance(raw_judgments, list):
         for item in raw_judgments:
             if not isinstance(item, dict):
                 continue
-            jid = str(item.get("id") or item.get("judgment_id") or "").strip()
-            if not jid:
+            proj = _project_judgment_entry(item)
+            if proj is not None:
+                judgments_out.append(proj)
+
+    related_out: list[dict[str, Any]] = []
+    raw_related = _pick(exact_res, ex_payload, "related_judgments")
+    if isinstance(raw_related, list):
+        for item in raw_related:
+            if not isinstance(item, dict):
                 continue
-            focus = str(item.get("focus") or "").strip()
-            body = item.get("body") if isinstance(item.get("body"), dict) else {}
-            core_expr = body.get("core_expression") if isinstance(body.get("core_expression"), dict) else {}
-            stmt = str(
-                core_expr.get("statement")
-                or item.get("statement")
-                or body.get("statement")
-                or ""
-            ).strip()
-            scope_raw = body.get("scope") if body else item.get("scope")
-            scope = (
-                str(scope_raw.get("statement") or "").strip()
-                if isinstance(scope_raw, dict)
-                else (str(scope_raw).strip() if isinstance(scope_raw, str) else "")
-            )
-            entry: dict[str, Any] = {
-                "id": jid,
-                "focus": focus,
-                "statement": stmt,
-            }
-            if scope:
-                entry["scope"] = scope
-            judgments_out.append(entry)
+            proj = _project_judgment_entry(item)
+            if proj is not None:
+                related_out.append(proj)
+
+    relationships_out = _normalize_compact_relationships(
+        _pick(exact_res, ex_payload, "relationships")
+    )
 
     compact: dict[str, Any] = {
         "boundaries": boundaries,
         "misuse": misuse,
         "judgments": judgments_out,
     }
+    if related_out:
+        compact["related_judgments"] = related_out
+    if relationships_out:
+        compact["relationships"] = relationships_out
     if hq:
         compact["highest_question"] = hq
-    value_order = overview_res.get("value_order")
+    value_order = _pick(exact_res, ex_payload, "value_order") or _pick(overview_res, ov_payload, "value_order")
     if isinstance(value_order, list) and value_order:
         compact["value_order"] = value_order
     return compact
@@ -555,6 +679,28 @@ def _render_overview_only_block(
     )
 
 
+def _render_unmatched_routing_pointer(
+    record: dict[str, Any],
+    overview_res: dict[str, Any],
+) -> str:
+    """Return a lightweight <=320-char routing pointer with zero bodies or boundary lists."""
+    identity = record.get("identity") or {}
+    asset_info = overview_res.get("asset") if isinstance(overview_res.get("asset"), dict) else {}
+    asset_id = str(
+        asset_info.get("asset_id") or identity.get("asset_id") or record.get("asset_id") or "unknown"
+    ).strip()
+    title = str(asset_info.get("title") or identity.get("title") or record.get("title") or asset_id).strip()
+    raw_summary = asset_info.get("summary") or identity.get("summary") or ""
+    summary = str(raw_summary).strip().splitlines()[0][:80] if raw_summary else ""
+    domain_hint = f" — {summary}" if summary and summary != title else ""
+    pointer = (
+        f"Active KDNA asset: {title} ({asset_id}){domain_hint}. "
+        "No direct keyword hit; if relevant to this domain, call `kdna_catalog` then "
+        "`kdna_exact_selection`. If clearly unrelated, ignore it and do not cite it."
+    )
+    return pointer[:320]
+
+
 def _render_safe_fallback_block(
     record: dict[str, Any],
     *,
@@ -576,6 +722,17 @@ def _render_safe_fallback_block(
     return "\n".join(lines)
 
 
+def _resolve_asset_passphrase(record: dict[str, Any], password: Optional[str]) -> Optional[str]:
+    if isinstance(password, str) and password:
+        return password
+    env_name = record.get("password_env")
+    if isinstance(env_name, str) and env_name.strip() and "\x00" not in env_name:
+        val = os.environ.get(env_name.strip())
+        if val:
+            return val
+    return None
+
+
 def _try_native_selective_read(
     workspace: str | Path,
     ledger: dict[str, Any],
@@ -585,6 +742,7 @@ def _try_native_selective_read(
     two_step: bool = True,
     query: Optional[str] = None,
     budget_bytes: Optional[int] = None,
+    password: Optional[str] = None,
 ) -> Optional[tuple[str, Optional[dict[str, Any]]]]:
     """Perform genuine 0.6.0 selective reading via bound ``kdna_native`` CLI when applicable.
 
@@ -612,6 +770,7 @@ def _try_native_selective_read(
             meta["injection_mode"] = "none"
         return "", meta
 
+    resolved_password = _resolve_asset_passphrase(record, password)
     ws_str = str(workspace)
     ov_budget = budget_bytes or _SELECTIVE_OVERVIEW_BUDGET_BYTES
     ov = _cached_native_overview(
@@ -619,14 +778,16 @@ def _try_native_selective_read(
         asset_file,
         budget=ov_budget,
         workspace=ws_str,
+        passphrase=resolved_password,
     )
     if ov.get("ok") is not True:
         err_code = str(ov.get("error") or ov.get("status") or "KDNA_SELECTIVE_READ_FAILED")
-        # If CLI binary itself isn't configured in a unit test environment, allow
-        # caller to fall back cleanly to the ledger's authorized capsule_summary.
         if err_code in ("KDNA_CLI_UNAVAILABLE", "KDNA_NODE_UNAVAILABLE") and query is None:
             return None
-        err_msg = str(ov.get("message") or ov.get("stderr") or err_code)
+        if err_code == "KDNA_PASSWORD_REQUIRED":
+            err_msg = "Encrypted 0.6.0 .kdna asset requires an unlock passphrase before reading."
+        else:
+            err_msg = str(ov.get("message") or ov.get("stderr") or err_code)
         if meta is not None:
             meta["adopted"] = []
             meta["injection_mode"] = "fallback"
@@ -643,8 +804,6 @@ def _try_native_selective_read(
         return block, meta
 
     if intent == "default":
-        # Session-start / no-query render: reuse the already-authorized activation
-        # capsule (never silently select an arbitrary catalog prefix via CLI).
         activated_compact = _dig_compact(record.get("capsule_summary") or {})
         if activated_compact.get("judgments") or activated_compact.get("axioms"):
             block = (
@@ -671,59 +830,97 @@ def _try_native_selective_read(
     asset_id = str(asset_info.get("asset_id") or (meta or {}).get("asset_id") or "").strip()
     asset_version = str(asset_info.get("asset_version") or (meta or {}).get("version") or "").strip()
 
-    # Fallback to explicit catalog read if overview omitted catalog rows.
     if not catalog or not asset_id or not asset_version:
-        cat_res = _native.read(
-            str(asset_file),
-            mode="catalog",
-            budget=1_000_000,
-            view="raw",
-            allow_read=True,
-            workspace=ws_str,
-        )
+        cat_kwargs: dict[str, Any] = {
+            "mode": "catalog",
+            "budget": 1_000_000,
+            "view": "raw",
+            "allow_read": True,
+            "workspace": ws_str,
+        }
+        if resolved_password:
+            cat_kwargs["passphrase"] = resolved_password
+        cat_res = _native.read(str(asset_file), **cat_kwargs)
         if cat_res.get("ok") is True:
             catalog = cat_res.get("catalog") if isinstance(cat_res.get("catalog"), list) else catalog
             cat_asset = cat_res.get("asset") if isinstance(cat_res.get("asset"), dict) else {}
             asset_id = asset_id or str(cat_asset.get("asset_id") or "").strip()
             asset_version = asset_version or str(cat_asset.get("asset_version") or "").strip()
 
-    selected_ids = _select_catalog_ids(catalog, query, limit=_SELECTIVE_QUERY_MAX_JUDGMENTS)
-    if not selected_ids:
-        # 0 matching judgments / out-of-scope query: cleanly abstain with zero bogus injection.
-        if meta is not None:
-            meta["adopted"] = []
-            meta["injection_mode"] = "none"
-        return "", meta
-    if not asset_id or not asset_version:
-        block = _render_overview_only_block(record, ov, compact=compact, two_step=two_step)
-        if meta is not None:
-            meta["adopted"] = []
-            meta["injection_mode"] = "overview"
-        return block, meta
-
+    all_catalog_ids = [
+        str(row["judgment_id"])
+        for row in catalog
+        if isinstance(row, dict) and isinstance(row.get("judgment_id"), str) and row["judgment_id"]
+    ]
     ex_budget = budget_bytes or _SELECTIVE_EXACT_BUDGET_BYTES
-    exact_res = _cached_native_exact_selection(
-        _native,
-        asset_file,
-        asset_id=asset_id,
-        asset_version=asset_version,
-        selected_ids=selected_ids,
-        budget=ex_budget,
-        workspace=ws_str,
-    )
-    if exact_res.get("ok") is not True and len(selected_ids) > 2:
-        # Shrink selection cleanly rather than failing or fabricating citations.
+    exact_res: Optional[dict[str, Any]] = None
+    injection_mode = "exact_selection"
+
+    # Small assets (<= 25 judgments): prefer single-step full read (<= 32 KiB) so
+    # cross-language / synonym queries are never silently dropped by 2-char bigrams.
+    if 0 < len(all_catalog_ids) <= 25 and asset_id and asset_version:
+        candidate = _cached_native_exact_selection(
+            _native,
+            asset_file,
+            asset_id=asset_id,
+            asset_version=asset_version,
+            selected_ids=all_catalog_ids,
+            budget=ex_budget,
+            workspace=ws_str,
+            passphrase=resolved_password,
+        )
+        if candidate.get("ok") is True:
+            cand_bytes = len(json.dumps(candidate, ensure_ascii=False).encode("utf-8"))
+            if cand_bytes <= 32_768:
+                exact_res = candidate
+                injection_mode = "read_all"
+
+    if exact_res is None:
+        query_limit = _SELECTIVE_COMPACT_MAX_JUDGMENTS if compact else _SELECTIVE_QUERY_MAX_JUDGMENTS
+        selected_ids = _select_catalog_ids(catalog, query, limit=query_limit)
+        if not selected_ids:
+            # For selective-intent queries against >25-judgment assets with 0 lexical overlap
+            # (including same-language colloquial synonyms and cross-language queries), emit a
+            # lightweight <=320-char routing pointer without dumping full overview boundaries.
+            if all_catalog_ids:
+                pointer = _render_unmatched_routing_pointer(record, ov)
+                if meta is not None:
+                    meta["adopted"] = []
+                    meta["injection_mode"] = "catalog_unmatched"
+                return pointer, meta
+            if meta is not None:
+                meta["adopted"] = []
+                meta["injection_mode"] = "none"
+            return "", meta
+        if not asset_id or not asset_version:
+            block = _render_overview_only_block(record, ov, compact=compact, two_step=two_step)
+            if meta is not None:
+                meta["adopted"] = []
+                meta["injection_mode"] = "overview"
+            return block, meta
+
         exact_res = _cached_native_exact_selection(
             _native,
             asset_file,
             asset_id=asset_id,
             asset_version=asset_version,
-            selected_ids=selected_ids[:2],
-            budget=min(_SELECTIVE_MAX_BUDGET_BYTES, max(ex_budget, _SELECTIVE_EXACT_BUDGET_BYTES)),
+            selected_ids=selected_ids,
+            budget=ex_budget,
             workspace=ws_str,
+            passphrase=resolved_password,
         )
+        if exact_res.get("ok") is not True and len(selected_ids) > 2:
+            exact_res = _cached_native_exact_selection(
+                _native,
+                asset_file,
+                asset_id=asset_id,
+                asset_version=asset_version,
+                selected_ids=selected_ids[:2],
+                budget=min(_SELECTIVE_MAX_BUDGET_BYTES, max(ex_budget, _SELECTIVE_EXACT_BUDGET_BYTES)),
+                workspace=ws_str,
+                passphrase=resolved_password,
+            )
     if exact_res.get("ok") is not True:
-        # Explicit safe fallback: overview boundaries + catalog topics only, zero fabricated judgment prose.
         block = _render_overview_only_block(record, ov, compact=compact, two_step=two_step)
         if meta is not None:
             meta["adopted"] = []
@@ -749,7 +946,7 @@ def _try_native_selective_read(
         else _format_block(synthetic_record)
     )
     if meta is not None:
-        meta["injection_mode"] = "exact_selection"
+        meta["injection_mode"] = injection_mode
         loaded_adopted = adopted_items(synthetic_record)
         if loaded_adopted:
             meta["adopted"] = [
@@ -765,11 +962,12 @@ def active_capsule_context(
     compact: bool = False,
     query: Optional[str] = None,
     budget_bytes: Optional[int] = None,
+    password: Optional[str] = None,
 ) -> tuple[str, Optional[dict[str, Any]]]:
     """Freeze the rendered capsule and its source from the active record.
 
     For Container 0.6.0 assets backed by the pinned CLI, executes genuine
-    3-way selective reading (``none`` / ``overview`` / ``catalog -> exact_selection``
+    3-way selective reading (``none`` / ``overview`` / ``read_all`` or ``catalog -> exact_selection``
     with ``--compact --budget-strategy degrade``) with explicit safe fallback
     (zero fabricated citations on error).
     """
@@ -784,6 +982,7 @@ def active_capsule_context(
         compact=compact,
         query=query,
         budget_bytes=budget_bytes,
+        password=password,
     )
     if selective is not None:
         return selective
@@ -802,6 +1001,7 @@ def active_capsule_block(
     two_step: bool = True,
     query: Optional[str] = None,
     budget_bytes: Optional[int] = None,
+    password: Optional[str] = None,
 ) -> str:
     """Return a system-prompt block for the workspace's active KDNA asset.
 
@@ -823,6 +1023,7 @@ def active_capsule_block(
         two_step=two_step,
         query=query,
         budget_bytes=budget_bytes,
+        password=password,
     )
     if selective is not None:
         return selective[0]
@@ -1027,7 +1228,7 @@ def _stringify(item: Any) -> str:
 
 
 def _render_warnings(compact: dict[str, Any]) -> str:
-    """Render high-priority safety guardrails (``boundaries`` + ``misuse``) first."""
+    """Render RFC-0005 Tier-0 safety guardrails (``boundaries``, ``misuse``, brake ``relationships``, and per-judgment limits) first."""
     if not compact:
         return ""
     out: list[str] = []
@@ -1043,6 +1244,58 @@ def _render_warnings(compact: dict[str, Any]) -> str:
         out.append("**Misuse warnings (avoid):**")
         for m in misuse:
             out.append(f"- {_stringify(m)}")
+
+    relationships = compact.get("relationships")
+    if isinstance(relationships, list) and relationships:
+        brakes = [r for r in relationships if isinstance(r, dict) and r.get("kind") in ("conflict", "qualify")]
+        if brakes:
+            out.append("**Brake relationships (conflict / qualify):**")
+            for rel in brakes:
+                parts = ", ".join(str(p) for p in (rel.get("participants") or []) if p)
+                stmt = str(rel.get("statement") or "").strip()
+                label = f"[{rel['kind']}]" + (f" ({parts})" if parts else "")
+                out.append(f"- {label}: {stmt}" if stmt else f"- {label}")
+
+    # Tier-0 safety floor: never trim per-judgment boundaries, conditional exceptions,
+    # or misuse warnings under compact budget pressure (deduplicated against asset-level lists).
+    seen_guard_texts = {
+        _stringify(b).strip() for b in (boundaries or []) if _stringify(b).strip()
+    } | {
+        _stringify(m).strip() for m in (misuse or []) if _stringify(m).strip()
+    }
+    j_guardrails: list[str] = []
+    for item in (compact.get("judgments") or []) + (compact.get("related_judgments") or []):
+        if not isinstance(item, dict):
+            continue
+        jid = str(item.get("id") or item.get("judgment_id") or "").strip()
+        prefix = f"[{jid}] " if jid else ""
+        jb = [
+            _stringify(b).strip()
+            for b in (item.get("boundaries") or [])
+            if _stringify(b).strip() and _stringify(b).strip() not in seen_guard_texts
+        ]
+        if jb:
+            seen_guard_texts.update(jb)
+            j_guardrails.append(f"- {prefix}Boundary: " + "; ".join(jb))
+        je = [
+            _stringify(e).strip()
+            for e in (item.get("exceptions") or [])
+            if _stringify(e).strip() and _stringify(e).strip() not in seen_guard_texts
+        ]
+        if je:
+            seen_guard_texts.update(je)
+            j_guardrails.append(f"- {prefix}Exceptions: " + "; ".join(je))
+        jm = [
+            _stringify(m).strip()
+            for m in (item.get("misuse") or [])
+            if _stringify(m).strip() and _stringify(m).strip() not in seen_guard_texts
+        ]
+        if jm:
+            seen_guard_texts.update(jm)
+            j_guardrails.append(f"- {prefix}Misuse: " + "; ".join(jm))
+    if j_guardrails:
+        out.append("**Judgment limits, exceptions & misuse (do not drop):**")
+        out.extend(j_guardrails)
 
     return "\n".join(out)
 
@@ -1104,6 +1357,28 @@ def _render_body(compact: dict[str, Any], *, concise: bool = False) -> str:
                         out.append(f"   Scope: {scope}")
             else:
                 out.append(f"{i}. {item}")
+
+    related = compact.get("related_judgments")
+    if isinstance(related, list) and related:
+        out.append("**Related brake judgments:**")
+        for item in related:
+            if isinstance(item, dict):
+                rid = str(item.get("id") or item.get("judgment_id") or "").strip()
+                rstmt = str(item.get("statement") or item.get("focus") or "").strip()
+                if rid or rstmt:
+                    out.append(f"- [{rid}] {rstmt}" if rid else f"- {rstmt}")
+
+    if not concise:
+        relationships = compact.get("relationships")
+        if isinstance(relationships, list) and relationships:
+            others = [r for r in relationships if isinstance(r, dict) and r.get("kind") not in ("conflict", "qualify")]
+            if others:
+                out.append("**Other relationships:**")
+                for rel in others:
+                    parts = ", ".join(str(p) for p in (rel.get("participants") or []) if p)
+                    stmt = str(rel.get("statement") or "").strip()
+                    label = f"[{rel['kind']}]" + (f" ({parts})" if parts else "")
+                    out.append(f"- {label}: {stmt}" if stmt else f"- {label}")
 
     if not concise:
         value_order = compact.get("value_order") or compact.get("valueOrder")
@@ -1242,6 +1517,39 @@ def injection_policy() -> dict[str, Any]:
     }
 
 
+def _render_tier0_judgments(compact: dict[str, Any]) -> str:
+    """Render minimal one-line selected judgments and related brake neighbors (Tier-0 floor)."""
+    out: list[str] = []
+    judgments = compact.get("judgments")
+    if isinstance(judgments, list) and judgments:
+        out.append("**Judgments:**")
+        for i, item in enumerate(judgments, 1):
+            if isinstance(item, dict):
+                jid = str(item.get("id") or item.get("judgment_id") or "").strip()
+                core_expr = (
+                    item.get("core_expression")
+                    if isinstance(item.get("core_expression"), dict)
+                    else {}
+                )
+                stmt = str(item.get("statement") or core_expr.get("statement") or "").strip()
+                focus = str(item.get("focus") or "").strip()
+                prefix = f"[{jid}] " if jid else ""
+                body_text = stmt or focus or json.dumps(item, ensure_ascii=False)
+                out.append(f"{i}. {prefix}{body_text}")
+            else:
+                out.append(f"{i}. {item}")
+    related = compact.get("related_judgments")
+    if isinstance(related, list) and related:
+        out.append("**Related brake judgments:**")
+        for item in related:
+            if isinstance(item, dict):
+                rid = str(item.get("id") or item.get("judgment_id") or "").strip()
+                rstmt = str(item.get("statement") or item.get("focus") or "").strip()
+                if rid or rstmt:
+                    out.append(f"- [{rid}] {rstmt}" if rid else f"- {rstmt}")
+    return "\n".join(out)
+
+
 def _compact_shrink(
     compact: dict[str, Any],
     body: str,
@@ -1250,22 +1558,47 @@ def _compact_shrink(
 ) -> str:
     """Rebuild the render at compact size under an explicit character ceiling.
 
-    Always places ``boundaries`` and ``misuse`` warnings first and keeps them
-    100% intact; drops verbose axiom ``full_statements``, ``applies_when``, and
-    long metadata, then trims the remaining concise body cleanly to fit within
-    the leftover budget.
+    Always places ``boundaries``, ``misuse``, and brake ``relationships`` first
+    and keeps them 100% intact; drops verbose axiom ``full_statements``,
+    ``applies_when``, and long metadata, then trims the remaining concise body
+    cleanly to fit within the leftover budget — while guaranteeing selected
+    ``judgments`` and ``related_judgments`` (RFC-0005 Tier-0 floor) are never
+    squeezed out by verbose warnings or a leading ``Highest question``.
     """
     warnings = _render_warnings(compact)
     concise_body = _render_body(compact, concise=True)
     cap = (_COMPACT_MAX_CHARS - 350) if max_chars is None else max_chars
     if not concise_body:
         return warnings
+    # Guarantee selected judgment statements remain visible alongside Tier-0 safety
+    # guardrails even when the asset carries many boundaries/brake edges.
     if warnings:
         remaining = cap - len(warnings) - 2
     else:
         remaining = cap
-    if remaining <= 0:
-        return warnings
+    if remaining < 240:
+        # When Tier-0 guardrails alone approach cap, keep core judgment lines intact
+        # instead of silently emitting warnings with zero judgment body.
+        return "\n\n".join(part for part in (warnings, concise_body) if part)
     if len(concise_body) > remaining:
-        concise_body = _trim_body(concise_body, remaining, _COMPACT_TRUNCATION_MARKER)
+        trimmed = _trim_body(concise_body, remaining, _COMPACT_TRUNCATION_MARKER)
+        tier0_body = _render_tier0_judgments(compact)
+        judgments = compact.get("judgments") if isinstance(compact.get("judgments"), list) else []
+        missing_selected = (
+            len(judgments) <= 25
+            and any(
+                isinstance(item, dict)
+                and (jid := str(item.get("id") or item.get("judgment_id") or "").strip())
+                and f"[{jid}]" not in trimmed
+                for item in judgments
+            )
+        )
+        if tier0_body and (
+            (judgments and "**Judgments:**" not in trimmed)
+            or missing_selected
+            or ("**Related brake judgments:**" in tier0_body and "**Related brake judgments:**" not in trimmed)
+        ):
+            concise_body = tier0_body
+        else:
+            concise_body = trimmed
     return "\n\n".join(part for part in (warnings, concise_body) if part)

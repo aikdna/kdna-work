@@ -29,6 +29,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from .kdna_quality_contract import check_judgment_craft, evaluate_focus_length
 from .kdna_studio_graph import normalize_relationships
 from .tools import kdna_native as _native
 
@@ -221,29 +222,31 @@ def compute_asset_health_metrics(
     tier = int(session.get("tier") or 1)
     asset_title_norm = _text(session.get("title")).lower()
 
-    # 1. Brake coverage
+    # 1. Brake coverage (only strong rules or form=='rule' require mandatory brakes; concise single preferences are valid)
     braked_count = 0
     strong_unbraked_ids: list[str] = []
+    strong_total = 0
     for j in active:
         jid = _text(j.get("id"))
         has_b = _has_brake(j)
+        is_strong = j.get("form") == "rule" or bool(_STRONG_RULE_RE.search(_text(j.get("statement"))))
+        if is_strong:
+            strong_total += 1
         if has_b:
             braked_count += 1
-        else:
-            is_strong = j.get("form") == "rule" or bool(_STRONG_RULE_RE.search(_text(j.get("statement"))))
-            if is_strong and jid:
-                strong_unbraked_ids.append(jid)
+        elif is_strong and jid:
+            strong_unbraked_ids.append(jid)
     brake_ratio = (braked_count / total) if total > 0 else 0.0
     if total == 0:
         brake_status = "empty"
     elif strong_unbraked_ids:
         brake_status = "risk"
-    elif brake_ratio >= 0.8:
+    elif strong_total == 0 or brake_ratio >= 0.5:
         brake_status = "good"
     else:
         brake_status = "warn"
 
-    # 2. Blind-selection clarity (catalog focus quality)
+    # 2. Blind-selection clarity & single-source CRAFT_CHECKED rules (`quality-contract.json`)
     focus_counts: dict[str, int] = {}
     for j in active:
         fn = _text(j.get("focus")).lower()
@@ -254,6 +257,7 @@ def compute_asset_health_metrics(
     for adv in validate_input_advisories or []:
         if isinstance(adv, dict) and adv.get("code") in {
             "vague_or_short_focus",
+            "long_focus",
             "duplicate_focus",
             "tautological_statement",
             "overbroad_scope",
@@ -262,19 +266,30 @@ def compute_asset_health_metrics(
 
     clear_count = 0
     clarity_flagged_ids: list[str] = []
+    craft_errors: list[dict[str, Any]] = []
+    craft_warnings: list[dict[str, Any]] = []
     for idx, j in enumerate(active):
         jid = _text(j.get("id"))
         focus = _text(j.get("focus"))
         stmt = _text(j.get("statement"))
         fn = focus.lower()
-        is_cjk = bool(re.search(r"[\u4e00-\u9fff]", focus))
-        too_short = (len(focus) < 6) if is_cjk else (len(focus) < 12)
-        too_long = (len(focus) > 48) if is_cjk else (len(focus) > 140)
+        lang_hint = _text(session.get("language")) or None
+        length_eval = evaluate_focus_length(focus, lang_hint=lang_hint) if focus else {"level": "error"}
+        findings = check_judgment_craft(j, lang_hint=lang_hint)
+        has_craft_error = any(f["severity"] == "error" for f in findings)
+        for f in findings:
+            entry = {"judgment_id": jid, **f}
+            if f["severity"] == "error":
+                craft_errors.append(entry)
+            else:
+                craft_warnings.append(entry)
         vague = fn in _VAGUE_FOCUS_STUBS or (asset_title_norm and fn == asset_title_norm)
         duplicate = bool(fn and focus_counts.get(fn, 0) > 1)
         tautological = bool(focus and stmt and fn == stmt.lower())
         cli_flagged = any(f"judgments[{idx}]" in p for p in adv_flagged_paths)
-        if focus and not (too_short or too_long or vague or duplicate or tautological or cli_flagged):
+        if focus and not (
+            length_eval["level"] == "error" or has_craft_error or vague or duplicate or tautological or cli_flagged
+        ):
             clear_count += 1
         elif jid:
             clarity_flagged_ids.append(jid)
@@ -327,6 +342,12 @@ def compute_asset_health_metrics(
             "pct": round(brake_ratio * 100),
             "strong_unbraked_ids": strong_unbraked_ids,
             "status": brake_status,
+        },
+        "craft_check": {
+            "tier": "CRAFT_CHECKED",
+            "passed": len(craft_errors) == 0,
+            "errors": craft_errors,
+            "warnings": craft_warnings,
         },
         "blind_selection_clarity": {
             "clear": clear_count,

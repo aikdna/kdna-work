@@ -483,11 +483,10 @@ def test_kdna_routes_empty_model_returns_no_llm_configured(tmp_path, monkeypatch
         client = TestClient(create_app(manager))
 
         draft_res = client.post("/v1/kdna/create/draft", json={"intent": "团队代码评审标准"})
-        assert draft_res.status_code == 200
+        assert draft_res.status_code == 410
         draft_body = draft_res.json()
-        assert draft_body["ok"] is True
-        assert draft_body["source"] == "template"
-        assert "no LLM configured" in draft_body.get("note", "")
+        assert draft_body["ok"] is False
+        assert draft_body["error"] == "KDNA_LEGACY_DRAFT_RETIRED"
 
         create_res = client.post(
             "/v1/kdna/studio/sessions",

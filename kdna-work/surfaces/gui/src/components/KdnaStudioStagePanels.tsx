@@ -171,7 +171,7 @@ export function StageABlueprintPane({
     setBusyAction("lock");
     setNotice(null);
     try {
-      const res = await lockStudioStageA(session.draft_id, { auto_ready_clear: true });
+      const res = await lockStudioStageA(session.draft_id, { auto_ready_clear: false });
       if (!res.ok || !res.session) {
         setNotice({ tone: "error", text: res.error || t("kdnaStudio.stageALockFailed") });
         return;
@@ -470,7 +470,7 @@ export function StageBTriageHeader({ session, onSessionChange }: StageBTriageHea
     if (running) return;
     setRunning(true);
     try {
-      const res = await runStudioStageBTriage(session.draft_id, { auto_ready_clear: true });
+      const res = await runStudioStageBTriage(session.draft_id, { auto_ready_clear: false });
       if (res.ok && res.session) onSessionChange(res.session);
     } finally {
       setRunning(false);

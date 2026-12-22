@@ -697,6 +697,32 @@ def _project_native_capsule(
         }
         if scope_text:
             entry["scope"] = str(scope_text)
+        # Preserve per-judgment boundaries, conditional exceptions, and misuse warnings.
+        j_bounds_raw = val.get("boundaries")
+        if isinstance(j_bounds_raw, dict) and isinstance(j_bounds_raw.get("value"), list):
+            j_bounds = [
+                str(b.get("statement") or b.get("text") or "").strip()
+                if isinstance(b, dict)
+                else str(b).strip()
+                for b in j_bounds_raw["value"]
+            ]
+            j_bounds = [b for b in j_bounds if b]
+            if j_bounds:
+                entry["boundaries"] = j_bounds
+        j_exc_raw = val.get("exceptions")
+        if isinstance(j_exc_raw, dict) and isinstance(j_exc_raw.get("value"), list) and j_exc_raw["value"]:
+            entry["exceptions"] = j_exc_raw["value"]
+        j_mis_raw = val.get("misuse")
+        if isinstance(j_mis_raw, dict) and isinstance(j_mis_raw.get("value"), list):
+            j_mis = [
+                str(m.get("statement") or m.get("text") or "").strip()
+                if isinstance(m, dict)
+                else str(m).strip()
+                for m in j_mis_raw["value"]
+            ]
+            j_mis = [m for m in j_mis if m]
+            if j_mis:
+                entry["misuse"] = j_mis
         if val.get("form"):
             entry["form"] = str(val["form"])
         if val.get("answer_kind"):
@@ -789,6 +815,7 @@ def _load_native(
         budget=_WHOLE_ASSET_DEFAULT_BUDGET,
         view="body",
         allow_read=True,
+        passphrase=password,
         workspace=workspace,
     )
     if whole.get("ok") is not True:
@@ -801,6 +828,7 @@ def _load_native(
                 budget=retry_budget,
                 view="body",
                 allow_read=True,
+                passphrase=password,
                 workspace=workspace,
             )
     if whole.get("ok") is not True:
@@ -853,6 +881,7 @@ def _load_native(
                 selection=selection,
                 view="body",
                 allow_read=True,
+                passphrase=password,
                 workspace=workspace,
             )
             if candidate.get("ok") is True:

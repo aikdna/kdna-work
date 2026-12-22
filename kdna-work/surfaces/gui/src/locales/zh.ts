@@ -3446,7 +3446,7 @@ export const zh = {
     explain:
       "KDNA Work 把你的方法、规则、案例和拒绝标准，封装成开放的判断资产（.kdna）——让不同的模型和代理，持续按你的方式工作。",
     cta: "下载 KDNA Work",
-    ctaNote: "Apache-2.0 开源 · 自带模型 Key 或本机 Ollama · AIKDNA ID 可选",
+    ctaNote: "Apache-2.0 开源 · 支持配置模型服务商或本机 Ollama · AIKDNA ID 可选",
     audienceTitle: "为谁而建",
     audienceLine:
       "为拥有成熟方法论的创作者、顾问与独立专业人士而建——你的判断不该每次重新教一遍，它应该沉淀下来，持续生效。",
@@ -3469,7 +3469,7 @@ export const zh = {
     signOut: "退出登录",
     signingOut: "正在退出…",
     signOutFailed: "未能退出登录。当前账号和未发送内容已保留，请重试。",
-    coreNeverLocked: "免费功能无需订阅，本机工作、自带模型与 Ollama 以及创建、阅读和导出自有 .kdna 资产均无需登录即可使用。",
+    coreNeverLocked: "本机工作、连接自选模型服务商或本机 Ollama，以及创建、阅读和导出自有 .kdna 资产均可免登录使用；当前不捆绑免费模型额度。",
   },
   // 欢迎页与可选 AIKDNA ID 登录入口
   wall: {
@@ -4232,7 +4232,7 @@ export const zh = {
     stateRevoked: "已撤销",
     subtitle: "请在这台电脑上确认手机配对。需要许可的操作仍会单独询问。",
     title: "伴侣设备配对与审批（Companion Edge · sealed/1）",
-    unavailableDesc: "当前账号暂无法配对手机。你可以继续在本机使用 Work。",
+    unavailableDesc: "局域网直连手机配对已退役。跨设备携带 .kdna 文件请使用标准文件夹同步（例如 iCloud Drive/AIKDNA/）。",
     unavailableTitle: "暂时无法连接手机",
     unnamedDevice: "未命名设备",
     viaLocal: "本机提交",

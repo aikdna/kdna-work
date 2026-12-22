@@ -758,7 +758,7 @@ _DIVISION_OF_LABOR = (
 
 _INDEX_NOTE = (
     "(Some memories above show only a one-line summary. To retrieve a memory's full "
-    f"content, call kdna_load with the asset path \"{ASSET_FILE}\" and profile=\"full\".)"
+    f'content, call kdna_catalog then kdna_exact_selection with the asset path "{ASSET_FILE}".)'
 )
 
 

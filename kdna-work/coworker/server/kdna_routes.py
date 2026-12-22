@@ -28,7 +28,6 @@ from ..tools import kdna_native as _native
 from ..tools import kdna_notes as _notes
 from ..tools.kdna_activation import KdnaActivationStore
 from .. import kdna_mcp as _mcp
-from .. import kdna_draft as _draft
 from ..kdna_signals import SignalStore
 from ..mcp.config import read_global as _read_global_mcp
 from ..secrets import state_dir
@@ -647,11 +646,19 @@ def register_kdna_routes(app, manager) -> None:
             return None, ""
         return complete, model
 
+    # Retired legacy 0.1 axioms draft route — return explicit 410 Gone pointing to Creation Studio.
     @app.post("/v1/kdna/create/draft")
-    def kdna_create_draft(body: dict[str, Any]) -> dict[str, Any]:
-        intent = body.get("intent", "")
-        complete, model = _configured_complete()
-        return _draft.generate_draft(intent, complete=complete, model=model)
+    def kdna_create_draft(body: dict[str, Any]) -> Any:
+        _ = body
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": "KDNA_LEGACY_DRAFT_RETIRED",
+                "message": "Legacy 0.1 POST /v1/kdna/create/draft is retired; use Creation Studio POST /v1/kdna/studio/sessions.",
+                "replacement": "/v1/kdna/studio/sessions",
+            },
+            status_code=410,
+        )
 
     # ── Judgment-in-work signals (Wave 8 evidence loop) ──────────────────────
     # Opt-in (off by default), local-only JSONL, no task content by

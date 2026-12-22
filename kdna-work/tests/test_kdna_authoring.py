@@ -121,9 +121,9 @@ def test_mapping_uses_only_real_draft_fields():
     assert method["method"]["term"] == "other"
     assert set(method["other"]) == {"name", "definition", "exclusion_reason"}
     assert [item["role"] for item in method["components"]] == [
-        "方法说明",
-        "判断依据",
-        "作用关系",
+        "method_description",
+        "basis",
+        "relation",
     ]
     assert method["components"][1]["statement"] == "日期和讲师决定其余安排。"
     assert all(item["method"]["term"] == "other" for item in method["components"])

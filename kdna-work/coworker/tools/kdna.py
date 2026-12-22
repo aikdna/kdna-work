@@ -7,7 +7,7 @@ optional offline AEAD encryption, signatures, provenance, and lineage.
 
 These tools let the agent drive the full Container 0.6.0 lifecycle through natural language:
 
-    inspect -> validate -> plan-load -> load / review / diff          (read-only consumption)
+    inspect -> validate -> catalog -> exact_selection / review / diff   (read-only consumption)
     create (kdna.draft/1) -> revise (source-open / source-pack)       (native 0.6.0 authoring)
 
 All native KDNA operations resolve exclusively through the pinned official
@@ -16,7 +16,7 @@ All native KDNA operations resolve exclusively through the pinned official
 or retired ``kdna-studio`` binaries.
 
 Risk model:
-  * read-only surfaces (inspect / validate / plan-load / load / diff / review) -> low, no approval
+  * read-only surfaces (inspect / validate / catalog / exact_selection / diff / review) -> low, no approval
   * filesystem/library writes (create / revise / pack / unpack)                -> medium, approval-gated
 """
 
@@ -59,9 +59,9 @@ def _unpack_unsupported_error(cli_version: str) -> dict[str, Any]:
         "message": (
             f"受控原生 KDNA CLI（{cli_version or _native.CLI_VERSION}）不提供 `unpack` 子命令"
             "（直接解包原始容器字节不符合受控消费契约）。请改用 `kdna_inspect`、`kdna_validate`、"
-            "`kdna_plan_load`、`kdna_load` 或 `kdna_review` 进行只读消费。"
+            "`kdna_catalog`、`kdna_exact_selection` 或 `kdna_review` 进行只读消费。"
         ),
-        "alternatives": ["kdna_inspect", "kdna_validate", "kdna_plan_load", "kdna_load", "kdna_review"],
+        "alternatives": ["kdna_inspect", "kdna_validate", "kdna_catalog", "kdna_exact_selection", "kdna_review"],
     }
 
 
@@ -124,47 +124,69 @@ _VALIDATE_SCHEMA = {
     },
 }
 
-_PLAN_LOAD_SCHEMA = {
+_CATALOG_SCHEMA = {
     "type": "function",
     "function": {
-        "name": "kdna_plan_load",
+        "name": "kdna_catalog",
         "description": (
-            "Produce the LoadPlan for a .kdna asset as JSON: the load profiles available, "
-            "decryption/authorization requirements, token hints, and compatibility notes. "
-            "This is the mandatory step before load in the compatible consumption contract "
-            "(inspect -> plan-load -> load). Read-only."
+            "Read the Step-1 catalog or whole-asset overview of a Container 0.6.0 .kdna file "
+            "via the official native Read contract (`kdna read --mode catalog|overview`). "
+            "Passes through compact routing cues (`when`, `section`, brake flags, `catalog_routing_summary`). "
+            "Never places passphrases in argv; pass `password_env` for encrypted assets. Read-only."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "asset": {"type": "string", "description": "Path to the .kdna file."},
+                "view": {
+                    "type": "string",
+                    "enum": ["catalog", "overview"],
+                    "description": "Catalog routing list or whole-asset overview (default catalog).",
+                },
+                "compact": {
+                    "type": "boolean",
+                    "description": "Request compact projection carrying `when` cues and brake flags (default true).",
+                },
+                "password_env": {
+                    "type": "string",
+                    "description": "Optional environment variable name holding the unlock passphrase (never the passphrase itself).",
+                },
             },
             "required": ["asset"],
         },
     },
 }
 
-_LOAD_SCHEMA = {
+_EXACT_SELECTION_SCHEMA = {
     "type": "function",
     "function": {
-        "name": "kdna_load",
+        "name": "kdna_exact_selection",
         "description": (
-            "Load/project a .kdna asset through the official Container 0.6.0 loader and return its "
-            "structured judgment projection. Fails closed for protected assets lacking authorization. "
-            "Always run kdna_plan_load first. Output is the projected capsule — never raw payload bytes."
+            "Selectively read specific judgment IDs (or bounded `all=True` for <=25 judgments and <=32 KiB) "
+            "from a Container 0.6.0 .kdna asset via the official native Read contract. Preserves mandatory "
+            "brake closures (`conflict`/`qualify`), `boundaries`, `exceptions`, and `misuse`. Never places "
+            "passphrases in argv; pass `password_env` for encrypted assets. Read-only."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "asset": {"type": "string", "description": "Path to the .kdna file."},
-                "profile": {
-                    "type": "string",
-                    "description": "Load profile, e.g. 'compact' or 'full' (default compact).",
+                "judgment_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Explicit judgment IDs selected from `kdna_catalog`.",
                 },
-                "as_format": {
+                "all": {
+                    "type": "boolean",
+                    "description": "Read all judgments in a single call for small assets (<=25 judgments and <=32 KiB).",
+                },
+                "compact": {
+                    "type": "boolean",
+                    "description": "Use compact projection while keeping Tier-0 safety brakes intact (default true).",
+                },
+                "password_env": {
                     "type": "string",
-                    "enum": ["json", "prompt"],
-                    "description": "Projection format (default json).",
+                    "description": "Optional environment variable name holding the unlock passphrase (never the passphrase itself).",
                 },
             },
             "required": ["asset"],
@@ -244,8 +266,8 @@ _UNPACK_SCHEMA = {
         "name": "kdna_unpack",
         "description": (
             "Unsupported on the controlled native Container 0.6.0 CLI; returns a structured "
-            "explanation and read-only alternatives (kdna_inspect / kdna_validate / kdna_load / "
-            "kdna_review). Requires approval."
+            "explanation and read-only alternatives (kdna_inspect / kdna_validate / kdna_catalog / "
+            "kdna_exact_selection / kdna_review). Requires approval."
         ),
         "parameters": {
             "type": "object",
@@ -390,11 +412,121 @@ def kdna_tools(workspace: Optional[str] = None) -> list:
     def kdna_validate(asset: str, runtime: bool = False) -> dict[str, Any]:
         return _core.validate(asset, runtime=runtime, workspace=ws)
 
-    def kdna_plan_load(asset: str) -> dict[str, Any]:
-        return _core.plan_load(asset, workspace=ws)
+    def _env_passphrase(password_env: Optional[str]) -> tuple[Optional[str], Optional[dict[str, Any]]]:
+        import os
 
-    def kdna_load(asset: str, profile: str = "compact", as_format: str = "json") -> dict[str, Any]:
-        return _core.load(asset, profile=profile or "compact", workspace=ws)
+        if password_env is None or not str(password_env).strip():
+            return None, None
+        var = str(password_env).strip()
+        if var.startswith("-") or "\x00" in var:
+            return None, {"ok": False, "error": "KDNA_PASSWORD_ENV_INVALID", "message": "Invalid password_env name."}
+        val = os.environ.get(var)
+        if not val:
+            return None, {"ok": False, "error": "KDNA_PASSWORD_REQUIRED", "message": f"Environment variable {var} is not set."}
+        return val, None
+
+    def kdna_catalog(
+        asset: str,
+        view: str = "catalog",
+        compact: bool = True,
+        password_env: Optional[str] = None,
+    ) -> dict[str, Any]:
+        passphrase, err = _env_passphrase(password_env)
+        if err is not None:
+            return err
+        if view == "overview":
+            return _native.overview(
+                asset,
+                budget=32_000,
+                budget_strategy="degrade",
+                allow_read=True,
+                passphrase=passphrase,
+                workspace=ws,
+            )
+        return _native.read(
+            asset,
+            mode="catalog",
+            budget=1_000_000,
+            view="body" if compact else "raw",
+            compact=bool(compact),
+            allow_read=True,
+            passphrase=passphrase,
+            workspace=ws,
+        )
+
+    def kdna_exact_selection(
+        asset: str,
+        judgment_ids: Optional[list[str]] = None,
+        all: bool = False,
+        compact: bool = True,
+        password_env: Optional[str] = None,
+    ) -> dict[str, Any]:
+        passphrase, err = _env_passphrase(password_env)
+        if err is not None:
+            return err
+        cat = _native.read(
+            asset,
+            mode="catalog",
+            budget=1_000_000,
+            view="raw",
+            allow_read=True,
+            passphrase=passphrase,
+            workspace=ws,
+        )
+        if cat.get("ok") is not True:
+            return cat
+        cat_asset = cat.get("asset") if isinstance(cat.get("asset"), dict) else {}
+        asset_id = str(cat_asset.get("asset_id") or "").strip()
+        asset_version = str(cat_asset.get("asset_version") or "").strip()
+        cat_rows = cat.get("catalog") if isinstance(cat.get("catalog"), list) else []
+        all_ids = [
+            str(r["judgment_id"])
+            for r in cat_rows
+            if isinstance(r, dict) and isinstance(r.get("judgment_id"), str) and r["judgment_id"]
+        ]
+        if all:
+            if len(all_ids) > 25:
+                return {
+                    "ok": False,
+                    "error": "KDNA_READ_ALL_TOO_LARGE",
+                    "message": f"Asset has {len(all_ids)} judgments (limit 25 for all=True); pass explicit judgment_ids.",
+                }
+            chosen = all_ids
+        else:
+            chosen = [str(j).strip() for j in (judgment_ids or []) if isinstance(j, str) and j.strip()]
+            if not chosen:
+                return {
+                    "ok": False,
+                    "error": "KDNA_SELECTION_REQUIRED",
+                    "message": "Provide judgment_ids (from kdna_catalog) or set all=True for small assets (<=25 judgments, <=32 KiB).",
+                }
+        res = _native.read(
+            asset,
+            mode="exact_selection",
+            selection={
+                "asset_id": asset_id,
+                "asset_version": asset_version,
+                "judgment_ids": chosen,
+            },
+            budget=256_000,
+            view="body" if compact else "raw",
+            compact=bool(compact),
+            budget_strategy="degrade" if compact else None,
+            allow_read=True,
+            passphrase=passphrase,
+            workspace=ws,
+        )
+        if all and res.get("ok") is True:
+            import json as _json
+
+            payload_bytes = len(_json.dumps(res, ensure_ascii=False).encode("utf-8"))
+            if payload_bytes > 32_768:
+                return {
+                    "ok": False,
+                    "error": "KDNA_READ_ALL_TOO_LARGE",
+                    "message": f"Compact all=True payload is {payload_bytes} bytes (limit 32768); select specific judgment_ids.",
+                }
+        return res
 
     def kdna_diff(left: str, right: str, verbose: bool = False) -> dict[str, Any]:
         return _native.diff(left, right, verbose=bool(verbose), workspace=ws)
@@ -577,8 +709,8 @@ def kdna_tools(workspace: Optional[str] = None) -> list:
     return [
         _annotate(kdna_inspect, _INSPECT_SCHEMA, "kdna", "low", False, read_caps),
         _annotate(kdna_validate, _VALIDATE_SCHEMA, "kdna", "low", False, read_caps),
-        _annotate(kdna_plan_load, _PLAN_LOAD_SCHEMA, "kdna", "low", False, read_caps),
-        _annotate(kdna_load, _LOAD_SCHEMA, "kdna", "low", False, read_caps),
+        _annotate(kdna_catalog, _CATALOG_SCHEMA, "kdna", "low", False, read_caps),
+        _annotate(kdna_exact_selection, _EXACT_SELECTION_SCHEMA, "kdna", "low", False, read_caps),
         _annotate(kdna_diff, _DIFF_SCHEMA, "kdna", "low", False, read_caps),
         _annotate(kdna_review, _REVIEW_SCHEMA, "kdna", "low", False, read_caps),
         _annotate(kdna_create, _CREATE_SCHEMA, "kdna", "medium", True, write_caps),

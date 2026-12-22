@@ -1,6 +1,6 @@
 # Local & Custom Model Configuration
 
-KDNA Work is **local-first and BYO-LLM**: you can run completely offline with **Ollama** or connect your own API key from any supported cloud or OpenAI-compatible provider. Today, KDNA Work does not bundle free LLM credits.
+KDNA Work is **local-first**: run offline with **Ollama** or connect your own API key from any supported cloud or OpenAI-compatible provider. KDNA Work does not bundle free LLM credits.
 
 For the full configuration schema and environment variables, see [`CONFIGURATION.md`](CONFIGURATION.md).
 

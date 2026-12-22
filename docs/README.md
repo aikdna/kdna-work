@@ -5,7 +5,7 @@ This index lists the repository documentation by topic. Language availability is
 ## Getting Started
 
 - [README](../README.md) · [简体中文](../README.zh-CN.md) — product overview, installation, source setup, and ecosystem
-- [CONFIGURATION.md](CONFIGURATION.md) (EN) — `config.toml`, environment variables, BYO-LLM / Ollama setup, and MCP
+- [CONFIGURATION.md](CONFIGURATION.md) (EN) — `config.toml`, environment variables, model provider / Ollama setup, and MCP
 - [local-model-configuration.md](local-model-configuration.md) (EN) — local Ollama and custom OpenAI-compatible endpoints
 - [channels/](channels/) (EN) — setup and troubleshooting for [Feishu / Lark](channels/feishu.md), [Telegram](channels/telegram.md), [Slack](channels/slack.md), and [Email](channels/email.md)
 - [examples/code-review/README.md](examples/code-review/README.md) (EN / ZH) — runnable judgment-guided code review example
