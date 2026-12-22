@@ -656,6 +656,10 @@ body {
 /* Conversation column — mock's `max-w-3xl mx-auto space-y-5` (the px-6/py-6 gutter is supplied by
    .main-scroll). The user bubble is restyled inline with Tailwind utilities on the element. */
 .transcript { max-width: 768px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+/* Flex items default to min-width:auto: an unbreakable code line inside a reply would expand the
+   whole column to its max-content width instead of scrolling inside .md pre. */
+.transcript > * { min-width: 0; }
+.completed-turn > * { min-width: 0; }
 .transcript-turn-overview { min-width: 0; scroll-margin-block: var(--space-3); }
 .conversation-progress { display: grid; gap: var(--space-2); min-width: 0; }
 .conversation-progress-updates {
@@ -793,7 +797,7 @@ body {
   background: var(--paper); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px;
 }
 .md pre {
-  margin: 4px 0 14px; padding: 12px 14px; overflow-x: auto;
+  max-width: 100%; margin: 4px 0 14px; padding: 12px 14px; overflow-x: auto;
   background: var(--paper); border: 1px solid var(--line); border-radius: 12px;
 }
 .md pre code { background: none; border: none; padding: 0; font-size: 12.5px; line-height: 1.55; }

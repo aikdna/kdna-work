@@ -547,6 +547,13 @@ function conversationNotice(item: Item) {
   return item.kind === "result" || (item.kind === "notice" && !!item.copyPath);
 }
 
+// Info/warn notices are standalone transcript markers (model switch, compaction divider,
+// interrupted/error notices). They must stay visible instead of being folded into the
+// collapsed completed-turn process.
+function standaloneNotice(item: Item) {
+  return item.kind === "notice" && !item.copyPath && (item.tone === "info" || item.tone === "warn");
+}
+
 // Legacy history has no end marker. An anchored reply is final only once the session is
 // settled and there is no later operation, unanswered request or terminal warning in its turn.
 function completedTurns(items: Item[], live: boolean, compactWithoutAnswer: boolean) {
@@ -559,7 +566,7 @@ function completedTurns(items: Item[], live: boolean, compactWithoutAnswer: bool
     let answer = turn.length - 1;
     while (answer >= 0) {
       const item = turn[answer];
-      if (!conversationNotice(item) && !(item.kind === "notice" && item.tone === "info") &&
+      if (!conversationNotice(item) && !standaloneNotice(item) &&
           !(compactWithoutAnswer && isUnconfirmedDraft(item))) break;
       answer--;
     }
@@ -567,11 +574,11 @@ function completedTurns(items: Item[], live: boolean, compactWithoutAnswer: bool
     if (final?.kind !== "assistant" || !final.text.trim()) {
       if (!compactWithoutAnswer) return [];
       const process = turn.filter((item): item is ProcessItem => !conversationNotice(item) && !isTurnBoundary(item)
-        && !(item.kind === "notice" && item.tone === "warn"));
+        && !standaloneNotice(item));
       return process.length ? [[start, { answerIndex: -1, end, process }]] : [];
     }
     const process = turn.filter((item, position): item is ProcessItem =>
-      position !== answer && !conversationNotice(item) && !isTurnBoundary(item));
+      position !== answer && !conversationNotice(item) && !isTurnBoundary(item) && !standaloneNotice(item));
     return [[start, { answerIndex: start + 1 + answer, end, process }]];
   }));
 }
@@ -1474,7 +1481,7 @@ export function Transcript({
       return;
     }
     if (i >= liveStart && !(showLiveAnswer && item === tail) && !conversationNotice(item)
-      && !(item.kind === "notice" && item.tone === "warn")) return;
+      && !standaloneNotice(item)) return;
     if (isTurnBoundary(item)) {
       flush();
       blocks.push({ item, i });
@@ -1487,7 +1494,7 @@ export function Transcript({
     }
     if (completedTurn && i < completedTurn.end) {
       if (i === completedTurn.answerIndex) blocks.push({ item, i, turnIndex: currentTurn, completed: completedTurn });
-      else if (conversationNotice(item) || (completedTurn.answerIndex === -1 && item.kind === "notice" && item.tone === "warn"))
+      else if (conversationNotice(item) || standaloneNotice(item))
         blocks.push({ item, i });
       return;
     }
