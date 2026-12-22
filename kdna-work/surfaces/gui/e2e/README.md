@@ -7,10 +7,15 @@ Python backend**, run deterministically, and never mutate real state.
 ## Run
 
 ```bash
-npm run e2e          # headless
+npm run e2e          # full headless suite (production preview server)
+npm run e2e:smoke    # stable <2 minute smoke slice (core boot/chat/approval/onboarding/settings/KDNA)
 npm run e2e:ui       # Playwright UI mode (watch/inspect)
 npx playwright test e2e/settings.spec.ts   # a single spec
 ```
+
+The config builds the production bundle once and serves it via `vite preview` on port 5199
+(instead of the Vite dev server), which removes the per-page dev-module waterfall and keeps the
+same assertions; `playwright.smoke.config.ts` selects the stable fast subset for PR feedback.
 
 ## Live smoke (not CI)
 

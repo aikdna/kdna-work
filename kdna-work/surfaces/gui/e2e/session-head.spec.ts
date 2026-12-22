@@ -321,7 +321,10 @@ test("the panel's width is dragged and remembered; the strip's button maximizes 
   // …and the choice survives a reload.
   expect(await page.evaluate(() => localStorage.getItem("coworker:rail-width:v1"))).toBe(String(dragged));
   await page.reload();
-  await page.waitForTimeout(2500);
+  await expect.poll(async () => {
+    const width = await page.locator(".right-rail").evaluate((el) => Math.round(el.getBoundingClientRect().width));
+    return Math.abs(width - dragged) <= 2;
+  }, { timeout: 3000 }).toBe(true);
   const afterReload = await page.locator(".right-rail").evaluate((el) => Math.round(el.getBoundingClientRect().width));
   expect(Math.abs(afterReload - dragged)).toBeLessThanOrEqual(2);
 
