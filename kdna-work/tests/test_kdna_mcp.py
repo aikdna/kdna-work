@@ -134,22 +134,22 @@ def _run_checks(captured: dict[str, dict], advertised: list[str]) -> None:
             "published 0.8.11 entry requires the file-bound configuration",
         )
         with patch.dict(os.environ, {K.ENV_SERVER_BIN: str(server_bin)}), patch.object(
-            K, "_npm_registry_version", return_value="0.9.3"
+            K, "_npm_registry_version", return_value="0.9.4"
         ):
             readiness = K.assess_readiness(ws)
         check(not readiness["installable"] and not readiness["use_npx"],
               "workspace readiness does not offer the published file-bound server")
-        check(readiness["registry_version"] == "0.9.3" and K.ASSET_MCP_VERSION == "0.9.3",
-              "ASSET_MCP_VERSION tracks 0.9.3")
+        check(readiness["registry_version"] == "0.9.4" and K.ASSET_MCP_VERSION == "0.9.4",
+              "ASSET_MCP_VERSION tracks 0.9.4")
         check(len(K.ASSET_READ_TOOLS_SLIM) == 4
               and K.verify_tools(list(K.ASSET_READ_TOOLS_SLIM))["ok"],
-              "slimmed 0.9.2/0.9.3 4-tool set verifies (catalog/read/diff/propose)")
+              "slimmed 0.9.2/0.9.3/0.9.4 4-tool set verifies (catalog/read/diff/propose)")
         check(
             set(K.ASSET_READ_TOOLS_SLIM) == {"kdna.catalog", "kdna.read", "kdna.diff", "kdna.propose"},
             "slimmed 4-tool set contains exact canonical tools",
         )
         check(not K.verify_tools([*K.ASSET_READ_TOOLS_SLIM, "extra"])["ok"],
-              "0.9.2/0.9.3 4-tool set with an extra tool fails verification")
+              "0.9.2/0.9.3/0.9.4 4-tool set with an extra tool fails verification")
         check(not K.verify_tools(["kdna.catalog", "kdna.read"])["ok"],
               "partial 2-tool subset fails verification")
         check(K.verify_tools(list(K.ASSET_READ_TOOLS))["ok"], "legacy file-bound 0.8.11 10-tool set verifies (incl. overview)")
@@ -168,7 +168,7 @@ def _run_checks(captured: dict[str, dict], advertised: list[str]) -> None:
               "file-bound tool set with an extra tool fails verification")
         check(not K.verify_tools([*K.ASSET_READ_TOOLS_EXTENDED, "extra"])["ok"],
               "0.9.0/0.9.1 13-tool set with an extra tool fails verification")
-        for ver in ("0.9.0", "0.9.1", "0.9.2", "0.9.3"):
+        for ver in ("0.9.0", "0.9.1", "0.9.2", "0.9.3", "0.9.4"):
             package.write_text(json.dumps({"name": K.MCP_NPM_PACKAGE, "version": ver}))
             expect_error(
                 lambda: K.build_server_config(workspace_root=ws, server_bin=str(server_bin), consent_file=consent),
@@ -181,7 +181,7 @@ def _run_checks(captured: dict[str, dict], advertised: list[str]) -> None:
             check(
                 not readiness_v["installable"]
                 and readiness_v["registry_version"] == ver
-                and K.ASSET_MCP_VERSION == "0.9.3",
+                and K.ASSET_MCP_VERSION == "0.9.4",
                 f"assess_readiness accepts live npm {ver} while preserving template pin {K.ASSET_MCP_VERSION}",
             )
         template_path = ROOT.parent / "kdna-mcp.template.json"
@@ -206,7 +206,7 @@ def _run_checks(captured: dict[str, dict], advertised: list[str]) -> None:
         advertised[:] = K.ASSET_READ_TOOLS_SLIM
         expect_error(
             lambda: asyncio.run(K.install(**install_options)),
-            "discovery rejects a 4-tool 0.9.2/0.9.3 file-bound tool set before writing the legacy config",
+            "discovery rejects a 4-tool 0.9.2/0.9.3/0.9.4 file-bound tool set before writing the legacy config",
         )
         check(not captured, "no server written after failed 4-tool discovery")
         advertised[:] = K.ASSET_READ_TOOLS

@@ -17,8 +17,8 @@ respective licenses:
 
 - KDNA Protocol, Toolchain, Embedded Reader Core & Built-In Reference Work
   Copyright 2026 AIKDNA and KDNA Contributors
-  - Bundled native KDNA runtime (@aikdna/kdna-cli 0.47.11, @aikdna/kdna-core 0.37.17,
-    @aikdna/kdna-read 0.13.11, and official Node.js 22 LTS runtime) — Apache License,
+  - Bundled native KDNA runtime (@aikdna/kdna-cli 0.47.12, @aikdna/kdna-core 0.37.18,
+    @aikdna/kdna-read 0.13.12, and official Node.js 22 LTS runtime) — Apache License,
     Version 2.0 (see https://github.com/aikdna/kdna and https://github.com/aikdna/kdna-cli;
     Node.js licensed under the MIT License, https://nodejs.org/).
   - Embedded pure-ESM KDNA Reader core modules under

@@ -992,8 +992,10 @@ def test_route_validation_is_400_not_500_and_inspect_is_safe(tmp_path, monkeypat
 def test_node_resolution_explicit_bundled_and_frozen(tmp_path, monkeypatch):
     node = shutil.which("node")
     assert node
+    empty_bin = tmp_path / "empty-bin"
+    empty_bin.mkdir()
     monkeypatch.setenv("COWORKER_KDNA_NODE", node)
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("PATH", str(empty_bin))
     binding = kdna_native.resolve_cli()
     assert binding["node"] == node
     assert binding["node_source"] == "env"
