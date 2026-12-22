@@ -1,4 +1,4 @@
-import {test,expect} from './fixtures';
+import {test,expect,openProjectDetails} from './fixtures';
 import {assertSubpageChrome} from './subpage-contract';
 import path from 'node:path';
 const out='test-results/project-detail';
@@ -98,7 +98,7 @@ test('project reports and retained files open in the exact attempt without a wor
  });
  await page.route('**/v1/sessions/*/artifacts/stream?**',r=>r.fulfill({contentType:'text/plain',body:'合成下载文件'}));
  await page.goto('/');
- await page.getByTestId('project-navigation').getByRole('button',{name:'周六读书会 · 项目详情',exact:true}).click();
+ await openProjectDetails(page,'p123456789abc');
 
  await page.getByTestId('project-detail').getByRole('button',{name:new RegExp(task.title)}).click();
  await expect(page.getByRole('heading',{name:'执行报告',exact:true})).toBeVisible();await assertSubpageChrome(page,'project-task','required');
@@ -143,7 +143,7 @@ test('interrupted task retry uses an app confirmation bound to the observed atte
  });
  try{
   await page.goto('/');
-  await page.getByTestId('project-navigation').getByRole('button',{name:`${project.title} · 项目详情`,exact:true}).click();
+  await openProjectDetails(page,id);
 
   await page.getByTestId('project-detail').getByRole('button',{name:new RegExp(task.title)}).click();
   await assertSubpageChrome(page,'interrupted-task-wide','required');
@@ -248,7 +248,7 @@ test('task supplements keep current feedback separate from the selected source v
   return route.fulfill({json:{ok:true,path:file,kind:'markdown',content:'# 已选旧版预算\n\n预算上限800元。',size:80}});
  });
  await page.goto('/');
- await page.getByTestId('project-navigation').getByRole('button',{name:`${project.title} · 项目详情`,exact:true}).click();
+ await openProjectDetails(page,pid);
 
  const home=page.getByTestId('project-detail');
  const openTask=async(title:string)=>{await home.getByRole('button',{name:new RegExp(title)}).click();await expect(home.getByRole('heading',{name:title,exact:true})).toBeVisible();};

@@ -2,6 +2,39 @@ import {test, expect} from "./fixtures";
 import {assertSubpageChrome} from "./subpage-contract";
 import type {Page} from "@playwright/test";
 
+const setCreateChannels = async (page:Page, desired:string[]) => {
+  for (const channel of desired) {
+    const button = page.getByTestId(`kdna-channel-${channel}`);
+    if (await button.getAttribute("aria-pressed") !== "true") await button.click();
+  }
+  for (const channel of ["interview","ideas","materials","revise"]) {
+    if (desired.includes(channel)) continue;
+    const button = page.getByTestId(`kdna-channel-${channel}`);
+    if (await button.getAttribute("aria-pressed") === "true") await button.click();
+  }
+};
+const pathChannels: Record<string,{channels:string[]; research?:boolean}> = {
+  interview:{channels:["interview"]},
+  materials:{channels:["materials"]},
+  data_interview:{channels:["interview","materials"]},
+  research:{channels:["materials"], research:true},
+};
+const openCreatePath = async (page:Page, path="interview") => {
+  await page.getByTestId("kdna-step1-next").click();
+  await expect(page.getByTestId("kdna-create-step2")).toBeVisible();
+  const plan = pathChannels[path] || pathChannels.interview;
+  await setCreateChannels(page, plan.channels);
+  if (plan.channels.includes("materials")) {
+    await page.getByTestId(plan.research ? "kdna-entry-ownership-research" : "kdna-entry-ownership-works").click();
+  }
+};
+const ensureInterviewEntry = async (page:Page) => {
+  if (await page.getByTestId("kdna-step1-next").isVisible().catch(()=>false)) {
+    await page.getByTestId("kdna-step1-next").click();
+  }
+  await expect(page.getByTestId("kdna-create-step2")).toBeVisible();
+};
+
 async function setup(page:Page, theme:"light"|"dark"="dark") {
   await page.setViewportSize({width:1200,height:810});
   await page.addInitScript(value=>{
@@ -58,7 +91,7 @@ for (const theme of ["light","dark"] as const) test(`KDNA navigation keeps its a
   const writes = await setup(page,theme);
   const rail = page.locator(".sidebar");
   await rail.getByTestId("nav-kdna-create").click();
-  await page.getByTestId("kdna-start-interview").click();
+  await ensureInterviewEntry(page);
   await page.getByTestId("kdna-entry-opening-input").fill("保留这段尚未提交的判断方向");
   const destinations = [
     ["library","kdna-real-library-section","判断库"],
@@ -79,7 +112,7 @@ for (const theme of ["light","dark"] as const) test(`KDNA navigation keeps its a
     }
   }
   await rail.getByTestId("nav-kdna-create").click();
-  await page.getByTestId("kdna-start-interview").click();
+  await ensureInterviewEntry(page);
   await expect(page.getByTestId("kdna-entry-opening-input")).toHaveValue("保留这段尚未提交的判断方向");
   await assertSubpageChrome(page,"Creation input retains shared navigation","required");
   await page.keyboard.press("Meta+b");
@@ -140,7 +173,7 @@ for (const theme of ["light","dark"] as const) test(`creation forms keep materia
   const writes = await setup(page,theme);
   await page.getByTestId("nav-kdna-create").click();
   for (const path of ["materials","data_interview","interview","research"]) {
-    await page.getByTestId(`kdna-start-${path}`).click();
+    await openCreatePath(page, path);
     const field = page.getByTestId("kdna-entry-opening-input");
     await expect(field).toBeEditable();
     await field.focus();
@@ -149,7 +182,7 @@ for (const theme of ["light","dark"] as const) test(`creation forms keep materia
     await page.getByTestId("kdna-back-creation-home").click();
   }
   await page.setViewportSize({width:740,height:680});
-  await page.getByTestId("kdna-start-materials").click();
+  await openCreatePath(page, "materials");
   const field = page.getByTestId("kdna-entry-opening-input");
   const draft = "先比较两份材料中的判断。\n保留各自的依据和适用条件。";
   const attachment = "synthetic-material.txt";
@@ -159,7 +192,7 @@ for (const theme of ["light","dark"] as const) test(`creation forms keep materia
   });
   await expect(page.getByTestId("kdna-entry-files")).toContainText(attachment);
   await page.getByTestId("kdna-back-creation-home").click();
-  await page.getByTestId("kdna-start-materials").click();
+  await openCreatePath(page, "materials");
   await expect(field).toHaveValue(draft);
   await expect(page.getByTestId("kdna-entry-files")).toContainText(attachment);
   const submit = page.getByTestId("kdna-create-submit");

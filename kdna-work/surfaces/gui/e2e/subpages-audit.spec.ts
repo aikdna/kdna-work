@@ -1,4 +1,4 @@
-import {test,expect,openWorkTool,mockCompanionReady} from './fixtures';
+import {test,expect,openWorkTool,mockCompanionReady,openProjectDetails} from './fixtures';
 import {assertSubpageChrome} from './subpage-contract';
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -226,7 +226,7 @@ test('nested routes, populated states and safe return controls',async({page})=>{
  await page.locator('.page-back').click();await openWorkTool(page,'nav-connectors');await page.getByTestId('connector-gmail').click();await shot('connector-detail');await page.setViewportSize({width:740,height:700});await shot('connector-detail-narrow');await page.setViewportSize({width:1200,height:810});await page.getByTestId('connectors-breadcrumb').click();
  const goalScope=page.waitForRequest(r=>new URL(r.url()).pathname.endsWith('/v1/kdna/goals'));
  await openWorkTool(page,'nav-goals');expect(new URL((await goalScope).url()).searchParams.get('session_id')).toBeTruthy();await page.getByRole('button',{name:/准备读书会/}).click();await shot('goal-detail');
- await page.getByTestId('project-navigation').getByRole('button',{name:'课程发布 · 项目详情'}).click();await shot('project-detail');
+ await openProjectDetails(page,'course');await shot('project-detail');
  await openWorkTool(page,'nav-audit');await shot('activity-populated');await page.getByText('查看记录详情',{exact:true}).click();await shot('activity-expanded');
  await page.getByTestId('account-row').click();await page.getByTestId('account-menu').getByRole('button',{name:/设置/}).click();await page.getByTestId('settings-tab-personas').click();await shot('personas');await page.getByTestId('persona-configure-cowork').click();await shot('persona-detail');await page.setViewportSize({width:740,height:700});await shot('persona-detail-narrow');await page.setViewportSize({width:1200,height:810});
  await page.getByTestId('rail-top-phone').click();await page.getByTestId('remote-channels').click();await shot('channels-return');await page.locator('.page-back').click();await expect(page.getByTestId('phone-connections')).toBeVisible();
@@ -237,7 +237,8 @@ test('nested routes, populated states and safe return controls',async({page})=>{
  await page.locator('summary').filter({hasText:'判断与记忆上下文'}).click();await shot('assistant-capabilities');
  await page.getByTestId('rail-mode-kdna').click();await shot('kdna-manager-empty');await page.evaluate(()=>document.documentElement.setAttribute('data-theme','light'));await shot('kdna-manager-light');await page.evaluate(()=>document.documentElement.setAttribute('data-theme','dark'));
  await page.getByTestId('nav-kdna-create').click();
- await page.getByTestId('kdna-start-interview').click();
+ await page.getByTestId('kdna-step1-next').click();
+ await expect(page.getByTestId('kdna-create-step2')).toBeVisible();
  await page.keyboard.press('Meta+b');await expect(page.locator('.app')).toHaveClass(/nav-collapsed/);await page.mouse.move(700,650);
  for(const overlay of [false,true]){
   await page.locator('.app').evaluate((el,value)=>el.classList.toggle('tauri-overlay',value),overlay);
@@ -328,7 +329,7 @@ test('a Chinese artifact link opens the closed viewer on the first click', async
  await page.getByTestId('artifact-chip').click();await expect(page.locator('.artifact-viewer')).toBeVisible();await expect(page.getByTestId('rail-tab-file')).toHaveAttribute('title',artifactPath);await expect(page.getByTestId('rail-tabbar')).toBeVisible();await expect(page.getByText('此 Word 文件无法在此预览。')).toBeVisible();expect(reads).toEqual([artifactPath]);
  await page.waitForTimeout(350); // Finish the existing navigation-collapse transition before recording pixels.
  await page.screenshot({animations:"disabled",path:path.join(out,'chinese-artifact-first-click.png')});
- await page.getByRole('button',{name:'返回工作文件'}).click();await page.getByTestId('artifact-row').hover();await page.getByTestId('artifact-menu-'+artifactPath).click();await expect(page.getByTestId('artifact-ppt-'+artifactPath)).toContainText('Word');await expect(page.getByTestId('artifact-ppt-'+artifactPath)).not.toContainText('PPT');
+ await page.getByRole('button',{name:'关闭会议纪要.docx'}).click();await page.getByTestId('artifact-row').hover();await page.getByTestId('artifact-menu-'+artifactPath).click();await expect(page.getByTestId('artifact-ppt-'+artifactPath)).toContainText('Word');await expect(page.getByTestId('artifact-ppt-'+artifactPath)).not.toContainText('PPT');
 });
 
 test('goal page keeps one full-height shell through repeated viewport and theme changes', async ({page}) => {

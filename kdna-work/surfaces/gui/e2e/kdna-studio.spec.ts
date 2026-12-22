@@ -16,7 +16,34 @@ const revisedRule = "Confirm the next open day with the published calendar befor
 const studio = (page:Page) => page.getByTestId("kdna-studio");
 const editor = (page:Page) => studio(page).getByTestId("kdna-judgment-editor");
 const save = (page:Page) => studio(page).getByTestId("kdna-save-panel");
-const start = (page:Page,path:string) => page.getByTestId(`kdna-start-${path}`).click();
+const setChannels = async (page:Page, desired:string[]) => {
+  for (const channel of desired) {
+    const button = page.getByTestId(`kdna-channel-${channel}`);
+    if (await button.getAttribute("aria-pressed") !== "true") await button.click();
+  }
+  for (const channel of ["interview","ideas","materials","revise"]) {
+    if (desired.includes(channel)) continue;
+    const button = page.getByTestId(`kdna-channel-${channel}`);
+    if (await button.getAttribute("aria-pressed") === "true") await button.click();
+  }
+};
+const pathSetup: Record<string,{channels:string[]; research?:boolean}> = {
+  interview:{channels:["interview"]},
+  materials:{channels:["materials"]},
+  data_interview:{channels:["interview","materials"]},
+  research:{channels:["materials"], research:true},
+  work_records:{channels:["ideas"]},
+  revise_or_derive:{channels:["revise"]},
+};
+const start = async (page:Page,path="interview") => {
+  await page.getByTestId("kdna-step1-next").click();
+  await expect(page.getByTestId("kdna-create-step2")).toBeVisible();
+  const plan = pathSetup[path] || pathSetup.interview;
+  await setChannels(page, plan.channels);
+  if (plan.channels.includes("materials")) {
+    await page.getByTestId(plan.research ? "kdna-entry-ownership-research" : "kdna-entry-ownership-works").click();
+  }
+};
 const writesOf = (log:Array<{action:string}>,action:string) => log.filter(row => row.action === action);
 
 async function setup(page:Page) {
@@ -93,17 +120,11 @@ async function setup(page:Page) {
       session.research_plan = body;
     } else if (action === "turn") {
       const input = body as StudioTurnRequest;
-      if (input.answer_card) {
-        session.pending_question_card = null;
-        session.messages.push({id:"turn-unresolved",role:"assistant",text:"This choice is still open."});
-      } else {
-        session.messages.push({id:"turn-input",role:"user",text:input.message || ""});
-        session.pending_question_card = {
-          question_id:"choose-scope",prompt:"Which boundary applies?",context:"Select one or keep the choice open.",
-          option_a:{label:"A",description:"Only daytime."},option_b:{label:"B",description:"Only evenings."},allow_rationale:true,
-        };
-      }
-      result.pending_question_card = session.pending_question_card;
+      if (input.message) session.messages.push({id:`turn-user-${session.messages.length}`,role:"user",text:input.message});
+      session.pending_question_card = null;
+      session.messages.push({id:`turn-assistant-${session.messages.length}`,role:"assistant",text:"This choice is still open."});
+      result.session = session;
+      result.pending_question_card = null;
     } else if (action === "preview-kdna") {
       Object.assign(result,{
         bytes_b64:readingRoomFixtures[isRevision ? "1.0.1" : "1.0.0"].toString("base64"),
@@ -139,8 +160,8 @@ async function enter(page:Page) {
 }
 
 async function begin(page:Page, path = "interview") {
+  await page.getByTestId("kdna-step1-title").fill(asset.title);
   await start(page,path);
-  await page.getByTestId("kdna-entry-title").fill(asset.title);
   await page.getByTestId("kdna-create-submit").click();
   await expect(studio(page)).toHaveAttribute("data-starting-path",path);
 }
@@ -248,13 +269,17 @@ test("switching modes keeps unsent Work content and the already-created Studio d
   await enter(page);
   await begin(page);
   await addRule(page);
+  // The Studio auto-starts one opening turn for a fresh blank interview; switching modes and
+  // resuming the draft must not start extra turns or lose either the draft or the Work text.
+  await expect.poll(()=>writesOf(data.log,"turn").length).toBe(1);
+  const turnsAfterCreate = writesOf(data.log,"turn").length;
   await page.getByTestId("rail-mode-work").click();
   await expect(work).toHaveValue("Unsent Work task.");
   await page.getByTestId("rail-mode-kdna").click();
   await page.getByTestId("nav-kdna-create").click();
   await page.getByTestId("kdna-resume").click();
   await expect(studio(page).getByTestId("kdna-judgment-list")).toContainText(asset.judgments[0].question);
-  expect(writesOf(data.log,"turn")).toHaveLength(0);
+  expect(writesOf(data.log,"turn")).toHaveLength(turnsAfterCreate);
 });
 
 test("the registered Reader searches the original and shows only the chosen judgment", async ({page}) => {
@@ -274,18 +299,20 @@ test("the registered Reader searches the original and shows only the chosen judg
   expect(data.log).toEqual([]);
 });
 
-test("a Studio question can be left unresolved without adopting a judgment", async ({page}) => {
+test("a Studio question stays conversational without adopting a judgment", async ({page}) => {
   const data = await setup(page);
   await page.goto("/");
   await enter(page);
   await begin(page);
   await studio(page).getByTestId("kdna-studio-composer-input").fill("What should we do?");
   await studio(page).getByTestId("kdna-studio-send-btn").click();
-  await expect(studio(page).getByTestId("kdna-dilemma-submit")).toBeDisabled();
-  await studio(page).getByTestId("kdna-dilemma-option-neither").click();
-  await studio(page).getByTestId("kdna-dilemma-submit").click();
+  await expect(studio(page)).toContainText("What should we do?");
   await expect(studio(page)).toContainText("This choice is still open.");
-  expect(writesOf(data.log,"turn").at(-1)?.body).toMatchObject({answer_card:{question_id:"choose-scope",choice:"neither"}});
+  // M1 removed the forced A/B/Neither dilemma card; the question stays in the conversation
+  // without silently adopting a judgment or publishing an asset.
+  await expect(studio(page).getByTestId("kdna-dilemma-card")).toHaveCount(0);
+  await expect(studio(page).getByTestId("kdna-dilemma-submit")).toHaveCount(0);
+  expect(writesOf(data.log,"turn").at(-1)?.body).toMatchObject({message:"What should we do?"});
   expect(data.lib.assets).toHaveLength(0);
   expect([...data.sessions.values()][0].judgments).toHaveLength(0);
 });

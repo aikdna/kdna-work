@@ -1,4 +1,4 @@
-import {test,expect} from './fixtures';
+import {test,expect,openProjectDetails} from './fixtures';
 import {assertSubpageChrome} from './subpage-contract';
 import path from 'node:path';
 
@@ -41,7 +41,7 @@ test('ordinary delivery can queue separate followups or link its frozen version 
   if(target)tasks[tasks.indexOf(target)]=task;else tasks.push(task);
   return route.fulfill({json:{ok:true,task,idempotent:false,source_report_sha256:source.source_report_sha256}});
  });
- await page.goto('/');await page.getByTestId('project-navigation').getByRole('button',{name:'社区活动 · 项目详情',exact:true}).click();
+ await page.goto('/');await openProjectDetails(page,pid);
  await page.getByTestId('project-detail').getByRole('button',{name:/活动预算原稿/}).click();
  await expect(page.getByTestId('project-followup-origin')).toHaveCount(0);
  await assertSubpageChrome(page,'ordinary-followup-source','required');

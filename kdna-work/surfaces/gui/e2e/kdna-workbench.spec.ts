@@ -26,6 +26,13 @@ async function enterLibrary(page:Page) {
   await expect(library(page)).toBeVisible();
 }
 
+async function openInterviewEntry(page:Page) {
+  if (await page.getByTestId("kdna-step1-next").isVisible().catch(()=>false)) {
+    await page.getByTestId("kdna-step1-next").click();
+  }
+  await expect(page.getByTestId("kdna-create-step2")).toBeVisible();
+}
+
 async function readJudgment(page:Page, question:string, statement:string) {
   await reader(page).getByTestId("kdna-reader-entry-judgment").click();
   await reader(page).getByRole("option",{name:new RegExp(question.replace(/[？?]/g,""))}).click();
@@ -78,14 +85,14 @@ test("search, registered reading and unsent Work and creation input survive navi
   await row(page).click();
   await readJudgment(page,sample.judgments[0].question,sample.judgments[0].statement);
   await page.getByTestId("nav-kdna-create").click();
-  await page.getByTestId("kdna-start-interview").click();
+  await openInterviewEntry(page);
   const opening = page.getByTestId("kdna-entry-opening-input");
   await opening.fill("保留尚未提交的创作方向");
   await page.getByTestId("rail-mode-work").click();
   await expect(work).toHaveValue("保留这份还未发送的工作草稿");
   await page.getByTestId("rail-mode-kdna").click();
   await page.getByTestId("nav-kdna-create").click();
-  await page.getByTestId("kdna-start-interview").click();
+  await openInterviewEntry(page);
   await expect(opening).toHaveValue("保留尚未提交的创作方向");
   const recent = page.getByTestId("kdna-navigation").getByRole("button",{name:sample.title,exact:true});
   await recent.click();
@@ -140,14 +147,14 @@ test("account transition clears previous reading, recent titles and unsent creat
   await row(page).click();
   await expect(reader(page)).toBeVisible();
   await page.getByTestId("nav-kdna-create").click();
-  await page.getByTestId("kdna-start-interview").click();
+  await openInterviewEntry(page);
   await page.getByTestId("kdna-entry-opening-input").fill("账户甲的创作意图");
   await page.evaluate(() => window.dispatchEvent(new Event("coworker:wall-changed")));
   await expect(page.getByTestId("app-root")).not.toHaveAttribute("aria-busy","true");
   await enterLibrary(page);
   await expect(page.getByTestId("kdna-navigation")).not.toContainText(sample.title);
   await page.getByTestId("nav-kdna-create").click();
-  await page.getByTestId("kdna-start-interview").click();
+  await openInterviewEntry(page);
   await expect(page.getByTestId("kdna-entry-opening-input")).toHaveValue("");
   await expect(reader(page)).toHaveCount(0);
 });
