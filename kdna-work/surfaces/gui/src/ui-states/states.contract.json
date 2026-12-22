@@ -2223,7 +2223,7 @@
           "kdna-work/surfaces/gui/src/components/ProjectDetailView.test.tsx ×51 (handle: <ProjectDetailView)"
         ],
         "e2e": [
-          "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×2 (handle: project-navigation)",
+          "kdna-work/surfaces/gui/e2e/assistant-workspace.spec.ts ×1 (handle: project-navigation)",
           "kdna-work/surfaces/gui/e2e/employee-layout.spec.ts ×1 (handle: project-navigation)",
           "kdna-work/surfaces/gui/e2e/employee-work-records.spec.ts ×1 (handle: project-employee-line)"
         ],
