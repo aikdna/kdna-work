@@ -330,7 +330,7 @@
     "tests/test_multiroot.py": "0a9bf03990a6b7faca60d441d44fe723b6f9296c2db429363e63fd61ef5f98ca",
     "tests/test_openai_responses.py": "0103022cd0e847f844d22ab097f012ab942a1f0888e01902da0f2761f465b842",
     "tests/test_pdf_support.py": "ce10e76e9e1c8f0205fa172f3259073920224e221d1522962ae238d6fa5f0197",
-    "tests/test_persona_connections.py": "94c991518531b874a8b1fa2e87cdbecd1ac440658210f9e7ed8fcf3cbce51d17",
+    "tests/test_persona_connections.py": "08d3f5f1aa94fe05657de84a4ca4790e90313ecc53c280bd62971f606495d28b",
     "tests/test_persona_registry.py": "fe1e81283884ff42da34f703e6ba67d80cffa792eeac262283d54ac99ff5a967",
     "tests/test_plan_mode.py": "3915bdc2131fa8afab922610c9b7768c0654f19c539c59d1c5766ace5e3c6538",
     "tests/test_provider_router.py": "68759a2f51132a888a03ea84127a7cc169dab30e0c25583f7d12bdc5dc8d45e7",

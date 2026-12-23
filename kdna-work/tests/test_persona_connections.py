@@ -70,7 +70,7 @@ def test_persona_detail_endpoint(tmp_path, monkeypatch):
         detail["workspace"] == "deliverable"
     )  # §16 collapse: ops is a scratch persona now
     assert detail["default_permission_mode"] == "interactive"
-    assert "anthropic:claude-opus-4-8" in detail["recommended_models"]
+    assert "anthropic:claude-sonnet-4-5" in detail["recommended_models"]
     assert set(detail["tools"]) == {"files", "search", "symbols", "shell", "todo"}
     assert detail["description"]  # the manifest description is surfaced
 
