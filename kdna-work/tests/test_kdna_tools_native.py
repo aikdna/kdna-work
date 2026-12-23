@@ -16,8 +16,8 @@ def test_kdna_tools_expose_native_060_surface_without_retired_studio(tmp_path: P
     assert set(tools) == {
         "kdna_inspect",
         "kdna_validate",
-        "kdna_plan_load",
-        "kdna_load",
+        "kdna_catalog",
+        "kdna_exact_selection",
         "kdna_diff",
         "kdna_review",
         "kdna_create",
@@ -28,7 +28,7 @@ def test_kdna_tools_expose_native_060_surface_without_retired_studio(tmp_path: P
     assert "kdna_studio_create" not in tools
     assert "kdna_studio_export" not in tools
 
-    for name in ("kdna_inspect", "kdna_validate", "kdna_plan_load", "kdna_load", "kdna_diff", "kdna_review"):
+    for name in ("kdna_inspect", "kdna_validate", "kdna_catalog", "kdna_exact_selection", "kdna_diff", "kdna_review"):
         meta = tools[name].__aisuite_tool_metadata__
         assert meta.risk_level == "low" and meta.requires_approval is False
     for name in ("kdna_create", "kdna_revise", "kdna_pack", "kdna_unpack"):

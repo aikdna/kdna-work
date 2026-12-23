@@ -616,7 +616,7 @@ export const en = {
     notInstallable: "Not installable yet",
     connectFailed: "Could not reach the backend service.",
     previewNote:
-      "To connect KDNA MCP 0.9.4 (or 0.9.2+), use the file-bound template in the MCP Servers configuration. Select a local .kdna file and authorize reading it at startup. For the workspace bridge, set KDNA_MCP_SERVER_BIN to a compatible local workspace entry.",
+      "To connect KDNA MCP 0.10.0 (or 0.9.2+), use the file-bound template in the MCP Servers configuration. Select a local .kdna file and authorize reading it at startup. For the workspace bridge, set KDNA_MCP_SERVER_BIN to a compatible local workspace entry.",
     connStatus: "Connection",
     transport: "Transport: {{value}}",
     approvalGate: "Approval gate: {{value}}",
@@ -3474,7 +3474,7 @@ export const en = {
     explain:
       "KDNA Work packages your methods, rules, examples and refusal standards into open judgment assets (.kdna) — so different models and agents keep working the way you do.",
     cta: "Download KDNA Work",
-    ctaNote: "Apache-2.0 open source · Bring your own API key or local Ollama · Optional AIKDNA ID",
+    ctaNote: "Apache-2.0 open source · Connect your model provider or local Ollama · Optional AIKDNA ID",
     audienceTitle: "Who it's for",
     audienceLine:
       "Built for creators, consultants and independent professionals with a mature method — your judgment shouldn't be re-taught every time; it should be captured and keep working.",
@@ -3497,7 +3497,7 @@ export const en = {
     signOut: "Sign out",
     signingOut: "Signing out…",
     signOutFailed: "Could not sign out. Your current account and unsent work are kept. Please try again.",
-    coreNeverLocked: "Local desktop features work without signing in, including BYO models, local Ollama, and creating, reading and exporting your own .kdna assets.",
+    coreNeverLocked: "Local desktop features work without signing in, including your chosen model providers, local Ollama, and creating, reading, and exporting your own .kdna assets. No free LLM credits are bundled.",
   },
   // Welcome / optional AIKDNA ID sign-in screen.
   wall: {
@@ -4202,8 +4202,6 @@ export const en = {
     decideFailed: "Could not submit pairing decision.",
     deniedNotice: "Denied pairing request.",
     deny: "Deny",
-    devDisclosureDesc: "Open RFC 9180 HPKE end-to-end encrypted edge protocol supporting direct LAN pairing or a self-hosted WebSocket relay.",
-    devDisclosureTitle: "Developer: Companion Edge Protocol (Companion Edge · sealed/1)",
     deviceIdMeta: "Device ID: {{id}}",
     devicesEmpty: "No paired phones yet.",
     devicesTitle: "Registered phones ({{count}})",
@@ -4253,13 +4251,11 @@ export const en = {
     signInCardAction: "Sign in with AIKDNA ID",
     signInCardDesc: "Sign in to the same AIKDNA ID on your phone and computer, even when they share Wi-Fi. You can use Work on this computer without signing in.",
     signInCardTitle: "AIKDNA ID required for phone pairing",
-    signInGuidanceDesc: "Sign in to Work and the aikdna app with the same AIKDNA ID. You can use Work on this device without signing in.",
-    signInGuidanceTitle: "Connect phone",
     statePaired: "Paired",
     stateRevoked: "Revoked",
     subtitle: "Confirm phone pairing on this computer. You’ll still be asked to approve individual actions that need permission.",
     title: "Companion Device Pairing (Companion Edge · sealed/1)",
-    unavailableDesc: "This account can’t currently pair with a phone. You can keep using Work on this device.",
+    unavailableDesc: "Direct LAN mobile pairing has been retired. Use standard Container 0.6.0 folder sync (for example, iCloud Drive/AIKDNA/) to carry .kdna files across devices.",
     unavailableTitle: "Phone pairing is temporarily unavailable",
     unnamedDevice: "Unnamed device",
     viaLocal: "Local",

@@ -171,7 +171,8 @@ def test_format_memory_asset_index_mode_when_over_threshold():
     block = format_memory_asset(axioms)
 
     # Flipped to index mode (not silently truncated): the fetch note is present.
-    assert "kdna_load" in block
+    assert "kdna_catalog" in block
+    assert "kdna_exact_selection" in block
     assert ASSET_ID in block
     assert "one-line summaries" in block
 
@@ -192,7 +193,8 @@ def test_format_memory_asset_full_mode_under_threshold():
     ]
     block = format_memory_asset(axioms)
     # No index note, no summary collapse — everything is injected in full.
-    assert "kdna_load" not in block
+    assert "kdna_catalog" not in block
+    assert "kdna_exact_selection" not in block
     assert "one-line summaries" not in block
     assert "偏好 A 的完整说明" in block
     assert "偏好 B 的完整说明" in block

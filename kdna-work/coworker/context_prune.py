@@ -25,9 +25,11 @@ from .tools.spill import PRUNE_MINIMUM, PRUNE_PROTECT, PRUNE_PROTECTED_TOOLS
 #: **受保护的工具**：外部登记的那一组（`("skill",)`）＋ **我们自己的"判断资产"那一类**。
 #: 后三件是**把判断/协议材料读进来**的工具——它们的内容**就是判断本身**，清掉等于丢判断。
 PROTECTED_TOOLS: tuple[str, ...] = tuple(PRUNE_PROTECTED_TOOLS) + (
-    "kdna_load",          # 装载判断资产（KDNA）
-    "kdna_plan_load",     # 装载判断计划
-    "read_receipt",       # 读回交付回执（判断资产链）
+    "kdna_catalog",          # 读取判断目录与路由线索（KDNA）
+    "kdna_exact_selection",  # 精确选读判断与刹车闭包（KDNA）
+    "kdna_load",             # 兼容旧会话回放：装载判断资产（KDNA）
+    "kdna_plan_load",        # 兼容旧会话回放：装载判断计划
+    "read_receipt",          # 读回交付回执（判断资产链）
 )
 
 #: 被清那一处的**占位**（**可机器判**、也告诉模型"原件还在"）。

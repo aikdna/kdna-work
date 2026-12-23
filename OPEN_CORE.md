@@ -26,7 +26,7 @@ You can clone, audit, self-build, fork, and run KDNA Work locally under [`LICENS
 - **No periodic network calls (Zero Cloud Heartbeat)**: Default OSS installs never phone home, never run background telemetry beacons, and never poll cloud endpoints on boot or timers.
 - **Account-free local core (Local-First)**: Skipping sign-in unlocks 100% of single-machine capabilities, local Super Assistant, Soul KDNA, Chat Channels, `.kdna` Studio, and 3D Reader.
 - **Pure-local capability resolution (`GET /v1/capabilities`)**: UI feature visibility is computed strictly from local `product.json`, local `config.toml`, environment variables, and local device state — making **0 outbound network calls**.
-- **Bring Your Own Model**: KDNA Work does not sell LLM tokens or proxy prompts through an AIKDNA server. Keys live in local `0600` storage / OS Keyring and requests go directly to your chosen provider or local **Ollama**.
+- **Model Connection**: KDNA Work connects directly to your chosen model provider or local **Ollama** and does not bundle free LLM credits. Keys live in local `0600` storage / OS Keyring.
 
 ---
 
@@ -71,6 +71,6 @@ To fund sustained full-time engineering on the open protocol and desktop worksta
 
 ## 5. No Surprises Commitment
 
-1. **No bait-and-switch on local features**: Local agent execution, deliverables, Soul KDNA, Feishu/Telegram/Slack channels, `.kdna` Studio/Reader, and BYO-LLM support in `aikdna/kdna-work` remain account-free and Apache-2.0.
+1. **No bait-and-switch on local features**: Local agent execution, deliverables, Soul KDNA, Feishu/Telegram/Slack channels, `.kdna` Studio/Reader, and user-configured model providers / local Ollama in `aikdna/kdna-work` remain account-free and Apache-2.0.
 2. **Protocol openness**: The legacy `sealed/1` protocol and its reference implementation remain Apache-2.0, so any developer can build a compatible client or relay using [`docs/protocols/companion-edge.md`](docs/protocols/companion-edge.md) without proprietary lock-in.
 3. **Trademark clarity**: Source code is Apache-2.0; official names, logos, and notarized binaries are governed by [`TRADEMARK.md`](TRADEMARK.md).

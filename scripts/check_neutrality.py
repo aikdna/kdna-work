@@ -216,8 +216,8 @@ writes = {"kdna_create", "kdna_revise", "kdna_pack", "kdna_unpack"}
 reads = {
     "kdna_inspect",
     "kdna_validate",
-    "kdna_plan_load",
-    "kdna_load",
+    "kdna_catalog",
+    "kdna_exact_selection",
     "kdna_diff",
     "kdna_review",
 }

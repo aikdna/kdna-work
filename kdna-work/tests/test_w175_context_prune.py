@@ -114,7 +114,7 @@ def test_below_threshold_or_without_provider_usage_never_prunes(tmp_path):
 # ── ⑤ 受保护工具不被清 ───────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("tool", ["skill", "kdna_load", "kdna_plan_load", "read_receipt"])
+@pytest.mark.parametrize("tool", ["skill", "kdna_catalog", "kdna_exact_selection", "kdna_load", "kdna_plan_load", "read_receipt"])
 def test_protected_tools_are_never_pruned(tool):
     messages = _chat(3, tool=tool, prefix="guarded-") + _chat(3, tool="read_file", prefix="plain-")
     out, report = prune_outbound(messages, context_tokens=500_000)
@@ -125,7 +125,7 @@ def test_protected_tools_are_never_pruned(tool):
 
 
 def test_the_protected_list_names_the_judgment_assets():
-    for name in ("skill", "kdna_load", "kdna_plan_load", "read_receipt"):
+    for name in ("skill", "kdna_catalog", "kdna_exact_selection", "kdna_load", "kdna_plan_load", "read_receipt"):
         assert name in PROTECTED_TOOLS
 
 

@@ -221,7 +221,7 @@ def _update_existing(
         term = _text((method.get("method") or {}).get("term"))
         if term == "other" and why:
             for component in method.get("components") or []:
-                if component.get("role") == "判断依据" and component.get("statement") != why:
+                if component.get("role") in ("basis", "判断依据") and component.get("statement") != why:
                     component["statement"] = why
                     changed = True
         elif term and term != "other" and why:

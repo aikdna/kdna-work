@@ -1,7 +1,7 @@
 <div align="center">
   <img src="brand/svg-sources/kdnawork-logo-full.svg" width="64" height="64" alt="KDNA Work" />
   <h1>KDNA Work</h1>
-  <p><strong>Apache-2.0, local-first, zero-login AI desktop workstation (BYO-LLM &amp; Ollama) for forging, mounting, and reusing portable <a href="https://github.com/aikdna/kdna"><code>.kdna</code></a> judgment files across models.</strong></p>
+  <p><strong>Apache-2.0, local-first, zero-login AI desktop workstation connecting your chosen model provider or local Ollama for forging, mounting, and reusing portable <a href="https://github.com/aikdna/kdna"><code>.kdna</code></a> judgment files across models.</strong></p>
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
     <a href="https://github.com/aikdna/kdna"><img src="https://img.shields.io/badge/Protocol-aikdna%2Fkdna%20(0.6.0)-1f6feb.svg" alt="Protocol: aikdna/kdna (Container 0.6.0)" /></a>
@@ -90,7 +90,7 @@ Pick two judgments from the public Code Review System and trace their sources. T
 KDNA Work keeps model-assisted tasks, local files, and project conversations in one workspace.
 
 1. **Your Own Choices, Taste & Boundaries—With Provenance**: Forge and evolve your own choices, taste, and stop-boundaries from real work into a portable [`.kdna`](https://github.com/aikdna/kdna) judgment work (Container `0.6.0`), and optionally attach others' `.kdna` standards when shared rules help. Inspect *which* judgment, condition, or limit shaped a specific paragraph, recommendation, or calculation. No `.kdna` is required to begin—open a local folder, start a task, and let your standards take shape through real work.
-2. **Local-First, Account-Free, Bring Your Own Model**. KDNA Work stores sessions, settings, and work on your computer. Connect a supported cloud model or use **Ollama** for on-device inference. Connected services use the network when called.
+2. **Local-First, Account-Free, User-Configured Models**. KDNA Work stores sessions, settings, and work on your computer. Connect a supported cloud model or use **Ollama** for on-device inference (no free LLM credits bundled). Connected services use the network when called.
 3. **Real Deliverables & Defense-in-Depth Safety**: Produces and edits real **Word (`.docx`)**, **Excel (`.xlsx` with preserved formulas & formatting)**, PowerPoint (`.pptx`), code, and project folders — backed by turn checkpoints & undo, an explicit approval ladder, hard-floor command guards, optional container execution, and git worktree task isolation.
 
 ---
@@ -101,7 +101,7 @@ KDNA Work keeps model-assisted tasks, local files, and project conversations in 
 - **Soul KDNA & Judgment Insights (closed loop)**. As you correct AI drafts, push back on generic tone, or revise real deliverables, KDNA Work harvests the choices, taste shifts, and boundaries revealed by that everyday friction into candidate insights rather than silently rewriting your profile. Your judgment works stay read-only at runtime until you review each proposal through a human-reviewed `kdna diff` and decide what to keep, refine, or discard.
 - **Project collaboration**. The Super Assistant starts a project with its lead. The lead assigns work to specialists and reviewers. Member conversations show incoming messages, replies, and expandable work steps. The project panel shows assignments, progress, and deliverables.
 - **Local tools, channels, and checkpoints**. Work with files, run approved commands, schedule tasks, connect zero-public-IP chat channels (Feishu/Lark, Telegram, Slack, Email), and inspect or undo workspace changes at turn checkpoints. [Action risk rules](kdna-work/coworker/risk.py) · [Task worktree isolation](docs/task-worktree-isolation-1.md)
-- **Desktop runtime and MCP**. Bundles KDNA Core `0.37.18`, Read `0.13.12`, and CLI `0.47.12` on Node.js 22 LTS (Container `0.6.0`). The optional file-bound KDNA MCP server (`@aikdna/kdna-mcp-server@0.9.4`, slimmed 4-tool surface: `kdna.catalog`, `kdna.read`, `kdna.diff`, `kdna.propose`; backward-compatible with `0.8.11`–`0.9.3`) is installed separately and reads only assets explicitly bound by the operator. [MCP setup](docs/CONFIGURATION.md#4-mcp-servers-mcpjson)
+- **Desktop runtime and MCP**. Bundles KDNA Core `0.38.0`, Read `0.14.0`, and CLI `0.48.0` on Node.js 22 LTS (Container `0.6.0`). The optional file-bound KDNA MCP server (`@aikdna/kdna-mcp-server@0.10.0`, slimmed 4-tool surface: `kdna.catalog`, `kdna.read`, `kdna.diff`, `kdna.propose`; backward-compatible with `0.8.11`–`0.9.3`) is installed separately and reads only assets explicitly bound by the operator. [MCP setup](docs/CONFIGURATION.md#4-mcp-servers-mcpjson)
 - **Open-source distribution and local-first portability**. The bundled `product.json` keeps cloud sign-in disabled by default (`cloudIdentity.enabled: false`) with zero background cloud heartbeat. Your `.kdna` files stay standard Container `0.6.0` archives on local disk—portable across devices via standard folder sync such as `iCloud Drive/AIKDNA/`—and optional distribution overlays plug in cleanly via `product.json`.
 
 ---
@@ -110,7 +110,7 @@ KDNA Work keeps model-assisted tasks, local files, and project conversations in 
 
 | Component | Repository / Channel | License | Account / Model | Role |
 | :--- | :--- | :--- | :--- | :--- |
-| **Protocol, CLI, Skills & MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | Never required (`100%` local) | Open Container `0.6.0` protocol, CLI (`0.47.12`), Skills, MCP (`0.9.4`), Whitepaper `2.2.1`, and official exemplars |
+| **Protocol, CLI, Skills & MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | Never required (`100%` local) | Open Container `0.6.0` protocol, CLI (`0.48.0`), Skills, MCP (`0.10.0`), Whitepaper `2.2.1`, and official exemplars |
 | **KDNA Hub & Homebrew Tap** | [`kdnahub.com`](https://kdnahub.com) ([`aikdna/kdna-hub`](https://github.com/aikdna/kdna-hub)) · [`aikdna/homebrew-tap`](https://github.com/aikdna/homebrew-tap) | Open directory / Apache-2.0 | Never required | Public `.kdna` judgment asset directory + official macOS Homebrew Cask distribution |
 | **KDNA Reader** | [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) | Free macOS binary | Zero login for local reading | Lightweight native `.kdna` viewer & 3D helix inspector |
 | **KDNA Work** *(this repo)* | [`aikdna/kdna-work`](https://github.com/aikdna/kdna-work) | **Apache-2.0** | Connect your own model provider or local Ollama · Account-free local core; optional `AIKDNA ID` for permissions & cross-device sharing | Open-source desktop AI workstation: real deliverables, Soul KDNA & Judgment Insights, Chat Channels, `.kdna` Creation Studio & embedded 3D Reader |
@@ -120,7 +120,7 @@ KDNA Work keeps model-assisted tasks, local files, and project conversations in 
 ## Open-Core & Sustainability
 
 - **Forever Open Local Core (`Apache-2.0`)**: The `.kdna` format and KDNA Work's complete local workstation — including deliverables, Soul KDNA & Judgment Insights, Feishu/Telegram/Slack/Email channels, Super Assistant, `.kdna` Creation Studio, and embedded 3D Reader — stay open source with zero vendor lock-in, no account required for single-machine work, and **zero background cloud heartbeat**.
-- **Bring Your Own Model**: KDNA Work does not bundle free LLM credits, sell tokens, or proxy prompts through hidden servers; provider keys stay in local `0600` storage / OS Keyring and requests go straight to your chosen provider or local **Ollama**.
+- **Model Connection**: KDNA Work connects directly to your chosen model provider or local **Ollama** and does not bundle free LLM credits; provider keys stay in local `0600` storage / OS Keyring.
 - **Clean Distribution Overlays (`product.json`) & Optional `AIKDNA ID`**: Official OSS builds ship with `cloudIdentity.enabled: false` (cloud sign-in gated by default) and run 100% locally. Optional organizational or cross-device overlays plug in cleanly via `product.json` / `KDNWORK_PRODUCT_JSON` — with `AIKDNA ID` governing permissions and cross-device sharing — without gating or modifying the open-source local core.
 
 Read the full transparency commitment in [`OPEN_CORE.md`](OPEN_CORE.md).
@@ -131,7 +131,7 @@ Read the full transparency commitment in [`OPEN_CORE.md`](OPEN_CORE.md).
 
 - [`docs/README.md`](docs/README.md) — Full documentation index (getting started, architecture, protocols, compatibility, governance)
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — Tauri + Python sidecar architecture, module map, storage layout & local/cloud security controls
-- [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) — `config.toml`, `fallback_model`, BYO-LLM / Ollama setup & environment variables
+- [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) — `config.toml`, `fallback_model`, model provider / Ollama setup & environment variables
 - [`docs/local-model-configuration.md`](docs/local-model-configuration.md) — Quick guide for local Ollama and custom OpenAI-compatible models
 - [`docs/channels/`](docs/channels/) — Zero-public-IP setup guides for [Feishu / Lark](docs/channels/feishu.md), [Telegram](docs/channels/telegram.md), [Slack](docs/channels/slack.md), and [Email](docs/channels/email.md)
 - [`OPEN_CORE.md`](OPEN_CORE.md) — Transparent open-core boundary, `product.json` overlay & sustainability model

@@ -106,7 +106,9 @@ describe("signed-out wall (wall live)", () => {
     expect(screen.getByTestId("auth-tab-signup")).toBeTruthy();
     expect(screen.getByTestId("auth-tab-login")).toBeTruthy();
     expect(screen.queryByText(/一次免费激活/)).toBeNull();
-    expect(screen.getByTestId("account-core-note").textContent).toContain("免费功能无需订阅");
+    expect(screen.getByTestId("account-core-note").textContent).toContain("免登录使用");
+    expect(screen.getByTestId("account-core-note").textContent).toContain("不捆绑免费模型额度");
+    expect(screen.getByTestId("account-core-note").textContent).not.toContain("无需订阅");
   });
 
   it("starts the browser PKCE fallback on click and maps a failed start to wall copy", async () => {
@@ -176,7 +178,9 @@ describe("signed-in and locally activated identity", () => {
     expect(identity.textContent).toContain("owner@kdnawork.test");
     expect(screen.getByTestId("account-signed-in-badge").textContent).toContain("会话在线");
     expect(screen.queryByText(/最多可离线使用 7 天/)).toBeNull();
-    expect(screen.getByTestId("account-core-note").textContent).toContain("免费功能无需订阅");
+    expect(screen.getByTestId("account-core-note").textContent).toContain("免登录使用");
+    expect(screen.getByTestId("account-core-note").textContent).toContain("不捆绑免费模型额度");
+    expect(screen.getByTestId("account-core-note").textContent).not.toContain("无需订阅");
 
     (wallLogout as any).mockResolvedValue({ ok: true });
     fireEvent.click(screen.getByTestId("account-signout"));

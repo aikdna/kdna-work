@@ -434,16 +434,20 @@ def test_real_060_selective_read_overview_and_exact_selection(
     assert "**Judgments:**" in sel_block
     assert "**Boundaries (do not cross):**" in sel_block
 
-    # Route 4 (negative control): out-of-scope / 0-match query cleanly abstains (zero prefix fallback)
-    for unrelated_query in (
+    # Route 4 (0-hit selective query on >25-judgment asset, cross-language or same-language synonym):
+    # emits a lightweight <=320-char routing pointer (zero bodies, zero boundary list) and never silently "".
+    for unmatched_query in (
         "Write a pure Python quicksort implementation with unit tests",
+        "同事总是推卸责任不认错，我忍不住想怼他",
         "帮我规划一下周五晚上的家常晚餐买菜清单",
     ):
-        abstain_block, abstain_meta = active_capsule_context(ws, compact=True, query=unrelated_query)
-        assert abstain_block == "", f"expected empty abstention block for {unrelated_query!r}"
-        assert abstain_meta is not None
-        assert abstain_meta["injection_mode"] == "none"
-        assert abstain_meta["adopted"] == []
+        unmatched_block, unmatched_meta = active_capsule_context(ws, compact=True, query=unmatched_query)
+        assert "kdna_catalog" in unmatched_block and "kdna_exact_selection" in unmatched_block
+        assert len(unmatched_block) <= 320, f"routing pointer too long ({len(unmatched_block)}): {unmatched_block!r}"
+        assert "**Boundaries" not in unmatched_block
+        assert unmatched_meta is not None
+        assert unmatched_meta["injection_mode"] == "catalog_unmatched"
+        assert unmatched_meta["adopted"] == []
 
 
 def test_select_catalog_ids_abstains_on_zero_overlap_and_matches_relevant_queries() -> None:
@@ -563,15 +567,21 @@ def test_agent_build_engine_and_turn_loop_wire_three_way_selective_read(
     assert "[judgment:work-itself]" in seen_system_prompts[-1]
     assert "**Boundaries (do not cross):**" in seen_system_prompts[-1]
 
-    # Turn 4: unrelated out-of-scope coding task -> 0-match clean abstention (never prefix fallback)
-    ts_unrelated = asyncio.run(_run_turn("Write a pure Python quicksort helper with unit tests"))
-    assert ts_unrelated is not None
-    assert "kdna" not in ts_unrelated.data
-    assert engine._last_workspace_capsule_meta is not None
-    assert engine._last_workspace_capsule_meta["injection_mode"] == "none"
-    assert engine._last_workspace_capsule_meta["adopted"] == []
-    assert len(seen_system_prompts) == 4
-    assert "## Active KDNA judgment asset" not in seen_system_prompts[-1]
+    # Turn 4: 0-hit selective query on >25-judgment asset emits <=320-char routing pointer (never silent "")
+    ts_xl = asyncio.run(_run_turn("Write a pure Python quicksort helper with unit tests"))
+    assert ts_xl is not None
+    assert ts_xl.data["kdna"]["injection_mode"] == "catalog_unmatched"
+    assert ts_xl.data["kdna"]["adopted"] == []
+    assert "kdna_catalog" in seen_system_prompts[-1]
+    assert "**Boundaries" not in seen_system_prompts[-1]
+
+    # Turn 5: same-language colloquial synonym query also receives lightweight routing pointer (never silent "")
+    ts_syn = asyncio.run(_run_turn("同事总是推卸责任不认错，我忍不住想怼他"))
+    assert ts_syn is not None
+    assert ts_syn.data["kdna"]["injection_mode"] == "catalog_unmatched"
+    assert ts_syn.data["kdna"]["adopted"] == []
+    assert "kdna_catalog" in seen_system_prompts[-1]
+    assert len(seen_system_prompts) == 5
 
 
 def test_local_setup_demo_passes_demo_prompt_query_to_active_capsule_block(

@@ -611,7 +611,7 @@ export const zh = {
     notInstallable: "暂不可安装",
     connectFailed: "无法连接后端服务。",
     previewNote:
-      "连接 KDNA MCP 0.9.4（或 0.9.2+）时，请在 MCP 服务器配置中使用文件绑定模板，选定本地 .kdna 文件并在启动时授权读取。使用工作区桥接时，可通过 KDNA_MCP_SERVER_BIN 指定兼容的本地入口。",
+      "连接 KDNA MCP 0.10.0（或 0.9.2+）时，请在 MCP 服务器配置中使用文件绑定模板，选定本地 .kdna 文件并在启动时授权读取。使用工作区桥接时，可通过 KDNA_MCP_SERVER_BIN 指定兼容的本地入口。",
     connStatus: "连接状态",
     transport: "传输：{{value}}",
     approvalGate: "审批门：{{value}}",
@@ -3446,7 +3446,7 @@ export const zh = {
     explain:
       "KDNA Work 把你的方法、规则、案例和拒绝标准，封装成开放的判断资产（.kdna）——让不同的模型和代理，持续按你的方式工作。",
     cta: "下载 KDNA Work",
-    ctaNote: "Apache-2.0 开源 · 自带模型 Key 或本机 Ollama · AIKDNA ID 可选",
+    ctaNote: "Apache-2.0 开源 · 支持配置模型服务商或本机 Ollama · AIKDNA ID 可选",
     audienceTitle: "为谁而建",
     audienceLine:
       "为拥有成熟方法论的创作者、顾问与独立专业人士而建——你的判断不该每次重新教一遍，它应该沉淀下来，持续生效。",
@@ -3469,7 +3469,7 @@ export const zh = {
     signOut: "退出登录",
     signingOut: "正在退出…",
     signOutFailed: "未能退出登录。当前账号和未发送内容已保留，请重试。",
-    coreNeverLocked: "免费功能无需订阅，本机工作、自带模型与 Ollama 以及创建、阅读和导出自有 .kdna 资产均无需登录即可使用。",
+    coreNeverLocked: "本机工作、连接自选模型服务商或本机 Ollama，以及创建、阅读和导出自有 .kdna 资产均可免登录使用；当前不捆绑免费模型额度。",
   },
   // 欢迎页与可选 AIKDNA ID 登录入口
   wall: {
@@ -4175,8 +4175,6 @@ export const zh = {
     decideFailed: "处理配对审批失败，请稍后重试。",
     deniedNotice: "已拒绝该配对请求。",
     deny: "拒绝",
-    devDisclosureDesc: "开放的 RFC 9180 HPKE 端到端加密边缘协议，支持局域网直连或自托管 WebSocket 中继。",
-    devDisclosureTitle: "开发者：伴侣设备边缘协议（Companion Edge · sealed/1）",
     deviceIdMeta: "设备标识：{{id}}",
     devicesEmpty: "尚无已配对手机。",
     devicesTitle: "已登记手机（{{count}}）",
@@ -4226,13 +4224,11 @@ export const zh = {
     signInCardAction: "登录 AIKDNA ID",
     signInCardDesc: "即使在同一个 Wi-Fi 下，手机和电脑也须登录同一个 AIKDNA ID。本机使用 Work 可以免登录。",
     signInCardTitle: "手机配对需要 AIKDNA ID",
-    signInGuidanceDesc: "请在 Work 和 aikdna App 使用同一个 AIKDNA ID 登录。你可以继续免登录在本机使用 Work。",
-    signInGuidanceTitle: "连接手机",
     statePaired: "已配对",
     stateRevoked: "已撤销",
     subtitle: "请在这台电脑上确认手机配对。需要许可的操作仍会单独询问。",
     title: "伴侣设备配对与审批（Companion Edge · sealed/1）",
-    unavailableDesc: "当前账号暂无法配对手机。你可以继续在本机使用 Work。",
+    unavailableDesc: "局域网直连手机配对已退役。跨设备携带 .kdna 文件请使用标准文件夹同步（例如 iCloud Drive/AIKDNA/）。",
     unavailableTitle: "暂时无法连接手机",
     unnamedDevice: "未命名设备",
     viaLocal: "本机提交",

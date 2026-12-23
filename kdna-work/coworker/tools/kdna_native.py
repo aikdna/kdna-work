@@ -49,17 +49,17 @@ from typing import Any, Optional
 CLI_PACKAGE = "@aikdna/kdna-cli"
 CORE_PACKAGE = "@aikdna/kdna-core"
 READ_PACKAGE = "@aikdna/kdna-read"
-CLI_VERSION = "0.47.12"
-CORE_VERSION = "0.37.18"
-READ_VERSION = "0.13.12"
+CLI_VERSION = "0.48.0"
+CORE_VERSION = "0.38.0"
+READ_VERSION = "0.14.0"
 
 # Minimum compatible versions within the same minor line for explicit external
 # (`COWORKER_KDNA_CLI_JS`) bindings — matches `@aikdna/kdna-mcp-server`
 # (`read-session.mjs`) so patch releases do not break dev/external CLI setups
 # while bundled/app-private runtimes stay strictly pinned and SHA-256 verified.
-MIN_COMPAT_CLI_VERSION = "0.47.7"
-MIN_COMPAT_CORE_VERSION = "0.37.16"
-MIN_COMPAT_READ_VERSION = "0.13.10"
+MIN_COMPAT_CLI_VERSION = "0.48.0"
+MIN_COMPAT_CORE_VERSION = "0.38.0"
+MIN_COMPAT_READ_VERSION = "0.14.0"
 REQUIRED_CONTAINER_VERSION = "0.6.0"
 REQUIRED_READ_CONTRACT = "kdna.read/0.7.0-candidate"
 _SEMVER_STABLE_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
@@ -72,6 +72,7 @@ _PINNED_CLI_COMPANIONS = (CORE_VERSION, READ_VERSION, None)
 # Legacy pre-0.47.7 CLI installations remain usable through an explicit
 # COWORKER_KDNA_CLI_JS binding with exact companion verification.
 _EXPLICIT_CLI_COMPANIONS = {
+    "0.47.12": ("0.37.18", "0.13.12", None),
     "0.47.11": ("0.37.17", "0.13.11", None),
     "0.47.10": ("0.37.17", "0.13.11", None),
     "0.47.9": ("0.37.17", "0.13.11", None),
@@ -1059,6 +1060,7 @@ def project_read(payload: dict[str, Any], exit_code: int, stderr: str = "") -> d
                     "counts": payload.get("counts"),
                     "sections": payload.get("sections"),
                     "catalog": payload.get("catalog"),
+                    "catalog_routing_summary": payload.get("catalog_routing_summary"),
                     "boundaries": payload.get("boundaries"),
                     "conflicts": payload.get("conflicts"),
                     "misuse": payload.get("misuse"),
@@ -1086,6 +1088,14 @@ def project_read(payload: dict[str, Any], exit_code: int, stderr: str = "") -> d
                     "attested": attested,
                     "trust": payload.get("trust"),
                     "judgments": payload.get("judgments"),
+                    "related_judgments": payload.get("related_judgments"),
+                    "relationships": payload.get("relationships"),
+                    "sections": payload.get("sections"),
+                    "catalog": payload.get("catalog"),
+                    "catalog_routing_summary": payload.get("catalog_routing_summary"),
+                    "highest_question": payload.get("highest_question"),
+                    "value_order": payload.get("value_order"),
+                    "deferred_counts": payload.get("deferred_counts"),
                     "loaded_judgment_ids": payload.get("loaded_judgment_ids"),
                     "declarations": payload.get("declarations"),
                     "deferred_summary": payload.get("deferred_summary"),

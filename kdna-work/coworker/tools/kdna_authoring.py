@@ -431,9 +431,9 @@ def _method_use(
 ) -> dict[str, Any]:
     """Encode an unstated method without borrowing a more specific term.
 
-    The draft's ``why`` is a real authored field, so it becomes the
-    "判断依据" component. The method term itself and the relation are not
-    stated, and are kept as explicit absence statements. Never invent a term.
+    Uses canonical ASCII Core role keys (``method_description``, ``basis``,
+    ``relation``). The draft's ``why`` becomes ``basis``; the method term and
+    relation stay explicit absence statements. Never invent a term.
     """
     term = {"term": "other"}
     basis = why or _absence_text(language, "basis_statement")
@@ -441,21 +441,21 @@ def _method_use(
         {
             "id": f"component:{judgment_id}:method",
             "method": term,
-            "role": "方法说明",
+            "role": "method_description",
             "material_refs": [],
             "statement": _absence_text(language, "method_statement"),
         },
         {
             "id": f"component:{judgment_id}:basis",
             "method": term,
-            "role": "判断依据",
+            "role": "basis",
             "material_refs": [],
             "statement": basis,
         },
         {
             "id": f"component:{judgment_id}:relation",
             "method": term,
-            "role": "作用关系",
+            "role": "relation",
             "material_refs": [],
             "statement": _absence_text(language, "relation_statement"),
         },

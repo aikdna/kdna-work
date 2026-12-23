@@ -2571,19 +2571,7 @@
           "settings-connect-phone"
         ],
         [
-          "companion-edge-signin-card"
-        ],
-        [
-          "companion-edge-signin-btn"
-        ],
-        [
-          "companion-edge-unavailable-card"
-        ],
-        [
-          "companion-edge-dev-disclosure"
-        ],
-        [
-          "companion-edge-dev-summary"
+          "companion-edge-retired-card"
         ],
         [
           "voice-model-card"

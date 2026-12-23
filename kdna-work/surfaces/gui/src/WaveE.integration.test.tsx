@@ -287,7 +287,7 @@ describe("Wave E frontend integration contracts", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 
     cleanup();
-    // Ready state: MobilePairingPanel mounts openly on Channels tab with single h1.
+    // Contract B direct LAN pairing is retired: Channels tab shows the folder-sync notice instead of MobilePairingPanel.
     render(
       <SettingsView
         initialTab="channels"
@@ -300,11 +300,10 @@ describe("Wave E frontend integration contracts", () => {
         }}
       />,
     );
-    const panel = await screen.findByTestId("mobile-pairing-panel");
-    expect(await screen.findByTestId("desktop-identity-fingerprint")).toBeTruthy();
+    const retiredCard = await screen.findByTestId("companion-edge-retired-card");
+    expect(screen.queryByTestId("mobile-pairing-panel")).toBeNull();
+    expect(retiredCard.textContent || "").toContain("iCloud Drive/AIKDNA/");
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    expect(panel.querySelector('input[type="text"]')).toBeNull();
-    expect(panel.textContent || "").not.toContain("已连接");
     void rerender;
   });
 

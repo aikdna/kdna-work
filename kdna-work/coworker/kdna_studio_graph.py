@@ -361,17 +361,11 @@ def verify_all_judgment_quotes(
 
 
 def _short_focus(text: str, lang: str) -> str:
-    cleaned = _text(text)
-    if not cleaned:
-        return "核心判断如何取舍？" if _text(lang).lower().startswith("zh") else "What is the core trade-off?"
-    zh = _text(lang).lower().startswith("zh")
-    if zh:
-        if len(cleaned) > 25:
-            cleaned = cleaned[:24].rstrip("，。；、 ") + "？"
-        elif not cleaned.endswith(("？", "?")):
-            cleaned = cleaned.rstrip("。.") + "？"
+    """Normalize whitespace on a Stage A focus without truncating or rewriting words."""
+    cleaned = re.sub(r"\s+", " ", _text(text)).strip()
+    if cleaned:
         return cleaned
-    return cleaned if cleaned.endswith("?") else cleaned.rstrip(".") + "?"
+    return "核心判断如何取舍？" if _text(lang).lower().startswith("zh") else "What is the core trade-off?"
 
 
 def build_stage_a_blueprint(
@@ -668,53 +662,12 @@ def expand_locked_stage_a_into_session(
                     parse_json_fn=parse_json_fn,
                 )
 
-        # Deterministic Tier 2/3 relationship synthesis if LLM was offline / didn't produce edges yet
-        if not session.get("relationships") and len(expanded_judgments) >= 2:
-            synth_rels: list[dict[str, Any]] = []
-            braked = [j for j in expanded_judgments if _text(j.get("boundaries")) or (j.get("exceptions") or [])]
-            conflicting = [j for j in expanded_judgments if j.get("has_conflict")]
-            if conflicting and len(expanded_judgments) >= 2:
-                a = conflicting[0]
-                b = next((x for x in expanded_judgments if x["id"] != a["id"]), None)
-                if b:
-                    synth_rels.append(
-                        {
-                            "kind": "conflict",
-                            "from": a["id"],
-                            "to": b["id"],
-                            "statement": (
-                                f"「{a['focus']}」与「{b['focus']}」在资源或优先级紧张时存在张力，需按价值优先序裁决。"
-                                if zh
-                                else f"“{a['focus']}” and “{b['focus']}” are in tension under resource limits; resolve via value_order."
-                            ),
-                        }
-                    )
-            if braked and len(expanded_judgments) >= 2:
-                q_src = braked[0]
-                q_dst = next((x for x in expanded_judgments if x["id"] != q_src["id"] and not any(r["from"] == q_src["id"] and r["to"] == x["id"] for r in synth_rels)), None)
-                if q_dst:
-                    synth_rels.append(
-                        {
-                            "kind": "qualify",
-                            "from": q_src["id"],
-                            "to": q_dst["id"],
-                            "statement": (
-                                f"「{q_src['focus']}」给出的边界与例外约束了「{q_dst['focus']}」的适用范围。"
-                                if zh
-                                else f"Boundaries in “{q_src['focus']}” qualify the scope of “{q_dst['focus']}”."
-                            ),
-                        }
-                    )
-            session["relationships"] = normalize_relationships(synth_rels, active_id_set, tier=tier)
-        else:
-            session["relationships"] = normalize_relationships(session.get("relationships"), active_id_set, tier=tier)
-
-        if not session.get("value_order"):
-            session["value_order"] = (
-                ["高权威实证与刹车底线优先", "清晰可复核的取舍立场", "覆盖面与表达效率"]
-                if zh
-                else ["Safety brakes & high-authority stance first", "Clear verifiable trade-offs", "Coverage & brevity"]
-            )
+        # Never fabricate relationships or inject system-jargon value_order when the LLM is
+        # offline or legitimately returns empty lists. Keep only explicitly authored or
+        # model-extracted grounded structure.
+        session["relationships"] = normalize_relationships(session.get("relationships"), active_id_set, tier=tier)
+        if not isinstance(session.get("value_order"), list):
+            session["value_order"] = []
 
     bp["status"] = "locked"
     bp["selected_tier"] = tier
@@ -774,16 +727,17 @@ def compute_stage_b_triage(
     *,
     build_draft_fn: Callable[..., tuple[Optional[dict[str, Any]], list[str], Optional[dict[str, Any]]]],
     raw_claims: Optional[list[dict[str, Any]]] = None,
-    auto_ready_clear: bool = True,
+    auto_ready_clear: bool = False,
 ) -> dict[str, Any]:
     """Run Stage B verification and exception-first triage:
 
     1. 100% literal substring quote verification across all judgments.
-    2. Real bundled ``KDNA CLI`` ``validate-input`` (13 craft advisories) and
-       ``validate --system`` (5 system graph checks).
+    2. Real bundled ``KDNA CLI`` ``validate-input`` (craft advisories) and
+       ``validate --system`` (system graph checks).
     3. Partition active judgments into:
-       - ``needs_decision`` (⚡ 需要你拍板): conflicts, missing brakes, unverified/fabricated quotes, CLI errors.
-       - ``ready_to_review`` (✅ 清晰待览): grounded, quote-verified, brake-complete items (auto-marked ready!).
+       - ``needs_decision`` (conflicts, missing brakes, unverified/fabricated quotes, CLI errors).
+       - ``ready_to_review`` (grounded, quote-verified, brake-complete items; remain ``pending``
+         unless the caller explicitly opts into ``auto_ready_clear=True``).
     """
     lang = _text(session.get("language")) or "zh"
     zh = lang.lower().startswith("zh")
@@ -896,6 +850,24 @@ def compute_stage_b_triage(
                 {
                     "code": "cli_diagnostic",
                     "label": "KDNA CLI 结构校验提示该条目需补充字段" if zh else "KDNA CLI validate-input flagged a missing/invalid field",
+                }
+            )
+
+        # 5. Deterministic CRAFT_CHECKED error gate (`quality-contract.json`)
+        from .kdna_quality_contract import check_judgment_craft
+
+        craft_findings = check_judgment_craft(j, lang_hint=lang)
+        craft_errs = [f for f in craft_findings if f.get("severity") == "error"]
+        if craft_errs:
+            rule_ids = ", ".join(dict.fromkeys(str(f.get("rule_id") or "") for f in craft_errs if f.get("rule_id")))
+            reasons_for_decision.append(
+                {
+                    "code": "craft_error",
+                    "label": (
+                        f"表达质量门禁拦截 {len(craft_errs)} 项问题（{rule_ids}），请改写后再审阅"
+                        if zh
+                        else f"CRAFT_CHECKED blocked {len(craft_errs)} issue(s) ({rule_ids}); rewrite before review"
+                    ),
                 }
             )
 

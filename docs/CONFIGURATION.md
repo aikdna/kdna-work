@@ -27,9 +27,9 @@ Key files inside `<state-dir>` (directory mode `0700`, secret files mode `0600`)
 
 ---
 
-## 2. BYO-LLM & Local Model Setup
+## 2. Model Provider & Local Ollama Setup
 
-Today, KDNA Work does **not** bundle free LLM credits or sell tokens. Configure any supported provider in **Settings → Models** (stored locally in `secrets.json` / OS Keyring) or set defaults in `config.toml`:
+KDNA Work connects directly to your chosen model provider or local **Ollama** and does **not** bundle free LLM credits. Configure any supported provider in **Settings → Models** (stored locally in `secrets.json` / OS Keyring) or set defaults in `config.toml`:
 
 - **Cloud API Providers**: OpenAI, Anthropic, Google Gemini, DeepSeek, Kimi (Moonshot), Qwen, MiniMax, Mistral, Grok (xAI), Together, Fireworks, OpenRouter, or custom OpenAI-compatible endpoints.
 - **Local Models (100% Offline)**: **Ollama** (`ollama:<model>`, e.g. `ollama:qwen3.5:4b` or `ollama:llama3.3`). See [`local-model-configuration.md`](local-model-configuration.md) for local Ollama & custom-endpoint instructions.
@@ -128,8 +128,8 @@ pids = 256
 
 ## 4. MCP Servers (`mcp.json`)
 
-Register external [MCP](https://modelcontextprotocol.io/) servers in `<state-dir>/mcp.json` (or `.coworker/mcp.json` inside a trusted workspace). The [KDNA MCP template](../kdna-mcp.template.json) starts the separately installed `@aikdna/kdna-mcp-server@0.9.4` (slimmed 4-tool surface: `kdna.catalog`, `kdna.read`, `kdna.diff`, `kdna.propose`; compatible with `0.9.2+`) with Node.js 22 or later.
+Register external [MCP](https://modelcontextprotocol.io/) servers in `<state-dir>/mcp.json` (or `.coworker/mcp.json` inside a trusted workspace). The [KDNA MCP template](../kdna-mcp.template.json) starts the separately installed `@aikdna/kdna-mcp-server@0.10.0` (slimmed 4-tool surface: `kdna.catalog`, `kdna.read`, `kdna.diff`, `kdna.propose`; compatible with `0.9.2+`) with Node.js 22 or later.
 
 Copy the `kdna` entry to the local Host configuration at `<state-dir>/mcp.json`. The operator controls this file and keeps it outside the agent's writable workspace. Replace the value after `--asset` with the absolute path to your selected file. Include `--allow-read` only when you authorize that file. Workspace trust does not grant file access. With the read flag omitted, the server starts without a readable binding. Tool calls refer to the resulting binding. To change the selected file, update the Host startup arguments and reconnect. The template keeps Work's tool approval enabled.
 
-The older workspace bridge uses a separately configured local workspace server and a processing-consent document. Its three workspace tools have a different contract. Use the file-bound template for MCP `0.9.4` (Work also remains backward-compatible with older `0.8.11`–`0.9.3` file-bound servers). [MCP permissions and trust](general-tool-runtime.md)
+The older workspace bridge uses a separately configured local workspace server and a processing-consent document. Its three workspace tools have a different contract. Use the file-bound template for MCP `0.10.0` (Work also remains backward-compatible with older `0.8.11`–`0.9.3` file-bound servers). [MCP permissions and trust](general-tool-runtime.md)

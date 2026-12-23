@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Locked KDNA Native Runtime (`@aikdna/kdna-cli@0.48.0` / `Core 0.38.0` / `Read 0.14.0`) & MCP `0.10.0`**:
+  - Upgraded the pinned native toolchain and rebuilt the embedded Reader browser bundles (`public-read.mjs`, `public-read-protected.mjs`, `public-unlock.mjs`) against live published `@aikdna/kdna-core@0.38.0` / `@aikdna/kdna-read@0.14.0`.
+  - Aligned KDNA Studio authoring to single-source `kdna.quality-contract/1`, removed mechanical Chinese truncation, fabricated offline edges, and silent `auto_ready_clear` adoption, and wired `CRAFT_CHECKED` diagnostics into Stage B triage.
+  - Upgraded native selective injection to preserve Tier-0 brake closures (`related_judgments`, `relationships`, `catalog_routing_summary`) and surface lightweight routing cues for large unmatched queries.
+  - Updated the MCP template and readiness pin to `@aikdna/kdna-mcp-server@0.10.0`.
 - **Locked KDNA Native Runtime (`@aikdna/kdna-cli@0.47.12` / `Core 0.37.18` / `Read 0.13.12`) & MCP `0.9.4`**:
   - Upgraded the pinned native toolchain to `@aikdna/kdna-cli@0.47.12` (unified `16 MiB` / `24 MiB` encrypted and decode ceilings, JSON `Reality > File` handling, `kdna read --all` byte guards, and native `extract-trace` raw-material adapters) while keeping explicit companion compatibility for `0.47.8`–`0.47.11`.
   - Updated the MCP template and readiness pin to `@aikdna/kdna-mcp-server@0.9.4` (still the slimmed 4-tool `kdna.catalog` / `kdna.read` / `kdna.diff` / `kdna.propose` surface).

@@ -241,7 +241,7 @@ def _extract_existing_judgment_snapshot(
                     result["answer_kind"] = _text(chosen.get("answer_kind"))
                     comps = (chosen.get("method") or {}).get("components") or []
                     for comp in comps:
-                        if isinstance(comp, dict) and comp.get("role") == "判断依据":
+                        if isinstance(comp, dict) and comp.get("role") in ("basis", "判断依据"):
                             result["why"] = _text(comp.get("statement"))
                             break
                     return result
