@@ -124,7 +124,7 @@ def test_negative_cutting_the_wiring_makes_the_promise_false(tmp_path):
     assert missing, "掐掉接线后应当出现假称"
     with pytest.raises(AssertionError):
         assert starred <= sent
-    assert len(missing) == 8                            # 与顾问复现的那 8 件同量级
+    assert len(missing) == 6                            # kdna_catalog 替换旧工具后目录预算内选出 6 件
 
 
 # ── (iv) 扩闸：可复用的 R4 检查 ＋ 一条负向 ─────────────────────────────────
@@ -162,6 +162,6 @@ def test_recomputed_static_overhead_after_the_wiring(tmp_path):
     table_tokens = estimate_tokens([{"role": "assistant",
                                      "content": json.dumps(table, ensure_ascii=False, sort_keys=True)}])
 
-    assert len(table) == 17                             # 常驻 7 ＋ chosen 8 ＋ search 1 ＋ spill reader 1
+    assert len(table) == 15                             # 常驻 7 ＋ chosen 6 ＋ search 1 ＋ spill reader 1
     assert table_tokens > 900                           # **不再是旧数 902**（假称时才有那个数）
     assert prompt_tokens + table_tokens < 16_318        # 仍比 eager 省

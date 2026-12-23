@@ -949,9 +949,23 @@ def _try_native_selective_read(
         meta["injection_mode"] = injection_mode
         loaded_adopted = adopted_items(synthetic_record)
         if loaded_adopted:
+            j_section = (
+                block.split("**Judgments:**", 1)[1]
+                if "**Judgments:**" in block
+                else (
+                    block.split("**Related brake judgments:**", 1)[1]
+                    if "**Related brake judgments:**" in block
+                    else ""
+                )
+            )
             meta["adopted"] = [
                 item for item in loaded_adopted
-                if not item.get("judgment_id") or f"[{item['judgment_id']}]" in block
+                if not item.get("judgment_id")
+                or re.search(
+                    rf"^(?:\d+\.|-) \[{re.escape(str(item['judgment_id']))}\] ",
+                    j_section,
+                    flags=re.MULTILINE,
+                )
             ]
     return block, meta
 
@@ -1257,42 +1271,53 @@ def _render_warnings(compact: dict[str, Any]) -> str:
                 out.append(f"- {label}: {stmt}" if stmt else f"- {label}")
 
     # Tier-0 safety floor: never trim per-judgment boundaries, conditional exceptions,
-    # or misuse warnings under compact budget pressure (deduplicated against asset-level lists).
+    # or misuse warnings in focused selective loads (<= 6 selected judgments or explicit
+    # brake-closure loads). In whole-asset default mode (e.g. 22–44 judgments), keep
+    # asset-level boundaries/misuse/brake edges here so per-judgment guardrails cannot
+    # exceed the full prompt cap and starve the Judgments body itself.
+    judgments_list = compact.get("judgments") if isinstance(compact.get("judgments"), list) else []
+    related_list = (
+        compact.get("related_judgments")
+        if isinstance(compact.get("related_judgments"), list)
+        else []
+    )
+    include_per_judgment = bool(related_list) or len(judgments_list) <= 6
     seen_guard_texts = {
         _stringify(b).strip() for b in (boundaries or []) if _stringify(b).strip()
     } | {
         _stringify(m).strip() for m in (misuse or []) if _stringify(m).strip()
     }
     j_guardrails: list[str] = []
-    for item in (compact.get("judgments") or []) + (compact.get("related_judgments") or []):
-        if not isinstance(item, dict):
-            continue
-        jid = str(item.get("id") or item.get("judgment_id") or "").strip()
-        prefix = f"[{jid}] " if jid else ""
-        jb = [
-            _stringify(b).strip()
-            for b in (item.get("boundaries") or [])
-            if _stringify(b).strip() and _stringify(b).strip() not in seen_guard_texts
-        ]
-        if jb:
-            seen_guard_texts.update(jb)
-            j_guardrails.append(f"- {prefix}Boundary: " + "; ".join(jb))
-        je = [
-            _stringify(e).strip()
-            for e in (item.get("exceptions") or [])
-            if _stringify(e).strip() and _stringify(e).strip() not in seen_guard_texts
-        ]
-        if je:
-            seen_guard_texts.update(je)
-            j_guardrails.append(f"- {prefix}Exceptions: " + "; ".join(je))
-        jm = [
-            _stringify(m).strip()
-            for m in (item.get("misuse") or [])
-            if _stringify(m).strip() and _stringify(m).strip() not in seen_guard_texts
-        ]
-        if jm:
-            seen_guard_texts.update(jm)
-            j_guardrails.append(f"- {prefix}Misuse: " + "; ".join(jm))
+    if include_per_judgment:
+        for item in judgments_list + related_list:
+            if not isinstance(item, dict):
+                continue
+            jid = str(item.get("id") or item.get("judgment_id") or "").strip()
+            prefix = f"[{jid}] " if jid else ""
+            jb = [
+                _stringify(b).strip()
+                for b in (item.get("boundaries") or [])
+                if _stringify(b).strip() and _stringify(b).strip() not in seen_guard_texts
+            ]
+            if jb:
+                seen_guard_texts.update(jb)
+                j_guardrails.append(f"- {prefix}Boundary: " + "; ".join(jb))
+            je = [
+                _stringify(e).strip()
+                for e in (item.get("exceptions") or [])
+                if _stringify(e).strip() and _stringify(e).strip() not in seen_guard_texts
+            ]
+            if je:
+                seen_guard_texts.update(je)
+                j_guardrails.append(f"- {prefix}Exceptions: " + "; ".join(je))
+            jm = [
+                _stringify(m).strip()
+                for m in (item.get("misuse") or [])
+                if _stringify(m).strip() and _stringify(m).strip() not in seen_guard_texts
+            ]
+            if jm:
+                seen_guard_texts.update(jm)
+                j_guardrails.append(f"- {prefix}Misuse: " + "; ".join(jm))
     if j_guardrails:
         out.append("**Judgment limits, exceptions & misuse (do not drop):**")
         out.extend(j_guardrails)
@@ -1584,8 +1609,14 @@ def _compact_shrink(
         trimmed = _trim_body(concise_body, remaining, _COMPACT_TRUNCATION_MARKER)
         tier0_body = _render_tier0_judgments(compact)
         judgments = compact.get("judgments") if isinstance(compact.get("judgments"), list) else []
+        related_list = (
+            compact.get("related_judgments")
+            if isinstance(compact.get("related_judgments"), list)
+            else []
+        )
+        is_focused = bool(related_list) or len(judgments) <= 6
         missing_selected = (
-            len(judgments) <= 25
+            is_focused
             and any(
                 isinstance(item, dict)
                 and (jid := str(item.get("id") or item.get("judgment_id") or "").strip())
@@ -1593,10 +1624,15 @@ def _compact_shrink(
                 for item in judgments
             )
         )
-        if tier0_body and (
-            (judgments and "**Judgments:**" not in trimmed)
-            or missing_selected
-            or ("**Related brake judgments:**" in tier0_body and "**Related brake judgments:**" not in trimmed)
+        if (
+            tier0_body
+            and is_focused
+            and len(tier0_body) <= remaining
+            and (
+                (judgments and "**Judgments:**" not in trimmed)
+                or missing_selected
+                or ("**Related brake judgments:**" in tier0_body and "**Related brake judgments:**" not in trimmed)
+            )
         ):
             concise_body = tier0_body
         else:

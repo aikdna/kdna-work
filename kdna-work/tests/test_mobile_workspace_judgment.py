@@ -639,8 +639,20 @@ def test_real_0460_cli_status_mcp_and_mobile_dispatch_end_to_end(
     assert detail["judgment"]["asset"]["title"] == "「活人感写作」判断系统"
     assert detail["judgment"]["asset"]["digest"].startswith("sha256:")
     assert detail["judgment"]["workspace_active"]["file_sha256"] == hashlib.sha256(asset_path.read_bytes()).hexdigest()
-    rendered_ids = re.findall(r"^\d+\. \[(judgment:[^\]\n]+)\] ", sys_prompt, flags=re.MULTILINE)
+    rendered_selected_ids = re.findall(r"^\d+\. \[(judgment:[^\]\n]+)\] ", sys_prompt, flags=re.MULTILINE)
+    rendered_related_section = (
+        sys_prompt.split("**Related brake judgments:**", 1)[1].split("\n\n", 1)[0]
+        if "**Related brake judgments:**" in sys_prompt
+        else ""
+    )
+    rendered_related_ids = re.findall(
+        r"^- \[(judgment:[^\]\n]+)\] ", rendered_related_section, flags=re.MULTILINE
+    )
+    rendered_ids = rendered_selected_ids + [
+        rid for rid in rendered_related_ids if rid not in rendered_selected_ids
+    ]
     judgment_coords = [c for c in detail["judgment"]["adopted"] if c["section"] == "judgments"]
+    assert 0 < len(rendered_selected_ids) < 22
     assert 0 < len(rendered_ids) < 22
     assert [c["judgment_id"] for c in judgment_coords] == rendered_ids
     assert not ({"content", "body", "envelope"} & _all_keys(detail["judgment"]))
