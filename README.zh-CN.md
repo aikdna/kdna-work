@@ -5,11 +5,11 @@
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
     <a href="https://github.com/aikdna/kdna"><img src="https://img.shields.io/badge/Protocol-aikdna%2Fkdna%20(0.6.0)-1f6feb.svg" alt="Protocol: aikdna/kdna (Container 0.6.0)" /></a>
-    <a href="https://github.com/aikdna/kdna-work/releases/tag/v0.2.1"><img src="https://img.shields.io/badge/macOS%20Apple%20Silicon-v0.2.1%20公开预览版-black.svg" alt="v0.2.1 公开预览版" /></a>
+    <a href="https://github.com/aikdna/kdna-work/releases/tag/v0.2.2"><img src="https://img.shields.io/badge/macOS%20Apple%20Silicon-v0.2.2%20公开预览版-black.svg" alt="v0.2.2 公开预览版" /></a>
     <a href="https://github.com/aikdna/kdna-work/actions/workflows/ci.yml"><img src="https://github.com/aikdna/kdna-work/actions/workflows/ci.yml/badge.svg?branch=main" alt="main 分支 CI" /></a>
   </p>
   <p>
-    <a href="https://dl.aikdna.com/work/0.2.1/kdna-work-macos-arm64.dmg"><strong>DMG 直链（v0.2.1）</strong></a> · <a href="https://github.com/aikdna/kdna-work/releases/tag/v0.2.1">GitHub Releases</a> · <a href="https://kdnahub.com/zh/"><strong>KDNA Hub（开放判断资产库）</strong></a> · <a href="https://github.com/aikdna/kdna"><strong>主协议仓（<code>aikdna/kdna</code>）</strong></a> · <a href="https://kdnawork.com">kdnawork.com</a> · <a href="README.md">English</a>
+    <a href="https://dl.aikdna.com/work/0.2.2/kdna-work-macos-arm64.dmg"><strong>DMG 直链（v0.2.2）</strong></a> · <a href="https://github.com/aikdna/kdna-work/releases/tag/v0.2.2">GitHub Releases</a> · <a href="https://kdnahub.com/zh/"><strong>KDNA Hub（开放判断资产库）</strong></a> · <a href="https://github.com/aikdna/kdna"><strong>主协议仓（<code>aikdna/kdna</code>）</strong></a> · <a href="https://kdnawork.com">kdnawork.com</a> · <a href="README.md">English</a>
   </p>
 </div>
 
@@ -17,7 +17,7 @@
 brew tap aikdna/tap && brew install --cask kdna-work
 ```
 
-> **macOS Apple Silicon（`v0.2.1` 公开预览版，已通过 Apple 公证）：** 复制上方一行 Homebrew 即可安装，或下载 [DMG 直链](https://dl.aikdna.com/work/0.2.1/kdna-work-macos-arm64.dmg)（[SHA-256](https://dl.aikdna.com/work/0.2.1/kdna-work-macos-arm64.dmg.sha256)），前往 [KDNA Hub](https://kdnahub.com/zh/) 浏览现成 `.kdna` 判断资产，或在主协议仓 [`aikdna/kdna`](https://github.com/aikdna/kdna) 查阅 Container `0.6.0` 开放规范。Linux / 源码启动见[从源码运行](#从源码运行)。
+> **macOS Apple Silicon（`v0.2.2` 公开预览版，已通过 Apple 公证）：** 复制上方一行 Homebrew 即可安装，或下载 [DMG 直链](https://dl.aikdna.com/work/0.2.2/kdna-work-macos-arm64.dmg)（[SHA-256](https://dl.aikdna.com/work/0.2.2/kdna-work-macos-arm64.dmg.sha256)），前往 [KDNA Hub](https://kdnahub.com/zh/) 浏览现成 `.kdna` 判断资产，或在主协议仓 [`aikdna/kdna`](https://github.com/aikdna/kdna) 查阅 Container `0.6.0` 开放规范。Linux / 源码启动见[从源码运行](#从源码运行)。
 
 <p align="center">
   <img src="docs/assets/kdnawork-v020-preview.gif" width="960" alt="KDNA Work v0.2.0 实机界面：Work 模式本地挂载 .kdna、判断库与 Creation Studio 创作工坊（本地模式，免登录）" />
@@ -33,7 +33,7 @@ KDNA Work 源于吴恩达（Andrew Ng）团队以 MIT 开源的 OpenWorker `0.1.
 
 ## 在 macOS 上安装
 
-KDNA Work `0.2.1`（以及 `1.0` 之前发布的版本）均为**公开预览版**。DMG 已通过 Apple 公证，使用 Apple 向 **Gaoqing Shang Goutong (Shenzhen) Technology Co., Ltd.** 签发的 Developer ID Application 证书签名。
+KDNA Work `0.2.2`（以及 `1.0` 之前发布的版本）均为**公开预览版**。DMG 已通过 Apple 公证，使用 Apple 向 **Gaoqing Shang Goutong (Shenzhen) Technology Co., Ltd.** 签发的 Developer ID Application 证书签名。
 
 **方式一：Homebrew Cask 一行安装（推荐）**
 
@@ -43,7 +43,7 @@ brew tap aikdna/tap && brew install --cask kdna-work
 
 **方式二：DMG 直链 + SHA-256 校验安装**
 
-把 Apple 芯片版 DMG（[高速镜像 dl.aikdna.com](https://dl.aikdna.com/work/0.2.1/kdna-work-macos-arm64.dmg) · [GitHub Releases](https://github.com/aikdna/kdna-work/releases/tag/v0.2.1)）和对应的 [`.dmg.sha256`](https://dl.aikdna.com/work/0.2.1/kdna-work-macos-arm64.dmg.sha256) 校验文件保存到同一个空文件夹，在该文件夹打开终端运行以下命令：
+把 Apple 芯片版 DMG（[高速镜像 dl.aikdna.com](https://dl.aikdna.com/work/0.2.2/kdna-work-macos-arm64.dmg) · [GitHub Releases](https://github.com/aikdna/kdna-work/releases/tag/v0.2.2)）和对应的 [`.dmg.sha256`](https://dl.aikdna.com/work/0.2.2/kdna-work-macos-arm64.dmg.sha256) 校验文件保存到同一个空文件夹，在该文件夹打开终端运行以下命令：
 
 ```sh
 shasum -a 256 -c ./*.dmg.sha256
@@ -110,7 +110,7 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 
 | 产品 | 仓库 / 获取渠道 | 许可 | 账号与模型边界 | 适用场景 |
 | :--- | :--- | :--- | :--- | :--- |
-| **协议、CLI、Skills 与 MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | 永久免账号（100% 本地） | Container `0.6.0` 开放规范、CLI（`0.48.0`）、Skills、MCP（`0.10.0`）、白皮书 `2.2.1` 与官方示范资产 |
+| **协议、CLI、Skills 与 MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | 永久免账号（100% 本地） | Container `0.6.0` 开放规范、CLI（`0.48.0`）、Skills、MCP（`0.10.0`）、白皮书 `2.2.2` 与官方示范资产 |
 | **KDNA Hub 与 Homebrew Tap** | [`kdnahub.com/zh/`](https://kdnahub.com/zh/)（[`aikdna/kdna-hub`](https://github.com/aikdna/kdna-hub)）· [`aikdna/homebrew-tap`](https://github.com/aikdna/homebrew-tap) | 公开目录 / Apache-2.0 | 永久免账号 | 公共 `.kdna` 判断资产索引目录与 macOS Homebrew Cask 官方分发源 |
 | **KDNA Reader** | [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) | 免费 macOS 二进制 | 本地阅读零登录 | 原生 `.kdna` 阅读与 3D 双螺旋检视 |
 | **KDNA Work** *（本仓）* | [`aikdna/kdna-work`](https://github.com/aikdna/kdna-work) | **Apache-2.0** | 支持接入自有模型服务或本机 Ollama · 单机免登录；可选 `AIKDNA ID` 用于权限控制与跨设备共享 | 全开源本地桌面 AI 工作站：真实文件交付、Soul KDNA 与判断洞察、聊天频道、`.kdna` 创作工坊与内嵌 3D 阅读器 |

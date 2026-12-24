@@ -1755,7 +1755,7 @@ def test_real_060_wildcard_and_whitepaper_render_cleanly_within_budget(
         / "coworker"
         / "data"
         / "samples"
-        / "kdna-whitepaper-2.2.1.zh-CN.kdna"
+        / "kdna-whitepaper-2.2.2.zh-CN.kdna"
     )
     assert lib.install(str(code_review))["ok"] is True
     assert lib.install(str(whitepaper))["ok"] is True
@@ -1772,7 +1772,7 @@ def test_real_060_wildcard_and_whitepaper_render_cleanly_within_budget(
     assert "<task-judgment-context>" in cr_ctx["block"]
 
     wp_binding, wp_ctx = tj.prepare_selected_binding(
-        {"asset_id": "asset:kdna-whitepaper", "asset_version": "2.2.1", "judgment_ids": ["*"]},
+        {"asset_id": "asset:kdna-whitepaper", "asset_version": "2.2.2", "judgment_ids": ["*"]},
         lib,
         query_text="解释 KDNA 判断资产是什么以及与知识库的区别",
     )

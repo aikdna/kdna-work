@@ -32,7 +32,7 @@ Please also review [TRADEMARK.md](TRADEMARK.md), [SECURITY.md](SECURITY.md),
 │   │   ├── connectors/             # Feishu WS, pure-httpx Telegram poll, Slack Socket Mode, 8-char pairing
 │   │   ├── edge/                   # Open RFC 9180 HPKE Companion Edge (sealed/1) implementation
 │   │   ├── tools/                  # Container 0.6.0 KDNA wrappers, Office, files, shell, browser
-│   │   └── data/samples/           # Single authoritative copy of bundled KDNA Whitepaper 2.2.1
+│   │   └── data/samples/           # Single authoritative copy of bundled KDNA Whitepaper 2.2.2
 │   ├── tests/                      # Backend pytest suite
 │   ├── surfaces/gui/
 │   │   ├── src/                    # React + Vite + TypeScript frontend & locales/{zh,en}.ts
@@ -73,7 +73,7 @@ These are the pinned versions used by local development and CI:
 | `@aikdna/kdna-cli` | 0.48.0 | `kdna-work/packaging/native-runtime/package.json` |
 | `@aikdna/kdna-core` / `kdna-read` | 0.38.0 / 0.14.0 | `kdna-work/surfaces/gui/package.json`, `kdna-work/packaging/kdna-native-pins.json` |
 | `@aikdna/kdna-mcp-server` | 0.10.0 | `kdna-mcp.template.json`, `docs/CONFIGURATION.md` |
-| Bundled KDNA Whitepaper | 2.2.1 | `kdna-work/coworker/data/samples/`, `kdna-work/coworker/server/library_routes.py` |
+| Bundled KDNA Whitepaper | 2.2.2 | `kdna-work/coworker/data/samples/`, `kdna-work/coworker/server/library_routes.py` |
 
 Run `python3 scripts/check_native_pins.py` after changing any native pin.
 

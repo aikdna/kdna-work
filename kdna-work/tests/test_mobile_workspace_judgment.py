@@ -76,7 +76,7 @@ STANDIN_SAMPLE = (
 OFFICIAL_060_ASSETS = (
     ("kdna-human-writing-system-1.0.1.zh-CN.kdna", "asset:human-writing-system", "1.0.1", "「活人感写作」判断系统", 22),
     ("kdna-code-review-system-1.0.2.zh-CN.kdna", "asset:code-review-system", "1.0.2", "「代码审查」判断系统", 22),
-    ("kdna-whitepaper-2.2.1.zh-CN.kdna", "asset:kdna-whitepaper", "2.2.1", "AIKDNA白皮书", 44),
+    ("kdna-whitepaper-2.2.2.zh-CN.kdna", "asset:kdna-whitepaper", "2.2.2", "AIKDNA白皮书", 44),
 )
 
 

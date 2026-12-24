@@ -287,7 +287,7 @@ export function KdnaRealLibrarySection({
   const [protectedImport, setProtectedImport] = useState<ProtectedImportModalState | null>(null);
   const importFormatNote = useId();
 
-  // Built-in Bilingual KDNA Whitepaper 2.2.1 state
+  // Built-in Bilingual KDNA Whitepaper 2.2.2 state
   const [whitepaperLang, setWhitepaperLang] = useState<"zh-CN" | "en">(isZh ? "zh-CN" : "en");
   const [whitepaperEditions, setWhitepaperEditions] = useState<{
     fallback: { version: string; judgmentCount: number };
@@ -406,7 +406,7 @@ export function KdnaRealLibrarySection({
                 "";
               if (fallbackVersion || Object.keys(byLang).length > 0) {
                 setWhitepaperEditions({
-                  fallback: { version: fallbackVersion || "2.2.1", judgmentCount: topCount },
+                  fallback: { version: fallbackVersion || "2.2.2", judgmentCount: topCount },
                   byLang,
                 });
               }
@@ -896,7 +896,7 @@ export function KdnaRealLibrarySection({
 
       {previewEntry}
 
-      {/* Top Featured Shelf: Soul KDNA + Built-in Bilingual Whitepaper 2.2.1 (Zero internal jargon) */}
+      {/* Top Featured Shelf: Soul KDNA + Built-in Bilingual Whitepaper 2.2.2 (Zero internal jargon) */}
       <div
         className="kdna-hero-shelf"
         role="region"
@@ -948,7 +948,7 @@ export function KdnaRealLibrarySection({
           </div>
         </article>
 
-        {/* Built-in Bilingual KDNA Whitepaper 2.2.1 */}
+        {/* Built-in Bilingual KDNA Whitepaper 2.2.2 */}
         <article className="kdna-hero-card kdna-hero-whitepaper" data-testid="kdna-hero-whitepaper">
           <div className="kdna-hero-top">
             <h3 className="kdna-hero-title">

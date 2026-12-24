@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] Preview
+
 ### Changed
+
+- **Bundled Bilingual AIKDNA Whitepaper `2.2.2`**: Upgraded the offline bundled bilingual AIKDNA Whitepaper (`zh-CN` and `en`) from `2.2.1` to `2.2.2` (Container `0.6.0`, 44 judgments, 7 conflict brakes, 10 revisions).
 
 - **Locked KDNA Native Runtime (`@aikdna/kdna-cli@0.48.0` / `Core 0.38.0` / `Read 0.14.0`) & MCP `0.10.0`**:
   - Upgraded the pinned native toolchain and rebuilt the embedded Reader browser bundles (`public-read.mjs`, `public-read-protected.mjs`, `public-unlock.mjs`) against live published `@aikdna/kdna-core@0.38.0` / `@aikdna/kdna-read@0.14.0`.

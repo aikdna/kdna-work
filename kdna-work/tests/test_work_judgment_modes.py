@@ -1196,7 +1196,7 @@ def test_builtin_whitepaper_selectable_deduped_and_consumable_in_custom_and_auto
         wp_rows = [a for a in with_builtin["assets"] if a["asset_id"] == "asset:kdna-whitepaper"]
         assert len(wp_rows) == 1
         wp = wp_rows[0]
-        assert wp["version"] == "2.2.1"
+        assert wp["version"] == "2.2.2"
         assert wp["builtin"] is True
         assert wp["official"] is True
         assert wp["source"] == "builtin"
@@ -1216,7 +1216,7 @@ def test_builtin_whitepaper_selectable_deduped_and_consumable_in_custom_and_auto
         # 3. native-read (catalog) and raw-bytes work directly on the built-in asset without mutating library.json.
         cat_res = client.post(
             "/v1/library/native-read",
-            json={"asset_id": "asset:kdna-whitepaper", "version": "2.2.1", "mode": "catalog"},
+            json={"asset_id": "asset:kdna-whitepaper", "version": "2.2.2", "mode": "catalog"},
         ).json()
         assert cat_res["ok"] is True
         assert len(cat_res["catalog"]) == 44
@@ -1224,7 +1224,7 @@ def test_builtin_whitepaper_selectable_deduped_and_consumable_in_custom_and_auto
         assert lib.status()["index_health"] == "missing"
 
         raw_res = client.get(
-            f"/v1/library/assets/{quote('asset:kdna-whitepaper', safe='')}/2.2.1/raw-bytes"
+            f"/v1/library/assets/{quote('asset:kdna-whitepaper', safe='')}/2.2.2/raw-bytes"
         )
         assert raw_res.status_code == 200
         assert f"sha256:{hashlib.sha256(raw_res.content).hexdigest()}" == wp["asset_sha256"]
@@ -1238,7 +1238,7 @@ def test_builtin_whitepaper_selectable_deduped_and_consumable_in_custom_and_auto
                 "text": "请用 KDNA 白皮书说明判断资产与普通文档的区别",
                 "judgment_selection": {
                     "asset_id": "asset:kdna-whitepaper",
-                    "asset_version": "2.2.1",
+                    "asset_version": "2.2.2",
                     "judgment_ids": [ALL_JUDGMENTS_SENTINEL],
                 },
             })
@@ -1261,7 +1261,7 @@ def test_builtin_whitepaper_selectable_deduped_and_consumable_in_custom_and_auto
                 "text": "请用 KDNA 白皮书解释判断作品的起源",
                 "judgment_selection": {
                     "asset_id": "asset:kdna-whitepaper",
-                    "asset_version": "2.2.1",
+                    "asset_version": "2.2.2",
                     "judgment_ids": ["judgment:origins"],
                 },
             })
@@ -1309,7 +1309,7 @@ def test_builtin_whitepaper_selectable_deduped_and_consumable_in_custom_and_auto
             / "coworker"
             / "data"
             / "samples"
-            / "kdna-whitepaper-2.2.1.zh-CN.kdna"
+            / "kdna-whitepaper-2.2.2.zh-CN.kdna"
         )
         installed = lib.install(str(wp_src), source="local")
         assert installed["ok"] is True
@@ -1320,7 +1320,7 @@ def test_builtin_whitepaper_selectable_deduped_and_consumable_in_custom_and_auto
         assert wp_after[0].get("builtin") is not True
 
         # Disabling the user-installed copy must not resurrect a duplicate built-in entry.
-        assert lib.set_state("asset:kdna-whitepaper", "disabled", "2.2.1")["ok"] is True
+        assert lib.set_state("asset:kdna-whitepaper", "disabled", "2.2.2")["ok"] is True
         selectable_after_disable = client.get("/v1/library/selectable").json()
         assert not any(
             a["asset_id"] == "asset:kdna-whitepaper" for a in selectable_after_disable["assets"]
