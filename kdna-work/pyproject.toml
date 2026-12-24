@@ -11,7 +11,7 @@ requires-python = ">=3.11"
 dependencies = [
     "openai>=1.0",
     "anthropic>=0.40",  # native Claude Messages API provider
-    "google-genai>=1.0",  # native Gemini provider
+    "google-genai>=3.9.0",  # native Gemini provider
     "google-auth>=2.23",  # Vertex credentials (service account / ADC / MaaS bearer)
     "textual>=1.0",
     "fastapi>=0.110",
@@ -27,7 +27,7 @@ dependencies = [
     # Login-wall token vault (account_wall.py): OS secure storage via the
     # `keyring` package — deferred import, so a missing dep only blew up at the
     # loopback callback (raw 500) instead of at install time. Declared = present.
-    "keyring>=25",
+    "keyring>=25.7.0",
     "cryptography>=43",  # pinned-public-key verification for signed offline identity
     "cbor2>=5.6",  # legacy Container 0.1.0 inspection/migration helper (tools/kdna_legacy_container.py)
     "argon2-cffi>=23.1",  # legacy Container 0.1.0 Argon2id password decryption (RFC-0018 R4.3)
@@ -60,7 +60,7 @@ dev = ["pytest>=8", "pytest-asyncio", "httpx", "ruff>=0.8"]
 # Inbound messaging listeners (outbound send_message needs only httpx, already a core dep).
 # aiohttp is slack-bolt's Socket Mode transport at runtime (and the FakeSlack test harness
 # drives the real handler) — declare it so CI installs it, not just transitively.
-messaging = ["python-telegram-bot>=21", "slack-bolt>=1.18", "aiohttp>=3.9"]
+messaging = ["python-telegram-bot>=21", "slack-bolt>=1.31.2", "aiohttp>=3.9"]
 # Interactive Cowork browser automation.
 browser = ["playwright>=1.44"]
 # AWS Bedrock provider (lazy-imported; desktop builds bundle it, pip users opt in).
