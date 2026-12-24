@@ -2,7 +2,7 @@
 
 Compiles four realistic office/engineering domain .kdna assets via Work's
 bundled ``@aikdna/kdna-cli`` (``kdna_native.create``), copies the
-bundled official ``kdna-whitepaper-2.2.1.zh-CN.kdna`` (44 judgments), and
+bundled official ``kdna-whitepaper-2.2.2.zh-CN.kdna`` (44 judgments), and
 builds an AEAD password-protected copy via ``kdna_native.protect`` (POSIX
 ``--password-fd``) for encrypted-vs-plaintext parity benchmarking.
 """
@@ -20,7 +20,7 @@ from coworker.tools.kdna_protection import InMemoryKeyStore, KdnaProtectionServi
 
 REPO_WORK_ROOT = Path(__file__).resolve().parents[2]
 BUNDLED_WHITEPAPER_ZH = (
-    REPO_WORK_ROOT / "coworker" / "data" / "samples" / "kdna-whitepaper-2.2.1.zh-CN.kdna"
+    REPO_WORK_ROOT / "coworker" / "data" / "samples" / "kdna-whitepaper-2.2.2.zh-CN.kdna"
 )
 
 PROTECTED_ASSET_ID = "bench.procurement.protected"
@@ -304,7 +304,7 @@ def build_benchmark_library(
             "judgment_ids": [j["id"] for j in draft["judgments"]],
         }
 
-    # Add bundled official Whitepaper 2.2.1 (zh-CN, 44 judgments)
+    # Add bundled official Whitepaper 2.2.2 (zh-CN, 44 judgments)
     if BUNDLED_WHITEPAPER_ZH.is_file():
         wp_copy = compiled_dir / BUNDLED_WHITEPAPER_ZH.name
         shutil.copy2(BUNDLED_WHITEPAPER_ZH, wp_copy)

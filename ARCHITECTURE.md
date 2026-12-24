@@ -62,7 +62,7 @@ flowchart TB
 | `coworker/soul_kdna.py` | Terminal-sovereign Soul KDNA compiler, candidate review, diff merge, and clickable attribution |
 | `coworker/tools/` | Native Container `0.6.0` wrappers (`kdna_native.py`, `kdna_authoring.py`, `kdna_library.py`), Office (`.docx`/`.xlsx`/`.pptx`), browser, container/local shell |
 | `coworker/account_wall.py` | Optional local-first identity layer reading `product.json` overlay flags/endpoints with zero background heartbeat |
-| `coworker/data/samples/` | Single authoritative source for bundled bilingual *KDNA Whitepaper* `.kdna` samples (`2.2.1` currently bundled; reused by backend, tests, and Tauri bundle) |
+| `coworker/data/samples/` | Single authoritative source for bundled bilingual *KDNA Whitepaper* `.kdna` samples (`2.2.2` currently bundled; reused by backend, tests, and Tauri bundle) |
 
 ### Frontend & Desktop Shell (`kdna-work/surfaces/gui/`)
 | Path | Responsibility |

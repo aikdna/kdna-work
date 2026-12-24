@@ -60,12 +60,12 @@ ALLOWED_EXEMPLAR_URL_PREFIXES = (
     "https://github.com/aikdna/kdna-assets/releases/download/",
 )
 
-WHITEPAPER_ZH_FILENAME = "kdna-whitepaper-2.2.1.zh-CN.kdna"
-WHITEPAPER_EN_FILENAME = "kdna-whitepaper-2.2.1.en.kdna"
-WHITEPAPER_ZH_SHA256 = "3173893dccceea709fcc646ccdb53431c3d706644056c92a102d2cdbaf7f552a"
-WHITEPAPER_EN_SHA256 = "9c9ea5fd8228679e2ada5b19cad01a22f1d756d313582e0d27985da910c65ef3"
-WHITEPAPER_ZH_BYTES = 5_328_835
-WHITEPAPER_EN_BYTES = 5_440_175
+WHITEPAPER_ZH_FILENAME = "kdna-whitepaper-2.2.2.zh-CN.kdna"
+WHITEPAPER_EN_FILENAME = "kdna-whitepaper-2.2.2.en.kdna"
+WHITEPAPER_ZH_SHA256 = "983dc6dde119cd71c23f4155b574f2ae766147090c4c2729de58ecdb18ce12f4"
+WHITEPAPER_EN_SHA256 = "1f9caa0702b67da0ba107886b41e8086cb26b95edfe443b003684e621d2f0dc4"
+WHITEPAPER_ZH_BYTES = 5_385_169
+WHITEPAPER_EN_BYTES = 5_600_956
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -75,7 +75,7 @@ ENCYCLOPEDIA_EDITIONS: dict[str, dict[str, Any]] = {
         "slug": "kdna-whitepaper",
         "workSlug": "kdna-whitepaper",
         "asset_id": "asset:kdna-whitepaper",
-        "version": "2.2.1",
+        "version": "2.2.2",
         "language": "zh-CN",
         "title": "KDNA 白皮书",
         "titleEn": "KDNA Whitepaper (Chinese)",
@@ -92,7 +92,7 @@ ENCYCLOPEDIA_EDITIONS: dict[str, dict[str, Any]] = {
         "slug": "kdna-whitepaper-en",
         "workSlug": "kdna-whitepaper",
         "asset_id": "asset:kdna-whitepaper",
-        "version": "2.2.1",
+        "version": "2.2.2",
         "language": "en",
         "title": "KDNA Whitepaper",
         "titleEn": "KDNA Whitepaper (English)",
@@ -139,19 +139,19 @@ def find_bundled_encyclopedia_file(language_or_slug: str = "zh-CN") -> tuple[Opt
 def _bundled_catalog_document() -> dict[str, Any]:
     """Bundled-first ``kdna.library.catalog/2.0.0`` document.
 
-    Follows Built-in Starter Boundary: built-in starter is bilingual KDNA Whitepaper 2.2.1 with
+    Follows Built-in Starter Boundary: built-in starter is bilingual KDNA Whitepaper 2.2.2 with
     ``urls.domestic: null``; official exemplars and whitepaper editions
     download zero-login from Cloudflare R2 (``dl.aikdna.com``) or public
     GitHub Releases (never CN ECS).
     """
     return {
         "schema": CATALOG_SCHEMA,
-        "updatedAt": "2026-12-16T02:26:00Z",
+        "updatedAt": "2026-12-24T00:00:00Z",
         "works": [
             {
                 "workSlug": "kdna-whitepaper",
                 "workId": "asset:kdna-whitepaper",
-                "version": "2.2.1",
+                "version": "2.2.2",
                 "category": "official",
                 "judgmentCount": 44,
                 "license": "CC-BY-4.0",
@@ -175,8 +175,8 @@ def _bundled_catalog_document() -> dict[str, Any]:
                         "sha256": WHITEPAPER_ZH_SHA256,
                         "urls": {
                             "domestic": None,
-                            "overseas": f"https://dl.aikdna.com/whitepaper/2.2.1/{WHITEPAPER_ZH_FILENAME}",
-                            "fallback": f"https://github.com/aikdna/kdna-assets/releases/download/kdna-whitepaper-2.2.1/{WHITEPAPER_ZH_FILENAME}",
+                            "overseas": f"https://dl.aikdna.com/whitepaper/2.2.2/{WHITEPAPER_ZH_FILENAME}",
+                            "fallback": f"https://github.com/aikdna/kdna-assets/releases/download/kdna-whitepaper-2.2.2/{WHITEPAPER_ZH_FILENAME}",
                         },
                     },
                     "en": {
@@ -187,8 +187,8 @@ def _bundled_catalog_document() -> dict[str, Any]:
                         "sha256": WHITEPAPER_EN_SHA256,
                         "urls": {
                             "domestic": None,
-                            "overseas": f"https://dl.aikdna.com/whitepaper/2.2.1/{WHITEPAPER_EN_FILENAME}",
-                            "fallback": f"https://github.com/aikdna/kdna-assets/releases/download/kdna-whitepaper-2.2.1/{WHITEPAPER_EN_FILENAME}",
+                            "overseas": f"https://dl.aikdna.com/whitepaper/2.2.2/{WHITEPAPER_EN_FILENAME}",
+                            "fallback": f"https://github.com/aikdna/kdna-assets/releases/download/kdna-whitepaper-2.2.2/{WHITEPAPER_EN_FILENAME}",
                         },
                     },
                 },
@@ -604,7 +604,7 @@ def register_library_routes(app, manager) -> None:
 
     # ------------------------------------------------------------------ #
     # GET /v1/library/encyclopedia — built-in bilingual KDNA Whitepaper
-    # 2.2.1 metadata (zero login, offline, SHA-256 verified)
+    # 2.2.2 metadata (zero login, offline, SHA-256 verified)
     # ------------------------------------------------------------------ #
     @app.get("/v1/library/encyclopedia")
     def library_encyclopedia(lang: str = "") -> dict[str, Any]:

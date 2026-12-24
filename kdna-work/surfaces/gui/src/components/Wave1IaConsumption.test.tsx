@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall", () => {
-  it("renders Book #1 Soul KDNA, Book #2 bilingual Whitepaper 2.2.1, Official Exemplars Catalog, filters, and confirmed uninstall", async () => {
+  it("renders Book #1 Soul KDNA, Book #2 bilingual Whitepaper 2.2.2, Official Exemplars Catalog, filters, and confirmed uninstall", async () => {
     const calls: { url: string; method: string; body?: unknown }[] = [];
     const domainAsset = {
       asset_id: "kdna:domain:api-design",
@@ -75,11 +75,11 @@ describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall
             ok: true,
             json: async () => ({
               ok: true,
-              version: "2.2.1",
+              version: "2.2.2",
               judgmentCount: 44,
               editions: {
-                "zh-CN": { lang: "zh-CN", version: "2.2.1", judgmentCount: 44 },
-                en: { lang: "en", version: "2.2.1", judgmentCount: 44 },
+                "zh-CN": { lang: "zh-CN", version: "2.2.2", judgmentCount: 44 },
+                en: { lang: "en", version: "2.2.2", judgmentCount: 44 },
               },
             }),
           } as Response;
@@ -151,7 +151,7 @@ describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall
     const onOpen = vi.fn();
     render(<KdnaRealLibrarySection active onOpen={onOpen} />);
 
-    // Hero Shelf: Soul KDNA with candidate badge & bilingual Whitepaper 2.2.1 (zero internal Book #1/2 jargon)
+    // Hero Shelf: Soul KDNA with candidate badge & bilingual Whitepaper 2.2.2 (zero internal Book #1/2 jargon)
     const soulCard = await screen.findByTestId("kdna-hero-soul");
     expect(soulCard.textContent).toContain("灵魂 KDNA");
     expect(soulCard.textContent).not.toContain("Book #1");
@@ -161,7 +161,7 @@ describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall
     );
 
     const wpCard = screen.getByTestId("kdna-hero-whitepaper");
-    await waitFor(() => expect(wpCard.textContent).toContain("2.2.1"));
+    await waitFor(() => expect(wpCard.textContent).toContain("2.2.2"));
     expect(wpCard.textContent).toContain("44");
     expect(wpCard.textContent).not.toContain("1.0.2");
     expect(wpCard.textContent).not.toContain("Book #2");

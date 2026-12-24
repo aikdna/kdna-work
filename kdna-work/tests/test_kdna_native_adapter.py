@@ -614,7 +614,7 @@ def _asset(version: str) -> Path:
 @pytest.mark.parametrize(("filename", "count"), [
     ("kdna-human-writing-system-1.0.1.zh-CN.kdna", 22),
     ("kdna-code-review-system-1.0.2.zh-CN.kdna", 22),
-    ("kdna-whitepaper-2.2.1.zh-CN.kdna", 44),
+    ("kdna-whitepaper-2.2.2.zh-CN.kdna", 44),
 ])
 def test_real_release_asset_admission_and_multi_selection(tmp_path, monkeypatch, filename, count):
     from coworker.tools.kdna_library import KdnaLibrary

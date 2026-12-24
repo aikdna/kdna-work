@@ -87,7 +87,7 @@ function normalizeSampleRow(row: Record<string, unknown>): BundledSampleMeta | n
           ? row.title_en
           : undefined,
     author: typeof row.author === "string" ? row.author : undefined,
-    version: typeof row.version === "string" && row.version ? row.version : "2.2.1",
+    version: typeof row.version === "string" && row.version ? row.version : "2.2.2",
     license: typeof row.license === "string" ? row.license : undefined,
     language:
       typeof row.language === "string" && row.language
@@ -136,7 +136,7 @@ function extractSamplesFromHttpPayload(payload: unknown): BundledSampleMeta[] {
 }
 
 /**
- * List bundled bilingual KDNA Whitepaper 2.2.1 editions.
+ * List bundled bilingual KDNA Whitepaper 2.2.2 editions.
  * Uses Tauri desktop IPC (`list_bundled_samples`) when running in the native shell,
  * falling back cleanly to `GET /v1/library/encyclopedia` in browser/dev mode.
  */
@@ -170,7 +170,7 @@ export async function listBundledSamples(
 }
 
 /**
- * Select and stage a bundled bilingual KDNA Whitepaper 2.2.1 edition for
+ * Select and stage a bundled bilingual KDNA Whitepaper 2.2.2 edition for
  * opening in `KdnaReaderHost` / `KdnaReaderTabs`.
  * - In Tauri desktop shell: invokes `select_bundled_sample` (SHA-256 verified,
  *   returning opaque `selectionId`, zero raw OS paths).
@@ -250,8 +250,8 @@ export async function selectBundledSample(
       const fileName = sanitizeReaderFileName(
         matched?.fileName,
         langParam === "en"
-          ? "kdna-whitepaper-2.2.1.en.kdna"
-          : "kdna-whitepaper-2.2.1.zh-CN.kdna",
+          ? "kdna-whitepaper-2.2.2.en.kdna"
+          : "kdna-whitepaper-2.2.2.zh-CN.kdna",
       );
       const sha256 =
         matched?.sha256 || res.headers?.get?.("x-kdna-sha256") || "";

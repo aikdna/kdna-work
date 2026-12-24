@@ -5,11 +5,11 @@
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
     <a href="https://github.com/aikdna/kdna"><img src="https://img.shields.io/badge/Protocol-aikdna%2Fkdna%20(0.6.0)-1f6feb.svg" alt="Protocol: aikdna/kdna (Container 0.6.0)" /></a>
-    <a href="https://github.com/aikdna/kdna-work/releases/tag/v0.2.1"><img src="https://img.shields.io/badge/macOS%20Apple%20Silicon-v0.2.1%20Public%20Preview-black.svg" alt="v0.2.1 Public Preview" /></a>
+    <a href="https://github.com/aikdna/kdna-work/releases/tag/v0.2.2"><img src="https://img.shields.io/badge/macOS%20Apple%20Silicon-v0.2.2%20Public%20Preview-black.svg" alt="v0.2.2 Public Preview" /></a>
     <a href="https://github.com/aikdna/kdna-work/actions/workflows/ci.yml"><img src="https://github.com/aikdna/kdna-work/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main" /></a>
   </p>
   <p>
-    <a href="https://dl.aikdna.com/work/0.2.1/kdna-work-macos-arm64.dmg"><strong>Direct DMG (v0.2.1)</strong></a> · <a href="https://github.com/aikdna/kdna-work/releases/tag/v0.2.1">GitHub Releases</a> · <a href="https://kdnahub.com"><strong>KDNA Hub (Open <code>.kdna</code> Library)</strong></a> · <a href="https://github.com/aikdna/kdna"><strong>Protocol &amp; Spec (<code>aikdna/kdna</code>)</strong></a> · <a href="https://kdnawork.com">kdnawork.com</a> · <a href="README.zh-CN.md">简体中文</a>
+    <a href="https://dl.aikdna.com/work/0.2.2/kdna-work-macos-arm64.dmg"><strong>Direct DMG (v0.2.2)</strong></a> · <a href="https://github.com/aikdna/kdna-work/releases/tag/v0.2.2">GitHub Releases</a> · <a href="https://kdnahub.com"><strong>KDNA Hub (Open <code>.kdna</code> Library)</strong></a> · <a href="https://github.com/aikdna/kdna"><strong>Protocol &amp; Spec (<code>aikdna/kdna</code>)</strong></a> · <a href="https://kdnawork.com">kdnawork.com</a> · <a href="README.zh-CN.md">简体中文</a>
   </p>
 </div>
 
@@ -17,7 +17,7 @@
 brew tap aikdna/tap && brew install --cask kdna-work
 ```
 
-> **macOS Apple Silicon (`v0.2.1` Public Preview, Apple-notarized):** install in one line via Homebrew above, grab the [direct DMG](https://dl.aikdna.com/work/0.2.1/kdna-work-macos-arm64.dmg) ([SHA-256](https://dl.aikdna.com/work/0.2.1/kdna-work-macos-arm64.dmg.sha256)), browse ready-to-mount `.kdna` judgment assets on [KDNA Hub](https://kdnahub.com), or inspect the open Container `0.6.0` protocol in [`aikdna/kdna`](https://github.com/aikdna/kdna). Linux / source builds: [Run from source](#run-from-source).
+> **macOS Apple Silicon (`v0.2.2` Public Preview, Apple-notarized):** install in one line via Homebrew above, grab the [direct DMG](https://dl.aikdna.com/work/0.2.2/kdna-work-macos-arm64.dmg) ([SHA-256](https://dl.aikdna.com/work/0.2.2/kdna-work-macos-arm64.dmg.sha256)), browse ready-to-mount `.kdna` judgment assets on [KDNA Hub](https://kdnahub.com), or inspect the open Container `0.6.0` protocol in [`aikdna/kdna`](https://github.com/aikdna/kdna). Linux / source builds: [Run from source](#run-from-source).
 
 <p align="center">
   <img src="docs/assets/kdnawork-v020-preview.gif" width="960" alt="KDNA Work v0.2.0 — mounting a local .kdna judgment file in Work Mode, browsing the Judgment Library, and co-creating in Creation Studio (Local Mode, zero login)" />
@@ -33,7 +33,7 @@ KDNA Work began as an independent fork of Andrew Ng’s MIT-licensed OpenWorker,
 
 ## Install on macOS
 
-KDNA Work `0.2.1` (and all releases before `1.0`) is a **Public preview**. The DMG is notarized by Apple and signed with the Developer ID Application certificate for **Gaoqing Shang Goutong (Shenzhen) Technology Co., Ltd.**
+KDNA Work `0.2.2` (and all releases before `1.0`) is a **Public preview**. The DMG is notarized by Apple and signed with the Developer ID Application certificate for **Gaoqing Shang Goutong (Shenzhen) Technology Co., Ltd.**
 
 **Option 1 — Homebrew Cask (recommended):**
 
@@ -43,7 +43,7 @@ brew tap aikdna/tap && brew install --cask kdna-work
 
 **Option 2 — Direct DMG + SHA-256 verification:**
 
-Download the Apple Silicon DMG ([direct R2 mirror](https://dl.aikdna.com/work/0.2.1/kdna-work-macos-arm64.dmg) · [GitHub Releases](https://github.com/aikdna/kdna-work/releases/tag/v0.2.1)) and its matching [`.dmg.sha256`](https://dl.aikdna.com/work/0.2.1/kdna-work-macos-arm64.dmg.sha256) file into an empty folder, then verify in Terminal:
+Download the Apple Silicon DMG ([direct R2 mirror](https://dl.aikdna.com/work/0.2.2/kdna-work-macos-arm64.dmg) · [GitHub Releases](https://github.com/aikdna/kdna-work/releases/tag/v0.2.2)) and its matching [`.dmg.sha256`](https://dl.aikdna.com/work/0.2.2/kdna-work-macos-arm64.dmg.sha256) file into an empty folder, then verify in Terminal:
 
 ```sh
 shasum -a 256 -c ./*.dmg.sha256
@@ -110,7 +110,7 @@ KDNA Work keeps model-assisted tasks, local files, and project conversations in 
 
 | Component | Repository / Channel | License | Account / Model | Role |
 | :--- | :--- | :--- | :--- | :--- |
-| **Protocol, CLI, Skills & MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | Never required (`100%` local) | Open Container `0.6.0` protocol, CLI (`0.48.0`), Skills, MCP (`0.10.0`), Whitepaper `2.2.1`, and official exemplars |
+| **Protocol, CLI, Skills & MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | Never required (`100%` local) | Open Container `0.6.0` protocol, CLI (`0.48.0`), Skills, MCP (`0.10.0`), Whitepaper `2.2.2`, and official exemplars |
 | **KDNA Hub & Homebrew Tap** | [`kdnahub.com`](https://kdnahub.com) ([`aikdna/kdna-hub`](https://github.com/aikdna/kdna-hub)) · [`aikdna/homebrew-tap`](https://github.com/aikdna/homebrew-tap) | Open directory / Apache-2.0 | Never required | Public `.kdna` judgment asset directory + official macOS Homebrew Cask distribution |
 | **KDNA Reader** | [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) | Free macOS binary | Zero login for local reading | Lightweight native `.kdna` viewer & 3D helix inspector |
 | **KDNA Work** *(this repo)* | [`aikdna/kdna-work`](https://github.com/aikdna/kdna-work) | **Apache-2.0** | Connect your own model provider or local Ollama · Account-free local core; optional `AIKDNA ID` for permissions & cross-device sharing | Open-source desktop AI workstation: real deliverables, Soul KDNA & Judgment Insights, Chat Channels, `.kdna` Creation Studio & embedded 3D Reader |
