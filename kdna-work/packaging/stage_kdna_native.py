@@ -268,6 +268,7 @@ def _stage(
 ) -> None:
     package_target = out / "node_modules" / "@aikdna" / "kdna-cli"
     _copy(cli_root / "src", package_target / "src")
+    _copy(cli_root / "schema", package_target / "schema")
     _copy(cli_root / "package.json", package_target / "package.json")
     _copy(
         cli_root / "public-contract-binding.json",
