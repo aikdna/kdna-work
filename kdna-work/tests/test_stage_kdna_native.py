@@ -416,3 +416,20 @@ def test_app_deployment_floor_covers_the_shell_and_all_macos_slices(tmp_path, mo
         check(app)
     info.write_bytes(plistlib.dumps({"CFBundleExecutable": "work", "LSMinimumSystemVersion": "13.5"}))
     check(app)
+
+
+def test_stage_copies_cli_schema_required_by_draft_js(tmp_path):
+    cli, node_modules = _layout_fixture(tmp_path, "hoisted")
+    (cli / "src").mkdir()
+    (cli / "src" / "cli.js").write_text("console.log('ok')", encoding="utf-8")
+    (cli / "schema").mkdir()
+    (cli / "schema" / "quality-contract.json").write_text('{"id":"kdna.quality-contract/1"}', encoding="utf-8")
+    (cli / "public-contract-binding.json").write_text("{}", encoding="utf-8")
+    node = tmp_path / "node"
+    node.write_text("", encoding="utf-8")
+    node.chmod(0o755)
+    out = tmp_path / "staged"
+    stage._stage(cli, node_modules, node, out)
+    staged_schema = out / "node_modules" / "@aikdna" / "kdna-cli" / "schema" / "quality-contract.json"
+    assert staged_schema.is_file()
+    assert json.loads(staged_schema.read_text(encoding="utf-8"))["id"] == "kdna.quality-contract/1"
