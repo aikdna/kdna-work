@@ -4,6 +4,7 @@ export function createProtectedReadHost(options?: {
   sdk?: Record<string, unknown> | null;
   policy?: Record<string, number>;
   now?: () => number;
+  cryptoAdapter?: { sha256?: (bytes: Uint8Array) => Promise<Uint8Array | string> | Uint8Array | string } | null;
 }): Readonly<{
   policy: Readonly<Record<string, number>>;
   checkAccess(options?: { signal?: AbortSignal }): { channel: string; code: string } | null;
@@ -22,6 +23,7 @@ export function createProtectedReadHost(options?: {
     mode: string,
     options?: {
       judgmentId?: string;
+      judgmentIds?: string[] | null;
       handle?: Record<string, unknown> | null;
       signal?: AbortSignal;
       budgetBytes?: number;

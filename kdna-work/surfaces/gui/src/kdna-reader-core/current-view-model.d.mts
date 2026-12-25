@@ -14,6 +14,10 @@ export function assetView(
   expiresAt?: number,
 ): AssetView;
 export function judgmentView(envelope: ReadEnvelope, asset: AssetView): JudgmentView;
+export function searchJudgmentViews(
+  envelope: ReadEnvelope,
+  asset: AssetView,
+): Array<Record<string, unknown>>;
 export function wholeView(envelope: ReadEnvelope): WholeView;
 export function expansionView(
   envelope: ReadEnvelope,

@@ -52,10 +52,16 @@ self.addEventListener('message',async ({data})=>{
   try{
     const handler=method==='readSpecimenProfiles'?readSpecimenProfiles:source[method].bind(source);
     const result=await handler(...args,{...options,signal:controller.signal});
-    self.postMessage({id,result});
+    const transfer=result?.status==='available'&&result?.data?.bytes instanceof Uint8Array&&result.data.bytes.buffer instanceof ArrayBuffer
+      ?[result.data.bytes.buffer]
+      :[];
+    self.postMessage({id,result},transfer);
   }catch{
     self.postMessage({id,result:{status:'failed',error:{code:'reader.line-operation-failed'}}});
   }finally{
+    if(method==='openUnlocked'&&args?.[1]?.plaintextEntryBytes instanceof Uint8Array){
+      args[1].plaintextEntryBytes.fill(0);
+    }
     operations.delete(id);
   }
 });

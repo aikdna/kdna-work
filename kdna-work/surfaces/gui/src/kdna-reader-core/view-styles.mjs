@@ -1,5 +1,5 @@
 // Pure Atlas view-style registry, normalizers, document attribute bridge, and
-// canonical storage helpers extracted from KDNA Reader 0.3.7 (Apache-2.0).
+// canonical storage helpers extracted from KDNA Reader 0.4.0 (Apache-2.0).
 // Decoupled from standalone Reader storage so Work shares identical L1-L4 Light
 // and D1-D4 Dark styles across Settings, quick-switcher, and 3D WebGL Atlas.
 

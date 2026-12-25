@@ -8,6 +8,7 @@ export const PUBLIC_READ_POLICY: Readonly<{
 export function createPublicReadHost(options?: {
   policy?: Partial<Record<keyof typeof PUBLIC_READ_POLICY, number>>;
   now?: () => number;
+  cryptoAdapter?: { sha256?: (bytes: Uint8Array) => Promise<Uint8Array | string> | Uint8Array | string } | null;
 }): Readonly<{
   policy: Readonly<Record<string, number>>;
   checkAccess(options?: { signal?: AbortSignal }): { channel: string; code: string } | null;
@@ -22,6 +23,7 @@ export function createPublicReadHost(options?: {
     mode: string,
     options?: {
       judgmentId?: string;
+      judgmentIds?: string[] | null;
       handle?: Record<string, unknown> | null;
       signal?: AbortSignal;
       budgetBytes?: number;

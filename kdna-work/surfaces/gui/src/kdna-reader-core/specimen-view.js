@@ -89,6 +89,33 @@ function extractEntryData(row){
   return row;
 }
 
+function resolveReadingSections(asset,whole,idToIdx){
+  const candidates=[];
+  const exts=whole?.data?.assetDeclaration?.extensions;
+  if(Array.isArray(exts)){
+    const node=exts.find(e=>e?.id==='extension:reading-sections'||e?.definition==='kdna.reading-sections/1');
+    if(Array.isArray(node?.value?.sections))candidates.push(...node.value.sections);
+    else if(Array.isArray(node?.sections))candidates.push(...node.sections);
+  }
+  if(!candidates.length&&Array.isArray(asset?.sections))candidates.push(...asset.sections);
+  if(!candidates.length&&Array.isArray(asset?.data?.assetDeclaration?.sections))candidates.push(...asset.data.assetDeclaration.sections);
+  if(!candidates.length&&Array.isArray(whole?.sections))candidates.push(...whole.sections);
+  const out=[];
+  for(const sec of candidates){
+    if(!sec||typeof sec!=='object')continue;
+    const rawIds=Array.isArray(sec.judgment_ids)?sec.judgment_ids:Array.isArray(sec.judgmentIds)?sec.judgmentIds:[];
+    const indices=rawIds.map(id=>idToIdx.get(id)).filter(Boolean).sort((a,b)=>a-b);
+    if(!indices.length)continue;
+    const rawTitle=String(sec.title||'').trim();
+    const cleaned=rawTitle
+      .replace(/^\s*(?:第[一二三四五六七八九十百\d]+[部分章节篇]|[一二三四五六七八九十]+[、.·]|[IVXLCDM]+\.|Part\s+\d+\s*[·:\-])\s*/i,'')
+      .split(/\s*[—–]\s*/)[0]
+      .trim()||rawTitle;
+    out.push({title:cleaned.length>36?cleaned.slice(0,33)+'...':cleaned,indices});
+  }
+  return out;
+}
+
 function parseOrganizationAspects(whole){
   const entries=[...(whole?.materialEntries||[]),...(whole?.assetMaterials||[])];
   const org=entries.find(m=>m?.id==='material:common-organization'||extractEntryData(m)?.id==='material:common-organization')
@@ -276,7 +303,22 @@ export function buildSpecimenModel(asset,snap,whole,cachedJudgments){
   const maxWeight=Math.max(1,...rows.map(r=>r.weight));
 
   const chapters=[];
-  if(nonNullParents>0){
+  const readingSections=resolveReadingSections(asset,whole,idToIdx);
+  if(readingSections.length>=2){
+    let chNum=1;
+    for(const sec of readingSections){
+      for(const idx of sec.indices){
+        if(rows[idx-1])rows[idx-1].ch=chNum;
+      }
+      chapters.push({
+        id:chNum,
+        start:sec.indices[0],
+        end:sec.indices[sec.indices.length-1],
+        title:sec.title||t('结构段落 {num}',{num:pad2(chNum)}),
+      });
+      chNum++;
+    }
+  }else if(nonNullParents>0){
     const rootOf=idx=>{
       let cur=idx;
       const seen=new Set();
@@ -342,6 +384,7 @@ export function buildSpecimenModel(asset,snap,whole,cachedJudgments){
   const exampleCount=(whole?.examples||[]).length;
 
   const assetIdLabel=String(asset?.id||asset?.metadata?.assetId||asset?.data?.assetDeclaration?.asset_id||'ASSET').toUpperCase();
+  const assetTitle=String(asset?.title||asset?.metadata?.title||asset?.data?.assetDeclaration?.title||asset?.file?.name?.replace(/\.kdna$/i,'')||assetIdLabel).trim();
   const coreState=asset?.states?.core||asset?.readStates?.rows?.find?.(r=>r.label==='core')?.value?.text||'valid';
   const shortSha=String(asset?.file?.sha256||'').slice(0,8).toUpperCase()||'--------';
 
@@ -353,7 +396,7 @@ export function buildSpecimenModel(asset,snap,whole,cachedJudgments){
     totalComponents,totalReasons,totalLimits,totalMisuses,totalGuards,
     connectedCount,isolatedCount,exampleCount,
     formTally,answerTally,methodTally,relTally,
-    assetIdLabel,coreState,shortSha
+    assetIdLabel,assetTitle,coreState,shortSha
   };
 }
 
@@ -524,8 +567,8 @@ function spectrumInnerHTML(model,{activeChapterId=0,focusedIdx=null,pending=fals
   const callouts=buildTraitCallouts(model,{activeChapterId,focusedIdx});
   const activeCh=activeChapterId>0?model.chapters.find(c=>c.id===activeChapterId):null;
 
-  const calloutsHtml=`<div class="specimen-trait-list">${callouts.map(c=>
-    `<div class="specimen-trait-row${c.isFocus?' is-focus-row':''}">`
+  const calloutsHtml=`<div class="specimen-trait-list">${callouts.map((c,i)=>
+    `<div class="specimen-trait-row${c.isFocus?' is-focus-row':''}" data-specimen-callout="${i}">`
       +`<div class="specimen-trait-head">`
         +`<span class="specimen-mono specimen-trait-kicker">${E(c.kicker)}</span>`
         +(c.isFocus
@@ -538,21 +581,21 @@ function spectrumInnerHTML(model,{activeChapterId=0,focusedIdx=null,pending=fals
   ).join('')}</div>`;
 
   const cols=[
-    {num:'01',label:t('形态'),tip:spectrumColumnTooltip(1,model),clsFor:r=>{
+    {num:'01',label:t('图谱·形态'),tip:spectrumColumnTooltip(1,model),clsFor:r=>{
       if(!r.decoded)return 'is-pending';
       return r.form==='rule'?'is-tone-2':'is-form-conclusion';
     }},
-    {num:'02',label:t('回答'),tip:spectrumColumnTooltip(2,model),clsFor:r=>{
+    {num:'02',label:t('图谱·回答'),tip:spectrumColumnTooltip(2,model),clsFor:r=>{
       if(!r.decoded)return 'is-pending';
       const rank=model.answerTally.rankMap.get(r.answer);
       return bandToneClass(rank??4);
     }},
-    {num:'03',label:t('依据'),tip:spectrumColumnTooltip(3,model),clsFor:r=>{
+    {num:'03',label:t('图谱·依据'),tip:spectrumColumnTooltip(3,model),clsFor:r=>{
       if(!r.decoded)return 'is-pending';
       const rank=model.methodTally.rankMap.get(r.method);
       return bandToneClass(rank??4);
     }},
-    {num:'04',label:t('关系'),tip:spectrumColumnTooltip(4,model),clsFor:r=>{
+    {num:'04',label:t('图谱·关系'),tip:spectrumColumnTooltip(4,model),clsFor:r=>{
       if(r.deg===0&&r.parentIdx===0)return 'is-isolated';
       if(r.isHub)return 'is-tone-2';
       if(r.dominantRel==='qualify'||r.dominantRel==='support')return 'is-tone-0';
@@ -573,11 +616,11 @@ function spectrumInnerHTML(model,{activeChapterId=0,focusedIdx=null,pending=fals
         const cells=model.rows.map(r=>{
           const dim=activeCh&&(r.idx<activeCh.start||r.idx>activeCh.end)?' is-dim':'';
           const foc=focusedIdx===r.idx?' is-focused':'';
-          return `<i class="specimen-band-cell ${pending?'is-pending':col.clsFor(r)}${dim}${foc}"></i>`;
+          return `<i class="specimen-band-cell ${pending?'is-pending':col.clsFor(r)}${dim}${foc}" data-row-idx="${r.idx}"></i>`;
         }).join('');
         return `<div class="specimen-band-col" role="img" title="${E(description)}" aria-label="${E(description)}">${cells}</div>`;
       }).join('')
-      +(probeTopPct!==null?`<div class="specimen-band-probe" data-specimen-band-probe style="top:${probeTopPct}%" aria-hidden="true"></div>`:'')
+      +`<div class="specimen-band-probe" data-specimen-band-probe style="top:${probeTopPct??0}%"${probeTopPct===null?' hidden':''} aria-hidden="true"></div>`
     +`</div>`
     +`<div class="specimen-bands-lbls">${cols.map(col=>`<span class="specimen-mono specimen-band-lbl">${E(col.label)}</span>`).join('')}</div>`
   +`</div>`;
@@ -627,10 +670,20 @@ function synthesizeAssetSignature(model){
   return {headline,metricsLine};
 }
 
+function topbarStatsText(model){
+  const parts=[
+    t('{count} 判断',{count:model.n}),
+    t('{count} 关联',{count:model.relations.length}),
+  ];
+  if(model.totalReasons>0)parts.push(t('{count} 理由',{count:model.totalReasons}));
+  if(model.totalGuards>0)parts.push(t('{count} 边界与提醒',{count:model.totalGuards}));
+  return parts.join(' · ');
+}
+
 function plateStackInnerHTML(model){
   const sig=synthesizeAssetSignature(model);
   return `<div class="specimen-mono specimen-signature-kicker">`
-    +`<span>${E(t('作品结构摘要'))}</span>`
+    +`<span>${E(t('资产结构摘要'))}</span>`
     +`</div>`
     +`<div class="specimen-plate-black specimen-sig-primary">${E(sig.headline)}</div>`
     +`<div class="specimen-plate-black specimen-mono specimen-sig-metrics">${E(sig.metricsLine)}</div>`;
@@ -643,8 +696,8 @@ function globalTopologyTitle(model){
 }
 
 function headerKickerText(model,activeChapterId){
-  if(activeChapterId===0)return `${t('整份作品结构')} // ${t('全局总览')}`;
-  return `${t('整份作品结构')} // ${t('段落 {num} / {total}',{num:pad2(activeChapterId),total:pad2(model.chapters.length)})}`;
+  if(activeChapterId===0)return `${t('整份资产结构')} // ${t('全局总览')}`;
+  return `${t('整份资产结构')} // ${t('段落 {num} / {total}',{num:pad2(activeChapterId),total:pad2(model.chapters.length)})}`;
 }
 
 function headerTitleText(model,activeChapterId){
@@ -706,7 +759,7 @@ function telemetryMetrics(model,{activeChapterId=0}={}){
 
   const badge=model.decodedCount<model.n
     ?t('{decoded}/{total} 已读取',{decoded:model.decodedCount,total:model.n})
-    :activeCh?t('段落 {num}',{num:pad2(activeCh.id)}):t('整份作品');
+    :activeCh?t('段落 {num}',{num:pad2(activeCh.id)}):t('整份资产');
 
   return {
     badge,
@@ -762,11 +815,11 @@ function focusCardInnerHTML(model,row,{locked=false,avgSupportPct=0,avgGuardPct=
       +`<div class="specimen-focus-bars">`
         +`<div class="specimen-tel-row">`
           +`<div class="specimen-tel-meta"><span class="specimen-tel-label">${E(t('本条依据'))}</span><strong class="specimen-mono specimen-tel-val is-accent">${E(t('{reasons} 理由 · {components} 组件',{reasons:row.reasonCount,components:row.compCount}))}</strong></div>`
-          +`<div class="specimen-bar-track"><div class="specimen-bar-fill is-accent" style="width:${groundsPct}%"></div>${avgSupportPct>0?`<i class="specimen-bar-avg-tick" style="left:${avgSupportPct}%" title="${E(t('全作品均值'))}"></i>`:''}</div>`
+          +`<div class="specimen-bar-track"><div class="specimen-bar-fill is-accent" style="width:${groundsPct}%"></div>${avgSupportPct>0?`<i class="specimen-bar-avg-tick" style="left:${avgSupportPct}%" title="${E(t('全资产均值'))}"></i>`:''}</div>`
         +`</div>`
         +`<div class="specimen-tel-row">`
           +`<div class="specimen-tel-meta"><span class="specimen-tel-label">${E(t('本条边界'))}</span><strong class="specimen-mono specimen-tel-val is-orange">${E(t('{limits} 限制 · {misuses} 提醒',{limits:row.boundCount,misuses:row.misuseCount}))}</strong></div>`
-          +`<div class="specimen-bar-track"><div class="specimen-bar-fill is-orange" style="width:${guardsPct}%"></div>${avgGuardPct>0?`<i class="specimen-bar-avg-tick" style="left:${avgGuardPct}%" title="${E(t('全作品均值'))}"></i>`:''}</div>`
+          +`<div class="specimen-bar-track"><div class="specimen-bar-fill is-orange" style="width:${guardsPct}%"></div>${avgGuardPct>0?`<i class="specimen-bar-avg-tick" style="left:${avgGuardPct}%" title="${E(t('全资产均值'))}"></i>`:''}</div>`
         +`</div>`
       +`</div>`
       +`<div class="specimen-dock-footer">`
@@ -811,7 +864,7 @@ function lowerPanelInnerHTML(model,{activeChapterId=0,focusedIdx=null,locked=fal
         +`<div class="specimen-bar-track"><div class="specimen-bar-fill" data-specimen-scale-bar style="width:${tel.scalePct}%"></div></div>`
       +`</div>`
       +hubChipsHtml
-      +`<p class="specimen-global-hint">${E(t('滑过右侧条纹、波形或基因条带均可实时预览，点击锁定；拖拽中间螺旋可自由旋转'))}</p>`
+      +`<p class="specimen-global-hint">${E(t('滑过左侧条纹、波形或分布条带均可实时预览，点击锁定；拖拽中间螺旋可自由旋转'))}</p>`
     +`</div>`
     +`<div class="specimen-bottom-dock" data-specimen-bottom-dock>`
       +`<div class="specimen-focus-bars">`
@@ -856,12 +909,12 @@ export function renderSpecimenPage(asset,whole,{snap=null,cachedJudgments=null,a
     :`${pad2(activeChapterId)} / ${pad2(chapters.length)}`;
 
   const bodyHtml=n===0
-    ?`<div class="specimen-topbar specimen-mono"><strong>${E(t('作品'))} // ${E(model.assetIdLabel)}</strong><span>0</span></div>`
+    ?`<div class="specimen-topbar specimen-mono"><strong>${E(model.assetTitle)}</strong><span>0</span></div>`
     :`<canvas class="specimen-backdrop-canvas" id="specimenBackdropCanvas" aria-hidden="true"></canvas>
       <div class="specimen-topbar">
         <div class="specimen-mono specimen-topbar-id" data-specimen-topbar-drag>
-          <strong>${E(t('作品'))} // ${E(model.assetIdLabel)}</strong>
-          <span>N=${n} · E=${model.relations.length}</span>
+          <strong>${E(model.assetTitle)}</strong>
+          <span data-specimen-topbar-stats>${E(topbarStatsText(model))}</span>
           <span class="specimen-verify-pill">${E(corePill)}</span>
         </div>
         <div class="specimen-topbar-right">
@@ -870,7 +923,45 @@ export function renderSpecimenPage(asset,whole,{snap=null,cachedJudgments=null,a
         </div>
       </div>
       <div class="specimen-grid-body">
+        <div class="specimen-right">
+          <div class="specimen-right-top">
+            <div class="specimen-right-controls">
+              <div class="specimen-stepper" role="group" aria-label="${E(modeHint)}">
+                <button type="button" data-specimen-chapter="-1" aria-label="${E(t('上一结构段'))}">◀</button>
+                <span class="specimen-mono specimen-stepper-label" data-specimen-chapter-counter>${E(counterText)}</span>
+                <button type="button" data-specimen-chapter="1" aria-label="${E(t('下一结构段'))}">▶</button>
+              </div>
+            </div>
+            <div style="min-width:0;text-align:right;">
+              <div class="specimen-mono specimen-part-kicker" data-specimen-part-kicker>${E(headerKickerText(model,activeChapterId))}</div>
+              <h2 class="specimen-part-title" data-specimen-part-title>${E(headerTitleText(model,activeChapterId))}</h2>
+            </div>
+          </div>
+          <div class="specimen-canvas-row">
+            <div class="specimen-barcode" role="listbox" aria-label="${E(t('条目位置索引'))}">
+              ${rows.map(row=>{
+                const wPct=Math.round(28+(row.weight/model.maxWeight)*72);
+                const cls='specimen-vbar'+(row.idx===focusedIdx?' is-active':'')+(row.isHub?' is-hub':'');
+                const stats=locusTelemetryText(row,n);
+                return `<button type="button" class="${cls}" style="width:${wPct}%" data-specimen-select="${E(row.id)}" data-specimen-idx="${row.idx}" title="${E(stats)}" aria-label="${E(stats)}"></button>`;
+              }).join('')}
+            </div>
+            <div class="specimen-canvas-col">
+              <div class="specimen-canvas-box" id="specimenStageBox">
+                <canvas class="specimen-helix-canvas" id="specimenHelixCanvas"></canvas>
+              </div>
+            </div>
+          </div>
+          <div class="specimen-right-footer">
+            <div class="specimen-mono specimen-hover-readout" id="specimenHoverReadout">${E(t('拖拽旋转 · 捏合/滚轮缩放 · 滑过左侧条纹预览，点击锁定'))}</div>
+          </div>
+        </div>
+
         <div class="specimen-left">
+          <div class="specimen-module specimen-telemetry specimen-focus-top" data-specimen-lower-panel>
+            ${lowerPanelInnerHTML(model,{activeChapterId,focusedIdx,locked:false})}
+          </div>
+
           <div class="specimen-module">
             <div class="specimen-mono specimen-section-head">
               <strong>${E(t('结构概览'))}</strong>
@@ -889,47 +980,10 @@ export function renderSpecimenPage(asset,whole,{snap=null,cachedJudgments=null,a
             <div class="specimen-chrom-box">
               <canvas class="specimen-chrom-canvas" id="specimenChromCanvas"></canvas>
             </div>
-            <div class="specimen-chapter-strip" role="group" aria-label="${E(t('整份作品结构'))}">
+            <div class="specimen-chapter-strip" role="group" aria-label="${E(t('整份资产结构'))}">
               ${chapterButtonsHtml}
             </div>
           </div>
-
-          <div class="specimen-module specimen-telemetry" data-specimen-lower-panel>
-            ${lowerPanelInnerHTML(model,{activeChapterId,focusedIdx,locked:false})}
-          </div>
-        </div>
-
-        <div class="specimen-right">
-          <div class="specimen-right-top">
-            <div style="min-width:0;">
-              <div class="specimen-mono specimen-part-kicker" data-specimen-part-kicker>${E(headerKickerText(model,activeChapterId))}</div>
-              <h2 class="specimen-part-title" data-specimen-part-title>${E(headerTitleText(model,activeChapterId))}</h2>
-            </div>
-            <div class="specimen-right-controls">
-              <div class="specimen-stepper" role="group" aria-label="${E(modeHint)}">
-                <button type="button" data-specimen-chapter="-1" aria-label="${E(t('上一结构段'))}">◀</button>
-                <span class="specimen-mono specimen-stepper-label" data-specimen-chapter-counter>${E(counterText)}</span>
-                <button type="button" data-specimen-chapter="1" aria-label="${E(t('下一结构段'))}">▶</button>
-              </div>
-            </div>
-          </div>
-          <div class="specimen-canvas-row">
-            <div class="specimen-canvas-col">
-              <div class="specimen-canvas-box" id="specimenStageBox">
-                <canvas class="specimen-helix-canvas" id="specimenHelixCanvas"></canvas>
-              </div>
-              <div class="specimen-mono specimen-hover-readout" id="specimenHoverReadout">${E(modeHint)} · ${E(t('拖拽旋转 · 滑过条纹、波形或基因条带预览，点击锁定'))}</div>
-            </div>
-            <div class="specimen-barcode" role="listbox" aria-label="${E(t('条目位置索引'))}">
-              ${rows.map(row=>{
-                const wPct=Math.round(28+(row.weight/model.maxWeight)*72);
-                const cls='specimen-vbar'+(row.idx===focusedIdx?' is-active':'')+(row.isHub?' is-hub':'');
-                const stats=locusTelemetryText(row,n);
-                return `<button type="button" class="${cls}" style="width:${wPct}%" data-specimen-select="${E(row.id)}" data-specimen-idx="${row.idx}" title="${E(stats)}" aria-label="${E(stats)}"></button>`;
-              }).join('')}
-            </div>
-          </div>
-          <div class="specimen-plate-stack" id="specimenPlateStack">${plateStackInnerHTML(model)}</div>
         </div>
       </div>`;
 
@@ -1131,7 +1185,8 @@ export function buildTopologyScene(model){
   const avgRsnNorm=rows.reduce((s,r)=>s+r.reasoningDepth/maxReasoning,0)/Math.max(1,n);
   const rsnNormStd=Math.sqrt(rows.reduce((s,r)=>s+((r.reasoningDepth/maxReasoning)-avgRsnNorm)**2,0)/Math.max(1,n));
   const bimodalBoost=clamp((rsnNormStd-0.22)/0.20,0,1);
-  const turns=n===1?1.0:Number((0.291+0.386*Math.log(Math.max(2,n))+0.38*bimodalBoost).toFixed(2));
+  const baseTurns=n<=1?1.0:Math.min(2.25,1.0+0.76*Math.log(n)/Math.log(45));
+  const turns=n<=1?1.0:Number((baseTurns+0.38*bimodalBoost).toFixed(2));
 
   const halfH=0.88;
   const baseR=n<=16?0.61:0.60;
@@ -2387,7 +2442,7 @@ export function buildRibbonModel(model){
     isMajorHub:n.degree>=5
   }));
 
-  const TURNS=count===1?1:Math.min(2.25,0.291+0.386*Math.log(Math.max(2,count)));
+  const TURNS=count<=1?1:Math.min(2.25,1.0+0.76*Math.log(count)/Math.log(45));
   const TWIST=TURNS*Math.PI*2;
   const U_STEPS=224;
   const V_STEPS=14;
@@ -2395,15 +2450,16 @@ export function buildRibbonModel(model){
   function taper(s){
     return Math.pow(Math.max(0.0005,Math.sin(Math.PI*Math.min(0.999,Math.max(0.001,s)))),0.60);
   }
+  const densitySigma=Math.max(0.086,0.85/Math.max(1,count));
   function density(s){
     let weights=0,total=0;
     for(let i=0;i<count;i++){
-      const distance=(s-sites[i].s)/0.086;
+      const distance=(s-sites[i].s)/densitySigma;
       const weight=Math.exp(-0.5*distance*distance);
       weights+=weight;
       total+=weight*Math.sqrt(degrees[i]/maxDegree);
     }
-    return weights>0.00001?total/weights:0;
+    return weights>1e-12?total/weights:0;
   }
   function spineAt(s){
     const phase=s*TWIST-0.36*Math.PI;
@@ -2515,15 +2571,18 @@ export function buildRibbonModel(model){
   for(let k=0;k<48;k++){
     const yaw=(k*Math.PI)/24;
     const cy=Math.cos(yaw),sy=Math.sin(yaw);
-    let span=0,centralDepth=0;
+    let span=0,centralDepth=0,sumX=0;
     for(let j=0;j<considered.length;j++){
       const c=considered[j];
       const fx=c[0]*cy+c[2]*sy;
       const fz=-c[0]*sy+c[2]*cy;
       span+=fx*fx;
+      sumX+=fx;
       if(j>=2&&j<=5)centralDepth+=fz;
     }
-    const sc=span-0.48*Math.max(-0.35,centralDepth);
+    const meanX=sumX/considered.length;
+    const balancePenalty=count<=5?(1.8*meanX*meanX):0;
+    const sc=span-0.48*Math.max(-0.35,centralDepth)-balancePenalty;
     if(sc>bestScore){bestScore=sc;bestYaw=yaw;}
   }
 
@@ -2604,14 +2663,14 @@ export function buildRibbonModel(model){
   ];
 
   return {
-    count,nodes,edges:edgeCurves,degrees,adjEdges,adjNeighbors,
+    count,turns:TURNS,nodes,edges:edgeCurves,degrees,adjEdges,adjNeighbors,
     sites,nodeAnchors,sections,surface,sampleSection,
     U_STEPS,V_STEPS,vCols,ribbonVerts,stripCenters,
     orderedParticles,bokehParticles,ambientComets,initialYaw:bestYaw
   };
 }
 
-function makeRibbonCamera(yaw,pitch,zoom,w,h){
+function makeRibbonCamera(yaw,pitch,zoom,w,h,target=null){
   const cy=Math.cos(yaw),sy=Math.sin(yaw);
   const roll=-0.21;
   const cr=Math.cos(roll),sr=Math.sin(roll);
@@ -2624,18 +2683,24 @@ function makeRibbonCamera(yaw,pitch,zoom,w,h){
 
   const scale=Math.min(w*0.59,h*0.50)*zoom;
   const cx=w*0.5,cyCenter=h*0.5,fovDist=3.65;
+  const tx=target?target[0]||0:0;
+  const ty=target?target[1]||0:0;
+  const tz=target?target[2]||0:0;
+  const targetVec=new Float32Array([tx,ty,tz]);
 
   function project(p){
-    const x=m00*p[0]+m01*p[1]+m02*p[2];
-    const y=m10*p[0]+m11*p[1]+m12*p[2];
-    const z=m20*p[0]+m21*p[1]+m22*p[2];
-    const persp=fovDist/(fovDist+z);
+    const dx=p[0]-tx,dy=p[1]-ty,dz=p[2]-tz;
+    const x=m00*dx+m01*dy+m02*dz;
+    const y=m10*dx+m11*dy+m12*dz;
+    const z=m20*dx+m21*dy+m22*dz;
+    const persp=fovDist/Math.max(0.35,fovDist+z);
     const near=clamp((0.72-z)/1.44,0,1);
     return {x:cx+x*scale*persp,y:cyCenter+y*scale*persp,cx:x,cy:y,depth:z,persp,near};
   }
 
   return {
     rotMat3:new Float32Array([m00,m10,m20,m01,m11,m21,m02,m12,m22]),
+    target:targetVec,
     scale,cx,cyCenter,fovDist,w,h,yaw,pitch:tp,zoom,project
   };
 }
@@ -2647,9 +2712,22 @@ function computeRibbonFraming(w,h){
   return {reticleR,zoomFactor};
 }
 
+const SOFTWARE_WEBGL_RENDERER_RE=/SwiftShader|llvmpipe|softpipe|Software|Basic Render Driver/i;
+const ACTIVE_FRAME_INTERVAL_MS=1000/60;
+const IDLE_AFTER_MS=6000;
+const IDLE_FRAME_INTERVAL_MS=1000/18;
+const PREWARM_IDLE_RELEASE_MS=15000;
+
+export function isSoftwareWebGLRenderer(renderer){
+  return typeof renderer==='string'&&SOFTWARE_WEBGL_RENDERER_RE.test(renderer);
+}
+
 let sharedGlEngine=undefined;
+let glContextLossCount=0;
+let glDisabledForSession=false;
 
 function createWebGLHelixEngine(){
+  if(glDisabledForSession)return null;
   if(typeof document==='undefined'||typeof document.createElement!=='function')return null;
   let glCanvas,gl;
   try{
@@ -2657,22 +2735,62 @@ function createWebGLHelixEngine(){
     if(!glCanvas||typeof glCanvas.getContext!=='function')return null;
     gl=glCanvas.getContext('webgl',{
       alpha:false,antialias:true,depth:false,stencil:false,
-      premultipliedAlpha:false,preserveDrawingBuffer:true,powerPreference:'high-performance'
+      premultipliedAlpha:false,preserveDrawingBuffer:false,powerPreference:'default',
+      failIfMajorPerformanceCaveat:true
     });
   }catch{
     return null;
   }
   if(!gl)return null;
 
+  try{
+    const dbgInfo=gl.getExtension?.('WEBGL_debug_renderer_info');
+    const unmasked=dbgInfo&&typeof dbgInfo.UNMASKED_RENDERER_WEBGL==='number'
+      ?gl.getParameter?.(dbgInfo.UNMASKED_RENDERER_WEBGL)
+      :null;
+    const rawRenderer=typeof gl.RENDERER==='number'?gl.getParameter?.(gl.RENDERER):null;
+    if(isSoftwareWebGLRenderer(unmasked)||isSoftwareWebGLRenderer(rawRenderer)){
+      glDisabledForSession=true;
+      try{gl.getExtension?.('WEBGL_lose_context')?.loseContext?.();}catch{}
+      if(glCanvas){glCanvas.width=0;glCanvas.height=0;}
+      return null;
+    }
+  }catch{}
+
   let contextLost=false;
+  let disposedByApp=false;
+  let engineHandle=null;
+
   glCanvas.addEventListener?.('webglcontextlost',ev=>{
-    ev.preventDefault?.();
+    if(disposedByApp)return;
     contextLost=true;
-    sharedGlEngine=undefined;
+    glContextLossCount++;
+    if(glContextLossCount<=1){
+      ev.preventDefault?.();
+    }else{
+      glDisabledForSession=true;
+      if(sharedGlEngine===engineHandle)sharedGlEngine=null;
+      try{if(glCanvas){glCanvas.width=0;glCanvas.height=0;}}catch{}
+    }
+  });
+  glCanvas.addEventListener?.('webglcontextrestored',()=>{
+    if(disposedByApp||glDisabledForSession||glContextLossCount>1){
+      glDisabledForSession=true;
+      if(sharedGlEngine===engineHandle)sharedGlEngine=null;
+      return;
+    }
+    const rebuilt=createWebGLHelixEngine();
+    if(rebuilt){
+      sharedGlEngine=rebuilt;
+    }else{
+      glDisabledForSession=true;
+      sharedGlEngine=null;
+    }
   });
 
   function compileShader(type,src){
     const sh=gl.createShader(type);
+    if(!sh)return null;
     gl.shaderSource(sh,src);
     gl.compileShader(sh);
     if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS)){
@@ -2684,11 +2802,17 @@ function createWebGLHelixEngine(){
   function createProgram(vsSrc,fsSrc){
     const vs=compileShader(gl.VERTEX_SHADER,vsSrc);
     const fs=compileShader(gl.FRAGMENT_SHADER,fsSrc);
-    if(!vs||!fs)return null;
+    if(!vs||!fs){
+      if(vs)gl.deleteShader(vs);
+      if(fs)gl.deleteShader(fs);
+      return null;
+    }
     const prog=gl.createProgram();
     gl.attachShader(prog,vs);
     gl.attachShader(prog,fs);
     gl.linkProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
     if(!gl.getProgramParameter(prog,gl.LINK_STATUS)){
       gl.deleteProgram(prog);
       return null;
@@ -2902,6 +3026,7 @@ function createWebGLHelixEngine(){
     attribute float aCurv;
 
     uniform mat3 uRot;
+    uniform vec3 uTarget;
     uniform float uScale;
     uniform vec2 uRes;
     uniform vec2 uCenter;
@@ -2915,9 +3040,9 @@ function createWebGLHelixEngine(){
     varying float vCurv;
 
     void main(){
-      vec3 cPos=uRot*aPos;
+      vec3 cPos=uRot*(aPos-uTarget);
       vec3 cNorm=normalize(uRot*aNormal);
-      float persp=uFov/(uFov+cPos.z);
+      float persp=uFov/max(0.35,uFov+cPos.z);
       float sx=uCenter.x+cPos.x*uScale*persp;
       float sy=uCenter.y+cPos.y*uScale*persp;
       vec2 ndc=vec2((sx/uRes.x)*2.0-1.0,1.0-(sy/uRes.y)*2.0);
@@ -2958,6 +3083,7 @@ function createWebGLHelixEngine(){
     uniform float uBodyOpacity;
     uniform float uBackFade;
     uniform float uCausticBoost;
+    uniform float uFocusDim;
 
     float hash12(vec2 p){
       vec3 p3=fract(vec3(p.xyx)*0.1031);
@@ -3037,24 +3163,33 @@ function createWebGLHelixEngine(){
         }
 
         if(uBloomPass>0.5){
-          float lum=(outerRail*0.64+fresnel*0.52+specSharp*0.86+glintSum*0.52+caustic*0.92)*depthVis*tipMask*edgeSoft;
-          vec3 emCol=mix(rimTint,uSpecColor,clamp(specSharp*0.78+glintSum*0.45,0.0,1.0));
+          float lum=(outerRail*0.58+fresnel*0.42+specSharp*0.24+glintSum*0.44+caustic*0.22)*depthVis*tipMask*edgeSoft*(1.0-uFocusDim*0.94);
+          vec3 emCol=mix(rimTint,uSpecColor,clamp(specSharp*0.42+glintSum*0.36,0.0,1.0));
           gl_FragColor=vec4(emCol*lum,1.0);
           return;
         }
 
         vec3 baseGlass=mix(uShadeColor,uBodyColor,0.32+0.68*diff1)*fluteMod;
         vec3 col=baseGlass*(0.72+0.42*diff2);
-        col+=rimTint*(fresnel*0.92+rimBand*0.40)*fluteMod;
-        col+=rimTint*outerRail*1.05;
-        col+=uSpecColor*(specSharp*1.12+specSheen*0.24+innerBevel*0.28*diff1);
-        col+=mix(rimTint,uIriColor,0.5)*specRim*0.40;
+        col+=rimTint*(fresnel*0.86+rimBand*0.36)*fluteMod;
+        col+=rimTint*outerRail*0.98;
+        col+=uSpecColor*(specSharp*0.36+specSheen*0.18+innerBevel*0.22*diff1);
+        col+=mix(rimTint,uIriColor,0.5)*specRim*0.34;
         col+=mix(uStreamColor,rimTint,0.55)*streamSum*uStreamAlpha;
-        col+=uStreamGlint*glintSum*0.82;
-        col+=mix(rimTint,uSpecColor,0.38)*caustic*0.95;
+        col+=uStreamGlint*glintSum*0.68;
+        col+=mix(rimTint,uSpecColor,0.38)*caustic*0.28;
+        col=col/(1.0+col*0.28);
 
         float coreAlpha=uBodyOpacity*(0.46+0.54*(1.0-ndv));
-        float alpha=(coreAlpha+fresnel*0.50+outerRail*0.58+streamSum*0.28+caustic*0.38)*depthVis*tipMask*edgeSoft;
+        float alpha=(coreAlpha+fresnel*0.46+outerRail*0.56+streamSum*0.28+caustic*0.14)*depthVis*tipMask*edgeSoft;
+        if(uFocusDim>0.001){
+          float crossRib=exp(-pow((abs(fract(vUv.x*40.0)-0.5))/0.036,2.0));
+          float wireMask=clamp(outerRail*0.90+streamSum*0.52+crossRib*0.32,0.0,1.0);
+          vec3 wireCol=mix(vec3(0.16,0.28,0.48),vec3(0.42,0.62,0.96),wireMask);
+          float wireAlpha=(0.032+wireMask*0.22)*depthVis*tipMask*edgeSoft;
+          col=mix(col,wireCol,uFocusDim*0.92);
+          alpha=mix(alpha,wireAlpha,uFocusDim*0.92);
+        }
         gl_FragColor=vec4(col,clamp(alpha,0.0,0.96));
         return;
       }
@@ -3430,7 +3565,15 @@ function createWebGLHelixEngine(){
     `
   );
 
-  if(!backdropProg||!ribbonProg||!arcProg||!partProg||!nodeProg||!blurProg||!compProg)return null;
+  if(!backdropProg||!ribbonProg||!arcProg||!partProg||!nodeProg||!blurProg||!compProg){
+    disposedByApp=true;
+    for(const prog of [backdropProg,ribbonProg,arcProg,partProg,nodeProg,blurProg,compProg]){
+      if(prog)gl.deleteProgram?.(prog);
+    }
+    try{gl.getExtension?.('WEBGL_lose_context')?.loseContext?.();}catch{}
+    if(glCanvas){glCanvas.width=0;glCanvas.height=0;}
+    return null;
+  }
 
   const quadBuf=gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER,quadBuf);
@@ -3457,7 +3600,7 @@ function createWebGLHelixEngine(){
     }
   }
 
-  let bloomW=0,bloomH=0,fboA=null,texA=null,fboB=null,texB=null;
+  let bloomW=0,bloomH=0,fboA=null,texA=null,fboB=null,texB=null,bloomSupported=true;
   function createFbo(w,h){
     const tex=gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D,tex);
@@ -3469,7 +3612,15 @@ function createWebGLHelixEngine(){
     const fbo=gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);
+    const fboStatus=typeof gl.checkFramebufferStatus==='function'
+      ?gl.checkFramebufferStatus(gl.FRAMEBUFFER)
+      :gl.FRAMEBUFFER_COMPLETE;
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    if(fboStatus!==gl.FRAMEBUFFER_COMPLETE){
+      if(fbo)gl.deleteFramebuffer?.(fbo);
+      if(tex)gl.deleteTexture?.(tex);
+      return null;
+    }
     return {fbo,tex};
   }
   function ensureCanvasSize(pw,ph){
@@ -3479,12 +3630,21 @@ function createWebGLHelixEngine(){
     }
   }
   function ensureBloomSize(pw,ph){
+    if(!bloomSupported)return;
     const bw=Math.max(64,Math.round(pw*0.45));
     const bh=Math.max(64,Math.round(ph*0.45));
     if(bw!==bloomW||bh!==bloomH){
-      if(fboA){gl.deleteFramebuffer(fboA);gl.deleteTexture(texA);}
-      if(fboB){gl.deleteFramebuffer(fboB);gl.deleteTexture(texB);}
-      const a=createFbo(bw,bh),b=createFbo(bw,bh);
+      if(fboA){gl.deleteFramebuffer(fboA);gl.deleteTexture(texA);fboA=null;texA=null;}
+      if(fboB){gl.deleteFramebuffer(fboB);gl.deleteTexture(texB);fboB=null;texB=null;}
+      const a=createFbo(bw,bh);
+      const b=a?createFbo(bw,bh):null;
+      if(!a||!b){
+        if(a){gl.deleteFramebuffer?.(a.fbo);gl.deleteTexture?.(a.tex);}
+        if(b){gl.deleteFramebuffer?.(b.fbo);gl.deleteTexture?.(b.tex);}
+        bloomSupported=false;
+        bloomW=0;bloomH=0;
+        return;
+      }
       fboA=a.fbo;texA=a.tex;fboB=b.fbo;texB=b.tex;
       bloomW=bw;bloomH=bh;
     }
@@ -3531,6 +3691,7 @@ function createWebGLHelixEngine(){
       uStyleMode:gl.getUniformLocation(ribbonProg,'uStyleMode'),
       uBloomPass:gl.getUniformLocation(ribbonProg,'uBloomPass'),
       uBodyColor:gl.getUniformLocation(ribbonProg,'uBodyColor'),
+      uTarget:gl.getUniformLocation(ribbonProg,'uTarget'),
       uShadeColor:gl.getUniformLocation(ribbonProg,'uShadeColor'),
       uRimColor:gl.getUniformLocation(ribbonProg,'uRimColor'),
       uSpecColor:gl.getUniformLocation(ribbonProg,'uSpecColor'),
@@ -3542,7 +3703,8 @@ function createWebGLHelixEngine(){
       uStreamAlpha:gl.getUniformLocation(ribbonProg,'uStreamAlpha'),
       uBodyOpacity:gl.getUniformLocation(ribbonProg,'uBodyOpacity'),
       uBackFade:gl.getUniformLocation(ribbonProg,'uBackFade'),
-      uCausticBoost:gl.getUniformLocation(ribbonProg,'uCausticBoost')
+      uCausticBoost:gl.getUniformLocation(ribbonProg,'uCausticBoost'),
+      uFocusDim:gl.getUniformLocation(ribbonProg,'uFocusDim')
     },
     arc:{
       aScreen:gl.getAttribLocation(arcProg,'aScreen'),
@@ -3740,10 +3902,11 @@ function createWebGLHelixEngine(){
     gl.disableVertexAttribArray(loc.node.aMeta);
   }
 
-  function drawRibbonMesh(cam,profile,time,bloomPass,indexOffset,indexCount){
+  function drawRibbonMesh(cam,profile,time,bloomPass,indexOffset,indexCount,focusDim=0.0){
     if(indexCount<=0)return;
     gl.useProgram(ribbonProg);
     gl.uniformMatrix3fv(loc.rib.uRot,false,cam.rotMat3);
+    if(loc.rib.uTarget)gl.uniform3fv(loc.rib.uTarget,cam.target||new Float32Array([0,0,0]));
     gl.uniform1f(loc.rib.uScale,cam.scale);
     gl.uniform2f(loc.rib.uRes,cam.w,cam.h);
     gl.uniform2f(loc.rib.uCenter,cam.cx,cam.cyCenter);
@@ -3752,6 +3915,7 @@ function createWebGLHelixEngine(){
     gl.uniform1f(loc.rib.uIsDark,profile.isDark);
     gl.uniform1f(loc.rib.uStyleMode,profile.styleMode);
     gl.uniform1f(loc.rib.uBloomPass,bloomPass?1.0:0.0);
+    if(loc.rib.uFocusDim)gl.uniform1f(loc.rib.uFocusDim,focusDim);
     gl.uniform3fv(loc.rib.uBodyColor,profile.bodyColor);
     gl.uniform3fv(loc.rib.uShadeColor,profile.shadeColor);
     gl.uniform3fv(loc.rib.uRimColor,profile.rimColor);
@@ -3809,8 +3973,10 @@ function createWebGLHelixEngine(){
     return true;
   }
 
-  function renderScene(targetCtx,styleId,ribbonModel,cam,stageMetrics,dpr,time,focusZero,hoverZero,activeChapterId){
+  function renderScene(targetCtx,styleId,ribbonModel,cam,stageMetrics,dpr,time,focusZero,hoverZero,activeChapterId,arrival=1.0,lockDim=0.0){
     if(contextLost||!targetCtx)return null;
+    const sweepRatio=arrival<1.0?1.0-Math.pow(1.0-clamp(arrival,0.0,1.0),3):1.0;
+    const lockAnneal=clamp(lockDim,0.0,1.0);
     const profile=VIEW_STYLE_PROFILES[styleId]||VIEW_STYLE_PROFILES['silk-glass'];
     const pw=Math.round(cam.w*dpr);
     const ph=Math.round(cam.h*dpr);
@@ -3836,37 +4002,42 @@ function createWebGLHelixEngine(){
     const focusNeighbors=hasFocus?ribbonModel.adjNeighbors[focusZero]:null;
 
     const m20=cam.rotMat3[2],m21=cam.rotMat3[5],m22=cam.rotMat3[8];
+    const tx=cam.target?cam.target[0]:0,ty=cam.target?cam.target[1]:0,tz=cam.target?cam.target[2]:0;
     const sc=ribbonModel.stripCenters;
     for(let ui=0;ui<ribbonModel.U_STEPS;ui++){
       const b=ui*3;
       stripOrder[ui].ui=ui;
-      stripOrder[ui].depth=m20*sc[b]+m21*sc[b+1]+m22*sc[b+2];
+      stripOrder[ui].depth=m20*(sc[b]-tx)+m21*(sc[b+1]-ty)+m22*(sc[b+2]-tz);
     }
     stripOrder.sort((a,b)=>b.depth-a.depth);
 
     const vCols=ribbonModel.vCols;
-    const idxPerStrip=ribbonModel.V_STEPS*6;
-    let farEnd=0,midEnd=0,idxOff=0;
+    const maxVisibleStrip=sweepRatio<1.0?Math.max(1,Math.round(ribbonModel.U_STEPS*sweepRatio)):ribbonModel.U_STEPS;
+    let farCount=0,midCount=0,nearCount=0,idxOff=0;
     for(let s=0;s<ribbonModel.U_STEPS;s++){
-      const d=stripOrder[s].depth;
-      if(d>0.14)farEnd=(s+1)*idxPerStrip;
-      if(d>-0.14)midEnd=(s+1)*idxPerStrip;
       const ui=stripOrder[s].ui;
+      if(ui>=maxVisibleStrip)continue;
+      const d=stripOrder[s].depth;
       const r0=ui*vCols,r1=(ui+1)*vCols;
+      const before=idxOff;
       for(let vi=0;vi<ribbonModel.V_STEPS;vi++){
         const a=r0+vi,b=r1+vi,c=r1+vi+1,dVert=r0+vi+1;
         sortedIndices[idxOff++]=a;sortedIndices[idxOff++]=b;sortedIndices[idxOff++]=c;
         sortedIndices[idxOff++]=a;sortedIndices[idxOff++]=c;sortedIndices[idxOff++]=dVert;
       }
+      const added=idxOff-before;
+      if(d>0.14)farCount+=added;
+      else if(d>-0.14)midCount+=added;
+      else nearCount+=added;
     }
-    const totalIndices=sortedIndices.length;
+    const totalIndices=idxOff;
     const ribBands=[
-      {start:0,count:farEnd},
-      {start:farEnd,count:midEnd-farEnd},
-      {start:midEnd,count:totalIndices-midEnd}
+      {start:0,count:farCount},
+      {start:farCount,count:midCount},
+      {start:farCount+midCount,count:nearCount}
     ];
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ribbonIbo);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,sortedIndices,gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idxOff===sortedIndices.length?sortedIndices:sortedIndices.subarray(0,idxOff),gl.DYNAMIC_DRAW);
 
     const projectedNodes=ribbonModel.nodeAnchors.map(a=>cam.project(a.pos));
     const nodeItems=[];
@@ -3878,27 +4049,30 @@ function createWebGLHelixEngine(){
       const isNeigh=hasFocus&&focusNeighbors.has(i);
       const isHover=i===hoverZero;
       const isHub=deg>=3;
+      const nodeSweep=sweepRatio<1.0
+        ?clamp(((sweepRatio*Math.max(1,ribbonModel.count)-i*0.85)/Math.max(1,ribbonModel.count*0.18))+0.18,0.0,1.0)
+        :1.0;
       const nearPow=Math.pow(pr.near,1.55);
-      const depthVis=0.24+0.76*nearPow;
+      const depthVis=(0.24+0.76*nearPow)*nodeSweep;
       const chMul=(activeChapterId>0&&nodeCh!==activeChapterId)?0.24:1.0;
       const dim=(hasFocus&&!isFocus&&!isNeigh&&!isHover?0.56:1.0)*((isFocus||isNeigh||isHover)?1.0:chMul);
 
       let size,gem,halo,alpha,ringStr,retStr;
       if(isFocus){
-        size=28.0+Math.sin(time*2.5)*1.6;
+        size=(28.0+Math.sin(time*2.5)*1.6)*(0.75+0.25*nodeSweep);
         gem=profile.nodeFocusGem;halo=profile.nodeHalo;
-        alpha=0.80+0.20*pr.near;ringStr=0.92;retStr=0.88;
+        alpha=(0.80+0.20*pr.near)*nodeSweep;ringStr=0.92;retStr=0.88;
       }else if(isNeigh){
-        size=18.5+Math.min(2,Math.max(0,deg-1))*1.5;
+        size=(18.5+Math.min(2,Math.max(0,deg-1))*1.5)*(0.75+0.25*nodeSweep);
         gem=profile.nodeNeighGem;halo=profile.nodeHalo;
-        alpha=0.76+0.24*pr.near;ringStr=0.84;retStr=profile.reticleMode*0.65;
+        alpha=(0.76+0.24*pr.near)*nodeSweep;ringStr=0.84;retStr=profile.reticleMode*0.65;
       }else if(isHover){
-        size=20.5;
+        size=20.5*(0.75+0.25*nodeSweep);
         gem=profile.nodeHubGem;halo=profile.nodeHalo;
-        alpha=0.96;ringStr=0.84;retStr=0.65;
+        alpha=0.96*nodeSweep;ringStr=0.84;retStr=0.65;
       }else{
         const baseDot=Math.abs(profile.styleMode-6.0)<0.5?10.2:11.4;
-        size=(baseDot+Math.min(3,Math.max(0,deg-1))*2.8)*(0.64+0.42*pr.near);
+        size=(baseDot+Math.min(3,Math.max(0,deg-1))*2.8)*(0.64+0.42*pr.near)*(0.6+0.4*nodeSweep);
         gem=isHub?profile.nodeHubGem:profile.nodeGem;
         halo=isHub?profile.nodeHalo:profile.nodeGem;
         alpha=(isHub?0.96:0.88)*depthVis*dim;
@@ -3986,10 +4160,12 @@ function createWebGLHelixEngine(){
       if(!isFocused){
         const restCol=edge.qualifies?profile.edgeQualRest:profile.edgeNormRest;
         const chEdgeDim=(activeChapterId>0&&edge.chA!==activeChapterId&&edge.chB!==activeChapterId)?0.28:1.0;
-        const restAlpha=profile.edgeRestAlpha*(hasFocus?0.55:1.0)*chEdgeDim;
+        const restAlpha=profile.edgeRestAlpha*(hasFocus?0.16:1.0)*chEdgeDim;
         appendArcBandStrips(restArcBands,projPts,1.32,restCol,restAlpha,0.60,true);
       }else{
-        const fCol=edge.kind==='qualify'||edge.kind==='conflict'?profile.edgeQualFocus
+        const conflictCol=isDark?[0.98,0.44,0.20]:[0.91,0.36,0.15];
+        const fCol=edge.kind==='conflict'?conflictCol
+          :edge.kind==='qualify'?profile.edgeQualFocus
           :edge.kind==='support'?profile.edgeSuppFocus
           :profile.edgeCompFocus;
         appendArcBandStrips(focusArcBands,projPts,isDark?3.8:3.2,fCol,isDark?0.32:0.22,0.0,false);
@@ -4020,7 +4196,7 @@ function createWebGLHelixEngine(){
       }
     }
 
-    const cometVis=hasFocus?0.35:1.0;
+    const cometVis=clamp(1.0-lockAnneal*1.4,0.0,1.0);
     const cometSteps=18;
     for(let ci=0;ci<ribbonModel.ambientComets.length;ci++){
       const cm=ribbonModel.ambientComets[ci];
@@ -4063,18 +4239,20 @@ function createWebGLHelixEngine(){
       }
     }
 
-    if(profile.bloomGain>0.05){
+    const canBloom=bloomSupported&&Boolean(fboA&&fboB&&texA&&texB)&&profile.bloomGain>0.05;
+    if(canBloom){
       gl.bindFramebuffer(gl.FRAMEBUFFER,fboA);
       gl.viewport(0,0,bloomW,bloomH);
       gl.clearColor(0,0,0,1);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.enable(gl.BLEND);
 
-      drawRibbonMesh(cam,profile,time,true,0,totalIndices);
+      const focusDim=lockAnneal>0.005?clamp(lockAnneal*(0.90+Math.max(0,(cam.zoom-0.85)*0.08)),0.0,0.98):0.0;
+      drawRibbonMesh(cam,profile,time,true,0,totalIndices,focusDim);
       drawArcArray(bloomArcs,true);
-      drawParticleArray(bloomPartArr,dpr*0.5,true,profile.isDark);
+      if(lockAnneal<0.35)drawParticleArray(bloomPartArr,dpr*0.5,true,profile.isDark);
       drawParticleArray(bloomPulses,dpr*0.5,true,profile.isDark);
-      drawNodeArray(allNonHeroNodes,profile,time,dpr*0.5,true);
+      if(lockAnneal<0.35)drawNodeArray(allNonHeroNodes,profile,time,dpr*0.5,true);
       drawNodeArray(heroNodeArr,profile,time,dpr*0.5,true);
 
       gl.disable(gl.BLEND);
@@ -4099,18 +4277,19 @@ function createWebGLHelixEngine(){
     drawBackdropQuad(profile,stageMetrics,dpr,stageMetrics.causticR,cam);
 
     gl.enable(gl.BLEND);
+    const mainFocusDim=lockAnneal>0.005?clamp(lockAnneal*(0.90+Math.max(0,(cam.zoom-0.85)*0.08)),0.0,0.98):0.0;
     for(let band=0;band<3;band++){
-      if(band<2)drawParticleArray(partBands[band],dpr,isDark,profile.isDark);
-      drawRibbonMesh(cam,profile,time,false,ribBands[band].start,ribBands[band].count);
+      if(band<2&&lockAnneal<0.35)drawParticleArray(partBands[band],dpr,isDark,profile.isDark);
+      drawRibbonMesh(cam,profile,time,false,ribBands[band].start,ribBands[band].count,mainFocusDim);
       drawArcArray(restArcBands[band],isDark);
       drawArcArray(focusArcBands[band],isDark);
       drawParticleArray(pulseBands[band],dpr,isDark,profile.isDark);
       drawNodeArray(nodeBands[band],profile,time,dpr,false);
-      if(band===2)drawParticleArray(partBands[band],dpr,isDark,profile.isDark);
+      if(band===2&&lockAnneal<0.35)drawParticleArray(partBands[band],dpr,isDark,profile.isDark);
     }
     drawNodeArray(heroNodeArr,profile,time,dpr,false);
 
-    if(profile.bloomGain>0.05){
+    if(canBloom){
       gl.useProgram(compProg);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D,texA);
@@ -4149,14 +4328,574 @@ function createWebGLHelixEngine(){
     }));
   }
 
-  return {renderBackdrop,renderScene};
+  function disposeEngine(){
+    if(disposedByApp||!gl)return;
+    disposedByApp=true;
+    contextLost=true;
+    try{
+      if(fboA){gl.deleteFramebuffer(fboA);fboA=null;}
+      if(texA){gl.deleteTexture(texA);texA=null;}
+      if(fboB){gl.deleteFramebuffer(fboB);fboB=null;}
+      if(texB){gl.deleteTexture(texB);texB=null;}
+      for(const buf of [quadBuf,ribbonVbo,ribbonIbo,arcVbo,partVbo,nodeVbo]){
+        if(buf)gl.deleteBuffer(buf);
+      }
+      for(const prog of [backdropProg,ribbonProg,arcProg,partProg,nodeProg,blurProg,compProg]){
+        if(prog)gl.deleteProgram(prog);
+      }
+      gl.getExtension?.('WEBGL_lose_context')?.loseContext?.();
+    }catch{}
+    if(glCanvas){glCanvas.width=0;glCanvas.height=0;}
+    uploadedModel=null;sortedIndices=null;stripOrder=null;
+  }
+
+  engineHandle={
+    renderBackdrop,
+    renderScene,
+    dispose:disposeEngine,
+    isLost:()=>contextLost,
+    isReady:()=>!contextLost&&!disposedByApp,
+    get bloomSupported(){return bloomSupported;}
+  };
+  return engineHandle;
 }
 
+let sharedGlMounts=0;
+let sharedGlIdleTimer=0;
+
 function getSharedWebGLHelixEngine(){
+  if(sharedGlIdleTimer){
+    clearTimeout(sharedGlIdleTimer);
+    sharedGlIdleTimer=0;
+  }
+  if(glDisabledForSession)return null;
   if(sharedGlEngine===undefined){
     sharedGlEngine=createWebGLHelixEngine();
   }
+  if(!sharedGlEngine||sharedGlEngine.isLost?.())return null;
   return sharedGlEngine;
+}
+
+export function prewarmSpecimenWebGL(){
+  const engine=getSharedWebGLHelixEngine();
+  if(engine&&sharedGlMounts===0&&typeof setTimeout==='function'){
+    if(sharedGlIdleTimer)clearTimeout(sharedGlIdleTimer);
+    sharedGlIdleTimer=setTimeout(()=>{
+      sharedGlIdleTimer=0;
+      if(sharedGlMounts===0)releaseSpecimenResources();
+    },PREWARM_IDLE_RELEASE_MS);
+    sharedGlIdleTimer.unref?.();
+  }
+  return Boolean(engine);
+}
+
+export function releaseSpecimenResources({resetSession=false}={}){
+  if(sharedGlIdleTimer){
+    clearTimeout(sharedGlIdleTimer);
+    sharedGlIdleTimer=0;
+  }
+  if(sharedGlEngine&&typeof sharedGlEngine.dispose==='function'){
+    sharedGlEngine.dispose();
+  }
+  sharedGlEngine=undefined;
+  if(resetSession){
+    glContextLossCount=0;
+    glDisabledForSession=false;
+  }
+}
+
+function smoothstep(e0,e1,x){
+  const t=clamp((x-e0)/Math.max(1e-5,e1-e0),0,1);
+  return t*t*(3-2*t);
+}
+
+function drawRoundedPath(ctx,x,y,w,h,r){
+  const rad=Math.min(r,w*0.5,h*0.5);
+  ctx.beginPath();
+  ctx.moveTo(x+rad,y);
+  ctx.arcTo(x+w,y,x+w,y+h,rad);
+  ctx.arcTo(x+w,y+h,x,y+h,rad);
+  ctx.arcTo(x,y+h,x,y,rad);
+  ctx.arcTo(x,y,x+w,y,rad);
+  ctx.closePath();
+}
+
+function wrapCanvasText(ctx,text,maxWidth,maxLines){
+  const src=String(text||'').replace(/\s+/g,' ').trim();
+  if(!src)return [];
+  const lines=[];
+  let cur='';
+  const tokens=src.match(/[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]|[^\s\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+\s*|\s+/g)||[src];
+  for(const tok of tokens){
+    const next=cur+tok;
+    if(ctx.measureText(next.trimEnd()).width>maxWidth&&cur.trim()){
+      lines.push(cur.trim());
+      if(lines.length>=maxLines){
+        lines[lines.length-1]=lines[lines.length-1].replace(/.$/,'…');
+        return lines;
+      }
+      cur=tok.trimStart();
+    }else{
+      cur=next;
+    }
+  }
+  if(cur.trim()&&lines.length<maxLines)lines.push(cur.trim());
+  return lines;
+}
+
+function drawSemanticLodOverlay(ctx,w,h,dpr,theme,model,ribbonModel,cam,focusZero,zoomMult,nowSec,lockAlpha=1.0,cardPos=null){
+  if(!ctx||!model||!ribbonModel||focusZero<0||focusZero>=ribbonModel.count||lockAlpha<0.04)return;
+  const row=model.rows[focusZero];
+  const anchor=ribbonModel.nodeAnchors[focusZero];
+  if(!row||!anchor)return;
+
+  const isDark=theme==='dark';
+  // Dimensional-reduction focus appears cleanly when an issue is click-locked (never noisy during hover),
+  // Meso closure neighbor tags appear immediately on lock,
+  // Micro optical astrolabe unfolds smoothly as user zooms in (2.2x-3.2x).
+  const selAlpha=clamp(lockAlpha,0,1);
+  const lod1=selAlpha*(0.76+0.24*smoothstep(1.10,1.55,zoomMult));
+  const lod2=selAlpha*smoothstep(1.35,1.95,zoomMult);
+
+  const projCenter=cam.project(anchor.pos);
+  const fx=projCenter.x;
+  const fy=projCenter.y;
+
+  const colBlue=isDark?'#6EA8FF':'#0F38C4';
+  const colCyan=isDark?'#7DD3FC':'#0284C7';
+  const colBrake=isDark?'#FF7A45':'#E85D26';
+  const colSilver=isDark?'rgba(226,232,240,0.68)':'rgba(30,41,59,0.58)';
+  const colHair=isDark?'rgba(148,163,184,0.28)':'rgba(15,23,42,0.18)';
+  const ink=isDark?'rgba(244,246,251,0.94)':'rgba(15,23,42,0.92)';
+  const muted=isDark?'rgba(176,190,210,0.72)':'rgba(71,85,105,0.76)';
+
+  const relColor=kind=>kind==='conflict'?colBrake:(kind==='qualify'?colCyan:colBlue);
+
+  ctx.save();
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+
+  // ── STAGE 1: SELECTED LOCUS LUMINOUS RETICLE (Zero boxes — pure hairline viewfinder) ──
+  const coreR=14+lod1*6;
+  ctx.save();
+  ctx.globalAlpha=Math.max(selAlpha,lod1)*(1-lod2*0.65);
+  ctx.strokeStyle=colBlue;
+  ctx.lineWidth=1.0;
+  ctx.beginPath();
+  ctx.arc(fx,fy,coreR,0,Math.PI*2);
+  ctx.stroke();
+
+  // Four tiny precision crosshair ticks around selected locus
+  for(let k=0;k<4;k++){
+    const a=k*Math.PI*0.5;
+    ctx.beginPath();
+    ctx.moveTo(fx+Math.cos(a)*(coreR+3),fy+Math.sin(a)*(coreR+3));
+    ctx.lineTo(fx+Math.cos(a)*(coreR+9),fy+Math.sin(a)*(coreR+9));
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // ── STAGE 2 (LOD 1 · MESO CLOSURE): FRAMELESS STAR-CHART NEIGHBOR WHISPERS ──
+  const adjIdxList=ribbonModel.adjEdges[focusZero]||[];
+  const conflicts=[];
+  const placed=[];
+  // Reserve space around focus center so neighbor text never collides with locus
+  placed.push({x:fx-46,y:fy-28,w:92,h:56});
+
+  for(const eIdx of adjIdxList){
+    const edge=ribbonModel.edges[eIdx];
+    if(!edge)continue;
+    const otherZero=edge.endpoints[0]===focusZero?edge.endpoints[1]:edge.endpoints[0];
+    const otherAnchor=ribbonModel.nodeAnchors[otherZero];
+    const otherRow=model.rows[otherZero];
+    if(!otherAnchor||!otherRow)continue;
+    if(edge.kind==='conflict')conflicts.push({otherRow,otherAnchor});
+
+    const op=cam.project(otherAnchor.pos);
+    const rc=relColor(edge.kind);
+    const inView=op.x>28&&op.x<w-28&&op.y>28&&op.y<h-42;
+    if(!inView){
+      // Distant neighbor outside viewport: place a clean perimeter portal tick on the optical reticle rim
+      const rimR=Math.min(w,h)*0.415;
+      const ang=Math.atan2(op.y-cam.cyCenter,op.x-cam.cx);
+      const px=cam.cx+Math.cos(ang)*rimR;
+      const py=cam.cyCenter+Math.sin(ang)*rimR;
+      const ox=cam.cx+Math.cos(ang)*(rimR+9);
+      const oy=cam.cyCenter+Math.sin(ang)*(rimR+9);
+      ctx.save();
+      ctx.globalAlpha=selAlpha*0.82;
+      ctx.strokeStyle=rc;
+      ctx.fillStyle=rc;
+      ctx.lineWidth=1.4;
+      ctx.beginPath();
+      ctx.moveTo(px,py);
+      ctx.lineTo(ox,oy);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(px,py,2.4,0,Math.PI*2);
+      ctx.fill();
+      const tag=edge.kind==='conflict'?`${pad2(otherRow.idx)} ||`:`${pad2(otherRow.idx)}`;
+      ctx.font='600 9.5px "SF Mono", Menlo, ui-monospace, monospace';
+      ctx.textAlign=Math.cos(ang)>=0?'left':'right';
+      ctx.textBaseline='middle';
+      ctx.fillText(tag,cam.cx+Math.cos(ang)*(rimR+14),cam.cyCenter+Math.sin(ang)*(rimR+14));
+      ctx.restore();
+      continue;
+    }
+
+    const neighborAlpha=lod1*(1-lod2*0.45);
+    if(neighborAlpha<0.04)continue;
+
+    ctx.save();
+    ctx.globalAlpha=neighborAlpha;
+
+    // Delicate luminous halo ring on connected neighbor (no solid box!)
+    if(edge.kind==='conflict'){
+      const pulse=1+0.12*Math.sin(nowSec*3.2);
+      ctx.strokeStyle=colBrake;
+      ctx.lineWidth=1.4;
+      ctx.beginPath();
+      ctx.arc(op.x,op.y,11*pulse,0,Math.PI*2);
+      ctx.stroke();
+      // Signature perpendicular double-bar brake tick (||) on conflict neighbor
+      const ang=Math.atan2(op.y-fy,op.x-fx);
+      const bx=op.x-Math.cos(ang)*16,by=op.y-Math.sin(ang)*16;
+      const px=-Math.sin(ang),py=Math.cos(ang);
+      ctx.lineWidth=1.5;
+      for(const off of [-2.2,2.2]){
+        const cx=bx+Math.cos(ang)*off,cy=by+Math.sin(ang)*off;
+        ctx.beginPath();
+        ctx.moveTo(cx-px*5,cy-py*5);
+        ctx.lineTo(cx+px*5,cy+py*5);
+        ctx.stroke();
+      }
+    }else{
+      ctx.strokeStyle=rc;
+      ctx.lineWidth=0.9;
+      ctx.beginPath();
+      ctx.arc(op.x,op.y,8.5,0,Math.PI*2);
+      ctx.stroke();
+    }
+
+    // Frameless star-chart label with thin 18px angled hairline stem
+    const side=(op.x>=fx)?1:-1;
+    const labelText=edge.kind==='conflict'
+      ?`${pad2(otherRow.idx)}  ${localizeRelShort('conflict').toUpperCase()}  ||`
+      :`${pad2(otherRow.idx)}  ${localizeRelShort(edge.kind)}`;
+    ctx.font='500 10.5px "SF Mono", Menlo, ui-monospace, monospace';
+    const tw=ctx.measureText(labelText).width;
+    let lx=side>0?op.x+20:op.x-20-tw;
+    let ly=op.y-6;
+    lx=clamp(lx,18,Math.max(18,w-tw-18));
+    ly=clamp(ly,26,Math.max(26,h-74));
+    for(const box of placed){
+      if(lx<box.x+box.w+8&&lx+tw>box.x-8&&Math.abs(ly-box.y)<18){
+        ly=clamp(box.y+20,26,Math.max(26,h-74));
+      }
+    }
+    placed.push({x:lx,y:ly,w:tw,h:16});
+
+    // Hairline stem + subtle underline (zero rectangle box!)
+    ctx.strokeStyle=rc;
+    ctx.globalAlpha=neighborAlpha*0.55;
+    ctx.lineWidth=0.8;
+    ctx.beginPath();
+    ctx.moveTo(op.x+side*9,op.y);
+    ctx.lineTo(side>0?lx-4:lx+tw+4,ly+4);
+    ctx.stroke();
+
+    ctx.globalAlpha=neighborAlpha*0.95;
+    ctx.fillStyle=edge.kind==='conflict'?colBrake:ink;
+    ctx.textBaseline='middle';
+    ctx.fillText(labelText,lx,ly+4);
+    ctx.restore();
+  }
+
+  // ── STAGE 3 (LOD 2 · MICRO ANATOMY): PURE LUMINOUS OPTICAL ASTROLABE (ZERO BOXES!) ──
+  const hasConflict=conflicts.length>0||(row.relByKind?.conflict||0)>0;
+  if(lod2>0.03){
+    const R_INNER=Math.min(72,Math.min(w,h)*0.145);
+    const R_SHIELD=Math.min(108,Math.min(w,h)*0.22);
+    const R_ORBIT=Math.min(138,Math.min(w,h)*0.285);
+
+    ctx.save();
+    ctx.globalAlpha=lod2;
+
+    // 1. Hairline concentric guide circles (whisper-thin astronomical rings)
+    ctx.strokeStyle=colHair;
+    ctx.lineWidth=0.75;
+    ctx.beginPath();ctx.arc(fx,fy,R_INNER,0,Math.PI*2);ctx.stroke();
+    ctx.save();
+    ctx.setLineDash([2,5]);
+    ctx.beginPath();ctx.arc(fx,fy,R_ORBIT,0,Math.PI*2);ctx.stroke();
+    ctx.restore();
+
+    // 2. Inner Dial: Reasoning & Component Fine Radial Filaments (exact real counts)
+    const rTicks=Math.min(12,Math.max(0,row.reasonCount||0));
+    const cTicks=Math.min(8,Math.max(0,row.compCount||0));
+    const totalTicks=rTicks+cTicks;
+    if(totalTicks>0){
+      for(let i=0;i<totalTicks;i++){
+        const ang=-Math.PI*0.5+(i/totalTicks)*Math.PI*2;
+        const isReason=i<rTicks;
+        const r0=R_INNER-(isReason?11:6);
+        const r1=R_INNER+(isReason?6:3);
+        ctx.strokeStyle=isReason?colBlue:colSilver;
+        ctx.lineWidth=isReason?1.5:0.9;
+        ctx.beginPath();
+        ctx.moveTo(fx+Math.cos(ang)*r0,fy+Math.sin(ang)*r0);
+        ctx.lineTo(fx+Math.cos(ang)*r1,fy+Math.sin(ang)*r1);
+        ctx.stroke();
+      }
+    }
+
+    // 3. Middle Ring: Luminous Boundary Shield Arcs (exact boundCount segments)
+    const bCount=Math.max(0,row.boundCount||0);
+    if(bCount>0){
+      const segs=Math.min(8,bCount);
+      const gap=0.22;
+      const span=(Math.PI*2-segs*gap)/segs;
+      for(let i=0;i<segs;i++){
+        const a0=-Math.PI*0.42+i*(span+gap);
+        const a1=a0+span;
+        const isBrakeArc=hasConflict&&i===0;
+        // Soft outer luminous halo
+        ctx.save();
+        ctx.strokeStyle=isBrakeArc?'rgba(255,122,69,0.28)':'rgba(110,168,255,0.24)';
+        ctx.lineWidth=5.0;
+        ctx.lineCap='round';
+        ctx.beginPath();
+        ctx.arc(fx,fy,R_SHIELD,a0,a1);
+        ctx.stroke();
+        ctx.restore();
+
+        // Crisp 1.6px optical filament
+        ctx.strokeStyle=isBrakeArc?colBrake:colBlue;
+        ctx.lineWidth=1.6;
+        ctx.lineCap='round';
+        ctx.beginPath();
+        ctx.arc(fx,fy,R_SHIELD,a0,a1);
+        ctx.stroke();
+      }
+    }
+
+    // 4. Conditional Exception Aperture (delicate diamond ◇ on shield ring)
+    if(row.exceptionProvided){
+      const ga=-Math.PI*0.20;
+      const gx=fx+Math.cos(ga)*R_SHIELD;
+      const gy=fy+Math.sin(ga)*R_SHIELD;
+      ctx.save();
+      ctx.translate(gx,gy);
+      ctx.rotate(Math.PI*0.25);
+      ctx.fillStyle=isDark?'#0B0F17':'#FAF9F6';
+      ctx.strokeStyle=colCyan;
+      ctx.lineWidth=1.4;
+      ctx.beginPath();
+      ctx.rect(-4,-4,8,8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.strokeStyle=colCyan;
+      ctx.globalAlpha=lod2*0.55;
+      ctx.lineWidth=0.75;
+      ctx.beginPath();
+      ctx.moveTo(gx+7,gy-4);
+      ctx.lineTo(gx+26,gy-14);
+      ctx.lineTo(gx+86,gy-14);
+      ctx.stroke();
+      ctx.globalAlpha=lod2*0.92;
+      ctx.font='500 9.5px "SF Mono", Menlo, ui-monospace, monospace';
+      ctx.fillStyle=colCyan;
+      ctx.textBaseline='bottom';
+      ctx.fillText(t('例外闸门'),gx+28,gy-17);
+    }
+
+    // 5. Outer Orbit: Misuse / Counterexample Satellites (exact misuseCount glowing sparks)
+    const mCount=Math.min(10,Math.max(0,row.misuseCount||0));
+    if(mCount>0){
+      for(let i=0;i<mCount;i++){
+        const ma=Math.PI*0.66+(i/Math.max(1,mCount))*Math.PI*0.64;
+        const mx=fx+Math.cos(ma)*R_ORBIT;
+        const my=fy+Math.sin(ma)*R_ORBIT;
+        // Soft spark halo
+        ctx.fillStyle='rgba(255,122,69,0.22)';
+        ctx.beginPath();ctx.arc(mx,my,6.5,0,Math.PI*2);ctx.fill();
+        ctx.fillStyle=colBrake;
+        ctx.beginPath();ctx.arc(mx,my,2.5,0,Math.PI*2);ctx.fill();
+        // Delicate radial tether to shield ring
+        ctx.strokeStyle='rgba(255,122,69,0.32)';
+        ctx.lineWidth=0.7;
+        ctx.beginPath();
+        ctx.moveTo(fx+Math.cos(ma)*R_SHIELD,fy+Math.sin(ma)*R_SHIELD);
+        ctx.lineTo(mx,my);
+        ctx.stroke();
+      }
+      // Single quiet label for misuse orbit at bottom-left tangent
+      const la=Math.PI*0.78;
+      const lx=fx+Math.cos(la)*(R_ORBIT+12);
+      const ly=fy+Math.sin(la)*(R_ORBIT+12);
+      ctx.font='500 9.5px "SF Mono", Menlo, ui-monospace, monospace';
+      ctx.fillStyle=colBrake;
+      ctx.textAlign='right';
+      ctx.textBaseline='middle';
+      ctx.fillText(`${t('误用锚点')} ×${mCount}`,lx,ly);
+      ctx.textAlign='left';
+    }
+
+    // 6. Conflict Brake Tension Vector (when real conflict edges exist)
+    if(hasConflict){
+      const cTargets=conflicts.slice(0,2).map(c=>`#${pad2(c.otherRow.idx)}`).join(' · ');
+      const ca=-Math.PI*0.76;
+      const sx=fx+Math.cos(ca)*R_SHIELD;
+      const sy=fy+Math.sin(ca)*R_SHIELD;
+      const ex=sx-22,ey=sy-14;
+      ctx.strokeStyle=colBrake;
+      ctx.lineWidth=1.0;
+      ctx.beginPath();
+      ctx.moveTo(sx,sy);
+      ctx.lineTo(ex,ey);
+      ctx.lineTo(ex-92,ey);
+      ctx.stroke();
+      ctx.font='600 9.5px "SF Mono", Menlo, ui-monospace, monospace';
+      ctx.fillStyle=colBrake;
+      ctx.textAlign='right';
+      ctx.textBaseline='bottom';
+      ctx.fillText(cTargets?`CONFLICT BRAKE || ${cTargets}`:`CONFLICT BRAKE ×${row.relByKind?.conflict||1}`,ex-2,ey-4);
+      ctx.textAlign='left';
+    }
+
+    // 7. Crisp cardinal legend whisper for Reasoning & Boundary rings (top-right / right)
+    if(rTicks>0){
+      const ra=Math.PI*0.18;
+      const rx=fx+Math.cos(ra)*(R_SHIELD+14);
+      const ry=fy+Math.sin(ra)*(R_SHIELD+14);
+      ctx.font='500 9.5px "SF Mono", Menlo, ui-monospace, monospace';
+      ctx.fillStyle=colSilver;
+      ctx.textBaseline='middle';
+      ctx.fillText(`${t('理由')} ${rTicks} · ${t('边界')} ${bCount}`,rx,ry);
+    }
+
+    ctx.restore();
+  }
+
+  // ── SMART-QUADRANT OPTICAL CALLOUT CARD (Auto-avoids active arcs & labels, glides smoothly) ──
+  if(selAlpha>0.06&&w>=360&&h>=260){
+    const cardW=Math.min(246,Math.round(w*0.34));
+    ctx.save();
+    ctx.font='600 12px -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif';
+    const qLines=wrapCanvasText(ctx,row.question||row.id,cardW-24,2);
+    const cardH=32+Math.max(1,qLines.length)*17;
+
+    // 4 quiet candidate corners inside canvas bounds
+    const padX=16,padY=14;
+    const candidates=[
+      {x:padX,y:h-cardH-padY,bias:0.0},              // Bottom-Left (preferred)
+      {x:w-cardW-padX,y:padY,bias:0.15},             // Upper-Right (2nd)
+      {x:w-cardW-padX,y:h-cardH-padY,bias:0.35},     // Bottom-Right
+      {x:padX,y:padY+12,bias:0.45},                  // Upper-Left
+    ];
+
+    // Collect active obstacle points (neighbor nodes, labels, misuse orbit, center)
+    const obstacles=[{x:fx,y:fy,r:46+lod2*56}];
+    for(const eIdx of adjIdxList){
+      const edge=ribbonModel.edges[eIdx];
+      if(!edge)continue;
+      const otherZero=edge.endpoints[0]===focusZero?edge.endpoints[1]:edge.endpoints[0];
+      const otherAnchor=ribbonModel.nodeAnchors[otherZero];
+      if(!otherAnchor)continue;
+      const op=cam.project(otherAnchor.pos);
+      obstacles.push({x:op.x,y:op.y,r:38});
+      // Midpoint of arc toward neighbor
+      const midPt=cam.project(evalRibbonCurve(edge.pts,0.5));
+      obstacles.push({x:midPt.x,y:midPt.y,r:26});
+    }
+    for(const b of placed){
+      obstacles.push({x:b.x+b.w*0.5,y:b.y+b.h*0.5,r:24});
+    }
+
+    let bestCand=candidates[0],bestScore=Infinity;
+    for(const c of candidates){
+      let score=c.bias;
+      const cx0=c.x-8,cy0=c.y-8,cx1=c.x+cardW+8,cy1=c.y+cardH+8;
+      for(const ob of obstacles){
+        const nx=clamp(ob.x,cx0,cx1),ny=clamp(ob.y,cy0,cy1);
+        const d=Math.hypot(ob.x-nx,ob.y-ny);
+        if(d<ob.r)score+=(ob.r-d)*2.2;
+      }
+      if(score<bestScore){bestScore=score;bestCand=c;}
+    }
+
+    let cx=bestCand.x,cy=bestCand.y;
+    if(cardPos){
+      if(!cardPos.init){
+        cardPos.x=cx;cardPos.y=cy;cardPos.init=true;
+      }else{
+        cardPos.x+=(cx-cardPos.x)*0.12;
+        cardPos.y+=(cy-cardPos.y)*0.12;
+      }
+      cx=cardPos.x;cy=cardPos.y;
+    }
+
+    const accentCol=hasConflict?colBrake:colBlue;
+    const anchorX=fx<(cx+cardW*0.5)?cx:(cx+cardW);
+    const anchorY=fy<(cy+cardH*0.5)?(cy+14):(cy+cardH-14);
+    const dirAng=Math.atan2(anchorY-fy,anchorX-fx);
+    const startR=lod2>0.25?(Math.min(w,h)*0.138+6):(coreR+5);
+    const sx=fx+Math.cos(dirAng)*startR;
+    const sy=fy+Math.sin(dirAng)*startR;
+    const elbowX=anchorX+(anchorX===cx?-16:16);
+    const elbowY=anchorY;
+
+    // Delicate 45-degree optical leader hairline to central locus
+    ctx.globalAlpha=selAlpha*0.52;
+    ctx.strokeStyle=accentCol;
+    ctx.lineWidth=0.9;
+    ctx.beginPath();
+    ctx.moveTo(sx,sy);
+    ctx.lineTo(elbowX,elbowY);
+    ctx.lineTo(anchorX,anchorY);
+    ctx.stroke();
+    ctx.fillStyle=accentCol;
+    ctx.beginPath();
+    ctx.arc(sx,sy,2.0,0,Math.PI*2);
+    ctx.fill();
+
+    // Frosted minimal glass card
+    ctx.globalAlpha=selAlpha*0.96;
+    drawRoundedPath(ctx,cx,cy,cardW,cardH,6);
+    ctx.fillStyle=isDark?'rgba(10, 16, 28, 0.74)':'rgba(250, 249, 246, 0.86)';
+    ctx.fill();
+    ctx.strokeStyle=isDark
+      ?(hasConflict?'rgba(255, 122, 69, 0.42)':'rgba(110, 168, 255, 0.34)')
+      :(hasConflict?'rgba(232, 93, 38, 0.38)':'rgba(15, 56, 196, 0.28)');
+    ctx.lineWidth=1.0;
+    ctx.stroke();
+
+    // Crisp 2px left accent bar
+    ctx.fillStyle=accentCol;
+    ctx.fillRect(cx+1,cy+8,2,cardH-16);
+
+    // Kicker row: #17 · 关联 5 (or conflict badge)
+    ctx.font='600 9.5px "SF Mono", Menlo, ui-monospace, monospace';
+    ctx.fillStyle=accentCol;
+    ctx.textAlign='left';
+    ctx.textBaseline='top';
+    const kicker=hasConflict
+      ?`#${pad2(row.idx)}  ·  ${t('关联')} ${row.deg}  ·  ${t('分歧')} ×${conflicts.length||(row.relByKind?.conflict||1)}`
+      :`#${pad2(row.idx)}  ·  ${t('关联')} ${row.deg}  ·  ${t('理由')} ${row.reasonCount}`;
+    ctx.fillText(kicker,cx+12,cy+9);
+
+    // Issue question (1-2 crisp lines)
+    ctx.font='600 12px -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif';
+    ctx.fillStyle=ink;
+    for(let li=0;li<qLines.length;li++){
+      ctx.fillText(qLines[li],cx+12,cy+25+li*17);
+    }
+    ctx.restore();
+  }
+
+  // Full issue details already sit at top-left in the left panel; keep the 3D stage ultra-clean.
+  ctx.restore();
 }
 
 export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudgment}={}){
@@ -4164,6 +4903,7 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
   if(!stage)return {updateSnapshot(){},updateTheme(){},setFullscreen(){},hydrationQueue:()=>[],dispose(){}};
 
   let disposed=false,rafId=0;
+  sharedGlMounts++;
   let {asset,snap,whole,cachedJudgments}=initialData;
   let model=buildSpecimenModel(asset,snap,whole,cachedJudgments);
   let scene=buildTopologyScene(model);
@@ -4184,21 +4924,28 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
   const hoverReadout=stage.querySelector('#specimenHoverReadout');
   const ac=new AbortController();
   const {signal}=ac;
-  const glEngine=getSharedWebGLHelixEngine();
-  const useWebGL=Boolean(glEngine);
+  const isWebGLActive=()=>!glDisabledForSession&&Boolean(getSharedWebGLHelixEngine()?.isReady?.());
 
-  const reducedMotion=typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reducedMotionQuery=typeof matchMedia==='function'?matchMedia('(prefers-reduced-motion: reduce)'):null;
+  let reducedMotion=Boolean(reducedMotionQuery?.matches);
   const animateArrival=initialData.animateArrival!==false&&!reducedMotion&&typeof requestAnimationFrame==='function'&&!!helixCanvas?.isConnected;
   const nowMs=()=>typeof performance!=='undefined'?performance.now():Date.now();
-  const idleVelY=useWebGL?0.0018:0.0032;
+  const getIdleVelY=()=>isWebGLActive()?0.0018:0.0032;
+  let lastInteractionMs=nowMs();
+  let lastPaintMs=0;
   const anim={
-    rotY:useWebGL?ribbonModel.initialYaw:(scene.initialRotY??0.68),
+    rotY:isWebGLActive()?ribbonModel.initialYaw:(scene.initialRotY??0.68),
     tiltX:0.04,
-    velY:idleVelY,
+    velY:getIdleVelY(),
     targetRotY:null,
     targetTiltX:0.04,
     focusMix:0,
+    lockDim:0,
     focusWeights:new Float32Array(Math.max(128,model.n+4)).fill(1.0),
+    zoomMult:1.0,
+    targetZoomMult:1.0,
+    focusTarget:[0,0,0],
+    cardPos:{x:16,y:16,init:false},
     dragging:false,
     lastX:0,
     lastY:0,
@@ -4207,7 +4954,7 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
     lastHits:[],
     startMs:nowMs()
   };
-  const idleHint=()=>`${modeHintText(model)} · ${t('拖拽旋转 · 滑过条纹、波形或基因条带预览，点击锁定')}`;
+  const idleHint=()=>t('拖拽旋转 · 捏合/滚轮缩放 · 滑过左侧条纹预览，点击锁定');
   const activeLocusIdx=()=>hoverBarIdx??lockedIdx;
   const dprVal=()=>Math.min(typeof window!=='undefined'?window.devicePixelRatio||1:1,2);
 
@@ -4273,7 +5020,7 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
   }
 
   function rotateToLocus(idx){
-    if(useWebGL){
+    if(isWebGLActive()){
       const anchor=ribbonModel.nodeAnchors[idx-1];
       if(!anchor)return;
       const pos=anchor.pos;
@@ -4294,8 +5041,10 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
     if(!hoverReadout)return;
     const locus=activeLocusIdx();
     if(locus&&model.rows[locus-1]){
-      const base=locusTelemetryText(model.rows[locus-1],model.n);
-      hoverReadout.textContent=(lockedIdx!==null&&locus===lockedIdx)?`${base} · ${t('已锁定 · Esc 返回全局')}`:base;
+      const tag=`#${pad2(locus)}`;
+      hoverReadout.textContent=(lockedIdx!==null&&locus===lockedIdx)
+        ?t('已锁定 {tag} · 捏合/滚轮缩放微距 · Esc 或点空白返回全局',{tag})
+        :t('预览 {tag} · 点击锁定焦点 · 捏合/滚轮可缩放',{tag});
     }else{
       hoverReadout.textContent=idleHint();
     }
@@ -4363,6 +5112,10 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
     const theme=(typeof document!=='undefined'&&document.documentElement?.dataset?.theme==='dark')?'dark':'light';
     const nowSec=reducedMotion?0:elapsed*0.001;
 
+    const arrivalRatio=animateArrival
+      ?(revealAt===null?0.78*clamp(elapsed/Math.max(1,HELIX_SKETCH_MS),0,1):0.78+0.22*clamp((now-revealAt)/Math.max(1,HELIX_REVEAL_MS),0,1))
+      :1.0;
+
     const activeEngine=getSharedWebGLHelixEngine();
     if(activeEngine){
       const styleId=resolveActiveViewStyle(theme);
@@ -4371,13 +5124,20 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
       paintBackdrop(activeEngine,styleId,stageMetrics,dpr,{force:forceBackdrop});
       const focusOne=activeLocusIdx();
       const focusZero=focusOne?focusOne-1:-1;
+      const lockedZero=lockedIdx!==null?lockedIdx-1:-1;
+      const effectiveLockDim=reducedMotion?(lockedIdx!==null?1.0:0.0):anim.lockDim;
       const hoverZero=(!anim.dragging&&anim.hoverIdx)?anim.hoverIdx-1:-1;
-      const idleBreathe=(!reducedMotion&&!anim.dragging&&focusZero<0&&activeChapterId===0)?Math.sin(nowSec*0.62)*0.020:0;
-      const cam=makeRibbonCamera(anim.rotY,anim.tiltX+idleBreathe,zoomFactor,w,h);
-      const hits=activeEngine.renderScene(ctx,styleId,ribbonModel,cam,stageMetrics,dpr,nowSec,focusZero,hoverZero,activeChapterId);
+      const idleBreathe=(!reducedMotion&&!anim.dragging&&focusZero<0&&activeChapterId===0&&anim.zoomMult<=1.06)?Math.sin(nowSec*0.62)*0.020:0;
+      const cam=makeRibbonCamera(anim.rotY,anim.tiltX+idleBreathe,zoomFactor*anim.zoomMult,w,h,anim.focusTarget);
+      const hits=activeEngine.renderScene(ctx,styleId,ribbonModel,cam,stageMetrics,dpr,nowSec,focusZero,hoverZero,activeChapterId,reducedMotion?1.0:arrivalRatio,effectiveLockDim);
       if(hits!==null){
+        if(focusZero>=0&&effectiveLockDim>0.04){
+          drawSemanticLodOverlay(ctx,w,h,dpr,theme,model,ribbonModel,cam,focusZero,anim.zoomMult,nowSec,effectiveLockDim,anim.cardPos);
+        }else{
+          anim.cardPos.init=false;
+        }
         anim.lastHits=hits;
-        arrivalScene=null;
+        if(arrivalRatio>=1.0)arrivalScene=null;
         return;
       }
     }
@@ -4402,7 +5162,7 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
     if(arrival===1)arrivalScene=null;
   }
 
-  function paintChromatogram(){
+  function paintChromatogram({revealRatio=1}={}){
     if(disposed||!chromCanvas||!chromCanvas.isConnected||!model.n)return;
     const rect=chromCanvas.getBoundingClientRect();
     const w=Math.max(160,Math.round(rect.width||300));
@@ -4413,8 +5173,14 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
     }
     const ctx=chromCanvas.getContext?.('2d');
     if(!ctx)return;
+    ctx.save();
     ctx.setTransform(dpr,0,0,dpr,0,0);
     ctx.clearRect(0,0,w,h);
+    if(revealRatio<1){
+      ctx.beginPath();
+      ctx.rect(0,0,Math.max(8,w*clamp(revealRatio,0,1)),h);
+      ctx.clip();
+    }
 
     const pal=readPalette();
     const padX=8,padY=9,uw=w-padX*2,uh=h-padY*2;
@@ -4480,9 +5246,12 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
       ctx.fillStyle=pal.ink;ctx.beginPath();ctx.arc(fx,yGuards(r),2.8,0,Math.PI*2);ctx.fill();
       ctx.fillStyle=pal.orange;ctx.beginPath();ctx.arc(fx,yGrounds(r),3.5,0,Math.PI*2);ctx.fill();
     }
+    ctx.restore();
   }
 
   let lastPlateHtml='';
+  let lastSpecStructureKey='';
+  let lastFocusedCellIdx=null;
   function applySelectionDOM({paint=true}={}){
     if(disposed)return;
     const focusIdx=activeLocusIdx();
@@ -4492,9 +5261,53 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
     stage.classList?.toggle?.('has-focus-locus',Boolean(focusIdx));
 
     const specWrap=stage.querySelector('[data-specimen-spectrum]');
+    const specStructureKey=`${model.assetIdLabel}:${model.n}:${activeChapterId}:${overviewPending}:${model.decodedCount}`;
     if(specWrap){
       specWrap.setAttribute?.('aria-busy',String(overviewPending));
-      specWrap.innerHTML=spectrumInnerHTML(model,{activeChapterId,focusedIdx:focusIdx,pending:overviewPending});
+      if(lastSpecStructureKey!==specStructureKey||!specWrap.querySelector?.('.specimen-bands-rack')){
+        lastSpecStructureKey=specStructureKey;
+        specWrap.innerHTML=spectrumInnerHTML(model,{activeChapterId,focusedIdx:focusIdx,pending:overviewPending});
+        lastFocusedCellIdx=focusIdx;
+      }else{
+        specWrap.querySelector('.specimen-bands-rack')?.classList?.toggle?.('has-focus',Boolean(focusIdx));
+        if(lastFocusedCellIdx&&lastFocusedCellIdx!==focusIdx){
+          for(const el of specWrap.querySelectorAll(`.specimen-band-cell[data-row-idx="${lastFocusedCellIdx}"]`)){
+            el.classList.remove('is-focused');
+          }
+        }
+        if(focusIdx&&lastFocusedCellIdx!==focusIdx){
+          for(const el of specWrap.querySelectorAll(`.specimen-band-cell[data-row-idx="${focusIdx}"]`)){
+            el.classList.add('is-focused');
+          }
+        }
+        lastFocusedCellIdx=focusIdx;
+        const probe=specWrap.querySelector('[data-specimen-band-probe]');
+        if(probe){
+          if(focusIdx&&model.n>0){
+            probe.style.top=(((focusIdx-0.5)/model.n)*100).toFixed(3)+'%';
+            probe.hidden=false;
+          }else{
+            probe.hidden=true;
+          }
+        }
+        const callouts=buildTraitCallouts(model,{activeChapterId,focusedIdx:focusIdx});
+        callouts.forEach((c,i)=>{
+          const rowEl=specWrap.querySelector(`[data-specimen-callout="${i}"]`);
+          if(!rowEl)return;
+          rowEl.classList.toggle('is-focus-row',Boolean(c.isFocus));
+          const head=rowEl.querySelector('.specimen-trait-head');
+          if(head){
+            head.innerHTML=`<span class="specimen-mono specimen-trait-kicker">${E(c.kicker)}</span>`
+              +(c.isFocus
+                ?`<span class="specimen-trait-badge"><i class="specimen-trait-dot ${c.focusTone}" aria-hidden="true"></i>${E(c.focusTag)}</span>`
+                :`<i class="specimen-trait-dot ${overviewPending?'is-pending':c.domTone}" aria-hidden="true"></i>`);
+          }
+          const mainEl=rowEl.querySelector('.specimen-trait-main');
+          if(mainEl)mainEl.textContent=overviewPending?'—':c.main;
+          const subEl=rowEl.querySelector('.specimen-trait-sub');
+          if(subEl)subEl.textContent=overviewPending?'—':c.sub;
+        });
+      }
     }
     const overviewStatus=stage.querySelector('[data-specimen-overview-status]');
     if(overviewStatus){
@@ -4537,6 +5350,8 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
         ?`${t('全局')} / ${pad2(model.chapters.length)}`
         :`${pad2(activeChapterId)} / ${pad2(model.chapters.length)}`;
     }
+    const topbarStats=stage.querySelector('[data-specimen-topbar-stats]');
+    if(topbarStats)topbarStats.textContent=topbarStatsText(model);
     const plateStack=stage.querySelector('#specimenPlateStack');
     if(plateStack){
       const nextPlateHtml=plateStackInnerHTML(model);
@@ -4552,6 +5367,11 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
   }
 
   function focusLocus(idx,{lock=false,forceSelect=false}={}){
+    if(!lock){
+      applyHoverFocus(idx);
+      return;
+    }
+    noteUserInteraction();
     const row=idx?model.rows[idx-1]:null;
     if(lock){
       const togglingOff=!forceSelect&&lockedIdx===idx&&idx!=null;
@@ -4571,19 +5391,39 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
     if(activeRow&&(!activeRow.decoded||!activeRow.statementLead))onInspectJudgment?.(activeRow.id);
     applySelectionDOM();
   }
+  function applyHoverFocus(idx){
+    const row=idx?model.rows[idx-1]:null;
+    const nextHover=row?.idx||null;
+    if(hoverBarIdx===nextHover)return;
+    noteUserInteraction();
+    hoverBarIdx=nextHover;
+    const effectiveIdx=activeLocusIdx();
+    if(effectiveIdx){
+      rotateToLocus(effectiveIdx);
+    }else if(activeChapterId===0){
+      anim.targetRotY=null;
+      anim.targetTiltX=0.04;
+    }
+    const activeRow=effectiveIdx?model.rows[effectiveIdx-1]:null;
+    if(activeRow&&(!activeRow.decoded||!activeRow.statementLead))onInspectJudgment?.(activeRow.id);
+    applySelectionDOM();
+  }
 
   function clearLockedLocus(){
     if(lockedIdx===null&&hoverBarIdx===null)return;
+    noteUserInteraction();
     lockedIdx=null;
     hoverBarIdx=null;
     if(activeChapterId===0){
       anim.targetRotY=null;
       anim.targetTiltX=0.04;
     }
+    anim.targetZoomMult=1.0;
     applySelectionDOM();
   }
 
   function setChapter(nextId){
+    noteUserInteraction();
     const validIds=new Set([0,...model.chapters.map(c=>c.id)]);
     activeChapterId=validIds.has(nextId)?nextId:0;
     hoverBarIdx=null;
@@ -4697,6 +5537,7 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
     let barDragged=false;
     let suppressedHoverIdx=null;
     barcodeEl.addEventListener('pointerdown',event=>{
+      noteUserInteraction();
       if(!model.n||(event.button!==undefined&&event.button!==0))return;
       const idx=barIdxFromPointer(event);
       if(!idx)return;
@@ -4710,6 +5551,7 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
       if(!barWasLocked)focusLocus(idx,{lock:true,forceSelect:true});
     },{signal});
     barcodeEl.addEventListener('pointermove',event=>{
+      noteUserInteraction();
       if(!model.n)return;
       const idx=barIdxFromPointer(event);
       if(!idx)return;
@@ -4762,10 +5604,12 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
       return best;
     };
     helixCanvas.addEventListener('pointerdown',event=>{
+      noteUserInteraction();
       anim.dragging=true;anim.targetRotY=null;anim.lastX=event.clientX;anim.lastY=event.clientY;anim.dragMoved=0;
       helixCanvas.setPointerCapture?.(event.pointerId);
     },{signal});
     helixCanvas.addEventListener('pointermove',event=>{
+      noteUserInteraction();
       if(anim.dragging){
         const dx=event.clientX-anim.lastX,dy=event.clientY-anim.lastY;
         anim.rotY+=dx*0.0085;
@@ -4789,6 +5633,44 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
       const row=locus?model.rows[locus-1]:null;
       if(row?.id)openJudgmentFromStage(row.id);
     },{signal});
+    const applyZoomDelta=(nextRaw,zoomingOut)=>{
+      const maxZ=lockedIdx!==null?2.15:1.85;
+      const clamped=clamp(nextRaw,1.0,maxZ);
+      anim.targetZoomMult=(zoomingOut&&clamped<1.02)?1.0:clamped;
+      syncAnimationLoop();
+      paintHelix();
+    };
+    helixCanvas.addEventListener('wheel',event=>{
+      noteUserInteraction();
+      if(!isWebGLActive()||!model.n)return;
+      event.preventDefault();
+      const dy=Number(event.deltaY)||0;
+      if(dy===0)return;
+      // Trackpad pinch emits ctrlKey=true with small deltaY; normal trackpad scroll also uses small deltaY.
+      const gain=event.ctrlKey?0.014:0.0042;
+      const factor=Math.exp(-clamp(dy,-160,160)*gain);
+      applyZoomDelta(anim.targetZoomMult*factor,dy>0);
+    },{passive:false,signal});
+    let gestureBaseZoom=1.0;
+    helixCanvas.addEventListener('gesturestart',event=>{
+      noteUserInteraction();
+      if(!isWebGLActive()||!model.n)return;
+      event.preventDefault();
+      gestureBaseZoom=anim.targetZoomMult;
+    },{passive:false,signal});
+    helixCanvas.addEventListener('gesturechange',event=>{
+      noteUserInteraction();
+      if(!isWebGLActive()||!model.n)return;
+      event.preventDefault();
+      const sc=Number(event.scale);
+      if(!Number.isFinite(sc)||sc<=0)return;
+      applyZoomDelta(gestureBaseZoom*sc,sc<1.0);
+    },{passive:false,signal});
+    helixCanvas.addEventListener('gestureend',event=>{
+      noteUserInteraction();
+      if(!isWebGLActive()||!model.n)return;
+      event.preventDefault();
+    },{passive:false,signal});
     const endDrag=event=>{
       const wasClick=anim.dragging&&anim.dragMoved<5;
       anim.dragging=false;
@@ -4831,6 +5713,7 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
     let hoverFromChrom=false;
     let lastChromPointerMs=0;
     chromCanvas.addEventListener('pointerdown',event=>{
+      noteUserInteraction();
       if(!model.n||(event.button!==undefined&&event.button!==0))return;
       const idx=locusFromChromX(event.clientX);
       chromScrubbing=true;
@@ -4844,6 +5727,7 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
       if(!chromWasLocked)focusLocus(idx,{lock:true,forceSelect:true});
     },{signal});
     chromCanvas.addEventListener('pointermove',event=>{
+      noteUserInteraction();
       if(!model.n)return;
       const idx=locusFromChromX(event.clientX);
       if(chromScrubbing){
@@ -4905,6 +5789,7 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
     let suppressedBandHoverIdx=null;
     let hoverFromBands=false;
     spectrumEl.addEventListener('pointerdown',event=>{
+      noteUserInteraction();
       if(!model.n||(event.button!==undefined&&event.button!==0))return;
       const rect=getBandsRect();
       if(!rect||!isInsideBands(event,rect))return;
@@ -4919,6 +5804,7 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
       if(!bandWasLocked)focusLocus(idx,{lock:true,forceSelect:true});
     },{signal});
     spectrumEl.addEventListener('pointermove',event=>{
+      noteUserInteraction();
       if(!model.n)return;
       const rect=getBandsRect();
       if(!rect)return;
@@ -4965,7 +5851,7 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
     },{signal});
   }
 
-  let ro=null,mo=null;
+  let ro=null,mo=null,dialogMo=null,chromRevealedOnce=!animateArrival;
   if(typeof ResizeObserver==='function'){
     ro=new ResizeObserver(()=>{if(!disposed){paintHelix({forceBackdrop:true});paintChromatogram();}});
     ro.observe(stage);
@@ -4978,18 +5864,72 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
     ?onSettingsChange(()=>{if(!disposed){paintChromatogram();paintHelix({forceBackdrop:true});}})
     :null;
 
+  function noteUserInteraction(){
+    lastInteractionMs=nowMs();
+    if(typeof syncAnimationLoop==='function')syncAnimationLoop();
+  }
+
+  function canRunAnimationLoop(){
+    if(disposed||reducedMotion||!helixCanvas?.isConnected)return false;
+    if(typeof document!=='undefined'){
+      if(document.hidden)return false;
+      if(typeof document.hasFocus==='function'&&!document.hasFocus())return false;
+      if(document.querySelector?.('dialog[open]'))return false;
+    }
+    return true;
+  }
+
+  function syncAnimationLoop(){
+    if(canRunAnimationLoop()){
+      if(!rafId&&typeof requestAnimationFrame==='function'){
+        rafId=requestAnimationFrame(tick);
+      }
+      return;
+    }
+    if(rafId&&typeof cancelAnimationFrame==='function'){
+      cancelAnimationFrame(rafId);
+    }
+    rafId=0;
+  }
+
   function tick(){
-    if(disposed)return;
+    rafId=0;
+    if(!canRunAnimationLoop())return;
+    const now=nowMs();
+    const isActive=anim.dragging||(now-lastInteractionMs)<IDLE_AFTER_MS||(animateArrival&&revealAt===null);
+    const minInterval=isActive?ACTIVE_FRAME_INTERVAL_MS:IDLE_FRAME_INTERVAL_MS;
+    if(lastPaintMs>0&&(now-lastPaintMs)<minInterval-0.5){
+      if(canRunAnimationLoop()&&typeof requestAnimationFrame==='function'){
+        rafId=requestAnimationFrame(tick);
+      }
+      return;
+    }
+    const dtScale=lastPaintMs>0?clamp((now-lastPaintMs)/ACTIVE_FRAME_INTERVAL_MS,0.5,4.0):1.0;
+    lastPaintMs=now;
     ensureFocusWeightsSize();
     const fIdx=activeLocusIdx();
     const targetMix=fIdx!==null?1:0;
     anim.focusMix+=(targetMix-anim.focusMix)*0.16;
     if(Math.abs(targetMix-anim.focusMix)<0.002)anim.focusMix=targetMix;
+    const targetLockDim=lockedIdx!==null?1:0;
+    anim.lockDim+=(targetLockDim-anim.lockDim)*0.14;
+    if(Math.abs(targetLockDim-anim.lockDim)<0.002)anim.lockDim=targetLockDim;
+    anim.zoomMult+=(anim.targetZoomMult-anim.zoomMult)*0.16;
+    if(Math.abs(anim.targetZoomMult-anim.zoomMult)<0.002)anim.zoomMult=anim.targetZoomMult;
+    const zBlend=clamp((anim.zoomMult-1.0)/1.15,0,1);
+    const fAnchor=(fIdx!==null&&ribbonModel.nodeAnchors[fIdx-1])?ribbonModel.nodeAnchors[fIdx-1].pos:null;
+    const ttx=fAnchor?fAnchor[0]*zBlend:0;
+    const tty=fAnchor?fAnchor[1]*zBlend:0;
+    const ttz=fAnchor?fAnchor[2]*zBlend:0;
+    anim.focusTarget[0]+=(ttx-anim.focusTarget[0])*0.18;
+    anim.focusTarget[1]+=(tty-anim.focusTarget[1])*0.18;
+    anim.focusTarget[2]+=(ttz-anim.focusTarget[2])*0.18;
     for(let idx=1;idx<=model.n;idx++){
       const tgt=targetWeightFor(idx);
       anim.focusWeights[idx]+=(tgt-anim.focusWeights[idx])*0.16;
     }
     if(!anim.dragging){
+      const curIdleVelY=getIdleVelY();
       if(anim.targetRotY!==null){
         const diff=Math.atan2(Math.sin(anim.targetRotY-anim.rotY),Math.cos(anim.targetRotY-anim.rotY));
         anim.rotY+=diff*0.16;
@@ -4998,22 +5938,53 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
           anim.targetRotY=null;
         }
       }else if(fIdx===null&&activeChapterId===0){
-        anim.rotY+=anim.velY;
-        anim.velY=anim.velY*0.94+idleVelY*0.06;
+        anim.rotY+=anim.velY*dtScale;
+        anim.velY=anim.velY*0.94+curIdleVelY*0.06;
         anim.tiltX+=(0.04-anim.tiltX)*0.05;
       }
     }
+    const elapsed=Math.max(0,now-anim.startMs);
+    if(animateArrival&&!chromRevealedOnce){
+      const sweep=clamp(elapsed/Math.max(1,HELIX_SKETCH_MS),0,1);
+      paintChromatogram({revealRatio:sweep<1?1-Math.pow(1-sweep,3):1});
+      if(sweep>=1)chromRevealedOnce=true;
+    }
     paintHelix();
-    if(typeof requestAnimationFrame==='function'&&helixCanvas?.isConnected){
+    if(canRunAnimationLoop()&&typeof requestAnimationFrame==='function'){
       rafId=requestAnimationFrame(tick);
     }
   }
 
-  paintChromatogram();
-  paintHelix({forceBackdrop:true});
-  if(!reducedMotion&&typeof requestAnimationFrame==='function'&&helixCanvas?.isConnected){
-    rafId=requestAnimationFrame(tick);
+  if(typeof document!=='undefined'&&typeof document.addEventListener==='function'){
+    document.addEventListener('visibilitychange',syncAnimationLoop,{signal});
   }
+  if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){
+    window.addEventListener('blur',syncAnimationLoop,{signal});
+    window.addEventListener('focus',()=>{
+      noteUserInteraction();
+      if(!disposed){paintChromatogram();paintHelix();}
+      syncAnimationLoop();
+    },{signal});
+  }
+  if(typeof MutationObserver==='function'&&typeof document!=='undefined'&&document.body){
+    dialogMo=new MutationObserver(syncAnimationLoop);
+    dialogMo.observe(document.body,{subtree:true,attributes:true,attributeFilter:['open'],childList:true});
+  }
+  if(reducedMotionQuery&&typeof reducedMotionQuery.addEventListener==='function'){
+    reducedMotionQuery.addEventListener('change',()=>{
+      reducedMotion=Boolean(reducedMotionQuery.matches);
+      if(reducedMotion){
+        snapSpotlightWeights();
+        paintChromatogram();
+        paintHelix({forceBackdrop:true});
+      }
+      syncAnimationLoop();
+    },{signal});
+  }
+
+  paintChromatogram({revealRatio:animateArrival?0.12:1});
+  paintHelix({forceBackdrop:true});
+  syncAnimationLoop();
 
   function updateSnapshot(next,{paint=true}={}){
     if(disposed)return;
@@ -5032,10 +6003,13 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
     ribbonModel=buildRibbonModel(model);
     if(isNewAsset){
       currentAssetId=nextAssetId;
-      anim.rotY=useWebGL?ribbonModel.initialYaw:(scene.initialRotY??0.68);
+      anim.rotY=isWebGLActive()?ribbonModel.initialYaw:(scene.initialRotY??0.68);
       anim.targetRotY=null;
       anim.tiltX=0.04;
       anim.targetTiltX=0.04;
+      anim.zoomMult=1.0;
+      anim.targetZoomMult=1.0;
+      anim.focusTarget=[0,0,0];
     }
     ensureFocusWeightsSize();
     if(reducedMotion)snapSpotlightWeights();
@@ -5062,6 +6036,24 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
     },
     updateSnapshot,
     setFullscreen,
+    setZoom(mult,locusIdx=null){
+      if(disposed)return;
+      noteUserInteraction();
+      const z=clamp(Number(mult)||1.0,1.0,2.15);
+      if(locusIdx!=null)focusLocus(locusIdx,{lock:true,forceSelect:true});
+      else if(z>1.18&&activeLocusIdx()===null)focusLocus(model.rows.find(r=>r.isHub)?.idx||1,{lock:true,forceSelect:true});
+      anim.targetZoomMult=z;
+      if(reducedMotion){
+        anim.zoomMult=z;
+        const fIdx=activeLocusIdx();
+        const zBlend=clamp((z-1.0)/1.15,0,1);
+        const fAnchor=(fIdx!==null&&ribbonModel.nodeAnchors[fIdx-1])?ribbonModel.nodeAnchors[fIdx-1].pos:null;
+        anim.focusTarget=fAnchor?[fAnchor[0]*zBlend,fAnchor[1]*zBlend,fAnchor[2]*zBlend]:[0,0,0];
+      }
+      syncAnimationLoop();
+      paintHelix();
+    },
+    getZoom(){return {zoomMult:anim.zoomMult,targetZoomMult:anim.targetZoomMult,focusedIdx:activeLocusIdx()};},
     updateTheme(){
       if(disposed)return;
       paintChromatogram();
@@ -5078,8 +6070,17 @@ export function mountSpecimenView(root,initialData,{onInspectJudgment,onOpenJudg
       rafId=0;
       ro?.disconnect();ro=null;
       mo?.disconnect();mo=null;
+      dialogMo?.disconnect();dialogMo=null;
       unsubSettings?.();
       ac.abort();
+      sharedGlMounts=Math.max(0,sharedGlMounts-1);
+      if(sharedGlMounts===0&&typeof setTimeout==='function'){
+        sharedGlIdleTimer=setTimeout(()=>{
+          sharedGlIdleTimer=0;
+          if(sharedGlMounts===0)releaseSpecimenResources();
+        },PREWARM_IDLE_RELEASE_MS);
+        sharedGlIdleTimer.unref?.();
+      }
     }
   };
 }
