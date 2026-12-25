@@ -16,7 +16,7 @@ export async function startPublicReadWorker(urlOrWorker){
     for(const finish of pending.values())finish(unavailable());
   }
   const policy=await new Promise((resolve,reject)=>{
-    const timeout=setTimeout(()=>fail(),2000);
+    const timeout=setTimeout(()=>fail(),8000);
     function fail(){
       stop();
       clearTimeout(timeout);
@@ -29,7 +29,7 @@ export async function startPublicReadWorker(urlOrWorker){
       pending.get(data.id)?.(data.result);
     });
   });
-  function request(method,args,{signal,...options}={}){
+  function request(method,args,{signal,transfer=[],...options}={}){
     if(signal?.aborted)return Promise.resolve({status:'cancelled'});
     if(stopped)return Promise.resolve(unavailable());
     const id=++serial;
@@ -41,7 +41,7 @@ export async function startPublicReadWorker(urlOrWorker){
         resolve(result);
       });
       signal?.addEventListener('abort',cancel,{once:true});
-      try{worker.postMessage({id,method,args,options});}
+      try{worker.postMessage({id,method,args,options},transfer);}
       catch{pending.get(id)(unavailable());}
     });
   }

@@ -15,10 +15,16 @@ export function questionNavigation(
   catalog: CatalogEntryView[],
   selectedId: string | null,
   input?: string,
+  options?: {
+    brakesOnly?: boolean;
+    brakeIds?: Set<string> | null;
+    searchableTextById?: Map<string, string> | null;
+  },
 ): {
   searchable: boolean;
   query: string;
   filtering: boolean;
+  brakesOnly: boolean;
   rows: Array<{ issue: CatalogEntryView; index: number }>;
   selectedIndex: number;
   focusId: string | undefined;

@@ -434,7 +434,7 @@ function judgmentExceptionView(item,value,ctx,boundaryItems) {
     data:copy(item),
   };
 }
-function projectJudgment(node,ctx,{includeNodes=true}={}) {
+function projectJudgment(node,ctx,{includeNodes=true,searchOnly=false}={}) {
   const value = node.value,nodes = ctx.nodes,method = value.method,components = componentsOf(node);
   const qualifications = rows(value.core_expression?.qualification_refs),conditionIds = new Set(qualifications.filter(ref => ref.kind === 'condition').map(ref => ref.id));
   const conditionNodes = byRole(nodes,'condition').filter(item => conditionIds.has(item.value.id) || (item.value.owner_ref?.kind === 'judgment' && item.value.owner_ref.id === value.id));
@@ -442,6 +442,15 @@ function projectJudgment(node,ctx,{includeNodes=true}={}) {
   const conditions = conditionNodes.map(conditionView);
   const reasonIds = new Set(rows(value.reason_refs).map(refId)),materialIds = new Set(rows(value.material_refs).map(refId)),componentIds = new Set(components.map(component => component.id));
   const reasonNodes = byRole(nodes,'reason').filter(item => reasonIds.has(item.value.id) || item.value.judgment_ref === value.id);
+  if(searchOnly) {
+    const {statement} = coreExpressionText(value);
+    return {id:value.id,question:value.focus,statement,conditions,
+      reasons:reasonNodes.map(item => ({statement:item.value.statement})),
+      scope:{refinement:supplied(value.scope,scopeTree)},boundaries:declaration(value.boundaries),
+      exceptions:declaration(value.exceptions),misuse:declaration(value.misuse),components,
+      result:value.result ? semanticValue(value.result.value) : null,
+      resultRepeatsStatement:value.result?.value?.kind === 'text' && value.result.value.value === statement};
+  }
   for(const reason of reasonNodes) reasonIds.add(reason.value.id);
   const materialNodes = byRole(nodes,'material').filter(item => materialIds.has(item.value.id) || rows(item.value.applies_to?.judgment_refs).includes(value.id));
   for(const material of materialNodes) materialIds.add(material.value.id);
@@ -499,6 +508,13 @@ function projectJudgment(node,ctx,{includeNodes=true}={}) {
     runtime:ctx.asset.runtime,budget:copy(ctx.envelope.budget),coordinates:coordinates(ctx.envelope),
     data:{judgment:copy(value),methodInterpretation:copy(node.method_interpretation),...(includeNodes ? {nodes:copy(nodes)} : {}),states:copy(ctx.envelope.states)},
   };
+}
+export function searchJudgmentViews(envelope,asset) {
+  const ctx = context(envelope,asset);
+  return rows(envelope.content?.selected?.judgment_ids).flatMap(id => {
+    const node = byRole(ctx.nodes,'judgment').find(item => item.value.id === id);
+    return node ? [projectJudgment(node,ctx,{searchOnly:true})] : [];
+  });
 }
 export function judgmentView(envelope,asset) {
   const ctx = context(envelope,asset),selected = rows(envelope.content?.selected?.judgment_ids);

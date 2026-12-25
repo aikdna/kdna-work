@@ -17,6 +17,12 @@ export function unlockMessage(code?: string | null): string;
 export function protectedReadMessage(code?: string | null): string;
 export function inspectAsset(params?: { assetBytes?: Uint8Array }): Promise<UnlockInspection | null>;
 export function isProtectedContainer(params?: { assetBytes?: Uint8Array }): Promise<boolean>;
+export function isNonTypableDeviceSlot(
+  slotEntry: string | { slot?: string; kdf_profile?: string; kdf?: string } | null | undefined,
+): boolean;
+export function selectDefaultUnlockSlotIndex(
+  slots: Array<{ slot?: string; kdf_profile?: string; kdf?: string }> | null | undefined,
+): number;
 export function unlockAsset(params?: {
   assetBytes?: Uint8Array;
   password?: string;

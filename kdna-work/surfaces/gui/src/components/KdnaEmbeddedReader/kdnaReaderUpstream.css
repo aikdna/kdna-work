@@ -1,10 +1,10 @@
-/* Auto-generated from KDNA Reader 0.3.7 pure reading stylesheets (Apache-2.0).
- * Regenerate via: node scripts/sync_reader_core.mjs --source-dir <reader-dir> --release 0.3.7
+/* Auto-generated from KDNA Reader 0.4.0 pure reading stylesheets (Apache-2.0).
+ * Regenerate via: node scripts/sync_reader_core.mjs --source-dir <reader-dir> --release 0.4.0
  * Every rule is deterministically scoped under .kdna-reader-surface (and .kdna-view-style-settings
  * for the standalone view-style swatch selector) with F-21 font-tier normalization (11px micro / 12px+ caption).
  */
 /* === Reader Base Reading Rules (styles.css) === */
-.kdna-reader-surface .asset-intro { min-height: 258px; display: grid; grid-template-columns: minmax(0px, 1fr) minmax(310px, 380px); gap: clamp(42px, 6vw, 88px); align-items: center; padding: 0px 0px 24px; }
+.kdna-reader-surface .asset-intro { min-height: 156px; display: grid; grid-template-columns: minmax(0px, 1fr) minmax(310px, 380px); gap: clamp(28px, 4vw, 60px); align-items: center; padding: 0px 0px 16px; }
 .kdna-reader-surface .asset-identity { min-width: 0px; }
 .kdna-reader-surface .asset-type { margin: 0px 0px 10px; color: var(--accent); font-size: 11px; font-weight: 700; line-height: 16px; letter-spacing: 0.12em; }
 .kdna-reader-surface .asset-intro h1, .kdna-reader-surface .library-intro h1 { margin: 0px; font-family: inherit; font-size: clamp(29px, 3vw, 44px); font-weight: 600; line-height: 1.2; letter-spacing: -0.035em; }
@@ -429,6 +429,18 @@
 .kdna-reader-surface .reading-stage .branch-heading .judgment-info-popover p + p { margin-top: 10px; }
 .kdna-reader-surface .reading-stage .problem-heading { margin-bottom: 16px; }
 .kdna-reader-surface .reading-stage .problem-heading .stage-title { margin: 0; color: var(--muted); font-size: 14px; font-weight: 500; }
+.kdna-reader-surface .reading-stage .problem-heading-actions { display: inline-flex; align-items: center; gap: 8px; }
+.kdna-reader-surface .reading-stage .problem-filter-toggle { width: 26px; height: 26px; display: inline-grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--quiet); cursor: pointer; transition: color .14s var(--ease), background-color .14s var(--ease), border-color .14s var(--ease); }
+.kdna-reader-surface .reading-stage .problem-filter-toggle svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.kdna-reader-surface .reading-stage .problem-filter-toggle:hover, .kdna-reader-surface .reading-stage .problem-filter-toggle[aria-expanded="true"] { border-color: var(--line); background: var(--panel); color: var(--accent); }
+.kdna-reader-surface .reading-stage .problem-filter-bar { display: flex; align-items: center; gap: 6px; min-height: 38px; margin: 0 4px 12px 34px; padding-left: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.kdna-reader-surface .reading-stage .problem-filter-bar[hidden] { display: none; }
+.kdna-reader-surface .reading-stage .problem-filter-bar:focus-within { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 2px; }
+.kdna-reader-surface .reading-stage .problem-filter-bar input { min-width: 0; width: 100%; padding: 8px 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13.5px; line-height: 20px; }
+.kdna-reader-surface .reading-stage .problem-filter-bar input::placeholder { color: var(--quiet); opacity: 1; }
+.kdna-reader-surface .reading-stage .problem-filter-bar button { flex: 0 0 32px; align-self: stretch; border: 0; border-radius: 0 8px 8px 0; background: transparent; color: var(--muted); font-size: 19px; cursor: pointer; }
+.kdna-reader-surface .reading-stage .problem-filter-bar button[hidden] { display: none; }
+.kdna-reader-surface .reading-stage .problem-filter-bar button:hover { color: var(--ink); background: var(--accent-soft); }
 .kdna-reader-surface .reading-stage .problem-progress { font-size: var(--overview-meta-size); line-height: 20px; font-weight: 500; letter-spacing: .02em; }
 .kdna-reader-surface .reading-stage .problem-column::before { content: none; }
 .kdna-reader-surface .reading-stage .problem-sticky { top: var(--overview-sticky-top); }
@@ -477,6 +489,8 @@
 .kdna-reader-surface .reading-stage .judgment-declaration { padding: 28px var(--overview-inset) 20px; gap: 16px; border-bottom: 0; background: transparent; }
 .kdna-reader-surface .reading-stage .judgment-declaration-heading { gap: 8px; }
 .kdna-reader-surface .reading-stage .judgment-declaration-heading > h2 { margin: 0; color: var(--accent); font-size: var(--overview-meta-size); font-weight: 600; line-height: 20px; letter-spacing: .02em; }
+.kdna-reader-surface .reading-stage .issue-reading-current .judgment-declaration-heading { flex-direction: column; align-items: stretch; gap: 10px; }
+.kdna-reader-surface .reading-stage .issue-reading-current .judgment-question-title { margin: 0; color: var(--ink); font-size: clamp(20px, 1.8vw, 24px); font-weight: 660; line-height: 1.44; letter-spacing: -0.015em; overflow-wrap: anywhere; text-wrap: pretty; }
 .kdna-reader-surface .reading-stage [data-judgment-statement] { font-family: var(--overview-font); font-size: clamp(22px, 1.8vw, 26px); font-weight: 550; line-height: 1.65; letter-spacing: 0; text-wrap: pretty; }
 .kdna-reader-surface .reading-stage .judgment-declaration p, .kdna-reader-surface .reading-stage .judgment-info-popover :is(p, small) { font-family: var(--overview-font); }
 .kdna-reader-surface .reading-stage .judgment-summary { padding: 12px var(--overview-inset) 24px; background: transparent; }
@@ -1845,6 +1859,674 @@ html[data-theme="dark"] .kdna-reader-surface .reading-stage .issue-reading-curre
     padding: 16px 16px 20px;
   }
 }
+/* v0.3.9 Editorial measure (aligned flush with cards), Prev/Next question footer (mobile-only), and directional switch transition */
+.kdna-reader-surface .reading-stage .issue-reading-current .judgment-declaration p, .kdna-reader-surface .reading-stage .issue-reading-current .statement-has-lead, .kdna-reader-surface .reading-stage .issue-reading-current .mechanism-statement, .kdna-reader-surface .reading-stage .issue-reading-current .mechanism-original-statement, .kdna-reader-surface .reading-stage .issue-reading-current .statement-reading > p, .kdna-reader-surface .reading-stage .issue-reading-current .statement-body-rest, .kdna-reader-surface .reading-stage .issue-reading-current .judgment-mechanism-body p, .kdna-reader-surface .reading-stage .issue-reading-current .judgment-reason p { max-width: none; }
+@media (min-width: 761px) {
+  .kdna-reader-surface .reading-stage .issue-reading-current .judgment-declaration {
+    padding: 2px 0 18px;
+    gap: 16px;
+  }
+  .kdna-reader-surface .reading-stage .issue-reading-current .judgment-folio-header {
+    padding: 0 0 2px;
+  }
+  .kdna-reader-surface .reading-stage .issue-reading-current .judgment-declaration-heading {
+    gap: 6px;
+  }
+  .kdna-reader-surface .reading-stage .issue-reading-current .judgment-question-title {
+    font-size: 15.5px;
+    font-weight: 500;
+    line-height: 1.55;
+    letter-spacing: 0;
+    color: var(--muted);
+  }
+  .kdna-reader-surface .reading-stage .judgment-reading-nav {
+    display: none;
+  }
+}
+.kdna-reader-surface .reading-stage .judgment-reading-nav {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 24px;
+  padding: 18px var(--overview-inset) 22px;
+  border-top: 1px solid var(--overview-rule);
+}
+.kdna-reader-surface .reading-stage .judgment-nav-btn {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 65%, transparent);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .14s var(--ease), background-color .14s var(--ease);
+}
+.kdna-reader-surface .reading-stage .judgment-nav-btn.is-next { text-align: right; }
+.kdna-reader-surface .reading-stage .judgment-nav-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+.kdna-reader-surface .reading-stage .judgment-nav-btn > small { color: var(--quiet); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.kdna-reader-surface .reading-stage .judgment-nav-btn > strong { font-size: 14px; font-weight: 560; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.kdna-reader-surface .reading-stage .issue-reading.is-settling .judgment-declaration-heading {
+  animation: reader-enter-down 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.kdna-reader-surface .reading-stage .issue-reading.is-settling .judgment-overview, .kdna-reader-surface .reading-stage .issue-reading.is-settling .statement-reading, .kdna-reader-surface .reading-stage .issue-reading.is-settling .judgment-declared-result, .kdna-reader-surface .reading-stage .issue-reading.is-settling .judgment-summary {
+  animation: reader-enter-down 310ms cubic-bezier(0.22, 1, 0.36, 1) 40ms both;
+}
+.kdna-reader-surface .reading-stage .issue-reading.is-settling .judgment-deep-gate, .kdna-reader-surface .reading-stage .issue-reading.is-settling .judgment-drawer-toolbar, .kdna-reader-surface .reading-stage .issue-reading.is-settling .judgment-mechanism {
+  animation: reader-enter-down 340ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
+}
+.kdna-reader-surface .reading-stage .issue-reading.is-settling .judgment-drawers-tail {
+  animation: reader-enter-down 360ms cubic-bezier(0.22, 1, 0.36, 1) 115ms both;
+}
+.kdna-reader-surface .reading-stage .issue-reading.is-settling[data-switch-dir="up"] .judgment-declaration-heading, .kdna-reader-surface .reading-stage .issue-reading.is-settling[data-switch-dir="up"] .judgment-overview, .kdna-reader-surface .reading-stage .issue-reading.is-settling[data-switch-dir="up"] .statement-reading, .kdna-reader-surface .reading-stage .issue-reading.is-settling[data-switch-dir="up"] .judgment-declared-result, .kdna-reader-surface .reading-stage .issue-reading.is-settling[data-switch-dir="up"] .judgment-summary, .kdna-reader-surface .reading-stage .issue-reading.is-settling[data-switch-dir="up"] .judgment-deep-gate, .kdna-reader-surface .reading-stage .issue-reading.is-settling[data-switch-dir="up"] .judgment-drawer-toolbar, .kdna-reader-surface .reading-stage .issue-reading.is-settling[data-switch-dir="up"] .judgment-mechanism, .kdna-reader-surface .reading-stage .issue-reading.is-settling[data-switch-dir="up"] .judgment-drawers-tail {
+  animation-name: reader-enter-up;
+}
+@keyframes reader-enter-down {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes reader-enter-up {
+  from { opacity: 0; transform: translateY(-14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kdna-reader-surface .reading-stage .issue-reading.is-settling .judgment-declaration-heading, .kdna-reader-surface .reading-stage .issue-reading.is-settling .judgment-overview, .kdna-reader-surface .reading-stage .issue-reading.is-settling .statement-reading, .kdna-reader-surface .reading-stage .issue-reading.is-settling .judgment-declared-result, .kdna-reader-surface .reading-stage .issue-reading.is-settling .judgment-summary, .kdna-reader-surface .reading-stage .issue-reading.is-settling .judgment-drawer-toolbar, .kdna-reader-surface .reading-stage .issue-reading.is-settling .judgment-mechanism, .kdna-reader-surface .reading-stage .issue-reading.is-settling .judgment-drawers-tail { animation: none; }
+}
+@media (min-width: 761px) {
+  .kdna-reader-surface .reading-stage .judgment-reading-nav { display: none; }
+}
+@media (max-width: 760px) {
+  .kdna-reader-surface .reading-stage .judgment-reading-nav { grid-template-columns: 1fr; padding-inline: 16px; }
+  .kdna-reader-surface .reading-stage .judgment-nav-btn.is-next { text-align: left; }
+}
+/* Variant E: Gallery Focus Stage + Typographic Watermark + Peek Drawer Shelf + Floating Collapse Pill */
+.kdna-reader-surface .reading-stage .issue-reading-current[data-deep-open="true"] .judgment-deep-gate, .kdna-reader-surface .reading-stage .issue-reading-current[data-deep-open="true"] .judgment-folio-watermark {
+  display: none;
+}
+.kdna-reader-surface .reading-stage .issue-reading-current .judgment-folio-watermark {
+  display: none;
+}
+@media (min-width: 761px) {
+  .kdna-reader-surface .reading-stage .issue-reading-current[data-deep-open="false"] .mechanism-board {
+    min-height: calc(100vh - 118px);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .kdna-reader-surface .reading-stage .issue-reading-current[data-deep-open="false"] .mechanism-judgment {
+    position: relative;
+    max-width: 780px;
+    width: 100%;
+    margin: auto;
+    padding: 36px 0 28px;
+  }
+  .kdna-reader-surface .reading-stage .issue-reading-current[data-deep-open="false"] .judgment-folio-watermark {
+    display: block;
+    position: absolute;
+    left: -52px;
+    top: 10px;
+    font-family: SFMono-Regular, ui-monospace, Menlo, Consolas, monospace;
+    font-size: 146px;
+    font-weight: 200;
+    line-height: 1;
+    letter-spacing: -0.06em;
+    color: var(--ink);
+    opacity: 0.042;
+    pointer-events: none;
+    user-select: none;
+  }
+  .kdna-reader-surface .reading-stage .issue-reading-current[data-deep-open="false"] .statement-has-lead, .kdna-reader-surface .reading-stage .issue-reading-current[data-deep-open="false"] .statement-reading > .statement-lead {
+    padding-left: 0;
+    border-left: 0;
+  }
+  .kdna-reader-surface .reading-stage .issue-reading-current[data-deep-open="false"] .statement-lead-sentence {
+    font-size: clamp(26px, 2.4vw, 32px);
+    font-weight: 600;
+    line-height: 1.46;
+    letter-spacing: -0.018em;
+  }
+  .kdna-reader-surface .reading-stage .issue-reading-current[data-deep-open="false"] .statement-body-rest {
+    margin-top: 18px;
+    font-size: 16px;
+    line-height: 1.92;
+  }
+  .kdna-reader-surface .reading-stage .issue-reading-current[data-deep-open="false"] .judgment-summary {
+    margin-top: 4px;
+  }
+  .kdna-reader-surface .reading-stage .issue-reading-current[data-deep-open="true"] .mechanism-judgment {
+    padding-top: 12px;
+  }
+}
+.kdna-reader-surface .reading-stage .judgment-deep-gate {
+  width: 100%;
+  max-width: 780px;
+  margin: 24px auto 0;
+}
+.kdna-reader-surface .reading-stage .judgment-peek-shelf {
+  display: block;
+  width: 100%;
+  padding: 16px 24px 16px;
+  border-radius: 16px 16px 8px 8px;
+  border: 1px solid var(--line);
+  border-bottom-color: transparent;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--panel) 84%, transparent) 0%, color-mix(in srgb, var(--page) 96%, transparent) 100%);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease, box-shadow 240ms ease;
+}
+.kdna-reader-surface .reading-stage .judgment-peek-shelf:hover {
+  transform: translateY(-4px);
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--line-strong));
+  box-shadow: 0 -8px 28px color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.kdna-reader-surface .reading-stage .judgment-peek-shelf:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.kdna-reader-surface .reading-stage .judgment-peek-grabber {
+  display: block;
+  width: 38px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  margin: 0 auto 14px;
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 220ms ease;
+}
+.kdna-reader-surface .reading-stage .judgment-peek-shelf:hover .judgment-peek-grabber {
+  width: 56px;
+  background: var(--accent);
+}
+.kdna-reader-surface .reading-stage .judgment-peek-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+.kdna-reader-surface .reading-stage .judgment-peek-preview {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.kdna-reader-surface .reading-stage .judgment-peek-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.kdna-reader-surface .reading-stage .judgment-peek-item > b {
+  color: var(--ink);
+  font-weight: 560;
+}
+.kdna-reader-surface .reading-stage .judgment-peek-item > .is-mono {
+  font-family: SFMono-Regular, ui-monospace, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.kdna-reader-surface .reading-stage .judgment-peek-action {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--accent);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.kdna-reader-surface .reading-stage .judgment-deep-guard-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #e85d26;
+  box-shadow: 0 0 8px rgba(232, 93, 38, 0.55);
+  flex: 0 0 auto;
+}
+.kdna-reader-surface .reading-stage .judgment-deep-layer {
+  margin-top: 10px;
+}
+.kdna-reader-surface .reading-stage .judgment-deep-layer.is-revealing {
+  animation: reader-deep-reveal 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes reader-deep-reveal {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.kdna-reader-surface .reading-stage .judgment-deep-float-collapse {
+  position: fixed;
+  right: 28px;
+  bottom: 26px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px 10px 13px;
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--line-strong));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel-raised, var(--panel)) 84%, transparent);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 560;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  animation: reader-float-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: transform 160ms ease, border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+.kdna-reader-surface .reading-stage .judgment-deep-float-collapse[hidden] {
+  display: none;
+}
+.kdna-reader-surface .reading-stage .judgment-deep-float-collapse:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 52%, var(--panel-raised, var(--panel)));
+  box-shadow: 0 12px 34px color-mix(in srgb, var(--accent) 22%, rgba(0, 0, 0, 0.32));
+}
+.kdna-reader-surface .reading-stage .judgment-deep-float-collapse:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.kdna-reader-surface .reading-stage .judgment-deep-float-icon {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: color-mix(in srgb, var(--accent) 90%, var(--ink));
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1;
+}
+@keyframes reader-float-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (max-width: 760px) {
+  .kdna-reader-surface .reading-stage .judgment-deep-float-collapse {
+    right: 16px;
+    bottom: 18px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kdna-reader-surface .reading-stage .judgment-deep-layer.is-revealing, .kdna-reader-surface .reading-stage .judgment-deep-float-collapse { animation: none; }
+}
+/* Window-Level Presentation Mode (Keynote-style pure single-judgment canvas) */
+.kdna-reader-surface .reading-stage .issue-reading-current .judgment-folio-left, .kdna-reader-surface .reading-stage .issue-reading-current .judgment-folio-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+.kdna-reader-surface .reading-stage .judgment-present-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 1px solid color-mix(in srgb, var(--line-strong) 80%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 160ms ease, color 160ms ease, border-color 160ms ease, background-color 160ms ease;
+}
+.kdna-reader-surface .reading-stage .judgment-present-trigger:hover {
+  opacity: 1;
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line-strong));
+  background: color-mix(in srgb, var(--accent-soft) 45%, transparent);
+}
+.kdna-reader-surface .reading-stage .judgment-present-trigger:focus-visible, .kdna-reader-surface .reading-stage .judgment-present-exit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.kdna-reader-surface .reading-stage .judgment-present-exit, .kdna-reader-surface .reading-stage .judgment-present-dock, .kdna-reader-surface .reading-stage .judgment-present-inline-index {
+  display: none;
+}
+@media (max-width: 760px) {
+  .kdna-reader-surface .reading-stage .judgment-present-trigger { display: none; }
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reader-bar, .kdna-reader-surface [data-reader-presentation="true"] .reader-bar, .kdna-reader-surface[data-reader-presentation="true"] .reader-sidebar, .kdna-reader-surface [data-reader-presentation="true"] .reader-sidebar, .kdna-reader-surface[data-reader-presentation="true"] .judgment-present-trigger, .kdna-reader-surface [data-reader-presentation="true"] .judgment-present-trigger, .kdna-reader-surface[data-reader-presentation="true"] .judgment-folio-left, .kdna-reader-surface [data-reader-presentation="true"] .judgment-folio-left, .kdna-reader-surface[data-reader-presentation="true"] .judgment-deep-gate, .kdna-reader-surface [data-reader-presentation="true"] .judgment-deep-gate, .kdna-reader-surface[data-reader-presentation="true"] .judgment-deep-layer, .kdna-reader-surface [data-reader-presentation="true"] .judgment-deep-layer, .kdna-reader-surface[data-reader-presentation="true"] .judgment-deep-float-collapse, .kdna-reader-surface [data-reader-presentation="true"] .judgment-deep-float-collapse {
+  display: none !important;
+}
+.kdna-reader-surface[data-reader-presentation="true"] body > main, .kdna-reader-surface [data-reader-presentation="true"] body > main, .kdna-reader-surface[data-reader-presentation="true"] .reader-frame, .kdna-reader-surface [data-reader-presentation="true"] .reader-frame {
+  padding: 0 !important;
+  margin: 0 !important;
+  max-width: none !important;
+  width: 100% !important;
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reader-workspace.reading-stage, .kdna-reader-surface [data-reader-presentation="true"] .reader-workspace.reading-stage {
+  display: block !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-areas: "content" !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  width: 100% !important;
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reader-workspace > .reader-content, .kdna-reader-surface [data-reader-presentation="true"] .reader-workspace > .reader-content {
+  grid-area: auto !important;
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .issue-reading-current, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .issue-reading-current {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  width: 100%;
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .issue-reading-current .mechanism-board, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .issue-reading-current .mechanism-board {
+  min-height: 100vh !important;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 48px 56px 56px;
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .issue-reading-current .judgment-folio-header, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .issue-reading-current .judgment-folio-header {
+  position: fixed;
+  top: 22px;
+  right: 32px;
+  z-index: 45;
+  padding: 0;
+  width: auto;
+  justify-content: flex-end;
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .issue-reading-current .judgment-folio-section, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .issue-reading-current .judgment-folio-section {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--muted);
+  opacity: 0.76;
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .judgment-present-exit, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .judgment-present-exit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--line-strong) 75%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 45%, transparent);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.48;
+  transition: opacity 200ms ease, color 180ms ease, border-color 180ms ease, background-color 180ms ease;
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .judgment-present-exit:hover, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .judgment-present-exit:hover {
+  opacity: 1;
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--panel) 85%, transparent);
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .issue-reading-current .mechanism-judgment, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .issue-reading-current .mechanism-judgment {
+  position: relative;
+  max-width: 860px;
+  width: 100%;
+  margin: auto;
+  padding: 0;
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .judgment-present-inline-index, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .judgment-present-inline-index {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-family: SFMono-Regular, ui-monospace, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .judgment-present-inline-index .judgment-folio-num, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .judgment-present-inline-index .judgment-folio-num {
+  font-size: 32px;
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  color: color-mix(in srgb, var(--judgment-tone) 82%, var(--muted));
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .judgment-present-inline-index .judgment-folio-total, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .judgment-present-inline-index .judgment-folio-total {
+  font-size: 14px;
+  color: var(--quiet);
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .issue-reading-current .judgment-folio-watermark, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .issue-reading-current .judgment-folio-watermark {
+  display: block;
+  position: absolute;
+  left: -64px;
+  top: -16px;
+  font-family: SFMono-Regular, ui-monospace, Menlo, Consolas, monospace;
+  font-size: 168px;
+  font-weight: 200;
+  line-height: 1;
+  letter-spacing: -0.06em;
+  color: var(--ink);
+  opacity: 0.036;
+  pointer-events: none;
+  user-select: none;
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .issue-reading-current .judgment-question-title, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .issue-reading-current .judgment-question-title {
+  font-size: 16px;
+  color: var(--muted);
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .issue-reading-current .statement-lead-sentence, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .issue-reading-current .statement-lead-sentence {
+  font-size: clamp(30px, 3vw, 40px);
+  font-weight: 600;
+  line-height: 1.44;
+  letter-spacing: -0.02em;
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .issue-reading-current .statement-body-rest, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .issue-reading-current .statement-body-rest {
+  margin-top: 22px;
+  font-size: 17.5px;
+  line-height: 1.94;
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .judgment-present-dock, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .judgment-present-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 45;
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .judgment-present-pager, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .judgment-present-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--panel-raised, var(--panel)) 82%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 220ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .judgment-present-dock:hover .judgment-present-pager, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .judgment-present-dock:hover .judgment-present-pager, .kdna-reader-surface[data-reader-presentation="true"] .reading-stage .judgment-present-pager:focus-within, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .judgment-present-pager:focus-within {
+  opacity: 0.94;
+  transform: translateY(0);
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .judgment-present-step, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .judgment-present-step {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .judgment-present-step:hover:not(:disabled), .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .judgment-present-step:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-soft) 65%, transparent);
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .judgment-present-step:disabled, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .judgment-present-step:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .judgment-present-counter, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .judgment-present-counter {
+  font-family: SFMono-Regular, ui-monospace, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 0 6px;
+}
+
+/* 0.4.0 Reading Craft: Safety Brake Ribbon, Breadcrumb History, Brakes Filter Pill & Handoff Menu */
+.kdna-reader-surface .reading-stage .problem-brakes-pill {
+  min-height: 26px;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color .14s var(--ease), background-color .14s var(--ease), color .14s var(--ease);
+}
+.kdna-reader-surface .reading-stage .problem-brakes-pill:hover {
+  border-color: color-mix(in srgb, #ea580c 48%, var(--line));
+  color: #c2410c;
+  background: rgba(234, 88, 12, 0.08);
+}
+.kdna-reader-surface .reading-stage .problem-brakes-pill.is-active {
+  border-color: #ea580c;
+  background: rgba(234, 88, 12, 0.14);
+  color: #c2410c;
+}
+html[data-theme="dark"] .kdna-reader-surface .reading-stage .problem-brakes-pill:hover, html[data-theme="dark"] .kdna-reader-surface .reading-stage .problem-brakes-pill.is-active {
+  color: #fdba74;
+  border-color: rgba(251, 146, 60, 0.55);
+  background: rgba(251, 146, 60, 0.16);
+}
+.kdna-reader-surface .reading-stage .judgment-nav-breadcrumbs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.kdna-reader-surface .reading-stage .judgment-breadcrumb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.kdna-reader-surface .reading-stage .judgment-breadcrumb-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.kdna-reader-surface .reading-stage .judgment-handoff-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.kdna-reader-surface .reading-stage .judgment-handoff-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 560;
+  line-height: 1.1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color .15s var(--ease), background-color .15s var(--ease), color .15s var(--ease);
+}
+.kdna-reader-surface .reading-stage .judgment-handoff-trigger:hover, .kdna-reader-surface .reading-stage .judgment-handoff-trigger[aria-expanded="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.kdna-reader-surface .reading-stage .judgment-handoff-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 35;
+  width: 242px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-raised);
+  box-shadow: 0 12px 32px var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.kdna-reader-surface .reading-stage .judgment-handoff-menu[hidden] { display: none; }
+.kdna-reader-surface .reading-stage .judgment-brake-ribbon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 10px;
+  padding: 10px var(--overview-inset);
+  border-top: 1px solid color-mix(in srgb, #ea580c 24%, var(--overview-rule));
+  background: color-mix(in srgb, #ea580c 6%, transparent);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.kdna-reader-surface .reading-stage .judgment-brake-ribbon-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #c2410c;
+  font-weight: 680;
+  white-space: nowrap;
+}
+html[data-theme="dark"] .kdna-reader-surface .reading-stage .judgment-brake-ribbon-label { color: #fdba74; }
+.kdna-reader-surface .reading-stage .judgment-brake-ribbon-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.kdna-reader-surface .reading-stage .judgment-brake-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-raised);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: border-color .14s var(--ease), background-color .14s var(--ease);
+}
+.kdna-reader-surface .reading-stage .judgment-brake-chip.is-conflict { border-color: rgba(220, 38, 38, 0.36); }
+.kdna-reader-surface .reading-stage .judgment-brake-chip.is-qualify { border-color: rgba(234, 88, 12, 0.36); }
+.kdna-reader-surface .reading-stage .judgment-brake-chip:hover { border-color: var(--accent); background: var(--accent-soft); }
+.kdna-reader-surface .reading-stage .judgment-brake-chip-kind { font-size: 11px; font-weight: 700; text-transform: uppercase; color: #c2410c; flex-shrink: 0; }
+.kdna-reader-surface .reading-stage .judgment-brake-chip.is-conflict .judgment-brake-chip-kind { color: #dc2626; }
+html[data-theme="dark"] .kdna-reader-surface .reading-stage .judgment-brake-chip.is-conflict .judgment-brake-chip-kind { color: #f87171; }
+html[data-theme="dark"] .kdna-reader-surface .reading-stage .judgment-brake-chip.is-qualify .judgment-brake-chip-kind { color: #fdba74; }
+.kdna-reader-surface .reading-stage .judgment-brake-chip-num { font-family: SFMono-Regular, ui-monospace, Menlo, Consolas, monospace; font-size: 11px; color: var(--accent); font-weight: 650; flex-shrink: 0; }
+.kdna-reader-surface .reading-stage .judgment-brake-chip-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 26ch; }
+.kdna-reader-surface[data-reader-presentation="true"] .reading-stage .judgment-handoff-wrap, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .judgment-handoff-wrap, .kdna-reader-surface[data-reader-presentation="true"] .reading-stage .judgment-nav-breadcrumbs, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .judgment-nav-breadcrumbs, .kdna-reader-surface[data-reader-presentation="true"] .reading-stage .judgment-brake-ribbon, .kdna-reader-surface [data-reader-presentation="true"] .reading-stage .judgment-brake-ribbon { display: none !important; }
+.kdna-reader-surface .bar-review-pill .review-tools-badge { margin-left: 2px; }
 
 
 /* === Reader Specimen Atlas & Asset Subpages (reading-pages.css) === */
@@ -2467,7 +3149,7 @@ html[data-theme="dark"] .kdna-reader-surface .specimen-topbar {
 }
 .kdna-reader-surface .specimen-grid-body {
   display: grid;
-  grid-template-columns: minmax(276px, 31.5%) minmax(0, 68.5%);
+  grid-template-columns: minmax(0, 68.5%) minmax(276px, 31.5%);
   min-height: 620px;
   min-width: 0;
   position: relative;
@@ -2476,7 +3158,7 @@ html[data-theme="dark"] .kdna-reader-surface .specimen-topbar {
 }
 @media (min-width: 1001px) {
   .kdna-reader-surface .reader-workspace[data-reader-section-mode="asset"] .specimen-grid-body {
-    grid-template-columns: clamp(288px, 24.5%, 308px) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) clamp(288px, 24.5%, 308px);
     height: clamp(690px, calc(100dvh - 186px), 760px);
     min-height: 690px;
   }
@@ -2511,7 +3193,7 @@ html[data-theme="dark"] .kdna-reader-surface .specimen-topbar {
   z-index: 0;
 }
 .kdna-reader-surface .specimen-left {
-  border-right: 1px solid var(--line);
+  border-left: 1px solid var(--line);
   padding: 14px 15px;
   display: flex;
   flex-direction: column;
@@ -2528,15 +3210,35 @@ html[data-theme="dark"] .kdna-reader-surface .specimen-topbar {
   border-top: 1px solid var(--line);
 }
 .kdna-reader-surface .specimen-right {
-  padding: 20px 24px 22px;
+  padding: 20px 24px 18px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   position: relative;
   z-index: 2;
   min-width: 0;
   background: transparent;
+}
+.kdna-reader-surface .specimen-right-footer {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  position: relative;
+  z-index: 2;
+  min-width: 0;
+}
+.kdna-reader-surface .specimen-right-footer .specimen-hover-readout {
+  margin: 0;
+  padding: 0 0 2px;
+  text-align: left;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.kdna-reader-surface .specimen-right-footer .specimen-plate-stack {
+  flex: 0 0 auto;
+  margin-top: 0;
 }
 .kdna-reader-surface .specimen-module {
   display: flex;
@@ -2844,6 +3546,12 @@ html[data-theme="dark"] .kdna-reader-surface .specimen-chrom-box {
   gap: 0;
   font-size: 12px;
 }
+.kdna-reader-surface .specimen-telemetry.specimen-focus-top {
+  flex: 1 1 0;
+  min-height: 340px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
 .kdna-reader-surface .specimen-tel-row {
   display: grid;
   gap: 4px;
@@ -2986,7 +3694,7 @@ html[data-theme="dark"] .kdna-reader-surface .specimen-all-btn.is-active {
 }
 .kdna-reader-surface .specimen-canvas-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 52px;
+  grid-template-columns: 52px minmax(0, 1fr);
   gap: 12px;
   align-items: stretch;
   position: relative;
@@ -3023,7 +3731,7 @@ html[data-theme="dark"] .kdna-reader-surface .specimen-all-btn.is-active {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  align-items: flex-end;
+  align-items: flex-start;
   width: 52px;
   padding: 2px 0;
   gap: 1px;
@@ -3394,7 +4102,7 @@ html.native-shell:not([data-fullscreen="true"]) .kdna-reader-surface .specimen-s
   flex: 1 1 auto;
   min-height: 0;
   height: 100%;
-  grid-template-columns: clamp(292px, 22.5%, 326px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 29%, 370px);
 }
 .kdna-reader-surface .specimen-stage.is-fullscreen .specimen-left {
   height: 100%;
@@ -3490,7 +4198,7 @@ html.native-shell:not([data-fullscreen="true"]) .kdna-reader-surface .specimen-s
     font-size: 17px;
   }
   .kdna-reader-surface .specimen-canvas-row {
-    grid-template-columns: minmax(0, 1fr) 32px;
+    grid-template-columns: 32px minmax(0, 1fr);
     gap: 8px;
   }
   .kdna-reader-surface .specimen-barcode {

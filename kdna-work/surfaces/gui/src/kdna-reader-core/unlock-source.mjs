@@ -4,17 +4,21 @@
 // (`kdna-envelope-aead.mjs`, pinned by sha256 9eafdad6…, never edited here)
 // plus the reader's container adapter. This file adds no cryptography.
 export {
-  unlockPayload,
   validateEnvelope,
   deriveKek,
-  decodeEnvelopeCbor,
   bytesToBase64,
   EnvelopeError,
 } from './kdna-envelope-aead.mjs';
 export {
+  unlockPayload,
+  decodeEnvelopeCbor,
   createUnlockAdapter,
+  validateCryptoAdapter,
   inspectUnlock,
   locateProtectedEntry,
   readContainerMembers,
   isContainerBytes,
+  MAX_MEMBER_UNCOMPRESSED_BYTES,
+  MAX_ARCHIVE_UNCOMPRESSED_BYTES,
+  MAX_ENVELOPE_CBOR_BYTES,
 } from './unlock-adapter.mjs';

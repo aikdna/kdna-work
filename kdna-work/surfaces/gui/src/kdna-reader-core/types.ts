@@ -469,6 +469,7 @@ export interface UnlockSlotInfo {
   slotIndex: number;
   slot: string;
   kdf_profile: string;
+  saltHash?: string | null;
 }
 
 export interface UnlockAadContext {

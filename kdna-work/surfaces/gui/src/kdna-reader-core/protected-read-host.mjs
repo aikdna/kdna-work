@@ -10,10 +10,23 @@ const requiredSdk=['admitProtectedBrowser','admitProtectedPayloadRequestJson','c
 const control=code=>({channel:'host_control',code});
 const tupleEquals=(tuple,expected)=>Boolean(tuple&&expected&&Object.keys(tuple).length===Object.keys(expected).length&&Object.entries(expected).every(([key,value])=>tuple[key]===value));
 const matchingProtectedTuple=tuple=>SUPPORTED_PROTECTED_TUPLES.find(candidate=>tupleEquals(tuple,candidate))||null;
-const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),byte=>byte.toString(16).padStart(2,'0')).join('');
+const bytesToHex=bytes=>Array.from(bytes,byte=>byte.toString(16).padStart(2,'0')).join('');
+function resolveSha256(cryptoAdapter) {
+  if(cryptoAdapter==null)return async bytes=>bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)));
+  if(typeof cryptoAdapter!=='object'||Array.isArray(cryptoAdapter))throw new TypeError('invalid-crypto-adapter');
+  if(cryptoAdapter.sha256===undefined)return async bytes=>bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)));
+  if(typeof cryptoAdapter.sha256!=='function')throw new TypeError('invalid-crypto-adapter-sha256');
+  return async bytes=>{
+    const value=await cryptoAdapter.sha256(bytes);
+    if(value instanceof Uint8Array&&value.length===32)return bytesToHex(value);
+    if(typeof value==='string'&&/^[a-fA-F0-9]{64}$/.test(value))return value.toLowerCase();
+    throw Error('invalid-crypto-adapter-digest');
+  };
+}
 const failureCode=result=>result?.diagnostic?.code||result?.core?.reason||result?.core?.diagnostics?.[0]?.code||'READ_CORE_CAPABILITY_UNAVAILABLE';
 
-export function createProtectedReadHost({sdk,policy,now=Date.now}={}) {
+export function createProtectedReadHost({sdk,policy,now=Date.now,cryptoAdapter=null}={}) {
+  const digest=resolveSha256(cryptoAdapter);
   const limits={...defaults,...policy};
   for(const key of Object.keys(defaults))if(!Number.isSafeInteger(limits[key])||limits[key]<0)throw Error('invalid-reader-policy');
   if(!limits.permissionMs||limits.permissionMs>MAX_PERMISSION_MS)throw Error('invalid-permission-duration');
@@ -55,8 +68,8 @@ export function createProtectedReadHost({sdk,policy,now=Date.now}={}) {
     if(current)sdk.disposeProtectedSectionOperation(current);
     original=null;asset=null;activeTuple=null;grant=null;requests.clear();handles.clear();
   }
-  function requestData(mode,{judgmentId,handle,budgetBytes=limits.readBudgetBytes}={}) {
-    const selection=mode==='expand'?(handle?.anchor?.kind==='selection_set'?handle.anchor.selection:null):judgmentId?{asset_id:asset.asset_id,asset_version:asset.asset_version,judgment_ids:[judgmentId]}:null;
+  function requestData(mode,{judgmentId,judgmentIds=judgmentId?[judgmentId]:null,handle,budgetBytes=limits.readBudgetBytes}={}) {
+    const selection=mode==='expand'?(handle?.anchor?.kind==='selection_set'?handle.anchor.selection:null):judgmentIds?{asset_id:asset.asset_id,asset_version:asset.asset_version,judgment_ids:judgmentIds}:null;
     return {request_id:'request:'+crypto.randomUUID(),tuple:activeTuple||PROTECTED_READ_TUPLE,budget_bytes:budgetBytes,mode,selection,handle:handle||null};
   }
   return Object.freeze({

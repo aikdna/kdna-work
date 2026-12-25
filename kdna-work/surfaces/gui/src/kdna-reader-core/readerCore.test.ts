@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -7,6 +8,9 @@ import { scryptAsync } from "@noble/hashes/scrypt.js";
 import { describe, expect, it } from "vitest";
 import { PUBLIC_READ_POLICY, createPublicReadHost, createPublicReadSource } from "./read-source.mjs";
 import { createProtectedReadHost } from "./protected-read-host.mjs";
+import { isNonTypableDeviceSlot, selectDefaultUnlockSlotIndex } from "./protection.mjs";
+import { formatCreatorLabel, judgmentBrakeRibbonView } from "./reading-language.js";
+import { questionNavigation } from "./state-model.mjs";
 import { MAX_KDNA_DROP_BYTES } from "../openFile";
 import {
   VIEW_STYLE_CATALOG,
@@ -120,6 +124,26 @@ function encodeCanonicalCbor(value: unknown): Uint8Array {
   throw new Error(`Unsupported CBOR value in test fixture: ${String(value)}`);
 }
 
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let c = i;
+    for (let bit = 0; bit < 8; bit += 1) {
+      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function zipCrc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i += 1) {
+    crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
 function buildStoredZip(members: Array<{ name: string; bytes: Uint8Array }>): Uint8Array {
   const locals: Uint8Array[] = [];
   const centrals: Uint8Array[] = [];
@@ -128,12 +152,14 @@ function buildStoredZip(members: Array<{ name: string; bytes: Uint8Array }>): Ui
   for (const member of members) {
     const nameBytes = encoder.encode(member.name);
     const data = member.bytes;
+    const crc = zipCrc32(data);
     const local = new Uint8Array(30 + nameBytes.length + data.length);
     const lv = new DataView(local.buffer);
     lv.setUint32(0, 0x04034b50, true);
     lv.setUint16(4, 20, true);
     lv.setUint16(6, 0, true);
     lv.setUint16(8, 0, true);
+    lv.setUint32(14, crc, true);
     lv.setUint32(18, data.length, true);
     lv.setUint32(22, data.length, true);
     lv.setUint16(26, nameBytes.length, true);
@@ -149,6 +175,7 @@ function buildStoredZip(members: Array<{ name: string; bytes: Uint8Array }>): Ui
     cv.setUint16(6, 20, true);
     cv.setUint16(8, 0, true);
     cv.setUint16(10, 0, true);
+    cv.setUint32(16, crc, true);
     cv.setUint32(20, data.length, true);
     cv.setUint32(24, data.length, true);
     cv.setUint16(28, nameBytes.length, true);
@@ -943,10 +970,20 @@ describe("pure-JS RFC-0018 AEAD password unlock and refusal", () => {
       plaintext: secretPayload,
     });
 
+    const expectedSaltHash = crypto
+      .createHash("sha256")
+      .update(new Uint8Array(16).fill(0x2a))
+      .digest("hex")
+      .slice(0, 16);
     const inspection = inspectExternalKdnaUnlock(containerBytes);
     expect(inspection).not.toBeNull();
     expect(inspection!.slots).toEqual([
-      { slotIndex: 0, slot: "password", kdf_profile: "scrypt-sha256" },
+      {
+        slotIndex: 0,
+        slot: "password",
+        kdf_profile: "scrypt-sha256",
+        saltHash: expectedSaltHash,
+      },
     ]);
     expect(inspection!.context?.asset_id).toBe("asset:test:library-loan-policy");
 
@@ -1488,9 +1525,8 @@ describe("KDNA Reader v0.3.7 core modules", () => {
     host.innerHTML = html;
     const unbind = bindJudgmentDrawers(host);
     try {
-      const opened = toggleAllJudgmentDrawers(host);
-      expect(opened).toBe(true);
       const btn = host.querySelector<HTMLButtonElement>("[data-toggle-all-drawers]");
+      // KDNA Reader 0.4.0 opens mechanism and boundary drawers by default.
       expect(btn?.getAttribute("aria-expanded")).toBe("true");
       expect(btn?.textContent).toBe("全部收起");
 
@@ -1498,9 +1534,57 @@ describe("KDNA Reader v0.3.7 core modules", () => {
       expect(closed).toBe(false);
       expect(btn?.getAttribute("aria-expanded")).toBe("false");
       expect(btn?.textContent).toBe("全部展开");
+
+      const opened = toggleAllJudgmentDrawers(host);
+      expect(opened).toBe(true);
+      expect(btn?.getAttribute("aria-expanded")).toBe("true");
+      expect(btn?.textContent).toBe("全部收起");
     } finally {
       unbind();
     }
+  });
+
+  it("verifies KDNA Reader 0.4.0 state-model > 1 search, protection slot routing, and reading-language helpers", () => {
+    const twoIssues = [
+      { id: "j:1", question: "First issue?" },
+      { id: "j:2", question: "Second issue?" },
+    ];
+    const nav = questionNavigation(twoIssues, "j:1", "alpha", {
+      brakesOnly: true,
+      brakeIds: new Set(["j:2"]),
+      searchableTextById: new Map([["j:2", "alpha brake text"]]),
+    });
+    expect(nav.searchable).toBe(true);
+    expect(nav.brakesOnly).toBe(true);
+    expect(nav.filtering).toBe(true);
+    expect(nav.rows.map((row) => row.issue.id)).toEqual(["j:2"]);
+
+    const slots = [
+      { slot: "phone:x25519v2:abc", kdf_profile: "x25519-hkdf" },
+      { slot: "recovery", kdf_profile: "scrypt-sha256" },
+    ];
+    expect(isNonTypableDeviceSlot(slots[0])).toBe(true);
+    expect(isNonTypableDeviceSlot(slots[1])).toBe(false);
+    expect(selectDefaultUnlockSlotIndex(slots)).toBe(1);
+
+    const formattedEn = formatCreatorLabel(
+      {
+        creator: { state: "provided", label: "Alice、Bob", actorIds: ["a:1", "a:2"] },
+        actors: [
+          { id: "a:1", name: "Alice" },
+          { id: "a:2", name: "Bob" },
+        ],
+      } as unknown as AssetView,
+      { language: "en" },
+    );
+    expect(formattedEn).toBe("Alice, Bob");
+
+    const fx = makeLibraryLoanEnvelopes();
+    const asset = assetView(fx.wholeEnvelope, {}, 1_800_000_000_000);
+    const j = judgmentView(fx.selectionEnvelope, asset);
+    const ribbon = judgmentBrakeRibbonView(j, asset);
+    expect(ribbon).toContain("data-safety-brake-ribbon");
+    expect(ribbon).toContain("is-qualify");
   });
 });
 

@@ -121,6 +121,26 @@ function encodeCanonicalCbor(value: unknown): Uint8Array {
   throw new Error(`Unsupported CBOR fixture value: ${String(value)}`);
 }
 
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let c = i;
+    for (let bit = 0; bit < 8; bit += 1) {
+      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function zipCrc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i += 1) {
+    crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
 function buildStoredZip(members: Array<{ name: string; bytes: Uint8Array }>): Uint8Array {
   const locals: Uint8Array[] = [];
   const centrals: Uint8Array[] = [];
@@ -128,10 +148,12 @@ function buildStoredZip(members: Array<{ name: string; bytes: Uint8Array }>): Ui
   for (const member of members) {
     const nameBytes = encoder.encode(member.name);
     const data = member.bytes;
+    const crc = zipCrc32(data);
     const local = new Uint8Array(30 + nameBytes.length + data.length);
     const lv = new DataView(local.buffer);
     lv.setUint32(0, 0x04034b50, true);
     lv.setUint16(4, 20, true);
+    lv.setUint32(14, crc, true);
     lv.setUint32(18, data.length, true);
     lv.setUint32(22, data.length, true);
     lv.setUint16(26, nameBytes.length, true);
@@ -144,6 +166,7 @@ function buildStoredZip(members: Array<{ name: string; bytes: Uint8Array }>): Ui
     cv.setUint32(0, 0x02014b50, true);
     cv.setUint16(4, 20, true);
     cv.setUint16(6, 20, true);
+    cv.setUint32(16, crc, true);
     cv.setUint32(20, data.length, true);
     cv.setUint32(24, data.length, true);
     cv.setUint16(28, nameBytes.length, true);
@@ -739,10 +762,13 @@ describe("KdnaEmbeddedReader", () => {
     expect(sectionHeaders[1].textContent).toContain("特藏与闭馆豁免");
 
     const judgmentStage = screen.getByTestId("kdna-reader-judgment-stage");
-    // v0.3.7 Folio header + expand/collapse all drawers toolbar
+    // Folio header + expand/collapse all drawers toolbar (0.4.0 opens mechanism + boundary by default)
     expect(judgmentStage.querySelector(".judgment-folio-header")).toBeTruthy();
     const toggleAllBtn = judgmentStage.querySelector<HTMLButtonElement>("[data-toggle-all-drawers]");
     expect(toggleAllBtn).toBeTruthy();
+    expect(toggleAllBtn!.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggleAllBtn!);
+    expect(toggleAllBtn!.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggleAllBtn!);
     expect(toggleAllBtn!.getAttribute("aria-expanded")).toBe("true");
     // Judgment-level exception.when effective condition is rendered in full!

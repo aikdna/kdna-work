@@ -31,8 +31,10 @@ const AUTH_MESSAGES=Object.freeze({
   KDNA_GCM_AUTH_FAILED:'密码不正确，或文件已被改动。',
   READER_CONTAINER_INVALID:'这个文件缺少可用的解锁信息，或使用了暂不受支持的许可方式。',
   READER_PASSWORD_REQUIRED:'请输入密码。',
-  READER_UNLOCK_UNAVAILABLE:'当前版本尚不能解锁受保护的作品（解密能力交付后启用）。',
+  READER_UNLOCK_UNAVAILABLE:'当前版本尚不能解锁受保护作品。',
   READER_UNLOCK_FAILED:'解锁未完成，具体原因尚不明确。',
+  READER_RECOVERY_KIT_MISPLACED:'检测到手机根恢复套件（KDNA-VK-…），它用于恢复手机主密钥；解锁单个文件请输入该文件的单文件恢复码（KDNA-RC-…）。',
+  READER_RECOVERY_INVALID_CHAR_U:'恢复码采用 Crockford Base32 编码，不包含字母 U；请检查是否误将 V 或 0 看作 U（如确需原始口令，可勾选「按原始输入提交」）。',
 });
 export const unlockMessage=code=>AUTH_MESSAGES[code]||AUTH_MESSAGES.READER_UNLOCK_FAILED;
 
@@ -42,7 +44,7 @@ export const unlockMessage=code=>AUTH_MESSAGES[code]||AUTH_MESSAGES.READER_UNLOC
 // Admission failures reuse the RFC-0018 wording above; reader-owned codes get
 // their own honest copy, and anything unknown stays explicitly unclear.
 const PROTECTED_READ_MESSAGES=Object.freeze({
-  READER_PROTECTED_READ_UNAVAILABLE:'当前版本尚不能在界面中阅读受保护资产（浏览器受保护准入交付后启用）。',
+  READER_PROTECTED_READ_UNAVAILABLE:'当前版本尚不能在界面中阅读受保护作品。',
   READER_PROTECTED_MATERIAL_INVALID:'受保护内容未被接受：解锁材料不完整。请重新解锁后重试。',
   READER_PROTECTED_READ_FAILED:'受保护内容未能打开，具体原因尚不明确。',
 });
@@ -68,6 +70,31 @@ export async function inspectAsset({assetBytes}={}){
 export async function isProtectedContainer({assetBytes}={}){
   const inspection=await inspectAsset({assetBytes});
   return !!(inspection&&Array.isArray(inspection.slots)&&inspection.slots.length);
+}
+
+// Identifies hardware/device-bound key slots (such as iOS 1.1 Face ID / Secure Enclave
+// `phone:x25519v2:...` slots) that cannot be manually typed into a desktop passphrase input.
+export function isNonTypableDeviceSlot(slotEntry){
+  const name=String(typeof slotEntry==='string'?slotEntry:(slotEntry?.slot||'')).trim().toLowerCase();
+  const kdf=String(typeof slotEntry==='object'&&slotEntry?(slotEntry.kdf_profile||slotEntry.kdf||''):'').trim().toLowerCase();
+  if(!name&&!kdf)return false;
+  return /^(phone|device|hardware|biometric|passkey|faceid|touchid)(?:[:_-]|$)/.test(name)
+    || name.includes('x25519')
+    || name.includes('secure-enclave')
+    || kdf.includes('x25519')
+    || kdf.includes('secure-enclave');
+}
+
+// Chooses the best initial credential slot index for desktop unlock:
+// keeps Slot 0 when Slot 0 is typable (e.g. standard password slot), and automatically
+// selects the typable `recovery` / `password` slot when Slot 0 is a non-typable iOS device key.
+export function selectDefaultUnlockSlotIndex(slots){
+  if(!Array.isArray(slots)||!slots.length)return 0;
+  if(!isNonTypableDeviceSlot(slots[0]))return 0;
+  const preferred=slots.findIndex(slot=>!isNonTypableDeviceSlot(slot)&&['password','recovery'].includes(String(slot?.slot||'').trim().toLowerCase()));
+  if(preferred>=0)return preferred;
+  const firstTypable=slots.findIndex(slot=>!isNonTypableDeviceSlot(slot));
+  return firstTypable>=0?firstTypable:0;
 }
 
 // Call the registered implementation with exactly the envelope bytes, the
