@@ -974,7 +974,7 @@ export const en = {
     localNoFitHint: "You can connect your preferred model provider instead.",
     localNoFitRam: "The local tier needs at least {{need}} GB of RAM; this computer has {{have}} GB.",
     localNoFitDisk: "A local model needs {{need}} GB (including headroom); only {{have}} GB is free here.",
-    localNoFitAction: "Configure my own key",
+    localNoFitAction: "Configure a model provider",
     localLicense: "License: {{license}}",
     localSource: "source",
     localLicenseVerified: "license and digest checked against the source",
@@ -3478,7 +3478,7 @@ export const en = {
     audienceTitle: "Who it's for",
     audienceLine:
       "Built for creators, consultants and independent professionals with a mature method — your judgment shouldn't be re-taught every time; it should be captured and keep working.",
-    footerLocal: "Conversations and .kdna assets stay on your computer. When you connect a cloud model with your own key, that provider processes the task material you submit.",
+    footerLocal: "Conversations and .kdna assets stay on your computer. When you connect a cloud model provider, that provider processes the task material you submit.",
     footerRights: "© 2026 AIKDNA",
   },
   // Account surface (optional AIKDNA ID for permissions & cross-device sharing).
