@@ -38,6 +38,7 @@ _MAX_CHARS = 6_000  # hard cap on the injected full block
 _COMPACT_TARGET_CHARS = 1_500
 _COMPACT_MAX_CHARS = 4_800
 _SELECTIVE_OVERVIEW_BUDGET_BYTES = 32_000
+_SELECTIVE_CATALOG_BUDGET_BYTES = 1_000_000
 _SELECTIVE_EXACT_BUDGET_BYTES = 64_000
 _SELECTIVE_MAX_BUDGET_BYTES = 256_000
 _SELECTIVE_DEFAULT_MAX_JUDGMENTS = 6
@@ -86,8 +87,10 @@ _WORD_RE = re.compile(r"[a-z0-9_+-]{2,}")
 # re-spawning the Node CLI on every turn. Only `ok is True` responses are cached.
 _SELECTIVE_CACHE_LOCK = threading.Lock()
 _SELECTIVE_OVERVIEW_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
+_SELECTIVE_CATALOG_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 _SELECTIVE_EXACT_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 _SELECTIVE_OVERVIEW_CACHE_MAX = 32
+_SELECTIVE_CATALOG_CACHE_MAX = 32
 _SELECTIVE_EXACT_CACHE_MAX = 64
 
 
@@ -130,6 +133,42 @@ def _cached_native_overview(
             if len(_SELECTIVE_OVERVIEW_CACHE) >= _SELECTIVE_OVERVIEW_CACHE_MAX:
                 _SELECTIVE_OVERVIEW_CACHE.pop(next(iter(_SELECTIVE_OVERVIEW_CACHE)))
             _SELECTIVE_OVERVIEW_CACHE[key] = copy.deepcopy(res)
+    return res
+
+
+def _cached_native_catalog(
+    native_mod: Any,
+    asset_file: Path,
+    *,
+    budget: int,
+    workspace: str,
+    passphrase: Optional[str] = None,
+) -> dict[str, Any]:
+    fp = _asset_cache_fingerprint(asset_file)
+    pw_tag = hashlib.sha256(passphrase.encode("utf-8")).hexdigest()[:12] if passphrase else None
+    key = (fp, id(native_mod.read), int(budget), pw_tag) if fp is not None else None
+    if key is not None:
+        with _SELECTIVE_CACHE_LOCK:
+            hit = _SELECTIVE_CATALOG_CACHE.get(key)
+            if hit is not None:
+                return copy.deepcopy(hit)
+    kwargs: dict[str, Any] = {
+        "mode": "catalog",
+        "budget": budget,
+        "view": "body",
+        "compact": True,
+        "budget_strategy": "degrade",
+        "allow_read": True,
+        "workspace": workspace,
+    }
+    if passphrase:
+        kwargs["passphrase"] = passphrase
+    res = native_mod.read(str(asset_file), **kwargs)
+    if key is not None and isinstance(res, dict) and res.get("ok") is True:
+        with _SELECTIVE_CACHE_LOCK:
+            if len(_SELECTIVE_CATALOG_CACHE) >= _SELECTIVE_CATALOG_CACHE_MAX:
+                _SELECTIVE_CATALOG_CACHE.pop(next(iter(_SELECTIVE_CATALOG_CACHE)))
+            _SELECTIVE_CATALOG_CACHE[key] = copy.deepcopy(res)
     return res
 
 
@@ -363,6 +402,105 @@ def _tokenize_query(text: str) -> set[str]:
     return tokens
 
 
+def _catalog_has_routing_hints(catalog: list[dict[str, Any]]) -> bool:
+    for row in catalog:
+        if not isinstance(row, dict):
+            continue
+        if (
+            row.get("when")
+            or row.get("section")
+            or row.get("has_conflict")
+            or row.get("has_qualify")
+            or row.get("has_boundary")
+            or row.get("has_exception")
+        ):
+            return True
+    return False
+
+
+def _enrich_catalog_with_routing_hints(
+    catalog: list[dict[str, Any]],
+    *,
+    sections: Optional[list[dict[str, Any]]] = None,
+    compact_catalog_res: Optional[dict[str, Any]] = None,
+) -> list[dict[str, Any]]:
+    """Merge ``--mode catalog --compact`` routing hints (``when``, ``section``, brake flags)
+    and section titles/numbers into catalog entries without mutating cached inputs."""
+    compact_ok = isinstance(compact_catalog_res, dict) and compact_catalog_res.get("ok") is True
+    compact_rows = (
+        compact_catalog_res.get("catalog")
+        if compact_ok and isinstance(compact_catalog_res.get("catalog"), list)
+        else []
+    )
+    compact_sections = (
+        compact_catalog_res.get("sections")
+        if compact_ok and isinstance(compact_catalog_res.get("sections"), list)
+        else None
+    )
+    routing_summary = (
+        compact_catalog_res.get("catalog_routing_summary")
+        if compact_ok and isinstance(compact_catalog_res.get("catalog_routing_summary"), dict)
+        else None
+    )
+    all_have_boundary = bool(routing_summary and routing_summary.get("all_have_boundary") is True)
+
+    compact_by_id: dict[str, dict[str, Any]] = {}
+    for row in compact_rows:
+        if isinstance(row, dict) and isinstance(row.get("judgment_id"), str) and row["judgment_id"]:
+            compact_by_id[row["judgment_id"]] = row
+
+    section_text_by_id: dict[str, str] = {}
+    effective_sections = compact_sections if compact_sections else (sections if isinstance(sections, list) else [])
+    for sec in effective_sections:
+        if not isinstance(sec, dict):
+            continue
+        parts: list[str] = []
+        for field in ("number", "title", "id"):
+            val = str(sec.get(field) or "").strip()
+            if val and val not in parts and not any(val in existing for existing in parts):
+                parts.append(val)
+        sec_text = " ".join(parts)
+        if not sec_text:
+            continue
+        for jid in sec.get("judgment_ids") or []:
+            if isinstance(jid, str) and jid and jid not in section_text_by_id:
+                section_text_by_id[jid] = sec_text
+
+    base_rows = catalog if catalog else compact_rows
+    enriched: list[dict[str, Any]] = []
+    for row in base_rows:
+        if not isinstance(row, dict):
+            continue
+        jid = row.get("judgment_id")
+        if not isinstance(jid, str) or not jid:
+            continue
+        merged = dict(row)
+        hint_row = compact_by_id.get(jid)
+        if hint_row:
+            if not merged.get("focus") and hint_row.get("focus"):
+                merged["focus"] = hint_row["focus"]
+            if not merged.get("when") and hint_row.get("when"):
+                merged["when"] = hint_row["when"]
+            if not merged.get("section") and hint_row.get("section"):
+                merged["section"] = hint_row["section"]
+            for flag in ("has_conflict", "has_qualify", "has_boundary", "has_exception"):
+                if hint_row.get(flag) is True:
+                    merged[flag] = True
+        if all_have_boundary and not merged.get("has_boundary"):
+            merged["has_boundary"] = True
+        sec_text = section_text_by_id.get(jid)
+        if sec_text:
+            existing_sec = str(merged.get("section") or "").strip()
+            if not existing_sec:
+                merged["section"] = sec_text
+            elif existing_sec not in sec_text and sec_text not in existing_sec:
+                merged["section"] = f"{existing_sec} {sec_text}"
+            elif existing_sec in sec_text:
+                merged["section"] = sec_text
+        enriched.append(merged)
+    return enriched
+
+
 def _select_catalog_ids(
     catalog: list[dict[str, Any]],
     query: Optional[str],
@@ -385,21 +523,24 @@ def _select_catalog_ids(
     q_tokens = _tokenize_query(str(query))
     if not q_tokens:
         return []
-    scored: list[tuple[int, int, str]] = []
+    scored: list[tuple[int, int, int, str]] = []
     for idx, row in enumerate(valid_rows):
         jid = row["judgment_id"]
         jid_slug = jid.split(":", 1)[1] if ":" in jid else jid
         focus = str(row.get("focus") or "")
         when = str(row.get("when") or "")
         section = str(row.get("section") or "")
-        row_tokens = _tokenize_query(f"{jid_slug} {focus} {when} {section}")
+        primary_tokens = _tokenize_query(f"{jid_slug} {focus} {when}")
+        section_tokens = _tokenize_query(section)
+        row_tokens = primary_tokens | section_tokens
         overlap = len(q_tokens & row_tokens)
         if overlap > 0:
-            scored.append((-overlap, idx, jid))
+            primary_overlap = len(q_tokens & primary_tokens)
+            scored.append((-overlap, -primary_overlap, idx, jid))
     if not scored:
         return []
     scored.sort()
-    return [jid for _, _, jid in scored[:limit]]
+    return [jid for _, _, _, jid in scored[:limit]]
 
 
 def _extract_statement_list(raw: Any) -> list[str]:
@@ -829,18 +970,16 @@ def _try_native_selective_read(
     asset_info = ov.get("asset") if isinstance(ov.get("asset"), dict) else {}
     asset_id = str(asset_info.get("asset_id") or (meta or {}).get("asset_id") or "").strip()
     asset_version = str(asset_info.get("asset_version") or (meta or {}).get("version") or "").strip()
+    cat_res: Optional[dict[str, Any]] = None
 
     if not catalog or not asset_id or not asset_version:
-        cat_kwargs: dict[str, Any] = {
-            "mode": "catalog",
-            "budget": 1_000_000,
-            "view": "raw",
-            "allow_read": True,
-            "workspace": ws_str,
-        }
-        if resolved_password:
-            cat_kwargs["passphrase"] = resolved_password
-        cat_res = _native.read(str(asset_file), **cat_kwargs)
+        cat_res = _cached_native_catalog(
+            _native,
+            asset_file,
+            budget=max(ov_budget, _SELECTIVE_CATALOG_BUDGET_BYTES),
+            workspace=ws_str,
+            passphrase=resolved_password,
+        )
         if cat_res.get("ok") is True:
             catalog = cat_res.get("catalog") if isinstance(cat_res.get("catalog"), list) else catalog
             cat_asset = cat_res.get("asset") if isinstance(cat_res.get("asset"), dict) else {}
@@ -876,8 +1015,24 @@ def _try_native_selective_read(
                 injection_mode = "read_all"
 
     if exact_res is None:
+        # Overview catalog omits routing hints (when, section, brake flags); fetch the
+        # cached `--mode catalog --view body --compact` view so >25J (or >32 KiB) routing
+        # matches `when` cues and section labels instead of degrading to `focus`-only bigrams.
+        if cat_res is None and catalog and not _catalog_has_routing_hints(catalog):
+            cat_res = _cached_native_catalog(
+                _native,
+                asset_file,
+                budget=max(ov_budget, _SELECTIVE_CATALOG_BUDGET_BYTES),
+                workspace=ws_str,
+                passphrase=resolved_password,
+            )
+        routing_catalog = _enrich_catalog_with_routing_hints(
+            catalog,
+            sections=ov.get("sections") if isinstance(ov.get("sections"), list) else None,
+            compact_catalog_res=cat_res,
+        )
         query_limit = _SELECTIVE_COMPACT_MAX_JUDGMENTS if compact else _SELECTIVE_QUERY_MAX_JUDGMENTS
-        selected_ids = _select_catalog_ids(catalog, query, limit=query_limit)
+        selected_ids = _select_catalog_ids(routing_catalog, query, limit=query_limit)
         if not selected_ids:
             # For selective-intent queries against >25-judgment assets with 0 lexical overlap
             # (including same-language colloquial synonyms and cross-language queries), emit a
