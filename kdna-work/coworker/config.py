@@ -35,6 +35,21 @@ DEFAULT_ALLOWED_COMMANDS: list[str] = []
 VALID_WEB_SEARCH_PROVIDERS: tuple[str, ...] = ("auto", "duckduckgo", "bing", "tavily", "brave")
 
 
+@dataclass(frozen=True)
+class ForgeConfig:
+    """Global-only ``[forge]`` table for private local forging isolation.
+
+    When ``forge_privacy_lock`` is True (default), private forging sessions
+    (``PRIVACY_NAMESPACES`` materials, password-protected ``.kdna`` assets, or
+    sessions/inputs marked for private local forging) MUST route strictly to a
+    local ``ollama:*`` ``forge_model`` with ``allow_fallback=False`` (zero silent
+    cloud egress or fallback). Global-only so workspace configs cannot weaken it.
+    """
+
+    forge_model: str = ""
+    forge_privacy_lock: bool = True
+
+
 @dataclass
 class Config:
     # "" = no model preloaded (narrative-baseline §6.2): the manager
@@ -70,6 +85,10 @@ class Config:
     lead_model: str = ""
     #: Optional Worker model for intermediate read-only/retrieval steps (empty = inactive).
     worker_model: str = ""
+    #: Optional dedicated local Ollama model for private KDNA forging (global-only `[forge]`).
+    forge_model: str = ""
+    #: Fail-closed local-only lock for private forging inputs (global-only `[forge]`).
+    forge_privacy_lock: bool = True
     #: Unified on-demand capability/judgment discovery gateway tools
     #: (`search_capabilities` + `describe_capability`, outside the 97-tool pool).
     #: Default False so `eager`/`codemode` outbound tool tables stay byte-identical.
@@ -697,6 +716,40 @@ def save_routing_settings(
     return routing_settings()
 
 
+def forge_settings(global_path: Optional[Path] = None) -> ForgeConfig:
+    """Global-only ``[forge]`` table: local model pin and fail-closed privacy lock."""
+    path = Path(global_path) if global_path is not None else global_config_path()
+    raw = _read(path)
+    table = raw.get("forge")
+    table = dict(table) if isinstance(table, dict) else {}
+    forge_model = str(
+        table.get("forge_model") if "forge_model" in table else raw.get("forge_model", "") or ""
+    ).strip()
+    if "forge_privacy_lock" in table:
+        privacy_lock = bool(table.get("forge_privacy_lock"))
+    elif "forge_privacy_lock" in raw:
+        privacy_lock = bool(raw.get("forge_privacy_lock"))
+    else:
+        privacy_lock = True
+    return ForgeConfig(forge_model=forge_model, forge_privacy_lock=privacy_lock)
+
+
+def save_forge_settings(
+    *,
+    forge_model: Optional[str] = None,
+    forge_privacy_lock: Optional[bool] = None,
+) -> ForgeConfig:
+    """Persist global ``[forge]`` settings into global ``config.toml``."""
+    updates: dict[str, Any] = {}
+    if forge_model is not None:
+        updates["forge_model"] = str(forge_model).strip()
+    if forge_privacy_lock is not None:
+        updates["forge_privacy_lock"] = bool(forge_privacy_lock)
+    if updates:
+        update_global_table("forge", updates)
+    return forge_settings()
+
+
 def workspace_allowed_commands(workspace: str | Path) -> list[str]:
     """Command prefixes requested by repository config; advisory until workspace trust."""
     path = Path(workspace).expanduser() / ".coworker" / "config.toml"
@@ -758,6 +811,14 @@ def load_config(
         cfg.lead_model = str(cfg.lead_model or "").strip()
         cfg.worker_model = str(cfg.worker_model or "").strip()
         cfg.capability_gateway = bool(cfg.capability_gateway)
+        forge_table = global_data.get("forge")
+        if isinstance(forge_table, dict):
+            if "forge_model" in forge_table:
+                cfg.forge_model = str(forge_table["forge_model"] or "").strip()
+            if "forge_privacy_lock" in forge_table:
+                cfg.forge_privacy_lock = bool(forge_table["forge_privacy_lock"])
+        cfg.forge_model = str(cfg.forge_model or "").strip()
+        cfg.forge_privacy_lock = bool(cfg.forge_privacy_lock)
         raw_fallback = str(cfg.fallback_model or "").strip() if cfg.fallback_model is not None else ""
         cfg.fallback_model = raw_fallback or None
     if workspace:

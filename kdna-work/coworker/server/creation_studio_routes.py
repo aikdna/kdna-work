@@ -56,6 +56,8 @@ from ..tools.kdna_library import KdnaLibrary
 def _status_for_code(code: Optional[str]) -> int:
     if not code:
         return 400
+    if code == "KDNA_FORGE_PRIVACY_LOCAL_MODEL_REQUIRED":
+        return 403
     if code.endswith("_NOT_FOUND"):
         return 404
     if code.endswith("_FORBIDDEN") or code.endswith("_NOT_AUTHORIZED"):
@@ -63,6 +65,13 @@ def _status_for_code(code: Optional[str]) -> int:
     if code.endswith("_COLLISION") or code.endswith("_CONFLICT"):
         return 409
     return 400
+
+
+class _ForgePrivacyError(Exception):
+    def __init__(self, code: str, detail: str) -> None:
+        super().__init__(detail)
+        self.code = code
+        self.detail = detail
 
 
 def _text(value: Any) -> str:
@@ -111,7 +120,150 @@ def register_creation_studio_routes(
             _cache["library"] = lib
         return lib
 
-    def _configured_complete() -> tuple[Any, str]:
+    def _resolve_forge_config() -> Any:
+        from ..config import ForgeConfig, forge_settings
+
+        if manager is not None and callable(getattr(manager, "forge_config", None)):
+            cfg = manager.forge_config()
+            if cfg is not None:
+                return cfg
+        if manager is not None and hasattr(manager, "forge_model"):
+            return ForgeConfig(
+                forge_model=str(getattr(manager, "forge_model", "") or "").strip(),
+                forge_privacy_lock=bool(getattr(manager, "forge_privacy_lock", True)),
+            )
+        return forge_settings()
+
+    def _body_requests_private_forging(body: Optional[dict[str, Any]]) -> bool:
+        if not isinstance(body, dict):
+            return False
+        if (
+            body.get("private_forging") is True
+            or body.get("privateForging") is True
+            or body.get("private_input") is True
+            or body.get("privateInput") is True
+        ):
+            return True
+        if isinstance(body.get("voice"), dict) and (
+            body["voice"].get("private") is True
+            or body["voice"].get("private_forging") is True
+            or body["voice"].get("privateForging") is True
+        ):
+            return True
+        if _text(body.get("source_passphrase") or body.get("sourcePassphrase")):
+            return True
+        return False
+
+    def _is_private_forging_request(
+        draft_id: str, body: Optional[dict[str, Any]] = None
+    ) -> bool:
+        from ..memory.privacy import is_privacy_namespace
+
+        store = _resolve_store()
+        session = store.get_session(draft_id)
+        if _body_requests_private_forging(body):
+            # Latch privacy onto the persisted session so subsequent turns and
+            # studio stages cannot exfiltrate earlier private transcripts to cloud.
+            if isinstance(session, dict) and session.get("private_forging") is not True:
+                session["private_forging"] = True
+                store.save_session(session)
+            return True
+        if not isinstance(session, dict):
+            return False
+        if session.get("private_forging") is True or session.get("protected") is True:
+            return True
+        source_asset = session.get("source_asset")
+        if isinstance(source_asset, dict):
+            if source_asset.get("protected") is True or source_asset.get("private") is True:
+                return True
+            for sa_key in ("asset_id", "source_asset_id", "namespace"):
+                sa_val = source_asset.get(sa_key)
+                if isinstance(sa_val, str) and is_privacy_namespace(sa_val):
+                    return True
+        for key in ("asset_id", "source_asset_id", "namespace"):
+            val = session.get(key)
+            if isinstance(val, str) and is_privacy_namespace(val):
+                return True
+        if any(
+            isinstance(msg, dict) and msg.get("private") is True
+            for msg in (session.get("messages") or [])
+        ):
+            return True
+        if any(
+            isinstance(m, dict)
+            and (
+                m.get("protected") is True
+                or m.get("private") is True
+                or any(
+                    isinstance(m.get(mk), str) and is_privacy_namespace(m.get(mk))
+                    for mk in ("asset_id", "source_asset_id", "namespace")
+                )
+            )
+            for m in (session.get("materials") or [])
+        ):
+            return True
+        return False
+
+    def _wrap_no_fallback(fn: Any, pinned_model: str) -> Any:
+        import inspect
+
+        sig = inspect.signature(fn)
+        params = list(sig.parameters.values())
+        accepts_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
+        accepts_allow_fallback = accepts_kw or "allow_fallback" in sig.parameters
+        pos_params = [
+            p
+            for p in params
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        ]
+        kw_only_names = {
+            p.name for p in params if p.kind == inspect.Parameter.KEYWORD_ONLY
+        }
+
+        def _wrapped(model: str, messages: Any, tools: Any = None, **kwargs: Any) -> Any:
+            target = pinned_model
+            call_kwargs: dict[str, Any] = dict(kwargs)
+            if accepts_allow_fallback:
+                call_kwargs["allow_fallback"] = False
+            elif not accepts_kw:
+                call_kwargs = {k: v for k, v in call_kwargs.items() if k in sig.parameters}
+            # Support keyword-only signatures (e.g. ProviderRouter.complete), 2-arg lambdas, and 3-arg callables.
+            if not pos_params and ("model" in kw_only_names or accepts_kw):
+                call_kwargs["model"] = target
+                call_kwargs["messages"] = messages
+                if "tools" in sig.parameters or accepts_kw:
+                    call_kwargs["tools"] = tools
+                return fn(**call_kwargs)
+            if len(pos_params) == 2:
+                return fn(target, messages, **call_kwargs)
+            return fn(target, messages, tools, **call_kwargs)
+
+        return _wrapped
+
+    def _configured_complete(*, private_input: bool = False) -> tuple[Any, str]:
+        if private_input:
+            forge_cfg = _resolve_forge_config()
+            if bool(getattr(forge_cfg, "forge_privacy_lock", True)):
+                local_forge = str(getattr(forge_cfg, "forge_model", "") or "").strip()
+                if not local_forge or not local_forge.startswith("ollama:"):
+                    raise _ForgePrivacyError(
+                        "KDNA_FORGE_PRIVACY_LOCAL_MODEL_REQUIRED",
+                        "Private local forging requires a configured local Ollama forge_model "
+                        "(ollama:*) while forge_privacy_lock is enabled; cloud egress is blocked.",
+                    )
+                if callable(complete_provider):
+                    fn, _ = complete_provider()
+                    if not callable(fn):
+                        return None, ""
+                    return _wrap_no_fallback(fn, local_forge), local_forge
+                if manager is None or (
+                    hasattr(manager, "provider") and getattr(manager, "provider", None) is None
+                ):
+                    return None, ""
+                complete = getattr(manager, "provider_complete", None)
+                if not callable(complete):
+                    return None, ""
+                return _wrap_no_fallback(complete, local_forge), local_forge
         if callable(complete_provider):
             return complete_provider()
         if manager is None:
@@ -125,7 +277,28 @@ def register_creation_studio_routes(
             return None, ""
         return complete, model
 
-    def _configured_stream_complete() -> Any:
+    def _configured_stream_complete(*, private_input: bool = False) -> Any:
+        if private_input:
+            forge_cfg = _resolve_forge_config()
+            if bool(getattr(forge_cfg, "forge_privacy_lock", True)):
+                local_forge = str(getattr(forge_cfg, "forge_model", "") or "").strip()
+                if not local_forge or not local_forge.startswith("ollama:"):
+                    raise _ForgePrivacyError(
+                        "KDNA_FORGE_PRIVACY_LOCAL_MODEL_REQUIRED",
+                        "Private local forging requires a configured local Ollama forge_model "
+                        "(ollama:*) while forge_privacy_lock is enabled; cloud egress is blocked.",
+                    )
+                if callable(stream_complete_provider):
+                    stream_fn, _ = stream_complete_provider()
+                    return _wrap_no_fallback(stream_fn, local_forge) if callable(stream_fn) else None
+                if callable(complete_provider):
+                    return None
+                if manager is None or (
+                    hasattr(manager, "provider") and getattr(manager, "provider", None) is None
+                ):
+                    return None
+                stream_fn = getattr(manager, "provider_stream", None)
+                return _wrap_no_fallback(stream_fn, local_forge) if callable(stream_fn) else None
         if callable(stream_complete_provider):
             stream_fn, _ = stream_complete_provider()
             return stream_fn
@@ -257,6 +430,9 @@ def register_creation_studio_routes(
             library=_resolve_library(),
         )
         if result.get("ok") and isinstance(result.get("session"), dict):
+            if _body_requests_private_forging(body):
+                result["session"]["private_forging"] = True
+                _resolve_store().save_session(result["session"])
             _broadcast_draft_updated(result["session"])
         return _result_response(result)
 
@@ -451,8 +627,12 @@ def register_creation_studio_routes(
         if not isinstance(body, dict):
             body = {}
 
-        complete, model = _configured_complete()
-        stream_complete = _configured_stream_complete()
+        is_private = _is_private_forging_request(draft_id, body)
+        try:
+            complete, model = _configured_complete(private_input=is_private)
+            stream_complete = _configured_stream_complete(private_input=is_private)
+        except _ForgePrivacyError as exc:
+            return JSONResponse({"ok": False, "code": exc.code, "error": exc.detail}, status_code=403)
         secrets = getattr(manager, "secrets", None) if manager is not None else None
         accept = (request.headers.get("accept") or "").lower()
         wants_sse = (
@@ -916,7 +1096,12 @@ def register_creation_studio_routes(
     @app.post("/v1/kdna/studio/sessions/{draft_id}/map-reduce")
     async def studio_map_reduce(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
         body = body or {}
-        complete, model = _configured_complete()
+        try:
+            complete, model = _configured_complete(
+                private_input=_is_private_forging_request(draft_id, body)
+            )
+        except _ForgePrivacyError as exc:
+            return JSONResponse({"ok": False, "code": exc.code, "error": exc.detail}, status_code=403)
         result = await asyncio.to_thread(
             run_studio_map_reduce,
             _resolve_store(),
@@ -932,7 +1117,12 @@ def register_creation_studio_routes(
     @app.post("/v1/kdna/studio/sessions/{draft_id}/stage-a/generate")
     async def studio_stage_a_generate(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
         body = body or {}
-        complete, model = _configured_complete()
+        try:
+            complete, model = _configured_complete(
+                private_input=_is_private_forging_request(draft_id, body)
+            )
+        except _ForgePrivacyError as exc:
+            return JSONResponse({"ok": False, "code": exc.code, "error": exc.detail}, status_code=403)
         result = await asyncio.to_thread(
             generate_stage_a,
             _resolve_store(),
@@ -967,7 +1157,12 @@ def register_creation_studio_routes(
     @app.post("/v1/kdna/studio/sessions/{draft_id}/stage-a/lock")
     async def studio_stage_a_lock(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
         body = body or {}
-        complete, model = _configured_complete()
+        try:
+            complete, model = _configured_complete(
+                private_input=_is_private_forging_request(draft_id, body)
+            )
+        except _ForgePrivacyError as exc:
+            return JSONResponse({"ok": False, "code": exc.code, "error": exc.detail}, status_code=403)
         result = await asyncio.to_thread(
             lock_stage_a,
             _resolve_store(),
@@ -1066,7 +1261,12 @@ def register_creation_studio_routes(
     @app.post("/v1/kdna/studio/sessions/{draft_id}/sandbox-ab")
     async def studio_sandbox_ab(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
         body = body or {}
-        complete, model = _configured_complete()
+        try:
+            complete, model = _configured_complete(
+                private_input=_is_private_forging_request(draft_id, body)
+            )
+        except _ForgePrivacyError as exc:
+            return JSONResponse({"ok": False, "code": exc.code, "error": exc.detail}, status_code=403)
         result = await asyncio.to_thread(
             run_studio_sandbox_ab,
             _resolve_store(),

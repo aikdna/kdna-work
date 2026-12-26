@@ -24,7 +24,8 @@ deferred to bound how much needs verifying at once.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+import time
+from typing import Any, Optional
 
 from .base import ModelCapabilities
 
@@ -46,6 +47,9 @@ class ModelEntry:
     # Max context length in tokens (prompt side), for the GUI's context-fill meter.
     # None = not verified against the vendor spec yet; the meter hides.
     context_window: Optional[int] = None
+    # When True, runtime context budget scales safely with host hardware memory via
+    # local_tier.ollama_context_ceiling() (capped by context_window).
+    hardware_adaptive_ctx: bool = False
 
 
 MATRIX: dict[str, ModelEntry] = {
@@ -207,6 +211,15 @@ MATRIX: dict[str, ModelEntry] = {
     "vertex:openweight/qwen/qwen3-coder-480b-a35b-instruct-maas": ModelEntry(
         "Qwen3 Coder · Vertex AI", _AGENTIC, 256_000
     ),
+    # -- local Ollama curated forging model (hardware-adaptive 16K-32K window) ----
+    "ollama:aikdna-forge:9b": ModelEntry(
+        "AIKDNA-Forge-9B (Local Ollama)",
+        ModelCapabilities(
+            tools=True, vision=False, parallel_tool_calls=False, streaming=True
+        ),
+        32_768,
+        hardware_adaptive_ctx=True,
+    ),
 }
 
 
@@ -220,22 +233,83 @@ def model_labels() -> dict[str, str]:
 
 
 def model_context_windows() -> dict[str, int]:
-    """Full-id → context-window map (verified entries only), for the GUI's fill meter."""
-    return {
-        mid: e.context_window for mid, e in MATRIX.items() if e.context_window
-    }
+    """Full-id → context-window map (verified entries only), for the GUI's fill meter.
+
+    Hardware-adaptive Ollama entries report the host-adjusted window so the GUI fill
+    meter stays strictly aligned with ``context_budget_for()`` and ``OllamaProvider``.
+    """
+    out: dict[str, int] = {}
+    for mid, e in MATRIX.items():
+        if not e.context_window:
+            continue
+        if e.hardware_adaptive_ctx and mid.startswith("ollama:"):
+            out[mid] = min(e.context_window, int(_ollama_ceiling(mid)["max_num_ctx"]))
+        else:
+            out[mid] = e.context_window
+    return out
 
 
 OLLAMA_CONTEXT_BUDGET = 12_288
 OLLAMA_OUTPUT_RESERVE = 1_024
 
+_HW_CACHE_TTL_S = 60.0
+_HW_CACHE: tuple[float, dict[str, Any]] | None = None
 
-def context_budget_for(model: str) -> int | None:
-    """Work's token budget, which may be smaller than a model's supported window."""
-    budget = model_context_windows().get(model)
-    if budget is not None:
-        return budget
-    return OLLAMA_CONTEXT_BUDGET if model.startswith("ollama:") else None
+
+def _reset_hardware_cache_for_tests() -> None:
+    global _HW_CACHE
+    _HW_CACHE = None
+
+
+def _host_hardware(hardware: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    global _HW_CACHE
+    if hardware is not None:
+        return hardware
+    now = time.monotonic()
+    if _HW_CACHE is not None and (now - _HW_CACHE[0]) < _HW_CACHE_TTL_S:
+        return _HW_CACHE[1]
+    from ..tools import local_tier
+
+    probed = local_tier.probe_hardware()
+    _HW_CACHE = (now, probed)
+    return probed
+
+
+def _ollama_ceiling(model: str, hardware: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    from ..tools import local_tier
+
+    row = local_tier.tier(model)
+    model_size = row.size_bytes if row is not None else 0
+    return local_tier.ollama_context_ceiling(_host_hardware(hardware), model_size_bytes=model_size)
+
+
+def ollama_output_reserve_for(
+    model: str, *, hardware: Optional[dict[str, Any]] = None
+) -> int:
+    """Hardware-tiered native Ollama output reserve (1,024–4,096 tokens)."""
+    if not model.startswith("ollama:"):
+        return OLLAMA_OUTPUT_RESERVE
+    return int(_ollama_ceiling(model, hardware)["default_output_reserve"])
+
+
+def context_budget_for(
+    model: str, *, hardware: Optional[dict[str, Any]] = None
+) -> int | None:
+    """Work's token budget, which may be smaller than a model's supported window.
+
+    For hardware-adaptive local Ollama entries (e.g. ``ollama:aikdna-forge:9b``) and
+    unregistered ``ollama:*`` models, scales safely by host memory (16K–32K on 16–32+ GiB
+    hosts, conservatively capped at 12,288 when memory is constrained or unreadable).
+    """
+    entry = MATRIX.get(model)
+    if entry is not None and entry.context_window:
+        if entry.hardware_adaptive_ctx and model.startswith("ollama:"):
+            hw_cap = int(_ollama_ceiling(model, hardware)["max_num_ctx"])
+            return min(entry.context_window, hw_cap)
+        return entry.context_window
+    if model.startswith("ollama:"):
+        return int(_ollama_ceiling(model, hardware)["max_num_ctx"])
+    return None
 
 
 def models_for_provider(provider: str) -> list[str]:

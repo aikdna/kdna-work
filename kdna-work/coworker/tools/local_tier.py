@@ -65,7 +65,7 @@ class ModelTier:
     quant: str
     size_bytes: int
     min_memory_bytes: int
-    role: str  # "default" | "low-bandwidth"
+    role: str  # "default" | "low-bandwidth" | "forge"
     #: ``True`` only for a model we have actually measured (B1 J-Bench sweep). A row with
     #: ``measured=False`` is a visible placeholder for a tier we have *not* measured yet.
     measured: bool
@@ -109,6 +109,18 @@ TIERS: tuple[ModelTier, ...] = (
             "bench/results/sweep-1785847396.json",
             "bench/results/sweep-1785847651.json",
             "registry manifest 2026-09-21: 1.88 GiB total, file_type Q4_K_M, Llama 3.2 Community License + AUP layers",
+        ),
+    ),
+    ModelTier(
+        model="aikdna-forge:9b",
+        quant="Q5_K_M",
+        size_bytes=6_979_321_856,
+        min_memory_bytes=COMFORT_MEMORY_BYTES,
+        role="forge",
+        measured=False,
+        recommendable=False,
+        evidence=(
+            "AIKDNA-Forge-9B Apache-2.0 verified_gguf_modelfile contract (pending GGUF verification)",
         ),
     ),
 )
@@ -344,6 +356,88 @@ def disk_verdict(free_bytes: Optional[int], size_bytes: int) -> dict[str, Any]:
     }
 
 
+def effective_memory_bytes(hardware: dict[str, Any]) -> Optional[int]:
+    """Effective memory budget available for local Ollama model weights + KV cache.
+
+    Pure hardware arithmetic (no provider/permission imports):
+    - Discrete GPU with readable VRAM: VRAM total bytes.
+    - Apple unified memory: 70% of total unified RAM.
+    - CPU-only / other: 55% of total system RAM.
+    """
+    gpu = hardware.get("gpu") if isinstance(hardware, dict) else None
+    if isinstance(gpu, dict):
+        kind = str(gpu.get("kind") or "")
+        vram = gpu.get("vram_total_bytes")
+        if kind == "discrete" and isinstance(vram, int) and vram > 0:
+            return int(vram)
+        mem = hardware.get("mem_total_bytes")
+        if isinstance(mem, int) and mem > 0:
+            if kind == "apple_unified":
+                return int(mem * 0.70)
+            return int(mem * 0.55)
+        return None
+    mem = hardware.get("mem_total_bytes") if isinstance(hardware, dict) else None
+    if isinstance(mem, int) and mem > 0:
+        return int(mem * 0.55)
+    return None
+
+
+def ollama_context_ceiling(
+    hardware: Optional[dict[str, Any]] = None,
+    *,
+    model_size_bytes: int = 0,
+) -> dict[str, Any]:
+    """Hardware-tiered native Ollama context ceiling and output reserve.
+
+    Unblocks 16K–32K context windows (including AIKDNA-Forge-9B's 16,384 num_ctx) on
+    machines with sufficient memory while staying conservatively bounded on smaller hosts
+    or when memory cannot be probed.
+    """
+    hw = hardware if hardware is not None else probe_hardware()
+    gpu = hw.get("gpu") if isinstance(hw.get("gpu"), dict) else {}
+    gpu_kind = str(gpu.get("kind") or "none")
+    vram = gpu.get("vram_total_bytes") if isinstance(gpu.get("vram_total_bytes"), int) else None
+    mem_total = hw.get("mem_total_bytes") if isinstance(hw.get("mem_total_bytes"), int) else None
+    eff_mem = effective_memory_bytes(hw)
+
+    if gpu_kind == "discrete" and vram is not None and vram > 0:
+        if vram >= 24 * GIB:
+            tier_name, max_ctx, out_res = "tier_32k", 32_768, 4_096
+        elif vram >= 18 * GIB:
+            tier_name, max_ctx, out_res = "tier_24k", 24_576, 3_072
+        elif vram >= 12 * GIB:
+            tier_name, max_ctx, out_res = "tier_16k", 16_384, 2_048
+        elif vram >= 8 * GIB:
+            tier_name, max_ctx, out_res = "tier_12k", 12_288, 1_024
+        else:
+            tier_name, max_ctx, out_res = "tier_8k", 8_192, 1_024
+    elif mem_total is not None and mem_total > 0:
+        if mem_total >= 32 * GIB:
+            tier_name, max_ctx, out_res = "tier_32k", 32_768, 4_096
+        elif mem_total >= 24 * GIB:
+            tier_name, max_ctx, out_res = "tier_24k", 24_576, 3_072
+        elif mem_total >= 16 * GIB:
+            tier_name, max_ctx, out_res = "tier_16k", 16_384, 2_048
+        elif mem_total >= 8 * GIB:
+            tier_name, max_ctx, out_res = "tier_12k", 12_288, 1_024
+        else:
+            tier_name, max_ctx, out_res = "tier_8k", 8_192, 1_024
+    else:
+        tier_name, max_ctx, out_res = "tier_conservative", 12_288, 1_024
+
+    if model_size_bytes > 0 and eff_mem is not None and eff_mem < int(model_size_bytes * 1.15):
+        if max_ctx > 12_288:
+            tier_name, max_ctx, out_res = "tier_12k_weight_capped", 12_288, 1_024
+
+    return {
+        "tier": tier_name,
+        "max_num_ctx": max_ctx,
+        "default_output_reserve": out_res,
+        "effective_memory_bytes": eff_mem,
+        "mem_total_bytes": mem_total,
+    }
+
+
 def memory_verdict(mem_total: Optional[int], tier_row: ModelTier) -> dict[str, Any]:
     """Does this machine's RAM cover the tier's floor?"""
     if mem_total is None:
@@ -429,7 +523,11 @@ def recommend(hardware: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     # still be held back from the offer, and a row we have *not* measured is never offered
     # (test_local_tier asserts both). Only the intersection may be installed on a guess-free
     # path, and the honest path below covers the machine that has nothing left.
-    measured = [row for row in TIERS if row.measured and row.recommendable]
+    measured = [
+        row
+        for row in TIERS
+        if row.measured and row.recommendable and row.role in ("default", "low-bandwidth")
+    ]
     ordered = sorted(measured, key=lambda r: r.role != "default")
 
     considered: list[dict[str, Any]] = []
@@ -520,6 +618,23 @@ def summary_for_ui(hardware: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             "evidence": list(row.evidence),
         }
         for row in TIERS
+        if row.role in ("default", "low-bandwidth")
+    ]
+    forge_rows = [
+        {
+            "model": row.model,
+            "quant": row.quant,
+            "size_gb": _fmt_gb(row.size_bytes),
+            "min_memory_gb": _fmt_gb(row.min_memory_bytes),
+            "measured": row.measured,
+            "recommendable": row.recommendable,
+            "role": row.role,
+            "evidence": list(row.evidence),
+            "fit": check_install(row.model, hw),
+            "context_ceiling": ollama_context_ceiling(hw, model_size_bytes=row.size_bytes),
+        }
+        for row in TIERS
+        if row.role == "forge"
     ]
     return {
         "hardware": {
@@ -533,6 +648,8 @@ def summary_for_ui(hardware: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             "readings": hw.get("readings", {}),
         },
         "tiers": rows,
+        "forge_tier": forge_rows,
+        "context_ceiling": ollama_context_ceiling(hw),
         "recommendation": recommend(hw),
         "floors": {
             "min_memory_gb": _fmt_gb(MIN_LOCAL_MEMORY_BYTES),

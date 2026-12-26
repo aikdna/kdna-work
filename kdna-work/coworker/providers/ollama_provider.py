@@ -30,11 +30,17 @@ from .base import (
     TokenUsage,
     ToolCall,
 )
-from .matrix import OLLAMA_CONTEXT_BUDGET, OLLAMA_OUTPUT_RESERVE
+from .matrix import (
+    OLLAMA_CONTEXT_BUDGET,
+    OLLAMA_OUTPUT_RESERVE,
+    context_budget_for,
+    ollama_output_reserve_for,
+)
 from ..tools.ollama_setup import (
     DEFAULT_OLLAMA_URL,
     PARAM_PROFILE,
     is_small_tier,
+    model_param_profile,
     normalize_base_url,
     resolve_base,
 )
@@ -47,7 +53,11 @@ OLLAMA_TEMPLATE_RESERVE = 256
 
 def ollama_output_limit(model: str, settings: dict[str, Any]) -> Optional[int]:
     """Resolve the bounded native generation limit consistently before dispatch."""
-    floor = PARAM_PROFILE["num_predict"] if is_small_tier(model) else 0
+    profile = model_param_profile(model)
+    floor = int(profile["num_predict"]) if profile and profile.get("num_predict") else 0
+    if profile and profile.get("tier") == "forge":
+        routed_id = model if model.startswith("ollama:") else f"ollama:{model}"
+        floor = max(floor, ollama_output_reserve_for(routed_id))
     for key in ("max_tokens", "num_predict", "max_completion_tokens", "max_output_tokens"):
         raw = settings.get(key)
         if isinstance(raw, bool):
@@ -115,12 +125,152 @@ def _strip_sidecars(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+class _ThinkStreamFilter:
+    """Bounded-lookback state machine stripping/routing ``<think>...</think>`` across chunks.
+
+    Invariants:
+    - Handles open/close tags split across arbitrary chunk boundaries (including 1-char streaming).
+    - Tracks nesting depth (``int >= 0``), so nested ``<think>`` blocks never exit early.
+    - Unclosed ``<think>`` at EOF is drained via ``flush()`` into reasoning, never visible text.
+    - Handles template-prefilled orphan ``</think>`` before visible output begins, while
+      preserving literal ``</think>`` mentioned inside normal visible prose.
+    - Trims only immediate post-``</think>`` whitespace before visible answer starts.
+    """
+
+    _OPEN = "<think>"
+    _CLOSE = "</think>"
+    _MAX_OPEN_HOLD = len(_OPEN) - 1  # 6
+    _MAX_CLOSE_HOLD = len(_CLOSE) - 1  # 7
+
+    def __init__(self, *, emit_reasoning: bool = False, prefilled_think: bool = False) -> None:
+        self._emit_reasoning = emit_reasoning
+        self._depth: int = 1 if prefilled_think else 0
+        self._buf: str = ""
+        self._trim_after_close: bool = False
+        self._emitted_visible: bool = False
+
+    @staticmethod
+    def _hold_suffix_len(text: str, targets: tuple[str, ...]) -> int:
+        max_hold = 0
+        for tag in targets:
+            limit = min(len(text), len(tag) - 1)
+            for k in range(limit, 0, -1):
+                if text.endswith(tag[:k]):
+                    if k > max_hold:
+                        max_hold = k
+                    break
+        return max_hold
+
+    def _emit_visible(self, segment: str, visible_parts: list[str]) -> None:
+        if not segment:
+            return
+        if self._trim_after_close:
+            segment = segment.lstrip(" \t\r\n")
+            if not segment:
+                return
+            self._trim_after_close = False
+        self._emitted_visible = True
+        visible_parts.append(segment)
+
+    def feed(self, chunk: str) -> tuple[str, str]:
+        """Consume one text chunk; return ``(visible_text_delta, reasoning_delta)``."""
+        if not chunk:
+            return "", ""
+        buf = self._buf + chunk
+        self._buf = ""
+        visible_parts: list[str] = []
+        reasoning_parts: list[str] = []
+
+        while buf:
+            if self._depth == 0:
+                if self._trim_after_close:
+                    stripped = buf.lstrip(" \t\r\n")
+                    if not stripped:
+                        break
+                    buf = stripped
+                    if not buf.startswith(self._OPEN) and not self._OPEN.startswith(buf):
+                        self._trim_after_close = False
+
+                open_idx = buf.find(self._OPEN)
+
+                # Leading empty-prefill orphan `</think>` (only whitespace before `</think>`
+                # at stream start, never wiping normal visible prose).
+                if not self._emitted_visible:
+                    trimmed_lead = buf.lstrip(" \t\r\n")
+                    if not trimmed_lead:
+                        if len(buf) <= 64:
+                            self._buf = buf
+                            break
+                    elif trimmed_lead.startswith(self._CLOSE):
+                        buf = trimmed_lead[len(self._CLOSE) :]
+                        self._trim_after_close = True
+                        continue
+                    elif self._CLOSE.startswith(trimmed_lead) and len(trimmed_lead) < len(self._CLOSE):
+                        self._buf = buf
+                        break
+
+                if open_idx != -1:
+                    self._emit_visible(buf[:open_idx], visible_parts)
+                    self._depth = 1
+                    buf = buf[open_idx + len(self._OPEN) :]
+                    continue
+
+                # Neither complete tag found at depth == 0: hold at most a partial `<think>`
+                # suffix (1..6 chars) and emit safe visible text immediately for zero-lag streaming.
+                hold = self._hold_suffix_len(buf, (self._OPEN,))
+                safe = buf[: len(buf) - hold] if hold else buf
+                self._buf = buf[len(buf) - hold :] if hold else ""
+                self._emit_visible(safe, visible_parts)
+                break
+            else:
+                open_idx = buf.find(self._OPEN)
+                close_idx = buf.find(self._CLOSE)
+                if open_idx != -1 and (close_idx == -1 or open_idx < close_idx):
+                    if self._emit_reasoning and open_idx > 0:
+                        reasoning_parts.append(buf[:open_idx])
+                    self._depth += 1
+                    buf = buf[open_idx + len(self._OPEN) :]
+                    continue
+                if close_idx != -1:
+                    if self._emit_reasoning and close_idx > 0:
+                        reasoning_parts.append(buf[:close_idx])
+                    self._depth -= 1
+                    buf = buf[close_idx + len(self._CLOSE) :]
+                    if self._depth == 0:
+                        self._trim_after_close = True
+                    continue
+                hold = self._hold_suffix_len(buf, (self._OPEN, self._CLOSE))
+                safe = buf[: len(buf) - hold] if hold else buf
+                self._buf = buf[len(buf) - hold :] if hold else ""
+                if self._emit_reasoning and safe:
+                    reasoning_parts.append(safe)
+                break
+
+        return "".join(visible_parts), "".join(reasoning_parts)
+
+    def flush(self) -> tuple[str, str]:
+        """Flush buffered tail at stream EOF; unclosed think content never leaks to visible text."""
+        visible_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        tail = self._buf
+        self._buf = ""
+        if self._depth == 0:
+            if tail:
+                self._emit_visible(tail, visible_parts)
+        else:
+            if self._emit_reasoning and tail:
+                reasoning_parts.append(tail)
+        return "".join(visible_parts), "".join(reasoning_parts)
+
+
 def _strip_think(text: str) -> str:
-    """Belt-and-suspenders from the B1 harness: drop any residual <think> block a
-    model may emit even with think:false."""
-    if "<think>" in text and "</think>" in text:
-        text = text.split("</think>", 1)[-1].strip()
-    return text
+    """Strip single, nested, multi-block, or unclosed ``<think>...</think>`` segments."""
+    if not text:
+        return ""
+    flt = _ThinkStreamFilter(emit_reasoning=False)
+    vis1, _ = flt.feed(text)
+    vis2, _ = flt.flush()
+    return (vis1 + vis2).strip()
 
 
 def _usage_from(data: dict[str, Any]) -> Optional[TokenUsage]:
@@ -132,9 +282,9 @@ def _usage_from(data: dict[str, Any]) -> Optional[TokenUsage]:
     )
 
 
-def _tool_calls_from(message: dict[str, Any]) -> list[ToolCall]:
+def _tool_calls_from(message: dict[str, Any], *, start_index: int = 0) -> list[ToolCall]:
     """Ollama native tool_calls → canonical ToolCall (synthesized stable ids —
-    Ollama does not send one; the engine only needs round-trip identity)."""
+    Ollama does not send one; ``start_index`` prevents cross-chunk collisions)."""
     calls: list[ToolCall] = []
     for i, tc in enumerate(message.get("tool_calls") or []):
         fn = tc.get("function") or {}
@@ -148,7 +298,11 @@ def _tool_calls_from(message: dict[str, Any]) -> list[ToolCall]:
         if not name:
             continue
         calls.append(
-            ToolCall(id=tc.get("id") or f"call_{i}_{name}", name=name, arguments=args)
+            ToolCall(
+                id=tc.get("id") or f"call_{start_index + i}_{name}",
+                name=name,
+                arguments=args,
+            )
         )
     return calls
 
@@ -186,13 +340,13 @@ class OllamaProvider(ProviderClient):
             "shift": False,
         }
         options: dict[str, Any] = {}
-        if is_small_tier(model):
-            # The measured B1 profile. Explicit caller settings win over the
-            # profile defaults; anything the caller didn't set stays pinned.
-            payload["think"] = bool(settings.pop("think", PARAM_PROFILE["think"]))
-            options["temperature"] = settings.pop(
-                "temperature", PARAM_PROFILE["temperature"]
-            )
+        profile = model_param_profile(model)
+        if profile is not None:
+            # Per-model curated profile (small tier or forge tier). Explicit caller
+            # settings win over defaults; never override Modelfile anti-loop params
+            # (`repeat_last_n`, `repeat_penalty`, `top_p`, `stop`).
+            payload["think"] = bool(settings.pop("think", profile["think"]))
+            options["temperature"] = settings.pop("temperature", profile["temperature"])
         else:
             # Unmeasured models: pass caller settings through, force nothing.
             if "think" in settings:
@@ -212,11 +366,14 @@ class OllamaProvider(ProviderClient):
         estimate = compaction.estimate_tokens(payload["messages"])
         if tools:
             estimate += compaction.estimate_tokens(tools)
-        output = configured_output or OLLAMA_OUTPUT_RESERVE
+        routed_id = model if model.startswith("ollama:") else f"ollama:{model}"
+        default_reserve = ollama_output_reserve_for(routed_id) if profile and profile.get("tier") == "forge" else OLLAMA_OUTPUT_RESERVE
+        output = configured_output or default_reserve
         reserve = max(output, work_reserve) if type(work_reserve) is int else output
         needed = estimate + reserve + OLLAMA_TEMPLATE_RESERVE
         if windows or needed > _CONTEXT_STEP:
-            ceiling = min(windows, default=OLLAMA_CONTEXT_BUDGET)
+            default_ceiling = context_budget_for(routed_id) or OLLAMA_CONTEXT_BUDGET
+            ceiling = min(windows, default=default_ceiling)
             if needed > ceiling:
                 raise compaction.SummaryFailure("outbound_context_limit")
             bucket = ((needed + _CONTEXT_STEP - 1) // _CONTEXT_STEP) * _CONTEXT_STEP
@@ -258,6 +415,8 @@ class OllamaProvider(ProviderClient):
             resp = client.post("/api/chat", json=payload)
             resp.raise_for_status()
             data = resp.json()
+        if data.get("error"):
+            raise RuntimeError(data["error"])
         message = data.get("message") or {}
         text = _strip_think(message.get("content") or "")
         return AssistantTurn(
@@ -279,6 +438,8 @@ class OllamaProvider(ProviderClient):
         payload = self._payload(
             model=model, messages=messages, tools=tools, stream=True, settings=dict(settings)
         )
+        emit_reasoning = bool(payload.get("think", False))
+        think_filter = _ThinkStreamFilter(emit_reasoning=emit_reasoning)
         text_parts: list[str] = []
         tool_calls: list[ToolCall] = []
         usage: Optional[TokenUsage] = None
@@ -296,16 +457,27 @@ class OllamaProvider(ProviderClient):
                     if ev.get("error"):
                         raise RuntimeError(ev["error"])
                     msg = ev.get("message") or {}
-                    delta = msg.get("content") or ""
-                    if delta:
-                        delta = _strip_think(delta)
-                    if delta:
-                        text_parts.append(delta)
-                        yield StreamChunk(text_delta=delta)
-                    tool_calls.extend(_tool_calls_from(msg))
+                    native_thinking = msg.get("thinking") or ""
+                    if native_thinking and emit_reasoning:
+                        yield StreamChunk(reasoning_delta=str(native_thinking))
+                    raw_delta = msg.get("content") or ""
+                    if raw_delta:
+                        vis_delta, rsn_delta = think_filter.feed(raw_delta)
+                        if rsn_delta:
+                            yield StreamChunk(reasoning_delta=rsn_delta)
+                        if vis_delta:
+                            text_parts.append(vis_delta)
+                            yield StreamChunk(text_delta=vis_delta)
+                    tool_calls.extend(_tool_calls_from(msg, start_index=len(tool_calls)))
                     if ev.get("done"):
                         usage = _usage_from(ev)
                         finish_reason = ev.get("done_reason") or "stop"
+        vis_tail, rsn_tail = think_filter.flush()
+        if rsn_tail:
+            yield StreamChunk(reasoning_delta=rsn_tail)
+        if vis_tail:
+            text_parts.append(vis_tail)
+            yield StreamChunk(text_delta=vis_tail)
         turn = AssistantTurn(
             text="".join(text_parts) or None,
             tool_calls=tool_calls,

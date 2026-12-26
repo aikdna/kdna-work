@@ -1677,21 +1677,28 @@ def rendering_for_model(model: str) -> str:
     models keep ``full``: they have the context budget and the measurement does
     not cover them (never extrapolate a verdict beyond its measured tier).
     """
-    from .tools.ollama_setup import is_small_tier
+    from .tools.ollama_setup import model_param_profile
 
-    return "compact" if is_small_tier(model or "") else "full"
+    profile = model_param_profile(model or "")
+    if profile is not None:
+        return str(profile.get("kdna_rendering") or "full")
+    return "full"
 
 
 def injection_policy() -> dict[str, Any]:
     """The machine-readable selection logic — surfaced verbatim on the settings
     page so the user can see exactly which tier gets which rendering."""
-    from .tools.ollama_setup import RECOMMENDED_MODELS
+    from .tools.ollama_setup import FORGE_MODELS, RECOMMENDED_MODELS
 
     return {
         "policy": "by-model-tier",
         "small_tier": {
             "rendering": "compact",
             "models": [m["name"] for m in RECOMMENDED_MODELS],
+        },
+        "forge_tier": {
+            "rendering": "full",
+            "models": [m["name"] for m in FORGE_MODELS],
         },
         "cloud_tier": {"rendering": "full"},
     }
