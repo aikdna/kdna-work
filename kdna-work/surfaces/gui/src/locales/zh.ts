@@ -960,7 +960,7 @@ export const zh = {
     localNoFitHint: "可直接连接你选择的模型服务商。",
     localNoFitRam: "本地档至少需要 {{need}} GB 内存，这台机器是 {{have}} GB。",
     localNoFitDisk: "装一个本地模型需要 {{need}} GB（含余量），这台机器只剩 {{have}} GB。",
-    localNoFitAction: "去配置自己的 key",
+    localNoFitAction: "去配置模型服务商",
     localLicense: "许可：{{license}}",
     localSource: "来源",
     localLicenseVerified: "已从来源核对许可与 digest",
@@ -3450,7 +3450,7 @@ export const zh = {
     audienceTitle: "为谁而建",
     audienceLine:
       "为拥有成熟方法论的创作者、顾问与独立专业人士而建——你的判断不该每次重新教一遍，它应该沉淀下来，持续生效。",
-    footerLocal: "会话和 .kdna 资产保存在本机。使用自有云端模型 Key 时，所选服务商会处理你提交的任务材料。",
+    footerLocal: "会话和 .kdna 资产保存在本机。连接云端模型服务商时，所选服务商会处理你提交的任务材料。",
     footerRights: "© 2026 AIKDNA",
   },
   // 账号面（可选 AIKDNA ID，用于权限与跨端协同）

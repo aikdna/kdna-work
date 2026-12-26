@@ -4734,7 +4734,7 @@ async function checkLocalTier(browser, theme) {
       const pullCount = await page.locator('[data-testid="local-pull"]').count();
       if (pullCount !== 0) push(`the honest path still renders ${pullCount} download button(s)`);
       if (!(await page.locator('[data-testid="local-honest-path"]').first().isVisible().catch(() => false))) {
-        push("the honest path offers no way over to 'your own key'");
+        push("the honest path offers no way over to configure a cloud model provider");
       }
     }
     await page.screenshot({ path: path.join(OUT, `${theme}-17q-local-tier-no-fit.png`) });
