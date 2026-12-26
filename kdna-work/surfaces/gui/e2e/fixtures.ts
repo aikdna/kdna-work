@@ -1385,8 +1385,8 @@ export async function mockApi(page: import("@playwright/test").Page) {
               need_ram_gb: 8,
               detail: "installing llama3.2:3b needs 1.9 GB + 4.0 GB headroom; only 0.9 GB is free",
               next_step:
-                "This computer should use your own key instead — we do not install a model that does not fit.",
-              honest_path: "byok",
+                "This computer should connect your preferred model provider instead — we do not install a model that does not fit.",
+              honest_path: "cloud_provider",
             }
           : {
               fits: true,

@@ -957,7 +957,7 @@ export const zh = {
     localHwDisk: "空闲磁盘 {{gb}} GB（{{path}}）",
     localEstimate: "{{model}} 将占用 {{size}} GB，另外保留 {{headroom}} GB 余量",
     localNoFit: "这台机器装不下本地档",
-    localNoFitHint: "可以走「用你自己的 key」那条路。",
+    localNoFitHint: "可直接连接你选择的模型服务商。",
     localNoFitRam: "本地档至少需要 {{need}} GB 内存，这台机器是 {{have}} GB。",
     localNoFitDisk: "装一个本地模型需要 {{need}} GB（含余量），这台机器只剩 {{have}} GB。",
     localNoFitAction: "去配置自己的 key",

@@ -511,12 +511,18 @@ def test_agent_build_engine_and_turn_loop_wire_three_way_selective_read(
     res = KdnaActivationStore(ws).activate(str(sample), confirmed=True)
     assert res.get("ok") is True, res
 
+    from coworker.engine import split_cache_prefix
+
     seen_system_prompts: list[str] = []
+    seen_tails: list[str] = []
 
     class _RecordingProvider(ProviderClient):
         def complete(self, *, model, messages, tools=None, **settings):
             sys_msg = next((m.get("content", "") for m in messages if m.get("role") == "system"), "")
             seen_system_prompts.append(sys_msg)
+            _, tail = split_cache_prefix(messages)
+            tail_text = "\n".join(str(m.get("content", "")) for m in tail)
+            seen_tails.append(tail_text)
             return AssistantTurn(text="ok", finish_reason="stop")
 
         def capabilities(self, model):
@@ -544,6 +550,7 @@ def test_agent_build_engine_and_turn_loop_wire_three_way_selective_read(
     assert engine._last_workspace_capsule_meta["injection_mode"] == "none"
     assert len(seen_system_prompts) == 1
     assert "## Active KDNA judgment asset" not in seen_system_prompts[-1]
+    assert "## Active KDNA judgment asset" not in seen_tails[-1]
 
     # Turn 2: whole-asset summary -> "overview" route injects overview only (0 judgment bodies)
     ts_overview = asyncio.run(_run_turn("这份白皮书的整体概览和结构是什么？"))
@@ -551,7 +558,7 @@ def test_agent_build_engine_and_turn_loop_wire_three_way_selective_read(
     assert ts_overview.data["kdna"]["injection_mode"] == "overview"
     assert ts_overview.data["kdna"]["adopted"] == []
     assert len(seen_system_prompts) == 2
-    assert "## Active KDNA judgment asset (overview)" in seen_system_prompts[-1]
+    assert "## Active KDNA judgment asset (overview)" in seen_tails[-1]
 
     # Turn 3: specific domain query -> "selective" route invokes query-matched exact_selection
     ts_sel = asyncio.run(_run_turn("为什么说人类判断与品味本身就是作品？"))
@@ -564,24 +571,27 @@ def test_agent_build_engine_and_turn_loop_wire_three_way_selective_read(
     ]
     assert "judgment:work-itself" in sel_ids
     assert len(seen_system_prompts) == 3
-    assert "[judgment:work-itself]" in seen_system_prompts[-1]
-    assert "**Boundaries (do not cross):**" in seen_system_prompts[-1]
+    assert "[judgment:work-itself]" in seen_tails[-1]
+    assert "**Boundaries (do not cross):**" in seen_tails[-1]
 
     # Turn 4: 0-hit selective query on >25-judgment asset emits <=320-char routing pointer (never silent "")
     ts_xl = asyncio.run(_run_turn("Write a pure Python quicksort helper with unit tests"))
     assert ts_xl is not None
     assert ts_xl.data["kdna"]["injection_mode"] == "catalog_unmatched"
     assert ts_xl.data["kdna"]["adopted"] == []
-    assert "kdna_catalog" in seen_system_prompts[-1]
-    assert "**Boundaries" not in seen_system_prompts[-1]
+    assert "kdna_catalog" in seen_tails[-1]
+    assert "**Boundaries" not in seen_tails[-1]
 
     # Turn 5: same-language colloquial synonym query also receives lightweight routing pointer (never silent "")
     ts_syn = asyncio.run(_run_turn("同事总是推卸责任不认错，我忍不住想怼他"))
     assert ts_syn is not None
     assert ts_syn.data["kdna"]["injection_mode"] == "catalog_unmatched"
     assert ts_syn.data["kdna"]["adopted"] == []
-    assert "kdna_catalog" in seen_system_prompts[-1]
+    assert "kdna_catalog" in seen_tails[-1]
     assert len(seen_system_prompts) == 5
+    # Bug 3B invariant: slot-0 system prompt stays 100% byte-identical across all 5 turns.
+    assert len(set(seen_system_prompts)) == 1
+    assert "## Active KDNA judgment asset" not in seen_system_prompts[0]
 
 
 def test_local_setup_demo_passes_demo_prompt_query_to_active_capsule_block(
