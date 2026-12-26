@@ -297,8 +297,8 @@ EVIDENCE["verdicts"].append({"forged": "4 GiB RAM / 40 GB free", "verdict": low_
 check("4 GiB RAM → no local tier, and the sentence names the floor",
       low_ram["fits"] is False and low_ram["code"] == "ram_below_local_floor" and "8.0 GB" in low_ram["detail"],
       json.dumps(low_ram)[:200])
-check("4 GiB RAM → the honest path is 'bring your own key'",
-      low_ram["honest_path"] == "byok" and low_ram["next_step"] == lt.HONEST_NEXT_STEP)
+check("4 GiB RAM → the honest path is 'cloud_provider'",
+      low_ram["honest_path"] == "cloud_provider" and low_ram["next_step"] == lt.HONEST_NEXT_STEP)
 
 low_disk = lt.recommend(forged(16, 0.9))
 EVIDENCE["verdicts"].append({"forged": "16 GiB RAM / 0.9 GB free", "verdict": low_disk["code"], "fits": low_disk["fits"]})

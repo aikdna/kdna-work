@@ -168,7 +168,7 @@ function DetectPane({
 // the free disk are shown with the command each number came from (`hardware.readings`), and
 // the sentence above the button names what the download will take ("will use 3.2 GB, 4 GB
 // kept free"). When the verdict is "not this machine", the download button is not rendered
-// at all and the honest route (bring your own key) is what the user sees.
+// at all and the honest route (connect a model provider) is what the user sees.
 function MachinePane({ status }: { status: LocalSetupStatus }) {
   const { t } = useTranslation();
   const hw = status.hardware;

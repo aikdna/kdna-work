@@ -1,5 +1,5 @@
 """17q — the local tier: hardware readings, the capability→tier judgment, the honest
-"use your own key" path, and the red line that a local model is not a privileged source.
+model-provider fallback path, and the red line that a local model is not a privileged source.
 
 Every test here is a *judgment* test: the numbers are forged readings, not this machine's,
 because a verdict that only holds on a 16 GiB / 40 GiB-free Mac is not a verdict.
@@ -82,7 +82,7 @@ def test_below_the_ram_floor_the_answer_is_your_own_key():
     assert rec["fits"] is False
     assert rec["model"] is None
     assert rec["code"] == "ram_below_local_floor"
-    assert rec["honest_path"] == "byok"
+    assert rec["honest_path"] == "cloud_provider"
     assert rec["next_step"] == lt.HONEST_NEXT_STEP
     # the floor is named in the sentence the user reads
     assert "8.0 GB" in rec["detail"]
@@ -92,7 +92,7 @@ def test_free_disk_below_the_headroom_refuses_instead_of_starting():
     rec = lt.recommend(_hw(disk_free_bytes=10**9))
     assert rec["fits"] is False
     assert rec["code"] == "disk_below_headroom"
-    assert rec["honest_path"] == "byok"
+    assert rec["honest_path"] == "cloud_provider"
 
 
 def test_disk_verdict_is_one_named_comparison():

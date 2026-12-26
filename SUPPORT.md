@@ -30,7 +30,7 @@ KDNA Work is maintained by the **AIKDNA** core team alongside our open `.kdna` p
 To prevent KDNA Work from bloating into a hard-to-maintain generic chat platform, the following requests are **out of scope** for this repository and will generally be closed politely:
 
 1. **Multi-tenant cloud SaaS hosting, team RBAC, or enterprise SSO**: KDNA Work is architected as a single-user, local-first desktop workstation with a single-owner local state directory.
-2. **Bundled LLM credit reselling or provider billing support**: Today KDNA Work is BYO-LLM; please contact your chosen LLM provider for API billing, quotas, or model outages.
+2. **Bundled LLM credit reselling or provider billing support**: Today KDNA Work connects to user-configured model providers or local Ollama; please contact your chosen model provider for API billing, quotas, or model outages.
 3. **Third-party plugin marketplaces**: Tool extensibility goes through standard **[MCP](https://modelcontextprotocol.io/)** servers and portable **`.kdna`** judgment files rather than a bespoke plugin store.
 4. **Unscoped generic chat-wrapper chrome**: We prioritize reliable file/Office execution, judgment provenance, safety isolation, and `.kdna` authoring quality over cosmetic chat gimmicks.
 

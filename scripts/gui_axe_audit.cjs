@@ -847,8 +847,8 @@ const STEPS = [
               need_gb: 5.9,
               need_ram_gb: 8,
               detail: "installing llama3.2:3b needs 1.9 GB + 4.0 GB headroom; only 0.9 GB is free",
-              next_step: "这台机器建议走「用你自己的 key」那条路：本地档跑不动就不装。",
-              honest_path: "byok",
+              next_step: "这台机器建议直接连接你选择的模型服务商：本地档跑不动就不装。",
+              honest_path: "cloud_provider",
             };
             return new Response(JSON.stringify(body), {
               status: 200,

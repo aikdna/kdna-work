@@ -971,7 +971,7 @@ export const en = {
     localHwDisk: "{{gb}} GB free disk ({{path}})",
     localEstimate: "{{model}} will use {{size}} GB and keeps {{headroom}} GB free",
     localNoFit: "This computer cannot take the local tier",
-    localNoFitHint: "You can use your own key instead.",
+    localNoFitHint: "You can connect your preferred model provider instead.",
     localNoFitRam: "The local tier needs at least {{need}} GB of RAM; this computer has {{have}} GB.",
     localNoFitDisk: "A local model needs {{need}} GB (including headroom); only {{have}} GB is free here.",
     localNoFitAction: "Configure my own key",
@@ -3810,7 +3810,7 @@ export const en = {
     dockRunning: "Running (this workspace)",
     dockArtifacts: "Artifacts",
   },
-  // Provider setup (bring-your-own key) — this surface was hardcoded English (R3 language parity).
+  // Provider setup — this surface was hardcoded English (R3 language parity).
   providerSetup: {
     connected: "✓ Connected",
     usedAt: " · used {{time}}",

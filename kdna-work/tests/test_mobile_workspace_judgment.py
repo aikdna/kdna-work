@@ -627,10 +627,16 @@ def test_real_0460_cli_status_mcp_and_mobile_dispatch_end_to_end(
     finished = asyncio.run(scenario())
     assert finished.state == "answered"
 
-    # Provider system prompt actually received the injected 0.6.0 judgments.
-    sys_prompt = next(m["content"] for m in provider.calls[0] if m.get("role") == "system")
-    assert "asset:human-writing-system" in sys_prompt
-    assert "**Judgments:**" in sys_prompt
+    # Provider outbound request actually received the injected 0.6.0 judgments
+    # in the per-turn ephemeral tail while slot-0 system stayed free of query-bound capsule text.
+    from coworker.engine import split_cache_prefix
+
+    stable_prefix, ephemeral_tail = split_cache_prefix(provider.calls[0])
+    sys_prompt = next(m["content"] for m in stable_prefix if m.get("role") == "system")
+    assert "## Active KDNA judgment asset" not in sys_prompt
+    tail_prompt = "\n".join(str(m.get("content") or "") for m in ephemeral_tail)
+    assert "asset:human-writing-system" in tail_prompt
+    assert "**Judgments:**" in tail_prompt
 
     # Task detail reports mode="workspace_active" with Chinese title, digest, and coordinates.
     detail = client.get(f"/v1/tasks/{task_id}").json()["task"]
@@ -639,10 +645,10 @@ def test_real_0460_cli_status_mcp_and_mobile_dispatch_end_to_end(
     assert detail["judgment"]["asset"]["title"] == "「活人感写作」判断系统"
     assert detail["judgment"]["asset"]["digest"].startswith("sha256:")
     assert detail["judgment"]["workspace_active"]["file_sha256"] == hashlib.sha256(asset_path.read_bytes()).hexdigest()
-    rendered_selected_ids = re.findall(r"^\d+\. \[(judgment:[^\]\n]+)\] ", sys_prompt, flags=re.MULTILINE)
+    rendered_selected_ids = re.findall(r"^\d+\. \[(judgment:[^\]\n]+)\] ", tail_prompt, flags=re.MULTILINE)
     rendered_related_section = (
-        sys_prompt.split("**Related brake judgments:**", 1)[1].split("\n\n", 1)[0]
-        if "**Related brake judgments:**" in sys_prompt
+        tail_prompt.split("**Related brake judgments:**", 1)[1].split("\n\n", 1)[0]
+        if "**Related brake judgments:**" in tail_prompt
         else ""
     )
     rendered_related_ids = re.findall(

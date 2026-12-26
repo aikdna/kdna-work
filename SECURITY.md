@@ -53,7 +53,7 @@ bundled `.kdna` protocol tooling. Key security boundaries in scope:
     AEAD + Argon2id/scrypt KDFs via `kdna-core` / Python Core `[argon2]`).
   - Optional mobile pairing uses HPKE (RFC 9180) end-to-end sealed frames and
     Ed25519 offline session verification.
-- **BYO-LLM & Local-First Outbound Scope**:
+- **Model Provider & Local-First Outbound Scope**:
   - Model requests send prompts and attached context to the selected provider.
     A configured fallback model can receive a foreground request after a transient
     provider error. Connected tools send data to their configured services.

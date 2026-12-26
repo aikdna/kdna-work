@@ -21,7 +21,7 @@ flowchart TB
     end
 
     subgraph External["User-Chosen Models &amp; Optional Transports"]
-        LLM["BYO-LLM / Local Ollama<br/>(Direct from Local Machine)"]
+        LLM["Model Providers / Local Ollama<br/>(Direct from Local Machine)"]
         IM["Feishu / Telegram / Slack APIs<br/>(Outbound Long Connection / Polling)"]
         Relay["Optional Self-Hosted or Overlay Relay<br/>(Opaque sealed/1 Ciphertext Only)"]
         Companion["External Companion Clients<br/>(Companion Edge sealed/1 Protocol)"]
