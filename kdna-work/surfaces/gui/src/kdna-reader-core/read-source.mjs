@@ -1,7 +1,10 @@
 import {createPublicReadHost,PUBLIC_READ_POLICY} from './read-host.mjs';
 import {createProtectedReadHost} from './protected-read-host.mjs';
-import {assetView,judgmentView,wholeView,expansionView} from './current-view-model.mjs';
+import {assetView,judgmentView,searchJudgmentViews,wholeView,expansionView} from './current-view-model.mjs';
 import {protectedBrowserSdk} from './public-read-protected.mjs';
+import {compactReadResult,COMPACT_READ_CONTRACT,projectAssetOverview,OVERVIEW_READ_CONTRACT} from '@aikdna/kdna-read/compact-view';
+export {projectModelView,MODEL_VIEW_CONTRACT} from '@aikdna/kdna-read';
+export {compactReadResult,COMPACT_READ_CONTRACT,projectAssetOverview,OVERVIEW_READ_CONTRACT};
 export {PUBLIC_READ_POLICY};
 export {createPublicReadHost};
 const permissionMessage='本次读取许可不可用，请重新选择原文件。';
@@ -56,6 +59,7 @@ const failureMessages=Object.freeze({
   'reader.closed':'本次阅读会话已不可用，请重新选择原文件。',
   'reader.source-disposed':'当前阅读器已关闭，请重新打开阅读器后选择文件。',
   'reader.expansion-handle-unavailable':expansionMessage,
+  'reader.selection-mismatch':'本次读取返回的判断集合与请求不一致，请重试。',
 });
 function failureMessage(code) {
   const codes=typeof code==='string'?code.split(','):[];
@@ -88,7 +92,8 @@ export function projectUnlockObservation(value){
   return Object.fromEntries(fields.map(key=>[key,value[key]]));
 }
 const loadDefaultProtectedSdk=async()=>protectedBrowserSdk;
-export function createPublicReadSource({policy,now,protectedSdk=null}={}) {
+export function createPublicReadSource({policy,now,protectedSdk=null,cryptoAdapter=null}={}) {
+  if(cryptoAdapter!=null&&(typeof cryptoAdapter!=='object'||Array.isArray(cryptoAdapter)||(cryptoAdapter.sha256!==undefined&&typeof cryptoAdapter.sha256!=='function')))throw new TypeError('invalid-crypto-adapter');
   const sessions=new Map();let disposed=false;
   const get=id=>sessions.get(id);
   function access(s,options={}) {
@@ -122,7 +127,7 @@ export function createPublicReadSource({policy,now,protectedSdk=null}={}) {
     kind:'public-read',policy:Object.freeze({...PUBLIC_READ_POLICY,...policy}),
     async open(file,context={}) {
       if(disposed)return fail('unavailable','reader.source-disposed');
-      const host=createPublicReadHost({policy,now}),permission=await host.grantSelectedFile(file?.bytes,context);
+      const host=createPublicReadHost({policy,now,cryptoAdapter}),permission=await host.grantSelectedFile(file?.bytes,context);
       if(permission.status!=='available'){host.close();return fail(permission.status,permission.code||'reader.explicit-file-selection-required');}
       return finishOpen(host,file,permission,context);
     },
@@ -130,18 +135,90 @@ export function createPublicReadSource({policy,now,protectedSdk=null}={}) {
       if(disposed)return fail('unavailable','reader.source-disposed');
       const observation=projectUnlockObservation(material?.observation),bytes=material?.containerBytes;
       if(!observation||!(bytes instanceof Uint8Array)||!(material?.plaintextEntryBytes instanceof Uint8Array)||file?.bytes instanceof Uint8Array&&(file.bytes.length!==bytes.length||file.bytes.some((byte,index)=>byte!==bytes[index])))return fail('failed','READER_PROTECTED_MATERIAL_INVALID');
-      const host=createProtectedReadHost({sdk:protectedSdk??await loadDefaultProtectedSdk(),policy:{...PUBLIC_READ_POLICY,...policy},now});
+      const host=createProtectedReadHost({sdk:protectedSdk??await loadDefaultProtectedSdk(),policy:{...PUBLIC_READ_POLICY,...policy},now,cryptoAdapter});
       const permission=await host.grantUnlockedFile(bytes,{plaintextEntryBytes:material.plaintextEntryBytes,observation},context);
       if(permission.status!=='available'){host.close();return fail(permission.status,permission.code||'READ_CORE_CAPABILITY_UNAVAILABLE');}
       return finishOpen(host,file||{},permission,context,{protected:true,protectionProfile:material?.observation?.profile||'kdna.envelope.aead'});
     },
-    async catalog(id,options={}){const s=get(id),r=await call(s,'catalog',options);return r.status==='available'?{status:'available',data:r.data.content.catalog.map(item=>({id:item.judgment_id,question:item.focus}))}:r;},
+    async catalog(id,options={}) {
+      const result = await call(get(id), 'catalog', options);
+      if (result.status !== 'available') return result;
+      const {catalog, catalog_overview: overview} = result.data.content;
+      return {
+        status: 'available',
+        data: catalog.map(item => ({id: item.judgment_id, question: item.focus})),
+        ...(overview?.sections?.length ? {sections: structuredClone(overview.sections)} : {}),
+      };
+    },
     async select(id,judgmentId,options={}){
       const s=get(id),denied=access(s,options);if(denied)return denied;
       if(s.judgments.has(judgmentId))return {status:'available',data:s.judgments.get(judgmentId)};
       const r=await call(s,'exact_selection',{...options,judgmentId});if(r.status!=='available')return r;
       retainHandles(s,r.data);const view=judgmentView(r.data,s.asset);s.judgments.set(judgmentId,view);
       return {status:'available',data:view};
+    },
+    async readCatalogEnvelope(id,options={}) {
+      const s=get(id),denied=access(s,options);if(denied)return denied;
+      return call(s,'catalog',options);
+    },
+    async readWholeEnvelope(id,options={}) {
+      const s=get(id),denied=access(s,options);if(denied)return denied;
+      return {status:'available',data:s.wholeEnvelope};
+    },
+    async readOverview(id,options={}) {
+      const s=get(id),denied=access(s,options);if(denied)return denied;
+      try {
+        const overviewOptions={envelope:s.wholeEnvelope};
+        if(options?.maxBytes!==undefined)overviewOptions.maxBytes=options.maxBytes;
+        if(options?.budgetStrategy!==undefined)overviewOptions.budgetStrategy=options.budgetStrategy;
+        if(options?.includeHandles!==undefined)overviewOptions.includeHandles=options.includeHandles;
+        if(options?.orientation!==undefined)overviewOptions.orientation=options.orientation;
+        const data=projectAssetOverview({channel:'read_envelope',envelope:s.wholeEnvelope},overviewOptions);
+        const expired=access(s,options);
+        return expired||{status:'available',data};
+      } catch (error) {
+        if(error?.code==='READ_BUDGET_INSUFFICIENT') {
+          return {
+            status:'failed',
+            error:{
+              code:'READ_BUDGET_INSUFFICIENT',
+              message:failureMessage('READ_BUDGET_INSUFFICIENT'),
+              channel:'read_envelope',
+              requiredBytes:error.requiredBytes,
+              floorBytes:error.floorBytes,
+              limitBytes:error.limitBytes,
+              truncation_diagnostic:error.truncation_diagnostic,
+            },
+          };
+        }
+        if(error instanceof TypeError)return fail('failed','READ_INPUT_INVALID');
+        return fail('failed','READ_CORE_CAPABILITY_UNAVAILABLE');
+      }
+    },
+    async expandEnvelope(id,expansionId,options={}) {
+      const s=get(id),record=s?.handles.get(expansionId);if(!record)return fail('unavailable','reader.expansion-handle-unavailable');
+      const r=await call(s,'expand',{...options,...record});if(r.status!=='available')return r;
+      retainHandles(s,r.data);return {status:'available',data:{envelope:r.data,target:record.handle.target}};
+    },
+    async readSelection(id,judgmentIds,options={}) {
+      const s=get(id),denied=access(s,options);if(denied)return denied;
+      if(!Array.isArray(judgmentIds)||!judgmentIds.length||new Set(judgmentIds).size!==judgmentIds.length)return fail('failed','READ_INPUT_INVALID');
+      const catalogIds=new Set(s.catalog.map(item=>item.judgment_id));
+      if(judgmentIds.some(item=>typeof item!=='string'||!catalogIds.has(item)))return fail('failed','READ_INPUT_INVALID');
+      const r=await call(s,'exact_selection',{...options,judgmentIds});
+      if(r.status==='available')retainHandles(s,r.data);
+      return r;
+    },
+    async searchJudgments(id,judgmentIds,options={}) {
+      const s=get(id),denied=access(s,options);if(denied)return denied;
+      if(s.asset.protected)return fail('denied','READ_SCOPE_DENIED');
+      const result=await source.readSelection(id,judgmentIds,options);
+      if(result.status!=='available')return result;
+      const selected=result.data.content.selected?.judgment_ids;
+      if(!Array.isArray(selected)||selected.length!==judgmentIds.length||!judgmentIds.every(value=>selected.includes(value)))return fail('failed','reader.selection-mismatch');
+      try {
+        return {status:'available',data:searchJudgmentViews(result.data,s.asset)};
+      } catch {return fail('failed','reader.read-unavailable');}
     },
     async readAsset(id,options={}) {
       const s=get(id),denied=access(s,options);if(denied)return denied;

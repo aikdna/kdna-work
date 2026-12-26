@@ -9,7 +9,7 @@
  * typography tier normalization), and updates `upstream-sync.json` digests.
  *
  * Usage:
- *   node scripts/sync_reader_core.mjs --source-dir <path-to-reader-checkout> --release 0.3.7
+ *   node scripts/sync_reader_core.mjs --source-dir <path-to-reader-checkout> --release 0.4.0
  */
 
 import crypto from "node:crypto";
@@ -32,7 +32,7 @@ function sha256Of(bytes) {
 
 function parseArgs(argv) {
   let sourceDir = null;
-  let release = "0.3.7";
+  let release = "0.4.0";
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === "--source-dir") {
       if (!argv[i + 1]) throw new Error("--source-dir requires a path argument");
@@ -47,7 +47,7 @@ function parseArgs(argv) {
     }
   }
   if (!sourceDir) {
-    throw new Error("Usage: node scripts/sync_reader_core.mjs --source-dir <path> [--release 0.3.7]");
+    throw new Error("Usage: node scripts/sync_reader_core.mjs --source-dir <path> [--release 0.4.0]");
   }
   return { sourceDir, release };
 }
@@ -57,6 +57,188 @@ function mustReplace(text, from, to, label) {
     throw new Error(`Expected patch anchor not found for ${label}`);
   }
   return text.replace(from, to);
+}
+
+function patchCurrentViewModel(src) {
+  let out = src;
+  // 1. work-flat-import
+  out = mustReplace(
+    out,
+    "import {label, stateLabel} from '../view-model/labels.mjs';",
+    "import {label, stateLabel} from './labels.mjs';",
+    "current-view-model.mjs:work-flat-import",
+  );
+  // 2. work-judgment-exception-when
+  const exceptionHelpers = [
+    "function judgmentExceptionCondition(item,judgmentId,ctx) {",
+    "  const when = item?.when;",
+    "  const whenId = typeof when === 'string' ? when : when?.id;",
+    "  if(!whenId) return null;",
+    "  if(when && typeof when === 'object') {",
+    "    if(when.kind && when.kind !== 'condition') return null;",
+    "    if(!localTarget(when,ctx)) return null;",
+    "  }",
+    "  const matches = byRole(ctx.nodes,'condition').filter(node =>",
+    "    (targetKey(node.target) === targetKey({kind:'condition',id:whenId}) || node.value?.id === whenId)",
+    "    && (",
+    "      (item.id && node.value?.owner_ref?.kind === 'exception' && node.value.owner_ref.id === item.id)",
+    "      || (node.value?.owner_ref?.kind === 'judgment' && node.value.owner_ref.id === judgmentId)",
+    "    )",
+    "  );",
+    "  if(matches.length !== 1 || !matches[0].value?.expression) return null;",
+    "  return conditionView(matches[0]);",
+    "}",
+    "function judgmentBoundaryLookup(boundaryId,boundaryItems,ctx) {",
+    "  if(typeof boundaryId !== 'string' || !boundaryId) return null;",
+    "  const boundaryNode = nodeFor(ctx,{kind:'boundary',id:boundaryId},'boundary');",
+    "  if(boundaryNode) return boundaryView(boundaryNode,ctx,{withExceptions:false});",
+    "  const local = boundaryItems.find(row => row?.id === boundaryId);",
+    "  if(local) {",
+    "    return {",
+    "      ...copy(local),",
+    "      scope:scopeView(local.applies_to,ctx),",
+    "      content:record([['限制说明',text(local.statement)],['完整限制声明',valueTree(local)]]),",
+    "      data:copy(local),",
+    "    };",
+    "  }",
+    "  const assetBoundary = rows(ctx.asset?.declarations?.boundaries?.items).find(row => row?.id === boundaryId);",
+    "  return assetBoundary ? copy(assetBoundary) : null;",
+    "}",
+    "function judgmentReplacementLookup(effect,ctx) {",
+    "  if(effect?.kind !== 'replace_limit') return null;",
+    "  const raw = effect.replacement;",
+    "  if(!raw || typeof raw !== 'object') return null;",
+    "  if(typeof raw.id === 'string' && raw.id) {",
+    "    const replacementNode = nodeFor(ctx,{kind:'boundary',id:raw.id},'boundary');",
+    "    if(replacementNode) return boundaryView(replacementNode,ctx,{withExceptions:false});",
+    "  }",
+    "  if(typeof raw.statement === 'string' && /\\S/.test(raw.statement)) {",
+    "    return {",
+    "      ...copy(raw),",
+    "      scope:scopeView(raw.applies_to,ctx),",
+    "      content:record([['限制说明',text(raw.statement)],['完整限制声明',valueTree(raw)]]),",
+    "      data:copy(raw),",
+    "    };",
+    "  }",
+    "  return null;",
+    "}",
+    "function judgmentExceptionView(item,value,ctx,boundaryItems) {",
+    "  const scope = scopeView(item.applies_to,ctx);",
+    "  const targetBoundary = judgmentBoundaryLookup(item.boundary_ref,boundaryItems,ctx);",
+    "  const condition = judgmentExceptionCondition(item,value.id,ctx);",
+    "  const effectKind = typeof item.effect === 'string' ? item.effect : item.effect?.kind;",
+    "  const replacement = effectKind === 'replace_limit' ? judgmentReplacementLookup(item.effect,ctx) : null;",
+    "  const unlinkedReasons = [];",
+    "  if(!condition) unlinkedReasons.push('condition');",
+    "  if(!targetBoundary) unlinkedReasons.push('boundary');",
+    "  if(effectKind === 'replace_limit' && !replacement) unlinkedReasons.push('replacement');",
+    "  const unlinked = unlinkedReasons.length > 0;",
+    "  return {",
+    "    ...copy(item),",
+    "    scope,",
+    "    targetBoundary,",
+    "    condition,",
+    "    replacement,",
+    "    evaluation:'not-evaluated',",
+    "    unlinked,",
+    "    unlinkedReasons,",
+    "    content:record([",
+    "      ['例外说明',text(item.statement)],",
+    "      ['改变哪条限制',text(targetBoundary?.statement ?? item.boundary_ref)],",
+    "      ['适用范围',scope.content],",
+    "      ['何时可以适用',condition?.reading ?? text('条件正文尚未读取')],",
+    "      ['作用',text(effectKind === 'waive' ? '豁免目标限制；其他限制继续适用' : effectKind === 'replace_limit' ? '以指定限制替代目标；其他限制继续适用' : '当前读取未提供')],",
+    "      ...(effectKind === 'replace_limit' ? [['替代限制',replacement?.content ?? text('替代限制正文尚未读取')]] : []),",
+    "      ['条件评价',text('当前尚未评价；不能据此认定例外已经生效')],",
+    "      ['完整例外声明',valueTree(item)],",
+    "    ]),",
+    "    data:copy(item),",
+    "  };",
+    "}",
+  ].join("\n");
+  out = mustReplace(
+    out,
+    "function projectJudgment(node,ctx,{includeNodes=true,searchOnly=false}={}) {",
+    `${exceptionHelpers}\nfunction projectJudgment(node,ctx,{includeNodes=true,searchOnly=false}={}) {`,
+    "current-view-model.mjs:work-judgment-exception-when(helpers)",
+  );
+  out = mustReplace(
+    out,
+    "  if(dependencies.length) additional.push({label:'明确依赖',content:list(dependencies.map(dependency => dependency.content))});\n  const {statement,statementSource} = coreExpressionText(value);",
+    [
+      "  if(dependencies.length) additional.push({label:'明确依赖',content:list(dependencies.map(dependency => dependency.content))});",
+      "  const boundaries = declaration(value.boundaries);",
+      "  const rawExceptions = declaration(value.exceptions);",
+      "  const exceptionItems = rawExceptions.items.map(item => judgmentExceptionView(item,value,ctx,boundaries.items));",
+      "  const exceptions = rawExceptions.state === 'provided'",
+      "    ? {",
+      "        ...rawExceptions,",
+      "        items:exceptionItems,",
+      "        unlinked:exceptionItems.some(item => item.unlinked),",
+      "        unlinkedItems:exceptionItems.filter(item => item.unlinked).map(item => item.id ?? null),",
+      "        content:exceptionItems.length ? list(exceptionItems.map(item => item.content)) : rawExceptions.content,",
+      "      }",
+      "    : {...rawExceptions,unlinked:false,unlinkedItems:[]};",
+      "  const {statement,statementSource} = coreExpressionText(value);",
+    ].join("\n"),
+    "current-view-model.mjs:work-judgment-exception-when(exceptions-binding)",
+  );
+  out = mustReplace(
+    out,
+    "    scope:{asset:ctx.asset.declarations.scope,refinement:supplied(value.scope,scopeTree),refinementIsAssetScope:assetScope !== undefined && JSON.stringify(value.scope) === JSON.stringify(assetScope)},\n    boundaries:declaration(value.boundaries),exceptions:declaration(value.exceptions),misuse:declaration(value.misuse),reasons,",
+    "    scope:{asset:ctx.asset?.declarations?.scope,refinement:supplied(value.scope,scopeTree),refinementIsAssetScope:assetScope !== undefined && JSON.stringify(value.scope) === JSON.stringify(assetScope)},\n    boundaries,exceptions,misuse:declaration(value.misuse),reasons,",
+    "current-view-model.mjs:work-judgment-exception-when(return-fields)",
+  );
+  return out;
+}
+
+function patchReadSource(src) {
+  let out = src;
+  // 1. work-kdna-read-model-view-import: @aikdna/kdna-read@0.14.0 exposes projectModelView from package root
+  out = mustReplace(
+    out,
+    "export {projectModelView,MODEL_VIEW_CONTRACT} from '@aikdna/kdna-read/model-view';",
+    "export {projectModelView,MODEL_VIEW_CONTRACT} from '@aikdna/kdna-read';",
+    "read-source.mjs:work-kdna-read-model-view-import",
+  );
+  // 2. work-vite-protected-sdk: statically import protectedBrowserSdk for Vite single-chunk worker bundling
+  out = mustReplace(
+    out,
+    "import {assetView,judgmentView,searchJudgmentViews,wholeView,expansionView} from './current-view-model.mjs';",
+    "import {assetView,judgmentView,searchJudgmentViews,wholeView,expansionView} from './current-view-model.mjs';\nimport {protectedBrowserSdk} from './public-read-protected.mjs';",
+    "read-source.mjs:work-vite-protected-sdk(import)",
+  );
+  out = mustReplace(
+    out,
+    "let defaultProtectedSdkPromise=null;\nconst loadDefaultProtectedSdk=()=>defaultProtectedSdkPromise??=import(/* @vite-ignore */ new URL('./public-read-protected.mjs',import.meta.url).href).then(module=>{module.bindProtectedShared?.();return module.protectedBrowserSdk;});",
+    "const loadDefaultProtectedSdk=async()=>protectedBrowserSdk;",
+    "read-source.mjs:work-vite-protected-sdk(loader)",
+  );
+  return out;
+}
+
+function patchReadWorkerClient(src) {
+  return mustReplace(
+    src,
+    "export async function startPublicReadWorker(url){\n  const worker=new Worker(url,{type:'module',name:'KDNA Public Read'});",
+    [
+      "export async function startPublicReadWorker(urlOrWorker){",
+      "  const worker=typeof urlOrWorker==='function'",
+      "    ?urlOrWorker()",
+      "    :(typeof Worker!=='undefined'&&urlOrWorker instanceof Worker)",
+      "      ?urlOrWorker",
+      "      :new Worker(urlOrWorker,{type:'module',name:'KDNA Public Read'});",
+    ].join("\n"),
+    "read-worker-client.mjs:work-worker-factory-support",
+  );
+}
+
+function patchUnlockAdapter(src) {
+  const re = /\/\/ \(e\.g\. iOS UP-01\), import `[^`]+\/public-unlock-host-only`\./;
+  if (!re.test(src)) {
+    throw new Error("Expected patch anchor not found for unlock-adapter.mjs:work-strip-private-pkg-comment");
+  }
+  return src.replace(re, "// (e.g. iOS UP-01), use a host-only unlock adapter.");
 }
 
 function patchSpecimenView(src) {
@@ -145,16 +327,37 @@ function patchI18n(src) {
     "  return()=>{languageListeners.delete(listener);};",
     "}",
   ].join("\n");
-  return mustReplace(src, from, to, "i18n.mjs:work-language-bridge");
+  const out = mustReplace(src, from, to, "i18n.mjs:work-language-bridge");
+  if (/(?<!AI)KDNA ID/.test(out)) {
+    throw new Error("Retired KDNA ID branding found in upstream i18n.mjs");
+  }
+  if (/\b8\s*MiB\b/.test(out)) {
+    throw new Error("Stale 8 MiB file-ceiling copy found in upstream i18n.mjs");
+  }
+  return out;
 }
 
 function patchPublicReadWorker(src) {
-  return mustReplace(
+  let out = mustReplace(
     src,
     "import {createPublicReadSource} from './public-read.mjs';",
-    "import {createPublicReadSource} from './read-source.mjs';",
+    "import {createPublicReadSource,PUBLIC_READ_POLICY} from './read-source.mjs';",
     "public-read-worker.mjs:work-worker-source-import",
   );
+  if (out.includes("const source=createPublicReadSource({policy:{fileBytes:16*1024*1024}});")) {
+    out = out.replace(
+      "const source=createPublicReadSource({policy:{fileBytes:16*1024*1024}});",
+      "const source=createPublicReadSource({policy:{fileBytes:PUBLIC_READ_POLICY.fileBytes}});",
+    );
+  } else if (out.includes("const source=createPublicReadSource({policy:{fileBytes:8*1024*1024}});")) {
+    out = out.replace(
+      "const source=createPublicReadSource({policy:{fileBytes:8*1024*1024}});",
+      "const source=createPublicReadSource({policy:{fileBytes:PUBLIC_READ_POLICY.fileBytes}});",
+    );
+  } else if (!out.includes("fileBytes:PUBLIC_READ_POLICY.fileBytes")) {
+    throw new Error("Expected patch anchor not found for public-read-worker.mjs:work-16mib-file-ceiling");
+  }
+  return out;
 }
 
 /**
@@ -218,13 +421,13 @@ function scopeSingleSelector(sel, scopeRoot = ".kdna-reader-surface") {
   if (/^:root([^\s]*)\s+/.test(s)) {
     return s.replace(/^:root([^\s]*)\s+/, `html$1 ${scopeRoot} `);
   }
-  // [data-reader-intro="..."] .foo or [data-reader-mode-transition...] .foo
-  if (/^\[data-reader-(?:intro|mode-transition)[^\]]*\]\s+/.test(s)) {
+  // [data-reader-intro="..."], [data-reader-mode-transition...], or [data-reader-presentation="true"] .foo
+  if (/^\[data-reader-(?:intro|mode-transition|presentation)[^\]]*\]\s+/.test(s)) {
     return s.replace(
-      /^(\[data-reader-(?:intro|mode-transition)[^\]]*\])\s+/,
+      /^(\[data-reader-(?:intro|mode-transition|presentation)[^\]]*\])\s+/,
       `${scopeRoot}$1 `,
     ) + ", " + s.replace(
-      /^(\[data-reader-(?:intro|mode-transition)[^\]]*\])\s+/,
+      /^(\[data-reader-(?:intro|mode-transition|presentation)[^\]]*\])\s+/,
       `${scopeRoot} $1 `,
     );
   }
@@ -392,8 +595,17 @@ function scopeCss(cssText, scopeRoot = ".kdna-reader-surface") {
   return out;
 }
 
-function extractLines(text, startLine, endLine) {
-  return text.split("\n").slice(startLine - 1, endLine).join("\n");
+function extractLineRangeByPrefix(text, startPrefix, endBeforePrefix, label) {
+  const lines = text.split("\n");
+  const startIdx = lines.findIndex((line) => line.startsWith(startPrefix));
+  if (startIdx < 0) {
+    throw new Error(`CSS start anchor "${startPrefix}" not found for ${label}`);
+  }
+  const endIdx = lines.findIndex((line, idx) => idx > startIdx && line.startsWith(endBeforePrefix));
+  if (endIdx < 0) {
+    throw new Error(`CSS end anchor "${endBeforePrefix}" not found for ${label}`);
+  }
+  return lines.slice(startIdx, endIdx).join("\n");
 }
 
 function buildUpstreamCss(sourceDir, release) {
@@ -402,10 +614,20 @@ function buildUpstreamCss(sourceDir, release) {
   const overviewRaw = fs.readFileSync(path.join(rendererDir, "overview.css"), "utf8");
   const readingPagesRaw = fs.readFileSync(path.join(rendererDir, "reading-pages.css"), "utf8");
 
-  // Pure reading-stage base rules from styles.css (lines 51-438: asset-intro, content, problem, mechanism, judgment, branch)
-  const readingBaseRaw = extractLines(stylesRaw, 51, 438);
-  // View style swatch card rules (lines 797-819) scoped for both Settings (.kdna-view-style-settings) & Reader (.kdna-reader-surface)
-  const viewStyleRaw = extractLines(stylesRaw, 797, 819);
+  // Pure reading-stage base rules from styles.css (.asset-intro through .branch-fallback, excluding shell chrome & library welcome)
+  const readingBaseRaw = extractLineRangeByPrefix(
+    stylesRaw,
+    ".asset-intro {",
+    ".library-frame {",
+    "styles.css:reading-base",
+  );
+  // View style swatch card rules scoped for both Settings (.kdna-view-style-settings) & Reader (.kdna-reader-surface)
+  const viewStyleRaw = extractLineRangeByPrefix(
+    stylesRaw,
+    ".view-style-group {",
+    ".settings-field {",
+    "styles.css:view-style",
+  );
 
   const banner = [
     `/* Auto-generated from KDNA Reader ${release} pure reading stylesheets (Apache-2.0).`,
@@ -441,20 +663,23 @@ function main() {
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
   const guiPkg = JSON.parse(fs.readFileSync(path.join(GUI_ROOT, "package.json"), "utf8"));
 
+  const pinnedPackages = {
+    "@aikdna/kdna-core": guiPkg.dependencies["@aikdna/kdna-core"],
+    "@aikdna/kdna-read": guiPkg.dependencies["@aikdna/kdna-read"],
+    "@noble/hashes": guiPkg.dependencies["@noble/hashes"],
+    "@noble/ciphers": guiPkg.dependencies["@noble/ciphers"],
+  };
+
   // Update release & pinned package versions
   manifest.upstream = {
     source: `KDNA Reader ${release} (Apache-2.0)`,
     license: "Apache-2.0",
     release,
-    pinnedPackages: {
-      "@aikdna/kdna-core": guiPkg.dependencies["@aikdna/kdna-core"],
-      "@aikdna/kdna-read": guiPkg.dependencies["@aikdna/kdna-read"],
-      "@noble/hashes": guiPkg.dependencies["@noble/hashes"],
-      "@noble/ciphers": guiPkg.dependencies["@noble/ciphers"],
-    },
+    pinnedPackages,
   };
+  manifest.pinnedPackages = pinnedPackages;
 
-  // Register new v0.3.7 patches
+  // Register Work's minimal deterministic patches
   manifest.patchRegistry = {
     ...manifest.patchRegistry,
     "work-view-style-bridge": {
@@ -463,6 +688,14 @@ function main() {
     },
     "work-css-fullscreen-icons": {
       summary: "Replace inline SVG fullscreen icons in specimen-view.js with pure CSS geometric span icons so sanitizeReaderHtml keeps svg tags completely banned.",
+      upstreamFeedback: true,
+    },
+    "work-kdna-read-model-view-import": {
+      summary: "Import projectModelView and MODEL_VIEW_CONTRACT from '@aikdna/kdna-read' root entry matching @aikdna/kdna-read@0.14.0 package exports.",
+      upstreamFeedback: false,
+    },
+    "work-strip-private-pkg-comment": {
+      summary: "Strip private package specifier reference from one comment line in unlock-adapter.mjs (zero behavioral change) to uphold public-surface hygiene.",
       upstreamFeedback: true,
     },
     "extracted-view-styles": {
@@ -481,14 +714,49 @@ function main() {
   manifest.patchRegistry["extracted-app-js-710-784-reading-sections"].summary =
     `Extract pure reading-section header and issue-depth helpers (kdna.reading-sections/1 extension, explicit sections, group labels, whitepaper fallback) from the KDNA Reader ${release} reading-section resolver without shell DOM coupling.`;
 
+  // Ensure pure sibling modules introduced upstream (unlock-envelope-core.mjs) are tracked cleanly
+  const ensureVerbatimFiles = [
+    {
+      localPath: "unlock-envelope-core.mjs",
+      upstreamPath: "src/protection/unlock-envelope-core.mjs",
+      afterLocalPath: "kdna-envelope-aead.mjs",
+    },
+  ];
+  for (const spec of ensureVerbatimFiles) {
+    if (!manifest.files.some((f) => f.localPath === spec.localPath)) {
+      const insertAfter = manifest.files.findIndex((f) => f.localPath === spec.afterLocalPath);
+      const record = {
+        localPath: spec.localPath,
+        upstreamPath: spec.upstreamPath,
+        mode: "verbatim",
+        upstreamSha256: "",
+        localSha256: "",
+        bytes: 0,
+        patches: [],
+      };
+      if (insertAfter >= 0) manifest.files.splice(insertAfter + 1, 0, record);
+      else manifest.files.push(record);
+    }
+  }
+
+  // Files whose previous Work patches (e.g. 16 MiB ceiling) are now upstream verbatim
+  const upstreamedToVerbatim = new Set(["read-host.mjs", "protected-read-host.mjs"]);
+
   const patchers = new Map([
+    ["current-view-model.mjs", { fn: patchCurrentViewModel, patches: ["work-flat-import", "work-judgment-exception-when"] }],
+    ["unlock-adapter.mjs", { fn: patchUnlockAdapter, patches: ["work-strip-private-pkg-comment"] }],
+    ["read-source.mjs", { fn: patchReadSource, patches: ["work-kdna-read-model-view-import", "work-vite-protected-sdk"] }],
+    ["public-read-worker.mjs", { fn: patchPublicReadWorker, patches: ["work-worker-source-import", "work-16mib-file-ceiling"] }],
+    ["read-worker-client.mjs", { fn: patchReadWorkerClient, patches: ["work-worker-factory-support"] }],
     ["specimen-view.js", { fn: patchSpecimenView, patches: ["work-view-style-bridge", "work-css-fullscreen-icons", "work-naming-gate-comment"] }],
     ["reading-language.js", { fn: patchReadingLanguage, patches: ["work-flat-import", "work-judgment-exception-when"] }],
     ["i18n.mjs", { fn: patchI18n, patches: ["work-language-bridge"] }],
-    ["public-read-worker.mjs", { fn: patchPublicReadWorker, patches: ["work-worker-source-import"] }],
   ]);
 
-  // Sync every tracked file that changed upstream or has a patcher
+  const frozenPath = manifest.frozenEnvelopeModule?.path;
+  const frozenSha = manifest.frozenEnvelopeModule?.sha256;
+
+  // Sync every tracked file
   for (const entry of manifest.files) {
     const upFull = path.join(sourceDir, entry.upstreamPath);
     if (!fs.existsSync(upFull)) {
@@ -498,6 +766,10 @@ function main() {
     const upSha = sha256Of(upBytes);
     const localFull = path.join(CORE_DIR, entry.localPath);
 
+    if (entry.localPath === frozenPath && frozenSha && upSha !== frozenSha) {
+      throw new Error(`Frozen RFC-0018 module ${frozenPath} drifted upstream (got ${upSha}, expected ${frozenSha})`);
+    }
+
     if (entry.mode === "extracted") {
       const localBytes = fs.readFileSync(localFull);
       entry.upstreamSha256 = upSha;
@@ -506,25 +778,35 @@ function main() {
       continue;
     }
 
-    if (entry.mode === "verbatim") {
-      fs.writeFileSync(localFull, upBytes);
-      entry.upstreamSha256 = upSha;
-      entry.localSha256 = upSha;
-      entry.bytes = upBytes.length;
-      continue;
+    if (upstreamedToVerbatim.has(entry.localPath)) {
+      entry.mode = "verbatim";
+      entry.patches = [];
     }
 
     if (patchers.has(entry.localPath)) {
       const { fn, patches } = patchers.get(entry.localPath);
       const patched = fn(upBytes.toString("utf8"));
+      if (GENERATION_LABEL_RE.test(patched)) {
+        throw new Error(`Naming gate violation detected in patched ${entry.localPath}`);
+      }
       const outBytes = Buffer.from(patched, "utf8");
       fs.writeFileSync(localFull, outBytes);
+      entry.mode = "patched";
       entry.upstreamSha256 = upSha;
       entry.localSha256 = sha256Of(outBytes);
       entry.bytes = outBytes.length;
       entry.patches = patches;
+    } else if (entry.mode === "verbatim") {
+      if (GENERATION_LABEL_RE.test(upBytes.toString("utf8"))) {
+        throw new Error(`Naming gate violation detected in verbatim ${entry.localPath}`);
+      }
+      fs.writeFileSync(localFull, upBytes);
+      entry.upstreamSha256 = upSha;
+      entry.localSha256 = upSha;
+      entry.bytes = upBytes.length;
+      entry.patches = [];
     } else {
-      // Unchanged patched files (current-view-model.mjs, read-view-model.mjs, etc.) — refresh local digest
+      // Unchanged patched files (read-view-model.mjs, read-session.mjs, labels-i18n.mjs, problem-navigation.js)
       const localBytes = fs.readFileSync(localFull);
       entry.upstreamSha256 = upSha;
       entry.localSha256 = sha256Of(localBytes);

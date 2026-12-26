@@ -77,7 +77,7 @@ COVERED = [
     "components/Landing.tsx",
     # #4 (GUI design line): D1 login-wall skeleton + proof page — i18n'd from day one.
     "components/AccountSection.tsx",
-    # R3 language parity: the bring-your-own-key provider setup was hardcoded English; every
+    # R3 language parity: the model-provider setup was hardcoded English; every
     # visible word now comes from the `providerSetup` dictionary (see ProviderSetup.tsx).
     "providers/ProviderSetup.tsx",
 ]

@@ -8,9 +8,7 @@ export function mobileReadingState(input){
 }
 export function readingState(input={}) {
   const mobile=mobileReadingState(input.mobile);
-  const fallbackPage=typeof input.issueQuery==='string'&&input.issueQuery.trim()
-    ?'overview'
-    :(mobile&&['issues','judgment'].includes(mobile.screen)?'overview':'view');
+  const fallbackPage='overview';
   return {page:pageIds.has(input.page)?input.page:fallbackPage,assetId:typeof input.assetId==='string'?input.assetId:null,judgmentId:typeof input.judgmentId==='string'?input.judgmentId:null,
     scrollY:position(input.scrollY),expanded:Array.isArray(input.expanded)?input.expanded.filter(id=>typeof id==='string'):[],issueQuery:typeof input.issueQuery==='string'?input.issueQuery:'',...(mobile?{mobile}:{})};
 }
@@ -18,8 +16,7 @@ export function routeFor(state) {const s=readingState(state),p=new URLSearchPara
 export function stateFromRoute(hash) {
   const p=new URLSearchParams(hash.replace(/^#/,''));
   const explicitPage=p.get('page');
-  const implicitOverview=!explicitPage&&(p.get('question')||p.get('q')||['issues','judgment'].includes(p.get('screen')));
-  const page=pageIds.has(explicitPage)?explicitPage:(implicitOverview?'overview':'view');
+  const page=pageIds.has(explicitPage)?explicitPage:'overview';
   return readingState({page,assetId:p.get('asset'),judgmentId:p.get('question'),issueQuery:page==='overview'?p.get('q'):'',mobile:{screen:p.get('screen'),issuePage:Number(p.get('p')),exampleId:p.get('entry')}});
 }
 
@@ -32,13 +29,25 @@ export function restoreReadingRoute(hash,previous={},entry={}) {
 }
 
 // Exact text navigation only. Rows always carry their original index and id.
-export function questionNavigation(catalog,selectedId,input='') {
-  const searchable=catalog.length>=10,query=searchable&&typeof input==='string'?input:'',needle=query.trim().toLowerCase();
-  const rows=catalog.flatMap((issue,index)=>!needle||issue.question.toLowerCase().includes(needle)?[{issue,index}]:[]);
+export function questionNavigation(catalog,selectedId,input='',options={}) {
+  const searchable=catalog.length>1,query=searchable&&typeof input==='string'?input:'',needle=query.trim().toLowerCase();
+  const brakesOnly=Boolean(options?.brakesOnly);
+  const brakeIds=options?.brakeIds instanceof Set?options.brakeIds:null;
+  const searchableTextById=options?.searchableTextById instanceof Map?options.searchableTextById:null;
+  const rows=catalog.flatMap((issue,index)=>{
+    if(brakesOnly&&brakeIds&&!brakeIds.has(issue.id))return [];
+    if(needle){
+      const qMatch=issue.question.toLowerCase().includes(needle);
+      const extraText=searchableTextById?.get(issue.id)||'';
+      if(!qMatch&&!extraText.includes(needle))return [];
+    }
+    return [{issue,index}];
+  });
+  const filtering=Boolean(needle||brakesOnly);
   const selectedIndex=rows.findIndex(row=>row.issue.id===selectedId),originalIndex=catalog.findIndex(issue=>issue.id===selectedId);
-  return {searchable,query,filtering:Boolean(needle),rows,selectedIndex,focusId:rows[Math.max(0,selectedIndex)]?.issue.id,
-    progress:needle?`${rows.length} 个匹配`:catalog.length===1?'1 个问题':`${originalIndex+1} / ${catalog.length}`,
-    description:needle?`找到 ${rows.length} 个匹配问题，共 ${catalog.length} 个问题`:`共 ${catalog.length} 个问题`};
+  return {searchable,query,filtering,brakesOnly,rows,selectedIndex,focusId:rows[Math.max(0,selectedIndex)]?.issue.id,
+    progress:filtering?`${rows.length} 个匹配`:catalog.length===1?'1 个问题':`${originalIndex+1} / ${catalog.length}`,
+    description:filtering?`找到 ${rows.length} 个匹配问题，共 ${catalog.length} 个问题`:`共 ${catalog.length} 个问题`};
 }
 export function questionDestination(rows,currentId,key) {
   if(!rows.length||!['ArrowDown','ArrowUp','Home','End'].includes(key))return null;

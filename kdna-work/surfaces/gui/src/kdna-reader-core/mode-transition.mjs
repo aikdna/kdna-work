@@ -1,5 +1,5 @@
 // Pure FLIP / Web Animations API dual-mode transition helper extracted from
-// KDNA Reader 0.3.7 (Apache-2.0). Supports scoped container transitions inside
+// KDNA Reader 0.4.0 (Apache-2.0). Supports scoped container transitions inside
 // embedded hosts (e.g. KDNA Work) and respects prefers-reduced-motion.
 
 export const MODE_TRANSITION_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
@@ -92,6 +92,8 @@ export async function runModeTransition({
       vt = document.startViewTransition(async () => {
         await commit();
       });
+      vt?.ready?.catch?.(() => {});
+      vt?.updateCallbackDone?.catch?.(() => {});
     } catch {
       if (root.dataset) delete root.dataset.readerModeTransition;
       await commit();

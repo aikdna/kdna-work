@@ -1121,6 +1121,10 @@ class TurnEngine:
             Callable[[Optional[str]], Optional[tuple[str, Optional[dict[str, Any]], bool]]]
         ] = None
         self._last_workspace_capsule_meta: Optional[dict[str, Any]] = None
+        # Bug 3B (Prompt Caching): per-turn query-matched workspace KDNA capsule
+        # block injected into the outbound ephemeral tail (`_outbound_messages`)
+        # instead of rewriting `_directory_base_instructions` / `_current_instructions`.
+        self._turn_workspace_capsule_block: str = ""
         #: **W28 前置小件**：**本轮**（`TURN_START`→`TURN_END`）**读过的外部内容来源**（只读标记）。
         #: 判定点＝**工具执行完成时**按风险类判（`egress`／`external` 两类都算"离开了这台机器"）；
         #: 记的是 `{tool, target}`（供"致命三件套"那条红线**再确认时说明来源**用）。
@@ -1338,6 +1342,7 @@ class TurnEngine:
         self.kdna_active = None
         self._workspace_capsule_resolver = None
         self._last_workspace_capsule_meta = None
+        self._turn_workspace_capsule_block = ""
         self._refresh_tool_directory(force=True)
 
     # -- runtime budget & session cost controls ---------------------------------
@@ -2270,6 +2275,7 @@ class TurnEngine:
         self._work_judgment_dirty = False
         self._work_judgment_active_binding = None
         self._work_auto_scope = None
+        self._turn_workspace_capsule_block = ""
         existing = conversation_binding(self.messages)
         if selection is None and existing is None:
             # Per-turn 0.6.0 3-way selective read (none / overview / query-matched
@@ -2286,10 +2292,21 @@ class TurnEngine:
                     self._turn_timing_ms.get("kdna_read_ms", 0.0) + prep_elapsed_ms, 2
                 )
                 if resolved_capsule is not None:
-                    turn_instructions, turn_meta, has_block = resolved_capsule
-                    self._directory_base_instructions = turn_instructions
-                    self._current_instructions = turn_instructions
-                    self._refresh_tool_directory(force=True)
+                    turn_capsule_block, turn_meta, has_block = resolved_capsule
+                    # Bug 3B: keep static slot-0 system instructions byte-identical across
+                    # turns (only restore if a prior ephemeral/soul override modified them)
+                    # and deliver per-turn query-matched capsule text in the outbound tail.
+                    if self._initial_directory_base_instructions is not None and (
+                        self._directory_base_instructions != self._initial_directory_base_instructions
+                    ):
+                        self._directory_base_instructions = self._initial_directory_base_instructions
+                        self._current_instructions = self._directory_base_instructions
+                        self._refresh_tool_directory(force=True)
+                    self._turn_workspace_capsule_block = (
+                        turn_capsule_block
+                        if (has_block and isinstance(turn_capsule_block, str))
+                        else ""
+                    )
                     self.kdna_active = turn_meta if has_block else None
                     self._last_workspace_capsule_meta = turn_meta
                     if has_block:
@@ -8446,6 +8463,13 @@ class TurnEngine:
         context = (
             self.context_provider() if self.context_provider is not None else ""
         ) or ""
+        turn_workspace_capsule = getattr(self, "_turn_workspace_capsule_block", "") or ""
+        if turn_workspace_capsule:
+            context = (
+                f"{context}\n\n{turn_workspace_capsule}"
+                if context
+                else turn_workspace_capsule
+            )
         # **W36（第 95 回合）· 运行读数回给模型**：`n_model_calls`／成本／已跑秒数（外加各闸的上限）。
         # **只在有闸开着时才加这一行**（`enabled`）⇒ 没开的时候这一块**逐字不变**。
         runtime = self._budget.runtime_note()

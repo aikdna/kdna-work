@@ -1,4 +1,4 @@
-import {E,para,tree,currentTree,scopeStatementView,declarationView,expansionBody,expansionReadView,relationCardView,sentence} from './reading-language.js';
+import {E,para,tree,currentTree,scopeStatementView,declarationView,expansionBody,expansionReadView,relationCardView,sentence,formatCreatorLabel} from './reading-language.js';
 import {label,stateLabel} from './labels-i18n.mjs';
 import {t,uiCount,getLanguage} from './i18n.mjs';
 const section=(id,title,content,cls='')=>`<section class="reading-section ${cls}" id="reading-${id}"><h3>${E(title)}</h3>${content}</section>`;
@@ -178,6 +178,31 @@ function licenseReading(license){
   }
   return currentTree(license);
 }
+function lineageReading(lineage){
+  if(!lineage)return '';
+  const relLabel=raw=>({revised_from:t('修订自'),derived_from:t('派生自'),forked_from:t('分叉自')})[raw]||label(raw)||raw;
+  const fieldLabel=k=>({source_asset_id:t('来源资产'),source_version:t('来源版本'),relationship:t('沿革关系')})[k]||t(k);
+  const renderEntry=item=>{
+    if(item?.kind!=='record'||!Array.isArray(item.rows))return currentTree(item);
+    const rows=item.rows.map(row=>{
+      let valHtml;
+      if(row.label==='relationship'&&row.value?.kind==='record'){
+        const termRow=row.value.rows?.find(r=>r.label==='term');
+        valHtml=termRow?.value?.kind==='text'?`<p class="reading-value">${E(relLabel(termRow.value.text))}</p>`:currentTree(row.value);
+      }else if(row.label==='relationship'&&row.value?.kind==='text'){
+        valHtml=`<p class="reading-value">${E(relLabel(row.value.text))}</p>`;
+      }else{
+        valHtml=currentTree(row.value);
+      }
+      return `<div><dt>${E(fieldLabel(row.label))}</dt><dd>${valHtml}</dd></div>`;
+    }).join('');
+    return `<dl class="reading-facts">${rows}</dl>`;
+  };
+  if(lineage.kind==='list'&&Array.isArray(lineage.items)){
+    return `<ul class="reading-bullets">${lineage.items.map(item=>`<li>${renderEntry(item)}</li>`).join('')}</ul>`;
+  }
+  return renderEntry(lineage);
+}
 function attributionReading(decl){
   if(!decl||decl.state!=='provided')return `<div data-declaration-state="${E(decl?.state||'absent')}"><p class="reading-note">${E(t(decl?.label||'当前读取未提供此声明'))}</p></div>`;
   return `<div data-declaration-state="provided">${currentTree(decl.content)}</div>`;
@@ -187,8 +212,12 @@ function readStatesView(readStates){
   const keyMap={core:'文件完整性校验',interpretation:'内容解析状态',writer:'作者写入校验',confirmation:'声明确认',read_permission:'当前读取权限',action_authorization:'行动权限'};
   return `<dl class="reading-facts">${readStates.rows.map(row=>{
     const dt=Object.hasOwn(keyMap,row.label)?t(keyMap[row.label]):t(row.label);
-    const val=row.value?.kind==='text'?(row.value.text==='claimed_unverified'?t('作者文件内声明'):stateLabel(row.value.text)):currentTree(row.value);
-    return `<div><dt>${E(dt)}</dt><dd>${typeof val==='string'?E(val):val}</dd></div>`;
+    const valHtml=typeof row.value==='string'
+      ?E(row.value)
+      :row.value?.kind==='text'
+        ?E(row.value.text==='claimed_unverified'?t('作者文件内声明'):stateLabel(row.value.text))
+        :currentTree(row.value);
+    return `<div><dt>${E(dt)}</dt><dd>${valHtml}</dd></div>`;
   }).join('')}</dl>`;
 }
 function globalRestriction(row,kind){
@@ -310,8 +339,8 @@ function currentPage(page,asset,whole){
       if(declaration.state==='provided'&&declaration.content)return `<div class="reading-guard-group" data-guard-kind="${E(key)}"><h4>${title}</h4><div class="reading-guard-card" data-guard-kind="${E(key)}">${globalReading(declaration)}</div></div>`;
       const note=declarationNote(declaration,title);if(note)notes.push(note);return '';
     }).join('');
-    html+=editorialSection('scope',t('整份作品的适用范围'),`<div class="reading-scope-panel">${globalReading(d.scope)}</div>`+(notes.length?`<p class="reading-note">${E(notes.join(getLanguage()==='en'?' ':''))}</p>`:'')+`<p class="reading-note">${E(sentence(t('使用具体判断时，请查看它自身的条件与边界')))}</p>`);
-    if(limits)html+=editorialSection('responsibilities',t('整份作品的限制'),limits);
+    html+=editorialSection('scope',t('整份文件的适用范围'),`<div class="reading-scope-panel">${globalReading(d.scope)}</div>`+(notes.length?`<p class="reading-note">${E(notes.join(getLanguage()==='en'?' ':''))}</p>`:'')+`<p class="reading-note">${E(sentence(t('使用具体判断时，请查看它自身的条件与边界')))}</p>`);
+    if(limits)html+=editorialSection('responsibilities',t('整份文件的限制'),limits);
     const roles=(whole.sharedDeclarations||[]).filter(row=>entryScope(row)?.kind==='asset'&&loadedEntry(row).kind==='role');
     if(roles.length)html+=editorialSection('roles',t('角色与责任'),roles.map((row,index)=>assetEntry(row,'shared_declaration',{index,total:roles.length,hideTitle:roles.length===1})).join(''));
     const unreadRoles=(whole.sharedDeclarations||[]).filter(row=>{
@@ -337,10 +366,10 @@ function currentPage(page,asset,whole){
     }));
     const sourceList=sources.map(currentSource).join(''),sourceCount=whole.indexSummary?.sources??sources.length,useCount=whole.indexSummary?.sourceUses??uses.length;
     const metadata=asset.metadata||asset.data?.assetDeclaration||{};
-    const creatorLabel=asset.creator?.label==='当前读取未提供创建者'?t('当前读取未提供创建者'):asset.creator?.label;
+    const creatorLabel=formatCreatorLabel(asset,{language:getLanguage(),t});
     const createdAtRaw=metadata.createdAt??metadata.created_at,updatedAtRaw=metadata.updatedAt??metadata.updated_at;
     const confirmationText=asset.provenance?.state==='claimed_unverified'?t('作者文件内声明'):stateLabel(asset.provenance?.state);
-    html+=fileSection('identity',t('创建与修订'),fileFacts([[t('创建者'),creatorLabel],[t('当前版本'),asset.version],[t('判断版本'),metadata.judgmentVersion??metadata.judgment_version],[t('声明创建时间'),createdAtRaw?formatTimestampHtml(createdAtRaw):'',true],[t('声明修订时间'),updatedAtRaw?formatTimestampHtml(updatedAtRaw):'',true],[t('内容语言'),metadata.languages],[t('声明确认'),confirmationText]])+`<h4>${t('修订历史')}</h4>${currentTree(asset.history)}${entryDirectory('revisions',t('查看修订记录'),whole.revisions,'revision')}${asset.lineage?`<details class="reading-disclosure" data-state-key="asset:lineage"><summary>${t('版本沿革声明')}</summary>${currentTree(asset.lineage)}</details>`:''}`);
+    html+=fileSection('identity',t('创建与修订'),fileFacts([[t('创建者'),creatorLabel],[t('当前版本'),asset.version],[t('判断版本'),metadata.judgmentVersion??metadata.judgment_version],[t('声明创建时间'),createdAtRaw?formatTimestampHtml(createdAtRaw):'',true],[t('声明修订时间'),updatedAtRaw?formatTimestampHtml(updatedAtRaw):'',true],[t('内容语言'),metadata.languages],[t('声明确认'),confirmationText]])+`<h4>${t('修订历史')}</h4>${currentTree(asset.history)}${entryDirectory('revisions',t('查看修订记录'),whole.revisions,'revision')}${asset.lineage?`<details class="reading-disclosure" data-state-key="asset:lineage"><summary>${t('版本沿革声明')}</summary>${lineageReading(asset.lineage)}</details>`:''}`);
     html+=fileSection('sources',t('引用的来源'),`<p class="reading-note">${t('索引列出 {sources}、{references}。',{sources:uiCount(sourceCount,'source'),references:uiCount(useCount,'citation')})}</p>${sources.length?`<details class="reading-disclosure" data-state-key="asset:sources" data-asset-sources><summary>${t('查看')} ${uiCount(sourceCount,'source')}</summary>${sourceList}</details>`:empty(t('本次索引未提供来源条目。'))}${entryDirectory('source-uses',t('来源的引用用途'),whole.sourceUseEntries||uses,'source_use')}`);
     const directories=entryDirectory('materials',t('材料目录'),whole.materialEntries||whole.materials,'material',{sourceLabels})+entryDirectory('shared',t('共享声明目录'),whole.sharedDeclarations,'shared_declaration',{sourceLabels})+entryDirectory('resources',t('附件与资源'),whole.resources,'resource',{sourceLabels});
     if(directories)html+=fileSection('materials',t('材料与声明'),directories);
@@ -381,10 +410,10 @@ export function renderPage(page,asset,whole){
     const conceptTermState={declared:'declared',absent:'absent',unusable:'unusable'}[conceptTerm.state]||'absent';
     // The note never claims the asset certifies its own terms: 一致性与防漂移由创作期门禁（A1/A3）与按材料标识的
     // 连接核对，不由本资产自证，也不由本页核对。
-    const conceptTermNote=()=>explicitTerms?t('词名按作品声明显示，定义正文保持原文。'):conceptTerm.state==='declared'
-      ?`${t('概念词名按作品约定取自每条定义第')} ${conceptTerm.termLine} ${t('行，其余段落为概念释义。')}`
-      :conceptTerm.state==='unusable'?t('本作品的词名抽取约定暂不可用（原因：{reason}）；以下条目只显示定义原文并标明「词名未声明」。',{reason:conceptTerm.reason})
-      :t('本作品未设置词名抽取约定；以下条目只显示定义原文并标明「词名未声明」。');
+    const conceptTermNote=()=>explicitTerms?t('词名按文件声明显示，定义正文保持原文。'):conceptTerm.state==='declared'
+      ?`${t('概念词名按文件约定取自每条定义第')} ${conceptTerm.termLine} ${t('行，其余段落为概念释义。')}`
+      :conceptTerm.state==='unusable'?t('本文件的词名抽取约定暂不可用（原因：{reason}）；以下条目只显示定义原文并标明「词名未声明」。',{reason:conceptTerm.reason})
+      :t('本文件未设置词名抽取约定；以下条目只显示定义原文并标明「词名未声明」。');
     const conceptTermBoundary=()=>t('仅依据本页已读取范围内的声明抽取词名，不从正文猜测或改写。');
     const conceptEntryNote=(state,reason)=>state==='unusable'&&reason==='separator-missing'?t('声明不可用于该材料：声明要求的分隔符不在此材料的声明文本里；按约定不解析词名，也不产生空词名。')
       :state==='unusable'&&reason==='line-empty'?t('声明不可用于该材料：声明指定的那一行在该材料的声明文本里是空的；按约定不产生空词名。')
@@ -399,7 +428,7 @@ export function renderPage(page,asset,whole){
     // the relation kind's product wording plus the participant count. Issue questions and ids stay inside the entry.
     // The relationship kind/operator/effect/role labels are protocol vocabulary: the asset is not expected to define
     // them, they are never surfaced as missing concepts, and the visible note says where they come from.
-    const protocolVocabularyNote=()=>`<p class="reading-attribution" data-term-source="protocol">${t('关系类别与作用说明由 KDNA 格式统一提供，无需作品另行定义。')}</p>`;
+    const protocolVocabularyNote=()=>`<p class="reading-attribution" data-term-source="protocol">${t('关系类别与作用说明由 KDNA 格式统一提供，无需文件另行定义。')}</p>`;
     const relationEntryView=(row,index,total)=>`<details class="reading-disclosure" data-relationship-entry data-filter-entry data-relationship="${E(row.id)}" data-term-source="protocol"><summary>${t('关系')} ${index+1}/${total} · ${E(label(relationKind(row)))} · ${t('参与议题')} ${participantCount(row)}</summary>${tree(row.content)}${protocolVocabularyNote()}</details>`;
     const relationOverview=rows=>{const issues=new Set(rows.flatMap(row=>row.owners||[]));return `<p class="reading-attribution" data-relation-overview>${E(sentence(`${t('本资产声明')} ${rows.length} ${t('条关系；覆盖议题')} ${issues.size} ${t('个；其中多议题关系')} ${rows.filter(row=>(row.owners||[]).length>1).length} ${t('条。展开条目可查看关系条目与参与议题')}`))}</p>`;};
     const conceptSearch=`<div class="reading-concept-search"><input type="search" data-concept-search aria-controls="conceptList relationList" aria-label="${t('查找概念与关系')}" placeholder="${t('查找概念与关系')}" autocomplete="off" spellcheck="false"><button type="button" data-clear-concept-search aria-label="${t('清除查找')}" hidden>×</button></div><span class="sr-only" data-concept-search-status role="status"></span>`;
@@ -424,7 +453,7 @@ export function renderPage(page,asset,whole){
     const sourceClaims=claimMap(js,rowsOf),sourceRow=(row,owners)=>row.kind==='source'?sourceView(row.row)+sharedAttribution(owners):sourceUseEntry(row.row,owners);
     const sources=attributedGroups(js,sourceClaims,sourceRow),sharedSources=sharedBlock(t('多议题共用的来源'),sourceClaims,sourceRow);
     const assetSources=assetLevel(t('资产级来源'),[...(whole?.assetSources||[]).map(row=>({kind:'source',row})),...(whole?.assetSourceUses||[]).map(row=>({kind:'use',row}))].map(row=>row.kind==='source'?sourceView(row.row,5):sourceUseEntry(row.row,[])).join(''));
-    html+=section('identity',t('来源与修订'),`<div class="file-section-content"><dl class="reading-facts"><div><dt>${t('创建者')}</dt><dd>${E(asset.creator.label==='当前读取未提供创建者'?t('当前读取未提供创建者'):asset.creator.label)}</dd></div></dl><p class="file-note">${E(sentence(t('修订历史未由当前读取投影提供')))}</p>${sources}${sharedSources}${assetSources}${publicRead?materials(js,['attachment']):''}</div>`,'file-dossier-section');
+    html+=section('identity',t('来源与修订'),`<div class="file-section-content"><dl class="reading-facts"><div><dt>${t('创建者')}</dt><dd>${E(formatCreatorLabel(asset,{language:getLanguage(),t}))}</dd></div></dl><p class="file-note">${E(sentence(t('修订历史未由当前读取投影提供')))}</p>${sources}${sharedSources}${assetSources}${publicRead?materials(js,['attachment']):''}</div>`,'file-dossier-section');
     html+=section('usage',t('使用许可'),`<div class="file-section-content">${publicRead?(asset.license?tree(asset.license):`<p>${E(sentence(t('当前读取未提供资产使用许可声明')))}</p>`):`<p>${E(sentence(t('当前资产声明投影没有提供使用许可条款')))}</p>`}<h4>${t('权利人声明')}</h4>${declarationView(d.rightsHolders)}<h4>${t('代表关系声明')}</h4>${declarationView(d.representationClaims)}</div>`,'file-dossier-section');
     html+=section('file-details',t('文件详情'),`<div class="file-section-content"><dl class="reading-facts file-basic-facts">${[[t('文件名'),asset.file.name],[t('文件字节'),asset.file.bytes],[t('版本'),asset.version],[t('读取状态'),t('已获本次读取许可')],[t('呈现方式'),t(asset.runtime.label)],[t('身份真实性'),t('未经外部认证')],[t('许可到期'),asset.readPermission.expiresAt]].map(([k,v])=>`<div><dt>${E(k)}</dt><dd>${E(v)}</dd></div>`).join('')}</dl><button class="reading-link" type="button" data-save-original>${t('保存原文件')}</button><details class="reading-disclosure"><summary>${t('文件校验与技术信息')}</summary><p>${E(sentence(t('以下坐标只用于精确核对，不是可恢复的许可')))}</p><dl class="reading-facts">${Object.entries({...asset.coordinates,originalSha256:asset.file.sha256}).map(([k,v])=>`<div><dt>${E(k)}</dt><dd><code>${E(v)}</code></dd></div>`).join('')}</dl><h4>${t('资产共同性声明')}</h4>${declarationView(d.cohesion)}${publicRead?tree(asset.publicDetails):''}</details></div>`,'file-dossier-section');
   }

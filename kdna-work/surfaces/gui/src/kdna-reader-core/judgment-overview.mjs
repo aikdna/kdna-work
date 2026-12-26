@@ -1,5 +1,5 @@
 // Pure judgment reading overview renderer and drawer toolbar synchronizer
-// extracted from KDNA Reader 0.3.7 (Apache-2.0).
+// extracted from KDNA Reader 0.4.0 (Apache-2.0).
 // Renders the folio header (01 / 45 + section title), hero core statement,
 // declared result, classification pills, expand/collapse all toolbar, and
 // modular progressive-disclosure cards without shell DOM coupling.

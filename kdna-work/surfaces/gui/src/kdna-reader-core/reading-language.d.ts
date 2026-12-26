@@ -3,6 +3,11 @@ import type { AssetView, DeclarationView, JudgmentView, ValueTreeNode } from "./
 export function E(value?: unknown): string;
 export function externalUrl(value: string): string | null;
 export function sentence(value?: unknown): string;
+export function formatCreatorLabel(
+  asset: AssetView | null | undefined,
+  options?: { language?: string; t?: (key: string) => string },
+): string;
+export function judgmentBrakeRibbonView(j: JudgmentView, asset: AssetView): string;
 export function roleText(value: unknown): string;
 export function tree(
   node: ValueTreeNode | null | undefined,

@@ -63,6 +63,8 @@ export const VIEW_STYLE_PROFILES: Readonly<Record<string, Readonly<Record<string
 
 export function buildRibbonModel(model: SpecimenModel): Record<string, unknown>;
 
+export function prewarmSpecimenWebGL(): boolean;
+
 export function mountSpecimenView(
   root: HTMLElement,
   initialData: {

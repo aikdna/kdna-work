@@ -4,6 +4,23 @@ import {t,getLanguage,uiCount} from './i18n.mjs';
 export const E=(value='')=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#039;');
 export function externalUrl(value){try{const url=new URL(value);return ['https:','http:'].includes(url.protocol)&&!url.username&&!url.password?url.href:null;}catch{return null;}}
 export const sentence=value=>{const text=String(value??'').trim();if(!text)return '';return /[.!?。！？]$/.test(text)?text:text+(getLanguage()==='en'?'.':'。');};
+export function formatCreatorLabel(asset,{language='zh',t:tr=v=>v}={}){
+  const creator=asset?.creator;
+  if(!creator)return tr('当前读取未提供创建者');
+  if(creator.label==='当前读取未提供创建者')return tr('当前读取未提供创建者');
+  const ids=Array.isArray(creator.actorIds)?creator.actorIds:[];
+  const actors=Array.isArray(asset?.actors)?asset.actors:[];
+  if(ids.length&&actors.length){
+    const names=ids.map(id=>actors.find(a=>a.id===id)?.name??id).filter(Boolean);
+    if(names.length)return names.join(language==='en'?', ':'、');
+  }
+  const label=String(creator.label||'');
+  if(language==='en'&&label.includes('、')&&actors.length){
+    const byName=actors.map(a=>a?.name).filter(Boolean);
+    if(byName.length&&label.split('、').every(part=>byName.includes(part)))return label.split('、').join(', ');
+  }
+  return label||tr('当前读取未提供创建者');
+}
 const ROLE_NAMES=new Set(['个人感受','体验说明','偏好变化','经验要点','参考经历','适用情形','例外情况','观察依据','判定口径','观察限制','识别特征','类别定义','匹配办法','易混淆情况','判断标准','对照办法','归结办法','底线要求','候选方案','比较因素','取舍原则','不可兼得之处','优先变化','判断前提','推导关系','关键假设','候选范围','排除条件','保留办法','特殊情况处理','待解释现象','原因关系','候选原因','区分依据','反向情况','输入与含义','计算关系','计算假设','取值边界','误差说明','起点条件','变化假设','演变关系','情景分叉','转折信号','所用材料','材料与判断的联系','反向材料','材料取舍','解读对象','解释关系','相关语境','理解线索','替代解读','调整目标','反馈信号','调整办法','停止条件','冲突处理','参照对象','对应关系','借用办法','关键差异','不可迁移之处','方法说明','判断依据','作用关系','补充说明','适用限制']);
 const ASCII_ROLE_SET=new Set(Object.keys(ASCII_METHOD_ROLES));
 const ROLE_FIELD_LABELS=new Set(['声明作用','理由作用']);
@@ -200,8 +217,8 @@ export function judgmentMechanismView(j){
   if(roleNames.length>3)previewParts.push(`+${roleNames.length-3}`);
   if(reasons.length)previewParts.push(t('{count} 条理由',{count:reasons.length}));
   const previewText=previewParts.length?previewParts.join(' · '):t('查看推理过程');
-  const autoOpen=pending||components.length===0;
-  return `<details class="judgment-mechanism judgment-drawer" data-judgment-drawer="mechanism"${autoOpen?' open':''}><summary class="judgment-drawer-summary" aria-labelledby="judgmentMechanismTitle"><div class="judgment-drawer-head"><div class="judgment-drawer-title-row"><h2 id="judgmentMechanismTitle" class="judgment-drawer-title">${t('判断机制')}</h2><span class="judgment-drawer-meta-pill">${E(previewText)}</span></div><p class="judgment-drawer-desc">${E(t('说明这项判断是如何形成的，包括核心组成与支撑理由'))}</p></div><span class="judgment-drawer-toggle" aria-hidden="true"></span></summary><div class="judgment-drawer-body">${body}${rationale}${pending?unavailable(t('本题还包含当前界面尚未完整呈现的机制内容。')):''}</div></details>`;
+  const autoOpen=true;
+  return `<details class="judgment-mechanism judgment-drawer" data-judgment-drawer="mechanism" data-state-key="${E(j.id)}:drawer:mechanism"${autoOpen?' open':''}><summary class="judgment-drawer-summary" aria-labelledby="judgmentMechanismTitle"><div class="judgment-drawer-head"><div class="judgment-drawer-title-row"><h2 id="judgmentMechanismTitle" class="judgment-drawer-title">${t('判断机制')}</h2><span class="judgment-drawer-meta-pill">${E(previewText)}</span></div><p class="judgment-drawer-desc">${E(t('说明这项判断是如何形成的，包括核心组成与支撑理由'))}</p></div><span class="judgment-drawer-toggle" aria-hidden="true"></span></summary><div class="judgment-drawer-body">${body}${rationale}${pending?unavailable(t('本题还包含当前界面尚未完整呈现的机制内容。')):''}</div></details>`;
 }
 // Content use is an explicit authored relation, not an inferred qualification or
 // trust decision. Resolve only the already-supplied projection and its own handles.
@@ -292,6 +309,36 @@ function relationDirectionMeta(kindTerm,selfRole){
   if(selfRole==='side_a'||selfRole==='side_b'||kindTerm==='conflict')return {flow:'undirected',arrow:'↔',cue:t('分歧对照')};
   return {flow:'related',arrow:'→',cue:selfRole?label(selfRole):t('关联判断')};
 }
+export function judgmentBrakeRibbonView(j,asset){
+  const relations=judgmentRelationsFor(j,asset);
+  const brakes=relations.filter(rel=>{
+    const kind=typeof rel.kind==='string'?rel.kind:(rel.kind?.term||'');
+    return kind==='conflict'||kind==='qualify';
+  });
+  if(!brakes.length)return '';
+  const catalog=asset?.catalog||[];
+  const chips=[];
+  const seen=new Set();
+  for(const rel of brakes){
+    const kind=typeof rel.kind==='string'?rel.kind:(rel.kind?.term||'');
+    const participants=Array.isArray(rel.participants)?rel.participants:[];
+    for(const other of participants){
+      if(!other?.judgment_ref||other.judgment_ref===j.id)continue;
+      const dedup=`${kind}:${other.judgment_ref}`;
+      if(seen.has(dedup))continue;
+      seen.add(dedup);
+      const idx=catalog.findIndex(row=>row.id===other.judgment_ref);
+      const target=idx>=0?catalog[idx]:null;
+      if(!target)continue;
+      const num=`#${String(idx+1).padStart(2,'0')}`;
+      const shortTitle=target.question.length>26?target.question.slice(0,26).trimEnd()+'…':target.question;
+      const badge=kind==='conflict'?t('分歧'):t('限定');
+      chips.push(`<a class="brake-ribbon-chip is-${E(kind)}" href="#${new URLSearchParams({page:'overview',question:target.id})}" data-question-link="${E(target.id)}" title="${E(rel.statement||target.question)}"><span class="brake-ribbon-kind">${E(badge)}</span><b>${E(num)}</b><span class="brake-ribbon-text">${E(shortTitle)}</span></a>`);
+    }
+  }
+  if(!chips.length)return '';
+  return `<div class="judgment-brake-ribbon" data-safety-brake-ribbon role="note" aria-label="${E(t('安全刹车提醒'))}"><span class="brake-ribbon-label"><span aria-hidden="true">⚠</span><span>${E(t('安全刹车提醒'))}</span></span><div class="brake-ribbon-chips">${chips.join('')}</div></div>`;
+}
 function judgmentRelationsSection(j,asset,dependencies){
   const relations=judgmentRelationsFor(j,asset);
   if(!relations.length&&!dependencies.length)return '';
@@ -335,7 +382,7 @@ function judgmentRelationsSection(j,asset,dependencies){
   const miniChipsHtml=shownChips.length
     ?shownChips.map(c=>`<a class="judgment-rel-mini-chip" data-relation-badge="${E(c.kindTerm)}" href="#${new URLSearchParams({page:'overview',question:c.id})}" data-question-link="${E(c.id)}" title="${E(`${c.num} ${c.question}`)}"><span>${E(c.shortBadge)}</span><b>${E(c.num)}</b></a>`).join('')+(extraChips>0?`<span class="judgment-rel-mini-more">+${extraChips}</span>`:'')
     :`<span class="judgment-drawer-meta-pill">${E(uiCount(totalCount,'relation'))}</span>`;
-  return `<details class="judgment-drawer judgment-relations-drawer" data-judgment-drawer="relations" data-judgment-relations><summary class="judgment-drawer-summary"><div class="judgment-drawer-head"><div class="judgment-drawer-title-row"><h2 class="judgment-drawer-title">${E(t('关联议题'))}</h2><span class="judgment-rel-preview-chips">${miniChipsHtml}</span></div><p class="judgment-drawer-desc">${E(t('展示本条判断与其他议题之间的补充、限定、支持或分歧关系'))}</p></div><span class="judgment-drawer-toggle" aria-hidden="true"></span></summary><div class="judgment-drawer-body"><div class="judgment-relations-list">${relationHtml}${depHtml}</div></div></details>`;
+  return `<details class="judgment-drawer judgment-relations-drawer" data-judgment-drawer="relations" data-judgment-relations data-state-key="${E(j.id)}:drawer:relations"><summary class="judgment-drawer-summary"><div class="judgment-drawer-head"><div class="judgment-drawer-title-row"><h2 class="judgment-drawer-title">${E(t('关联议题'))}</h2><span class="judgment-rel-preview-chips">${miniChipsHtml}</span></div><p class="judgment-drawer-desc">${E(t('展示本条判断与其他议题之间的补充、限定、支持或分歧关系'))}</p></div><span class="judgment-drawer-toggle" aria-hidden="true"></span></summary><div class="judgment-drawer-body"><div class="judgment-relations-list">${relationHtml}${depHtml}</div></div></details>`;
 }
 function exceptionAppliesToView(appliesTo,currentJudgment,asset){
   if(!appliesTo)return '';
@@ -420,7 +467,7 @@ export function judgmentContextView(j,asset,{resultShown=false}={}){
   const defsHtml=materials.length?`<h3>${t('概念定义')}</h3>${materials.map(m=>para(m.statement)).join('')}`:'';
   if(materials.length||sources.length||subject){
     const evidenceCount=sources.length+materials.length+(subject?1:0);
-    trailingDrawers.push(secondaryCard('sources',t('依据与来源'),t('记录支撑本条判断所引用的原始材料、出处与参考依据'),`${subject}${defsHtml}${sources.length?`<h3>${t('引用来源')}</h3>`:''}${sources.map(s=>`<article class="judgment-source">${currentTree(s.identity)}</article>`).join('')}`,{badge:uiCount(sources.length||evidenceCount,'item')}));
+    trailingDrawers.push(secondaryCard('sources',t('依据与来源'),t('记录支撑本条判断所引用的原始材料、出处与参考依据'),`${subject}${defsHtml}${sources.length?`<h3>${t('引用来源')}</h3>`:''}${sources.map(s=>`<article class="judgment-source">${currentTree(s.identity)}</article>`).join('')}`,{badge:uiCount(sources.length||evidenceCount,'item'),attrs:` data-state-key="${E(j.id)}:drawer:sources"`}));
   }
   const examples=j.examples||[];
   if(examples.length){
@@ -433,7 +480,7 @@ export function judgmentContextView(j,asset,{resultShown=false}={}){
     trailingDrawers.push(secondaryCard('examples',t('具体示例'),t('通过具体场景与对照示例展示本条判断的实际用法'),exampleItems,{badge:uiCount(examples.length,'item'),attrs:` data-judgment-examples data-state-key="${E(j.id)}:examples"`}));
   }
   const extensions=j.additional?.find(row=>row.label==='扩展声明原文');
-  if(extensions)trailingDrawers.push(secondaryCard('extensions',t('本题的补充声明'),t('保留本条判断附带的扩展结构与补充声明内容'),tree(extensions.content)));
+  if(extensions)trailingDrawers.push(secondaryCard('extensions',t('本题的补充声明'),t('保留本条判断附带的扩展结构与补充声明内容'),tree(extensions.content),{attrs:` data-state-key="${E(j.id)}:drawer:extensions"`}));
   const body=sections.filter(Boolean).join('');
   const boundItems=j.boundaries?.state==='provided'?(j.boundaries.items||[]):[];
   const misuseItems=j.misuse?.state==='provided'?(j.misuse.items||[]):[];
@@ -448,7 +495,7 @@ export function judgmentContextView(j,asset,{resultShown=false}={}){
     ?`<span class="judgment-drawer-counts">${E(countParts.join(' · '))}</span>`
     :`<span class="judgment-drawer-meta-pill">${E(t('查看边界说明'))}</span>`;
   const boundaryDrawer=body
-    ?`<details class="stage-column judgment-context judgment-drawer is-guardrail" data-judgment-drawer="boundary"${hasCriticalWarning?' open':''}><summary class="judgment-drawer-summary" aria-labelledby="judgmentContextTitle"><div class="judgment-drawer-head"><div class="judgment-drawer-title-row"><h2 id="judgmentContextTitle" class="judgment-drawer-title">${t('条件与适用边界')}</h2>${boundaryCountHtml}</div><p class="judgment-drawer-desc">${E(t('界定这项判断的成立前提、使用限制、例外情形与误用提醒'))}</p>${guardTeaser?`<p class="judgment-drawer-teaser">${E(guardTeaser)}</p>`:''}</div><span class="judgment-drawer-toggle" aria-hidden="true"></span></summary><div class="judgment-drawer-body">${body}</div></details>`
+    ?`<details class="stage-column judgment-context judgment-drawer is-guardrail" data-state-key="${E(j.id)}:drawer:boundary" data-judgment-drawer="boundary" open><summary class="judgment-drawer-summary" aria-labelledby="judgmentContextTitle"><div class="judgment-drawer-head"><div class="judgment-drawer-title-row"><h2 id="judgmentContextTitle" class="judgment-drawer-title">${t('条件与适用边界')}</h2>${boundaryCountHtml}</div><p class="judgment-drawer-desc">${E(t('界定这项判断的成立前提、使用限制、例外情形与误用提醒'))}</p>${guardTeaser?`<p class="judgment-drawer-teaser">${E(guardTeaser)}</p>`:''}</div><span class="judgment-drawer-toggle" aria-hidden="true"></span></summary><div class="judgment-drawer-body">${body}</div></details>`
     :'';
   const primaryTail=[boundaryDrawer,relationsDrawer].filter(Boolean).join('');
   const secondaryTail=trailingDrawers.length?`<div class="judgment-drawer-group-label">${E(t('延伸参考'))}</div>${trailingDrawers.join('')}`:'';
@@ -548,6 +595,8 @@ function splitLeadSentence(text){
   if(cjk&&text.slice(cjk[1].length).trim())return [cjk[1],text.slice(cjk[1].length)];
   const en=/^([^\r\n]{15,}?[.!?]["'”’)\]]*)(?=\s+[A-Z"'“‘(\[0-9\u4e00-\u9fff])/u.exec(text);
   if(en&&text.slice(en[1].length).trim())return [en[1],text.slice(en[1].length)];
+  const intro=/^([^\r\n]{8,}?[：:][”’」』）)"'\]]*\r?\n)(?=\s*\S)/u.exec(text);
+  if(intro&&text.slice(intro[1].length).trim())return [intro[1],text.slice(intro[1].length)];
   return null;
 }
 

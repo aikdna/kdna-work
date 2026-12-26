@@ -773,6 +773,7 @@ def build_engine(
     injected: dict[str, str] = {}
     kdna_block = ""
     kdna_meta = None
+    workspace_selective_capsule = False
     if ws is not None:
         instructions = f"{instructions}\n\n{environment_context(ws)}"
         conventions = load_agents_md(ws)
@@ -791,7 +792,26 @@ def build_engine(
             kdna_block, kdna_meta = active_capsule_context(
                 ws, compact=rendering_for_model(model) == "compact", query=user_query
             )
-            if kdna_block:
+            workspace_selective_capsule = (
+                kdna_meta is not None and "injection_mode" in kdna_meta
+            )
+            if isinstance(kdna_meta, dict) and workspace_selective_capsule:
+                kdna_meta = dict(kdna_meta)
+                kdna_meta.setdefault(
+                    "loaded_judgment_ids",
+                    [
+                        str(item["judgment_id"])
+                        for item in (kdna_meta.get("adopted") or [])
+                        if isinstance(item, dict)
+                        and item.get("section") == "judgments"
+                        and item.get("judgment_id")
+                    ],
+                )
+            # Bug 3B (Prompt Caching): native 0.6.0 selective-read workspace assets
+            # resolve query-matched capsules per turn. Keep slot-0 system instructions
+            # strictly static and inject the per-turn capsule in the outbound tail;
+            # legacy/non-selective records (no `injection_mode`) stay static in slot 0.
+            if kdna_block and not workspace_selective_capsule:
                 injected["capsule"] = kdna_block
 
     if personal_memory_store is not None:
@@ -831,10 +851,10 @@ def build_engine(
         return f"{base_instructions}\n\n{body}" if body else base_instructions
 
     instructions = with_injections(injected)
-    if kdna_meta and kdna_block not in instructions:
+    if kdna_meta and not workspace_selective_capsule and kdna_block not in instructions:
         kdna_meta.pop("file_sha256", None)
     work_base_instructions = (with_injections({key: value for key, value in injected.items() if key != "capsule"})
-                              if kdna_block else instructions)
+                              if (kdna_block and not workspace_selective_capsule) else instructions)
 
     # F3-1: the selected-judgment block is the task's prepared input, not an
     # injectable candidate. It is appended after the budget assembly so that
@@ -864,6 +884,7 @@ def build_engine(
     # A prepared task binding can attest that it carries only public bundled metadata.
     has_preloaded_private_context = (
         any(isinstance(v, str) and bool(v.strip()) for v in injected.values())
+        or bool(kdna_block.strip())
         or (has_kdna_task_block and kdna_task_context.get("contains_private_context", True))
     )
 
@@ -1283,7 +1304,10 @@ def build_engine(
         )
     else:
         engine.kdna_active = kdna_meta if kdna_block else None
-        if ws is not None and kdna_meta is not None and "injection_mode" in kdna_meta:
+        if ws is not None and workspace_selective_capsule:
+            engine._turn_workspace_capsule_block = kdna_block if kdna_block else ""  # type: ignore[attr-defined]
+            engine._last_workspace_capsule_meta = kdna_meta  # type: ignore[attr-defined]
+
             def _resolve_workspace_capsule_for_turn(
                 turn_query: Optional[str],
             ) -> tuple[str, Optional[dict[str, Any]], bool]:
@@ -1293,16 +1317,21 @@ def build_engine(
                 turn_block, turn_meta = active_capsule_context(
                     ws, compact=compact_mode, query=turn_query
                 )
+                if isinstance(turn_meta, dict):
+                    turn_meta = dict(turn_meta)
+                    turn_meta.setdefault(
+                        "loaded_judgment_ids",
+                        [
+                            str(item["judgment_id"])
+                            for item in (turn_meta.get("adopted") or [])
+                            if isinstance(item, dict)
+                            and item.get("section") == "judgments"
+                            and item.get("judgment_id")
+                        ],
+                    )
                 if turn_block:
-                    turn_injected = {**injected, "capsule": turn_block}
-                    assembled = with_injections(turn_injected)
-                    if turn_meta and turn_block not in assembled:
-                        turn_meta = {**turn_meta}
-                        turn_meta.pop("file_sha256", None)
-                    return f"{assembled}\n\n{trailing_guidance}", turn_meta, True
-                turn_injected = {k: v for k, v in injected.items() if k != "capsule"}
-                assembled = with_injections(turn_injected)
-                return f"{assembled}\n\n{trailing_guidance}", turn_meta, False
+                    return turn_block, turn_meta, True
+                return "", turn_meta, False
 
             engine._workspace_capsule_resolver = _resolve_workspace_capsule_for_turn  # type: ignore[attr-defined]
     engine.skill_loader = skill_loader  # type: ignore[attr-defined]

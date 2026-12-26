@@ -4707,8 +4707,8 @@ async function checkLocalTier(browser, theme) {
           ram_gb: body.hardware.mem_total_gb,
           free_gb: 0.9,
           detail: "installing llama3.2:3b needs 1.9 GB + 4.0 GB headroom; only 0.9 GB is free",
-          next_step: "这台机器建议走「用你自己的 key」那条路：本地档跑不动就不装。",
-          honest_path: "byok",
+          next_step: "这台机器建议直接连接你选择的模型服务商：本地档跑不动就不装。",
+          honest_path: "cloud_provider",
         };
         return new Response(JSON.stringify(body), {
           status: 200,
@@ -4734,7 +4734,7 @@ async function checkLocalTier(browser, theme) {
       const pullCount = await page.locator('[data-testid="local-pull"]').count();
       if (pullCount !== 0) push(`the honest path still renders ${pullCount} download button(s)`);
       if (!(await page.locator('[data-testid="local-honest-path"]').first().isVisible().catch(() => false))) {
-        push("the honest path offers no way over to 'your own key'");
+        push("the honest path offers no way over to configure a cloud model provider");
       }
     }
     await page.screenshot({ path: path.join(OUT, `${theme}-17q-local-tier-no-fit.png`) });

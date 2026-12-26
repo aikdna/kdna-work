@@ -1,12 +1,12 @@
 {
   "schema": "kdna-work.reader-core-sync/1",
   "upstream": {
-    "source": "KDNA Reader 0.3.7 (Apache-2.0)",
+    "source": "KDNA Reader 0.4.0 (Apache-2.0)",
     "license": "Apache-2.0",
-    "release": "0.3.7",
+    "release": "0.4.0",
     "pinnedPackages": {
-      "@aikdna/kdna-core": "0.37.12",
-      "@aikdna/kdna-read": "0.13.6",
+      "@aikdna/kdna-core": "0.38.0",
+      "@aikdna/kdna-read": "0.14.0",
       "@noble/hashes": "1.8.0",
       "@noble/ciphers": "1.3.0"
     }
@@ -31,7 +31,7 @@
       "upstreamFeedback": true
     },
     "extracted-app-js-710-784-reading-sections": {
-      "summary": "Extract pure reading-section header and issue-depth helpers (kdna.reading-sections/1 extension, explicit sections, group labels, whitepaper fallback) from the KDNA Reader 0.3.7 reading-section resolver without shell DOM coupling.",
+      "summary": "Extract pure reading-section header and issue-depth helpers (kdna.reading-sections/1 extension, explicit sections, group labels, whitepaper fallback) from the KDNA Reader 0.4.0 reading-section resolver without shell DOM coupling.",
       "upstreamFeedback": true
     },
     "work-vite-protected-sdk": {
@@ -85,6 +85,14 @@
     "work-16mib-file-ceiling": {
       "summary": "Align embedded Reader JS file-size ceiling with desktop Rust 16 MiB limit across read-host.mjs, protected-read-host.mjs, public-read-worker.mjs, and i18n.mjs.",
       "upstreamFeedback": true
+    },
+    "work-kdna-read-model-view-import": {
+      "summary": "Import projectModelView and MODEL_VIEW_CONTRACT from '@aikdna/kdna-read' root entry matching @aikdna/kdna-read@0.14.0 package exports.",
+      "upstreamFeedback": false
+    },
+    "work-strip-private-pkg-comment": {
+      "summary": "Strip private package specifier reference from one comment line in unlock-adapter.mjs (zero behavioral change) to uphold public-surface hygiene.",
+      "upstreamFeedback": true
     }
   },
   "files": [
@@ -92,9 +100,9 @@
       "localPath": "current-view-model.mjs",
       "upstreamPath": "src/public-read/current-view-model.mjs",
       "mode": "patched",
-      "upstreamSha256": "22009ab88fba470547ab8fe9aa981b68dabae65319af370fa972547fdc334335",
-      "localSha256": "e9e3c63c6248e659e9cd3fa1a2536adb3ac95b1b4610eca2c20d3aa30e03e3ff",
-      "bytes": 54839,
+      "upstreamSha256": "a5714c097ed230d80f3568a92ac6335c40aa33bf385aa79802190fcbba10604c",
+      "localSha256": "0f8e6f89bdcb36c2ca2741689eacd3b3f8c5b438d2df6c463817aeba8ee54a0f",
+      "bytes": 55768,
       "patches": [
         "work-flat-import",
         "work-judgment-exception-when"
@@ -124,9 +132,9 @@
       "localPath": "state-model.mjs",
       "upstreamPath": "src/view-model/state-model.mjs",
       "mode": "verbatim",
-      "upstreamSha256": "2365055d3bdee638798923683bea7af270fadaec2735743d9daf7f34bb3d8375",
-      "localSha256": "2365055d3bdee638798923683bea7af270fadaec2735743d9daf7f34bb3d8375",
-      "bytes": 4631,
+      "upstreamSha256": "e4354c740d25c317d56a92fdc68cf4b91461459061449ba26e643e7d43dfd39a",
+      "localSha256": "e4354c740d25c317d56a92fdc68cf4b91461459061449ba26e643e7d43dfd39a",
+      "bytes": 4851,
       "patches": []
     },
     {
@@ -144,8 +152,8 @@
       "localPath": "section-headers.mjs",
       "upstreamPath": "src/renderer/app.js",
       "mode": "extracted",
-      "upstreamSha256": "9826bbc79755f988f809a1f3e8095fb0f6abefd5c4f6dde056f66b1ce7343820",
-      "localSha256": "ec88ba6a5b66c29fa338160e0da2866b8ebb5a455613f2bcdaf4689c1c70c4da",
+      "upstreamSha256": "187bde4809f6899766669faba25fb2f24a3df4ed38ee17475e5a02c56c987198",
+      "localSha256": "f398122680545de65186d3f06f6b6f7bc700a605669231ac84f4dd4283a6f50a",
       "bytes": 6245,
       "patches": [
         "extracted-app-js-710-784-reading-sections"
@@ -161,53 +169,61 @@
       "patches": []
     },
     {
+      "localPath": "unlock-envelope-core.mjs",
+      "upstreamPath": "src/protection/unlock-envelope-core.mjs",
+      "mode": "verbatim",
+      "upstreamSha256": "5e78cc21abc1128140c5ccf1e2991edaa3d35cd2f49051af58ae424606240297",
+      "localSha256": "5e78cc21abc1128140c5ccf1e2991edaa3d35cd2f49051af58ae424606240297",
+      "bytes": 35562,
+      "patches": []
+    },
+    {
       "localPath": "unlock-adapter.mjs",
       "upstreamPath": "src/protection/unlock-adapter.mjs",
-      "mode": "verbatim",
-      "upstreamSha256": "250399857a5517349c9105cf2c9d54765157f6fac3bb42006ba4142b9a3dfff2",
-      "localSha256": "250399857a5517349c9105cf2c9d54765157f6fac3bb42006ba4142b9a3dfff2",
-      "bytes": 9268,
-      "patches": []
+      "mode": "patched",
+      "upstreamSha256": "f11581bb6123fbd395aace9b42eb1c80b885dd27448f6311c686c28069be2388",
+      "localSha256": "93ffca29433a07a5b11c2fa6f83a91cf03dff5c922ce971fb4a2ab2178846df7",
+      "bytes": 13446,
+      "patches": [
+        "work-strip-private-pkg-comment"
+      ]
     },
     {
       "localPath": "unlock-source.mjs",
       "upstreamPath": "src/protection/unlock-source.mjs",
       "mode": "verbatim",
-      "upstreamSha256": "5cbb2744b5f76ce6069fc34ce726cdaa3382545c291f52f0bf69140afc404788",
-      "localSha256": "5cbb2744b5f76ce6069fc34ce726cdaa3382545c291f52f0bf69140afc404788",
-      "bytes": 576,
+      "upstreamSha256": "2d52134e8d508b3cda5951a019f69da26c1c418c5a246b18b003b62a878be00f",
+      "localSha256": "2d52134e8d508b3cda5951a019f69da26c1c418c5a246b18b003b62a878be00f",
+      "bytes": 695,
       "patches": []
     },
     {
       "localPath": "read-host.mjs",
       "upstreamPath": "src/public-read/read-host.mjs",
-      "mode": "patched",
-      "upstreamSha256": "70d05190389d8ae3bc0afae75297e2f28cc4ced49b425c5eb27397d8f3df67ed",
-      "localSha256": "9a211ce562272e386e2abb0c9702ed37aa54c35e89c26e7a98fdd82a48181b44",
-      "bytes": 7039,
-      "patches": [
-        "work-16mib-file-ceiling"
-      ]
+      "mode": "verbatim",
+      "upstreamSha256": "62e7ff12be7ee9aeff3d0067ed40b9e82f9376b7b46008ecce508cfa88146fdb",
+      "localSha256": "62e7ff12be7ee9aeff3d0067ed40b9e82f9376b7b46008ecce508cfa88146fdb",
+      "bytes": 7895,
+      "patches": []
     },
     {
       "localPath": "protected-read-host.mjs",
       "upstreamPath": "src/public-read/protected-read-host.mjs",
-      "mode": "patched",
-      "upstreamSha256": "a5fed0f66fdc61d7f4f1d57d74b6ad5cab7fe581418b5727fb41d232eee0b948",
-      "localSha256": "968ef82d406e70b405d2e2672e3be1054eadbf6d59af23425affb976232dfdd1",
-      "bytes": 11385,
-      "patches": [
-        "work-16mib-file-ceiling"
-      ]
+      "mode": "verbatim",
+      "upstreamSha256": "0994315112658a1d15087876b77b4de2496df1d451214d9d4c644afa6088cbae",
+      "localSha256": "0994315112658a1d15087876b77b4de2496df1d451214d9d4c644afa6088cbae",
+      "bytes": 12241,
+      "patches": []
     },
     {
       "localPath": "read-source.mjs",
       "upstreamPath": "src/public-read/read-source.mjs",
       "mode": "patched",
-      "upstreamSha256": "c6dff72e99fb1430839fbd96285e29d83824fa5563df603902ee875c2afc520b",
-      "localSha256": "c4cf0906c1ae224793fed088f862da41dbd66b8928839fa18baba7cd169af707",
-      "bytes": 13933,
+      "upstreamSha256": "cf81c87efbf8825255e8c185a0e2b8e98317901580d1ea9c70d58b769cd63b58",
+      "localSha256": "c22422cd96c0f283ece4c2fa11cc8a484296d08aeef3d0e37797bead95e2c54d",
+      "bytes": 18415,
       "patches": [
+        "work-kdna-read-model-view-import",
         "work-vite-protected-sdk"
       ]
     },
@@ -215,9 +231,9 @@
       "localPath": "public-read-worker.mjs",
       "upstreamPath": "shells/tauri/src/public-read-worker.mjs",
       "mode": "patched",
-      "upstreamSha256": "79ecb407d3628e6fe19c16e7a56866b3efb7db28f4639f8c6c8cde924d1f81d9",
-      "localSha256": "eee0f669c5f855ce840b9a8dbdd7b28405352f55ad86d34954c5b22559b88115",
-      "bytes": 3054,
+      "upstreamSha256": "fddb703778f79eb03c46722882af3ef877e4bef620a1948832bd912d35576d33",
+      "localSha256": "578c30dfdffa718cfbc8d460dcdcec165b0f82622b5e1dbb11b02a76d552867c",
+      "bytes": 3384,
       "patches": [
         "work-worker-source-import",
         "work-16mib-file-ceiling"
@@ -227,9 +243,9 @@
       "localPath": "read-worker-client.mjs",
       "upstreamPath": "shells/tauri/src/read-worker-client.mjs",
       "mode": "patched",
-      "upstreamSha256": "2ef6b79441e4143557b0389288422eebe4a9b749f9eb8a92e5da0ac0a36d5647",
-      "localSha256": "b15d1c103c80d8aec5ed5398385018ac4b47d1522c1a7815108c254a62a1bcdd",
-      "bytes": 2660,
+      "upstreamSha256": "23ec5a354abba4e000eb90e6944d8ef56381db67392b2b907a86df4055b63138",
+      "localSha256": "da76046bebe46080f2accacfa639e3793d6d1e2b61ffcc8afffa947a38f42a22",
+      "bytes": 2681,
       "patches": [
         "work-worker-factory-support"
       ]
@@ -238,9 +254,9 @@
       "localPath": "reading-language.js",
       "upstreamPath": "src/renderer/reading-language.js",
       "mode": "patched",
-      "upstreamSha256": "47e007625f809b9309680a8e55a334e6bf5f7343991baa94cbe4a5f55092f82d",
-      "localSha256": "c381e8bfeb888a9ae486e2927895d8f48e97e458962d0eec8ed8b1f18c5036eb",
-      "bytes": 66806,
+      "upstreamSha256": "841e09ed4c020fc53b0d033738c5dcc1557e08d53f84f47b6ac0a28cb1aad7bc",
+      "localSha256": "1301b87f4542675f6a72c55e41341070f56d55ad0b695bc017c888d5b117d4bc",
+      "bytes": 69904,
       "patches": [
         "work-flat-import",
         "work-judgment-exception-when"
@@ -250,18 +266,18 @@
       "localPath": "reading-pages.js",
       "upstreamPath": "src/renderer/reading-pages.js",
       "mode": "verbatim",
-      "upstreamSha256": "ff72f8673e1ce401e40e3b9c8d6633c1d1e1a82a9a6f810ddec7f1404d801fb1",
-      "localSha256": "ff72f8673e1ce401e40e3b9c8d6633c1d1e1a82a9a6f810ddec7f1404d801fb1",
-      "bytes": 52987,
+      "upstreamSha256": "36537c5e5accf9219f89da62ea00a4622f648270d6769f93b38616c57535772b",
+      "localSha256": "36537c5e5accf9219f89da62ea00a4622f648270d6769f93b38616c57535772b",
+      "bytes": 54281,
       "patches": []
     },
     {
       "localPath": "specimen-view.js",
       "upstreamPath": "src/renderer/specimen-view.js",
       "mode": "patched",
-      "upstreamSha256": "9e494e6e2380f9ff35d56aa28635216ea24000868d259a67a0ac5af1e520f5c5",
-      "localSha256": "c94ea7edb8855dc9a353bf114ded41e800b1fb0f16f2c82c97ba940cef89daa1",
-      "bytes": 217128,
+      "upstreamSha256": "a37f47929a0b020f929e9d7b5216e3e937c8387f2e9a440019913fd421b2ee9f",
+      "localSha256": "7cc393450f296b1cfe928538851d6df2b314d02ec0a117cdf9b9d30e26b57635",
+      "bytes": 256420,
       "patches": [
         "work-view-style-bridge",
         "work-css-fullscreen-icons",
@@ -283,22 +299,20 @@
       "localPath": "i18n.mjs",
       "upstreamPath": "src/renderer/i18n.mjs",
       "mode": "patched",
-      "upstreamSha256": "3a414db02bcb545504184cc23dd156ada0c646f48aa49a2222fada6b6babcf21",
-      "localSha256": "868c896c3cd8bb6e698dc1d04f90ac00df99fbbb9134db771488565a5d5fbe3d",
-      "bytes": 130701,
+      "upstreamSha256": "498742414a797e75ae8790327cfd8f66f13f0755c5ea3a4c5c1035b3f14a4f88",
+      "localSha256": "6105a612e1e3706fec59546172bdc8917fece03e63571a57974ea7b16c2ad1c5",
+      "bytes": 182654,
       "patches": [
-        "work-language-bridge",
-        "work-aikdna-id-branding",
-        "work-16mib-file-ceiling"
+        "work-language-bridge"
       ]
     },
     {
       "localPath": "protection.mjs",
       "upstreamPath": "src/renderer/protection.mjs",
       "mode": "verbatim",
-      "upstreamSha256": "ab79327129df938b7c1544b15a5943278b7b5150a4b6aa9880f722eb57ee61a3",
-      "localSha256": "ab79327129df938b7c1544b15a5943278b7b5150a4b6aa9880f722eb57ee61a3",
-      "bytes": 5920,
+      "upstreamSha256": "4084b67a3e9505f14f07e3d8a0a78b6662bb9728796567e7bae49d3f533af8c9",
+      "localSha256": "4084b67a3e9505f14f07e3d8a0a78b6662bb9728796567e7bae49d3f533af8c9",
+      "bytes": 7683,
       "patches": []
     },
     {
@@ -325,8 +339,8 @@
       "localPath": "view-styles.mjs",
       "upstreamPath": "src/renderer/settings.mjs",
       "mode": "extracted",
-      "upstreamSha256": "c2ddd411dce73903b0771eed339bf891b532d974715deed6992c599799646478",
-      "localSha256": "9a1a6063faa7d2e9ef837650c945c92657cecace3ebc531388de52199f559b5a",
+      "upstreamSha256": "5afd0377eaa20ad4d057669840683f89e7ef315ef66b68611a068014a8eddf29",
+      "localSha256": "c75db881dba2c16f64de261f00877c54491656a4600fa57cc961deceb0254166",
       "bytes": 6402,
       "patches": [
         "extracted-view-styles"
@@ -336,8 +350,8 @@
       "localPath": "judgment-overview.mjs",
       "upstreamPath": "src/renderer/app.js",
       "mode": "extracted",
-      "upstreamSha256": "9826bbc79755f988f809a1f3e8095fb0f6abefd5c4f6dde056f66b1ce7343820",
-      "localSha256": "22df027917623d21f136d91c6a88de6800190f92003126efc47508c4d47168e3",
+      "upstreamSha256": "187bde4809f6899766669faba25fb2f24a3df4ed38ee17475e5a02c56c987198",
+      "localSha256": "1556c969287d7c6b4b5396aaa2c8306a618da38ac1befa518ea4e660e9064cdb",
       "bytes": 9817,
       "patches": [
         "extracted-judgment-overview"
@@ -347,9 +361,9 @@
       "localPath": "mode-transition.mjs",
       "upstreamPath": "src/renderer/app.js",
       "mode": "extracted",
-      "upstreamSha256": "9826bbc79755f988f809a1f3e8095fb0f6abefd5c4f6dde056f66b1ce7343820",
-      "localSha256": "3b99de89ba4418f817f8219c066720204cd64e322de631b8cda2d7594da93426",
-      "bytes": 3748,
+      "upstreamSha256": "187bde4809f6899766669faba25fb2f24a3df4ed38ee17475e5a02c56c987198",
+      "localSha256": "c0097568f46788f96d1b1e03dda0a53b4c8afb68464386afb2701045408ef4a1",
+      "bytes": 3833,
       "patches": [
         "extracted-mode-transition"
       ]
@@ -365,8 +379,8 @@
   ],
   "upstreamStylesheet": {
     "path": "src/components/KdnaEmbeddedReader/kdnaReaderUpstream.css",
-    "sha256": "f0a6eb8646993740ac524fc6458d1ccaba219c09821e1ae4b5dd28594b505823",
-    "bytes": 253612,
+    "sha256": "69baa5e71fbeb795925f986ee06b09ae8fdb9f604ca855a3021febf9458ab66d",
+    "bytes": 288409,
     "sources": [
       "src/renderer/styles.css",
       "src/renderer/overview.css",

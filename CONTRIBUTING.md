@@ -148,7 +148,7 @@ python3 scripts/check_upstream_drift.py --update
 
 ## Open-Source Hygiene & Review Guidelines
 
-- **Account-free local core**: Keep single-machine execution, Soul KDNA, Chat Channels, `.kdna` Studio/Reader, and BYO-LLM 100% usable without sign-in.
+- **Account-free local core**: Keep single-machine execution, Soul KDNA, Chat Channels, `.kdna` Studio/Reader, and user-configured model providers 100% usable without sign-in.
 - **Zero telemetry / zero periodic heartbeat**: Never add background network polling or startup cloud probes to default OSS paths; capability resolution must remain pure-local.
 - **Clean distribution boundary**: Distribution-specific identity or companion toggles belong in `product.json` (`KDNWORK_PRODUCT_JSON`), never as hardcoded commercial copy or regional strings in OSS code.
 - **Zero LGPL dependencies in binaries**: Keep Telegram on the pure-`httpx` `coworker/connectors/telegram_poll.py` transport; never re-introduce LGPL packages into PyInstaller bundles.

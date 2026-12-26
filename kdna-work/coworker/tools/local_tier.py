@@ -5,7 +5,7 @@ Owner decision R14 (2026-09-21): a user may configure **no key at all** — if t
 machine's memory and free disk allow it, kdnawork installs a matching small model and
 it just works. The local tier is the "works the moment you install it / nothing leaves
 the machine / works offline" path; it is **not** a replacement for the main model
-(bring-your-own-key per R13 stays the primary route).
+(connecting a user-configured model provider per R13 stays the primary route).
 
 This module owns three things and nothing else:
 
@@ -16,7 +16,7 @@ This module owns three things and nothing else:
    recommended**; bigger tiers exist in the table as ``measured=False`` so the gap is
    visible, and :func:`recommend` can never return one (see the negative-control test).
 3. :func:`recommend` / :func:`check_install` — the honest verdict, including the path
-   where the answer is "this machine should use your own key instead".
+   where the answer is "this machine should connect a model provider instead".
 
 Discipline borrowed from the runtime-budget suite (17a):
 
@@ -42,7 +42,7 @@ from typing import Any, Callable, Optional
 GIB = 1024**3
 
 #: Below this much RAM we do not offer a local tier at all — the honest answer is
-#: "use your own key". 8 GiB is the floor where a 3B q4 model plus the OS, the app and
+#: "connect a model provider". 8 GiB is the floor where a 3B q4 model plus the OS, the app and
 #: a working context still fit.
 MIN_LOCAL_MEMORY_BYTES = 8 * GIB
 
@@ -370,7 +370,7 @@ def memory_verdict(mem_total: Optional[int], tier_row: ModelTier) -> dict[str, A
 #: The sentence the honest path always ends with. Kept here (not in the GUI) so the API
 #: and the UI cannot drift into two different promises.
 HONEST_NEXT_STEP = (
-    "这台机器建议走「用你自己的 key」那条路：本地档跑不动就不装，"
+    "这台机器建议直接连接你选择的模型服务商：本地档跑不动就不装，"
     "不会硬塞一个跑不起来或把磁盘塞满的模型。"
 )
 
@@ -501,7 +501,7 @@ def recommend(hardware: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         ),
         "considered": considered,
         "next_step": HONEST_NEXT_STEP,
-        "honest_path": "byok",
+        "honest_path": "cloud_provider",
     }
 
 
