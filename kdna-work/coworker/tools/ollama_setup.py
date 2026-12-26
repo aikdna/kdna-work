@@ -25,8 +25,10 @@ covers the measured digest.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -98,13 +100,70 @@ RECOMMENDED_MODELS: list[dict[str, Any]] = [
     },
 ]
 
+FORGE_MODELS: list[dict[str, Any]] = [
+    {
+        "name": "aikdna-forge:9b",
+        "role": "forge",
+        "label_zh": "私密本机铸造 · AIKDNA-Forge-9B（待 GGUF 验收锁定）",
+        "label_en": "Local private forging · AIKDNA-Forge-9B (pending GGUF verification)",
+        "size_gb": 6.5,
+        "quant": "Q5_K_M",
+        "install_mode": "verified_gguf_modelfile",
+        "source_url": "https://github.com/aikdna/kdna-work",
+        "license": "Apache-2.0",
+        "manifest_digest": None,
+        "measured": False,
+        "recommendable": False,
+        "evidence": [
+            "AIKDNA-Forge-9B Apache-2.0 verified_gguf_modelfile contract (pending GGUF verification)",
+        ],
+        "verdict": "pending_gguf_verification",
+    },
+]
+
 _RECOMMENDED_NAMES = {m["name"] for m in RECOMMENDED_MODELS}
+_FORGE_MODEL_NAMES = {
+    "aikdna-forge:9b",
+    "aikdna/aikdna-forge:9b",
+}
+
+
+def model_param_profile(model: str) -> Optional[dict[str, Any]]:
+    """Per-model native Ollama parameter & KDNA rendering profile.
+
+    Keeps <= 4B models on compact 1,500-char KDNA capsules (`num_predict >= 300`) while
+    routing AIKDNA-Forge-9B to full two-step KDNA reading (`num_predict >= 2048`) with
+    `think: false` and `temperature: 0.2`. Never overrides Modelfile anti-loop params
+    (`repeat_last_n`, `repeat_penalty`, `top_p`, `stop`).
+    """
+    bare = model.split(":", 1)[1] if model.startswith("ollama:") else model
+    if bare in _RECOMMENDED_NAMES:
+        return {
+            "tier": "small",
+            "think": PARAM_PROFILE["think"],
+            "temperature": PARAM_PROFILE["temperature"],
+            "num_predict": PARAM_PROFILE["num_predict"],
+            "kdna_rendering": "compact",
+        }
+    if bare in _FORGE_MODEL_NAMES:
+        return {
+            "tier": "forge",
+            "think": False,
+            "temperature": 0.2,
+            "num_predict": 2_048,
+            "kdna_rendering": "full",
+        }
+    return None
 
 
 def recommended_model(name: str) -> Optional[dict[str, Any]]:
-    """The recommendation record for ``name`` (None when not on the list)."""
+    """The catalogue record for ``name`` (general recommended models + forge placeholders)."""
+    bare = name.split(":", 1)[1] if name.startswith("ollama:") else name
     for m in RECOMMENDED_MODELS:
-        if m["name"] == name:
+        if m["name"] == bare:
+            return m
+    for m in FORGE_MODELS:
+        if m["name"] == bare:
             return m
     return None
 
@@ -119,7 +178,8 @@ def recommended_model(name: str) -> Optional[dict[str, Any]]:
 # them for the process, and hand the GUI something a reviewer can re-fetch with one curl.
 # --------------------------------------------------------------------------- #
 
-REGISTRY_BASE = "https://registry.ollama.ai/v2/library"
+REGISTRY_ORIGIN = "https://registry.ollama.ai/v2"
+REGISTRY_BASE = f"{REGISTRY_ORIGIN}/library"
 LICENSE_MEDIA_TYPE = "application/vnd.ollama.image.license"
 MODEL_MEDIA_TYPE = "application/vnd.ollama.image.model"
 _MANIFEST_ACCEPT = (
@@ -130,21 +190,54 @@ _PROVENANCE_CACHE: dict[str, dict[str, Any]] = {}
 _PROVENANCE_LOCK = threading.Lock()
 
 
-def registry_parts(model: str) -> tuple[str, str]:
-    """(library name, tag) for a model reference such as ``llama3.2:3b``."""
+def registry_repo_and_tag(model: str) -> tuple[str, str, str]:
+    """Resolve ``(host, repo, tag)`` supporting library, namespaced, and external-host refs.
+
+    Examples:
+    - ``qwen3.5:4b`` -> ``("registry.ollama.ai", "library/qwen3.5", "4b")``
+    - ``aikdna/aikdna-forge:9b`` -> ``("registry.ollama.ai", "aikdna/aikdna-forge", "9b")``
+    - ``hf.co/aikdna/AIKDNA-Forge-9B-GGUF:Q5_K_M`` -> ``("hf.co", "aikdna/AIKDNA-Forge-9B-GGUF", "Q5_K_M")``
+    """
     bare = model.split(":", 1)[1] if model.startswith("ollama:") else model
-    name, _, tag = bare.partition(":")
-    return name, (tag or "latest")
+    bare = bare.strip()
+    slash_idx = bare.rfind("/")
+    colon_idx = bare.rfind(":")
+    if colon_idx > slash_idx:
+        path_part, tag = bare[:colon_idx], bare[colon_idx + 1 :] or "latest"
+    else:
+        path_part, tag = bare, "latest"
+    if "/" not in path_part:
+        return "registry.ollama.ai", f"library/{path_part}", tag
+    first, rest = path_part.split("/", 1)
+    if "." in first or ":" in first:
+        return first, rest, tag
+    return "registry.ollama.ai", path_part, tag
+
+
+def registry_parts(model: str) -> tuple[str, str]:
+    """(name, tag) for a model reference such as ``llama3.2:3b`` or ``ns/model:tag``."""
+    _host, repo, tag = registry_repo_and_tag(model)
+    name = repo[len("library/") :] if repo.startswith("library/") else repo
+    return name, tag
+
+
+def _registry_manifest_url(model: str) -> str:
+    host, repo, tag = registry_repo_and_tag(model)
+    return f"https://{host}/v2/{repo}/manifests/{tag}"
+
+
+def _registry_blob_url(model: str, digest: str) -> str:
+    host, repo, _tag = registry_repo_and_tag(model)
+    return f"https://{host}/v2/{repo}/blobs/{digest}"
 
 
 def registry_manifest(model: str, timeout: float = 8.0) -> Optional[dict[str, Any]]:
     """The published manifest for ``model`` (None when it cannot be read)."""
     import httpx
 
-    name, tag = registry_parts(model)
     try:
         r = httpx.get(
-            f"{REGISTRY_BASE}/{name}/manifests/{tag}",
+            _registry_manifest_url(model),
             headers={"Accept": _MANIFEST_ACCEPT},
             timeout=timeout,
         )
@@ -155,11 +248,11 @@ def registry_manifest(model: str, timeout: float = 8.0) -> Optional[dict[str, An
         return None
 
 
-def _blob_text(name: str, digest: str, timeout: float = 8.0) -> Optional[str]:
+def _blob_text(model_or_name: str, digest: str, timeout: float = 8.0) -> Optional[str]:
     import httpx
 
     try:
-        r = httpx.get(f"{REGISTRY_BASE}/{name}/blobs/{digest}", timeout=timeout)
+        r = httpx.get(_registry_blob_url(model_or_name, digest), timeout=timeout)
         if r.status_code != 200:
             return None
         return r.content.decode("utf-8", "replace")
@@ -185,17 +278,23 @@ def provenance(model: str, *, fetch: bool = True, timeout: float = 8.0) -> dict[
     silently promoted guess.
     """
     rec = recommended_model(model) or {}
-    name, tag = registry_parts(model)
-    key = f"{name}:{tag}"
+    host, repo, tag = registry_repo_and_tag(model)
+    name = repo[len("library/") :] if repo.startswith("library/") else repo
+    key = f"{name}:{tag}" if host == "registry.ollama.ai" else f"{host}/{repo}:{tag}"
     with _PROVENANCE_LOCK:
         cached = _PROVENANCE_CACHE.get(key)
     if cached is not None and fetch:
         return cached
 
+    default_source = (
+        f"https://ollama.com/{repo}:{tag}"
+        if host == "registry.ollama.ai"
+        else f"https://{host}/{repo}"
+    )
     out: dict[str, Any] = {
         "model": key,
-        "source_url": rec.get("source_url") or f"https://ollama.com/library/{key}",
-        "registry_url": f"{REGISTRY_BASE}/{name}/manifests/{tag}",
+        "source_url": rec.get("source_url") or default_source,
+        "registry_url": _registry_manifest_url(model),
         "quant": rec.get("quant"),
         "license": rec.get("license"),
         "license_layers": [],
@@ -217,11 +316,11 @@ def provenance(model: str, *, fetch: bool = True, timeout: float = 8.0) -> dict[
         if layer.get("mediaType") != LICENSE_MEDIA_TYPE:
             continue
         digest = layer.get("digest") or ""
-        text = _blob_text(name, digest, timeout=timeout)
+        text = _blob_text(model, digest, timeout=timeout)
         entry = {
             "digest": digest,
             "size": layer.get("size"),
-            "url": f"{REGISTRY_BASE}/{name}/blobs/{digest}",
+            "url": _registry_blob_url(model, digest),
             "name": _first_meaningful_line(text) if text else None,
         }
         out["license_layers"].append(entry)
@@ -242,7 +341,7 @@ def provenance(model: str, *, fetch: bool = True, timeout: float = 8.0) -> dict[
     if cfg_digest:
         import json as _json
 
-        cfg_text = _blob_text(name, cfg_digest, timeout=timeout)
+        cfg_text = _blob_text(model, cfg_digest, timeout=timeout)
         if cfg_text:
             try:
                 out["quant"] = _json.loads(cfg_text).get("file_type") or out["quant"]
@@ -515,12 +614,10 @@ def installed_model_digest(model: str, home: Optional[Path] = None) -> Optional[
     ``~/.ollama/models/manifests/registry.ollama.ai/library/<name>/<tag>``.
     """
     root = Path(home) if home else Path(os.environ.get("HOME", "~")).expanduser()
-    manifest_root = root / ".ollama" / "models" / "manifests" / "registry.ollama.ai"
-    tag = model.rsplit(":", 1)[-1] if ":" in model else "latest"
-    name = model.rsplit(":", 1)[0]
-    manifest_path = manifest_root / "library" / name / tag
-    if not manifest_path.is_file():
-        manifest_path = manifest_root / name / tag
+    host, repo, tag = registry_repo_and_tag(model)
+    manifest_path = root / ".ollama" / "models" / "manifests" / host / repo / tag
+    if not manifest_path.is_file() and host == "registry.ollama.ai" and not repo.startswith("library/"):
+        manifest_path = root / ".ollama" / "models" / "manifests" / host / "library" / repo / tag
     if not manifest_path.is_file():
         return None
     try:
@@ -603,8 +700,8 @@ class PullManager:
             return dict(st) if st else {"state": "idle", "model": model}
 
     def start(self, model: str) -> dict[str, Any]:
-        """Begin pulling ``model`` (must be on the recommended list)."""
-        rec = recommended_model(model)
+        """Begin pulling ``model`` (must be on the verified pull-recommended list)."""
+        rec = next((m for m in RECOMMENDED_MODELS if m["name"] == model), None)
         if rec is None:
             return {"ok": False, "error": f"model not on the recommended list: {model}"}
         self._base = resolve_base(self._base)  # localhost→127.0.0.1 when ::1 shadows
@@ -665,3 +762,327 @@ class PullManager:
             digest=digest,
             digest_match=digest == rec["manifest_digest"] if digest else False,
         )
+
+
+# --------------------------------------------------------------------------- #
+# Phase 1A — verified local GGUF + Modelfile installation & 2-turn smoke gate
+# --------------------------------------------------------------------------- #
+
+_TRIPLE_QUOTE_BLOCK_RE = re.compile(
+    r'^\s*(LICENSE|TEMPLATE|SYSTEM)\s+"""([\s\S]*?)"""',
+    re.MULTILINE,
+)
+_SINGLE_LINE_DIRECTIVE_RE = re.compile(
+    r'^\s*(LICENSE|TEMPLATE|SYSTEM)\s+"([^"\n]*)"',
+    re.MULTILINE,
+)
+_PARAMETER_RE = re.compile(r"^\s*PARAMETER\s+(\S+)\s+(.+?)\s*$", re.MULTILINE)
+
+
+def _sha256_file_stream(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return f"sha256:{h.hexdigest()}"
+
+
+def _parse_modelfile_directives(text: str) -> dict[str, Any]:
+    blocks: dict[str, str] = {}
+    for m in _TRIPLE_QUOTE_BLOCK_RE.finditer(text):
+        blocks[m.group(1)] = m.group(2)
+    for m in _SINGLE_LINE_DIRECTIVE_RE.finditer(text):
+        blocks.setdefault(m.group(1), m.group(2))
+    params: dict[str, Any] = {}
+    stops: list[str] = []
+    for m in _PARAMETER_RE.finditer(text):
+        key = m.group(1).strip()
+        raw_val = m.group(2).strip()
+        if raw_val.startswith('"') and raw_val.endswith('"') and len(raw_val) >= 2:
+            val: Any = raw_val[1:-1]
+        else:
+            try:
+                val = int(raw_val)
+            except ValueError:
+                try:
+                    val = float(raw_val)
+                except ValueError:
+                    val = raw_val
+        if key == "stop":
+            stops.append(str(val))
+        else:
+            params[key] = val
+    if stops:
+        params["stop"] = stops
+    return {
+        "license": blocks.get("LICENSE"),
+        "template": blocks.get("TEMPLATE"),
+        "system": blocks.get("SYSTEM"),
+        "parameters": params,
+    }
+
+
+def verify_ollama_model_contract(
+    model: str,
+    *,
+    base_url: str = DEFAULT_OLLAMA_URL,
+    timeout: float = 60.0,
+) -> dict[str, Any]:
+    """Post-install 2-turn native /api/chat contract smoke gate (KDNA_WORK_OLLAMA_CONTRACT).
+
+    Verifies BOTH `stream=False` and `stream=True` with `truncate=False, shift=False`
+    and a minimal tool schema, failing closed (`KDNA_OLLAMA_SMOKE_FAILED`) on HTTP error,
+    empty turn, or raw `<think>` leakage in visible content.
+    """
+    import httpx
+
+    base = resolve_base(base_url)
+    bare = model.split(":", 1)[1] if model.startswith("ollama:") else model
+    probe_tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "kdna_ping",
+                "description": "Minimal contract probe tool.",
+                "parameters": {"type": "object", "properties": {}, "required": []},
+            },
+        }
+    ]
+    probe_messages = [{"role": "user", "content": "Reply with OK."}]
+    base_req = {
+        "model": bare,
+        "messages": probe_messages,
+        "tools": probe_tools,
+        "truncate": False,
+        "shift": False,
+        "think": False,
+    }
+    turns: list[dict[str, Any]] = []
+    try:
+        with httpx.Client(base_url=base, timeout=httpx.Timeout(timeout)) as client:
+            # Turn 1: non-streaming
+            r1 = client.post("/api/chat", json={**base_req, "stream": False})
+            r1.raise_for_status()
+            d1 = r1.json()
+            if d1.get("error"):
+                return {
+                    "ok": False,
+                    "code": "KDNA_OLLAMA_SMOKE_FAILED",
+                    "detail": f"non-streaming error: {d1['error']}",
+                }
+            c1 = str((d1.get("message") or {}).get("content") or "")
+            if "<think>" in c1 or "</think>" in c1:
+                return {
+                    "ok": False,
+                    "code": "KDNA_OLLAMA_SMOKE_FAILED",
+                    "detail": "raw <think> tag leaked in non-streaming content",
+                }
+            if not c1.strip() and not (d1.get("message") or {}).get("tool_calls"):
+                return {
+                    "ok": False,
+                    "code": "KDNA_OLLAMA_SMOKE_FAILED",
+                    "detail": "empty non-streaming turn",
+                }
+            turns.append({"stream": False, "chars": len(c1)})
+
+            # Turn 2: streaming NDJSON
+            stream_chunks: list[str] = []
+            saw_tool_call = False
+            with client.stream("POST", "/api/chat", json={**base_req, "stream": True}) as r2:
+                r2.raise_for_status()
+                for line in r2.iter_lines():
+                    if not line:
+                        continue
+                    ev = json.loads(line)
+                    if ev.get("error"):
+                        return {
+                            "ok": False,
+                            "code": "KDNA_OLLAMA_SMOKE_FAILED",
+                            "detail": f"streaming error: {ev['error']}",
+                        }
+                    msg = ev.get("message") or {}
+                    delta = str(msg.get("content") or "")
+                    if delta:
+                        stream_chunks.append(delta)
+                    if msg.get("tool_calls"):
+                        saw_tool_call = True
+            c2 = "".join(stream_chunks)
+            if "<think>" in c2 or "</think>" in c2:
+                return {
+                    "ok": False,
+                    "code": "KDNA_OLLAMA_SMOKE_FAILED",
+                    "detail": "raw <think> tag leaked in streaming content",
+                }
+            if not c2.strip() and not saw_tool_call:
+                return {
+                    "ok": False,
+                    "code": "KDNA_OLLAMA_SMOKE_FAILED",
+                    "detail": "empty streaming turn",
+                }
+            turns.append({"stream": True, "chars": len(c2)})
+    except Exception as exc:
+        return {
+            "ok": False,
+            "code": "KDNA_OLLAMA_SMOKE_FAILED",
+            "detail": str(exc),
+        }
+    return {"ok": True, "code": "verified", "model": bare, "turns": turns}
+
+
+def create_verified_local_model(
+    *,
+    name: str,
+    gguf_path: Path,
+    expected_gguf_sha256: str,
+    modelfile_template: Path,
+    base_url: str = DEFAULT_OLLAMA_URL,
+    timeout: float = 600.0,
+) -> dict[str, Any]:
+    """Install a locally verified GGUF model via Ollama native ``POST /api/create``.
+
+    Fail-closed gates before and after creation:
+    1. Streaming SHA-256 of ``gguf_path`` must match ``expected_gguf_sha256``
+       (``KDNA_OLLAMA_GGUF_DIGEST_MISMATCH``).
+    2. ``modelfile_template`` LICENSE block first meaningful line must equal
+       ``Apache-2.0`` (``KDNA_OLLAMA_LICENSE_UNVERIFIED``).
+    3. ``modelfile_template`` must include an explicit ``TEMPLATE`` directive
+       (``KDNA_OLLAMA_TEMPLATE_MISSING``).
+    4. Runs post-install 2-turn ``verify_ollama_model_contract`` smoke check
+       (``KDNA_OLLAMA_SMOKE_FAILED``).
+    """
+    import httpx
+
+    gguf = Path(gguf_path)
+    mf_path = Path(modelfile_template)
+    if not gguf.is_file():
+        return {
+            "ok": False,
+            "code": "KDNA_OLLAMA_GGUF_DIGEST_MISMATCH",
+            "detail": f"GGUF file not found: {gguf.name}",
+        }
+    expected_norm = (
+        expected_gguf_sha256
+        if expected_gguf_sha256.startswith("sha256:")
+        else f"sha256:{expected_gguf_sha256}"
+    ).lower()
+    actual_sha = _sha256_file_stream(gguf).lower()
+    if actual_sha != expected_norm:
+        return {
+            "ok": False,
+            "code": "KDNA_OLLAMA_GGUF_DIGEST_MISMATCH",
+            "expected": expected_norm,
+            "actual": actual_sha,
+            "detail": "GGUF SHA-256 mismatch",
+        }
+
+    if not mf_path.is_file():
+        return {
+            "ok": False,
+            "code": "KDNA_OLLAMA_MODELFILE_NOT_FOUND",
+            "detail": f"Modelfile template not found: {mf_path.name}",
+        }
+    mf_text = mf_path.read_text(encoding="utf-8")
+    parsed = _parse_modelfile_directives(mf_text)
+    license_text = parsed.get("license") or ""
+    first_license = _first_meaningful_line(license_text)
+    if first_license != "Apache-2.0":
+        return {
+            "ok": False,
+            "code": "KDNA_OLLAMA_LICENSE_UNVERIFIED",
+            "found": first_license,
+            "detail": "Modelfile LICENSE first meaningful line must be Apache-2.0",
+        }
+
+    template_text = parsed.get("template")
+    if not template_text or not template_text.strip():
+        return {
+            "ok": False,
+            "code": "KDNA_OLLAMA_TEMPLATE_MISSING",
+            "detail": "Modelfile must include an explicit native tool-calling TEMPLATE block",
+        }
+
+    base = resolve_base(base_url)
+    bare = name.split(":", 1)[1] if name.startswith("ollama:") else name
+    create_payload: dict[str, Any] = {
+        "model": bare,
+        "files": {gguf.name: actual_sha},
+        "template": template_text,
+        "license": license_text,
+        "parameters": parsed.get("parameters") or {},
+        "stream": True,
+    }
+    if parsed.get("system"):
+        create_payload["system"] = parsed["system"]
+
+    def _stream_gguf_chunks(path: Path) -> Any:
+        with path.open("rb") as fh:
+            while True:
+                block = fh.read(1024 * 1024)
+                if not block:
+                    break
+                yield block
+
+    statuses: list[str] = []
+    blob_uploaded = False
+    try:
+        with httpx.Client(base_url=base, timeout=httpx.Timeout(timeout)) as client:
+            # Ollama >= 0.5.5 requires referenced GGUF digests to exist in /api/blobs first.
+            head_resp = client.head(f"/api/blobs/{actual_sha}")
+            if head_resp.status_code == 404:
+                upload_resp = client.post(
+                    f"/api/blobs/{actual_sha}",
+                    content=_stream_gguf_chunks(gguf),
+                    headers={
+                        "Content-Type": "application/octet-stream",
+                        "Content-Length": str(gguf.stat().st_size),
+                    },
+                )
+                if upload_resp.status_code not in (200, 201):
+                    upload_resp.raise_for_status()
+                blob_uploaded = True
+            elif head_resp.status_code != 200:
+                head_resp.raise_for_status()
+
+            with client.stream("POST", "/api/create", json=create_payload) as resp:
+                resp.raise_for_status()
+                for line in resp.iter_lines():
+                    if not line:
+                        continue
+                    ev = json.loads(line)
+                    if ev.get("error"):
+                        return {
+                            "ok": False,
+                            "code": "KDNA_OLLAMA_CREATE_FAILED",
+                            "detail": str(ev["error"]),
+                        }
+                    if ev.get("status"):
+                        statuses.append(str(ev["status"]))
+    except Exception as exc:
+        return {
+            "ok": False,
+            "code": "KDNA_OLLAMA_CREATE_FAILED",
+            "detail": str(exc),
+        }
+
+    smoke = verify_ollama_model_contract(bare, base_url=base, timeout=min(timeout, 60.0))
+    if not smoke.get("ok"):
+        return {
+            "ok": False,
+            "code": smoke.get("code", "KDNA_OLLAMA_SMOKE_FAILED"),
+            "detail": smoke.get("detail"),
+            "model": bare,
+            "gguf_sha256": actual_sha,
+        }
+    return {
+        "ok": True,
+        "code": "created",
+        "model": bare,
+        "gguf_sha256": actual_sha,
+        "blob_uploaded": blob_uploaded,
+        "license": first_license,
+        "statuses": statuses,
+        "smoke": smoke,
+    }

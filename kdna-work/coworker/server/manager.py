@@ -5051,7 +5051,11 @@ class SessionManager:
         user = self._prefs.get("models")
         user = user if isinstance(user, list) else []
         hidden = set(self._prefs.get("hidden_models") or [])
-        models = [m for m in [*MATRIX, *user] if m not in hidden]
+        models = [
+            m
+            for m in [*MATRIX, *user]
+            if m not in hidden and (not m.startswith("ollama:") or m in user)
+        ]
         # Upstream #386: a configured, LIVE Ollama's pulled models join the picker
         # automatically (no manual add). Gated on the cached liveness probe so a
         # down server never hammers /api/tags on every settings fetch; the
@@ -5076,7 +5080,7 @@ class SessionManager:
             self._prefs.pop("hidden_models", None)
         models = self._prefs.get("models")
         models = models if isinstance(models, list) else []
-        if model not in models and model not in MATRIX:
+        if model not in models and (model not in MATRIX or model.startswith("ollama:")):
             models.append(model)
         self._prefs["models"] = models
         self._save_prefs()
@@ -15147,17 +15151,44 @@ class SessionManager:
                 pass  # a stale/foreign path must not fail the delete
         return {"ok": ok, "session_id": session_id, "deleted_memories": deleted_memories}
 
-    # -- provider proxy ---------------------------------------------------------
-    def provider_complete(self, model, messages, tools=None):
-        return self.provider.complete(model=model, messages=messages, tools=tools)
+    # -- forge config (global-only private local forging) -----------------------
+    def forge_config(self) -> Any:
+        override = getattr(self, "_forge_config", None)
+        if override is not None:
+            return override
+        return config.forge_settings()
 
-    def provider_stream(self, model, messages, tools=None):
+    # -- provider proxy ---------------------------------------------------------
+    def provider_complete(self, model, messages, tools=None, **kwargs):
+        if kwargs:
+            import inspect
+
+            sig = inspect.signature(self.provider.complete)
+            has_var_kw = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+            if not has_var_kw:
+                kwargs = {k: v for k, v in kwargs.items() if k in sig.parameters}
+        return self.provider.complete(model=model, messages=messages, tools=tools, **kwargs)
+
+    def provider_stream(self, model, messages, tools=None, **kwargs):
         stream_fn = getattr(self.provider, "stream", None)
         if callable(stream_fn):
-            return stream_fn(model=model, messages=messages, tools=tools)
+            if kwargs:
+                import inspect
+
+                sig = inspect.signature(stream_fn)
+                has_var_kw = any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                )
+                if not has_var_kw:
+                    kwargs = {k: v for k, v in kwargs.items() if k in sig.parameters}
+            return stream_fn(model=model, messages=messages, tools=tools, **kwargs)
         from ..providers.base import StreamChunk
 
-        return iter([StreamChunk(turn=self.provider.complete(model=model, messages=messages, tools=tools))])
+        return iter(
+            [StreamChunk(turn=self.provider_complete(model=model, messages=messages, tools=tools, **kwargs))]
+        )
 
     # -- model-call metering (upgrade plan §7 阶段 0②) --------------------------
     def usage_ledger(self) -> Any:
