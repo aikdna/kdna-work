@@ -620,3 +620,196 @@ def test_local_setup_demo_passes_demo_prompt_query_to_active_capsule_block(
     assert resp["ok"] is True
     assert captured["compact"] is True
     assert captured["query"] == local_setup_routes._DEMO_PROMPT
+
+
+def test_over_25_judgment_routing_uses_compact_catalog_when_and_section_cues(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Regression for P1 >25J routing bug: overview.catalog omits `when` and `section`;
+    selective routing must fetch `--mode catalog --view body --compact` so queries
+    matching `when` or `section` (even with zero `focus` overlap) route accurately,
+    while 0-hit queries still abstain cleanly without silent prefix fallback."""
+    from coworker.tools import kdna_native
+
+    asset = tmp_path / "large-30j.kdna"
+    asset.write_bytes(b"PK\x03\x04stub-30j")
+    ws = tmp_path / "ws"
+    (ws / ".coworker").mkdir(parents=True)
+    record = {
+        "state": "active",
+        "engine": "kdna-native",
+        "path": str(asset),
+        "asset_id": "asset:test:large-30j",
+        "version": "1.0.0",
+        "identity": {
+            "asset_id": "asset:test:large-30j",
+            "version": "1.0.0",
+            "title": "Large 30-Judgment Playbook",
+            "digest": "sha256:" + "b" * 64,
+        },
+        "capsule_summary": {"file_sha256": "b" * 64, "context": {}},
+    }
+    (ws / ".coworker" / "kdna-activation.json").write_text(
+        json.dumps({"assets": {str(asset): record}, "active": str(asset)}),
+        encoding="utf-8",
+    )
+
+    # 30 judgments (>25 threshold): bare overview.catalog has ONLY judgment_id + generic focus.
+    overview_catalog = [
+        {"judgment_id": f"j:item-{i:02d}", "focus": f"General policy topic number {i}"}
+        for i in range(30)
+    ]
+    compact_catalog = [
+        {
+            "judgment_id": f"j:item-{i:02d}",
+            "focus": f"General policy topic number {i}",
+            "when": (
+                "Canary rollback triggered by p99 latency spike"
+                if i == 17
+                else f"Routine maintenance window {i}"
+            ),
+            **({"has_conflict": True} if i == 17 else {}),
+            **({"has_exception": True} if i == 24 else {}),
+        }
+        for i in range(30)
+    ]
+    sections = [
+        {
+            "id": "section:core-ops",
+            "number": "1",
+            "title": "Core Operations",
+            "judgment_ids": [f"j:item-{i:02d}" for i in range(20)],
+        },
+        {
+            "id": "section:treasury-escrow",
+            "number": "2",
+            "title": "Treasury Escrow & Settlement Audits",
+            "judgment_ids": [f"j:item-{i:02d}" for i in range(20, 30)],
+        },
+    ]
+
+    read_calls: list[dict[str, object]] = []
+
+    def _fake_overview(*args, **kwargs):
+        return {
+            "ok": True,
+            "kind": "overview",
+            "overview": "kdna.read.overview/1.0.0",
+            "status": "ready",
+            "asset": {
+                "asset_id": "asset:test:large-30j",
+                "asset_version": "1.0.0",
+                "title": "Large 30-Judgment Playbook",
+            },
+            "artifact_digest": "sha256:" + "b" * 64,
+            "catalog": overview_catalog,
+            "sections": sections,
+            "boundaries": ["Never waive signed settlement approvals."],
+        }
+
+    def _fake_read(path_arg, **kwargs):
+        read_calls.append({"path": path_arg, **kwargs})
+        if kwargs.get("mode") == "catalog":
+            assert kwargs.get("view") == "body"
+            assert kwargs.get("compact") is True
+            assert kwargs.get("budget_strategy") == "degrade"
+            return {
+                "ok": True,
+                "kind": "compact_view",
+                "compact": "kdna.read.compact/1.2.0",
+                "status": "catalog_only",
+                "asset": {"asset_id": "asset:test:large-30j", "asset_version": "1.0.0"},
+                "catalog": compact_catalog,
+                "sections": sections,
+                "catalog_routing_summary": {
+                    "cue_source": "scope",
+                    "all_have_boundary": True,
+                    "counts": {"judgments": 30, "conflict": 1, "qualify": 0, "boundary": 30, "exception": 1},
+                },
+            }
+        if kwargs.get("mode") == "exact_selection":
+            selected = kwargs["selection"]["judgment_ids"]
+            return {
+                "ok": True,
+                "kind": "compact_view",
+                "compact": "kdna.read.compact/1.2.0",
+                "status": "ready",
+                "asset": {"asset_id": "asset:test:large-30j", "asset_version": "1.0.0"},
+                "artifact_digest": "sha256:" + "b" * 64,
+                "declarations": {"boundaries": {"value": ["Never waive signed settlement approvals."]}},
+                "judgments": [
+                    {
+                        "id": jid,
+                        "focus": f"Focus for {jid}",
+                        "body": {"core_expression": {"statement": f"Enforce rule for {jid}."}},
+                    }
+                    for jid in selected
+                ],
+            }
+        raise AssertionError(f"Unexpected native read kwargs: {kwargs}")
+
+    monkeypatch.setattr(kdna_native, "overview", _fake_overview)
+    monkeypatch.setattr(kdna_native, "read", _fake_read)
+
+    # 1. Query matching ONLY `when` cue on j:item-17 (zero overlap with generic `focus`!)
+    when_block, when_meta = active_capsule_context(
+        ws, compact=True, query="How should we handle a canary rollback after a p99 latency spike?"
+    )
+    assert when_meta is not None
+    assert when_meta["injection_mode"] == "exact_selection"
+    when_ids = [c["judgment_id"] for c in when_meta["adopted"] if c["section"] == "judgments"]
+    assert when_ids == ["j:item-17"]
+    assert "[j:item-17]" in when_block
+
+    # 2. Query matching ONLY `section` title on section 2 (zero overlap with `focus` or `when`!)
+    sec_block, sec_meta = active_capsule_context(
+        ws, compact=True, query="What applies during treasury escrow settlement audits?"
+    )
+    assert sec_meta is not None
+    assert sec_meta["injection_mode"] == "exact_selection"
+    sec_ids = [c["judgment_id"] for c in sec_meta["adopted"] if c["section"] == "judgments"]
+    assert sec_ids and all(jid in {f"j:item-{i:02d}" for i in range(20, 30)} for jid in sec_ids)
+    assert "[j:item-20]" in sec_block
+
+    # 3. 0-hit query still cleanly abstains (emits lightweight routing pointer, zero silent prefix fallback)
+    miss_block, miss_meta = active_capsule_context(
+        ws, compact=True, query="Recommend an indoor fern fertilizer schedule"
+    )
+    assert miss_meta is not None
+    assert miss_meta["injection_mode"] == "catalog_unmatched"
+    assert miss_meta["adopted"] == []
+    assert "kdna_catalog" in miss_block and "kdna_exact_selection" in miss_block
+    assert len(miss_block) <= 320
+    assert "[j:item-00]" not in miss_block
+
+    # Compact catalog was fetched ONCE and reused via _SELECTIVE_CATALOG_CACHE across all 3 turns
+    catalog_calls = [c for c in read_calls if c.get("mode") == "catalog"]
+    assert len(catalog_calls) == 1
+
+
+def test_real_whitepaper_over_25_judgment_routes_via_compact_catalog_when_cue(
+    tmp_path: Path, offline_046_cli
+) -> None:
+    """End-to-end against real 44-judgment kdna-whitepaper-2.2.2.zh-CN.kdna:
+    verify a query matching `when` cues (absent in `focus`) routes accurately."""
+    from coworker.tools.kdna_activation import KdnaActivationStore
+
+    sample = Path(__file__).resolve().parents[1] / "coworker" / "data" / "samples" / "kdna-whitepaper-2.2.2.zh-CN.kdna"
+    if not sample.is_file():
+        import pytest
+        pytest.skip(f"missing sample: {sample}")
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    res = KdnaActivationStore(ws).activate(str(sample), confirmed=True)
+    assert res.get("ok") is True, res
+
+    # `judgment:work-itself` has focus "为什么说你的选择、品味与判断，值得一份专属文件？"
+    # and compact catalog `when` cue "执行力廉价时代…" ("执行力廉价" does NOT appear in focus!).
+    block, meta = active_capsule_context(ws, compact=True, query="执行力廉价时代该怎么看待个人判断？")
+    assert meta is not None
+    assert meta["injection_mode"] == "exact_selection"
+    selected_ids = [c["judgment_id"] for c in meta["adopted"] if c["section"] == "judgments"]
+    assert "judgment:work-itself" in selected_ids
+    assert "[judgment:work-itself]" in block
+
