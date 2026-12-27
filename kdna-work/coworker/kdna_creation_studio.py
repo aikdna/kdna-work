@@ -65,7 +65,13 @@ from .kdna_studio_sandbox import (
     run_sandbox_ab,
     suggest_sandbox_questions,
 )
-from .kdna_studio_vault import MasterVaultManager, derive_asset_uid
+from .kdna_studio_vault import (
+    MasterVaultManager,
+    PrivateStagingBlockedError,
+    derive_asset_uid,
+    should_allow_disk_staging,
+)
+from .memory.privacy import is_privacy_namespace
 from .tools import kdna_authoring as _authoring
 from .tools import kdna_native as _native
 from .tools import kdna_notes as _notes
@@ -79,6 +85,59 @@ EventEmitFn = Callable[[str, dict[str, Any]], None]
 STUDIO_DB_FILENAME = "kdna_creation_studio.sqlite3"
 STUDIO_AUDIO_DIRNAME = "kdna-studio-audio"
 STUDIO_QUOTES_EXTENSION_DEF = "kdna.studio.quotes/1"
+
+# Process-local RAM-only claim & audio caches for private/locked forging sessions
+# (`allow_disk_staging=False`). NEVER written to SQLite, `staging/raw_claims.jsonl`,
+# or `kdna-studio-audio/<draft_id>/`.
+_EPHEMERAL_CLAIMS_LOCK = threading.RLock()
+_SESSION_EPHEMERAL_CLAIMS: dict[tuple[str, str], list[dict[str, Any]]] = {}
+_EPHEMERAL_AUDIO_LOCK = threading.RLock()
+_SESSION_EPHEMERAL_AUDIO: dict[tuple[str, str], dict[str, tuple[bytes, str]]] = {}
+
+
+def _ephemeral_session_key(store: CreationStudioStore, draft_id: str) -> tuple[str, str]:
+    try:
+        root_key = str(Path(store.state_dir).resolve())
+    except OSError:
+        root_key = str(store.state_dir)
+    return (root_key, _text(draft_id))
+
+
+def _get_ephemeral_claims(store: CreationStudioStore, draft_id: str) -> list[dict[str, Any]]:
+    key = _ephemeral_session_key(store, draft_id)
+    with _EPHEMERAL_CLAIMS_LOCK:
+        return [dict(c) for c in _SESSION_EPHEMERAL_CLAIMS.get(key, [])]
+
+
+def _set_ephemeral_claims(store: CreationStudioStore, draft_id: str, claims: list[dict[str, Any]]) -> None:
+    key = _ephemeral_session_key(store, draft_id)
+    with _EPHEMERAL_CLAIMS_LOCK:
+        _SESSION_EPHEMERAL_CLAIMS[key] = [dict(c) for c in claims if isinstance(c, dict)]
+
+
+def _clear_ephemeral_claims(store: CreationStudioStore, draft_id: str) -> None:
+    key = _ephemeral_session_key(store, draft_id)
+    with _EPHEMERAL_CLAIMS_LOCK:
+        _SESSION_EPHEMERAL_CLAIMS.pop(key, None)
+
+
+def _store_ephemeral_audio(store: CreationStudioStore, draft_id: str, audio_id: str, raw_bytes: bytes, mime: str) -> None:
+    key = _ephemeral_session_key(store, draft_id)
+    with _EPHEMERAL_AUDIO_LOCK:
+        _SESSION_EPHEMERAL_AUDIO.setdefault(key, {})[audio_id] = (bytes(raw_bytes), mime)
+
+
+def _get_ephemeral_audio(store: CreationStudioStore, draft_id: str, audio_id: str) -> Optional[tuple[bytes, str]]:
+    key = _ephemeral_session_key(store, draft_id)
+    with _EPHEMERAL_AUDIO_LOCK:
+        entry = _SESSION_EPHEMERAL_AUDIO.get(key, {}).get(audio_id)
+        return (entry[0], entry[1]) if entry is not None else None
+
+
+def _clear_ephemeral_audio(store: CreationStudioStore, draft_id: str) -> None:
+    key = _ephemeral_session_key(store, draft_id)
+    with _EPHEMERAL_AUDIO_LOCK:
+        _SESSION_EPHEMERAL_AUDIO.pop(key, None)
 MAX_AUDIO_BYTES = 25 * 1024 * 1024  # 25 MiB per local offline audio clip
 SUPPORTED_AUDIO_MIMES: dict[str, str] = {
     "m4a": "audio/mp4",
@@ -1553,8 +1612,9 @@ class CreationStudioStore:
         *,
         ext: str = "m4a",
         duration_ms: int = 0,
+        private_forging: bool = False,
     ) -> dict[str, Any]:
-        """Persist a local-only offline audio clip under ``state_dir/kdna-studio-audio/<draft_id>/``."""
+        """Persist a local-only offline audio clip, or keep strictly in RAM when private forging is active."""
         clean_ext = _text(ext).lower().lstrip(".") or "m4a"
         if clean_ext not in SUPPORTED_AUDIO_MIMES:
             return {
@@ -1574,11 +1634,29 @@ class CreationStudioStore:
                 "code": "KDNA_STUDIO_AUDIO_TOO_LARGE",
                 "error": f"audio clip exceeds {MAX_AUDIO_BYTES // (1024 * 1024)} MiB local cap",
             }
-        if self.get_session(draft_id) is None:
+        session = self.get_session(draft_id)
+        if session is None:
             return {
                 "ok": False,
                 "code": "KDNA_STUDIO_SESSION_NOT_FOUND",
                 "error": f"session '{draft_id}' not found",
+            }
+        audio_id = f"aud-{uuid.uuid4().hex[:12]}.{clean_ext}"
+        mime = SUPPORTED_AUDIO_MIMES[clean_ext]
+        if not should_allow_disk_staging(session, private_forging=private_forging):
+            if session.get("private_forging") is not True:
+                session["private_forging"] = True
+                self.save_session(session)
+            _store_ephemeral_audio(self, draft_id, audio_id, raw_bytes, mime)
+            return {
+                "ok": True,
+                "audio_id": audio_id,
+                "mime": mime,
+                "byte_size": len(raw_bytes),
+                "sha256": _sha256_bytes(raw_bytes),
+                "duration_ms": max(0, int(duration_ms or 0)),
+                "audio_url": f"/v1/kdna/studio/sessions/{draft_id}/audio/{audio_id}",
+                "disk_staging_disabled": True,
             }
         directory = self.audio_dir(draft_id)
         directory.mkdir(parents=True, exist_ok=True)
@@ -1587,7 +1665,6 @@ class CreationStudioStore:
                 os.chmod(directory, 0o700)
         except OSError:
             pass
-        audio_id = f"aud-{uuid.uuid4().hex[:12]}.{clean_ext}"
         path = (directory / audio_id).resolve()
         if not path.is_relative_to(directory):
             return {"ok": False, "code": "KDNA_STUDIO_AUDIO_INVALID_ID", "error": "invalid audio id"}
@@ -1597,12 +1674,21 @@ class CreationStudioStore:
         return {
             "ok": True,
             "audio_id": audio_id,
-            "mime": SUPPORTED_AUDIO_MIMES[clean_ext],
+            "mime": mime,
             "byte_size": len(raw_bytes),
             "sha256": _sha256_bytes(raw_bytes),
             "duration_ms": max(0, int(duration_ms or 0)),
             "audio_url": f"/v1/kdna/studio/sessions/{draft_id}/audio/{audio_id}",
+            "disk_staging_disabled": False,
         }
+
+    def read_ephemeral_audio(self, draft_id: str, audio_id: str) -> Optional[tuple[bytes, str]]:
+        """Return RAM-only audio clip bytes & MIME for private/locked sessions."""
+        did = _text(draft_id)
+        aid = _text(audio_id)
+        if not _SAFE_ID_RE.match(did) or not _SAFE_ID_RE.match(aid):
+            return None
+        return _get_ephemeral_audio(self, did, aid)
 
     def resolve_audio_path(self, draft_id: str, audio_id: str) -> Optional[tuple[Path, str]]:
         did = _text(draft_id)
@@ -1640,6 +1726,8 @@ class CreationStudioStore:
             self._conn.commit()
             deleted = cur.rowcount > 0
         if deleted:
+            _clear_ephemeral_claims(self, did)
+            _clear_ephemeral_audio(self, did)
             try:
                 adir = self.audio_dir(did)
                 if adir.is_dir():
@@ -1668,6 +1756,7 @@ def _new_message(
     audio_url: Optional[str] = None,
     audio_duration_ms: Optional[int] = None,
     restored_raw: bool = False,
+    private: bool = False,
 ) -> dict[str, Any]:
     msg: dict[str, Any] = {
         "id": f"msg-{uuid.uuid4().hex[:10]}",
@@ -1694,6 +1783,8 @@ def _new_message(
         msg["audio_duration_ms"] = max(0, int(audio_duration_ms))
     if restored_raw:
         msg["restored_raw"] = True
+    if private:
+        msg["private"] = True
     return msg
 
 
@@ -1833,6 +1924,7 @@ def create_studio_session(
     session_ids: Optional[list[str]] = None,
     conversation_loader: Optional[Callable[[str], Optional[dict[str, Any]]]] = None,
     library: Optional[KdnaLibrary] = None,
+    private_forging: bool = False,
 ) -> dict[str, Any]:
     """Create and persist a new Creation & Revision Studio session."""
     path = _text(starting_path) or "interview"
@@ -1897,6 +1989,8 @@ def create_studio_session(
         "created_at": now,
         "updated_at": now,
     }
+    if private_forging or _text(source_passphrase) or is_privacy_namespace(source_asset_id):
+        session["private_forging"] = True
 
     # Pathway 6: revise_or_derive — attach existing library asset (revise first, or derive).
     if path == "revise_or_derive" or _text(source_asset_id):
@@ -2038,8 +2132,10 @@ def create_studio_session(
                 "protected": bool(opened["protected"]),
                 "original_judgment_ids": [j["id"] for j in loaded_judgments],
             }
-            # Inherit persistent Master Vault (audio/*.m4a, sources/*, staging/raw_claims.jsonl) on revise!
-            if rev_mode == "revise":
+            if opened["protected"] or _text(source_passphrase):
+                session["private_forging"] = True
+            # Inherit persistent Master Vault (audio/*.m4a, sources/*, staging/raw_claims.jsonl) on unprotected revise!
+            if rev_mode == "revise" and should_allow_disk_staging(session, source_passphrase=source_passphrase):
                 vault_mgr = MasterVaultManager()
                 vproj = vault_mgr.find_by_asset_id(opened["asset_id"])
                 if vproj:
@@ -3458,6 +3554,13 @@ class CreationAgent:
                     f"/v1/kdna/studio/sessions/{draft_id}/audio/{audio_id}" if audio_id else None
                 )
                 duration_ms = voice_payload.get("duration_ms")
+                voice_private = bool(
+                    voice_payload.get("private") is True
+                    or voice_payload.get("private_forging") is True
+                    or voice_payload.get("privateForging") is True
+                )
+                if voice_private:
+                    session["private_forging"] = True
                 user_msg = _new_message(
                     "user",
                     polish_res["text"],
@@ -3472,6 +3575,7 @@ class CreationAgent:
                     audio_id=audio_id,
                     audio_url=audio_url,
                     audio_duration_ms=int(duration_ms) if isinstance(duration_ms, (int, float)) else None,
+                    private=voice_private,
                 )
                 session["messages"].append(user_msg)
                 if not session.get("title"):
@@ -5230,6 +5334,19 @@ def publish_session(
             }
             is_same_work_revision = True
 
+    allow_disk_staging = should_allow_disk_staging(
+        session,
+        protect_password=protect_password,
+        source_passphrase=source_passphrase,
+    )
+    if not allow_disk_staging:
+        precheck_uid = _text(session.get("vault_uid")) or derive_asset_uid(
+            _text((source_asset or {}).get("asset_id")) or _text((published_prev or {}).get("asset_id")) or None,
+            draft_id,
+        )
+        # Fail closed BEFORE any compilation or library mutation if plaintext staging exists on disk.
+        MasterVaultManager(allow_disk_staging=False).assert_no_plaintext_staging(precheck_uid)
+
     with tempfile.TemporaryDirectory(prefix="kdna-studio-publish-") as tmpdir:
         os.chmod(tmpdir, 0o700)
         base_dir = Path(tmpdir)
@@ -5323,6 +5440,10 @@ def publish_session(
             }
 
         is_protected = False
+        final_vault_uid_preinstall = _text(session.get("vault_uid")) or derive_asset_uid(asset_id, draft_id)
+        if not allow_disk_staging or bool(protect_password) or is_privacy_namespace(asset_id):
+            # Fail closed BEFORE mutating KdnaLibrary on disk if plaintext staging exists under the final asset UID!
+            MasterVaultManager(allow_disk_staging=False).assert_no_plaintext_staging(final_vault_uid_preinstall)
         if protect_password:
             protected_path = base_dir / "published-protected.kdna"
             prot_res = _native.protect(str(out_path), str(protected_path), passphrase=protect_password)
@@ -5386,45 +5507,69 @@ def publish_session(
         "published_at": _utc_now(),
     }
 
-    # Persistent local Master Vault (NEVER deleted after publish!):
-    # Archive offline audio/*.m4a, sources/* (with SHA-256, leaving originals untouched),
-    # and immutable releases/vX.Y.Z.draft.json for lossless future v0.1.0 -> v0.2.0 iterations!
-    vault_mgr = MasterVaultManager()
+    # Persistent local Master Vault (NEVER deleted after publish for unprotected sessions!).
+    # Under private/locked/protected forging (`allow_disk_staging=False` or `is_protected=True`),
+    # NEVER persist plaintext audio, `sources/*.txt`, `staging/raw_claims.jsonl`, or `releases/*.draft.json`.
     vault_uid = _text(session.get("vault_uid")) or derive_asset_uid(published_meta["asset_id"], draft_id)
-    release_draft_doc, _rw, _rerr = build_session_kdna_draft(
-        session,
-        include_pending_for_preview=False,
-        version_override=published_meta["version"],
-        now=now,
-    )
-    vault_mgr.ensure_vault(
-        vault_uid,
-        asset_id=published_meta["asset_id"],
-        title=_text(session.get("title")) or _text(entry.get("title")),
-        domain=_text(session.get("domain")),
-        language=_normalize_language(session.get("language")),
-        tier=session.get("tier") if session.get("tier") in (1, 2, 3) else 1,
-        draft_id=draft_id,
-        now=now,
-    )
-    try:
-        vault_mgr.archive_audio_from_dir(vault_uid, store.audio_dir(draft_id), now=now)
-    except ValueError:
-        pass
-    vault_mgr.archive_sources(vault_uid, session.get("materials") or [], now=now)
-    vault_rec = vault_mgr.record_release(
-        vault_uid,
-        version=published_meta["version"],
-        draft_doc=release_draft_doc,
-        asset_id=published_meta["asset_id"],
-        sha256=final_sha,
-        file_rel=entry.get("file"),
-        session=session,
-        now=now,
-    )
-    published_meta["vault_uid"] = vault_rec["asset_uid"]
-    published_meta["vault_dir"] = vault_rec["vault_dir"]
-    session["vault_uid"] = vault_rec["asset_uid"]
+    effective_vault_persist = bool(allow_disk_staging and not is_protected)
+    vault_rec: dict[str, Any]
+    if effective_vault_persist:
+        vault_mgr = MasterVaultManager(allow_disk_staging=True)
+        release_draft_doc, _rw, _rerr = build_session_kdna_draft(
+            session,
+            include_pending_for_preview=False,
+            version_override=published_meta["version"],
+            now=now,
+        )
+        vault_mgr.ensure_vault(
+            vault_uid,
+            asset_id=published_meta["asset_id"],
+            title=_text(session.get("title")) or _text(entry.get("title")),
+            domain=_text(session.get("domain")),
+            language=_normalize_language(session.get("language")),
+            tier=session.get("tier") if session.get("tier") in (1, 2, 3) else 1,
+            draft_id=draft_id,
+            now=now,
+        )
+        try:
+            vault_mgr.archive_audio_from_dir(vault_uid, store.audio_dir(draft_id), now=now)
+        except ValueError:
+            pass
+        vault_mgr.archive_sources(vault_uid, session.get("materials") or [], now=now)
+        vault_rec = vault_mgr.record_release(
+            vault_uid,
+            version=published_meta["version"],
+            draft_doc=release_draft_doc,
+            asset_id=published_meta["asset_id"],
+            sha256=final_sha,
+            file_rel=entry.get("file"),
+            session=session,
+            now=now,
+        )
+        published_meta["vault_uid"] = vault_rec["asset_uid"]
+        published_meta["vault_dir"] = vault_rec["vault_dir"]
+        published_meta["disk_staging_disabled"] = False
+        session["vault_uid"] = vault_rec["asset_uid"]
+    else:
+        MasterVaultManager(allow_disk_staging=False).assert_no_plaintext_staging(vault_uid)
+        session["private_forging"] = True
+        _clear_ephemeral_claims(store, draft_id)
+        _clear_ephemeral_audio(store, draft_id)
+        try:
+            adir = store.audio_dir(draft_id)
+            if adir.is_dir():
+                shutil.rmtree(adir, ignore_errors=True)
+        except (ValueError, OSError):
+            pass
+        vault_rec = {
+            "asset_uid": None,
+            "vault_dir": None,
+            "release_draft_file": None,
+            "disk_staging_disabled": True,
+        }
+        published_meta["vault_uid"] = None
+        published_meta["vault_dir"] = None
+        published_meta["disk_staging_disabled"] = True
     session["published_asset"] = published_meta
     saved = store.save_session(session)
 
@@ -5449,6 +5594,7 @@ def publish_session(
         "vault_uid": vault_rec["asset_uid"],
         "vault_dir": vault_rec["vault_dir"],
         "release_draft_file": vault_rec.get("release_draft_file"),
+        "disk_staging_disabled": not effective_vault_persist,
         "entry": entry,
         "library_entry": entry,
         "diff": diff_obj,
@@ -5574,6 +5720,9 @@ def ingest_feedback_materials(
     if session is None:
         return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
 
+    if is_privacy_namespace(asset_id):
+        session["private_forging"] = True
+
     extracted = extract_feedback_history_corpus(
         store.state_dir,
         proposal_ids=proposal_ids,
@@ -5596,6 +5745,11 @@ def ingest_feedback_materials(
             ownership="works",
             authority_rank=AUTHORITY_RANK_FEEDBACK,
         )
+        item_aid = _text(item.get("asset_id"))
+        if item_aid:
+            mat["asset_id"] = item_aid
+            if is_privacy_namespace(item_aid):
+                session["private_forging"] = True
         added.append(mat)
         existing_digests.add(digest)
 
@@ -5621,12 +5775,18 @@ def run_studio_map_reduce(
     if session is None:
         return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
 
-    vault_mgr = MasterVaultManager()
+    allow_disk_staging = should_allow_disk_staging(session)
+    vault_mgr = MasterVaultManager(allow_disk_staging=allow_disk_staging)
     vault_uid = _text(session.get("vault_uid")) or derive_asset_uid(
         _text((session.get("source_asset") or {}).get("asset_id")) or None,
         draft_id,
     )
-    session["vault_uid"] = vault_uid
+    if not allow_disk_staging:
+        cached = _get_ephemeral_claims(store, draft_id)
+        if cached:
+            vault_mgr.append_raw_claims(vault_uid, cached, allow_disk_staging=False)
+    else:
+        session["vault_uid"] = vault_uid
     res = run_map_reduce_corpus(
         session,
         vault=vault_mgr,
@@ -5635,9 +5795,12 @@ def run_studio_map_reduce(
         model=model,
         parse_json_fn=parse_json_resilient,
         force=force,
+        allow_disk_staging=allow_disk_staging,
     )
+    if not allow_disk_staging:
+        _set_ephemeral_claims(store, draft_id, vault_mgr.read_raw_claims(vault_uid, allow_disk_staging=False))
     saved = store.save_session(session)
-    return {**res, "vault_uid": vault_uid, "session": saved}
+    return {**res, "vault_uid": vault_uid if allow_disk_staging else None, "session": saved}
 
 
 def generate_stage_a(
@@ -5653,12 +5816,18 @@ def generate_stage_a(
     if session is None:
         return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
 
-    vault_mgr = MasterVaultManager()
+    allow_disk_staging = should_allow_disk_staging(session)
+    vault_mgr = MasterVaultManager(allow_disk_staging=allow_disk_staging)
     vault_uid = _text(session.get("vault_uid")) or derive_asset_uid(
         _text((session.get("source_asset") or {}).get("asset_id")) or None,
         draft_id,
     )
-    session["vault_uid"] = vault_uid
+    if not allow_disk_staging:
+        cached = _get_ephemeral_claims(store, draft_id)
+        if cached:
+            vault_mgr.append_raw_claims(vault_uid, cached, allow_disk_staging=False)
+    else:
+        session["vault_uid"] = vault_uid
 
     mr_trigger = should_run_map_reduce(session)
     has_materials_no_judgments = bool(session.get("materials")) and not bool(session.get("judgments"))
@@ -5670,7 +5839,10 @@ def generate_stage_a(
         model=model,
         parse_json_fn=parse_json_resilient,
         force=bool(force_map_reduce or mr_trigger["should_run"] or has_materials_no_judgments),
+        allow_disk_staging=allow_disk_staging,
     )
+    if not allow_disk_staging:
+        _set_ephemeral_claims(store, draft_id, vault_mgr.read_raw_claims(vault_uid, allow_disk_staging=False))
     bp = build_stage_a_blueprint(
         session,
         reduced_topics=mr_meta.get("topics") or [],
@@ -5688,9 +5860,10 @@ def generate_stage_a(
             "total_claims": mr_meta.get("total_claims", 0),
             "conflicts_resolved": mr_meta.get("conflicts_resolved", 0),
             "resumed_material_count": mr_meta.get("resumed_material_count", 0),
+            "disk_staging_disabled": bool(mr_meta.get("disk_staging_disabled", not allow_disk_staging)),
             "trigger": mr_meta.get("trigger"),
         },
-        "vault_uid": vault_uid,
+        "vault_uid": vault_uid if allow_disk_staging else None,
         "session": saved,
     }
 
@@ -5750,14 +5923,25 @@ def lock_stage_a(
     session = store.get_session(draft_id)
     if session is None:
         return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
+    vault_uid = _text(session.get("vault_uid"))
+    allow_disk_staging = should_allow_disk_staging(session)
+    if not allow_disk_staging:
+        check_uid = vault_uid or derive_asset_uid(
+            _text((session.get("source_asset") or {}).get("asset_id")) or None,
+            draft_id,
+        )
+        # Fail closed BEFORE running any LLM expansion or mutating session state.
+        MasterVaultManager(allow_disk_staging=False).assert_no_plaintext_staging(check_uid)
     expand_locked_stage_a_into_session(
         session,
         complete=complete,
         model=model,
         parse_json_fn=parse_json_resilient,
     )
-    vault_uid = _text(session.get("vault_uid"))
-    raw_claims = MasterVaultManager().read_raw_claims(vault_uid) if vault_uid else []
+    if allow_disk_staging:
+        raw_claims = MasterVaultManager().read_raw_claims(vault_uid) if vault_uid else []
+    else:
+        raw_claims = _get_ephemeral_claims(store, draft_id)
     triage = compute_stage_b_triage(
         session,
         build_draft_fn=build_session_kdna_draft,
@@ -5784,7 +5968,16 @@ def run_stage_b_triage(
     if session is None:
         return {"ok": False, "code": "KDNA_STUDIO_SESSION_NOT_FOUND", "error": f"session '{draft_id}' not found"}
     vault_uid = _text(session.get("vault_uid"))
-    raw_claims = MasterVaultManager().read_raw_claims(vault_uid) if vault_uid else []
+    allow_disk_staging = should_allow_disk_staging(session)
+    if allow_disk_staging:
+        raw_claims = MasterVaultManager().read_raw_claims(vault_uid) if vault_uid else []
+    else:
+        check_uid = vault_uid or derive_asset_uid(
+            _text((session.get("source_asset") or {}).get("asset_id")) or None,
+            draft_id,
+        )
+        MasterVaultManager(allow_disk_staging=False).assert_no_plaintext_staging(check_uid)
+        raw_claims = _get_ephemeral_claims(store, draft_id)
     triage = compute_stage_b_triage(
         session,
         build_draft_fn=build_session_kdna_draft,
@@ -5853,6 +6046,7 @@ def iterate_from_vault(
     *,
     library: Optional[KdnaLibrary] = None,
     source_passphrase: Optional[str] = None,
+    private_forging: bool = False,
 ) -> dict[str, Any]:
     """One-click load a persistent Master Vault into a fresh Studio revision session (v0.1.0 -> v0.2.0)."""
     vault_mgr = MasterVaultManager()
@@ -5864,6 +6058,7 @@ def iterate_from_vault(
             "error": f"Master Vault '{asset_uid}' was not found",
         }
     asset_id = _text(proj.get("asset_id"))
+    is_private_iter = bool(private_forging) or bool(_text(source_passphrase)) or is_privacy_namespace(asset_id)
     lib = library or KdnaLibrary()
     if asset_id and lib.entry(asset_id, _text(proj.get("current_version")) or None).get("ok"):
         res = create_studio_session(
@@ -5878,10 +6073,14 @@ def iterate_from_vault(
             source_passphrase=source_passphrase,
             revision_mode="revise",
             library=lib,
+            private_forging=is_private_iter,
         )
         return res
 
     # Fallback: reconstruct directly from latest release draft + archived vault sources/audio if library entry absent
+    if is_private_iter:
+        # Fail closed if plaintext vault artifacts exist when iterating under a private/passphrase context!
+        MasterVaultManager(allow_disk_staging=False).assert_no_plaintext_staging(asset_uid)
     res = create_studio_session(
         store,
         starting_path="materials",
@@ -5890,12 +6089,14 @@ def iterate_from_vault(
         domain=_text(proj.get("domain")),
         language=_text(proj.get("language")) or "zh",
         library=lib,
+        private_forging=is_private_iter,
     )
     if not res.get("ok"):
         return res
     session = res["session"]
     draft_id = session["draft_id"]
-    session["vault_uid"] = proj["asset_uid"]
+    if not is_private_iter:
+        session["vault_uid"] = proj["asset_uid"]
     session["tier"] = int(proj.get("tier") or 1)
     struct = proj.get("structure") if isinstance(proj.get("structure"), dict) else {}
     for k in ("highest_question", "asset_boundaries", "worldview", "value_order", "relationships", "reading_sections", "keywords", "summary"):
@@ -5923,33 +6124,34 @@ def iterate_from_vault(
                     "adoption": "personal",
                     "origin": "source_asset",
                 })
-    for am in vault_mgr.load_archived_materials(asset_uid):
-        if _text(am.get("original_text")):
-            _append_material_to_session(
-                session,
-                title=_text(am.get("title")) or _text(am.get("unit_id")),
-                original_text=str(am["original_text"]),
-                origin=_text(am.get("origin")) or "paste",
-                ownership=_text(am.get("ownership")) or "works",
-                uri=_text(am.get("uri")) or None,
-                authority_rank=int(am.get("authority_rank") or 3),
-                local_path=_text(am.get("original_path")) or None,
-            )
-    vault_mgr.restore_audio_to_dir(asset_uid, store.audio_dir(draft_id))
-    for vh in proj.get("voice_history") or []:
-        if isinstance(vh, dict) and _text(vh.get("audio_id")) and _text(vh.get("text")):
-            aid_clip = _text(vh["audio_id"])
-            session["messages"].append(
-                _new_message(
-                    "user",
-                    _text(vh["text"]),
-                    kind="voice",
-                    raw_text=_text(vh.get("raw_text")) or _text(vh["text"]),
-                    audio_id=aid_clip,
-                    audio_url=f"/v1/kdna/studio/sessions/{draft_id}/audio/{aid_clip}",
-                    audio_duration_ms=vh.get("audio_duration_ms"),
+    if not is_private_iter:
+        for am in vault_mgr.load_archived_materials(asset_uid):
+            if _text(am.get("original_text")):
+                _append_material_to_session(
+                    session,
+                    title=_text(am.get("title")) or _text(am.get("unit_id")),
+                    original_text=str(am["original_text"]),
+                    origin=_text(am.get("origin")) or "paste",
+                    ownership=_text(am.get("ownership")) or "works",
+                    uri=_text(am.get("uri")) or None,
+                    authority_rank=int(am.get("authority_rank") or 3),
+                    local_path=_text(am.get("original_path")) or None,
                 )
-            )
+        vault_mgr.restore_audio_to_dir(asset_uid, store.audio_dir(draft_id))
+        for vh in proj.get("voice_history") or []:
+            if isinstance(vh, dict) and _text(vh.get("audio_id")) and _text(vh.get("text")):
+                aid_clip = _text(vh["audio_id"])
+                session["messages"].append(
+                    _new_message(
+                        "user",
+                        _text(vh["text"]),
+                        kind="voice",
+                        raw_text=_text(vh.get("raw_text")) or _text(vh["text"]),
+                        audio_id=aid_clip,
+                        audio_url=f"/v1/kdna/studio/sessions/{draft_id}/audio/{aid_clip}",
+                        audio_duration_ms=vh.get("audio_duration_ms"),
+                    )
+                )
     saved = store.save_session(session)
     return {"ok": True, "session": saved}
 

@@ -31,10 +31,151 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from .memory.privacy import is_privacy_namespace
+
 ENV_WORKSPACES_DIR = "COWORKER_KDNA_WORKSPACES_DIR"
 PROJECT_MANIFEST_NAME = "project.json"
 RAW_CLAIMS_FILENAME = "raw_claims.jsonl"
 VAULT_SCHEMA_VERSION = 1
+
+
+class PrivateStagingBlockedError(RuntimeError):
+    """Raised fail-closed when plaintext disk staging is forbidden or pre-exists under a private session."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "KDNA_PRIVATE_STAGING_BLOCKED",
+        path: Optional[str] = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.path = path
+
+
+def material_is_private_or_locked(material: Any) -> bool:
+    """Return True when a material record represents private, locked, or encrypted source content."""
+    if not isinstance(material, dict):
+        return False
+    if (
+        material.get("protected") is True
+        or material.get("is_protected") is True
+        or material.get("private") is True
+        or material.get("private_forging") is True
+        or material.get("privateForging") is True
+        or material.get("private_input") is True
+        or material.get("privateInput") is True
+        or material.get("locked") is True
+        or material.get("encrypted") is True
+        or material.get("requires_passphrase") is True
+        or material.get("passphrase_protected") is True
+        or material.get("allow_disk_staging") is False
+    ):
+        return True
+    if bool(material.get("encryption")) or _text(material.get("passphrase")) or _text(material.get("source_passphrase")):
+        return True
+    for key in ("asset_id", "source_asset_id", "namespace"):
+        val = material.get(key)
+        if isinstance(val, str) and is_privacy_namespace(val):
+            return True
+    return False
+
+
+def session_disallows_disk_staging(
+    session: Any = None,
+    *,
+    materials: Optional[list[dict[str, Any]]] = None,
+    private_forging: bool = False,
+    protect_password: Optional[str] = None,
+    source_passphrase: Optional[str] = None,
+) -> bool:
+    """Return True whenever private forging or locked/encrypted material forbids plaintext disk staging.
+
+    Mirrors ``aikdna-ios`` Build 60's privacy invariant (``allow_disk_staging = False``):
+    any private session, encrypted/locked source, privacy namespace (``kdna:me:*``,
+    ``kdna:memory-auto:*``), or password-protected flow keeps claims strictly in memory and
+    never persists plaintext ``staging/raw_claims.jsonl`` or ``sources/*.txt`` on disk.
+    """
+    if bool(private_forging) or _text(protect_password) or _text(source_passphrase):
+        return True
+    if isinstance(session, dict):
+        if (
+            session.get("private_forging") is True
+            or session.get("privateForging") is True
+            or session.get("private_input") is True
+            or session.get("privateInput") is True
+            or session.get("protected") is True
+            or session.get("is_protected") is True
+            or session.get("locked") is True
+            or session.get("encrypted") is True
+            or session.get("allow_disk_staging") is False
+        ):
+            return True
+        source_asset = session.get("source_asset")
+        if isinstance(source_asset, dict):
+            if (
+                source_asset.get("protected") is True
+                or source_asset.get("is_protected") is True
+                or source_asset.get("private") is True
+                or source_asset.get("locked") is True
+                or source_asset.get("encrypted") is True
+                or source_asset.get("requires_passphrase") is True
+            ):
+                return True
+            for sa_key in ("asset_id", "source_asset_id", "namespace"):
+                sa_val = source_asset.get(sa_key)
+                if isinstance(sa_val, str) and is_privacy_namespace(sa_val):
+                    return True
+        published_asset = session.get("published_asset")
+        if isinstance(published_asset, dict):
+            if (
+                published_asset.get("protected") is True
+                or published_asset.get("is_protected") is True
+                or published_asset.get("private") is True
+                or published_asset.get("disk_staging_disabled") is True
+            ):
+                return True
+            for pa_key in ("asset_id", "source_asset_id", "namespace"):
+                pa_val = published_asset.get(pa_key)
+                if isinstance(pa_val, str) and is_privacy_namespace(pa_val):
+                    return True
+        for key in ("asset_id", "source_asset_id", "namespace"):
+            val = session.get(key)
+            if isinstance(val, str) and is_privacy_namespace(val):
+                return True
+        for msg in session.get("messages") or []:
+            if isinstance(msg, dict) and (
+                msg.get("private") is True
+                or msg.get("private_forging") is True
+                or msg.get("privateForging") is True
+            ):
+                return True
+        for mat in session.get("materials") or []:
+            if material_is_private_or_locked(mat):
+                return True
+    for mat in materials or []:
+        if material_is_private_or_locked(mat):
+            return True
+    return False
+
+
+def should_allow_disk_staging(
+    session: Any = None,
+    *,
+    materials: Optional[list[dict[str, Any]]] = None,
+    private_forging: bool = False,
+    protect_password: Optional[str] = None,
+    source_passphrase: Optional[str] = None,
+) -> bool:
+    """Inverse of ``session_disallows_disk_staging`` for explicit ``allow_disk_staging`` wiring."""
+    return not session_disallows_disk_staging(
+        session,
+        materials=materials,
+        private_forging=private_forging,
+        protect_password=protect_password,
+        source_passphrase=source_passphrase,
+    )
 
 _SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -134,10 +275,85 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 class MasterVaultManager:
-    """Manages durable per-asset local Master Vault workspaces."""
+    """Manages durable per-asset local Master Vault workspaces.
 
-    def __init__(self, root: Optional[str | Path] = None) -> None:
+    When ``allow_disk_staging=False`` (private forging or locked/encrypted material),
+    claims stay strictly in-memory for the session, plaintext ``staging/raw_claims.jsonl``
+    and ``sources/*.txt`` are never written to disk, and any pre-existing plaintext
+    staging artifact causes a fail-closed ``PrivateStagingBlockedError``.
+    """
+
+    def __init__(self, root: Optional[str | Path] = None, *, allow_disk_staging: bool = True) -> None:
         self.root = Path(root).expanduser() if root is not None else default_workspaces_root()
+        self.allow_disk_staging = bool(allow_disk_staging)
+        self._ephemeral_claims: dict[str, list[dict[str, Any]]] = {}
+
+    def _effective_allow_disk_staging(self, allow_disk_staging: Optional[bool] = None) -> bool:
+        """Fail-closed combination: disabling at either manager or call level disables disk staging."""
+        if not self.allow_disk_staging:
+            return False
+        return True if allow_disk_staging is None else bool(allow_disk_staging)
+
+    def assert_no_plaintext_staging(self, asset_uid: str) -> None:
+        """Fail closed if a plaintext staging or source text file already exists on disk."""
+        vdir = self.vault_dir(asset_uid)
+        staging_dir = vdir / "staging"
+        staging_file = staging_dir / RAW_CLAIMS_FILENAME
+        if staging_file.exists() or staging_file.is_symlink():
+            raise PrivateStagingBlockedError(
+                f"Plaintext staging file detected under private session: {staging_file.name}. "
+                "Remove or purge plaintext staging before continuing private/locked forging.",
+                code="KDNA_PRIVATE_STAGING_PLAINTEXT_EXISTS",
+                path=str(staging_file),
+            )
+        if staging_dir.is_dir():
+            for entry in sorted(staging_dir.iterdir()):
+                if entry.name.endswith(".jsonl") or entry.name.startswith(f".{RAW_CLAIMS_FILENAME}.tmp."):
+                    raise PrivateStagingBlockedError(
+                        f"Plaintext staging artifact detected under private session: {entry.name}. "
+                        "Remove or purge plaintext staging before continuing private/locked forging.",
+                        code="KDNA_PRIVATE_STAGING_PLAINTEXT_EXISTS",
+                        path=str(entry),
+                    )
+        sources_dir = vdir / "sources"
+        if sources_dir.is_dir():
+            for entry in sorted(sources_dir.iterdir()):
+                if entry.name.endswith(".txt") or ".txt.tmp." in entry.name:
+                    raise PrivateStagingBlockedError(
+                        f"Plaintext source snapshot detected under private session: sources/{entry.name}. "
+                        "Remove or purge plaintext staging before continuing private/locked forging.",
+                        code="KDNA_PRIVATE_STAGING_PLAINTEXT_EXISTS",
+                        path=str(entry),
+                    )
+        releases_dir = vdir / "releases"
+        if releases_dir.is_dir():
+            for entry in sorted(releases_dir.iterdir()):
+                if entry.name.endswith(".draft.json") or ".draft.json.tmp." in entry.name:
+                    raise PrivateStagingBlockedError(
+                        f"Plaintext release draft detected under private session: releases/{entry.name}. "
+                        "Remove or purge plaintext staging before continuing private/locked forging.",
+                        code="KDNA_PRIVATE_STAGING_PLAINTEXT_EXISTS",
+                        path=str(entry),
+                    )
+        audio_dir = vdir / "audio"
+        if audio_dir.is_dir():
+            for entry in sorted(audio_dir.iterdir()):
+                if entry.suffix.lower() in _AUDIO_MIME_BY_EXT or ".tmp." in entry.name:
+                    raise PrivateStagingBlockedError(
+                        f"Plaintext archived audio detected under private session: audio/{entry.name}. "
+                        "Remove or purge plaintext staging before continuing private/locked forging.",
+                        code="KDNA_PRIVATE_STAGING_PLAINTEXT_EXISTS",
+                        path=str(entry),
+                    )
+
+    def clear_ephemeral_claims(self, asset_uid: Optional[str] = None) -> None:
+        """Clear in-memory ephemeral claims for one ``asset_uid`` or all private sessions."""
+        with _VAULT_LOCK:
+            if asset_uid is None:
+                self._ephemeral_claims.clear()
+                return
+            safe_uid = _validate_safe_segment(asset_uid, "asset_uid")
+            self._ephemeral_claims.pop(safe_uid, None)
 
     def vault_dir(self, asset_uid: str) -> Path:
         safe_uid = _validate_safe_segment(asset_uid, "asset_uid")
@@ -158,10 +374,31 @@ class MasterVaultManager:
         tier: Optional[int] = None,
         draft_id: Optional[str] = None,
         now: Optional[str] = None,
+        allow_disk_staging: Optional[bool] = None,
     ) -> dict[str, Any]:
         """Create or update a Master Vault workspace without losing existing history."""
         with _VAULT_LOCK:
             vdir = self.vault_dir(asset_uid)
+            if not self._effective_allow_disk_staging(allow_disk_staging):
+                self.assert_no_plaintext_staging(asset_uid)
+                return {
+                    "schema_version": VAULT_SCHEMA_VERSION,
+                    "asset_uid": vdir.name,
+                    "asset_id": _text(asset_id) or None,
+                    "title": _text(title) or "",
+                    "domain": _text(domain) or "",
+                    "language": _text(language) or "zh",
+                    "tier": tier if tier in (1, 2, 3) else 1,
+                    "current_version": None,
+                    "latest_draft_id": _text(draft_id) or None,
+                    "sources": [],
+                    "audio_files": [],
+                    "releases": [],
+                    "structure": {},
+                    "disk_staging_disabled": True,
+                    "created_at": _now_iso(now),
+                    "updated_at": _now_iso(now),
+                }
             _ensure_private_dir(self.root)
             _ensure_private_dir(vdir)
             _ensure_private_dir(vdir / "audio")
@@ -262,9 +499,13 @@ class MasterVaultManager:
         source_audio_dir: Path,
         *,
         now: Optional[str] = None,
+        allow_disk_staging: Optional[bool] = None,
     ) -> list[dict[str, Any]]:
         """Copy all local audio clips from a draft directory into ``vault/audio/``."""
         with _VAULT_LOCK:
+            if not self._effective_allow_disk_staging(allow_disk_staging):
+                self.assert_no_plaintext_staging(asset_uid)
+                return []
             manifest = self.ensure_vault(asset_uid, now=now)
             vdir = self.vault_dir(asset_uid)
             dest_dir = _ensure_private_dir(vdir / "audio")
@@ -345,9 +586,14 @@ class MasterVaultManager:
         materials: list[dict[str, Any]],
         *,
         now: Optional[str] = None,
+        allow_disk_staging: Optional[bool] = None,
     ) -> list[dict[str, Any]]:
         """Archive normalized material text + SHA-256 into ``vault/sources/`` without moving originals."""
         with _VAULT_LOCK:
+            has_private_material = any(material_is_private_or_locked(m) for m in (materials or []))
+            if not self._effective_allow_disk_staging(allow_disk_staging) or has_private_material:
+                self.assert_no_plaintext_staging(asset_uid)
+                return []
             manifest = self.ensure_vault(asset_uid, now=now)
             vdir = self.vault_dir(asset_uid)
             src_dir = _ensure_private_dir(vdir / "sources")
@@ -421,9 +667,32 @@ class MasterVaultManager:
             )
         return out
 
-    def append_raw_claims(self, asset_uid: str, claims: list[dict[str, Any]], *, replace: bool = False) -> int:
-        """Persist Map-Reduce claims incrementally into ``staging/raw_claims.jsonl``."""
+    def append_raw_claims(
+        self,
+        asset_uid: str,
+        claims: list[dict[str, Any]],
+        *,
+        replace: bool = False,
+        allow_disk_staging: Optional[bool] = None,
+    ) -> int:
+        """Persist Map-Reduce claims into ``staging/raw_claims.jsonl`` or RAM-only when disk staging is disabled."""
         with _VAULT_LOCK:
+            if not self._effective_allow_disk_staging(allow_disk_staging):
+                self.assert_no_plaintext_staging(asset_uid)
+                safe_uid = self.vault_dir(asset_uid).name
+                existing = [] if replace else list(self._ephemeral_claims.get(safe_uid, []))
+                seen_ids = {str(c.get("claim_id")) for c in existing if isinstance(c, dict) and c.get("claim_id")}
+                merged = list(existing)
+                for c in claims or []:
+                    if not isinstance(c, dict):
+                        continue
+                    cid = _text(c.get("claim_id")) or f"claim-{uuid.uuid4().hex[:10]}"
+                    if cid in seen_ids:
+                        continue
+                    seen_ids.add(cid)
+                    merged.append({**c, "claim_id": cid})
+                self._ephemeral_claims[safe_uid] = merged
+                return len(merged)
             self.ensure_vault(asset_uid)
             vdir = self.vault_dir(asset_uid)
             staging_file = vdir / "staging" / RAW_CLAIMS_FILENAME
@@ -442,7 +711,17 @@ class MasterVaultManager:
             _atomic_write_text(staging_file, (lines + "\n") if lines else "")
             return len(merged)
 
-    def read_raw_claims(self, asset_uid: str) -> list[dict[str, Any]]:
+    def read_raw_claims(
+        self,
+        asset_uid: str,
+        *,
+        allow_disk_staging: Optional[bool] = None,
+    ) -> list[dict[str, Any]]:
+        if not self._effective_allow_disk_staging(allow_disk_staging):
+            with _VAULT_LOCK:
+                self.assert_no_plaintext_staging(asset_uid)
+                safe_uid = self.vault_dir(asset_uid).name
+                return [dict(c) for c in self._ephemeral_claims.get(safe_uid, [])]
         try:
             vdir = self.vault_dir(asset_uid)
         except ValueError:
@@ -466,11 +745,16 @@ class MasterVaultManager:
             return []
         return out
 
-    def completed_material_digests(self, asset_uid: str) -> set[str]:
-        """Return SHA-256 digests of materials already mapped in ``staging/raw_claims.jsonl``."""
+    def completed_material_digests(
+        self,
+        asset_uid: str,
+        *,
+        allow_disk_staging: Optional[bool] = None,
+    ) -> set[str]:
+        """Return SHA-256 digests of materials already mapped in staging (disk or in-memory)."""
         return {
             _text(c.get("material_sha256"))
-            for c in self.read_raw_claims(asset_uid)
+            for c in self.read_raw_claims(asset_uid, allow_disk_staging=allow_disk_staging)
             if _text(c.get("material_sha256"))
         }
 
@@ -485,12 +769,24 @@ class MasterVaultManager:
         file_rel: Optional[str] = None,
         session: Optional[dict[str, Any]] = None,
         now: Optional[str] = None,
+        allow_disk_staging: Optional[bool] = None,
     ) -> dict[str, Any]:
         """Persist immutable ``releases/vX.Y.Z.draft.json`` and update ``project.json``."""
         with _VAULT_LOCK:
             ver_clean = _text(version).lstrip("vV") or "1.0.0"
             if not _SAFE_VERSION_RE.fullmatch(ver_clean) or ".." in ver_clean:
                 raise ValueError(f"invalid release version: {version!r}")
+            if not self._effective_allow_disk_staging(allow_disk_staging) or session_disallows_disk_staging(session):
+                self.assert_no_plaintext_staging(asset_uid)
+                safe_uid = self.vault_dir(asset_uid).name
+                return {
+                    "asset_uid": safe_uid,
+                    "vault_dir": None,
+                    "release_draft_file": None,
+                    "version": ver_clean,
+                    "disk_staging_disabled": True,
+                    "manifest": None,
+                }
             manifest = self.ensure_vault(
                 asset_uid,
                 asset_id=asset_id,
@@ -589,7 +885,11 @@ __all__ = [
     "ENV_WORKSPACES_DIR",
     "MasterVaultManager",
     "PROJECT_MANIFEST_NAME",
+    "PrivateStagingBlockedError",
     "RAW_CLAIMS_FILENAME",
     "default_workspaces_root",
     "derive_asset_uid",
+    "material_is_private_or_locked",
+    "session_disallows_disk_staging",
+    "should_allow_disk_staging",
 ]

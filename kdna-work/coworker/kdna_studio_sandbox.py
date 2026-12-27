@@ -29,7 +29,13 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .kdna_quality_contract import check_judgment_craft, evaluate_focus_length
+from .kdna_quality_contract import (
+    check_highest_question_craft,
+    check_judgment_craft,
+    check_near_duplicate_focuses,
+    evaluate_focus_length,
+    evaluate_when_routing_diagnostics,
+)
 from .kdna_studio_graph import normalize_relationships
 from .tools import kdna_native as _native
 
@@ -268,12 +274,12 @@ def compute_asset_health_metrics(
     clarity_flagged_ids: list[str] = []
     craft_errors: list[dict[str, Any]] = []
     craft_warnings: list[dict[str, Any]] = []
+    lang_hint = _text(session.get("language")) or None
     for idx, j in enumerate(active):
         jid = _text(j.get("id"))
         focus = _text(j.get("focus"))
         stmt = _text(j.get("statement"))
         fn = focus.lower()
-        lang_hint = _text(session.get("language")) or None
         length_eval = evaluate_focus_length(focus, lang_hint=lang_hint) if focus else {"level": "error"}
         findings = check_judgment_craft(j, lang_hint=lang_hint)
         has_craft_error = any(f["severity"] == "error" for f in findings)
@@ -293,6 +299,11 @@ def compute_asset_health_metrics(
             clear_count += 1
         elif jid:
             clarity_flagged_ids.append(jid)
+
+    # Asset-level & cross-judgment 1.1.0 craft warnings (non-blocking advisories)
+    craft_warnings.extend(check_highest_question_craft(_text(session.get("highest_question"))))
+    craft_warnings.extend(check_near_duplicate_focuses(active, lang_hint=lang_hint))
+    craft_warnings.extend(evaluate_when_routing_diagnostics(active))
 
     clarity_ratio = (clear_count / total) if total > 0 else 0.0
     clarity_status = (
