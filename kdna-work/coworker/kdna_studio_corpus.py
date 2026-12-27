@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .kdna_studio_vault import MasterVaultManager
+from .kdna_studio_vault import MasterVaultManager, should_allow_disk_staging
 
 AUTHORITY_RANK_FEEDBACK = 1
 AUTHORITY_RANK_AUTHOR = 2
@@ -580,8 +580,15 @@ def run_map_reduce_corpus(
     model: str = "",
     parse_json_fn: Optional[Callable[[str], tuple[Any, int]]] = None,
     force: bool = False,
+    allow_disk_staging: Optional[bool] = None,
+    private_forging: bool = False,
 ) -> dict[str, Any]:
-    """Run conditional concurrent on-device Map-Reduce with crash-resumable ``raw_claims.jsonl``."""
+    """Run conditional concurrent on-device Map-Reduce with crash-resumable ``raw_claims.jsonl``.
+
+    When private forging or locked/encrypted material is present (or ``allow_disk_staging=False``),
+    claims stay strictly in-memory for the session, zero plaintext files are written to disk,
+    and any pre-existing plaintext staging artifact fails closed.
+    """
     lang = _text(session.get("language")) or "zh"
     trigger = should_run_map_reduce(session)
     materials = [
@@ -590,18 +597,33 @@ def run_map_reduce_corpus(
         if isinstance(m, dict)
     ]
 
-    # Always archive sources into the persistent Master Vault before mapping
-    vault.ensure_vault(
-        asset_uid,
-        asset_id=_text((session.get("source_asset") or {}).get("asset_id")) or None,
-        title=_text(session.get("title")),
-        domain=_text(session.get("domain")),
-        language=lang,
-        tier=session.get("tier"),
-        draft_id=_text(session.get("draft_id")),
+    policy_allows_disk = should_allow_disk_staging(
+        session,
+        materials=materials,
+        private_forging=private_forging,
     )
-    if materials:
-        vault.archive_sources(asset_uid, materials)
+    effective_allow_disk = (
+        policy_allows_disk
+        and bool(getattr(vault, "allow_disk_staging", True))
+        and (True if allow_disk_staging is None else bool(allow_disk_staging))
+    )
+
+    if effective_allow_disk:
+        # Archive sources into the persistent Master Vault before mapping (normal unprotected session)
+        vault.ensure_vault(
+            asset_uid,
+            asset_id=_text((session.get("source_asset") or {}).get("asset_id")) or None,
+            title=_text(session.get("title")),
+            domain=_text(session.get("domain")),
+            language=lang,
+            tier=session.get("tier"),
+            draft_id=_text(session.get("draft_id")),
+        )
+        if materials:
+            vault.archive_sources(asset_uid, materials)
+    else:
+        # Fail closed if plaintext staging/sources already exist on disk under a private/locked session!
+        vault.assert_no_plaintext_staging(asset_uid)
 
     # Also treat user voice/text messages as Rank 2 author units when mapping
     author_units: list[dict[str, Any]] = []
@@ -630,7 +652,7 @@ def run_map_reduce_corpus(
 
     all_units = materials + author_units
     if not trigger["should_run"] and not force:
-        existing_claims = vault.read_raw_claims(asset_uid)
+        existing_claims = vault.read_raw_claims(asset_uid, allow_disk_staging=effective_allow_disk)
         return {
             "ok": True,
             "ran": False,
@@ -640,9 +662,15 @@ def run_map_reduce_corpus(
             "total_claims": len(existing_claims),
             "conflicts_resolved": 0,
             "topics": [],
+            "disk_staging_disabled": not effective_allow_disk,
+            "raw_claims_path": (
+                str(vault.vault_dir(asset_uid) / "staging" / "raw_claims.jsonl")
+                if effective_allow_disk
+                else None
+            ),
         }
 
-    already_mapped = vault.completed_material_digests(asset_uid)
+    already_mapped = vault.completed_material_digests(asset_uid, allow_disk_staging=effective_allow_disk)
     pending_units = [u for u in all_units if _text(u.get("sha256")) not in already_mapped]
     resumed_count = len(all_units) - len(pending_units)
 
@@ -682,9 +710,9 @@ def run_map_reduce_corpus(
                     lang=lang,
                 )
             unit_claims.extend(extracted)
-        # Incremental checkpoint per unit for crash-safe resumability
+        # Incremental checkpoint per unit (disk when allowed, RAM-only when private/locked)
         if unit_claims:
-            vault.append_raw_claims(asset_uid, unit_claims)
+            vault.append_raw_claims(asset_uid, unit_claims, allow_disk_staging=effective_allow_disk)
         return unit_claims
 
     if pending_units:
@@ -694,7 +722,7 @@ def run_map_reduce_corpus(
             for fut in as_completed(futures):
                 fut.result()
 
-    all_claims = vault.read_raw_claims(asset_uid)
+    all_claims = vault.read_raw_claims(asset_uid, allow_disk_staging=effective_allow_disk)
     reduced = reduce_claims_by_authority(all_claims, lang=lang)
     return {
         "ok": True,
@@ -705,7 +733,12 @@ def run_map_reduce_corpus(
         "total_claims": reduced["total_claims"],
         "conflicts_resolved": reduced["conflicts_resolved"],
         "topics": reduced["topics"],
-        "raw_claims_path": str(vault.vault_dir(asset_uid) / "staging" / "raw_claims.jsonl"),
+        "disk_staging_disabled": not effective_allow_disk,
+        "raw_claims_path": (
+            str(vault.vault_dir(asset_uid) / "staging" / "raw_claims.jsonl")
+            if effective_allow_disk
+            else None
+        ),
     }
 
 
@@ -913,17 +946,18 @@ def extract_feedback_history_corpus(
         if _text(draft.get("boundaries")):
             parts.append(f"适用边界：{_text(draft.get('boundaries'))}")
         title = _text(draft.get("focus")) or _text(draft.get("title")) or f"现场纠偏 {pid[:8]}"
-        items.append(
-            {
-                "proposal_id": pid,
-                "title": f"现场纠偏 · {title[:40]}",
-                "origin": "feedback",
-                "ownership": "works",
-                "authority_rank": AUTHORITY_RANK_FEEDBACK,
-                "text": "\n".join(parts),
-                "feedback_draft": draft,
-            }
-        )
+        entry: dict[str, Any] = {
+            "proposal_id": pid,
+            "title": f"现场纠偏 · {title[:40]}",
+            "origin": "feedback",
+            "ownership": "works",
+            "authority_rank": AUTHORITY_RANK_FEEDBACK,
+            "text": "\n".join(parts),
+            "feedback_draft": draft,
+        }
+        if target_aid:
+            entry["asset_id"] = target_aid
+        items.append(entry)
     return {
         "ok": True,
         "items": items,

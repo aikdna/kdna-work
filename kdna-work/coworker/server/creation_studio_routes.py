@@ -48,7 +48,12 @@ from ..kdna_creation_studio import (
     verify_quotes,
     writeback_sandbox_counterexample,
 )
-from ..kdna_studio_vault import MasterVaultManager
+from ..kdna_studio_vault import (
+    MasterVaultManager,
+    PrivateStagingBlockedError,
+    session_disallows_disk_staging,
+)
+from ..memory.privacy import is_privacy_namespace
 from ..secrets import state_dir as default_state_dir
 from ..tools.kdna_library import KdnaLibrary
 
@@ -56,8 +61,10 @@ from ..tools.kdna_library import KdnaLibrary
 def _status_for_code(code: Optional[str]) -> int:
     if not code:
         return 400
-    if code == "KDNA_FORGE_PRIVACY_LOCAL_MODEL_REQUIRED":
+    if code in ("KDNA_FORGE_PRIVACY_LOCAL_MODEL_REQUIRED", "KDNA_PRIVATE_STAGING_BLOCKED"):
         return 403
+    if code == "KDNA_PRIVATE_STAGING_PLAINTEXT_EXISTS":
+        return 409
     if code.endswith("_NOT_FOUND"):
         return 404
     if code.endswith("_FORBIDDEN") or code.endswith("_NOT_AUTHORIZED"):
@@ -142,6 +149,15 @@ def register_creation_studio_routes(
             or body.get("privateForging") is True
             or body.get("private_input") is True
             or body.get("privateInput") is True
+            or body.get("protected") is True
+            or body.get("is_protected") is True
+            or body.get("locked") is True
+            or body.get("encrypted") is True
+            or body.get("private") is True
+            or body.get("requires_passphrase") is True
+            or body.get("passphrase_protected") is True
+            or body.get("allow_disk_staging") is False
+            or bool(body.get("encryption"))
         ):
             return True
         if isinstance(body.get("voice"), dict) and (
@@ -150,59 +166,112 @@ def register_creation_studio_routes(
             or body["voice"].get("privateForging") is True
         ):
             return True
-        if _text(body.get("source_passphrase") or body.get("sourcePassphrase")):
+        if _text(
+            body.get("source_passphrase")
+            or body.get("sourcePassphrase")
+            or body.get("protect_password")
+            or body.get("protectPassword")
+            or body.get("passphrase")
+        ):
             return True
+        for key in ("asset_id", "assetId", "source_asset_id", "sourceAssetId", "namespace"):
+            val = body.get(key)
+            if isinstance(val, str) and is_privacy_namespace(val):
+                return True
         return False
+
+    def _form_to_privacy_body(form: Any) -> dict[str, Any]:
+        """Extract normalized privacy/locked flags from multipart form-data fields."""
+        truthy = {"1", "true", "yes", "on"}
+        falsy = {"0", "false", "no", "off"}
+        parsed: dict[str, Any] = {}
+        for k in (
+            "private_forging",
+            "privateForging",
+            "private_input",
+            "privateInput",
+            "protected",
+            "is_protected",
+            "locked",
+            "encrypted",
+            "private",
+            "requires_passphrase",
+            "passphrase_protected",
+        ):
+            val = form.get(k)
+            if isinstance(val, str) and val.strip().lower() in truthy:
+                parsed[k] = True
+        ads_raw = form.get("allow_disk_staging")
+        if isinstance(ads_raw, str) and ads_raw.strip().lower() in falsy:
+            parsed["allow_disk_staging"] = False
+        for k in ("source_passphrase", "sourcePassphrase", "protect_password", "protectPassword", "passphrase", "encryption"):
+            val = form.get(k)
+            if isinstance(val, str) and val.strip():
+                parsed[k] = val.strip()
+        for k in ("asset_id", "assetId", "source_asset_id", "sourceAssetId", "namespace"):
+            val = form.get(k)
+            if isinstance(val, str) and val.strip():
+                parsed[k] = val.strip()
+        return parsed
+
+    def _latch_privacy_on_new_materials(
+        result: dict[str, Any],
+        body: dict[str, Any],
+    ) -> None:
+        if not (result.get("ok") and isinstance(result.get("session"), dict) and _body_requests_private_forging(body)):
+            return
+        sess_obj = result["session"]
+        sess_obj["private_forging"] = True
+        added_list = result.get("materials") if isinstance(result.get("materials"), list) else []
+        added_ids = {
+            str(m.get("material_id"))
+            for m in added_list
+            if isinstance(m, dict) and m.get("material_id")
+        }
+        if added_ids:
+            for m in sess_obj.get("materials") or []:
+                if isinstance(m, dict) and str(m.get("material_id")) in added_ids:
+                    for flag in (
+                        "protected",
+                        "is_protected",
+                        "locked",
+                        "encrypted",
+                        "private",
+                        "requires_passphrase",
+                        "passphrase_protected",
+                    ):
+                        if body.get(flag) is True:
+                            m[flag] = True
+                    if body.get("allow_disk_staging") is False:
+                        m["allow_disk_staging"] = False
+                    for id_key, target_key in (
+                        ("asset_id", "asset_id"),
+                        ("assetId", "asset_id"),
+                        ("source_asset_id", "source_asset_id"),
+                        ("sourceAssetId", "source_asset_id"),
+                        ("namespace", "namespace"),
+                    ):
+                        val = body.get(id_key)
+                        if isinstance(val, str) and is_privacy_namespace(val):
+                            m[target_key] = val
+        result["session"] = _resolve_store().save_session(sess_obj)
 
     def _is_private_forging_request(
         draft_id: str, body: Optional[dict[str, Any]] = None
     ) -> bool:
-        from ..memory.privacy import is_privacy_namespace
-
         store = _resolve_store()
         session = store.get_session(draft_id)
         if _body_requests_private_forging(body):
             # Latch privacy onto the persisted session so subsequent turns and
-            # studio stages cannot exfiltrate earlier private transcripts to cloud.
+            # studio stages cannot exfiltrate earlier private transcripts to cloud
+            # or stage plaintext files on disk.
             if isinstance(session, dict) and session.get("private_forging") is not True:
                 session["private_forging"] = True
                 store.save_session(session)
             return True
         if not isinstance(session, dict):
             return False
-        if session.get("private_forging") is True or session.get("protected") is True:
-            return True
-        source_asset = session.get("source_asset")
-        if isinstance(source_asset, dict):
-            if source_asset.get("protected") is True or source_asset.get("private") is True:
-                return True
-            for sa_key in ("asset_id", "source_asset_id", "namespace"):
-                sa_val = source_asset.get(sa_key)
-                if isinstance(sa_val, str) and is_privacy_namespace(sa_val):
-                    return True
-        for key in ("asset_id", "source_asset_id", "namespace"):
-            val = session.get(key)
-            if isinstance(val, str) and is_privacy_namespace(val):
-                return True
-        if any(
-            isinstance(msg, dict) and msg.get("private") is True
-            for msg in (session.get("messages") or [])
-        ):
-            return True
-        if any(
-            isinstance(m, dict)
-            and (
-                m.get("protected") is True
-                or m.get("private") is True
-                or any(
-                    isinstance(m.get(mk), str) and is_privacy_namespace(m.get(mk))
-                    for mk in ("asset_id", "source_asset_id", "namespace")
-                )
-            )
-            for m in (session.get("materials") or [])
-        ):
-            return True
-        return False
+        return session_disallows_disk_staging(session)
 
     def _wrap_no_fallback(fn: Any, pinned_model: str) -> Any:
         import inspect
@@ -428,11 +497,9 @@ def register_creation_studio_routes(
             session_ids=session_ids if isinstance(session_ids, list) else None,
             conversation_loader=_load_work_conversation,
             library=_resolve_library(),
+            private_forging=_body_requests_private_forging(body),
         )
         if result.get("ok") and isinstance(result.get("session"), dict):
-            if _body_requests_private_forging(body):
-                result["session"]["private_forging"] = True
-                _resolve_store().save_session(result["session"])
             _broadcast_draft_updated(result["session"])
         return _result_response(result)
 
@@ -492,6 +559,8 @@ def register_creation_studio_routes(
                     for j in session.get("judgments") or []:
                         if isinstance(j, dict):
                             j["untouched_from_source"] = False
+        if _body_requests_private_forging(body):
+            session["private_forging"] = True
         saved = store.save_session(session)
         _broadcast_draft_updated(saved)
         return {"ok": True, "session": saved}
@@ -540,6 +609,7 @@ def register_creation_studio_routes(
                 fetch_tool=fetch_tool,
                 secrets=secrets,
             )
+            _latch_privacy_on_new_materials(result, _form_to_privacy_body(form))
         else:
             try:
                 body = await request.json()
@@ -577,6 +647,7 @@ def register_creation_studio_routes(
                 fetch_tool=fetch_tool,
                 secrets=secrets,
             )
+            _latch_privacy_on_new_materials(result, body)
 
         if result.get("ok") and isinstance(result.get("session"), dict):
             _broadcast_draft_updated(result["session"])
@@ -776,6 +847,7 @@ def register_creation_studio_routes(
                 duration_ms = int(float(_text(form.get("duration_ms")) or "0"))
             except ValueError:
                 duration_ms = 0
+            audio_private = _body_requests_private_forging(_form_to_privacy_body(form))
         else:
             try:
                 body = await request.json()
@@ -801,13 +873,32 @@ def register_creation_studio_routes(
                 duration_ms = int(float(body.get("duration_ms") or body.get("durationMs") or 0))
             except (TypeError, ValueError):
                 duration_ms = 0
+            audio_private = _body_requests_private_forging(body)
 
-        res = store.save_audio(draft_id, raw_bytes, ext=ext, duration_ms=duration_ms)
+        res = store.save_audio(
+            draft_id,
+            raw_bytes,
+            ext=ext,
+            duration_ms=duration_ms,
+            private_forging=audio_private,
+        )
         return _result_response(res)
 
     @app.api_route("/v1/kdna/studio/sessions/{draft_id}/audio/{audio_id}", methods=["GET", "HEAD"])
     def studio_get_audio(draft_id: str, audio_id: str) -> Any:
-        resolved = _resolve_store().resolve_audio_path(draft_id, audio_id)
+        store = _resolve_store()
+        ephemeral = store.read_ephemeral_audio(draft_id, audio_id)
+        if ephemeral is not None:
+            raw_bytes, mime = ephemeral
+            return Response(
+                content=raw_bytes,
+                media_type=mime,
+                headers={
+                    "Cache-Control": "private, no-store",
+                    "Content-Disposition": f'inline; filename="{audio_id}"',
+                },
+            )
+        resolved = store.resolve_audio_path(draft_id, audio_id)
         if resolved is None:
             return JSONResponse(
                 {"ok": False, "code": "KDNA_STUDIO_AUDIO_NOT_FOUND", "error": f"audio '{audio_id}' not found"},
@@ -965,7 +1056,7 @@ def register_creation_studio_routes(
     def studio_publish(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
         body = body or {}
         store = _resolve_store()
-        if any(body.get(k) for k in ("title", "domain", "summary")):
+        if _body_requests_private_forging(body) or any(body.get(k) for k in ("title", "domain", "summary")):
             sess = store.get_session(draft_id)
             if sess is not None:
                 if _text(body.get("title")):
@@ -974,6 +1065,8 @@ def register_creation_studio_routes(
                     sess["domain"] = _text(body.get("domain"))
                 if _text(body.get("summary")):
                     sess["summary"] = _text(body.get("summary"))
+                if _body_requests_private_forging(body):
+                    sess["private_forging"] = True
                 store.save_session(sess)
         withdrawn_ids = body.get("withdrawn_judgment_ids")
         if withdrawn_ids is None:
@@ -981,19 +1074,25 @@ def register_creation_studio_routes(
         replacement_limits = body.get("replacement_limits")
         if replacement_limits is None:
             replacement_limits = body.get("replacementLimits")
-        result = publish_session(
-            store,
-            draft_id,
-            library=_resolve_library(),
-            protect_password=body.get("protect_password") or body.get("protectPassword"),
-            confirm_diff=bool(body.get("confirm_diff", body.get("confirmDiff", False))),
-            source_passphrase=body.get("source_passphrase") or body.get("sourcePassphrase"),
-            revision_note=body.get("revision_note") or body.get("revisionNote") or body.get("note"),
-            version_override=_text(body.get("version")) or None,
-            withdrawn_judgment_ids=withdrawn_ids if isinstance(withdrawn_ids, list) else None,
-            replacement_limits=replacement_limits if isinstance(replacement_limits, dict) else None,
-            on_library_changed=_notify_library_changed,
-        )
+        try:
+            result = publish_session(
+                store,
+                draft_id,
+                library=_resolve_library(),
+                protect_password=body.get("protect_password") or body.get("protectPassword"),
+                confirm_diff=bool(body.get("confirm_diff", body.get("confirmDiff", False))),
+                source_passphrase=body.get("source_passphrase") or body.get("sourcePassphrase"),
+                revision_note=body.get("revision_note") or body.get("revisionNote") or body.get("note"),
+                version_override=_text(body.get("version")) or None,
+                withdrawn_judgment_ids=withdrawn_ids if isinstance(withdrawn_ids, list) else None,
+                replacement_limits=replacement_limits if isinstance(replacement_limits, dict) else None,
+                on_library_changed=_notify_library_changed,
+            )
+        except PrivateStagingBlockedError as exc:
+            return JSONResponse(
+                {"ok": False, "code": exc.code, "error": str(exc)},
+                status_code=_status_for_code(exc.code),
+            )
         if result.get("ok") and isinstance(result.get("session"), dict):
             _broadcast_draft_updated(result["session"])
         return _result_response(result)
@@ -1039,6 +1138,7 @@ def register_creation_studio_routes(
             session_ids=session_ids,
             conversation_loader=_loader,
             library=_resolve_library(),
+            private_forging=_body_requests_private_forging(body),
         )
         if not result.get("ok"):
             return _result_response(result)
@@ -1074,6 +1174,7 @@ def register_creation_studio_routes(
             include_adrs=bool(body.get("include_adrs", body.get("includeAdrs", True))),
             max_commits=int(body.get("max_commits") or body.get("maxCommits") or 40),
         )
+        _latch_privacy_on_new_materials(result, body)
         if result.get("ok") and isinstance(result.get("session"), dict):
             _broadcast_draft_updated(result["session"])
         return _result_response(result)
@@ -1089,6 +1190,7 @@ def register_creation_studio_routes(
             proposal_ids=raw_pids if isinstance(raw_pids, list) else None,
             asset_id=_text(body.get("asset_id") or body.get("assetId")) or None,
         )
+        _latch_privacy_on_new_materials(result, body)
         if result.get("ok") and isinstance(result.get("session"), dict):
             _broadcast_draft_updated(result["session"])
         return _result_response(result)
@@ -1102,14 +1204,20 @@ def register_creation_studio_routes(
             )
         except _ForgePrivacyError as exc:
             return JSONResponse({"ok": False, "code": exc.code, "error": exc.detail}, status_code=403)
-        result = await asyncio.to_thread(
-            run_studio_map_reduce,
-            _resolve_store(),
-            draft_id,
-            complete=complete,
-            model=model,
-            force=bool(body.get("force", False)),
-        )
+        try:
+            result = await asyncio.to_thread(
+                run_studio_map_reduce,
+                _resolve_store(),
+                draft_id,
+                complete=complete,
+                model=model,
+                force=bool(body.get("force", False)),
+            )
+        except PrivateStagingBlockedError as exc:
+            return JSONResponse(
+                {"ok": False, "code": exc.code, "error": str(exc)},
+                status_code=_status_for_code(exc.code),
+            )
         if result.get("ok") and isinstance(result.get("session"), dict):
             _broadcast_draft_updated(result["session"])
         return _result_response(result)
@@ -1123,14 +1231,20 @@ def register_creation_studio_routes(
             )
         except _ForgePrivacyError as exc:
             return JSONResponse({"ok": False, "code": exc.code, "error": exc.detail}, status_code=403)
-        result = await asyncio.to_thread(
-            generate_stage_a,
-            _resolve_store(),
-            draft_id,
-            complete=complete,
-            model=model,
-            force_map_reduce=bool(body.get("force_map_reduce", body.get("forceMapReduce", False))),
-        )
+        try:
+            result = await asyncio.to_thread(
+                generate_stage_a,
+                _resolve_store(),
+                draft_id,
+                complete=complete,
+                model=model,
+                force_map_reduce=bool(body.get("force_map_reduce", body.get("forceMapReduce", False))),
+            )
+        except PrivateStagingBlockedError as exc:
+            return JSONResponse(
+                {"ok": False, "code": exc.code, "error": str(exc)},
+                status_code=_status_for_code(exc.code),
+            )
         if result.get("ok") and isinstance(result.get("session"), dict):
             _broadcast_draft_updated(result["session"])
         return _result_response(result)
@@ -1163,14 +1277,20 @@ def register_creation_studio_routes(
             )
         except _ForgePrivacyError as exc:
             return JSONResponse({"ok": False, "code": exc.code, "error": exc.detail}, status_code=403)
-        result = await asyncio.to_thread(
-            lock_stage_a,
-            _resolve_store(),
-            draft_id,
-            complete=complete,
-            model=model,
-            auto_ready_clear=bool(body.get("auto_ready_clear", False)),
-        )
+        try:
+            result = await asyncio.to_thread(
+                lock_stage_a,
+                _resolve_store(),
+                draft_id,
+                complete=complete,
+                model=model,
+                auto_ready_clear=bool(body.get("auto_ready_clear", False)),
+            )
+        except PrivateStagingBlockedError as exc:
+            return JSONResponse(
+                {"ok": False, "code": exc.code, "error": str(exc)},
+                status_code=_status_for_code(exc.code),
+            )
         if result.get("ok") and isinstance(result.get("session"), dict):
             _broadcast_draft_updated(result["session"])
         return _result_response(result)
@@ -1178,12 +1298,19 @@ def register_creation_studio_routes(
     @app.post("/v1/kdna/studio/sessions/{draft_id}/stage-b/triage")
     async def studio_stage_b_triage(draft_id: str, body: Optional[dict[str, Any]] = None) -> Any:
         body = body or {}
-        result = await asyncio.to_thread(
-            run_stage_b_triage,
-            _resolve_store(),
-            draft_id,
-            auto_ready_clear=bool(body.get("auto_ready_clear", False)),
-        )
+        _is_private_forging_request(draft_id, body)
+        try:
+            result = await asyncio.to_thread(
+                run_stage_b_triage,
+                _resolve_store(),
+                draft_id,
+                auto_ready_clear=bool(body.get("auto_ready_clear", False)),
+            )
+        except PrivateStagingBlockedError as exc:
+            return JSONResponse(
+                {"ok": False, "code": exc.code, "error": str(exc)},
+                status_code=_status_for_code(exc.code),
+            )
         if result.get("ok") and isinstance(result.get("session"), dict):
             _broadcast_draft_updated(result["session"])
         return _result_response(result)
@@ -1233,12 +1360,19 @@ def register_creation_studio_routes(
     @app.post("/v1/kdna/studio/vaults/{asset_uid}/iterate")
     def studio_iterate_vault(asset_uid: str, body: Optional[dict[str, Any]] = None) -> Any:
         body = body or {}
-        result = iterate_from_vault(
-            _resolve_store(),
-            asset_uid,
-            library=_resolve_library(),
-            source_passphrase=_text(body.get("source_passphrase") or body.get("sourcePassphrase")) or None,
-        )
+        try:
+            result = iterate_from_vault(
+                _resolve_store(),
+                asset_uid,
+                library=_resolve_library(),
+                source_passphrase=_text(body.get("source_passphrase") or body.get("sourcePassphrase")) or None,
+                private_forging=_body_requests_private_forging(body),
+            )
+        except PrivateStagingBlockedError as exc:
+            return JSONResponse(
+                {"ok": False, "code": exc.code, "error": str(exc)},
+                status_code=_status_for_code(exc.code),
+            )
         if result.get("ok") and isinstance(result.get("session"), dict):
             _broadcast_draft_updated(result["session"])
         return _result_response(result)
