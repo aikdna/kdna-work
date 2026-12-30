@@ -4205,7 +4205,7 @@ class TurnEngine:
             from .providers.ollama_provider import OLLAMA_TEMPLATE_RESERVE, ollama_output_limit
 
             target_ollama = model or self.model
-            output = ollama_output_limit(target_ollama, settings)
+            output = ollama_output_limit(target_ollama, settings, tools=tools)
             known_output = output is not None
             reserve = max(margin, output or ollama_output_reserve_for(target_ollama))
             template_reserve = OLLAMA_TEMPLATE_RESERVE

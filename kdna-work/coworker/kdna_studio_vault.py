@@ -92,7 +92,7 @@ def session_disallows_disk_staging(
 ) -> bool:
     """Return True whenever private forging or locked/encrypted material forbids plaintext disk staging.
 
-    Mirrors ``aikdna-ios`` Build 60's privacy invariant (``allow_disk_staging = False``):
+    Enforces the zero-plaintext-staging privacy invariant (``allow_disk_staging = False``):
     any private session, encrypted/locked source, privacy namespace (``kdna:me:*``,
     ``kdna:memory-auto:*``), or password-protected flow keeps claims strictly in memory and
     never persists plaintext ``staging/raw_claims.jsonl`` or ``sources/*.txt`` on disk.

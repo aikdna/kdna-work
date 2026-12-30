@@ -28,6 +28,7 @@ from coworker.providers.ollama_provider import (
     _ThinkStreamFilter,
     _strip_think,
     _tool_calls_from,
+    ollama_output_limit,
 )
 from coworker.providers.router import ProviderRouter
 from coworker.server.creation_studio_routes import register_creation_studio_routes
@@ -403,6 +404,48 @@ def test_forge_9b_uses_full_kdna_rendering_while_small_tier_stays_compact() -> N
     assert setup.is_small_tier("ollama:aikdna-forge:9b") is False
     prof = setup.model_param_profile("ollama:aikdna-forge:9b")
     assert prof is not None and prof["think"] is False and prof["kdna_rendering"] == "full"
+
+
+def test_ollama_kdna_create_tool_enforces_4096_num_predict_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lt, "probe_hardware", lambda: _hw(mem_total_bytes=16 * GIB))
+    matrix._reset_hardware_cache_for_tests()
+    provider = OllamaProvider(base_url="http://127.0.0.1:11434")
+    create_tool = [{"type": "function", "function": {"name": "kdna_create", "parameters": {}}}]
+
+    # On 16 GiB hardware, forge default reserve is 2048 without kdna_create,
+    # but rises to >= 4096 when kdna_create is in tools so multi-judgment JSON never truncates.
+    p_plain = provider._payload(
+        model="aikdna-forge:9b",
+        messages=[{"role": "user", "content": "hello"}],
+        tools=None,
+        stream=False,
+        settings={"context_window": 16_384},
+    )
+    assert p_plain["options"]["num_predict"] == 2_048
+
+    p_create = provider._payload(
+        model="aikdna-forge:9b",
+        messages=[{"role": "user", "content": "create a 10-judgment work"}],
+        tools=create_tool,
+        stream=False,
+        settings={"context_window": 16_384},
+    )
+    assert p_create["options"]["num_predict"] == 4_096
+
+    # Explicit higher caller setting is preserved above the 4096 floor.
+    p_higher = provider._payload(
+        model="aikdna-forge:9b",
+        messages=[{"role": "user", "content": "create a large work"}],
+        tools=create_tool,
+        stream=False,
+        settings={"context_window": 16_384, "max_tokens": 6_144},
+    )
+    assert p_higher["options"]["num_predict"] == 6_144
+
+    # Small-tier & unmeasured Ollama models also receive the >= 4096 floor for kdna_create.
+    assert ollama_output_limit("qwen3.5:4b", {}, tools=create_tool) == 4_096
+    assert ollama_output_limit("custom-local:8b", {"num_predict": 1024}, tools=create_tool) == 4_096
+    matrix._reset_hardware_cache_for_tests()
 
 
 # --------------------------------------------------------------------------- #
