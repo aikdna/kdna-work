@@ -243,7 +243,8 @@ def model_context_windows() -> dict[str, int]:
         if not e.context_window:
             continue
         if e.hardware_adaptive_ctx and mid.startswith("ollama:"):
-            out[mid] = min(e.context_window, int(_ollama_ceiling(mid)["max_num_ctx"]))
+            hw_cap = max(OLLAMA_CONTEXT_BUDGET, int(_ollama_ceiling(mid)["max_num_ctx"]))
+            out[mid] = min(e.context_window, hw_cap)
         else:
             out[mid] = e.context_window
     return out
@@ -299,16 +300,27 @@ def context_budget_for(
 
     For hardware-adaptive local Ollama entries (e.g. ``ollama:aikdna-forge:9b``) and
     unregistered ``ollama:*`` models, scales safely by host memory (16K–32K on 16–32+ GiB
-    hosts, conservatively capped at 12,288 when memory is constrained or unreadable).
+    hosts, conservatively floored at 12,288 when memory is constrained or unreadable).
     """
-    entry = MATRIX.get(model)
-    if entry is not None and entry.context_window:
-        if entry.hardware_adaptive_ctx and model.startswith("ollama:"):
-            hw_cap = int(_ollama_ceiling(model, hardware)["max_num_ctx"])
-            return min(entry.context_window, hw_cap)
-        return entry.context_window
+    if hardware is None:
+        budget = model_context_windows().get(model)
+        if budget is not None:
+            return budget
+    else:
+        entry = MATRIX.get(model)
+        if entry is not None and entry.context_window:
+            if entry.hardware_adaptive_ctx and model.startswith("ollama:"):
+                hw_cap = max(
+                    OLLAMA_CONTEXT_BUDGET,
+                    int(_ollama_ceiling(model, hardware)["max_num_ctx"]),
+                )
+                return min(entry.context_window, hw_cap)
+            return entry.context_window
     if model.startswith("ollama:"):
-        return int(_ollama_ceiling(model, hardware)["max_num_ctx"])
+        return max(
+            OLLAMA_CONTEXT_BUDGET,
+            int(_ollama_ceiling(model, hardware)["max_num_ctx"]),
+        )
     return None
 
 

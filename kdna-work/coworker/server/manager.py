@@ -15156,6 +15156,8 @@ class SessionManager:
         override = getattr(self, "_forge_config", None)
         if override is not None:
             return override
+        from .. import config
+
         return config.forge_settings()
 
     # -- provider proxy ---------------------------------------------------------
