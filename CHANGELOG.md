@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] Preview
+
+### Added
+
+- **Phase 1A Ollama / Forge Fusion & Private Zero-Plaintext Staging**:
+  - Added bounded-lookback `_ThinkStreamFilter` state machine (arbitrary chunk splits, nested/unclosed `<think>`, orphan `</think>` handling, prose preservation), cross-chunk `tool_calls` ID deduplication, and HTTP 200 error checking in `ollama_provider.py`.
+  - Added hardware-tiered Ollama `num_ctx` (`16K`/`24K`/`32K`) and Forge output reserves (`2048`/`3072`/`4096`), decoupled `model_param_profile` (`<=4B` compact vs `9B` Forge full two-step KDNA rendering without overriding Modelfile anti-loop params), `/v2/` namespace resolution, and global-only `[forge]` privacy lock (`403 KDNA_FORGE_PRIVACY_LOCAL_MODEL_REQUIRED`, zero-plaintext staging).
+  - Enforced an Ollama `num_predict >= 4096` floor whenever `kdna_create` is in the active tool surface (across both `OllamaProvider._payload` and outbound context budgeting in `engine.py`) so multi-judgment `kdna_create` JSON payloads never truncate on 16 GiB hardware.
+- **Synced `quality-contract.json` `1.1.0` & Locked KDNA Native Runtime (`@aikdna/kdna-cli@0.49.0` / `Core 0.39.0` / `Read 0.15.0`) & MCP `0.10.2`**:
+  - Synchronized `coworker/data/quality-contract.json` `1.1.0` byte-for-byte with `aikdna/kdna` and `aikdna/kdna-cli` with full Studio parity checks.
+  - Upgraded the pinned native toolchain (`@aikdna/kdna-cli@0.49.0`, `@aikdna/kdna-core@0.39.0`, `@aikdna/kdna-read@0.15.0`, Option C+ default RFC-0024 Tier-1 plaintext framing, verified local index cache, Phase 1A R4 offline authoring tools, and U1-1..U1-4 fixes), rebuilt the embedded Reader browser bundles (`public-read.mjs`, `public-read-protected.mjs`, `public-unlock.mjs`), and updated the MCP template and readiness pin to `@aikdna/kdna-mcp-server@0.10.2`.
+
 ## [0.2.2] Preview
 
 ### Changed

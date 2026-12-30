@@ -49,15 +49,39 @@ from ..tools.ollama_setup import (
 # grow in fixed steps so adjacent tool calls can reuse the same runner.
 _CONTEXT_STEP = 2_048
 OLLAMA_TEMPLATE_RESERVE = 256
+# Multi-judgment `kdna_create` tool calls emit full structured JSON payloads that
+# truncate at 2,048 tokens on 16 GiB Apple Silicon hardware; enforce a >= 4,096
+# floor whenever `kdna_create` is in the active tool surface.
+OLLAMA_KDNA_CREATE_MIN_OUTPUT = 4_096
 
 
-def ollama_output_limit(model: str, settings: dict[str, Any]) -> Optional[int]:
+def _has_tool_named(tools: Optional[list[dict[str, Any]]], target: str) -> bool:
+    if not tools:
+        return False
+    for tool in tools:
+        if not isinstance(tool, dict):
+            continue
+        fn = tool.get("function")
+        name = fn.get("name") if isinstance(fn, dict) else tool.get("name")
+        if name == target:
+            return True
+    return False
+
+
+def ollama_output_limit(
+    model: str,
+    settings: dict[str, Any],
+    *,
+    tools: Optional[list[dict[str, Any]]] = None,
+) -> Optional[int]:
     """Resolve the bounded native generation limit consistently before dispatch."""
     profile = model_param_profile(model)
     floor = int(profile["num_predict"]) if profile and profile.get("num_predict") else 0
     if profile and profile.get("tier") == "forge":
         routed_id = model if model.startswith("ollama:") else f"ollama:{model}"
         floor = max(floor, ollama_output_reserve_for(routed_id))
+    if _has_tool_named(tools, "kdna_create"):
+        floor = max(floor, OLLAMA_KDNA_CREATE_MIN_OUTPUT)
     for key in ("max_tokens", "num_predict", "max_completion_tokens", "max_output_tokens"):
         raw = settings.get(key)
         if isinstance(raw, bool):
@@ -353,7 +377,7 @@ class OllamaProvider(ProviderClient):
                 payload["think"] = bool(settings.pop("think"))
             if "temperature" in settings:
                 options["temperature"] = settings.pop("temperature")
-        configured_output = ollama_output_limit(model, settings)
+        configured_output = ollama_output_limit(model, settings, tools=tools)
         if configured_output is not None:
             options["num_predict"] = configured_output
         work_window = settings.pop("context_window", None)

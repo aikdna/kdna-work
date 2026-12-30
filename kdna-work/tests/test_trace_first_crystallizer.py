@@ -707,7 +707,7 @@ def test_cli_trace_check_passthrough_when_cli_supports_flag(monkeypatch: pytest.
                 }
             ),
             "stderr": "",
-            "versions": {"cli": "0.48.0"},
+            "versions": {"cli": "0.49.0"},
         }
 
     monkeypatch.setattr(kdna_native, "_run", _fake_cli_run)

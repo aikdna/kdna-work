@@ -4,18 +4,18 @@
   "inputs": [
     {
       "path": "src/kdna-reader-core/read-source.mjs",
-      "bytes": 13933,
-      "sha256": "c4cf0906c1ae224793fed088f862da41dbd66b8928839fa18baba7cd169af707"
+      "bytes": 18415,
+      "sha256": "c22422cd96c0f283ece4c2fa11cc8a484296d08aeef3d0e37797bead95e2c54d"
     },
     {
       "path": "src/kdna-reader-core/read-host.mjs",
-      "bytes": 7039,
-      "sha256": "9a211ce562272e386e2abb0c9702ed37aa54c35e89c26e7a98fdd82a48181b44"
+      "bytes": 7895,
+      "sha256": "62e7ff12be7ee9aeff3d0067ed40b9e82f9376b7b46008ecce508cfa88146fdb"
     },
     {
       "path": "src/kdna-reader-core/protected-read-host.mjs",
-      "bytes": 11385,
-      "sha256": "968ef82d406e70b405d2e2672e3be1054eadbf6d59af23425affb976232dfdd1"
+      "bytes": 12241,
+      "sha256": "0994315112658a1d15087876b77b4de2496df1d451214d9d4c644afa6088cbae"
     },
     {
       "path": "src/kdna-reader-core/read-view-model.mjs",
@@ -24,8 +24,8 @@
     },
     {
       "path": "src/kdna-reader-core/current-view-model.mjs",
-      "bytes": 54839,
-      "sha256": "e9e3c63c6248e659e9cd3fa1a2536adb3ac95b1b4610eca2c20d3aa30e03e3ff"
+      "bytes": 55768,
+      "sha256": "0f8e6f89bdcb36c2ca2741689eacd3b3f8c5b438d2df6c463817aeba8ee54a0f"
     },
     {
       "path": "src/kdna-reader-core/labels.mjs",
@@ -34,13 +34,13 @@
     },
     {
       "path": "src/kdna-reader-core/unlock-source.mjs",
-      "bytes": 576,
-      "sha256": "5cbb2744b5f76ce6069fc34ce726cdaa3382545c291f52f0bf69140afc404788"
+      "bytes": 695,
+      "sha256": "2d52134e8d508b3cda5951a019f69da26c1c418c5a246b18b003b62a878be00f"
     },
     {
       "path": "src/kdna-reader-core/unlock-adapter.mjs",
-      "bytes": 9268,
-      "sha256": "250399857a5517349c9105cf2c9d54765157f6fac3bb42006ba4142b9a3dfff2"
+      "bytes": 13446,
+      "sha256": "93ffca29433a07a5b11c2fa6f83a91cf03dff5c922ce971fb4a2ab2178846df7"
     },
     {
       "path": "src/kdna-reader-core/kdna-envelope-aead.mjs",
@@ -56,18 +56,18 @@
   "files": [
     {
       "path": "public-read.mjs",
-      "bytes": 1776963,
-      "sha256": "5aa28e6e7777e58b1833f2ea89f3995a09047f7ad8eeb4a3892965ddc6f71f23"
+      "bytes": 1883167,
+      "sha256": "8ebca4a75c33733d39a97b0be1753b3678b1a0b11c852b17b8879c3ccd500db3"
     },
     {
       "path": "public-read-protected.mjs",
-      "bytes": 1104257,
-      "sha256": "638069c94ee09bb722b468befbba0db7de0eac33098d938c15af2761cad796ae"
+      "bytes": 1116544,
+      "sha256": "a89193ef3932790d2a556df509b20d89b88bcdb8c96097e484fa724793a18d11"
     },
     {
       "path": "public-unlock.mjs",
-      "bytes": 59922,
-      "sha256": "eff6a3cdff1fa2126fef7c07e7b80c933cb91012529b09339e7631b1f1cdb339"
+      "bytes": 81405,
+      "sha256": "48970aeff5313ba5d064f8dd86e8304ff3252d529bc359f74c07d6037aa5f0e9"
     }
   ],
   "excludes": [
