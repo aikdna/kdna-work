@@ -204,10 +204,19 @@ else:
     historical_rows = None
     EVIDENCE["historical_archive_present"] = False
 measured = {row["model"]: row for row in coordinates["models"]}
-check("frozen measurement coordinates cover exactly the product tiers", set(measured) == {row.model for row in lt.TIERS})
+measured_tiers = [row for row in lt.TIERS if row.measured]
+unmeasured_tiers = [row for row in lt.TIERS if not row.measured]
+check(
+    "frozen measurement coordinates cover exactly the measured product tiers",
+    set(measured) == {row.model for row in measured_tiers},
+)
+check(
+    "unmeasured tier placeholders stay non-recommendable",
+    all(not row.recommendable for row in unmeasured_tiers),
+)
 EVIDENCE["measurement_limit"] = coordinates["limitation"]
 
-for row in lt.TIERS:
+for row in measured_tiers:
     frozen = measured[row.model]
     rec = setup.recommended_model(row.model)
     sources_ok = True
