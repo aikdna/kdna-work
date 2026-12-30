@@ -895,10 +895,14 @@ def test_created_asset_survives_cold_library_reopen(tmp_path):
 def test_non_empty_members_are_refused_by_the_current_cli_without_leftovers(tmp_path):
     """The mapping passes members through, but this CLI build refuses them.
 
-    0.43.2 returned SOURCE_CAPABILITY_UNAVAILABLE at the input stage for a
-    canonical member. The failure is recorded as a boundary, not hidden: no
-    output and no library entry remain. This test should be updated when the
-    fixed CLI admits attachment bytes.
+    0.43.2 returned ``status == "source_failed"`` with
+    ``SOURCE_CAPABILITY_UNAVAILABLE`` at the input stage for a canonical member;
+    0.49.0+ with RFC-0024 Tier-1 default compression rejects the same
+    capability-unavailable error with ``status == "rejected"`` and
+    ``KDNA_COMPRESSION_UNSUPPORTED`` (``core_rfc0024_capability_unavailable``).
+    In both cases the failure is recorded as a boundary, not hidden: no output
+    and no library entry remain. This test should be updated when the CLI admits
+    attachment bytes.
     """
     library = KdnaLibrary(tmp_path / "library")
     result = create_from_draft(
@@ -918,11 +922,19 @@ def test_non_empty_members_are_refused_by_the_current_cli_without_leftovers(tmp_
     )
     assert result["ok"] is False
     assert result["code"] == "KDNA_AUTHORING_CREATE_FAILED"
-    assert result["detail"]["create"]["status"] == "source_failed"
-    assert (
-        result["detail"]["create"]["result"]["diagnostic"]["code"]
-        == "SOURCE_CAPABILITY_UNAVAILABLE"
-    )
+    create_detail = result["detail"]["create"]
+    if create_detail["status"] == "source_failed":
+        assert (
+            create_detail["result"]["diagnostic"]["code"]
+            == "SOURCE_CAPABILITY_UNAVAILABLE"
+        )
+    else:
+        assert create_detail["status"] == "rejected"
+        assert create_detail["result"]["code"] == "KDNA_COMPRESSION_UNSUPPORTED"
+        assert (
+            create_detail["result"]["diagnostic"]["reason"]
+            == "core_rfc0024_capability_unavailable"
+        )
     assert not (tmp_path / "work" / "created.kdna").exists()
     assert library.assets() == []
 

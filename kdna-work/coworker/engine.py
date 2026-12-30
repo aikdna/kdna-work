@@ -4201,13 +4201,20 @@ class TurnEngine:
         margin = main_window - int(threshold_pct * main_window)
         template_reserve = 0
         if (model or self.model).startswith("ollama:"):
-            from .providers.matrix import ollama_output_reserve_for
+            from .providers.matrix import OLLAMA_OUTPUT_RESERVE, ollama_output_reserve_for
             from .providers.ollama_provider import OLLAMA_TEMPLATE_RESERVE, ollama_output_limit
+            from .tools.ollama_setup import model_param_profile
 
             target_ollama = model or self.model
             output = ollama_output_limit(target_ollama, settings, tools=tools)
             known_output = output is not None
-            reserve = max(margin, output or ollama_output_reserve_for(target_ollama))
+            profile = model_param_profile(target_ollama)
+            default_reserve = (
+                ollama_output_reserve_for(target_ollama)
+                if profile and profile.get("tier") == "forge"
+                else OLLAMA_OUTPUT_RESERVE
+            )
+            reserve = max(margin, output or default_reserve)
             template_reserve = OLLAMA_TEMPLATE_RESERVE
         else:
             explicit = [settings.get(key) for key in

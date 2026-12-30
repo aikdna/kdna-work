@@ -331,6 +331,10 @@ def test_hardware_tiered_num_ctx_and_forge_9b_guard(monkeypatch: pytest.MonkeyPa
     summary = lt.summary_for_ui(_hw(mem_total_bytes=16 * GIB))
     assert any(r["model"] == "aikdna-forge:9b" and r["measured"] is False for r in summary["forge_tier"])
 
+    # 7 GiB constrained hosts keep the baseline 12,288 Ollama context budget floor
+    assert matrix.context_budget_for("ollama:qwen3:0.6b", hardware=_hw(mem_total_bytes=7 * GIB)) == 12_288
+    assert matrix.context_budget_for("ollama:aikdna-forge:9b", hardware=_hw(mem_total_bytes=7 * GIB)) == 12_288
+
     # 16 GiB Apple Silicon unlocks 16,384 for aikdna-forge:9b (both context_budget_for & GUI fill meter)
     monkeypatch.setattr(lt, "probe_hardware", lambda: _hw(mem_total_bytes=16 * GIB))
     matrix._reset_hardware_cache_for_tests()
