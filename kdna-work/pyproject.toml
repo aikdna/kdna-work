@@ -13,7 +13,7 @@ dependencies = [
     "anthropic>=0.40",  # native Claude Messages API provider
     "google-genai>=3.9.0",  # native Gemini provider
     "google-auth>=2.23",  # Vertex credentials (service account / ADC / MaaS bearer)
-    "textual>=1.0",
+    "textual>=8.2.8",
     "fastapi>=0.110",
     "uvicorn[standard]>=0.27",
     "docstring_parser",
