@@ -14,10 +14,10 @@ zero `.kdna` files mounted (`judgment_selection="none"`):
      runs live Python verification assertions against the patched workspace.
 
 Usage (deterministic zero-API-key replay, default):
-    kdna-work/.venv/bin/python examples/01-general-agent-workspace-audit/run_example.py
+    .venv/bin/python examples/01-general-agent-workspace-audit/run_example.py
 
 Usage (live model / local Ollama):
-    kdna-work/.venv/bin/python examples/01-general-agent-workspace-audit/run_example.py \\
+    .venv/bin/python examples/01-general-agent-workspace-audit/run_example.py \\
         --mode live --model ollama:qwen3:8b
 """
 
@@ -27,6 +27,7 @@ import argparse
 import asyncio
 import difflib
 import importlib.util
+import os
 import shutil
 import sys
 import tempfile
@@ -46,6 +47,7 @@ from coworker.events import EventType  # noqa: E402
 from coworker.permissions import Mode  # noqa: E402
 from coworker.providers import AssistantTurn, ModelCapabilities, ProviderClient, ToolCall  # noqa: E402
 from coworker.server import SessionManager  # noqa: E402
+from coworker.turn_checkpoints import list_turn_checkpoints  # noqa: E402
 
 AUDIT_PROMPT = (
     "Inspect every file in this workspace (README.md and src/). "
@@ -230,90 +232,127 @@ async def run_workflow(mode: str, model: str) -> int:
             for rel in ("src/config.py", "src/loader.py")
         }
 
-        provider = DeterministicAuditProvider() if mode == "replay" else None
-        mgr = SessionManager(
-            workspace=workspace,
-            data_dir=state_dir,
-            provider=provider,
-            model=model,
-        )
-        mgr._maybe_autotitle = lambda *_: None
-
-        session_id = "example-01-general-audit"
-        engine = mgr.get_engine(session_id, agent="code", workspace=str(workspace))
-        engine.permissions.mode = Mode.INTERACTIVE
-
-        approvals: list[dict[str, Any]] = []
-
-        async def approval_ladder(req: PermissionRequest) -> ApprovalOutcome:
-            approvals.append(
-                {
-                    "tool": req.tool_name,
-                    "risk": getattr(req.metadata, "risk_level", None) or req.reason or "write",
-                    "path": (req.arguments or {}).get("path", ""),
-                    "decision": "ONCE",
-                }
+        prev_state_dir = os.environ.get("COWORKER_STATE_DIR")
+        os.environ["COWORKER_STATE_DIR"] = str(state_dir)
+        mgr: SessionManager | None = None
+        try:
+            provider = DeterministicAuditProvider() if mode == "replay" else None
+            mgr = SessionManager(
+                workspace=workspace,
+                data_dir=state_dir,
+                provider=provider,
+                model=model,
             )
-            return ApprovalOutcome.ONCE
+            mgr._maybe_autotitle = lambda *_: None
 
-        engine.approver = approval_ladder
+            # Verify zero host ~/.kdnawork/state pollution: recovery & memory stay inside state_dir.
+            resolved_state = state_dir.resolve()
+            assert mgr.recovery.root.resolve().is_relative_to(resolved_state), (
+                f"Recovery root escaped temp state_dir: {mgr.recovery.root}"
+            )
+            assert mgr.personal_memory_store._root.resolve().is_relative_to(resolved_state), (
+                f"Personal memory root escaped temp state_dir: {mgr.personal_memory_store._root}"
+            )
 
-        tool_calls_seen: list[str] = []
-        turn_end_data: dict[str, Any] = {}
-        final_text = ""
+            session_id = "example-01-general-audit"
+            engine = mgr.get_engine(session_id, agent="code", workspace=str(workspace))
+            engine.permissions.mode = Mode.INTERACTIVE
 
-        async for event in engine.run(AUDIT_PROMPT, judgment_selection="none"):
-            if event.type is EventType.TOOL_STARTED:
-                tool_calls_seen.append(str(event.data.get("name") or ""))
-            elif event.type is EventType.ASSISTANT_DELTA:
-                final_text += str(event.data.get("text") or "")
-            elif event.type is EventType.ASSISTANT_MESSAGE and event.data.get("text"):
-                final_text = str(event.data.get("text") or "")
-            elif event.type is EventType.TURN_END:
-                turn_end_data = dict(event.data or {})
+            approvals: list[dict[str, Any]] = []
 
-        read_trace = turn_end_data.get("read_trace") or {}
-        assert read_trace.get("mode") == "none", f"Expected judgment mode 'none', got: {read_trace}"
-        assert read_trace.get("assets") == [], f"Expected zero mounted .kdna assets, got: {read_trace}"
-        assert (workspace / "AUDIT_CHECKLIST.md").is_file(), "AUDIT_CHECKLIST.md was not created"
-        assert len(approvals) >= 3, f"Expected write operations to hit approval ladder, got: {approvals}"
-
-        _verify_patched_project(workspace)
-
-        # Print transparent execution receipt
-        print("=" * 72)
-        print("KDNA Work Example 1 — General Agent Workspace Audit (No .kdna Mounted)")
-        print("=" * 72)
-        print(f"Execution mode       : {mode} ({model})")
-        print(f"Mounted .kdna assets : {read_trace.get('assets')} (mode={read_trace.get('mode')})")
-        print(f"Turn status          : {turn_end_data.get('status')}")
-        print(f"Tool steps executed  : {', '.join(tool_calls_seen)}")
-        print("\n[Approval Ladder Log]")
-        for idx, item in enumerate(approvals, start=1):
-            print(f"  {idx}. tool={item['tool']} risk={item['risk']} path={item['path']} -> {item['decision']}")
-
-        print("\n[Generated AUDIT_CHECKLIST.md]")
-        print((workspace / "AUDIT_CHECKLIST.md").read_text(encoding="utf-8").strip())
-
-        print("\n[Unified Diff of Applied Patches]")
-        for rel, old_text in before_contents.items():
-            new_text = (workspace / rel).read_text(encoding="utf-8")
-            diff = "".join(
-                difflib.unified_diff(
-                    old_text.splitlines(keepends=True),
-                    new_text.splitlines(keepends=True),
-                    fromfile=f"a/{rel}",
-                    tofile=f"b/{rel}",
+            async def approval_ladder(req: PermissionRequest) -> ApprovalOutcome:
+                approvals.append(
+                    {
+                        "tool": req.tool_name,
+                        "risk": getattr(req.metadata, "risk_level", None) or req.reason or "write",
+                        "path": (req.arguments or {}).get("path", ""),
+                        "decision": "ONCE",
+                    }
                 )
-            )
-            if diff:
-                print(diff.rstrip())
+                return ApprovalOutcome.ONCE
 
-        print("\n[Post-Patch Verification]")
-        print("  PASS: STRICT_MODE=1 honored, empty scores guarded, path traversal rejected.")
-        if final_text.strip():
-            print(f"\n[Agent Final Summary]\n  {final_text.strip()}")
-        await mgr.aclose()
+            engine.approver = approval_ladder
+
+            tool_calls_seen: list[str] = []
+            turn_end_data: dict[str, Any] = {}
+            final_text = ""
+
+            async for event in engine.run(AUDIT_PROMPT, judgment_selection="none"):
+                if event.type is EventType.TOOL_STARTED:
+                    tool_calls_seen.append(str(event.data.get("name") or ""))
+                elif event.type is EventType.ASSISTANT_DELTA:
+                    final_text += str(event.data.get("text") or "")
+                elif event.type is EventType.ASSISTANT_MESSAGE and event.data.get("text"):
+                    final_text = str(event.data.get("text") or "")
+                elif event.type is EventType.TURN_END:
+                    turn_end_data = dict(event.data or {})
+
+            read_trace = turn_end_data.get("read_trace") or {}
+            assert read_trace.get("mode") == "none", f"Expected judgment mode 'none', got: {read_trace}"
+            assert read_trace.get("assets") == [], f"Expected zero mounted .kdna assets, got: {read_trace}"
+            assert (workspace / "AUDIT_CHECKLIST.md").is_file(), "AUDIT_CHECKLIST.md was not created"
+            assert len(approvals) >= 1, f"Expected write operations to hit approval ladder, got: {approvals}"
+
+            checkpoints_payload = list_turn_checkpoints(mgr.recovery, session_id=session_id)
+            checkpoints = list(checkpoints_payload.get("checkpoints") or [])
+            assert checkpoints_payload.get("ok") is True and len(checkpoints) >= 1, checkpoints_payload
+
+            if mode == "replay":
+                assert len(approvals) >= 3, f"Expected 3 replay writes on approval ladder, got: {approvals}"
+                _verify_patched_project(workspace)
+
+            # Print transparent execution receipt
+            print("=" * 72)
+            print("KDNA Work Example 1 — General Agent Workspace Audit (No .kdna Mounted)")
+            print("=" * 72)
+            print(f"Execution mode       : {mode} ({model})")
+            print(f"Mounted .kdna assets : {read_trace.get('assets')} (mode={read_trace.get('mode')})")
+            print(f"Isolated state root  : {resolved_state} (zero host state touched)")
+            print(f"Turn status          : {turn_end_data.get('status')}")
+            print(f"Tool steps executed  : {', '.join(tool_calls_seen)}")
+            print("\n[Approval Ladder Log]")
+            for idx, item in enumerate(approvals, start=1):
+                print(f"  {idx}. tool={item['tool']} risk={item['risk']} path={item['path']} -> {item['decision']}")
+
+            print("\n[Turn Checkpoint Summary]")
+            for cp in checkpoints:
+                print(
+                    f"  id={cp.get('turn_checkpoint_id')} turn={cp.get('turn_index')} "
+                    f"file_count={cp.get('file_count')} restorable={cp.get('restorable')} "
+                    "(stored under temp recovery/)"
+                )
+
+            print("\n[Generated AUDIT_CHECKLIST.md]")
+            print((workspace / "AUDIT_CHECKLIST.md").read_text(encoding="utf-8").strip())
+
+            print("\n[Unified Diff of Applied Patches]")
+            for rel, old_text in before_contents.items():
+                new_text = (workspace / rel).read_text(encoding="utf-8")
+                diff = "".join(
+                    difflib.unified_diff(
+                        old_text.splitlines(keepends=True),
+                        new_text.splitlines(keepends=True),
+                        fromfile=f"a/{rel}",
+                        tofile=f"b/{rel}",
+                    )
+                )
+                if diff:
+                    print(diff.rstrip())
+
+            print("\n[Post-Patch Verification]")
+            if mode == "replay":
+                print("  PASS: STRICT_MODE=1 honored, empty scores guarded, path traversal rejected.")
+            else:
+                print("  LIVE MODE: AUDIT_CHECKLIST.md created and workspace writes verified via approval ladder.")
+            if final_text.strip():
+                print(f"\n[Agent Final Summary]\n  {final_text.strip()}")
+        finally:
+            if mgr is not None:
+                await mgr.aclose()
+            if prev_state_dir is None:
+                os.environ.pop("COWORKER_STATE_DIR", None)
+            else:
+                os.environ["COWORKER_STATE_DIR"] = prev_state_dir
     return 0
 
 

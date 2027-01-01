@@ -1737,6 +1737,7 @@ def register_library_routes(app, manager) -> None:
 
     # ------------------------------------------------------------------ #
     # GET /v1/library/facets?facet=domain|time|frequency|source|soul
+    # (Legacy compat: `soul` facet kept read-only for pre-0.3.1 library indexes.)
     # ------------------------------------------------------------------ #
     @app.get("/v1/library/facets")
     def library_facets(facet: str = "") -> dict[str, Any]:
