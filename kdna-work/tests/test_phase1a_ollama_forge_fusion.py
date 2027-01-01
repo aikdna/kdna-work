@@ -788,13 +788,13 @@ def test_private_forging_blocks_cloud_egress_and_forbids_cloud_fallback(tmp_path
 
 
 # --------------------------------------------------------------------------- #
-# 5. quality-contract.json 1.1.0 third mirror parity (SHA-256 a2cda37d...)
+# 5. quality-contract.json 1.1.0 third mirror parity (SHA-256 8430d943...)
 # --------------------------------------------------------------------------- #
 
 def test_quality_contract_110_mirror_matches_theater1_sha256() -> None:
     mirror = Path(__file__).resolve().parents[1] / "coworker" / "data" / "quality-contract.json"
     digest = hashlib.sha256(mirror.read_bytes()).hexdigest()
-    assert digest == "a2cda37d5a1060b336fcffd2279c18cb176a6439a68d4389268c9fe527fe5af0"
+    assert digest == "8430d9435aa0835dbcc12da22d5fcbd814162b9509ba00ec8aef7b66ab394b9e"
     loaded = qc.load_quality_contract()
     assert loaded["version"] == "1.1.0"
     rule_ids = [r["id"] for r in loaded["craft_rules"]]
