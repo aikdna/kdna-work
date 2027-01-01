@@ -169,11 +169,11 @@ def test_highest_question_form_positives_and_clean_passes() -> None:
 
 
 def test_when_routing_diagnostics_truncated_trigger_and_duplicate_prefix() -> None:
-    # 1. clip_when_cue respects <= 12 weighted units
+    # 1. clip_when_cue respects <= 12 weighted units (0.5 per CJK char == 24 CJK chars)
     assert qc.clip_when_cue("生产回滚与资金对账异常时") == "生产回滚与资金对账异常时"
     clipped = qc.clip_when_cue("在日常团队协作和跨部门评审推进中，一旦遇到生产回滚或资金对账异常")
     assert clipped.endswith("…")
-    assert qc.weighted_focus_units(clipped) <= 12
+    assert qc.catalog_when_weighted_units(clipped) <= 12
     assert qc.clip_when_cue("相同内容？", focus="相同内容？") == ""
 
     # 2. KDNA_CRAFT_WHEN_TRUNCATED_TRIGGER (ZH + EN positive)
@@ -182,7 +182,7 @@ def test_when_routing_diagnostics_truncated_trigger_and_duplicate_prefix() -> No
             {
                 "id": "j:zh-trunc",
                 "focus": "线上遇到异常怎么处置？",
-                "applies_when": "在日常团队协作和跨部门项目沟通中，一旦触发生产回滚或资金对账异常",
+                "applies_when": "在日常团队协作、周会同步和跨部门常规项目沟通推进中，一旦触发生产回滚或资金对账异常",
             },
             {
                 "id": "j:en-trunc",
@@ -1106,7 +1106,7 @@ def test_audit_p1_p2_quality_contract_lint_core_parity_and_defensive_inputs() ->
             {
                 "id": "j:zh-nouns",
                 "focus": "配置如何防护？",
-                "applies_when": "在日常团队协作和跨部门项目联调过程中，涉及文件和备份与证据",
+                "applies_when": "在日常团队协作、周会同步和跨部门项目联调常规推进过程中，涉及文件和备份与证据",
             }
         ]
     )
@@ -1202,4 +1202,29 @@ def test_audit_p1_p2_quality_contract_lint_core_parity_and_defensive_inputs() ->
     assert qc.extract_when_weighted_units(123) == {"raw": "", "units": []}
     assert qc.evaluate_when_routing_diagnostics([{"id": "j:1", "focus": "Why?", "when": 123}]) == []
     assert qc.check_asset_craft(None)["status"] == "clean"
+
+    # 0.49.1 parity: CJK 0.5 when weight + quoted 的的不休 pun + natural Chinese 核实/严禁/用户 precision
+    assert qc.catalog_when_weighted_units("高压交谈现场需要收束杂乱思绪、事前准备时使用。") == 10.5
+    assert qc.clip_when_cue("高压交谈现场需要收束杂乱思绪、事前准备时使用。") == "高压交谈现场需要收束杂乱思绪、事前准备时使用。"
+    clean_interpersonal = {
+        "title": "日常沟通指南",
+        "domain": "人际沟通",
+        "language": "zh",
+        "judgments": [
+            {
+                "id": "j:natural",
+                "focus": "陌生对话中不确定对方身份或事实时如何把握分寸？",
+                "statement": "单凭对话无法核实身份，也不把未经核实的猜测当成定论；拆掉“的的不休”的译文腔。",
+                "applies_when": "面对线索不足、尚需核实客观事实的沟通场景时",
+                "boundaries": "真实对话中不要动辄把身边亲友称为「用户」或甩出「严禁」之类的冷硬官话。",
+            }
+        ],
+    }
+    clean_res = qc.check_asset_craft(clean_interpersonal)
+    assert clean_res["error_count"] == 0, clean_res["errors"]
+    clean_reasons = {w.get("reason") for w in clean_res["warnings"]}
+    assert "domain_register_jargon_heshi" not in clean_reasons
+    assert "domain_register_jargon_yanjin" not in clean_reasons
+    assert "domain_register_jargon_yonghu" not in clean_reasons
+
 

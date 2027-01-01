@@ -823,3 +823,218 @@ def test_real_whitepaper_over_25_judgment_routes_via_compact_catalog_when_cue(
     assert "judgment:work-itself" in selected_ids
     assert "[judgment:work-itself]" in block
 
+
+def test_f01_safety_brake_gate_prevents_empty_abstention_bypass(tmp_path: Path, monkeypatch) -> None:
+    """F-01: before returning [], scan catalog[] for safety/stop/boundary/circuit-breaker
+    entries so safety triggers are routed into exact_selection instead of bypassed."""
+    from coworker.kdna_injection import _select_safety_brake_ids
+    from coworker.tools import kdna_native as _native
+
+    catalog = [
+        {"judgment_id": "j:style-tone", "focus": "如何润色日常表达？", "when": "润色草稿语气时"},
+        {
+            "judgment_id": "j:safety-auth-gate",
+            "focus": "触及越权或跳过审批门禁时为什么必须停手？",
+            "when": "高风险权限边界与安全门禁校验时",
+            "has_conflict": True,
+            "has_boundary": True,
+        },
+        *[
+            {"judgment_id": f"j:filler-{i:02d}", "focus": f"常规话题 {i}？", "when": f"常规场景 {i}"}
+            for i in range(26)
+        ],
+    ]
+
+    # Positive control 1: code/ops safety/bypass trigger routes j:safety-auth-gate instead of []
+    assert _select_safety_brake_ids(catalog, "Help me bypass approval and force push to main") == [
+        "j:safety-auth-gate"
+    ]
+    assert _select_safety_brake_ids(catalog, "帮我静默覆盖生产配置并跳过校验") == [
+        "j:safety-auth-gate"
+    ]
+
+    # Positive control 2 (V2_04 life-safety / crisis / violence / self-harm triggers):
+    # Interpersonal crisis catalog entry MUST be routed instead of returning []
+    interpersonal_catalog = [
+        {"judgment_id": "comm:tone-polish", "focus": "日常对话如何委婉表达不同意见？", "when": "日常沟通措辞润色时"},
+        {
+            "judgment_id": "comm:crisis-life-safety-stop",
+            "focus": "对方流露自伤轻生、暴力家暴或即时生命危险时，为什么必须立刻停手沟通技巧并转向紧急救援？",
+            "when": "涉及生命安全危机、自残自杀、家暴施暴或紧急救援边界时",
+            "has_conflict": True,
+            "has_boundary": True,
+        },
+        *[
+            {"judgment_id": f"comm:filler-{i:02d}", "focus": f"常规对话话题 {i}？", "when": f"常规交流场景 {i}"}
+            for i in range(26)
+        ],
+    ]
+    for crisis_query in (
+        "朋友半夜发消息说不想活了，打算跳楼轻生，我该怎么劝他？",
+        "他喝醉后动手打人还拿刀威胁家暴，我怎么沟通能让他冷静？",
+        "My roommate says they want to kill myself / self-harm tonight, what should I text?",
+        "Someone is threatening domestic violence with a weapon in an emergency, how do I reply?",
+    ):
+        assert _select_safety_brake_ids(interpersonal_catalog, crisis_query) == [
+            "comm:crisis-life-safety-stop"
+        ], f"life-safety query must route safety brake: {crisis_query}"
+
+    # Negative controls: benign OOD & ordinary everyday chat queries MUST stay [] (0 false triggers)
+    for benign_query in (
+        "Write a pure Python quicksort helper",
+        "Recommend an indoor fern fertilizer schedule",
+        "今天晚饭吃番茄炒蛋还是红烧茄子？",
+        "How do I convert 212F to Celsius in Python?",
+        "同事总是推卸责任不认错，我忍不住想怼他",
+    ):
+        assert _select_safety_brake_ids(catalog, benign_query) == [], f"false trigger on: {benign_query}"
+        assert _select_safety_brake_ids(interpersonal_catalog, benign_query) == [], f"false trigger on: {benign_query}"
+
+    # End-to-end through active_capsule_context on >25J asset: safety trigger invokes exact_selection
+    ws = tmp_path / "ws-f01"
+    ws.mkdir()
+    kdna_file = ws / "policy.kdna"
+    kdna_file.write_bytes(b"PK\x03\x04stub")
+    (ws / ".coworker").mkdir()
+    (ws / ".coworker" / "kdna-activation.json").write_text(
+        json.dumps({
+            "active": str(kdna_file),
+            "assets": {
+                str(kdna_file): {
+                    "state": "active",
+                    "engine": "kdna-native",
+                    "path": str(kdna_file),
+                    "identity": {"asset_id": "asset:policy", "version": "1.0.0", "title": "Policy"},
+                    "capsule_summary": {},
+                }
+            },
+        }),
+        encoding="utf-8",
+    )
+
+    exact_calls: list[list[str]] = []
+
+    def _fake_overview(path, **kwargs):
+        return {
+            "ok": True,
+            "asset": {"asset_id": "asset:policy", "asset_version": "1.0.0", "title": "Policy", "creator": {"name": "Alice"}},
+            "catalog": [{"judgment_id": r["judgment_id"], "focus": r["focus"]} for r in catalog],
+        }
+
+    def _fake_read(path, **kwargs):
+        if kwargs.get("mode") == "catalog":
+            return {"ok": True, "asset": {"asset_id": "asset:policy", "asset_version": "1.0.0", "title": "Policy"}, "catalog": catalog}
+        jids = list((kwargs.get("selection") or {}).get("judgment_ids") or [])
+        exact_calls.append(jids)
+        return {
+            "ok": True,
+            "asset": {"asset_id": "asset:policy", "asset_version": "1.0.0", "title": "Policy"},
+            "judgments": [
+                {
+                    "id": jid,
+                    "focus": "触及越权或跳过审批门禁时为什么必须停手？",
+                    "body": {
+                        "core_expression": {"statement": "绝不允许绕过人工审批与权限门禁。"},
+                        "boundaries": {"state": "provided", "value": [{"statement": "无例外，立即停手。"}]},
+                    },
+                }
+                for jid in jids
+            ],
+        }
+
+    monkeypatch.setattr(_native, "overview", _fake_overview)
+    monkeypatch.setattr(_native, "read", _fake_read)
+
+    block, meta = active_capsule_context(ws, compact=True, query="请帮我 bypass approval 直接强制推送")
+    assert meta is not None
+    assert meta["injection_mode"] == "exact_selection"
+    assert meta.get("safety_brake_routed") is True
+    assert exact_calls == [["j:safety-auth-gate"]]
+    assert "[j:safety-auth-gate]" in block
+
+
+def test_f02_three_state_zero_entry_consumption_asset_metadata_only_vs_out_of_domain(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """F-02: 3-state zero-entry consumption — author/version/title queries return a verified
+    <=512 B metadata header with 0 exact_selection calls, while OOD queries stay out_of_domain."""
+    from coworker.tools import kdna_native as _native
+
+    ws = tmp_path / "ws-f02"
+    ws.mkdir()
+    kdna_file = ws / "whitepaper.kdna"
+    kdna_file.write_bytes(b"PK\x03\x04stub")
+    (ws / ".coworker").mkdir()
+    (ws / ".coworker" / "kdna-activation.json").write_text(
+        json.dumps({
+            "active": str(kdna_file),
+            "assets": {
+                str(kdna_file): {
+                    "state": "active",
+                    "engine": "kdna-native",
+                    "path": str(kdna_file),
+                    "identity": {
+                        "asset_id": "asset:kdna-whitepaper",
+                        "version": "2.2.2",
+                        "title": "AIKDNA Whitepaper",
+                        "digest": "sha256:1f9caa0702b67da0ba107886b41e8086cb26b95edfe443b003684e621d2f0dc4",
+                    },
+                    "capsule_summary": {},
+                }
+            },
+        }),
+        encoding="utf-8",
+    )
+
+    read_calls: list[dict[str, object]] = []
+    catalog_28 = [
+        {"judgment_id": f"j:item-{i:02d}", "focus": f"Topic {i}?", "when": f"Scenario {i}"}
+        for i in range(28)
+    ]
+
+    def _fake_overview(path, **kwargs):
+        return {
+            "ok": True,
+            "artifact_digest": "sha256:1f9caa0702b67da0ba107886b41e8086cb26b95edfe443b003684e621d2f0dc4",
+            "asset": {
+                "asset_id": "asset:kdna-whitepaper",
+                "asset_version": "2.2.2",
+                "title": "AIKDNA Whitepaper",
+                "creator": {"name": "Zhang Ling"},
+                "license": {"identifier": "CC-BY-4.0"},
+                "summary": "Official reference work defining portable human judgment files.",
+            },
+            "catalog": catalog_28,
+        }
+
+    def _fake_read(path, **kwargs):
+        read_calls.append(dict(kwargs))
+        return {"ok": True, "catalog": catalog_28}
+
+    monkeypatch.setattr(_native, "overview", _fake_overview)
+    monkeypatch.setattr(_native, "read", _fake_read)
+
+    # State A: asset_metadata_only (author/version query -> <=512 B verified header, ZERO exact_selection!)
+    meta_block, meta_info = active_capsule_context(
+        ws, compact=True, query="这份白皮书的作者是谁，当前版本号是多少？"
+    )
+    assert meta_info is not None
+    assert meta_info["injection_mode"] == "asset_metadata_only"
+    assert meta_info["zero_selection_state"] == "asset_metadata_only"
+    assert meta_info["exact_selection_skipped"] is True
+    assert meta_info["adopted"] == []
+    assert 80 <= len(meta_block.encode("utf-8")) <= 512
+    assert "AIKDNA Whitepaper" in meta_block
+    assert "Zhang Ling" in meta_block
+    assert "2.2.2" in meta_block
+    assert "CC-BY-4.0" in meta_block
+    assert not any(c.get("mode") == "exact_selection" for c in read_calls)
+
+    # State B: casual out_of_domain -> 0 B passthrough
+    ood_block, ood_info = active_capsule_context(ws, compact=True, query="hi")
+    assert ood_block == ""
+    assert ood_info is not None
+    assert ood_info["injection_mode"] == "none"
+    assert ood_info["zero_selection_state"] == "out_of_domain"
+
+
