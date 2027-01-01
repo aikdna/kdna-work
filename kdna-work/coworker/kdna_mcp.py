@@ -256,11 +256,11 @@ def preset_snippet(
 
 # The published file-bound MCP server is configured through Work's generic MCP entry.
 MCP_NPM_PACKAGE = "@aikdna/kdna-mcp-server"
-# Default file-bound MCP template pin tracks 0.10.0 (slimmed 4-tool surface:
+# Default file-bound MCP template pin tracks 0.11.0 (slimmed 4-tool surface:
 # kdna.catalog, kdna.read, kdna.diff, kdna.propose). _is_asset_server() and
-# _ACCEPTED_ASSET_TOOL_SETS accept 0.9.2–0.9.4 and 0.10.x alongside older
+# _ACCEPTED_ASSET_TOOL_SETS accept 0.9.2–0.9.4, 0.10.x, and 0.11.x alongside older
 # 0.9.0/0.9.1 (13-tool) and 0.8.x (7/8/10-tool) releases.
-ASSET_MCP_VERSION = "0.10.3"
+ASSET_MCP_VERSION = "0.11.0"
 
 # Env var a user can set to point at a local kdna-skills checkout's server bin.
 ENV_SERVER_BIN = "KDNA_MCP_SERVER_BIN"
@@ -308,7 +308,7 @@ def _is_asset_server(entry: Path) -> bool:
     if not isinstance(package, dict) or package.get("name") != MCP_NPM_PACKAGE:
         return False
     version = package.get("version", "")
-    return isinstance(version, str) and version.startswith(("0.8.", "0.9.", "0.10."))
+    return isinstance(version, str) and version.startswith(("0.8.", "0.9.", "0.10.", "0.11."))
 
 
 def _cli_version() -> Optional[str]:

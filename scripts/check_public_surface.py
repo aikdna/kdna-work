@@ -242,6 +242,73 @@ SECRET_MASK_TEST_ALLOWLIST = {
 
 SELF_HOSTED_WORKFLOW_RE = re.compile(r"^\s*runs-on\s*:.*self-hosted", re.IGNORECASE | re.MULTILINE)
 
+# Public-facing documentation anti-jargon firewall (uses piecewise / escaped patterns
+# so this public script never carries raw internal slogans verbatim).
+PUBLIC_DOC_PATH_RE = re.compile(
+    r"(?:^(?:README(?:\.[A-Za-z-]+)?|OPEN_CORE|CHANGELOG)\.md$|^(?:docs|examples)/.+\.md$)",
+    re.IGNORECASE,
+)
+
+PUBLIC_DOC_JARGON_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("internal_req_id", re.compile(r"\bF-" + r"(?:0[1-9]|1[0-9])\b")),
+    ("internal_redline_id", re.compile(r"\bRL-" + r"(?:0[1-9]|1[0-9])[A-Za-z]?\b|POLISHING_" + r"RL09_PUBLIC_CLAIM_FORBIDDEN")),
+    ("internal_track_id", re.compile(r"\bTrack\s+" + r"[AB]\b")),
+    ("internal_phase_wave", re.compile(r"\b(?:Phase\s+\d" + r"[A-Za-z]?(?:\s+R\d+)?|Wave\s+\d[A-Za-z]?)\b")),
+    ("internal_route_plan", re.compile(r"\bRoute\s+" + r"1\b|\bplan-" + r"a\b", re.IGNORECASE)),
+    ("internal_batch_code", re.compile(r"\b(?:U1-" + r"[1-9]|Option\s+C\+|KT-0\d+|K22|K05)\b")),
+    ("internal_five_never", re.compile("\u4e94\u7edd" + "\u4e0d\u78b0")),
+    ("internal_default_gated", re.compile("\u9ed8\u8ba4" + "\u95e8\u63a7")),
+    ("internal_22_module", re.compile(r"22\s*(?:\u4e2a|\u9879)?\u6a21" + r"\u5757|\b22-mod" + r"ule\b", re.IGNORECASE)),
+    ("internal_four_arm", re.compile("\u6e05\u6d01\u56db" + "\u81c2|\u56db\u81c2\u8bc4\u6d4b|\\bArm\\s+D\\b")),
+    ("internal_heartbeat", re.compile("\u540e\u53f0\u4fdd\u6d3b|\u4e91\u7aef\u5fc3\u8df3|cloud\\s+heart" + "beat", re.IGNORECASE)),
+    ("internal_boundary_surgery", re.compile("\u8fb9\u754c\u6536\u675f|\u5f52\u4f4d\u4e0a\u6e38|Boundary\\s+Conver" + "gence|never\\s+silently,\\s+and\\s+with\\s+zero\\s+contradiction", re.IGNORECASE)),
+    ("internal_allowlist_public", re.compile(r"[89]-Repo\s+Allow" + r"list|[89]\s*\u4ed3\u516c\u5f00\u767d\u540d\u5355|\u516c\u5f00\u767d\u540d\u5355|public\s+allow" + r"list|repo(?:sitory)?\s+allow" + r"list", re.IGNORECASE)),
+    ("banned_byok_pitch", re.compile(r"\bBYO-?" + r"LLM\b|\bBYO" + r"K\b", re.IGNORECASE)),
+    ("banned_freeware", re.compile(r"\bfree" + r"ware\b", re.IGNORECASE)),
+    ("defensive_without_kdna", re.compile("\u4e0d\u6302\\s*`?\\.kdna`?\\s*\u4e5f|even\\s+without\\s+a\\s+`?\\.kdna`?", re.IGNORECASE)),
+    ("internal_views_card", re.compile(r"Views\s*\u770b\u6cd5\u5361\u7247|No\s+`?Views`?\s+opinion\s+car" + r"ds", re.IGNORECASE)),
+    ("banned_consequences", re.compile("\u627f\u62c5" + "\u540e\u679c")),
+    ("retired_three_words", re.compile(r"thinking,\s*judgment,\s*and\s*tas" + r"te|\u601d\u8003\u3001\u5224\u65ad\u4e0e\u54c1\u5473", re.IGNORECASE)),
+    ("internal_release_excuse", re.compile(r"no\s+API\s+token(?:\s+provisioned)?|removed\s+jar" + r"gon|Stranger-Run" + r"nable", re.IGNORECASE)),
+    ("internal_cost_fixture", re.compile(r"\$0\s*(?:R2\s*egress|\u7eaf\u9759\u6001)|\u5408\u6210\u8bc1\u636e|\u81ea\u52a8\u5316\u516c\u5f00\u9762\u8131\u654f|\u5e72\u771f\u6d3b", re.IGNORECASE)),
+)
+
+
+def scan_public_doc_jargon(rel_path: str, text: str) -> list[str]:
+    norm = rel_path.rsplit("!/", 1)[-1].removeprefix("./")
+    if not PUBLIC_DOC_PATH_RE.match(norm):
+        return []
+    findings: list[str] = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        for rule_id, pattern in PUBLIC_DOC_JARGON_RULES:
+            m = pattern.search(line)
+            if m:
+                findings.append(
+                    f"{rel_path}:{lineno}: [public_doc_jargon:{rule_id}] prohibited public-surface wording ({m.group(0)!r})"
+                )
+    return findings
+
+
+def run_self_test() -> int:
+    cases = [
+        ("internal req/redline/track/phase/wave", "README.md", "F-" + "01 RL-" + "09 Track " + "B Phase " + "1A Wave " + "3", True),
+        ("internal route/plan/byok/freeware/heartbeat", "README.md", "Route " + "1 plan-" + "a BYO-" + "LLM free" + "ware cloud heart" + "beat", True),
+        ("internal surgery/defensive/views/three-words", "OPEN_CORE.md", "Boundary Conver" + "gence even without a .kdna No Views opinion car" + "ds thinking, judgment, and tas" + "te", True),
+        ("internal zh slogans", "README.zh-CN.md", "\u4e94\u7edd\u4e0d\u78b0 \u9ed8\u8ba4\u95e8\u63a7 22 \u6a21\u5757 \u6e05\u6d01\u56db\u81c2 \u540e\u53f0\u4fdd\u6d3b \u8fb9\u754c\u6536\u675f \u5f52\u4f4d\u4e0a\u6e38 \u4e0d\u6302 .kdna \u4e5f \u627f\u62c5\u540e\u679c", True),
+        ("internal allowlist & release excuse", "CHANGELOG.md", "8-" + "Repo Allow" + "list no API token provisioned", True),
+        ("clean public README baseline", "README.md", "KDNA Work is an open-source desktop AI Agent workbench that runs locally on your machine and supports .kdna files.", False),
+    ]
+    failed = 0
+    for name, path_label, sample, expect_fail in cases:
+        hits = scan_public_doc_jargon(path_label, sample)
+        got_fail = len(hits) > 0
+        if got_fail != expect_fail:
+            print(f"SELF-TEST FAIL: {name}: expected fail={expect_fail}, got fail={got_fail} ({hits})", file=sys.stderr)
+            failed += 1
+        else:
+            print(f"SELF-TEST PASS: {name} ({'caught ' + str(len(hits)) + ' hits' if expect_fail else 'clean'})")
+    return 1 if failed else 0
+
 # Unbounded quantifier matches long runs as ONE token so `len > 160` skips them in O(1).
 SUPER_TOKEN_BYTES_RE = re.compile(rb"[A-Za-z0-9_.@/-]{4,}")
 SUPER_TOKEN_RE = re.compile(r"[A-Za-z0-9_.@/-]{4,}")
@@ -350,6 +417,8 @@ def scan_text(rel_path: str, text: str, raw: bytes | None = None) -> list[str]:
         if cat:
             bad_tokens[tok.lower()] = cat
 
+    doc_jargon_findings = scan_public_doc_jargon(rel_path, text)
+
     if not (
         has_local_path
         or has_pass_priv
@@ -358,10 +427,11 @@ def scan_text(rel_path: str, text: str, raw: bytes | None = None) -> list[str]:
         or has_secret
         or has_self_hosted
         or bad_tokens
+        or doc_jargon_findings
     ):
         return []
 
-    findings: list[str] = []
+    findings: list[str] = list(doc_jargon_findings)
     for lineno, line in enumerate(text.splitlines(), 1):
         if has_local_path:
             m = LOCAL_USER_PATH_RE.search(line)
@@ -472,7 +542,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check public-surface privacy and leak gates.")
     parser.add_argument("--root", type=Path, default=ROOT, help="Repository root to scan")
     parser.add_argument("--max-findings", type=int, default=0, help="Truncate output after N findings (0 = all)")
+    parser.add_argument("--self-test", action="store_true", help="Run negative fault-injection self-test and exit")
     args = parser.parse_args(argv)
+
+    if args.self_test:
+        return run_self_test()
 
     t0 = time.monotonic()
     root = args.root.resolve()

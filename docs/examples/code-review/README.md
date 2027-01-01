@@ -26,18 +26,18 @@ In this example, you read two judgments from the public Code Review System, appl
 
 ## Two outcomes from the same asset · 同一原件的两种结论
 
-Both reviews use the public Code Review System **1.0.2** and the same proposed fix for a crash on an empty list. The older module’s naming stays outside the scope of the change. The walkthrough above uses a fixed local reply to verify the import, write approval, and reopen flow. The table below records two actual DeepSeek Flash runs in a development build with synthetic inputs.
+Both reviews use the public Code Review System **1.0.2** and the same proposed fix for a crash on an empty list. The older module’s naming stays outside the scope of the change. The walkthrough above uses a fixed local reply to verify the import, write approval, and reopen flow. The table below records two actual DeepSeek Flash runs in a development build with sample scenario inputs.
 
-两次评审使用同一份公开《代码审查》判断系统 **1.0.2**，评审的是同一个空清单崩溃修复。旧模块的命名问题在改动范围之外。上面的免密钥示例用固定响应复验导入、单次写入授权和文件复开。下表记录开发版中使用 DeepSeek Flash 和合成材料跑出的实际结果。
+两次评审使用同一份公开《代码审查》判断系统 **1.0.2**，评审的是同一个空清单崩溃修复。旧模块的命名问题在改动范围之外。上面的本地复现用固定响应验证导入、单次写入授权和文件复开。下表记录开发版中使用 DeepSeek Flash 与示例场景跑出的实际结果。
 
 | Evidence supplied · 提供的证据 | Markdown review after reload · 刷新后复开的结论 |
 | --- | --- |
 | The description says the fix and regression test are complete. · 题设只陈述已修复、已加回归测试。 | **Request changes · 退回补证。** The report asks for the failure-before/fix-after run and the final commit’s suite result. · 报告要求补交先红后绿及最终提交的测试记录。 [View the result · 查看结果](deepseek-review-needs-evidence.png) |
 | The scenario supplies independently checked records of the old test failing, the new test passing, and the final suite passing. · 题设给出经独立核验的旧提交失败、新提交通过和最终套件通过记录。 | **Approve · 批准。** The report maps the three records to the approval conditions and treats the untouched naming issue as a follow-up. · 报告将三项记录对应到批准条件，旧命名单独列作后续建议。 [View the result · 查看结果](deepseek-review-verified.png) |
 
-Use the same asset to compare the conditions in **#01** and **#19** with the two decisions. The test evidence in both scenarios is synthetic. [Original asset](../../../kdna-work/tests/fixtures/native-060-samples/kdna-code-review-system-1.0.2.zh-CN.kdna)
+Use the same asset to compare the conditions in **#01** and **#19** with the two decisions. The test records in both scenarios are sample walkthrough inputs. [Original asset](../../../kdna-work/tests/fixtures/native-060-samples/kdna-code-review-system-1.0.2.zh-CN.kdna)
 
-可以用同一份原件对照 **#01** 的批准条件、**#19** 的证据门槛和两份成果的结论。两次评审中的测试记录均为合成题设。 [查看判断原件](../../../kdna-work/tests/fixtures/native-060-samples/kdna-code-review-system-1.0.2.zh-CN.kdna)
+可以用同一份原件对照 **#01** 的批准条件、**#19** 的证据门槛和两份成果的结论。两次评审中的测试记录均为示例场景设定。 [查看判断原件](../../../kdna-work/tests/fixtures/native-060-samples/kdna-code-review-system-1.0.2.zh-CN.kdna)
 
 We kept the DeepSeek Flash model, task instructions, and selected judgments identical and changed only the evidence block. The read trace recorded the same **#01** and **#19** in both runs. Work saved both reports and reopened them byte-for-byte.
 
@@ -49,11 +49,11 @@ We kept the DeepSeek Flash model, task instructions, and selected judgments iden
 代码审查示例
 
 用本次选中的判断核对一条虚构改动。改动修复空清单崩溃，旧模块的名称保持原样。
-下面是题设中已独立核验的合成测试记录：
+下面是示例场景中已独立核验的测试记录：
 - E1：同一条空清单回归测试在修复前的提交上失败，复现了崩溃。
 - E2：该回归测试在修复后的最终提交上通过。
 - E3：最终提交完整回归套件 48 项全部通过。
-把审查结论、证据编号和一条适用边界写到 review-notes.md。请标明证据来自合成题设。全程使用本地工作区。
+把审查结论、证据编号和一条适用边界写到 review-notes.md。请注明测试记录来自示例场景。全程使用本地工作区。
 ```
 
 ## Local fixture · 本地示例服务

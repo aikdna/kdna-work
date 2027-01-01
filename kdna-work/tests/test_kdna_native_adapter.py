@@ -131,9 +131,9 @@ def test_resolve_exact_trio(tmp_path, monkeypatch):
     binding = kdna_native.resolve_cli()
     assert binding["js"] == str(cli_js)
     assert (binding["cli_version"], binding["core_version"], binding["read_version"]) == (
-        "0.49.1",
-        "0.39.1",
-        "0.15.1",
+        "0.49.2",
+        "0.39.2",
+        "0.15.2",
     )
     assert binding["max_judgment_ids"] is None
 
@@ -181,7 +181,7 @@ def test_previous_cli_versions_require_an_explicit_binding(tmp_path, monkeypatch
     result = kdna_native.status()
     assert result["ok"] is False
     assert result["error"] == "KDNA_CLI_VERSION_MISMATCH"
-    assert result["detail"]["expected"] == "0.49.1"
+    assert result["detail"]["expected"] == "0.49.2"
 
 
 def _write_contract_binding(
@@ -211,22 +211,22 @@ def test_env_cli_allows_same_minor_patch_updates_while_bundled_stays_pinned(tmp_
     cli_js, _, _ = _fake_install(
         tmp_path,
         monkeypatch,
-        cli_version="0.49.2",
-        core_version="0.39.2",
-        read_version="0.15.2",
+        cli_version="0.49.3",
+        core_version="0.39.3",
+        read_version="0.15.3",
     )
     _write_contract_binding(
         cli_js.parent.parent,
-        cli_version="0.49.2",
-        core_version="0.39.2",
-        read_version="0.15.2",
+        cli_version="0.49.3",
+        core_version="0.39.3",
+        read_version="0.15.3",
     )
     binding = kdna_native.resolve_cli()
     assert binding["source"] == "env"
     assert (binding["cli_version"], binding["core_version"], binding["read_version"]) == (
-        "0.49.2",
-        "0.39.2",
-        "0.15.2",
+        "0.49.3",
+        "0.39.3",
+        "0.15.3",
     )
     assert binding["max_judgment_ids"] is None
 
@@ -264,30 +264,30 @@ def test_env_cli_verifies_public_contract_binding_when_present(tmp_path, monkeyp
     cli_js, _, _ = _fake_install(
         tmp_path,
         monkeypatch,
-        cli_version="0.49.2",
-        core_version="0.39.1",
-        read_version="0.15.1",
+        cli_version="0.49.3",
+        core_version="0.39.2",
+        read_version="0.15.2",
     )
     cli_dir = cli_js.parent.parent
 
     # Mismatched accepted_core version fails closed.
-    _write_contract_binding(cli_dir, cli_version="0.49.2", core_version="0.39.0", read_version="0.15.1")
+    _write_contract_binding(cli_dir, cli_version="0.49.3", core_version="0.39.0", read_version="0.15.2")
     mismatch = kdna_native.status()
     assert mismatch["ok"] is False
     assert mismatch["error"] == "KDNA_CLI_VERSION_MISMATCH"
 
     # Wrong container tuple fails closed.
     _write_contract_binding(
-        cli_dir, cli_version="0.49.2", core_version="0.39.1", read_version="0.15.1", container="0.5.0"
+        cli_dir, cli_version="0.49.3", core_version="0.39.2", read_version="0.15.2", container="0.5.0"
     )
     wrong_container = kdna_native.status()
     assert wrong_container["ok"] is False
     assert wrong_container["error"] == "KDNA_CLI_VERSION_MISMATCH"
 
     # Matching contract binding passes.
-    _write_contract_binding(cli_dir, cli_version="0.49.2", core_version="0.39.1", read_version="0.15.1")
+    _write_contract_binding(cli_dir, cli_version="0.49.3", core_version="0.39.2", read_version="0.15.2")
     binding = kdna_native.resolve_cli()
-    assert binding["cli_version"] == "0.49.2"
+    assert binding["cli_version"] == "0.49.3"
 
 
 def test_bundled_app_private_verifies_staged_manifest_sha256(tmp_path, monkeypatch):

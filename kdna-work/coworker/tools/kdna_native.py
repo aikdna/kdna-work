@@ -49,9 +49,9 @@ from typing import Any, Optional
 CLI_PACKAGE = "@aikdna/kdna-cli"
 CORE_PACKAGE = "@aikdna/kdna-core"
 READ_PACKAGE = "@aikdna/kdna-read"
-CLI_VERSION = "0.49.1"
-CORE_VERSION = "0.39.1"
-READ_VERSION = "0.15.1"
+CLI_VERSION = "0.49.2"
+CORE_VERSION = "0.39.2"
+READ_VERSION = "0.15.2"
 
 # Minimum compatible versions within the same minor line for explicit external
 # (`COWORKER_KDNA_CLI_JS`) bindings — matches `@aikdna/kdna-mcp-server`
