@@ -20,9 +20,9 @@ brew tap aikdna/tap && brew install --cask kdna-work
 > **macOS Apple Silicon (`v0.3.1` Public Preview, Apple-notarized):** install via Homebrew above, download the [direct DMG](https://dl.aikdna.com/work/0.3.1/kdna-work-macos-arm64.dmg) ([SHA-256](https://dl.aikdna.com/work/0.3.1/kdna-work-macos-arm64.dmg.sha256)), try the [runnable multi-step examples](examples/README.md), browse ready-to-mount `.kdna` judgment assets on [KDNA Hub](https://kdnahub.com), or inspect the open Container `0.6.0` protocol in [`aikdna/kdna`](https://github.com/aikdna/kdna). Linux / source builds: [Run from source](#run-from-source).
 
 <p align="center">
-  <img src="docs/examples/code-review/judgment-provenance.png" width="960" alt="KDNA Work desktop interface — inspecting a local .kdna judgment file with its relationships, boundaries, and traceable sources" />
+  <img src="docs/assets/kdnawork-workbench-preview.png" width="960" alt="KDNA Work desktop workspace interface preview — three-pane local workspace reviewing files alongside a mounted .kdna judgment file and traceable deliverable" />
   <br />
-  <sub>KDNA Work desktop workspace: inspecting a local <code>.kdna</code> judgment file alongside its relationships, boundaries, and traceable evidence.</sub>
+  <sub>Interface preview: KDNA Work three-pane desktop workspace reviewing local files with a mounted <code>.kdna</code> judgment file and traceable deliverable output.</sub>
 </p>
 
 Open a local project folder and work directly with your files, spreadsheets, slide decks, and code using your chosen model provider or local **Ollama**. When shared engineering standards or your own **choices, taste, and judgment** matter, attach a portable [`.kdna`](https://github.com/aikdna/kdna) file from your disk or [KDNA Hub](https://kdnahub.com). KDNA Work brings in the relevant principles, conditions, and stop-boundaries on demand and keeps every recommendation traceable to its source.

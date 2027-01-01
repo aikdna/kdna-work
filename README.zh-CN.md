@@ -20,9 +20,9 @@ brew tap aikdna/tap && brew install --cask kdna-work
 > **macOS Apple Silicon（`v0.3.1` 公开预览版，已通过 Apple 公证）：** 通过上方 Homebrew 一行安装，或直接下载 [DMG 安装包](https://dl.aikdna.com/work/0.3.1/kdna-work-macos-arm64.dmg)（[SHA-256](https://dl.aikdna.com/work/0.3.1/kdna-work-macos-arm64.dmg.sha256)），体验 [2 个可复跑多步示例](examples/README.md)，前往 [KDNA Hub](https://kdnahub.com/zh/) 浏览公开 `.kdna` 判断资产，或在主协议仓 [`aikdna/kdna`](https://github.com/aikdna/kdna) 查阅 Container `0.6.0` 开放规范。Linux / 源码启动见[从源码运行](#从源码运行)。
 
 <p align="center">
-  <img src="docs/examples/code-review/judgment-provenance.png" width="960" alt="KDNA Work 桌面工作台实机画面：在本地查阅 .kdna 判断文件、关系脉络与依据来源" />
+  <img src="docs/assets/kdnawork-workbench-preview.png" width="960" alt="KDNA Work 桌面工作台界面示意：三栏本地工作区协同审阅项目文件、挂载 .kdna 判断文件并产出可溯源交付物" />
   <br />
-  <sub>KDNA Work 桌面工作台实机画面：在本地查阅 <code>.kdna</code> 判断文件、关系脉络与依据来源。</sub>
+  <sub>界面示意：KDNA Work 三栏桌面工作台，在同一界面内审阅本机项目文件、挂载 <code>.kdna</code> 判断文件并保留出处回溯。</sub>
 </p>
 
 打开一个本地文件夹，连上你偏好的模型服务或本机 **Ollama**，即可围绕真实文件、表格、演示稿与代码推进多步工作。当一项任务需要遵循团队规范，或沉淀你自己的**选择、品味与判断**时，可以从本机或 [KDNA Hub](https://kdnahub.com/zh/) 挂入便携的 [`.kdna`](https://github.com/aikdna/kdna) 判断文件。KDNA Work 会按需带入相关原则、适用条件与停手边界，并保留每一处决策的出处回溯。
