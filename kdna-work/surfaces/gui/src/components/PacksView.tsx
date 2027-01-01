@@ -20,7 +20,7 @@ import { ROW_CARD } from "./kdna-ui";
 // Async states ride the shared three-piece set (AsyncState.tsx) — a failed
 // fetch renders an honest error with retry, never a fake "nothing here".
 
-const FACET_TABS = ["domain", "time", "frequency", "source", "soul"] as const;
+const FACET_TABS = ["domain", "time", "frequency", "source"] as const;
 type FacetTab = (typeof FACET_TABS)[number];
 
 // Protected personal judgments are owner-only. They have their own section in
@@ -346,15 +346,6 @@ function FacetRows({
       <div className="space-y-t1" data-testid="facet-rows-frequency">
         {(fd as LibraryAssetEntry[]).filter(publicAsset).map((a) => (
           <FacetRow key={a.asset_id} a={a} meta={`${t("packs.facetLifecycle", { lifecycle: a.lifecycle ?? "user" })} · ${t("packs.facetTimesUsed", { count: String((a.usage?.use_count ?? 0)) })}`} />
-        ))}
-      </div>
-    );
-  }
-  if (tab === "soul" && Array.isArray(fd)) {
-    return (
-      <div className="space-y-t1" data-testid="facet-rows-soul">
-        {(fd as LibraryAssetEntry[]).filter(publicAsset).map((a) => (
-          <FacetRow key={a.asset_id} a={a} meta={t("packs.facetLifecycle", { lifecycle: a.lifecycle ?? "soul" })} />
         ))}
       </div>
     );

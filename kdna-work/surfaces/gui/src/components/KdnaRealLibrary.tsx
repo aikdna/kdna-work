@@ -28,8 +28,6 @@ import {
   type AssetTaskAttributionResult,
   type AssetTaskRerunPayload,
 } from "../api/kdnaFeedback";
-import { listConsolidationProposals } from "../api/memoryConsolidation";
-import { getSoulStatus, type SoulStatus } from "../api/soulMemoryNotes";
 import { selectBundledSample } from "./KdnaEmbeddedReader";
 import type { ReaderSourceDescriptor } from "./KdnaEmbeddedReader/kdnaReaderTypes";
 import {
@@ -129,12 +127,6 @@ function isOfficialAsset(entry: LibraryAssetEntry, catalogIds: Set<string>): boo
     return true;
   }
   return catalogIds.has(entry.asset_id);
-}
-
-function isSoulAsset(entry: LibraryAssetEntry): boolean {
-  if (entry.soul === true) return true;
-  const id = (entry.asset_id || "").toLowerCase();
-  return id.includes(":soul:") || id.endsWith(":soul");
 }
 
 function isWhitepaperCatalogItem(item: LibraryCatalogItem): boolean {
@@ -249,8 +241,6 @@ export function KdnaRealLibrarySection({
   onOpen,
   onOpenExternal,
   onCreate,
-  onCreateSoul,
-  onOpenSoul,
   onProtectAsset,
   onRerunTask,
   onLibraryMutated,
@@ -263,8 +253,6 @@ export function KdnaRealLibrarySection({
   onOpen: (entry: LibraryAssetEntry) => void;
   onOpenExternal?: (descriptor: ReaderSourceDescriptor) => void;
   onCreate?: () => void;
-  onCreateSoul?: () => void;
-  onOpenSoul?: () => void;
   onProtectAsset?: (entry: LibraryAssetEntry) => void;
   onRerunTask?: (payload: AssetTaskRerunPayload) => void;
   onOpenLocalReader?: () => void;
@@ -278,8 +266,6 @@ export function KdnaRealLibrarySection({
 
   const [assets, setAssets] = useState<LibraryAssetEntry[]>([]);
   const [personalAssets, setPersonalAssets] = useState<LibraryAssetEntry[]>([]);
-  const [soulStatus, setSoulStatus] = useState<SoulStatus | null>(null);
-  const [soulCandidateCount, setSoulCandidateCount] = useState<number>(0);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -316,7 +302,6 @@ export function KdnaRealLibrarySection({
   const [exportingKey, setExportingKey] = useState<string | null>(null);
 
   const importRequest = useRef<symbol | null>(null);
-  const soulStatusRequest = useRef(0);
   const visible = useRef(active);
   visible.current = active;
 
@@ -339,15 +324,6 @@ export function KdnaRealLibrarySection({
     },
     [t],
   );
-
-  const refreshSoulStatus = useCallback(async () => {
-    const request = ++soulStatusRequest.current;
-    const res = await getSoulStatus().catch(() => null);
-    if (!visible.current || request !== soulStatusRequest.current || !res?.ok) return false;
-    setSoulStatus(res);
-    if (res.initialized) setSoulCandidateCount(res.locked ? 0 : res.pending_candidate_count);
-    return res.initialized;
-  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -414,42 +390,17 @@ export function KdnaRealLibrarySection({
             .catch(() => null),
         );
       }
-      let soulStatusProvidedCount = false;
-      secondary.push(
-        refreshSoulStatus().then((providedCount) => { soulStatusProvidedCount = providedCount; }),
-      );
-      if (typeof listConsolidationProposals === "function") {
-        secondary.push(
-          listConsolidationProposals({ refresh: false })
-            .then((res) => {
-              if (!soulStatusProvidedCount && res?.ok) {
-                const count =
-                  typeof res.pending_count === "number" ? res.pending_count : res.proposals.length;
-                setSoulCandidateCount((prev) => (prev > 0 ? prev : count));
-              }
-            })
-            .catch(() => null),
-        );
-      }
       if (secondary.length > 0) void Promise.allSettled(secondary);
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
     } finally {
       setLoading(false);
     }
-  }, [refreshSoulStatus]);
+  }, []);
 
   useEffect(() => {
     if (active) void load();
   }, [active, load, refreshKey]);
-
-  useEffect(() => {
-    const onSoulUpdated = () => {
-      if (active) void refreshSoulStatus();
-    };
-    window.addEventListener("coworker:soul-candidates-updated", onSoulUpdated);
-    return () => window.removeEventListener("coworker:soul-candidates-updated", onSoulUpdated);
-  }, [active, refreshSoulStatus]);
 
   useEffect(() => {
     if (!active) {
@@ -787,18 +738,6 @@ export function KdnaRealLibrarySection({
     return out;
   }, [assets, personalAssets]);
 
-  const soulAsset = useMemo(() => {
-    const candidates = allMergedAssets.filter(isSoulAsset);
-    if (!candidates.length) return null;
-    return [...candidates].sort((a, b) => compareVersionDesc(a.version, b.version))[0];
-  }, [allMergedAssets]);
-  const needsSoulSetup = soulStatus?.initialized === false && !soulStatus.locked && !soulAsset;
-  const soulVersion = soulStatus?.initialized ? soulStatus.version : soulAsset?.version;
-  let soulStatusLabel = "";
-  if (soulStatus?.locked) soulStatusLabel = t("kdnaLibrary.real.soulAssetLocked");
-  else if (soulVersion) soulStatusLabel = t("kdnaLibrary.real.soulAssetReady", { version: soulVersion });
-  else if (needsSoulSetup) soulStatusLabel = t("kdnaLibrary.real.soulAssetEmpty");
-
   // Filter built-in KDNA Whitepaper out of Featured Official Exemplars (it already sits in top Hero Shelf).
   const displayCatalogItems = useMemo(
     () => catalogItems.filter((item) => !isWhitepaperCatalogItem(item)),
@@ -810,11 +749,8 @@ export function KdnaRealLibrarySection({
     [catalogItems],
   );
 
-  // Unified user library: merges plaintext domain assets & encrypted personal assets (excluding pinned Soul KDNA).
-  const unifiedUserAssets = useMemo(
-    () => allMergedAssets.filter((entry) => !isSoulAsset(entry)),
-    [allMergedAssets],
-  );
+  // Unified user library: merges all plaintext & encrypted user-imported .kdna assets.
+  const unifiedUserAssets = allMergedAssets;
 
   const filteredAssets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -896,58 +832,13 @@ export function KdnaRealLibrarySection({
 
       {previewEntry}
 
-      {/* Top Featured Shelf: Soul KDNA + Built-in Bilingual Whitepaper 2.2.2 (Zero internal jargon) */}
+      {/* Top Featured Shelf: Built-in Bilingual Whitepaper 2.2.2 */}
       <div
         className="kdna-hero-shelf"
         role="region"
         aria-label={t("kdnaLibrary.real.heroShelfAria")}
         data-testid="kdna-library-hero-shelf"
       >
-        {/* Soul KDNA: serene indigo cover (no lock clutter on outer card) */}
-        <article className="kdna-hero-card kdna-hero-soul" data-testid="kdna-hero-soul">
-          <div className="kdna-hero-top">
-            <h3 className="kdna-hero-title">
-              {soulAsset
-                ? protectedEntry(soulAsset)
-                  ? displayPersonalTitle(soulAsset, t("kdnaLibrary.real.soulAssetTitle"))
-                  : soulAsset.title || t("kdnaLibrary.real.soulAssetTitle")
-                : t("kdnaLibrary.real.soulAssetTitle")}
-            </h3>
-            {!soulStatus?.locked && soulCandidateCount > 0 && (
-              <span className="kdna-hero-pill" data-testid="kdna-hero-soul-candidates">
-                {t("kdnaLibrary.real.soulAssetCandidates", { count: soulCandidateCount })}
-              </span>
-            )}
-          </div>
-          <p className="kdna-hero-desc">{t("kdnaLibrary.real.soulAssetDesc")}</p>
-          <div className="kdna-hero-footer">
-            <span className="kdna-hero-status">{soulStatusLabel}</span>
-            <button
-              type="button"
-              className="kdna-hero-btn is-primary"
-              data-testid={needsSoulSetup ? "kdna-hero-soul-create" : "kdna-hero-soul-open"}
-              onClick={() => {
-                if (onOpenSoul) {
-                  onOpenSoul();
-                  return;
-                }
-                const ev = new CustomEvent("coworker:open-soul-kdna", { cancelable: true });
-                window.dispatchEvent(ev);
-                if (ev.defaultPrevented) return;
-                if (soulAsset) {
-                  onOpen(soulAsset);
-                } else if (onCreateSoul) {
-                  onCreateSoul();
-                } else {
-                  onCreate?.();
-                }
-              }}
-            >
-              {t(needsSoulSetup ? "kdnaLibrary.real.soulAssetCreate" : "kdnaLibrary.real.soulAssetOpen")}
-            </button>
-          </div>
-        </article>
-
         {/* Built-in Bilingual KDNA Whitepaper 2.2.2 */}
         <article className="kdna-hero-card kdna-hero-whitepaper" data-testid="kdna-hero-whitepaper">
           <div className="kdna-hero-top">

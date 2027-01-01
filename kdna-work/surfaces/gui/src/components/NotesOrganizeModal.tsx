@@ -8,7 +8,7 @@ import {
   type NoteItem,
   type NotesOrganizeApplyResponse,
   type NotesOrganizePreviewResponse,
-} from "../api/soulMemoryNotes";
+} from "../api/memoryNotes";
 
 export interface NotesOrganizeModalProps {
   open: boolean;

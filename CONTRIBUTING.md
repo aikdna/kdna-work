@@ -26,7 +26,7 @@ Please also review [TRADEMARK.md](TRADEMARK.md), [SECURITY.md](SECURITY.md),
 │   │   ├── product_config.py       # Pure-local product.json overlay & /v1/capabilities resolver
 │   │   ├── config.py               # Layered TOML config (incl. optional fallback_model)
 │   │   ├── engine.py               # TurnEngine, edit-guard, checkpoints, budgets
-│   │   ├── soul_kdna.py            # Terminal-sovereign Soul KDNA compiler & diff merge
+│   │   ├── kdna_injection.py       # Selective .kdna consumption (F-01 safety brake, F-02 tri-state)
 │   │   ├── server/                 # FastAPI app, SessionManager, modular *_routes.py
 │   │   ├── providers/              # ProviderRouter (single-hop transient failover) & model clients
 │   │   ├── connectors/             # Feishu WS, pure-httpx Telegram poll, Slack Socket Mode, 8-char pairing
@@ -148,7 +148,7 @@ python3 scripts/check_upstream_drift.py --update
 
 ## Open-Source Hygiene & Review Guidelines
 
-- **Account-free local core**: Keep single-machine execution, Soul KDNA, Chat Channels, `.kdna` Studio/Reader, and user-configured model providers 100% usable without sign-in.
+- **Account-free local core**: Keep general single-machine execution, read-only `.kdna` mounting & consumption, Chat Channels, `.kdna` Studio/Reader, and user-configured model providers 100% usable without sign-in.
 - **Zero telemetry / zero periodic heartbeat**: Never add background network polling or startup cloud probes to default OSS paths; capability resolution must remain pure-local.
 - **Clean distribution boundary**: Distribution-specific identity or companion toggles belong in `product.json` (`KDNWORK_PRODUCT_JSON`), never as hardcoded commercial copy or regional strings in OSS code.
 - **Zero LGPL dependencies in binaries**: Keep Telegram on the pure-`httpx` `coworker/connectors/telegram_poll.py` transport; never re-introduce LGPL packages into PyInstaller bundles.

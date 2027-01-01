@@ -94,75 +94,26 @@ it("mounts clean Judgment Asset Library by default without legacy browse or prev
   expect(calls.mock.calls.some(([url]) => /\/(?:sample\/install|inspect|validate|plan-load|load|activate|deactivate|activation\/state)$/.test(String(url)))).toBe(false);
 });
 
-it("opens Soul KDNA Cognitive Mirror from library card and openSoulKey with unified 48px topbar and zero Book #1 jargon", async () => {
+it("keeps Judgment Asset Library free of Soul KDNA cards and clears Notes/Insights overlays on Creation Studio handoff", async () => {
   stubFetch(true);
   const view = render(<KdnaPanel active />);
-  await screen.findByTestId("kdna-hero-soul");
-  const soulTrigger =
-    screen.queryByTestId("kdna-hero-soul-open") || screen.getByTestId("kdna-hero-soul-create");
-  fireEvent.click(soulTrigger);
-  const soulScreen = await screen.findByTestId("soul-kdna-screen");
-  expect(screen.getByTestId("soul-topbar")).toBeTruthy();
-  expect(screen.getByTestId("soul-open-local-kdna")).toBeTruthy();
-  expect(screen.queryByTestId("kdna-manage")).toBeNull();
-  expect(soulScreen.textContent).not.toContain("Book #1");
-  fireEvent.click(screen.getByTestId("soul-back-btn"));
-  expect(screen.queryByTestId("soul-kdna-screen")).toBeNull();
-  view.rerender(<KdnaPanel active openSoulKey={1} />);
-  await screen.findByTestId("soul-kdna-screen");
-  // Cross-surface FeedbackToJudgmentSheet handoff clears Soul/Notes overlay cleanly
+  await screen.findByTestId("kdna-hero-whitepaper");
+  expect(screen.queryByTestId("kdna-hero-soul")).toBeNull();
+  view.rerender(<KdnaPanel active assetRequest={{ key: 1, view: "insights" }} />);
+  await screen.findByTestId("kdna-judgment-insights");
+  // Cross-surface FeedbackToJudgmentSheet handoff clears Notes/Insights overlay cleanly
   window.dispatchEvent(
     new CustomEvent("coworker:open-creation-studio", {
       detail: { startingPath: "interview", openingText: "从纠偏继续完善" },
     }),
   );
-  await waitFor(() => expect(screen.queryByTestId("soul-kdna-screen")).toBeNull());
+  await waitFor(() => expect(screen.queryByTestId("kdna-judgment-insights")).toBeNull());
 });
 
 describe("KdnaPanel navigation state machine regressions", () => {
   function stubNavFetch() {
-    const soulStatus = {
-      ok: true,
-      initialized: true,
-      asset_id: "aikdna-soul-test",
-      version: "1.0.0",
-      topic_count: 1,
-      judgment_count: 1,
-      pending_candidate_count: 0,
-      auto_extract: true,
-      encrypted: true,
-      has_soul_file: true,
-      topics: [],
-      candidates: [],
-      export_receipts: [],
-    };
     const fn = vi.fn(async (url: string) => {
       const u = String(url);
-      if (u.includes("/v1/soul/status")) {
-        return {
-          ok: true,
-          status: 200,
-          headers: new Headers({ "content-type": "application/json" }),
-          text: async () => JSON.stringify(soulStatus),
-          json: async () => soulStatus,
-        } as Response;
-      }
-      if (u.includes("/v1/soul/raw-read")) {
-        const body = {
-          ok: true,
-          bytes_b64: btoa("KDNA_SOUL_BYTES"),
-          filename: "soul.kdna",
-          version: "1.0.0",
-          sha256: "sha256:soul123",
-        };
-        return {
-          ok: true,
-          status: 200,
-          headers: new Headers({ "content-type": "application/json" }),
-          text: async () => JSON.stringify(body),
-          json: async () => body,
-        } as Response;
-      }
       if (u.includes("/v1/library/encyclopedia/raw-bytes") || u.includes("/bundled")) {
         const bytes = new Uint8Array([0x4b, 0x44, 0x4e, 0x41, 0x01, 0x02, 0x03]);
         return {
@@ -244,7 +195,7 @@ describe("KdnaPanel navigation state machine regressions", () => {
     );
   }
 
-  it("re-opens Whitepaper via Start Reading after visiting Soul KDNA + sidebar Library, and returns cleanly after sidebar Recent open (Bugs #2 & #3)", async () => {
+  it("re-opens Whitepaper via Start Reading after sidebar Library nav, and returns cleanly after sidebar Recent open (Bugs #2 & #3)", async () => {
     stubNavFetch();
     render(<Harness />);
 
@@ -263,24 +214,13 @@ describe("KdnaPanel navigation state machine regressions", () => {
       expect(screen.getByTestId("kdna-real-detail").hasAttribute("hidden")).toBe(true);
     });
 
-    // 3. Click View Soul KDNA -> enters SoulKdnaScreen with unified topbar & zero Book #1
-    const soulBtn = await screen.findByTestId("kdna-hero-soul-open");
-    fireEvent.click(soulBtn);
-    const soulEl = await screen.findByTestId("soul-kdna-screen");
-    expect(screen.getByTestId("soul-topbar")).toBeTruthy();
-    expect(screen.getByTestId("soul-topbar-title").textContent).toContain("灵魂 KDNA");
-    expect(screen.getByTestId("soul-topbar-version").textContent).toBe("v1.0.0");
-    expect(screen.getByTestId("soul-open-local-kdna")).toBeTruthy();
-    expect(soulEl.textContent).not.toContain("Book #1");
-
-    // 4. Click left sidebar Judgment Asset Library -> returns to Library
+    // 3. Click left sidebar Judgment Asset Library -> stays cleanly on Library
     fireEvent.click(screen.getByTestId("harness-nav-library"));
     await waitFor(() => {
-      expect(screen.queryByTestId("soul-kdna-screen")).toBeNull();
       expect(screen.getByTestId("kdna-manager").hasAttribute("hidden")).toBe(false);
     });
 
-    // 5. BUG #2 REGRESSION: Click Start Reading on Whitepaper again -> MUST open Reader and stay open (no flash-back!)
+    // 4. BUG #2 REGRESSION: Click Start Reading on Whitepaper again -> MUST open Reader and stay open (no flash-back!)
     fireEvent.click(screen.getByTestId("kdna-whitepaper-open"));
     await waitFor(() => {
       expect(screen.getByTestId("kdna-real-detail").hasAttribute("hidden")).toBe(false);
@@ -288,21 +228,21 @@ describe("KdnaPanel navigation state machine regressions", () => {
       expect(screen.getByTestId("harness-view").textContent).toBe("reader");
     });
 
-    // 6. Click ← Back -> returns to Library
+    // 5. Click ← Back -> returns to Library
     fireEvent.click(screen.getByTestId("kdna-real-back"));
     await waitFor(() => {
       expect(screen.getByTestId("kdna-manager").hasAttribute("hidden")).toBe(false);
       expect(screen.getByTestId("harness-view").textContent).toBe("manage");
     });
 
-    // 7. BUG #3 REGRESSION: Open via sidebar Recently Read -> Whitepaper
+    // 6. BUG #3 REGRESSION: Open via sidebar Recently Read -> Whitepaper
     fireEvent.click(screen.getByTestId("harness-open-recent-wp"));
     await waitFor(() => {
       expect(screen.getByTestId("kdna-real-detail").hasAttribute("hidden")).toBe(false);
       expect(screen.getByTestId("harness-view").textContent).toBe("reader");
     });
 
-    // 8. Click ← Back in Reader topbar -> MUST return to Library and NEVER snap back to Reader!
+    // 7. Click ← Back in Reader topbar -> MUST return to Library and NEVER snap back to Reader!
     fireEvent.click(screen.getByTestId("kdna-real-back"));
     await waitFor(() => {
       expect(screen.getByTestId("kdna-manager").hasAttribute("hidden")).toBe(false);
@@ -311,30 +251,12 @@ describe("KdnaPanel navigation state machine regressions", () => {
     });
   });
 
-  it("handles Soul -> Open in Reader -> Back -> Back, topbar tab close, sidebar close, and Soul Open Local .kdna cleanly", async () => {
+  it("handles topbar tab close and sidebar close cleanly before re-opening Whitepaper", async () => {
     stubNavFetch();
     render(<Harness />);
 
-    // Enter Soul KDNA -> Open in Embedded Reader -> Back returns to Soul -> Back returns to Library
-    fireEvent.click(await screen.findByTestId("kdna-hero-soul-open"));
-    await screen.findByTestId("soul-kdna-screen");
-    fireEvent.click(await screen.findByTestId("soul-open-reader-btn"));
-    await waitFor(() => {
-      expect(screen.queryByTestId("soul-kdna-screen")).toBeNull();
-      expect(screen.getByTestId("kdna-real-detail").hasAttribute("hidden")).toBe(false);
-      expect(screen.getByTestId("kdna-reader-tabbar").textContent).toContain("灵魂 KDNA");
-      expect(screen.getByTestId("kdna-reader-tabbar").textContent).toContain("已加密");
-    });
-    fireEvent.click(screen.getByTestId("kdna-real-back"));
-    await screen.findByTestId("soul-kdna-screen");
-    fireEvent.click(screen.getByTestId("soul-back-btn"));
-    await waitFor(() => {
-      expect(screen.queryByTestId("soul-kdna-screen")).toBeNull();
-      expect(screen.getByTestId("kdna-manager").hasAttribute("hidden")).toBe(false);
-    });
-
     // Open Whitepaper -> close open tabs via topbar × down to 0 -> cleanly returns to Library -> re-open works
-    fireEvent.click(screen.getByTestId("kdna-whitepaper-open"));
+    fireEvent.click(await screen.findByTestId("kdna-whitepaper-open"));
     await waitFor(() => {
       expect(screen.getByTestId("kdna-real-detail").hasAttribute("hidden")).toBe(false);
     });
@@ -360,15 +282,5 @@ describe("KdnaPanel navigation state machine regressions", () => {
     await waitFor(() => {
       expect(screen.getByTestId("kdna-real-detail").hasAttribute("hidden")).toBe(false);
     });
-
-    // Soul screen "Open local .kdna" button triggers the hidden file picker cleanly
-    fireEvent.click(screen.getByTestId("kdna-real-back"));
-    await waitFor(() => expect(screen.getByTestId("kdna-manager").hasAttribute("hidden")).toBe(false));
-    fireEvent.click(await screen.findByTestId("kdna-hero-soul-open"));
-    await screen.findByTestId("soul-kdna-screen");
-    const fileInput = screen.getByTestId("kdna-panel-local-file-input") as HTMLInputElement;
-    const clickSpy = vi.spyOn(fileInput, "click");
-    fireEvent.click(screen.getByTestId("soul-open-local-kdna"));
-    expect(clickSpy).toHaveBeenCalledTimes(1);
   });
 });

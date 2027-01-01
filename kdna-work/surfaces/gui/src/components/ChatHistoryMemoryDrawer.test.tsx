@@ -103,7 +103,6 @@ describe("ChatHistoryMemoryDrawer", () => {
             created_at: "2026-12-03T02:00:00Z",
             updated_at: "2026-12-03T02:00:00Z",
           },
-          soul_candidates_added: 1,
         });
       }
       return jsonResponse({ ok: true, items: [], auto_learning: true, total: 0, active_count: 0, superseded_count: 0 });
@@ -115,7 +114,6 @@ describe("ChatHistoryMemoryDrawer", () => {
     const onRenameSession = vi.fn();
     const onDeleteSession = vi.fn();
     const onOpenNotes = vi.fn();
-    const onOpenSoul = vi.fn();
 
     render(
       <ChatHistoryMemoryDrawer
@@ -128,7 +126,6 @@ describe("ChatHistoryMemoryDrawer", () => {
         onRenameSession={onRenameSession}
         onDeleteSession={onDeleteSession}
         onOpenNotes={onOpenNotes}
-        onOpenSoul={onOpenSoul}
       />,
     );
 
@@ -142,7 +139,7 @@ describe("ChatHistoryMemoryDrawer", () => {
     fireEvent.change(screen.getByTestId("chat-drawer-history-search"), { target: { value: "" } });
     expect(screen.getAllByTestId("chat-drawer-session-row")).toHaveLength(2);
 
-    // Per-row ⋯ menu -> 提炼判断到记录 -> toast with Notes link & Soul link
+    // Per-row ⋯ menu -> 提炼判断到记录 -> toast with Notes link
     fireEvent.click(screen.getAllByTestId("chat-drawer-session-menu-btn")[0]);
     fireEvent.click(screen.getByTestId("chat-drawer-distill-btn"));
     const toast = await screen.findByTestId("chat-drawer-distill-toast");

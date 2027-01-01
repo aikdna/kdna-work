@@ -675,7 +675,6 @@
   padding-top: var(--space-2);
 }
 
-.personal-context-pill.memory,
-.personal-context-pill.soul {
+.personal-context-pill.memory {
   cursor: pointer;
 }

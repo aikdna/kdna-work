@@ -768,7 +768,7 @@ def test_real_060_custom_multi_asset_and_pure_llm_modes(
 
 
 # --------------------------------------------------------------------------- #
-# Mid-session switching, ephemeral & soul_muted, auto pre-turn fast-path,
+# Mid-session switching, ephemeral mode, auto pre-turn fast-path,
 # and Super Assistant reconnection
 # --------------------------------------------------------------------------- #
 
@@ -875,14 +875,14 @@ def test_mid_session_judgment_switching_and_read_trace_provenance(tmp_path, monk
         close_engines(manager)
 
 
-def test_ephemeral_and_soul_muted_turn_contract(tmp_path, monkeypatch):
+def test_ephemeral_turn_contract(tmp_path, monkeypatch):
     """The first user message fixes temporary mode and later turns keep its memory boundary."""
     state = tmp_path / "state"
     monkeypatch.setenv("COWORKER_STATE_DIR", str(state))
     lib = _seed_library(tmp_path)
 
     provider = ScriptedProvider([
-        # Turn 1 (ephemeral=True, soul_muted=False): model tries to call remember -> blocked!
+        # Turn 1 (ephemeral=True): model tries to call remember -> blocked!
         AssistantTurn(
             text="",
             tool_calls=[
@@ -894,12 +894,13 @@ def test_ephemeral_and_soul_muted_turn_contract(tmp_path, monkeypatch):
             ],
             finish_reason="tool_calls",
         ),
-        AssistantTurn(text="临时对话已完成（保持 Soul，不读写记忆）。", finish_reason="stop"),
-        # Turn 2 (ephemeral=True, soul_muted=True): neither Memory nor Soul active
-        AssistantTurn(text="临时对话且已静音 Soul。", finish_reason="stop"),
+        AssistantTurn(text="临时对话已完成（不读写记忆）。", finish_reason="stop"),
+        # Turn 2 (ephemeral=True): Memory remains disabled
         AssistantTurn(text="这仍然是临时对话。", finish_reason="stop"),
-        # A separate normal conversation restores Memory and Soul.
-        AssistantTurn(text="正常对话已恢复记忆与 Soul。", finish_reason="stop"),
+        # Turn 3 (reconnected ephemeral session): still temporary
+        AssistantTurn(text="继续临时对话。", finish_reason="stop"),
+        # A separate normal conversation restores Memory.
+        AssistantTurn(text="正常对话已恢复记忆。", finish_reason="stop"),
     ])
     manager = SessionManager(data_dir=state, provider=provider, model="local:fixture")
     manager._kdna_library = lib
@@ -911,15 +912,12 @@ def test_ephemeral_and_soul_muted_turn_contract(tmp_path, monkeypatch):
         else None
     )
 
-    # Inject deterministic personal_context_resolver representing live Memory + confirmed Soul KDNA.
-    def _fake_personal_context(session_id: str, *, ephemeral: bool = False, soul_muted: bool = False):
+    # Inject deterministic personal_context_resolver representing live Bi-Temporal Memory.
+    def _fake_personal_context(session_id: str, *, ephemeral: bool = False, query: str = ""):
         return {
             "memory_ids": [] if ephemeral else ["mem-pref-1", "mem-pref-2"],
             "memory_count": 0 if ephemeral else 2,
             "memory_block": "" if ephemeral else "<user_memory>\nUSER_MEMORY_SENTINEL_XYZ\n</user_memory>",
-            "soul_active": not soul_muted,
-            "soul_topic_count": 0 if soul_muted else 2,
-            "soul_block": "" if soul_muted else "<soul_kdna>\nSOUL_KDNA_SENTINEL_ABC\n</soul_kdna>",
             "ephemeral": ephemeral,
         }
 
@@ -928,13 +926,12 @@ def test_ephemeral_and_soul_muted_turn_contract(tmp_path, monkeypatch):
         with TestClient(create_app(manager)).websocket_connect("/ws/session/eph-s1?agent=cowork") as ws:
             assert ws.receive_json()["type"] == "ready"
 
-            # Turn 1: ephemeral=True, soul_muted=False
+            # Turn 1: ephemeral=True
             ws.send_json({
                 "type": "user_message",
                 "client_message_id": "m-eph-1",
                 "text": "这是一条临时对话",
                 "ephemeral": True,
-                "soul_muted": False,
                 "judgment_selection": "none",
             })
             f1 = drain(ws)
@@ -943,27 +940,23 @@ def test_ephemeral_and_soul_muted_turn_contract(tmp_path, monkeypatch):
             assert t1_start["personal_context_trace"] == {
                 "memory_count": 0,
                 "memory_ids": [],
-                "soul_active": True,
-                "soul_topic_count": 2,
                 "ephemeral": True,
             }
             assert t1_end["personal_context_trace"]["ephemeral"] is True
-            assert t1_end["personal_context_trace"]["soul_active"] is True
 
-            # Verify system prompt omitted Memory but kept Soul KDNA, and remember tool was blocked.
+            # Verify system prompt omitted Memory and remember tool was blocked.
             sys1 = str(provider.inputs[0][0]["content"])
             assert "USER_MEMORY_SENTINEL_XYZ" not in sys1
-            assert "SOUL_KDNA_SENTINEL_ABC" in sys1
+            assert "<soul_kdna" not in sys1
             tool_msgs_1 = [m for m in provider.inputs[1] if m.get("role") == "tool"]
             assert tool_msgs_1 and "ephemeral" in str(tool_msgs_1[-1]["content"]).lower()
 
-            # Turn 2: ephemeral=True, soul_muted=True
+            # Turn 2: ephemeral=True
             ws.send_json({
                 "type": "user_message",
                 "client_message_id": "m-eph-2",
-                "text": "临时对话且暂时关闭 Soul",
+                "text": "临时对话第二轮",
                 "ephemeral": True,
-                "soul_muted": True,
                 "judgment_selection": "none",
             })
             f2 = drain(ws)
@@ -971,13 +964,10 @@ def test_ephemeral_and_soul_muted_turn_contract(tmp_path, monkeypatch):
             assert t2_end["personal_context_trace"] == {
                 "memory_count": 0,
                 "memory_ids": [],
-                "soul_active": False,
-                "soul_topic_count": 0,
                 "ephemeral": True,
             }
             sys2 = str(provider.inputs[2][0]["content"])
             assert "USER_MEMORY_SENTINEL_XYZ" not in sys2
-            assert "SOUL_KDNA_SENTINEL_ABC" not in sys2
 
         with TestClient(create_app(manager)).websocket_connect("/ws/session/eph-s1?agent=cowork") as ws:
             assert ws.receive_json()["data"]["snapshot"]["temporary"] is True
@@ -985,7 +975,6 @@ def test_ephemeral_and_soul_muted_turn_contract(tmp_path, monkeypatch):
                 "type": "user_message",
                 "client_message_id": "m-eph-3",
                 "text": "继续临时对话，不再传模式字段",
-                "soul_muted": False,
                 "judgment_selection": "none",
             })
             f3 = drain(ws)
@@ -993,13 +982,10 @@ def test_ephemeral_and_soul_muted_turn_contract(tmp_path, monkeypatch):
             assert t3_end["personal_context_trace"] == {
                 "memory_count": 0,
                 "memory_ids": [],
-                "soul_active": True,
-                "soul_topic_count": 2,
                 "ephemeral": True,
             }
             sys3 = str(provider.inputs[3][0]["content"])
             assert "USER_MEMORY_SENTINEL_XYZ" not in sys3
-            assert "SOUL_KDNA_SENTINEL_ABC" in sys3
 
         with TestClient(create_app(manager)).websocket_connect("/ws/session/normal-s1?agent=cowork") as ws:
             assert ws.receive_json()["type"] == "ready"
@@ -1020,7 +1006,7 @@ def test_ephemeral_and_soul_muted_turn_contract(tmp_path, monkeypatch):
             assert refused["data"]["code"] == "client_temporary_mode_locked"
             assert len(provider.inputs) == 5
 
-        # Snapshot strips internal _ephemeral/_soul_muted markers but preserves personal_context_trace.
+        # Snapshot strips internal _ephemeral markers but preserves personal_context_trace.
         snap = manager.session_messages_snapshot("eph-s1")
         for msg in snap["messages"]:
             assert "_ephemeral" not in msg
@@ -1031,7 +1017,7 @@ def test_ephemeral_and_soul_muted_turn_contract(tmp_path, monkeypatch):
         ]
         assert len(assistant_msgs) == 3
         assert assistant_msgs[0]["personal_context_trace"]["ephemeral"] is True
-        assert assistant_msgs[1]["personal_context_trace"]["soul_active"] is False
+        assert assistant_msgs[1]["personal_context_trace"]["memory_count"] == 0
         assert assistant_msgs[2]["personal_context_trace"]["memory_count"] == 0
     finally:
         close_engines(manager)
@@ -1088,8 +1074,8 @@ def test_auto_mode_preturn_fastpath_preloads_match_and_bypasses_casual(tmp_path,
         close_engines(manager)
 
 
-def test_super_assistant_reconnected_to_memory_soul_and_work_kdna(tmp_path, monkeypatch):
-    """Super Assistant has unified Memory, Soul KDNA, work_judgment_resolver, and KDNA library
+def test_super_assistant_reconnected_to_memory_and_work_kdna(tmp_path, monkeypatch):
+    """Super Assistant has unified Memory, work_judgment_resolver, and KDNA library
     tools without the retired 'not yet connected' disclaimer, while keeping private boundaries."""
     from coworker import account_wall
     from coworker.assistant_access import request_lease

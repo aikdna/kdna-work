@@ -272,10 +272,8 @@ describe("Transcript — the asset's own declared scope (D7 ① step 7)", () => 
   });
 });
 
-describe("Transcript clickable Soul KDNA attribution popover (Phase B)", () => {
-  it("renders clickable Soul pill with topic popover, jump-to-topic CTA, and session mute toggle", () => {
-    const onOpenSoulTopic = vi.fn();
-    const onToggleSoulMuted = vi.fn();
+describe("Transcript personal context trace pills", () => {
+  it("renders memory and ephemeral pills without any Soul KDNA pill or popover", () => {
     render(
       <Transcript
         items={[
@@ -284,85 +282,41 @@ describe("Transcript clickable Soul KDNA attribution popover (Phase B)", () => {
             kind: "assistant",
             text: "建议优先选可逆的小步方案。",
             personalContextTrace: {
-              memory_count: 1,
-              memory_ids: ["mem-1"],
-              soul_active: true,
-              soul_topic_count: 2,
-              soul_topics: [
-                {
-                  topic_id: "topic-1",
-                  title: "面对不确定方案时如何做取舍？",
-                  judgment_count: 2,
-                  summary: "优先选可逆、能快速证伪的小步方案。",
-                },
-                {
-                  topic_id: "topic-2",
-                  title: "评审他人交付物时先看什么？",
-                  judgment_count: 1,
-                },
-              ],
+              memory_count: 2,
+              memory_ids: ["mem-1", "mem-2"],
               ephemeral: false,
             },
           },
         ]}
         onApprove={() => {}}
-        onOpenSoulTopic={onOpenSoulTopic}
-        soulMuted={false}
-        onToggleSoulMuted={onToggleSoulMuted}
       />,
     );
 
     openSources();
-    const soulPill = screen.getByTestId("trace-pill-soul");
-    expect(soulPill.tagName).toBe("BUTTON");
-    expect(soulPill.textContent).toContain("灵魂参考 · 2 条");
+    expect(screen.getByTestId("trace-pill-memory").textContent).toContain("2");
+    expect(screen.queryByTestId("trace-pill-soul")).toBeNull();
     expect(screen.queryByTestId("soul-attribution-popover")).toBeNull();
-
-    fireEvent.click(soulPill);
-    const popover = screen.getByTestId("soul-attribution-popover");
-    expect(popover.textContent).toContain("面对不确定方案时如何做取舍？");
-    expect(popover.textContent).toContain("优先选可逆、能快速证伪的小步方案。");
-    expect(popover.textContent).toContain("评审他人交付物时先看什么？");
-
-    const viewBtns = screen.getAllByTestId("soul-attribution-view-topic");
-    expect(viewBtns).toHaveLength(2);
-    fireEvent.click(viewBtns[0]);
-    expect(onOpenSoulTopic).toHaveBeenCalledWith("topic-1");
-
-    // Reopen popover and click mute session
-    fireEvent.click(soulPill);
-    const muteBtn = screen.getByTestId("soul-attribution-mute-session");
-    expect(muteBtn.textContent).toContain("本会话静默灵魂");
-    fireEvent.click(muteBtn);
-    expect(onToggleSoulMuted).toHaveBeenCalledTimes(1);
   });
 
-  it("gracefully falls back when soul_topics is empty on legacy traces", () => {
-    const onOpenSoulTopic = vi.fn();
+  it("renders ephemeral pill when temporary chat is active", () => {
     render(
       <Transcript
         items={[
           {
             kind: "assistant",
-            text: "已参考旧版轨迹。",
+            text: "临时会话答复。",
             personalContextTrace: {
               memory_count: 0,
               memory_ids: [],
-              soul_active: true,
-              soul_topic_count: 0,
-              ephemeral: false,
+              ephemeral: true,
             },
           },
         ]}
         onApprove={() => {}}
-        onOpenSoulTopic={onOpenSoulTopic}
       />,
     );
 
-    const soulPill = screen.getByTestId("trace-pill-soul");
-    expect(soulPill.textContent).toContain("已参考灵魂 KDNA");
-    fireEvent.click(soulPill);
-    fireEvent.click(screen.getByTestId("soul-attribution-view-topic"));
-    expect(onOpenSoulTopic).toHaveBeenCalledWith(null);
+    expect(screen.getByTestId("trace-pill-ephemeral")).toBeTruthy();
+    expect(screen.queryByTestId("trace-pill-soul")).toBeNull();
   });
 });

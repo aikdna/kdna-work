@@ -387,7 +387,7 @@ def connect_connector(
     if existing.get("approval_owner_ids"):
         # Re-pasting tokens must not erase locally selected approval owners.
         profile["approval_owner_ids"] = list(existing["approval_owner_ids"])
-    for preserve_key in ("dm_policy", "soul_policy", "allow_soul_extraction", "primary_owner_id", "learned_users"):
+    for preserve_key in ("dm_policy", "primary_owner_id", "learned_users"):
         if preserve_key in existing:
             profile[preserve_key] = existing[preserve_key]
     if identity:

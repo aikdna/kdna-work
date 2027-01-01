@@ -2030,9 +2030,6 @@
         ],
         [
           "kdna-manage"
-        ],
-        [
-          "kdna-panel-local-file-input"
         ]
       ],
       "covered_by": {
@@ -3594,7 +3591,7 @@
     },
     "gates": {
       "vitest": {
-        "files": 214,
+        "files": 213,
         "states": 53
       },
       "e2e": {

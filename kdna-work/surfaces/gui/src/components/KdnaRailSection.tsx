@@ -24,8 +24,6 @@ export function KdnaRailSection({
   workJudgment,
   onOpenWorkJudgment,
   ephemeral = false,
-  soulMuted = false,
-  onToggleSoulMuted,
   personalContextTrace = null,
   readTrace = null,
   onOpenCitation,
@@ -44,8 +42,6 @@ export function KdnaRailSection({
   workJudgment?: TaskJudgmentDetail;
   onOpenWorkJudgment?: () => void;
   ephemeral?: boolean;
-  soulMuted?: boolean;
-  onToggleSoulMuted?: () => void;
   personalContextTrace?: PersonalContextTrace | null;
   readTrace?: ReadTrace | null;
   onOpenCitation?: (target: ActiveContextCitationTarget) => void;
@@ -115,16 +111,14 @@ export function KdnaRailSection({
     if (turnNonce === lastNonce.current) return;
     lastNonce.current = turnNonce;
     const activeTurn = kdnaPerTurnKnown
-      ? Boolean(turnKdna || domainAssets.length > 0 || personalContextTrace?.soul_active)
-      : Boolean(domainAssets.length > 0 || personalContextTrace?.soul_active);
+      ? Boolean(turnKdna || domainAssets.length > 0)
+      : Boolean(domainAssets.length > 0);
     window.clearTimeout(pulseTimer.current);
     setPulse(activeTurn);
     if (activeTurn) pulseTimer.current = window.setTimeout(() => setPulse(false), 2500);
-  }, [turnNonce, turnKdna, kdnaPerTurnKnown, domainAssets.length, personalContextTrace?.soul_active]);
+  }, [turnNonce, turnKdna, kdnaPerTurnKnown, domainAssets.length]);
 
   const isEphemeral = ephemeral || Boolean(personalContextTrace?.ephemeral);
-  const soulActive = !soulMuted && Boolean(personalContextTrace?.soul_active);
-  const soulTopicCount = personalContextTrace?.soul_topic_count ?? 0;
   const memoryCount = personalContextTrace?.memory_count ?? 0;
   const isPureMode = workJudgment?.mode === "none" || readTrace?.mode === "none";
 
@@ -142,31 +136,6 @@ export function KdnaRailSection({
       }
     >
       <div className="active-context-panel" data-testid="active-context-panel">
-        <div className="active-context-layer" data-testid="active-context-soul">
-          <div className="active-context-layer-head">
-            <span className="active-context-layer-title">{t("railKdna.layerSoul")}</span>
-            {onToggleSoulMuted && (
-              <button
-                type="button"
-                className="text-caption text-accent hover:underline"
-                data-testid="active-context-soul-mute"
-                onClick={onToggleSoulMuted}
-              >
-                {soulMuted ? t("railKdna.layerSoulUnmuteBtn") : t("railKdna.layerSoulMuteBtn")}
-              </button>
-            )}
-          </div>
-          <p className="rail-muted" data-testid="active-context-soul-status">
-            {soulMuted
-              ? t("railKdna.layerSoulMuted")
-              : soulActive
-                ? soulTopicCount > 0
-                  ? t("railKdna.layerSoulActive", { count: soulTopicCount })
-                  : t("railKdna.layerSoulActiveSimple")
-                : t("railKdna.layerSoulNone")}
-          </p>
-        </div>
-
         <div className="active-context-layer" data-testid="active-context-memory">
           <div className="active-context-layer-head">
             <span className="active-context-layer-title">{t("railKdna.layerMemory")}</span>

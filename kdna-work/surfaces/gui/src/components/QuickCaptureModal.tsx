@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "./Icon";
-import { createNote } from "../api/soulMemoryNotes";
+import { createNote } from "../api/memoryNotes";
 import "./QuickCaptureModal.css";
 
 export type QuickCaptureMode = "note" | "task" | "memory" | "preference";
@@ -21,7 +21,7 @@ export interface QuickCaptureModalProps {
   onClose: () => void;
   onSubmitTask: (text: string) => QuickCaptureSubmitResult | Promise<QuickCaptureSubmitResult>;
   onSavePreference: (text: string) => QuickCaptureSubmitResult | Promise<QuickCaptureSubmitResult>;
-  /** Optional fragmented note capture handler (defaults to POST /v1/notes + Soul extraction). */
+  /** Optional fragmented note capture handler (defaults to POST /v1/notes). */
   onSaveNote?: (text: string) => QuickCaptureSubmitResult | Promise<QuickCaptureSubmitResult>;
   /** Optional unified memory capture handler (falls back to onSavePreference). */
   onSaveMemory?: (text: string) => QuickCaptureSubmitResult | Promise<QuickCaptureSubmitResult>;
@@ -184,9 +184,6 @@ export function QuickCaptureModal({
     const res = await createNote({ text: trimmed, domain_id: null, origin: "quick_capture" });
     if (res.ok) {
       window.dispatchEvent(new CustomEvent("coworker:notes-updated"));
-      if ((res.soul_candidates_added || 0) > 0) {
-        window.dispatchEvent(new CustomEvent("coworker:soul-candidates-updated"));
-      }
       return { ok: true };
     }
     return { ok: false, error: res.error };
@@ -327,8 +324,8 @@ export function QuickCaptureModal({
     mode === "note"
       ? copy(
           "quickCapture.noteHelper",
-          "按 Enter 立即存入碎片记录（默认待归类，并自动倾听潜在灵魂洞察）；按 ⌘+Enter 可记为记忆。",
-          "Press Enter to capture into Fragmented Notes (unfiled by default, with background Soul discovery), or ⌘+Enter to save to memory.",
+          "按 Enter 立即存入碎片记录（默认待归类）；按 ⌘+Enter 可记为记忆。",
+          "Press Enter to capture into Fragmented Notes (unfiled by default), or ⌘+Enter to save to memory.",
         )
       : mode === "task"
         ? copy(

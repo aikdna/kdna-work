@@ -16,7 +16,6 @@ import {
   type ChannelDmPolicy,
   type ChannelPendingPairing,
   type ChannelProbeResult,
-  type ChannelSoulPolicy,
   type ChannelTestResult,
   type ConnectorField,
 } from "../../api";
@@ -27,7 +26,7 @@ import "./ChannelsSection.css";
 // Settings ▸ 渠道: first-class two-way chat channels (Feishu / Telegram / Slack).
 // Shows only real conversational channels, surfaces pending 8-char pairing approvals at the top,
 // communicates zero-public-IP transports honestly, keeps setup to minimal fields + optional proxy,
-// and exposes terminal-sovereign per-channel security & Soul KDNA policies once connected.
+// and exposes terminal-sovereign per-channel security policies once connected.
 
 const INPUT =
   "w-full px-3 py-2 rounded-tok border border-line bg-paper text-body text-ink outline-none focus:border-accent";
@@ -691,17 +690,12 @@ function ChannelRow({
 function ChannelPolicyBar({ c, onUpdated }: { c: Channel; onUpdated: () => void }) {
   const { t } = useTranslation();
   const [dmPolicy, setDmPolicy] = useState<ChannelDmPolicy>(c.dm_policy ?? "pairing");
-  const [soulPolicy, setSoulPolicy] = useState<ChannelSoulPolicy>(c.soul_policy ?? "local_soul");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setDmPolicy(c.dm_policy ?? "pairing");
   }, [c.dm_policy]);
-
-  useEffect(() => {
-    setSoulPolicy(c.soul_policy ?? "local_soul");
-  }, [c.soul_policy]);
 
   const changeDmPolicy = async (next: ChannelDmPolicy) => {
     if (next === dmPolicy || saving) return;
@@ -719,28 +713,6 @@ function ChannelPolicyBar({ c, onUpdated }: { c: Channel; onUpdated: () => void 
       }
     } catch {
       setDmPolicy(prev);
-      setError(t("channels.policySaveFailed"));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const changeSoulPolicy = async (next: ChannelSoulPolicy) => {
-    if (next === soulPolicy || saving) return;
-    const prev = soulPolicy;
-    setSoulPolicy(next);
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await updateChannelPolicy(c.name, { soul_policy: next });
-      if (!res.ok) {
-        setSoulPolicy(prev);
-        setError(res.message || res.error || t("channels.policySaveFailed"));
-      } else {
-        onUpdated();
-      }
-    } catch {
-      setSoulPolicy(prev);
       setError(t("channels.policySaveFailed"));
     } finally {
       setSaving(false);
@@ -775,37 +747,8 @@ function ChannelPolicyBar({ c, onUpdated }: { c: Channel; onUpdated: () => void 
             </button>
           </div>
         </div>
-
-        <div className="channels-policy-group">
-          <span className="channels-policy-label">{t("channels.policySoulLabel")}</span>
-          <div className="channels-seg" role="group" aria-label={t("channels.policySoulLabel")}>
-            <button
-              type="button"
-              className={"channels-seg-btn" + (soulPolicy === "local_soul" ? " is-active" : "")}
-              aria-pressed={soulPolicy === "local_soul"}
-              data-testid={`channel-soul-policy-local-${c.name}`}
-              disabled={saving}
-              onClick={() => void changeSoulPolicy("local_soul")}
-            >
-              {t("channels.policySoulLocal")}
-            </button>
-            <button
-              type="button"
-              className={"channels-seg-btn" + (soulPolicy === "mute_soul" ? " is-active" : "")}
-              aria-pressed={soulPolicy === "mute_soul"}
-              data-testid={`channel-soul-policy-mute-${c.name}`}
-              disabled={saving}
-              onClick={() => void changeSoulPolicy("mute_soul")}
-            >
-              {t("channels.policySoulMute")}
-            </button>
-          </div>
-        </div>
       </div>
 
-      <p className="channels-soul-note" data-testid={`channel-soul-note-${c.name}`}>
-        {soulPolicy === "mute_soul" ? t("channels.policySoulNoteMute") : t("channels.policySoulNoteLocal")}
-      </p>
       {error && (
         <p className="channels-policy-error" role="alert" data-testid={`channel-policy-error-${c.name}`}>
           {error}

@@ -151,7 +151,7 @@ import {
 } from "./components/CommandPalette";
 import { QuickCaptureModal, useQuickCaptureShortcut } from "./components/QuickCaptureModal";
 import { ChatHistoryMemoryDrawer, type ChatDrawerTab } from "./components/ChatHistoryMemoryDrawer";
-import { createNote, createUnifiedMemory } from "./api/soulMemoryNotes";
+import { createNote, createUnifiedMemory } from "./api/memoryNotes";
 import { FeedbackToJudgmentSheet } from "./components/FeedbackToJudgmentSheet";
 import { listTurnCheckpoints, type TurnCheckpoint } from "./api/turnCheckpoints";
 import type { AssetTaskRerunPayload } from "./api/kdnaFeedback";
@@ -643,21 +643,12 @@ export function App() {
   const [kdnaCurrentView, setKdnaCurrentView] = useState("manage");
   const [kdnaRecent, setKdnaRecent] = useState<{ scope: string; assets: {path: string; name: string}[] }>({scope: "", assets: []});
   const [kdnaLibraryKey, setKdnaLibraryKey] = useState(0);
-  const [kdnaSoulKey, setKdnaSoulKey] = useState(0);
-  const [kdnaSoulFocusTopic, setKdnaSoulFocusTopic] = useState<{ key: number; topicId: string | null } | null>(null);
   const [kdnaReaderTabCount, setKdnaReaderTabCount] = useState(0);
-  const [soulCandidateCount, setSoulCandidateCount] = useState(0);
   const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
   const [chatDrawerTab, setChatDrawerTab] = useState<ChatDrawerTab>("history");
   const openChatDrawer = useCallback((tab: ChatDrawerTab = "history") => {
     setChatDrawerTab(tab);
     setChatDrawerOpen(true);
-  }, []);
-  const openSoulScreen = useCallback((topicId?: string | null) => {
-    const resolvedTopic = typeof topicId === "string" && topicId.trim() ? topicId.trim() : null;
-    setKdnaSoulKey((k) => k + 1);
-    setKdnaSoulFocusTopic((prev) => ({ key: (prev?.key ?? 0) + 1, topicId: resolvedTopic }));
-    setSurface("kdna");
   }, []);
   const [kdnaReaderJump, setKdnaReaderJump] = useState<{
     key: number;
@@ -861,13 +852,8 @@ export function App() {
   };
   const [temporarySession, setTemporarySession] = useState<string | null>(null);
   const ephemeral = temporarySession === sessionId;
-  const [mutedSoulSession, setMutedSoulSession] = useState<string | null>(null);
-  const soulMuted = mutedSoulSession === sessionId;
-  const toggleSoulMuted = () => setMutedSoulSession(current => current === sessionId ? null : sessionId);
   const ephemeralRef = useRef(false);
   ephemeralRef.current = ephemeral;
-  const soulMutedRef = useRef(false);
-  soulMutedRef.current = soulMuted;
   // Attach the turn's judgment to the answer it belongs to. `turnKdnaRef` is written only by
   // turn_start (never by a fetch), so an item built here can only claim what the engine said.
   const withTurnKdna = <T extends { kind: "assistant" }>(item: T): T =>
@@ -3215,11 +3201,8 @@ export function App() {
         : null;
     const ephemeralEligible = regularWorkSession;
     const sendOpts =
-      ephemeralEligible && (ephemeralRef.current || soulMutedRef.current)
-        ? {
-            ...(ephemeralRef.current ? { ephemeral: true } : {}),
-            ...(soulMutedRef.current ? { soulMuted: true } : {}),
-          }
+      ephemeralEligible && ephemeralRef.current
+        ? { ephemeral: true }
         : undefined;
     const message = { text, attachments, model: composerModel, skill, judgmentSelection };
     const previous=pendingSubmission.current;
@@ -3613,15 +3596,6 @@ export function App() {
       // subscribes (the app owns the single /ws/events socket).
       if (msg.type === "library_changed") {
         window.dispatchEvent(new CustomEvent("coworker:library-changed"));
-        return;
-      }
-      if (msg.type === "soul_candidates_updated") {
-        const d = (msg.data ?? {}) as Record<string, unknown>;
-        const nextCount = Number(d.pending_count ?? d.count ?? d.added_count ?? 0);
-        if (Number.isFinite(nextCount)) {
-          setSoulCandidateCount(nextCount);
-        }
-        window.dispatchEvent(new CustomEvent("coworker:soul-candidates-updated", { detail: msg.data }));
         return;
       }
       if (msg.type === "memory_updated") {
@@ -4741,8 +4715,7 @@ export function App() {
         streaming={liveStreamMode === "hold" ? "" : streaming} todo={running ? todo : []} running={running}
         subagents={subagentsRunning} startedAt={turnStartedAt} connected={connected}
         replySessionId={replyArtifactSession || undefined} onOpenBrowser={() => focusRailTab("browser")}
-        readTrace={liveReadTrace} personalContextTrace={livePersonalContextTrace} onOpenCitation={openCitationInReader}
-        onOpenSoulTopic={openSoulScreen} soulMuted={soulMuted} onToggleSoulMuted={toggleSoulMuted} />
+        readTrace={liveReadTrace} personalContextTrace={livePersonalContextTrace} onOpenCitation={openCitationInReader} />
     ) : undefined;
   const autoJudgmentTrace = workJudgment?.started && liveReadTrace?.mode === "auto" ? liveReadTrace : undefined;
   const showAutoJudgmentTrace = !!autoJudgmentTrace && !workJudgment?.receipt;
@@ -4980,7 +4953,6 @@ export function App() {
         kdnaRecent={kdnaRecent.scope === kdnaScope ? kdnaRecent.assets : []}
         kdnaActiveView={kdnaMode ? kdnaNavigationView(kdnaCurrentView) : undefined}
         kdnaReaderTabCount={kdnaReaderTabCount}
-        kdnaPendingInsights={soulCandidateCount}
         onNavigateKdna={(view) => { setKdnaAssetRequest(value => ({key:value.key+1,view,scope:kdnaScope})); setSurface("kdna"); }}
         onOpenKdnaLocalReader={() => { setKdnaAssetRequest(value => ({key:value.key+1,view:"reader",scope:kdnaScope})); setSurface("kdna"); }}
         onCreateKdna={() => { setKdnaAssetRequest(value => ({key:value.key+1,view:"create",scope:kdnaScope})); setSurface("kdna"); }}
@@ -5050,11 +5022,8 @@ export function App() {
           onAssetOpened={handleKdnaAssetOpened}
           onSampleHandled={() => setKdnaSampleKey(0)}
           openCreateKey={kdnaCreateKey} openLibraryKey={kdnaLibraryKey} openSampleKey={kdnaSampleKey}
-          openSoulKey={kdnaSoulKey}
-          soulFocusTopic={kdnaSoulFocusTopic}
           initialSeed={kdnaStudioSeed}
           onSeedConsumed={() => setKdnaStudioSeed(null)}
-          onSoulStatusChanged={(st) => setSoulCandidateCount(st.pending_candidate_count)}
           onCreateConversation={() => setCreateKdnaOpen(true)}
           onStartTask={assistantConversation ? undefined : startTaskWithJudgment}
           onRerunTask={assistantConversation ? undefined : (payload: AssetTaskRerunPayload) => {
@@ -5315,8 +5284,6 @@ export function App() {
             if (!target?.closest) return;
             if (target.closest('[data-testid="trace-pill-memory"], [data-testid="active-context-memory"]')) {
               openChatDrawer("memory");
-            } else if (target.closest('[data-testid="active-context-soul-status"]')) {
-              openSoulScreen();
             }
           }}
         >
@@ -5414,7 +5381,7 @@ export function App() {
                       data-testid="session-temporary-toggle" aria-pressed={ephemeral}
                       aria-label={t("composer.ephemeralToggle")}
                       title={t("composer.ephemeralTitle")}
-                      onClick={() => { setTemporarySession(ephemeral ? null : sessionId); setMutedSoulSession(null); }}>
+                      onClick={() => { setTemporarySession(ephemeral ? null : sessionId); }}>
                       <Icon name="clock" size={15} />
                       <span>{t("composer.ephemeralToggle")}</span>
                     </button>
@@ -5759,9 +5726,6 @@ export function App() {
                     liveReadTrace={liveReadTrace}
                     livePersonalContextTrace={livePersonalContextTrace}
                     onOpenCitation={openCitationInReader}
-                    onOpenSoulTopic={(topicId) => openSoulScreen(topicId)}
-                    soulMuted={regularWorkSessionSurface ? soulMuted : false}
-                    onToggleSoulMuted={regularWorkSessionSurface ? toggleSoulMuted : undefined}
                     onOpenJudgment={judgment => {
                       if (judgment.asset_id) {
                         openCitationInReader({
@@ -5963,11 +5927,7 @@ export function App() {
                   )}
                   {ephemeral && (
                     <div className="session-judgment-temporary">
-                      <p>{t(soulMuted ? "composer.ephemeralBannerMuted" : "composer.ephemeralBanner")}</p>
-                      <button type="button" className="btn" data-testid="ephemeral-soul-mute-toggle"
-                        onClick={toggleSoulMuted}>
-                        {t(soulMuted ? "composer.ephemeralSoulRestore" : "composer.ephemeralSoulMute")}
-                      </button>
+                      <p>{t("composer.ephemeralBanner")}</p>
                     </div>
                   )}
                 </div>
@@ -6096,8 +6056,6 @@ export function App() {
             workJudgment={railSessionReady && regularWorkSessionSurface ? workJudgment?.receipt : undefined}
             onOpenWorkJudgment={openWorkJudgment}
             ephemeral={regularWorkSessionSurface ? ephemeral : false}
-            soulMuted={regularWorkSessionSurface ? soulMuted : false}
-            onToggleSoulMuted={regularWorkSessionSurface ? toggleSoulMuted : undefined}
             personalContextTrace={railSessionReady ? (livePersonalContextTrace ?? latestTraceFromItems.personalContextTrace) : null}
             readTrace={railSessionReady ? (liveReadTrace ?? latestTraceFromItems.readTrace) : null}
             onOpenCitation={openCitationInReader}
@@ -6265,10 +6223,6 @@ export function App() {
           const res = await createNote({ text, domain_id: null, origin: "quick_capture" });
           if (res.ok) {
             window.dispatchEvent(new CustomEvent("coworker:notes-updated"));
-            if ((res.soul_candidates_added || 0) > 0) {
-              setSoulCandidateCount((c) => Math.max(c, res.soul_candidates_added || 0));
-              window.dispatchEvent(new CustomEvent("coworker:soul-candidates-updated"));
-            }
             return { ok: true };
           }
           return { ok: false, error: res.error || t("quickCapture.submitFailed") };

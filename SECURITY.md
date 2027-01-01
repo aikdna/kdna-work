@@ -57,7 +57,7 @@ bundled `.kdna` protocol tooling. Key security boundaries in scope:
   - Model requests send prompts and attached context to the selected provider.
     A configured fallback model can receive a foreground request after a transient
     provider error. Connected tools send data to their configured services.
-  - Automatic titles, post-turn memory, and Soul candidate extraction use the
+  - Automatic titles and post-turn memory consolidation use the
     session's provider without failover. Titles can use the smaller configured
     model when it uses the same endpoint.
   - For on-device inference, select a local endpoint such as Ollama and keep

@@ -42,8 +42,6 @@ pub mod sidecar_watch;
 pub mod terminal;
 // Safe `.kdna` cold/hot open handover queue, opaque selection_id leases, and atomic original export.
 pub mod kdna_file_io;
-// Native OS biometric/passcode authentication IPC for Soul KDNA fork export.
-pub mod os_auth;
 // macOS NSWorkspaceDidWakeNotification observer to immediately reconnect IM channels on wake.
 pub mod wake_observer;
 
@@ -900,7 +898,6 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(DesktopStateDir(state))
-        .manage(os_auth::AuthSecret(api_token.clone()))
         .manage(kdna_file_io::KdnaFileState::default())
         // MUST be the first plugin: when a second launch happens (e.g. the user relaunches
         // while the window is closed-to-tray, or double-clicks a `.kdna` file on Windows/Linux),
@@ -949,7 +946,6 @@ pub fn run() {
             updater::check_for_update,
             updater::apply_update,
             updater::current_update_channel,
-            os_auth::authenticate_os_user,
             pick_folder,
             pick_file,
             get_autostart,

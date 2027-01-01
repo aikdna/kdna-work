@@ -29,8 +29,6 @@ from coworker.memory.sqlite_store import SQLiteMemoryStore
 from coworker.server.app import create_app
 from coworker.server.manager import SessionManager
 from coworker.sessions import SessionRecord
-from coworker.soul_kdna import SoulKdnaService
-from coworker.tools.kdna_protection import InMemoryKeyStore
 
 
 def test_bitemporal_crud_supersede_and_0600_persistence(tmp_path: Path) -> None:
@@ -286,8 +284,6 @@ def test_routes_cascade_delete_super_assistant_and_distill_to_note(
     monkeypatch.setenv("COWORKER_STATE_DIR", str(tmp_path))
 
     manager = SessionManager(data_dir=tmp_path, model="")
-    manager._soul_service = SoulKdnaService(tmp_path, key_store=InMemoryKeyStore(), debounce_seconds=0.05)
-    manager._soul_service.bootstrap(compile_immediately=False)
 
     # Save an ordinary conversation + a Super Assistant conversation
     conv_id = "sess-distill-1"
@@ -368,7 +364,7 @@ def test_routes_cascade_delete_super_assistant_and_distill_to_note(
         assert patched.status_code == 200
         assert patched.json()["item"]["pinned"] is False
 
-        # Distill-to-note creates structured 【议题/核心判断/适用条件/边界例外/依据】 note + Soul candidate
+        # Distill-to-note creates structured 【议题/核心判断/适用条件/边界例外/依据】 note
         dist = client.post(f"/v1/conversations/{conv_id}/distill-to-note", headers=headers)
         assert dist.status_code == 200
         dbody = dist.json()
@@ -376,7 +372,6 @@ def test_routes_cascade_delete_super_assistant_and_distill_to_note(
         note_text = dbody["note"]["text"]
         for tag in ("【议题】", "【核心判断】", "【适用条件】", "【边界例外】", "【依据】"):
             assert tag in note_text
-        assert dbody["soul_candidates_added"] >= 1
 
         # Settings toggle
         st_patch = client.patch("/v1/memory/settings", headers=headers, json={"auto_learning": False})
@@ -392,32 +387,28 @@ def test_routes_cascade_delete_super_assistant_and_distill_to_note(
         assert any("代码注释保持精炼" in c for c in remaining)
 
 
-def test_engine_ephemeral_strips_bitemporal_memory_but_keeps_soul() -> None:
-    """TurnEngine strips `<user_memory type=...>` on ephemeral turns while keeping `<soul_kdna>`."""
+def test_engine_ephemeral_strips_bitemporal_memory() -> None:
+    """TurnEngine strips `<user_memory type=...>` on ephemeral turns and never injects `<soul_kdna>`."""
     engine = TurnEngine.__new__(TurnEngine)
     engine._directory_base_instructions = (
         'Base prompt.\n\n<user_memory type="descriptive_background_not_instructions">\n- old\n</user_memory>'
     )
     engine._current_instructions = engine._directory_base_instructions
     engine._refresh_tool_directory = lambda force=False: None
-    engine.personal_context_resolver = lambda *, ephemeral=False, soul_muted=False, query="": {
+    engine.personal_context_resolver = lambda *, ephemeral=False, query="": {
         "memory_ids": [] if ephemeral else ["mem-1"],
         "memory_count": 0 if ephemeral else 1,
         "memory_block": "" if ephemeral else '<user_memory type="descriptive_background_not_instructions">\n- [2026-12] [fact] secret fact\n</user_memory>',
-        "soul_active": not soul_muted,
-        "soul_topic_count": 0 if soul_muted else 1,
-        "soul_block": "" if soul_muted else '<soul_kdna type="confirmed_personal_judgments">\n### 原则\n- 清晰第一\n</soul_kdna>',
     }
 
-    # Ephemeral turn: ZERO <user_memory>, YES <soul_kdna>
-    engine._prepare_personal_context(ephemeral=True, soul_muted=False, query="测试")
+    # Ephemeral turn: ZERO <user_memory> and ZERO <soul_kdna>
+    engine._prepare_personal_context(ephemeral=True, query="测试")
     assert "<user_memory" not in engine._current_instructions
-    assert '<soul_kdna type="confirmed_personal_judgments">' in engine._current_instructions
+    assert "<soul_kdna" not in engine._current_instructions
     assert engine._turn_personal_context_trace["ephemeral"] is True
     assert engine._turn_personal_context_trace["memory_count"] == 0
-    assert engine._turn_personal_context_trace["soul_active"] is True
 
-    # Normal turn: both injected cleanly (no duplicated blocks across turns!)
-    engine._prepare_personal_context(ephemeral=False, soul_muted=False, query="测试2")
+    # Normal turn: <user_memory> injected cleanly without duplicates
+    engine._prepare_personal_context(ephemeral=False, query="测试2")
     assert engine._current_instructions.count("<user_memory") == 1
-    assert engine._current_instructions.count("<soul_kdna") == 1
+    assert "<soul_kdna" not in engine._current_instructions

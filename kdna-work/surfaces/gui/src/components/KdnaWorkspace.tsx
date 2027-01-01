@@ -18,7 +18,6 @@ import {
   descriptorFileName,
   descriptorInitialTitle,
   descriptorTabKey,
-  isSoulFileName,
   isWhitepaperFileName,
   publishKdnaReaderState,
   readRecentShelf,
@@ -32,7 +31,6 @@ import {
   type RecentShelfItem,
   type StartTaskJudgmentOptions,
 } from "./KdnaEmbeddedReader";
-import { readSoulRawBytes } from "../api/soulMemoryNotes";
 import {
   getAssistantSessions,
   getSessions,
@@ -175,8 +173,6 @@ export interface KdnaWorkspaceProps {
   /** Pre-seeded Creation Studio launch payload from Notes, Library, or Feedback sheet. */
   initialSeed?: CreationStudioSeed | null;
   onSeedConsumed?: () => void;
-  /** Routes Soul KDNA card click up to SoulKdnaScreen hosted by KdnaPanel/App. */
-  onOpenSoul?: () => void;
   /** Called when the user clicks ← Back in the Reader topbar. */
   onBackFromReader?: () => void;
   /** Called when closing the last open Reader tab automatically returns to Library. */
@@ -200,7 +196,6 @@ export function KdnaWorkspace({
   onRerunTask,
   initialSeed = null,
   onSeedConsumed,
-  onOpenSoul,
   onBackFromReader,
   onAllReaderTabsClosed,
 }: KdnaWorkspaceProps) {
@@ -452,7 +447,6 @@ export function KdnaWorkspace({
         const fileName = descriptorFileName(descriptor);
         const isVault = descriptor.kind === "library-protected";
         const isLib = descriptor.kind === "library-public" || isVault;
-        const isSoul = !isLib && isSoulFileName(fileName);
         const tab: ReaderTabItem = {
           tabId,
           tabKey: key,
@@ -463,7 +457,7 @@ export function KdnaWorkspace({
           sha256: isLib
             ? descriptor.entry.asset_sha256 || descriptor.entry.sha256
             : descriptor.sha256,
-          protected: isVault || isSoul,
+          protected: isVault,
           descriptor,
           activeEntry: options?.initialEntry ?? (options?.initialJudgmentId ? "judgment" : "asset"),
           activePage: "view",
@@ -590,26 +584,6 @@ export function KdnaWorkspace({
         setActiveReaderTabId(existingTab.tabId);
         setView("real-detail");
         return;
-      }
-      if (isSoulFileName(target)) {
-        try {
-          const res = await readSoulRawBytes();
-          if (res.ok && res.bytes) {
-            openDescriptorsInReader([
-              {
-                kind: "bytes",
-                fileName: res.filename || "soul.kdna",
-                bytes: res.bytes,
-                title: t("kdnaLibrary.real.soulAssetTitle"),
-                version: res.version,
-                sha256: res.sha256,
-              },
-            ]);
-            return;
-          }
-        } catch {
-          // Fall through to library lookup below.
-        }
       }
       if (isWhitepaperFileName(target)) {
         const isEn = /(?:^|[-._])en(?:\.kdna|$)/i.test(target) && !target.toLowerCase().includes("zh");
@@ -1476,11 +1450,6 @@ export function KdnaWorkspace({
                 </div>
               )
             )}
-            onOpenSoul={onOpenSoul}
-            onCreateSoul={() => {
-              if (onOpenSoul) onOpenSoul();
-              else setView("create");
-            }}
             onProtectAsset={(entry) => void protectLibraryAsset(entry)}
             onRerunTask={onRerunTask}
             onLibraryMutated={() => {

@@ -2947,13 +2947,11 @@ def create_app(manager: SessionManager) -> FastAPI:
 
     @app.post("/v1/channels/{name}/policy")
     def channel_policy_update(name: str, body: dict = Body(default={})) -> dict[str, Any]:
-        """Update per-channel DM admission and Soul KDNA policies."""
+        """Update per-channel DM admission policy."""
         payload = body if isinstance(body, dict) else {}
         return manager.set_channel_policy(
             name,
             dm_policy=payload.get("dm_policy"),
-            soul_policy=payload.get("soul_policy"),
-            allow_soul_extraction=payload.get("allow_soul_extraction"),
         )
 
     @app.post("/v1/channels/{name}/connect")
@@ -4077,11 +4075,7 @@ def create_app(manager: SessionManager) -> FastAPI:
 
     register_project_worktree_routes(app, manager)
 
-    # ---- Wave 2: Soul KDNA, Unified Bi-Temporal Memory, Notes, Creation Studio ---- #
-    from .soul_routes import register_soul_routes
-
-    register_soul_routes(app, manager)
-
+    # ---- Wave 2: Unified Bi-Temporal Memory, Notes, Creation Studio ---- #
     from .unified_memory_routes import register_unified_memory_routes
 
     register_unified_memory_routes(app, manager)
@@ -4562,8 +4556,7 @@ def create_app(manager: SessionManager) -> FastAPI:
 
         async def run_turn(content, *, retry: bool = False, display=None, preparation=None,
                            client_message_id=None, client_message_digest=None, judgment_selection=None,
-                           protected_authorization=None, ephemeral: bool = False,
-                           soul_muted: bool = False) -> None:
+                           protected_authorization=None, ephemeral: bool = False) -> None:
             # The receive loop atomically claims this session before scheduling the task.
             # Keeping the claim outside prevents two back-to-back frames from both starting.
             automation_run = manager.begin_manual_run(session_id)
@@ -4606,7 +4599,7 @@ def create_app(manager: SessionManager) -> FastAPI:
                         return
                     # Persist the user message durably and emit user_message_accepted
                     # IMMEDIATELY before slow MCP connection, Auto KDNA preloading,
-                    # memory/soul retrieval, workspace scan, or LLM first token.
+                    # memory retrieval, workspace scan, or LLM first token.
                     if client_message_id or delivery_turn_id:
                         manager.save(session_id, engine)
                         initial_saved = True
@@ -4632,7 +4625,6 @@ def create_app(manager: SessionManager) -> FastAPI:
                         **({"judgment_selection": judgment_selection} if judgment_selection is not None else {}),
                         **({"protected_authorization": protected_authorization} if protected_authorization is not None else {}),
                         **({"ephemeral": True} if ephemeral else {}),
-                        **({"soul_muted": True} if soul_muted else {}),
                         on_user_message_ready=_persist_and_ack_user_message,
                         before_loop=_prepare_mcp,
                     )
@@ -4714,8 +4706,7 @@ def create_app(manager: SessionManager) -> FastAPI:
 
         async def claim_turn(*, retry: bool = False, content=None, display=None,
                              client_message_id=None, client_message_digest=None, judgment_selection=None,
-                             protected_authorization=None, ephemeral: bool = False,
-                             soul_muted: bool = False) -> None:
+                             protected_authorization=None, ephemeral: bool = False) -> None:
             # A new message must not splice into a session that is suspended on an unanswered
             # prompt: it would corrupt the turn history into an illegal tool_calls/user shape
             # (provider 400) AND drop the durable-resume anchor (W3-A0 F1/F2). Refuse before
@@ -4758,8 +4749,7 @@ def create_app(manager: SessionManager) -> FastAPI:
                 client_message_id=client_message_id, client_message_digest=client_message_digest,
                 judgment_selection=judgment_selection,
                 protected_authorization=protected_authorization,
-                ephemeral=ephemeral,
-                soul_muted=soul_muted))
+                ephemeral=ephemeral))
 
         received_client_message_id = None
         try:
@@ -4936,17 +4926,10 @@ def create_app(manager: SessionManager) -> FastAPI:
                     judgment_selection = message.get("judgment_selection")
                     protected_authorization = message.get("protected_authorization")
                     raw_ephemeral = message.get("ephemeral", False)
-                    raw_soul_muted = message.get("soul_muted", False)
                     if not isinstance(raw_ephemeral, bool):
                         await reject_input(
                             "Invalid ephemeral: expected a boolean.",
                             code="client_ephemeral_invalid",
-                        )
-                        continue
-                    if not isinstance(raw_soul_muted, bool):
-                        await reject_input(
-                            "Invalid soul_muted: expected a boolean.",
-                            code="client_soul_muted_invalid",
                         )
                         continue
                     if protected_authorization is not None and not isinstance(protected_authorization, (dict, list)):
@@ -5032,8 +5015,7 @@ def create_app(manager: SessionManager) -> FastAPI:
                             client_message_id=raw_client_id, client_message_digest=digest,
                             judgment_selection=judgment_selection,
                             protected_authorization=protected_authorization,
-                            ephemeral=raw_ephemeral,
-                            soul_muted=raw_soul_muted)
+                            ephemeral=raw_ephemeral)
                 else:
                     await reject_input(f"Unknown WebSocket message type: {kind}.",
                                        code="client_message_type_unknown")

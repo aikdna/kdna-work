@@ -12,7 +12,7 @@ import {
   updateUnifiedMemory,
   type MemoryCategory,
   type UnifiedMemoryItem,
-} from "../api/soulMemoryNotes";
+} from "../api/memoryNotes";
 import "./ChatHistoryMemoryDrawer.css";
 
 export type ChatDrawerTab = "history" | "memory";
@@ -27,7 +27,6 @@ export interface ChatHistoryMemoryDrawerProps {
   onRenameSession: (id: string, title: string) => Promise<void> | void;
   onDeleteSession: (id: string) => Promise<void> | void;
   onOpenNotes?: () => void;
-  onOpenSoul?: () => void;
 }
 
 const MEMORY_CATEGORIES: MemoryCategory[] = ["identity", "preference", "project", "fact"];
@@ -55,7 +54,6 @@ export function ChatHistoryMemoryDrawer({
   onRenameSession,
   onDeleteSession,
   onOpenNotes,
-  onOpenSoul,
 }: ChatHistoryMemoryDrawerProps) {
   const { t, i18n } = useTranslation();
 
@@ -70,7 +68,6 @@ export function ChatHistoryMemoryDrawer({
   const [distillToast, setDistillToast] = useState<{
     kind: "success" | "error";
     text: string;
-    soulCandidatesAdded?: number;
   } | null>(null);
 
   // Memory Tab state
@@ -206,12 +203,8 @@ export function ChatHistoryMemoryDrawer({
         text: t("chatDrawer.distillSuccess", {
           title: displaySessionTitle(session.title, t),
         }),
-        soulCandidatesAdded: res.soul_candidates_added || 0,
       });
       window.dispatchEvent(new CustomEvent("coworker:notes-updated"));
-      if ((res.soul_candidates_added || 0) > 0) {
-        window.dispatchEvent(new CustomEvent("coworker:soul-candidates-updated"));
-      }
     } catch (err) {
       setDistillToast({
         kind: "error",
@@ -414,21 +407,6 @@ export function ChatHistoryMemoryDrawer({
                           }}
                         >
                           {t("chatDrawer.openNotesAction")}
-                        </button>
-                      )}
-                      {onOpenSoul && (distillToast.soulCandidatesAdded ?? 0) > 0 && (
-                        <button
-                          type="button"
-                          className="chm-btn"
-                          data-testid="chat-drawer-toast-open-soul"
-                          onClick={() => {
-                            onClose();
-                            onOpenSoul();
-                          }}
-                        >
-                          {t("chatDrawer.reviewSoulCandidates", {
-                            count: distillToast.soulCandidatesAdded,
-                          })}
                         </button>
                       )}
                     </div>

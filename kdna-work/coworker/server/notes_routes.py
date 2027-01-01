@@ -2,7 +2,7 @@
 
 Routes:
 * ``GET /v1/notes`` (`?domain_id=&q=&unfiled_only=`)
-* ``POST /v1/notes`` (triggers async/background Soul candidate extraction when `>= 12` chars)
+* ``POST /v1/notes`` (captures a fragmented note)
 * ``PATCH /v1/notes/{note_id}`` (mutates `text` / `domain_id` / `kind` ONLY — preserves `original_text`)
 * ``DELETE /v1/notes/{note_id}``
 * ``GET /v1/notes/domains``
@@ -140,12 +140,10 @@ def register_notes_routes(app: FastAPI, manager: Any) -> None:
                 status_code=400,
             )
         lib = manager.kdna_library() if callable(getattr(manager, "kdna_library", None)) else None
-        soul = manager.soul_service() if callable(getattr(manager, "soul_service", None)) else None
         llm_fn = getattr(manager, "lightweight_llm_complete", None)
         agent = NotesOrganizeAgent(
             _store(),
             library=lib,
-            soul_service=soul,
             llm_complete=llm_fn if callable(llm_fn) else None,
         )
         return agent.preview(note_ids=note_ids)
@@ -240,22 +238,11 @@ def register_notes_routes(app: FastAPI, manager: Any) -> None:
         if not result.get("ok"):
             return JSONResponse(result, status_code=_status_for_code(result.get("code")))
 
-        # Trigger Soul candidate extraction on non-protected notes >= 12 chars
-        soul_added = 0
         note = result["note"]
-        if not note.get("protected") and len(note["text"].strip()) >= 12:
-            schedule_fn = getattr(manager, "extract_soul_from_note", None)
-            if callable(schedule_fn):
-                try:
-                    soul_added = int(schedule_fn(note) or 0)
-                except Exception:  # noqa: BLE001
-                    soul_added = 0
-
         _notify("create")
         return {
             "ok": True,
             "note": note,
-            "soul_candidates_added": soul_added,
         }
 
     @app.patch("/v1/notes/{note_id}")

@@ -24,7 +24,6 @@ Other details:
 
 - Group messages are never a way to claim ownership of the bot. In groups where the bot is added, `@your_bot_username` mentions or direct replies to the bot are recognized cleanly.
 - If multiple allowlisted contacts message the bot, non-primary peers are automatically scoped to isolated per-peer sessions so they never bleed into your private Super Assistant thread.
-- Passive Soul KDNA extraction is **disabled by default** on external channels (`allow_soul_extraction = false`) and you can mute local Soul injection per channel (`soul_policy = "mute_soul"`).
 
 ## Inline keyboard approvals & file sharing
 

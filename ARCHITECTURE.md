@@ -1,6 +1,6 @@
 # KDNA Work Architecture
 
-KDNA Work is a **local-first desktop AI workstation** built on a **Tauri (Rust)** native shell, a **React + Vite** UI with embedded `.kdna` 3D Reader capabilities, and a **local Python FastAPI** sidecar that owns all agent execution, tool orchestration, permissions, Soul KDNA compilation, and state.
+KDNA Work is a **local-first general desktop AI agent workstation** built on a **Tauri (Rust)** native shell, a **React + Vite** UI with embedded `.kdna` 3D Reader capabilities, and a **local Python FastAPI** sidecar that owns all agent execution, tool orchestration, permissions, read-only `.kdna` selective consumption, and state.
 
 ---
 
@@ -10,11 +10,11 @@ KDNA Work is a **local-first desktop AI workstation** built on a **Tauri (Rust)*
 flowchart TB
     subgraph Desktop["Desktop Application (Local Machine)"]
         Tauri["Tauri Native Shell (Rust)<br/>Window · Tray · File I/O · Updater (minisign) · Sidecar Supervisor"]
-        GUI["React + Vite GUI<br/>Workspace · Projects · Soul KDNA · Studio · Embedded kdna-reader-core"]
+        GUI["React + Vite GUI<br/>Workspace · Projects · Judgment Library · Studio · Embedded kdna-reader-core"]
         Sidecar["Local Python FastAPI Sidecar (127.0.0.1)<br/>Per-Launch Token · Host/Origin Guard · /v1/capabilities (product.json)"]
         Engine["TurnEngine &amp; PermissionEngine<br/>Approval Ladder · Hard-Floor Rules · Checkpoints/Undo · Worktree Isolation"]
         Router["ProviderRouter<br/>Multi-Provider Dispatch · Optional Single-Hop fallback_model Failover"]
-        KDNA["KDNA &amp; Soul Layer<br/>Pinned @aikdna/kdna-cli · Python Core · Terminal-Sovereign Soul KDNA · MCP"]
+        KDNA["KDNA Layer<br/>Pinned @aikdna/kdna-cli · F-01/F-02 Selective Routing · Studio · MCP"]
         Channels["Zero-Public-IP Chat Channels<br/>Feishu WS · Telegram Pure-httpx Poll · Slack Socket Mode · 8-Char Pairing"]
         Edge["Companion Edge (sealed/1, legacy developer-only)<br/>RFC 9180 HPKE · DeviceRegistry · Opt-In Relay"]
         Storage["Local State (~/.kdnawork/state)<br/>SQLite · JSONL Event Logs · 0600 Secrets · OS Keyring"]
@@ -53,13 +53,13 @@ flowchart TB
 | `coworker/product_config.py` | Pure-local `product.json` / `KDNWORK_PRODUCT_JSON` loader & `resolve_capabilities()` (0 network calls) |
 | `coworker/config.py` | Layered TOML configuration (`config.toml`), global-only trust boundaries, `fallback_model`, budgets |
 | `coworker/server/app.py` | Loopback FastAPI app, `X-Kdna-Work-Token` auth, Host/Origin guards, `/v1/capabilities`, `/v1/channels`, `/v1/auth/status`, `/v1/wall/status` |
-| `coworker/server/manager.py` | `SessionManager`: single state owner coordinating engines, sessions, channels, devices, Soul KDNA, and capabilities |
-| `coworker/server/*_routes.py` | Modular route groups: `soul_routes.py`, `kdna_routes.py`, `library_routes.py`, `turn_checkpoint_routes.py`, `wall_auth_routes.py`, `capability_routes.py`, `project_*_routes.py` |
+| `coworker/server/manager.py` | `SessionManager`: single state owner coordinating engines, sessions, channels, devices, `.kdna` library, and capabilities |
+| `coworker/server/*_routes.py` | Modular route groups: `kdna_routes.py`, `library_routes.py`, `notes_routes.py`, `unified_memory_routes.py`, `turn_checkpoint_routes.py`, `wall_auth_routes.py`, `capability_routes.py`, `project_*_routes.py` |
 | `coworker/engine.py` | `TurnEngine`: multi-step tool loop, streaming, compaction, edit-guard, diagnostics, turn checkpoints |
 | `coworker/providers/` | `ProviderRouter` (with single-hop transient `fallback_model` failover), OpenAI/Anthropic/Gemini/Ollama/Bedrock/Vertex clients, hygiene |
 | `coworker/connectors/` | Zero-public-IP two-way chat channels (`feishu_ws.py`, pure-`httpx` `telegram_poll.py`, `adapters.py`, `channels.py`, `descriptors.py`), 8-char pairing |
 | `coworker/edge/` | Apache-2.0 Companion Edge `sealed/1` protocol (legacy developer-only; direct LAN pairing retired): RFC 9180 HPKE (`crypto.py`), wire AAD (`wire.py`), sealing (`sealed.py`), key rings (`keys.py`), `service.py` |
-| `coworker/soul_kdna.py` | Terminal-sovereign Soul KDNA compiler, candidate review, diff merge, and clickable attribution |
+| `coworker/kdna_injection.py` | Selective `.kdna` consumption: `F-01` safety circuit-breaker routing, `F-02` tri-state zero-entry routing, and provenance verification |
 | `coworker/tools/` | Native Container `0.6.0` wrappers (`kdna_native.py`, `kdna_authoring.py`, `kdna_library.py`), Office (`.docx`/`.xlsx`/`.pptx`), browser, container/local shell |
 | `coworker/account_wall.py` | Optional local-first identity layer reading `product.json` overlay flags/endpoints with zero background heartbeat |
 | `coworker/data/samples/` | Single authoritative source for bundled bilingual *KDNA Whitepaper* `.kdna` samples (`2.2.2` currently bundled; reused by backend, tests, and Tauri bundle) |
@@ -69,7 +69,7 @@ flowchart TB
 | :--- | :--- |
 | `src/api.ts` | Loopback HTTP/WS client (including boot-time `GET /v1/capabilities`, zero polling) |
 | `src/App.tsx` | Top-level desktop layout, capability-aware chrome, workspace & session routing |
-| `src/components/` | Workspace views, `SoulKdnaScreen`, `ChannelsSection`, `SettingsView`, `SuperAssistantView`, `MobilePairingPanel` (Companion Edge `sealed/1`), artifact previews |
+| `src/components/` | Workspace views, `KdnaRealLibrary`, `ChannelsSection`, `SettingsView`, `SuperAssistantView`, `MobilePairingPanel` (Companion Edge `sealed/1`), artifact previews |
 | `src/kdna-reader-core/` | 22 pure-ESM Apache-2.0 modules + vendored bundles providing offline `.kdna` reading, 3D helix view, and AEAD passphrase unlock |
 | `src/locales/` | `zh.ts` and `en.ts` locale dictionaries enforced at 100% key parity by `scripts/check_i18n.py` |
 | `src-tauri/` | Tauri Rust shell: `src/lib.rs` (process supervision, tray, menus), `src/kdna_file_io.rs` (verified file & bundled sample access), `tauri.conf.json` |
@@ -89,7 +89,7 @@ KDNA Work ships account-free with **zero background cloud heartbeat**:
 | Capability | Default OSS (`product.json`) | Self-Hosted / Distribution Overlay | Network Traffic |
 | :--- | :--- | :--- | :--- |
 | **Chat, Office (`.docx`/`.xlsx`/`.pptx`) & Code Execution** | Full | Full | Only to your configured LLM provider (or `127.0.0.1` Ollama) |
-| **`.kdna` Studio, Soul KDNA & Embedded 3D Reader** | Full (100% local, zero auto-sync) | Full | None (100% offline) |
+| **`.kdna` Library, Creation Studio & Embedded 3D Reader** | Full (100% local, read-only mount, zero auto-sync) | Full | None (100% offline) |
 | **Feishu / Telegram / Slack Two-Way Chat Channels** | Full (8-char pairing, pure-`httpx` Telegram) | Full | Direct to user-configured bot APIs (zero public IP) |
 | **Super Assistant, Projects, Checkpoints & Undo** | Full (`local:default`) | Full | None |
 | **`GET /v1/capabilities` & Background Heartbeat** | Pure local (0 periodic calls) | Pure local (0 periodic calls) | **Zero periodic heartbeat traffic** |
