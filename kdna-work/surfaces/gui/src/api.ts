@@ -1390,7 +1390,6 @@ export type ChannelStatus = "disconnected" | "connected" | "connected_unverified
 
 export type ChannelTransportMode = "websocket" | "long_polling" | "socket_mode" | string;
 export type ChannelDmPolicy = "pairing" | "allowlist";
-export type ChannelSoulPolicy = "local_soul" | "mute_soul";
 
 export interface ChannelPendingPairing {
   id: string;
@@ -1431,8 +1430,6 @@ export interface Channel {
   requires_public_ip?: boolean;
   pending_pairings?: ChannelPendingPairing[];
   dm_policy?: ChannelDmPolicy;
-  soul_policy?: ChannelSoulPolicy;
-  allow_soul_extraction?: boolean;
   identity: string; // e.g. "@my_bot" — captured at connect time, never a secret
   status: ChannelStatus;
   status_reason: string; // named probe failure code, e.g. "invalid_token"
@@ -1497,15 +1494,11 @@ export interface ChannelPairingRejectResult {
 
 export interface ChannelPolicyUpdatePayload {
   dm_policy?: ChannelDmPolicy;
-  soul_policy?: ChannelSoulPolicy;
-  allow_soul_extraction?: boolean;
 }
 
 export interface ChannelPolicyUpdateResult {
   ok: boolean;
   dm_policy?: ChannelDmPolicy;
-  soul_policy?: ChannelSoulPolicy;
-  allow_soul_extraction?: boolean;
   error?: string;
   reason?: string;
   message?: string;
@@ -5033,7 +5026,7 @@ export class Session {
     clientMessageId: string = crypto.randomUUID(),
     judgmentSelection?: TaskJudgmentPayload,
     protectedAuthorization?: ProtectedTaskAuthorizationRequest | ProtectedTaskAuthorizationRequest[] | null,
-    options?: { ephemeral?: boolean; soulMuted?: boolean },
+    options?: { ephemeral?: boolean },
   ) {
     // User input is never queued for a future connection. A synchronous failure
     // must reach the composer while it still owns the complete draft.
@@ -5050,7 +5043,6 @@ export class Session {
       ...(judgmentSelection === undefined ? {} : { judgment_selection: judgmentSelection }),
       ...(hasProtAuth ? { protected_authorization: protectedAuthorization } : {}),
       ...(options?.ephemeral ? { ephemeral: true } : {}),
-      ...(options?.soulMuted ? { soul_muted: true } : {}),
       // Force-run (SKILLS-SPEC §4.1): the composer's /skill pick rides as its own field;
       // the server validates it against the session's effective menu and frames the turn.
       ...(skill ? { skill } : {}),

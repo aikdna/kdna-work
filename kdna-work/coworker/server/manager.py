@@ -476,8 +476,6 @@ class SessionManager:
         self.mcp = MCPManager(secrets=self.secrets)
         self._work_turn_preparations: dict[str, tuple[object, TurnEngine]] = {}
         self._bitemporal_memory = None
-        self._soul_service = None
-        self._soul_service_lock = threading.Lock()
         self._notes_store = None
         self._personal_learning_tasks: set[asyncio.Task] = set()
         self._last_learned_turn: dict[str, str] = {}
@@ -1125,7 +1123,7 @@ class SessionManager:
                 "what is running and what the user decides next. "
                 "Never poll with sleep, loop or wait commands: read the project with inspect_owned_projects "
                 "when you actually need its state, then answer or stop. "
-                "Confirmed personal memory, Soul KDNA context, and automatic background KDNA judgment "
+                "Confirmed personal memory and automatic background KDNA judgment "
                 "discovery are available to assist your replies. "
                 "Do not claim elevated operating-system privileges.\n" + ag.system_prompt
             ))
@@ -1336,17 +1334,16 @@ class SessionManager:
             def _resolve_personal(
                 *,
                 ephemeral: bool = False,
-                soul_muted: bool = False,
                 query: str = "",
                 sid: str = session_id,
             ) -> dict[str, Any]:
                 try:
                     return self.resolve_personal_context(
-                        sid, ephemeral=ephemeral, soul_muted=soul_muted, query=query
+                        sid, ephemeral=ephemeral, query=query
                     )
                 except TypeError:
                     return self.resolve_personal_context(
-                        sid, ephemeral=ephemeral, soul_muted=soul_muted
+                        sid, ephemeral=ephemeral
                     )
 
             engine.personal_context_resolver = _resolve_personal
@@ -3554,7 +3551,7 @@ class SessionManager:
     # list, the probe and the test message are defined — the GUI routes and `kdna-work-home
     # channels …` call the same functions, so the two surfaces cannot drift.
     def channel_policy(self, name: str) -> dict[str, Any]:
-        """Effective per-channel DM & Soul policies (fail-closed defaults)."""
+        """Effective per-channel DM admission policy (fail-closed defaults)."""
         chan = str(name or "").strip().lower()
         stored_map = self._prefs.get("channel_policies")
         pref = stored_map.get(chan) if isinstance(stored_map, dict) else None
@@ -3562,18 +3559,8 @@ class SessionManager:
         profile = self.secrets.get(f"{chan}:default") or {}
         raw_dm = str(pref.get("dm_policy") or profile.get("dm_policy") or "pairing").strip().lower()
         dm_policy = raw_dm if raw_dm in ("pairing", "allowlist", "first_dm") else "pairing"
-        raw_soul = str(pref.get("soul_policy") or profile.get("soul_policy") or "local_soul").strip().lower()
-        soul_policy = raw_soul if raw_soul in ("local_soul", "mute_soul") else "local_soul"
-        if "allow_soul_extraction" in pref:
-            allow_extract = bool(pref["allow_soul_extraction"])
-        elif "allow_soul_extraction" in profile:
-            allow_extract = bool(profile["allow_soul_extraction"])
-        else:
-            allow_extract = False
         return {
             "dm_policy": dm_policy,
-            "soul_policy": soul_policy,
-            "allow_soul_extraction": allow_extract,
         }
 
     def set_channel_policy(
@@ -3581,10 +3568,8 @@ class SessionManager:
         name: str,
         *,
         dm_policy: Optional[str] = None,
-        soul_policy: Optional[str] = None,
-        allow_soul_extraction: Optional[bool] = None,
     ) -> dict[str, Any]:
-        """Update and persist per-channel security and Soul KDNA policies."""
+        """Update and persist per-channel security policy."""
         from ..connectors import channels
 
         chan = str(name or "").strip().lower()
@@ -3597,15 +3582,6 @@ class SessionManager:
             if val not in ("pairing", "allowlist", "first_dm"):
                 return {"ok": False, "error": "invalid_dm_policy"}
             current["dm_policy"] = val
-        if soul_policy is not None:
-            val = str(soul_policy).strip().lower()
-            if val not in ("local_soul", "mute_soul"):
-                return {"ok": False, "error": "invalid_soul_policy"}
-            current["soul_policy"] = val
-        if allow_soul_extraction is not None:
-            if not isinstance(allow_soul_extraction, bool):
-                return {"ok": False, "error": "invalid_allow_soul_extraction"}
-            current["allow_soul_extraction"] = allow_soul_extraction
 
         policies = dict(self._prefs.get("channel_policies") or {})
         policies[chan] = dict(current)
@@ -6310,11 +6286,6 @@ class SessionManager:
             if not loop.is_closed():
                 raise
 
-    def notify_soul_candidates_updated(self, detail: Optional[dict[str, Any]] = None) -> None:
-        """Thread-safe fire-and-forget ``soul_candidates_updated`` push over ``/ws/events``."""
-        payload = dict(detail or {})
-        self._emit_ws_event_threadsafe("soul_candidates_updated", payload)
-
     def notify_memory_updated(self, detail: Optional[dict[str, Any]] = None) -> None:
         """Thread-safe fire-and-forget ``memory_updated`` push over ``/ws/events``."""
         payload = dict(detail or {})
@@ -8840,18 +8811,6 @@ class SessionManager:
             self._bitemporal_memory = store
         return self._bitemporal_memory
 
-    def soul_service(self):
-        """Account-free encrypted Soul KDNA cognitive mirror service."""
-        with self._soul_service_lock:
-            if self._soul_service is None:
-                from ..soul_kdna import SoulKdnaService
-
-                self._soul_service = SoulKdnaService(
-                    self.data_dir,
-                    on_candidates_changed=self.notify_soul_candidates_updated,
-                )
-            return self._soul_service
-
     def notes_store(self):
         """Fragmented Notes & NoteDomains atomic store."""
         if self._notes_store is None:
@@ -8891,115 +8850,16 @@ class SessionManager:
             return str(response.get("text") or response.get("content") or "")
         return str(response)
 
-    def extract_soul_from_note(self, note: dict[str, Any]) -> int:
-        """Extract Soul candidates from a non-protected note >= 12 chars."""
-        if not isinstance(note, dict) or note.get("protected"):
-            return 0
-        text = str(note.get("text") or "").strip()
-        if len(text) < 12:
-            return 0
-        llm_fn = self.lightweight_llm_complete if self.has_configured_llm() else None
-        res = self.soul_service().extract_candidates(
-            text,
-            source_kind="note",
-            source_label="碎片记录",
-            llm_complete=llm_fn,
-        )
-        return len(res.get("added") or [])
-
-    def collect_recent_soul_conversation_turns(self, limit: int = 24) -> list[dict[str, Any]]:
-        """Collect recent non-ephemeral desktop user turns paired ONLY with prior assistant context.
-
-        Strictly excludes internal ``__`` sessions, member conversations, protected sessions,
-        ephemeral/muted user turns, and NEVER pairs a user turn with the current turn's AI reply.
-        """
-        from ..memory.sleep_consolidation import _extract_plain_message_text
-
-        collected: list[dict[str, Any]] = []
-        runtime = getattr(self, "assistant_project_runtime", None)
-        try:
-            sessions = self.session_store.list()
-        except Exception:  # noqa: BLE001
-            return []
-
-        for rec_summary in sessions[:20]:
-            sid = str(getattr(rec_summary, "session_id", "") or "").strip()
-            if not sid or sid.startswith("__"):
-                continue
-            if getattr(rec_summary, "archived", False):
-                continue
-            if getattr(rec_summary, "project_member_id", "") or self._is_member_conversation(sid):
-                continue
-            if runtime and runtime.protected_session(sid):
-                continue
-
-            messages = None
-            eng = self._engines.get(sid)
-            if eng is not None and getattr(eng, "messages", None):
-                messages = list(eng.messages)
-            else:
-                try:
-                    loaded = self.session_store.load(sid)
-                    if loaded is not None and getattr(loaded, "messages", None):
-                        messages = list(loaded.messages)
-                except Exception:  # noqa: BLE001
-                    messages = None
-            if not messages:
-                continue
-
-            title = str(getattr(rec_summary, "title", "") or "")[:48]
-            prior_assistant_text = ""
-            session_turns: list[dict[str, Any]] = []
-            for idx, msg in enumerate(messages):
-                if not isinstance(msg, dict):
-                    continue
-                role = msg.get("role")
-                if role == "user":
-                    is_ephemeral = bool(msg.get("_ephemeral"))
-                    is_muted = bool(msg.get("_soul_muted"))
-                    msg_src = msg.get("source")
-                    if isinstance(msg_src, dict) and msg_src.get("connector"):
-                        conn = str(msg_src.get("connector") or "").strip().lower()
-                        if conn and conn != "gui":
-                            continue
-                    u_text = _extract_plain_message_text(msg.get("content")).strip()
-                    if not is_ephemeral and not is_muted and len(u_text) >= 6:
-                        mid = str(msg.get("_client_message_id") or msg.get("ts") or idx)
-                        fp = hashlib.sha256(u_text.encode("utf-8")).hexdigest()[:12]
-                        session_turns.append(
-                            {
-                                "turn_key": f"{sid}:{mid}:{fp}",
-                                "user_text": u_text,
-                                "prior_context": prior_assistant_text,
-                                "title": title,
-                                "ephemeral": False,
-                                "protected": False,
-                            }
-                        )
-                elif role == "assistant":
-                    a_text = _extract_plain_message_text(msg.get("content")).strip()
-                    if a_text:
-                        prior_assistant_text = a_text
-
-            # Prefer newest turns in each recent session
-            for turn in reversed(session_turns):
-                collected.append(turn)
-                if len(collected) >= limit:
-                    return collected
-        return collected
-
     def resolve_personal_context(
         self,
         session_id: str,
         *,
         ephemeral: bool = False,
-        soul_muted: bool = False,
         query: str = "",
     ) -> dict[str, Any]:
-        """Resolve per-turn Memory & confirmed Soul KDNA state for context injection and trace.
+        """Resolve per-turn Bi-Temporal Memory state for context injection and trace.
 
-        Ephemeral turns enforce zero Memory read (and zero Memory/Soul writes), while keeping
-        confirmed Soul KDNA read-only active unless explicitly muted (`soul_muted=True`).
+        Ephemeral turns enforce zero Memory read and zero Memory writes.
         """
         memory_ids: list[str] = []
         memory_count = 0
@@ -9030,93 +8890,10 @@ class SessionManager:
                     pass
                 memory_count = len(memory_ids)
 
-        soul_active = False
-        soul_topic_count = 0
-        soul_topics: list[dict[str, Any]] = []
-        soul_block = ""
-        if not soul_muted:
-            # 1. Primary hot-path: RAM-cached confirmed Soul KDNA (active even on ephemeral turns!)
-            try:
-                svc = self.soul_service()
-                if svc.is_initialized():
-                    s_block, s_topic_ids = svc.build_prompt_block(query)
-                    if s_block:
-                        soul_block = s_block
-                        soul_active = True
-                        soul_topic_count = len(s_topic_ids)
-                        soul_topics = svc.get_topic_summaries(s_topic_ids)
-            except Exception:
-                logger.debug("soul_service prompt resolution skipped for %s", session_id, exc_info=True)
-
-            # 2. Legacy library soul=True fallback (preserves Wave 1 compatibility)
-            if not soul_active:
-                try:
-                    lib = self.kdna_library()
-                    soul_entries = [
-                        e for e in lib.assets(include_disabled=False, include_hidden=True)
-                        if e.get("soul") is True and e.get("state") == "enabled"
-                    ]
-                    if soul_entries:
-                        soul_active = True
-                        topics: list[str] = []
-                        for entry in soul_entries:
-                            aid = str(entry.get("asset_id") or "")
-                            ver = str(entry.get("version") or "")
-                            title = str(entry.get("title") or aid or "Soul KDNA")
-                            if not entry.get("protected"):
-                                try:
-                                    cat = lib.native_read(aid, ver or None, mode="catalog", budget=500_000)
-                                    rows = (
-                                        cat.get("catalog")
-                                        or ((cat.get("envelope") or {}).get("content") or {}).get("catalog")
-                                        or []
-                                    )
-                                    for row in rows:
-                                        if isinstance(row, dict):
-                                            focus = str(row.get("focus") or row.get("title") or row.get("judgment_id") or "").strip()
-                                            if focus:
-                                                topics.append(focus)
-                                except Exception:
-                                    pass
-                            if not topics:
-                                kws = [str(k).strip() for k in (entry.get("keywords") or []) if str(k).strip()]
-                                if kws:
-                                    topics.extend(kws)
-                                elif str(entry.get("summary") or "").strip():
-                                    topics.append(str(entry.get("summary")).strip())
-                                else:
-                                    topics.append(title)
-                        soul_topic_count = len(topics)
-                        soul_topics = [
-                            {
-                                "topic_id": f"legacy-soul-topic-{idx}",
-                                "title": t[:160],
-                                "judgment_count": 1,
-                                "summary": "",
-                            }
-                            for idx, t in enumerate(topics[:12], 1)
-                        ]
-                        preview_lines = [f"- {t[:180]}" for t in topics[:12]]
-                        body = "\n".join(preview_lines)[:1400]
-                        soul_block = (
-                            '<soul_kdna type="confirmed_personal_judgments">\n'
-                            "Confirmed Soul KDNA (read-only personal foundational boundaries; "
-                            "subordinate to the current explicit user request and selected/auto Domain KDNA, "
-                            "superior to descriptive <user_memory>; never cite Soul topics as domain judgment IDs):\n"
-                            f"{body}\n"
-                            "</soul_kdna>"
-                        )
-                except Exception:
-                    logger.debug("soul context resolution skipped for %s", session_id, exc_info=True)
-
         return {
             "memory_ids": memory_ids,
             "memory_count": memory_count,
             "memory_block": memory_block,
-            "soul_active": soul_active,
-            "soul_topic_count": soul_topic_count,
-            "soul_topics": soul_topics,
-            "soul_block": soul_block,
             "ephemeral": bool(ephemeral),
         }
 
@@ -12214,8 +11991,8 @@ class SessionManager:
         if runtime and runtime.protected_session(session_id):
             return  # No shared memory, auto-title, reflection or curator for project actors.
         if self.assistant_access.binding(session_id):
-            # Wave 2: Super Assistant turns participate in Bi-Temporal Memory & Soul candidate
-            # extraction (skipping ephemeral/protected turns), while legacy Pillar E1 proposal
+            # Wave 2: Super Assistant turns participate in Bi-Temporal Memory consolidation
+            # (skipping ephemeral/protected turns), while legacy Pillar E1 proposal
             # files & auto-title remain excluded for assistant-bound actors.
             self._maybe_learn_personal_context(session_id, source_kind="assistant")
             return
@@ -12424,7 +12201,7 @@ class SessionManager:
         source_kind: str = "chat",
         turn_snapshot: tuple[str, list[dict[str, Any]]] | None = None,
     ) -> dict[str, Any]:
-        """Run Bi-Temporal Memory consolidation & Soul candidate extraction for latest turn.
+        """Run Bi-Temporal Memory consolidation for latest turn.
 
         Covers both Work tasks and Super Assistant turns; strictly skips ephemeral,
         protected, or internal ``__`` turns. Never raises.
@@ -12534,58 +12311,7 @@ class SessionManager:
                         }
                     )
 
-            soul_res: dict[str, Any] = {"ok": True, "added": []}
-            msg_source = user_msg.get("source")
-            allow_soul = not user_msg.get("_soul_muted")
-            if not allow_soul:
-                soul_res["skipped"] = "soul_muted"
-            if isinstance(msg_source, dict) and msg_source.get("connector"):
-                src_conn = str(msg_source.get("connector") or "").strip().lower()
-                if src_conn and src_conn != "gui":
-                    src_kind = str(msg_source.get("kind") or "").strip().lower()
-                    src_sender = str(msg_source.get("sender_id") or "").strip()
-                    pol = self.channel_policy(src_conn)
-                    # Channel/group turns NEVER trigger passive Soul KDNA extraction unless
-                    # explicitly enabled (`allow_soul_extraction=True`) for a verified owner DM
-                    # with no muted Soul and no suspected prompt-injection flags.
-                    allow_soul = bool(
-                        src_kind == "dm"
-                        and pol.get("allow_soul_extraction") is True
-                        and allow_soul
-                        and not msg_source.get("injection_suspected")
-                        and self._is_verified_im_sender(src_conn, src_sender)
-                        and self._is_primary_channel_owner(src_conn, src_sender)
-                    )
-                    if not allow_soul:
-                        soul_res = {
-                            "ok": True,
-                            "added": [],
-                            "skipped": "channel_soul_extraction_disabled",
-                        }
-            if allow_soul and len(user_text) >= 6:
-                # 3-Gate Anti-AI-Echo: pass ONLY the immediately preceding turn's assistant reply
-                # as read-only reference context (NEVER the current turn's AI reply!).
-                prior_assistant_text = ""
-                for prev_idx in range(last_user_idx - 1, -1, -1):
-                    prev_msg = messages[prev_idx]
-                    if isinstance(prev_msg, dict) and prev_msg.get("role") == "assistant":
-                        pt = _extract_plain_message_text(prev_msg.get("content")).strip()
-                        if pt:
-                            prior_assistant_text = pt
-                            break
-                svc = self.soul_service()
-                if svc.is_initialized() or llm_fn is not None:
-                    soul_res = svc.extract_candidates(
-                        user_text,
-                        source_kind=source_kind,
-                        source_label="超级助手" if source_kind == "assistant" else "工作对话",
-                        ephemeral=False,
-                        protected=False,
-                        prior_context=prior_assistant_text or None,
-                        llm_complete=llm_fn,
-                    )
-
-            return {"ok": True, "memory": mem_res, "soul": soul_res}
+            return {"ok": True, "memory": mem_res}
         except Exception:  # noqa: BLE001 — background learning never breaks a turn
             logger.exception("post-turn personal learning failed for %s", session_id)
             return {"ok": False}
@@ -12593,7 +12319,7 @@ class SessionManager:
     def _maybe_learn_personal_context(
         self, session_id: str, *, source_kind: str = "chat"
     ) -> None:
-        """Schedule async post-turn Bi-Temporal Memory & Soul extraction off the hot path."""
+        """Schedule async post-turn Bi-Temporal Memory consolidation off the hot path."""
         try:
             eng = self._engines.get(session_id)
             # A new turn can change the model before the background worker starts. Keep
@@ -12842,7 +12568,6 @@ class SessionManager:
         message: str,
         *,
         source: Optional[dict[str, Any]] = None,
-        soul_muted: Optional[bool] = None,
         max_steps: Optional[int] = None,
     ) -> None:
         """Deliver an out-of-band message to a (durable) session — the agent stays resumable
@@ -12879,19 +12604,9 @@ class SessionManager:
                 engine.queue_steering(message, source)
                 return
 
-            # Soul policy & unattended channel step-budget guardrail.
-            is_peer_session = session_id in set(self._peer_dm_sessions.values())
-            effective_soul_muted = False
+            # Unattended channel step-budget guardrail.
             effective_max_steps = max_steps
             if is_channel_turn:
-                connector_name = str((source or {}).get("connector") or "").strip().lower()
-                pol = self.channel_policy(connector_name)
-                if soul_muted is not None:
-                    effective_soul_muted = bool(soul_muted)
-                else:
-                    effective_soul_muted = bool(
-                        pol.get("soul_policy") == "mute_soul" or is_peer_session
-                    )
                 if effective_max_steps is None:
                     cur_limit = int(getattr(engine, "max_steps", 0) or 0)
                     effective_max_steps = (
@@ -12901,14 +12616,11 @@ class SessionManager:
                     )
                 if str((source or {}).get("kind") or "").lower() == "dm":
                     self._session_im_origins[session_id] = dict(source or {})
-            elif soul_muted is not None:
-                effective_soul_muted = bool(soul_muted)
 
             try:
                 async for event in engine.run(
                     message,
                     source=source,
-                    soul_muted=effective_soul_muted,
                     max_steps=effective_max_steps,
                 ):
                     # Stream every event to any socket viewing this session, so a background turn
@@ -14987,7 +14699,7 @@ class SessionManager:
                         "_artifact_readback", "_artifact_review_attempted", "_artifact_review_dispatch",
                         "_artifact_review_evidence", "_artifact_review_accounting",
                         "_decision_source", "_decision_review", "_decision_review_dispatch", "_empty_workspace_listing",
-                        "_ephemeral", "_soul_muted"):
+                        "_ephemeral"):
                 message.pop(key, None)
             if reply is not None:
                 message["artifact_reply_id"] = reply.id

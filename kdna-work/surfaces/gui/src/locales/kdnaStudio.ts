@@ -64,7 +64,7 @@ export const kdnaStudioZh = {
     research: "受托公开研究",
   },
 
-  // 6 Clean Starting Paths (no Soul KDNA form here)
+  // 6 Clean Starting Paths
   starts: {
     interview: {
       title: "纯访谈共创",
@@ -675,7 +675,7 @@ export const kdnaStudioEn = {
     research: "Authorized Research",
   },
 
-  // 6 Clean Starting Paths (no Soul KDNA form here)
+  // 6 Clean Starting Paths
   starts: {
     interview: {
       title: "Pure Interview",

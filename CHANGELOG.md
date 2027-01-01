@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] Preview
+
+### Changed
+
+- **Early `0.x` Preview Boundary Convergence & Transparent Removal of `Soul KDNA` Cultivation**:
+  - Removed the dedicated local `Soul KDNA` personal cultivation/creation/management module (`coworker/soul_kdna.py`, `soul_corpus.py`, `soul_import.py`, `server/soul_routes.py`, `SoulKdnaScreen`, `SoulImportMergeModal`, `src-tauri/src/os_auth.rs`, channel `soul_policy`/`allow_soul_extraction` controls, and Soul-exclusive tests) and updated `OPEN_CORE.md`, `README.md`, `README.zh-CN.md`, `ARCHITECTURE.md`, `CONTRIBUTING.md`, `SECURITY.md`, and `docs/channels/telegram.md` in the same PR so code and documentation stay 100% consistent.
+  - Long-term personal `Soul KDNA` cultivation and cross-device E2EE personal sovereignty return upstream to **AIKDNA**. `KDNA Work` focuses on being a rock-solid general open-source Agent workstation even without mounting a `.kdna` file, while continuing permanently under Apache-2.0 to support **read-only mounting and consumption of arbitrary user-imported `.kdna` files** (including personal `.kdna` files exported from AIKDNA), `.kdna` Creation Studio, Embedded 3D Reader, Bi-Temporal Memory, Fragmented Notes, and Chat Channels (with zero `Views` opinion cards).
+- **Consolidated `F-01/F-02` Selective Consumption & Locked Native Runtime (`@aikdna/kdna-cli@0.49.1` / `Core 0.39.1` / `Read 0.15.1` / MCP `0.10.3`)**:
+  - Ships deterministic `F-01` safety circuit-breaker routing, `F-02` tri-state zero-entry routing (`asset_metadata_only` <= 512 B vs `out_of_domain`), `quality-contract.json` (`0.5` CJK weight), and refreshed embedded Reader browser bundles while preserving `kdna-envelope-aead.mjs` byte-for-byte and zero desktop cloud heartbeat.
+
+### Added
+
+- **Two Stranger-Runnable Multi-Step Autonomous E2E Examples (`examples/`)**:
+  - `examples/01-general-agent-workspace-audit/`: Multi-step autonomous local workspace audit (no `.kdna` mounted) generating a structured audit checklist and code revision patch gated by KDNA Work's approval ladder and turn checkpoints.
+  - `examples/02-kdna-guided-review-and-brakes/`: Read-only mounting of public `kdna-code-review-system` (`1.0.2`) proving `kdna@0.49.1` `F-02` tri-state routing, `F-01` safety circuit-breaker interception, and multi-step `.kdna`-guided PR review with verified `read_trace` provenance.
+
 ## [0.3.0] Preview
 
 ### Added

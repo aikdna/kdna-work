@@ -42,8 +42,6 @@ CHANNEL_TRANSPORTS: dict[str, dict[str, Any]] = {
 }
 
 DEFAULT_DM_POLICY = "pairing"
-DEFAULT_SOUL_POLICY = "local_soul"
-DEFAULT_ALLOW_SOUL_EXTRACTION = False
 
 #: The "send a test message" default text. The GUI passes its own translated line through the
 #: SAME sender; the CLI has no locale and uses this.
@@ -430,18 +428,8 @@ def _policy_for_row(
     src = override if isinstance(override, dict) else {}
     raw_dm = str(src.get("dm_policy") or profile.get("dm_policy") or DEFAULT_DM_POLICY).strip().lower()
     dm_policy = raw_dm if raw_dm in ("pairing", "allowlist") else DEFAULT_DM_POLICY
-    raw_soul = str(src.get("soul_policy") or profile.get("soul_policy") or DEFAULT_SOUL_POLICY).strip().lower()
-    soul_policy = raw_soul if raw_soul in ("local_soul", "mute_soul") else DEFAULT_SOUL_POLICY
-    if "allow_soul_extraction" in src:
-        allow_extract = bool(src["allow_soul_extraction"])
-    elif "allow_soul_extraction" in profile:
-        allow_extract = bool(profile["allow_soul_extraction"])
-    else:
-        allow_extract = DEFAULT_ALLOW_SOUL_EXTRACTION
     return {
         "dm_policy": dm_policy,
-        "soul_policy": soul_policy,
-        "allow_soul_extraction": allow_extract,
     }
 
 
@@ -505,8 +493,6 @@ def channel_row(
         "requires_public_ip": bool(transport_meta["requires_public_ip"]),
         "pending_pairings": list(pending_pairings or []),
         "dm_policy": pol["dm_policy"],
-        "soul_policy": pol["soul_policy"],
-        "allow_soul_extraction": pol["allow_soul_extraction"],
         "identity": identity,
         "status": status,
         "status_reason": reason,

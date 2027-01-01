@@ -567,7 +567,7 @@ describe("Rail top structure", () => {
     const create = vi.fn();
     const navigate = vi.fn();
     render(<Sidebar {...baseProps} mode="kdna" kdnaActiveView="reader" onOpenAssistant={vi.fn()} onCreateKdna={create} onNavigateKdna={navigate}
-      onOpenKdnaAsset={open} kdnaReaderTabCount={2} kdnaPendingInsights={7}
+      onOpenKdnaAsset={open} kdnaReaderTabCount={2}
       companionEdge={{ state: "ready", show_sidebar_entry: true, show_assistant_phone_tab: true, edge_mode: "sealed", notice: null }}
       kdnaRecent={[
         { path: "kdna-whitepaper-1.0.2.zh-CN.kdna", name: "kdna-whitepaper-1.0.2.zh-CN" },
@@ -597,7 +597,6 @@ describe("Rail top structure", () => {
     }
     const insights = screen.getByTestId("nav-kdna-insights");
     expect(screen.getByTestId("nav-kdna-notes").nextElementSibling).toBe(insights);
-    expect(within(insights).getByLabelText("待确认 7 条")).toBeTruthy();
     // Hover remove button dismisses recent item cleanly
     const removeButtons = screen.getAllByTestId("kdna-recent-remove");
     expect(removeButtons).toHaveLength(2);

@@ -1058,7 +1058,6 @@ class TurnEngine:
         self._work_judgment_dirty: bool = False
         self._work_judgment_active_binding: Optional[dict[str, Any]] = None
         self._turn_ephemeral: bool = False
-        self._turn_soul_muted: bool = False
         self._turn_read_trace: Optional[dict[str, Any]] = None
         self._turn_personal_context_trace: Optional[dict[str, Any]] = None
         self._turn_started_mono: Optional[float] = None
@@ -2034,23 +2033,10 @@ class TurnEngine:
         )
         return re.sub(r"\n{3,}", "\n\n", text).strip()
 
-    @staticmethod
-    def _strip_soul_section(instructions: str) -> str:
-        if not instructions:
-            return instructions
-        text = re.sub(
-            r"\s*<soul_kdna\b[^>]*>.*?</soul_kdna>\s*",
-            "\n\n",
-            instructions,
-            flags=re.DOTALL,
-        )
-        return re.sub(r"\n{3,}", "\n\n", text).strip()
-
     def _resolve_personal_context_dict(
         self,
         *,
         ephemeral: bool = False,
-        soul_muted: bool = False,
         query: str = "",
     ) -> dict[str, Any]:
         if self.personal_context_resolver is None:
@@ -2059,13 +2045,11 @@ class TurnEngine:
             try:
                 return self.personal_context_resolver(
                     ephemeral=ephemeral,
-                    soul_muted=soul_muted,
                     query=query,
                 ) or {}
             except TypeError:
                 return self.personal_context_resolver(
                     ephemeral=ephemeral,
-                    soul_muted=soul_muted,
                 ) or {}
         except Exception:
             logger.exception("personal_context_resolver failed")
@@ -2076,22 +2060,19 @@ class TurnEngine:
         resolved: dict[str, Any],
         *,
         ephemeral: bool = False,
-        soul_muted: bool = False,
     ) -> None:
         from .task_judgment import build_personal_context_trace
 
         self._turn_ephemeral = bool(ephemeral)
-        self._turn_soul_muted = bool(soul_muted)
 
         base = self._directory_base_instructions or ""
-        # Always replace any prior turn's `<user_memory>` / `<soul_kdna>` block cleanly
+        # Always replace any prior turn's `<user_memory>` block cleanly
         base = re.sub(
             r"\s*<user_memory\b[^>]*>.*?</user_memory>\s*",
             "\n\n",
             base,
             flags=re.DOTALL,
         ).strip()
-        base = self._strip_soul_section(base)
 
         if self._turn_ephemeral:
             base = self._strip_memory_sections_for_ephemeral(base)
@@ -2101,29 +2082,14 @@ class TurnEngine:
                 base = f"{base}\n\n{mem_block}" if base else mem_block
                 self.has_preloaded_private_context = True
 
-        if not self._turn_soul_muted:
-            soul_block = str(resolved.get("soul_block") or "").strip()
-            if soul_block:
-                base = f"{base}\n\n{soul_block}" if base else soul_block
-                self.has_preloaded_private_context = True
-
         if base != (self._directory_base_instructions or ""):
             self._directory_base_instructions = base
             self._current_instructions = base
             self._refresh_tool_directory(force=True)
 
-        raw_soul_topics = resolved.get("soul_topics")
-        eff_soul_topics = (
-            ([] if "soul_topics" in resolved else None)
-            if self._turn_soul_muted
-            else (raw_soul_topics if isinstance(raw_soul_topics, list) else None)
-        )
         self._turn_personal_context_trace = build_personal_context_trace(
             memory_ids=resolved.get("memory_ids") if not self._turn_ephemeral else [],
             memory_count=resolved.get("memory_count") if not self._turn_ephemeral else 0,
-            soul_active=bool(resolved.get("soul_active")) and not self._turn_soul_muted,
-            soul_topic_count=int(resolved.get("soul_topic_count") or 0) if not self._turn_soul_muted else 0,
-            soul_topics=eff_soul_topics,
             ephemeral=self._turn_ephemeral,
         )
 
@@ -2131,25 +2097,21 @@ class TurnEngine:
         self,
         *,
         ephemeral: bool = False,
-        soul_muted: bool = False,
         query: str = "",
     ) -> None:
         resolved = self._resolve_personal_context_dict(
             ephemeral=bool(ephemeral),
-            soul_muted=bool(soul_muted),
             query=query,
         )
         self._apply_personal_context_resolved(
             resolved,
             ephemeral=bool(ephemeral),
-            soul_muted=bool(soul_muted),
         )
 
     async def _prepare_personal_context_async(
         self,
         *,
         ephemeral: bool = False,
-        soul_muted: bool = False,
         query: str = "",
     ) -> None:
         if self.personal_context_resolver is None:
@@ -2159,7 +2121,6 @@ class TurnEngine:
                 asyncio.to_thread(
                     self._resolve_personal_context_dict,
                     ephemeral=bool(ephemeral),
-                    soul_muted=bool(soul_muted),
                     query=query,
                 ),
                 {},
@@ -2167,7 +2128,6 @@ class TurnEngine:
         self._apply_personal_context_resolved(
             resolved,
             ephemeral=bool(ephemeral),
-            soul_muted=bool(soul_muted),
         )
 
     def record_auto_judgment_load(
@@ -2294,7 +2254,7 @@ class TurnEngine:
                 if resolved_capsule is not None:
                     turn_capsule_block, turn_meta, has_block = resolved_capsule
                     # Bug 3B: keep static slot-0 system instructions byte-identical across
-                    # turns (only restore if a prior ephemeral/soul override modified them)
+                    # turns (only restore if a prior ephemeral override modified them)
                     # and deliver per-turn query-matched capsule text in the outbound tail.
                     if self._initial_directory_base_instructions is not None and (
                         self._directory_base_instructions != self._initial_directory_base_instructions
@@ -2314,7 +2274,7 @@ class TurnEngine:
                     self._turn_read_trace = build_read_trace(None, meta=self.kdna_active)
                     return None
             # Reset base instructions cleanly on turns without explicit work judgment binding
-            # so ephemeral/soul overrides from a previous turn never bleed into this turn,
+            # so ephemeral overrides from a previous turn never bleed into this turn,
             # while preserving any workspace-active capsule attached at engine creation.
             if self._initial_directory_base_instructions is not None and (
                 self._directory_base_instructions != self._initial_directory_base_instructions
@@ -2464,7 +2424,6 @@ class TurnEngine:
         judgment_selection: Any = None,
         protected_authorization: Any = None,
         ephemeral: bool = False,
-        soul_muted: bool = False,
         max_steps: Optional[int] = None,
         max_cost_usd: Optional[float] = None,
         on_user_message_ready: Optional[Callable[[], Awaitable[None]]] = None,
@@ -2529,8 +2488,6 @@ class TurnEngine:
             message["_work_judgment"] = work_judgment
         if ephemeral:
             message["_ephemeral"] = True
-        if soul_muted:
-            message["_soul_muted"] = True
         if (self.reply_artifact_history or self.work_artifact_review) and project_delivery is None:
             message["_artifact_turn_id"] = uuid4().hex
         if project_delivery is not None:
@@ -2555,7 +2512,7 @@ class TurnEngine:
         self._project_delivery_user = message if project_delivery is not None else None
         self._project_delivery_execution_failed = False
         # Persist and ACK the user message immediately BEFORE slow pre-turn work
-        # (cold MCP server startup, Auto KDNA preloading, memory/soul retrieval,
+        # (cold MCP server startup, Auto KDNA preloading, memory retrieval,
         # workspace stat scan, or LLM first token).
         if on_user_message_ready is not None:
             try:
@@ -2584,7 +2541,6 @@ class TurnEngine:
                 message["_work_judgment"] = work_judgment
         await self._prepare_personal_context_async(
             ephemeral=bool(ephemeral),
-            soul_muted=bool(soul_muted),
             query=plain_user_text,
         )
         # 阶段 11 recoverability: a new turn is a new snapshot run, so the same file is
@@ -2848,11 +2804,11 @@ class TurnEngine:
         self.turn_origin = _normalize_origin(extra.get("source"))
         return Event(EventType.TURN_START, data)
 
-    def _last_user_turn_flags(self) -> tuple[bool, bool]:
+    def _last_user_turn_ephemeral(self) -> bool:
         for msg in reversed(self.messages):
             if msg.get("role") == "user":
-                return bool(msg.get("_ephemeral")), bool(msg.get("_soul_muted"))
-        return False, False
+                return bool(msg.get("_ephemeral"))
+        return False
 
     async def retry(self) -> AsyncIterator[Event]:
         """Re-run the model loop after a provider error — no new user message; the failed
@@ -2866,8 +2822,7 @@ class TurnEngine:
             return
         self._cancel.clear()
         await self._continue_work_judgment()
-        ephemeral_flag, soul_muted_flag = self._last_user_turn_flags()
-        self._prepare_personal_context(ephemeral=ephemeral_flag, soul_muted=soul_muted_flag)
+        self._prepare_personal_context(ephemeral=self._last_user_turn_ephemeral())
         # 阶段 13 (audit fix P0-3①): a retry re-drives the tool loop, so it is a new
         # snapshot turn exactly like `run()`. Without this the retried turn's first write
         # overwrote a file that had no pre-change snapshot at all.
@@ -2919,8 +2874,7 @@ class TurnEngine:
             return
         self._cancel.clear()
         await self._continue_work_judgment()
-        ephemeral_flag, soul_muted_flag = self._last_user_turn_flags()
-        self._prepare_personal_context(ephemeral=ephemeral_flag, soul_muted=soul_muted_flag)
+        self._prepare_personal_context(ephemeral=self._last_user_turn_ephemeral())
         # 阶段 13 (audit fix P0-3①): a resume executes the pending tool-calls (including
         # recoverable deletes and writes), so it opens its own snapshot run too.
         self._begin_recovery_turn(pre_turn_message_count=len(self.messages))
@@ -6890,7 +6844,7 @@ class TurnEngine:
                 return {
                     "ok": False,
                     "code": "EPHEMERAL_TURN_MEMORY_WRITE_BLOCKED",
-                    "error": "Ephemeral turn: memory writes and Soul extraction are disabled.",
+                    "error": "Ephemeral turn: memory writes are disabled.",
                 }
             if tool_call.name in self._EPHEMERAL_MEMORY_READ_TOOLS:
                 return {

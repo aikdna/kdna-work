@@ -131,7 +131,6 @@ export function descriptorTabKey(descriptor: ReaderSourceDescriptor): string {
 }
 
 const WHITEPAPER_FILENAME_RE = /^kdna-whitepaper(?:[-._].*)?(?:\.kdna)?$/i;
-const SOUL_FILENAME_RE = /^soul(?:\.kdna)?$/i;
 
 export function isWhitepaperFileName(raw: string | undefined | null): boolean {
   if (typeof raw !== "string") return false;
@@ -139,13 +138,7 @@ export function isWhitepaperFileName(raw: string | undefined | null): boolean {
   return WHITEPAPER_FILENAME_RE.test(base);
 }
 
-export function isSoulFileName(raw: string | undefined | null): boolean {
-  if (typeof raw !== "string") return false;
-  const base = sanitizeReaderFileName(raw, "");
-  return SOUL_FILENAME_RE.test(base);
-}
-
-/** Format raw built-in Whitepaper/Soul filenames into clean human titles while preserving ordinary names. */
+/** Format raw built-in Whitepaper filenames into clean human titles while preserving ordinary names. */
 export function humanizeKdnaAssetTitle(
   rawTitle: string | undefined | null,
   pathOrFileName?: string,
@@ -159,9 +152,6 @@ export function humanizeKdnaAssetTitle(
       return "KDNA Whitepaper";
     }
     return preferZh ? "KDNA 白皮书" : "KDNA Whitepaper";
-  }
-  if (isSoulFileName(candidate) || (!trimmed && isSoulFileName(pathOrFileName))) {
-    return preferZh ? "灵魂 KDNA" : "Soul KDNA";
   }
   return candidate;
 }

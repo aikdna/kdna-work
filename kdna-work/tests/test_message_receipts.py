@@ -165,7 +165,7 @@ def test_identical_duplicate_during_preparation_is_pending_and_runs_once(tmp_pat
 
 def test_ws_ack_emits_immediately_without_blocking_on_slow_mcp_or_context(tmp_path):
     """Issue 5 regression: user_message_accepted must be durably persisted and emitted
-    immediately (<250ms) BEFORE awaiting slow cold MCP tool init, memory/soul context
+    immediately (<250ms) BEFORE awaiting slow cold MCP tool init, memory context
     resolution, or LLM first token."""
     import time
 
@@ -191,15 +191,12 @@ def test_ws_ack_emits_immediately_without_blocking_on_slow_mcp_or_context(tmp_pa
             await asyncio.sleep(0.01)
         return await original_mcp(*args, **kwargs)
 
-    def slow_personal_context(session_id, *, ephemeral=False, soul_muted=False, query=""):
+    def slow_personal_context(session_id, *, ephemeral=False, query=""):
         assert ctx_release.wait(5), "personal context gate never released"
         return {
             "memory_ids": ["mem-fast-1"],
             "memory_count": 1,
             "memory_block": "<user_memory>\nFAST_ACK_MEMORY\n</user_memory>",
-            "soul_active": False,
-            "soul_topic_count": 0,
-            "soul_block": "",
             "ephemeral": ephemeral,
         }
 

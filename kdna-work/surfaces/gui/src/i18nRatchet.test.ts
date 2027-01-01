@@ -85,7 +85,7 @@ const ZERO_REF_BASELINE: string[] = [
   "hud.dockArtifacts", "hud.dockIdentity", "hud.dockPending", "hud.dockRunning", "hud.noWorkspace", "hud.pending",
   "inbox.disconnected", "inbox.resumedTurn", "mcpSrv.status_authorizing", "mcpSrv.status_configured", "mcpSrv.status_connected", "mcpSrv.status_disabled",
   "mcpSrv.status_needs_auth", "mcpSrv.trust_blocked", "mcpSrv.trust_gated", "mcpSrv.trust_trusted", "packs.facetDomain", "packs.facetFrequency",
-  "packs.facetOlder", "packs.facetSoul", "packs.facetSource", "packs.facetThisMonth", "packs.facetThisWeek", "packs.facetTime",
+  "packs.facetOlder", "packs.facetSource", "packs.facetThisMonth", "packs.facetThisWeek", "packs.facetTime",
   "packs.facetToday", "packs.facetsSub", "packs.facetsTitle", "packs.title",
   "rail.artifactsSection", "rail.collapseSection", "rail.copyFullPath", "rail.expandSection",
   "rail.narrowPanel", "rail.noViews", "rail.openArtifacts", "rail.openInApp", "rail.openInFiles", "rail.overview",

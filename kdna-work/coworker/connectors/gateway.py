@@ -33,7 +33,7 @@ _RECENT_CAP = 20  # most-recent distinct senders kept for chat-ID auto-capture
 
 # Heuristic detectors for untrusted-channel prompt-injection attempts. These NEVER block a
 # legitimate owner message silently; they flag metadata + add an explicit data-only warning
-# inside the untrusted boundary and suppress passive Soul KDNA extraction on that turn.
+# inside the untrusted boundary.
 _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "ignore_instructions",

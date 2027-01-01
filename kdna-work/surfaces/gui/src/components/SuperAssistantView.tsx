@@ -31,7 +31,6 @@ type SaveName = (name: string, id?: string) => Promise<SuperAssistantIdentity>;
 type LiveContextState = {
   loading: boolean;
   memoryCount: number;
-  soulActive: boolean;
   domainCount: number;
 };
 
@@ -39,7 +38,6 @@ function useSuperAssistantLiveContext(enabled: boolean): LiveContextState {
   const [state, setState] = useState<LiveContextState>({
     loading: false,
     memoryCount: 0,
-    soulActive: false,
     domainCount: 0,
   });
   useEffect(() => {
@@ -64,15 +62,12 @@ function useSuperAssistantLiveContext(enabled: boolean): LiveContextState {
         protRes.status === "fulfilled" && protRes.value?.ok && Array.isArray(protRes.value.assets)
           ? protRes.value.assets
           : [];
-      const allAssets = [...pubList, ...protList];
-      const soulActive = allAssets.some(
-        (a) => a.soul === true || (a.asset_id || "").toLowerCase().includes(":soul"),
-      );
-      const domainCount = pubList.filter((a) => a.state === "enabled" && !a.soul).length;
+      const domainCount =
+        pubList.filter((a) => a.state === "enabled").length +
+        protList.filter((a) => a.state === "enabled").length;
       setState({
         loading: false,
         memoryCount: memList.length,
-        soulActive,
         domainCount,
       });
     });
@@ -105,10 +100,6 @@ export function AssistantPreferences({settingsRef,phoneOpen=false,snapshot,onSav
       <summary>{t("assistantDesk.privateKdna")}</summary>
       <p>{t("assistantDesk.privateKdnaHelp")}</p>
       <div className="mt-2 space-y-2 text-caption" data-testid="assistant-live-context-summary">
-        <div>
-          <strong>{t("superAssistant.soulLiveTitle")}</strong>
-          <p className="text-muted">{liveCtx.soulActive ? t("superAssistant.soulLiveActive") : t("superAssistant.soulLiveEmpty")}</p>
-        </div>
         <div>
           <strong>{t("superAssistant.memoryLiveTitle")}</strong>
           <p className="text-muted">{liveCtx.memoryCount > 0 ? t("superAssistant.memoryLiveCount", { count: liveCtx.memoryCount }) : t("superAssistant.memoryLiveEmpty")}</p>
@@ -308,10 +299,6 @@ export function SuperAssistantView({ snapshot, loading, error, onRetry, onSave, 
         {tab === "judgment" && (
           <div className="space-y-4" data-testid="super-assistant-judgment-live">
             <div>
-              <h2>{t("superAssistant.soulLiveTitle")}</h2>
-              <p>{liveCtx.soulActive ? t("superAssistant.soulLiveActive") : t("superAssistant.soulLiveEmpty")}</p>
-            </div>
-            <div>
               <h2>{t("superAssistant.domainLiveTitle")}</h2>
               <p>{t("superAssistant.domainLiveCount", { count: liveCtx.domainCount })}</p>
             </div>
@@ -330,7 +317,6 @@ export function SuperAssistantView({ snapshot, loading, error, onRetry, onSave, 
             <h2>{t("superAssistant.permissions")}</h2>
             <p>{t("superAssistant.permissionsHelp")}</p>
             <div className="mt-4 space-y-2 text-caption" data-testid="super-assistant-identity-context">
-              <p><strong>{t("superAssistant.soulLiveTitle")}:</strong> {liveCtx.soulActive ? t("superAssistant.soulLiveActive") : t("superAssistant.soulLiveEmpty")}</p>
               <p><strong>{t("superAssistant.memoryLiveTitle")}:</strong> {liveCtx.memoryCount > 0 ? t("superAssistant.memoryLiveCount", { count: liveCtx.memoryCount }) : t("superAssistant.memoryLiveEmpty")}</p>
               <p><strong>{t("superAssistant.domainLiveTitle")}:</strong> {t("superAssistant.domainLiveCount", { count: liveCtx.domainCount })}</p>
             </div>

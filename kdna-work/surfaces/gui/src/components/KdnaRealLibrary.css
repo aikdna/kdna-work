@@ -312,12 +312,9 @@
 /* Redesigned Judgment Asset Library Hero Shelf & Catalog */
 .kdna-hero-shelf {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   gap: var(--space-4);
   margin-bottom: var(--space-6);
-}
-@media (max-width: 760px) {
-  .kdna-hero-shelf { grid-template-columns: 1fr; }
 }
 .kdna-hero-card {
   display: flex;
@@ -328,10 +325,6 @@
   border: var(--hairline) solid var(--line);
   background: var(--panel);
   transition: border-color .16s ease;
-}
-.kdna-hero-soul {
-  border-color: color-mix(in srgb, #4f46e5 32%, var(--line));
-  background: linear-gradient(145deg, color-mix(in srgb, #4f46e5 10%, var(--panel)), var(--panel));
 }
 .kdna-hero-whitepaper {
   border-color: color-mix(in srgb, var(--accent) 26%, var(--line));
@@ -349,23 +342,6 @@
   font-weight: 600;
   letter-spacing: 0.03em;
   color: var(--muted);
-}
-.kdna-hero-soul .kdna-hero-badge {
-  color: #4f46e5;
-}
-[data-theme="dark"] .kdna-hero-soul .kdna-hero-badge {
-  color: #a5b4fc;
-}
-.kdna-hero-pill {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, #4f46e5 16%, transparent);
-  color: #4f46e5;
-  font-size: var(--text-micro);
-  font-weight: 600;
-}
-[data-theme="dark"] .kdna-hero-pill {
-  color: #c7d2fe;
 }
 .kdna-hero-title {
   margin: 0;
@@ -432,10 +408,6 @@
 [data-theme="dark"] .kdna-hero-whitepaper .kdna-hero-btn.is-primary {
   color: #0b0e14;
   font-weight: 600;
-}
-.kdna-hero-soul .kdna-hero-btn.is-primary {
-  background: #4f46e5;
-  color: #fff;
 }
 .kdna-hero-btn:disabled {
   opacity: 0.55;

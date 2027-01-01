@@ -10,8 +10,6 @@ from fastapi.testclient import TestClient
 import pytest
 
 from coworker.server import SessionManager, create_app
-from coworker.soul_kdna import SoulKdnaService
-from coworker.tools.kdna_protection import InMemoryKeyStore
 
 
 ATTACHMENT_NAME = "private-attachment-name.txt"
@@ -20,7 +18,7 @@ JUDGMENT_TEXT = "private-selected-judgment"
 FIRST_TEXT = "Summarize the attached work notes. " + "保留细节。" * 65 + " typed-end-marker"
 MAIN_REPLY = "A draft from the attached notes."
 TITLE = "Attached Work Notes Summary"
-LEARNING_PROMPTS = ("You maintain a bi-temporal", "You distill durable personal")
+LEARNING_PROMPTS = ("You maintain a bi-temporal",)
 
 
 @contextmanager
@@ -117,10 +115,6 @@ def test_background_calls_stay_with_the_foreground_destination(tmp_path, fail_le
         model_endpoint(ollama=False) as (compat, compat_calls),
     ):
         manager = SessionManager(workspace=workspace, data_dir=state, model="ollama:fixture-writer")
-        # Background Soul extraction requires a vault the user has opened.
-        soul = SoulKdnaService(state, key_store=InMemoryKeyStore())
-        assert soul.bootstrap(compile_immediately=False)["ok"]
-        manager._soul_service = soul
         manager.provider._fallback_model = "openai:fixture-cloud-fallback"
         resolve_judgment = manager.resolve_work_judgment
         learn = manager.run_personal_learning_sync
@@ -166,7 +160,7 @@ def test_background_calls_stay_with_the_foreground_destination(tmp_path, fail_le
         (local_calls, "local-title", "fixture-writer"),
         (compat_calls, "custom-title", "fixture-small"),
     ):
-        assert len(calls) == 4
+        assert len(calls) == 3
         main = calls[0]
         title, = [call for call in calls if "title chat sessions" in call["messages"][0]["content"]]
         assert main["model"] == "fixture-writer"

@@ -240,21 +240,6 @@ def register_unified_memory_routes(app: FastAPI, manager: Any) -> None:
         if not created.get("ok"):
             return JSONResponse(created, status_code=_status_for_code(created.get("code")))
 
-        # Trigger Soul candidate extraction on the distilled note!
-        soul_added = 0
-        soul_fn = getattr(manager, "soul_service", None)
-        if callable(soul_fn):
-            try:
-                ext = soul_fn().extract_candidates(
-                    distilled["text"],
-                    source_kind="note",
-                    source_label=f"对话提炼：{title or sid[:8]}",
-                    llm_complete=llm_fn if callable(llm_fn) else None,
-                )
-                soul_added = len(ext.get("added") or [])
-            except Exception:  # noqa: BLE001
-                soul_added = 0
-
         notify_notes = getattr(manager, "notify_notes_updated", None)
         if callable(notify_notes):
             notify_notes("distill")
@@ -264,5 +249,4 @@ def register_unified_memory_routes(app: FastAPI, manager: Any) -> None:
             "note": created["note"],
             "structured": distilled.get("structured"),
             "used_llm": bool(distilled.get("used_llm")),
-            "soul_candidates_added": soul_added,
         }

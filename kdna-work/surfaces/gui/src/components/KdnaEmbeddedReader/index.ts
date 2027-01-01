@@ -29,7 +29,6 @@ export {
   getActiveKdnaReaderState,
   humanizeKdnaAssetTitle,
   isBuiltInDescriptor,
-  isSoulFileName,
   isWhitepaperFileName,
   publishKdnaReaderState,
   readRecentShelf,

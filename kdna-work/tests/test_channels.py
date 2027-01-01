@@ -172,8 +172,6 @@ def test_telegram_is_one_field_three_lines_and_one_link(tmp_path):
     assert row["transport_mode"] == "long_polling"
     assert row["requires_public_ip"] is False
     assert row["dm_policy"] == "pairing"
-    assert row["soul_policy"] == "local_soul"
-    assert row["allow_soul_extraction"] is False
 
 
 def test_slack_needs_two_fields_and_keeps_its_fold(tmp_path):

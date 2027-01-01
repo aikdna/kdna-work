@@ -281,8 +281,6 @@ interface Props {
   workJudgment?: import("../api").TaskJudgmentDetail;
   onOpenWorkJudgment?: () => void;
   ephemeral?: boolean;
-  soulMuted?: boolean;
-  onToggleSoulMuted?: () => void;
   personalContextTrace?: PersonalContextTrace | null;
   readTrace?: ReadTrace | null;
   onOpenCitation?: (target: {
@@ -377,8 +375,6 @@ function SessionRail({
   workJudgment,
   onOpenWorkJudgment,
   ephemeral = false,
-  soulMuted = false,
-  onToggleSoulMuted,
   personalContextTrace = null,
   readTrace = null,
   onOpenCitation,
@@ -893,8 +889,6 @@ function SessionRail({
             workJudgment={workJudgment}
             onOpenWorkJudgment={onOpenWorkJudgment}
             ephemeral={ephemeral}
-            soulMuted={soulMuted}
-            onToggleSoulMuted={onToggleSoulMuted}
             personalContextTrace={personalContextTrace}
             readTrace={readTrace}
             onOpenCitation={onOpenCitation}

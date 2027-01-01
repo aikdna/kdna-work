@@ -273,7 +273,6 @@ interface Props {
   onCreateKdna?: () => void;
   onNavigateKdna?: (view: KdnaNavigationView) => void;
   kdnaActiveView?: KdnaNavigationView;
-  kdnaPendingInsights?: number;
   assistantName?: string;
   assistantActive?: boolean;
   onOpenAssistant?: () => void;
@@ -1459,7 +1458,6 @@ export function Sidebar(props: Props) {
             onClick={() => props.onNavigateKdna?.("insights")}>
             <Icon name="sparkle" size={15} className="shrink-0" />
             <span className="flex-1 truncate">{t("kdnaSpace.pillarInsights")}</span>
-            {!!props.kdnaPendingInsights && <span className="text-caption" aria-label={t("kdnaLibrary.real.soulAssetCandidates",{count:props.kdnaPendingInsights})}>{props.kdnaPendingInsights}</span>}
           </button>
         </div>
       )}

@@ -1,4 +1,4 @@
-// KdnaRailSection — unified 3-layer Active Context panel (Soul KDNA + Memory + Domain Assets).
+// KdnaRailSection — Active Context panel (Memory + Domain Judgment Assets).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { KdnaRailSection } from "./KdnaRailSection";
@@ -22,26 +22,23 @@ const renderSection = (props: Partial<Parameters<typeof KdnaRailSection>[0]> = {
     />,
   );
 
-describe("KdnaRailSection (Active Context 3-layer panel)", () => {
-  it("renders all 3 context layers with honest idle defaults and library/create doorways", () => {
+describe("KdnaRailSection (Active Context panel)", () => {
+  it("renders Memory and Domain Asset layers with honest idle defaults and zero Soul layer", () => {
     renderSection();
     expect(screen.getByTestId("active-context-panel")).toBeTruthy();
-    expect(screen.getByTestId("active-context-soul-status").textContent).toContain("未配置灵魂 KDNA");
+    expect(screen.queryByTestId("active-context-soul")).toBeNull();
     expect(screen.getByTestId("active-context-memory-status").textContent).toContain("标准对话");
     expect(screen.getByTestId("active-context-domain-status").textContent).toContain("自动匹配");
     expect(screen.getByTestId("rail-kdna-pick")).toBeTruthy();
     expect(screen.getByTestId("rail-kdna-create")).toBeTruthy();
   });
 
-  it("displays live Soul KDNA, Memory count, and clickable multi-asset ReadTrace entries", () => {
+  it("displays live Memory count and clickable multi-asset ReadTrace entries", () => {
     const onOpenCitation = vi.fn();
-    const onToggleSoulMuted = vi.fn();
     renderSection({
       personalContextTrace: {
         memory_count: 3,
         memory_ids: ["m1", "m2", "m3"],
-        soul_active: true,
-        soul_topic_count: 7,
         ephemeral: false,
       },
       readTrace: {
@@ -60,9 +57,7 @@ describe("KdnaRailSection (Active Context 3-layer panel)", () => {
         ],
       },
       onOpenCitation,
-      onToggleSoulMuted,
     });
-    expect(screen.getByTestId("active-context-soul-status").textContent).toContain("7");
     expect(screen.getByTestId("active-context-memory-status").textContent).toContain("3");
     const assetBtn = screen.getByTestId("active-context-asset");
     expect(assetBtn.textContent).toContain("代码评审系统");
@@ -73,20 +68,16 @@ describe("KdnaRailSection (Active Context 3-layer panel)", () => {
       judgmentId: "j1",
       title: "代码评审系统",
     });
-    fireEvent.click(screen.getByTestId("active-context-soul-mute"));
-    expect(onToggleSoulMuted).toHaveBeenCalledOnce();
   });
 
-  it("shows Ephemeral zero-memory status and muted Soul status when toggled", () => {
+  it("shows Ephemeral zero-memory status and pure LLM mode when toggled", () => {
     renderSection({
       ephemeral: true,
-      soulMuted: true,
       workJudgment: {
         mode: "none",
       },
     });
     expect(screen.getByTestId("active-context-ephemeral")).toBeTruthy();
-    expect(screen.getByTestId("active-context-soul-status").textContent).toContain("本轮已临时静音");
     expect(screen.getByTestId("active-context-memory-status").textContent).toContain("零记忆读写");
     expect(screen.getByTestId("active-context-domain-status").textContent).toContain("纯大模型");
   });
@@ -97,7 +88,7 @@ describe("KdnaRailSection (Active Context 3-layer panel)", () => {
         turnNonce={0}
         turnKdna={null}
         kdnaPerTurnKnown
-        personalContextTrace={{ memory_count: 0, memory_ids: [], soul_active: false, soul_topic_count: 0, ephemeral: false }}
+        personalContextTrace={{ memory_count: 0, memory_ids: [], ephemeral: false }}
       />,
     );
     expect(screen.queryByTestId("rail-kdna-pulse")).toBeNull();
@@ -106,7 +97,7 @@ describe("KdnaRailSection (Active Context 3-layer panel)", () => {
         turnNonce={1}
         turnKdna={null}
         kdnaPerTurnKnown
-        personalContextTrace={{ memory_count: 0, memory_ids: [], soul_active: false, soul_topic_count: 0, ephemeral: false }}
+        personalContextTrace={{ memory_count: 0, memory_ids: [], ephemeral: false }}
       />,
     );
     expect(screen.queryByTestId("rail-kdna-pulse")).toBeNull();
@@ -115,7 +106,7 @@ describe("KdnaRailSection (Active Context 3-layer panel)", () => {
         turnNonce={2}
         turnKdna={{ title: "代码评审私规" }}
         kdnaPerTurnKnown
-        personalContextTrace={{ memory_count: 0, memory_ids: [], soul_active: true, soul_topic_count: 2, ephemeral: false }}
+        personalContextTrace={{ memory_count: 0, memory_ids: [], ephemeral: false }}
       />,
     );
     expect(screen.getByTestId("rail-kdna-pulse")).toBeTruthy();

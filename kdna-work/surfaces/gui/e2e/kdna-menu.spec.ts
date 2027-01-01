@@ -47,21 +47,13 @@ async function setup(page:Page, theme:"light"|"dark"="dark") {
     await route.fulfill({json:{ok:true,sessions:[],assets:[],proposals:[]}});
   });
   await page.route(/\/v1\/notes(?:\?.*)?$/, route => route.fulfill({json:{ok:true,notes:[],domains:[]}}));
-  await page.route("**/v1/soul/**", route => route.fulfill({json:{ok:true,candidates:[],topics:[],initialized:false}}));
   await page.goto("/");
   await page.getByTestId("rail-mode-kdna").click();
   return writes;
 }
 
-test("judgment insights review existing candidates without interrupting Work or saving changes", async ({page}) => {
+test("judgment insights review existing feedback drafts without interrupting Work or saving changes", async ({page}) => {
   const writes = await setup(page);
-  await page.route("**/v1/soul/**", route => {
-    if (route.request().method() !== "GET") writes.push(route.request().method());
-    return route.fulfill({json:{ok:true,initialized:true,candidates:[{
-      id:"soul-test-candidate",status:"pending",proposed_question:"如何处理未经证实的说法？",
-      proposed_statement:"证据还不足时，明确写下哪些地方需要核对。",source_quote:"把待核实的地方写出来。",
-    }]}});
-  });
   await page.route("**/v1/kdna/feedback/proposals?status=draft_proposal", route => route.fulfill({json:{ok:true,proposals:[{
     proposal_id:"review-test-draft",status:"draft_proposal",mode:"revise_existing",language:"zh",
     k14_requires_user_confirmation:true,persisted_to_kdna:false,
@@ -74,16 +66,12 @@ test("judgment insights review existing candidates without interrupting Work or 
   await page.getByTestId("nav-kdna-insights").click();
   const insights = page.getByTestId("kdna-judgment-insights");
   await expect(page.getByRole("heading",{level:1,name:"判断洞察"})).toBeVisible();
-  await expect(insights.getByText("如何处理未经证实的说法？",{exact:true})).toBeVisible();
-  await expect(insights.getByText(/把待核实的地方写出来。/)).toBeVisible();
-  await insights.getByRole("button",{name:"判断文件",exact:true}).click();
   await insights.getByRole("button",{name:/课程如何开场.*写作规范/}).click();
   const review = page.getByTestId("kdna-feedback-sheet");
   await expect(review.getByTestId("kdna-feedback-provenance")).toContainText("课程开头先放一个练习。");
   await review.getByTestId("kdna-feedback-close").click();
   await page.getByTestId("rail-mode-work").click();
   await expect(page.getByTestId("nav-kdna-insights")).toHaveCount(0);
-  await expect(page.getByText(/发现.*灵魂候选议题/)).toHaveCount(0);
   expect(writes).toEqual([]);
 });
 
@@ -130,7 +118,6 @@ test("unavailable judgment suggestions retry inside KDNA and do not create a dra
     : route.fulfill({status:503,json:{ok:false,code:"synthetic_unavailable"}}));
   await page.getByTestId("nav-kdna-insights").click();
   const insights = page.getByTestId("kdna-judgment-insights");
-  await insights.getByRole("button",{name:"判断文件",exact:true}).click();
   await expect(insights.getByRole("alert")).toBeVisible();
   available = true;
   await insights.getByRole("alert").getByRole("button").click();

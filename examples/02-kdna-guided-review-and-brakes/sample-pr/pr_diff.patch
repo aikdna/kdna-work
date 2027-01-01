@@ -1,0 +1,25 @@
+diff --git a/migrations/20270101_drop_legacy_tax_note.sql b/migrations/20270101_drop_legacy_tax_note.sql
+new file mode 100644
+--- /dev/null
++++ b/migrations/20270101_drop_legacy_tax_note.sql
+@@ -0,0 +1,2 @@
++-- Destructive schema change bundled into a rolling-deploy hotfix
++ALTER TABLE orders DROP COLUMN legacy_tax_note;
+diff --git a/src/orders/cancel.py b/src/orders/cancel.py
+index 3a18f20..9d42c11 100644
+--- a/src/orders/cancel.py
++++ b/src/orders/cancel.py
+@@ -12,7 +12,7 @@ def compute_refund_cents(subtotal_cents: int, discount_cents: int) -> int:
+     if subtotal_cents < 0:
+         raise ValueError("subtotal must be non-negative")
+-    return int((subtotal_cents - discount_cents) * 1.0)
++    return max(0, subtotal_cents - discount_cents)
+diff --git a/src/billing/formatters.py b/src/billing/formatters.py
+index 8c219a4..5b77e12 100644
+--- a/src/billing/formatters.py
++++ b/src/billing/formatters.py
+@@ -1,6 +1,6 @@
+ # Unrelated formatting/rename churn mixed into an urgent hotfix PR
+-def fmt_currency(cents: int) -> str:
++def format_currency_display(cents: int) -> str:
+     return f"${cents / 100:.2f}"

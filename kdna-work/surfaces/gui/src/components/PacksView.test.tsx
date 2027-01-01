@@ -78,37 +78,17 @@ describe("PacksView", () => {
     expect(open).toHaveBeenCalledWith("code-review");
   });
 
-  it("renders the facet archive section with five tabs and honest empty state", async () => {
+  it("renders the facet archive section with four generic tabs (no soul tab) and honest empty state", async () => {
     packsListMock.mockResolvedValue({ ok: true, packs: [] });
     libraryAssetsMock.mockResolvedValue({ ok: true, assets: [] });
     render(<PacksView onOpenPack={() => {}} />);
     await screen.findByTestId("packs-facets-tabs");
-    for (const f of ["domain", "time", "frequency", "source", "soul"]) {
+    for (const f of ["domain", "time", "frequency", "source"]) {
       expect(screen.getByTestId(`facet-tab-${f}`)).toBeTruthy();
     }
+    expect(screen.queryByTestId("facet-tab-soul")).toBeNull();
     // the default domain tab is empty → honest empty state
     expect(screen.getByTestId("packs-to-clean-empty")).toBeTruthy();
-  });
-
-  it("shows facet members for the soul layer", async () => {
-    packsListMock.mockResolvedValue({ ok: true, packs: [] });
-    libraryAssetsMock.mockResolvedValue({ ok: true, assets: [] });
-    const soulAsset = {
-      asset_id: "kdna:soul:1", version: "0.1.0", title: "灵魂判断", domain: "core",
-      state: "enabled", source: "local", lifecycle: "soul", soul: true,
-      usage: { last_used: null, use_count: 1 },
-    };
-    libraryFacetsMock.mockImplementation((facet: string) =>
-      Promise.resolve(
-        facet === "soul"
-          ? { ok: true, facet: "soul", facet_data: [soulAsset] }
-          : { ok: true, facet: facet ?? "domain", facet_data: {} },
-      ),
-    );
-    render(<PacksView onOpenPack={() => {}} />);
-    fireEvent.click(await screen.findByTestId("facet-tab-soul"));
-    await screen.findByTestId("facet-rows-soul");
-    expect(screen.getAllByText("灵魂判断").length).toBeGreaterThanOrEqual(1);
   });
 
   it("shows to-be-cleaned one-shot assets", async () => {

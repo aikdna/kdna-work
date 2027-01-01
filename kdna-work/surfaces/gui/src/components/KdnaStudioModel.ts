@@ -47,7 +47,6 @@ export interface StartingPathMeta {
 /**
  * The 6 clean Creation Studio starting paths mapped onto the 3 canonical
  * epistemological modes (`interview`, `works`, `research`).
- * Soul KDNA is strictly a Cognitive Mirror and is never created here.
  */
 export const CREATION_STARTING_PATHS: readonly StartingPathMeta[] = [
   {
@@ -114,12 +113,6 @@ export function defaultAdoptionForMode(mode: EpistemicMode): Exclude<JudgmentAdo
   return mode === "research" ? "research" : "personal";
 }
 
-export function isSoulLibraryAsset(entry: LibraryAssetEntry): boolean {
-  if (entry.soul === true) return true;
-  const id = (entry.asset_id || "").toLowerCase();
-  return id.includes(":soul:") || id.endsWith(":soul");
-}
-
 /**
  * Online-licensed / store-locked assets may not be derived from locally.
  * Only public or locally unlocked `.kdna` assets are eligible for revision/derivation.
@@ -168,7 +161,7 @@ export function findMatchingLibraryAssets(
   let excludedOnlineCount = 0;
 
   for (const entry of assets) {
-    if (!entry?.asset_id || isSoulLibraryAsset(entry)) continue;
+    if (!entry?.asset_id) continue;
     if (isOnlineLicensedAsset(entry)) {
       excludedOnlineCount += 1;
       continue;

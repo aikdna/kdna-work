@@ -29,12 +29,12 @@ it("renames the same identity rather than creating another", async () => {
   await waitFor(() => expect(save).toHaveBeenCalledWith("知知", identity.id));
 });
 
-it("shows real identity with live Memory, Soul KDNA, and Domain status instead of pending placeholders", async () => {
+it("shows real identity with live Memory and Domain status instead of pending placeholders", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const u = String(url);
     if (u.includes("/v1/memory/personal")) return { ok: true, json: async () => ({ memory: [{ subject: "style", statement: "concise" }] }) };
     if (u.includes("/v1/library/assets")) return { ok: true, json: async () => ({ ok: true, assets: [{ asset_id: "kdna:domain:review", version: "1.0.0", title: "Review", state: "enabled" }] }) };
-    if (u.includes("/v1/library/personal/assets")) return { ok: true, json: async () => ({ ok: true, assets: [{ asset_id: "kdna:personal:soul", version: "1.0.0", title: "Soul", soul: true, state: "enabled" }] }) };
+    if (u.includes("/v1/library/personal/assets")) return { ok: true, json: async () => ({ ok: true, assets: [] }) };
     return { ok: true, json: async () => ({}) };
   }));
   render(<SuperAssistantView {...props} />);
@@ -45,6 +45,7 @@ it("shows real identity with live Memory, Soul KDNA, and Domain status instead o
   expect(screen.queryByText("专属 KDNA 尚未接入")).toBeNull();
   expect(screen.queryByText("独立记忆尚未接入")).toBeNull();
   expect(screen.getByTestId("super-assistant-identity-context").textContent).toContain("1");
+  expect(screen.getByTestId("super-assistant-identity-context").textContent).not.toContain("灵魂");
 });
 
 it("does not show another identity when authentication is unavailable", () => {

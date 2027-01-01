@@ -13,7 +13,7 @@ import {
   type NoteItem,
   type NotesOrganizeApplyResponse,
   type NotesOrganizeUndoReceipt,
-} from "../api/soulMemoryNotes";
+} from "../api/memoryNotes";
 import "./KdnaNotesView.css";
 
 export interface NotesStudioSeedPayload {
@@ -171,9 +171,6 @@ export function KdnaNotesView({
         setNotes((prev) => [res.note!, ...prev.filter((item) => item.id !== res.note!.id)]);
       } else {
         await load();
-      }
-      if ((res.soul_candidates_added || 0) > 0) {
-        window.dispatchEvent(new CustomEvent("coworker:soul-candidates-updated"));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : t("notesView.saveFailed"));

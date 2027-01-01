@@ -369,8 +369,6 @@ describe("Phase A first-class channels UX — pairing, transports, policies, Sup
           transport_mode: "websocket",
           requires_public_ip: false,
           dm_policy: "pairing",
-          soul_policy: "local_soul",
-          allow_soul_extraction: false,
           pending_pairings: [],
           identity: "飞书机器人",
           status: "connected",
@@ -403,7 +401,6 @@ describe("Phase A first-class channels UX — pairing, transports, policies, Sup
           transport_mode: "long_polling",
           requires_public_ip: false,
           dm_policy: "pairing",
-          soul_policy: "local_soul",
           pending_pairings: [],
           identity: "",
           status: "disconnected",
@@ -557,7 +554,7 @@ describe("Phase A first-class channels UX — pairing, transports, policies, Sup
     await waitFor(() => expect(screen.queryByTestId("channels-pending-pairings")).toBeNull());
   });
 
-  it("toggles per-channel security mode and local Soul KDNA policy via POST /v1/channels/{name}/policy", async () => {
+  it("toggles per-channel security mode via POST /v1/channels/{name}/policy without Soul policy controls", async () => {
     let current = multiChannelCatalog();
     const calls = stubFetch({
       "/v1/channels": () => ({ ok: true, body: current }),
@@ -566,21 +563,15 @@ describe("Phase A first-class channels UX — pairing, transports, policies, Sup
 
     render(<ChannelsSection />);
     await screen.findByTestId("channel-policy-feishu");
-    expect(screen.getByTestId("channel-soul-note-feishu").textContent).toContain("不会上传聊天平台");
+    expect(screen.queryByTestId("channel-soul-note-feishu")).toBeNull();
+    expect(screen.queryByTestId("channel-soul-policy-mute-feishu")).toBeNull();
 
+    current = multiChannelCatalog({ feishu: { dm_policy: "allowlist" } });
     fireEvent.click(screen.getByTestId("channel-dm-policy-allowlist-feishu"));
     await waitFor(() => {
       const call = calls.find((c) => c.url.includes("/v1/channels/feishu/policy"));
       expect(call?.body).toBe(JSON.stringify({ dm_policy: "allowlist" }));
     });
-
-    current = multiChannelCatalog({ feishu: { dm_policy: "allowlist", soul_policy: "mute_soul" } });
-    fireEvent.click(screen.getByTestId("channel-soul-policy-mute-feishu"));
-    await waitFor(() => {
-      const policyCalls = calls.filter((c) => c.url.includes("/v1/channels/feishu/policy"));
-      expect(policyCalls[policyCalls.length - 1]?.body).toBe(JSON.stringify({ soul_policy: "mute_soul" }));
-    });
-    expect(screen.getByTestId("channel-soul-note-feishu").textContent).toContain("远程静默");
   });
 
   it("shows 3-step inline setup hints and supports optional proxy_url on Telegram connect", async () => {

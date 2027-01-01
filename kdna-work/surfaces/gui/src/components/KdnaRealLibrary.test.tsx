@@ -216,30 +216,19 @@ beforeEach(() => {
 });
 
 describe("KdnaRealLibrarySection", () => {
-  it("keeps the ordinary library usable while Soul is locked and checks it only passively", async () => {
-    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (!url.endsWith("/v1/soul/status") || init?.method) throw new Error("Unexpected test request");
-      return new Response(JSON.stringify({ ok: true, initialized: true, locked: true }));
+  it("lists all user-imported .kdna assets without a dedicated Soul KDNA hero card or /v1/soul calls", async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new Error("Unexpected test request");
     });
     vi.stubGlobal("fetch", fetchMock);
-    const openSoul = vi.fn();
     const openAsset = vi.fn();
-    render(<KdnaRealLibrarySection active onOpen={openAsset} onOpenSoul={openSoul} />);
+    render(<KdnaRealLibrarySection active onOpen={openAsset} />);
 
-    const soulCard = screen.getByTestId("kdna-hero-soul");
-    expect(await within(soulCard).findByText("已锁定")).toBeTruthy();
-    expect(within(soulCard).queryByTestId("kdna-hero-soul-create")).toBeNull();
-    fireEvent.click(within(soulCard).getByTestId("kdna-hero-soul-open"));
-    expect(openSoul).toHaveBeenCalledOnce();
-    await act(async () => window.dispatchEvent(new Event("coworker:soul-candidates-updated")));
+    expect(screen.queryByTestId("kdna-hero-soul")).toBeNull();
+    expect(screen.getByTestId("kdna-hero-whitepaper")).toBeTruthy();
     fireEvent.click(await screen.findByText(entry.title));
     expect(openAsset).toHaveBeenCalledWith(expect.objectContaining({ asset_id: entry.asset_id }));
-    const soulRequests = fetchMock.mock.calls.filter(([url]) => url.includes("/v1/soul/"));
-    expect(soulRequests).toHaveLength(2);
-    for (const [url, init] of soulRequests) {
-      expect(url).toMatch(/\/v1\/soul\/status$/);
-      expect(init?.method).toBeUndefined();
-    }
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("omits tech path inspector, filters duplicate Whitepaper from exemplars, hides search bar when empty, and auto-detects encrypted .kdna on import", async () => {

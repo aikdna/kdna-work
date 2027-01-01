@@ -1,15 +1,15 @@
 <div align="center">
   <img src="brand/svg-sources/kdnawork-logo-full.svg" width="64" height="64" alt="KDNA Work" />
   <h1>KDNA Work</h1>
-  <p><strong>Apache-2.0、本地优先、零登录的开源桌面 AI 工作站（支持配置自有模型服务商或本地 Ollama），面向跨模型复用的 <a href="https://github.com/aikdna/kdna"><code>.kdna</code></a> 判断资产。</strong></p>
+  <p><strong>Apache-2.0、本地优先、零登录的通用开源桌面 AI Agent 工作台——不挂 <code>.kdna</code> 也能扎实完成多步自主工作，同时永久免费支持只读挂载与消费任意用户导入的 <a href="https://github.com/aikdna/kdna"><code>.kdna</code></a> 判断资产，直连所选模型服务商或本地 Ollama。</strong></p>
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
     <a href="https://github.com/aikdna/kdna"><img src="https://img.shields.io/badge/Protocol-aikdna%2Fkdna%20(0.6.0)-1f6feb.svg" alt="Protocol: aikdna/kdna (Container 0.6.0)" /></a>
-    <a href="https://github.com/aikdna/kdna-work/releases/tag/v0.3.0"><img src="https://img.shields.io/badge/macOS%20Apple%20Silicon-v0.3.0%20公开预览版-black.svg" alt="v0.3.0 公开预览版" /></a>
+    <a href="https://github.com/aikdna/kdna-work/releases/tag/v0.3.1"><img src="https://img.shields.io/badge/macOS%20Apple%20Silicon-v0.3.1%20公开预览版-black.svg" alt="v0.3.1 公开预览版" /></a>
     <a href="https://github.com/aikdna/kdna-work/actions/workflows/ci.yml"><img src="https://github.com/aikdna/kdna-work/actions/workflows/ci.yml/badge.svg?branch=main" alt="main 分支 CI" /></a>
   </p>
   <p>
-    <a href="https://dl.aikdna.com/work/0.3.0/kdna-work-macos-arm64.dmg"><strong>DMG 直链（v0.3.0）</strong></a> · <a href="https://github.com/aikdna/kdna-work/releases/tag/v0.3.0">GitHub Releases</a> · <a href="https://kdnahub.com/zh/"><strong>KDNA Hub（开放判断资产库）</strong></a> · <a href="https://github.com/aikdna/kdna"><strong>主协议仓（<code>aikdna/kdna</code>）</strong></a> · <a href="https://kdnawork.com">kdnawork.com</a> · <a href="README.md">English</a>
+    <a href="https://dl.aikdna.com/work/0.3.1/kdna-work-macos-arm64.dmg"><strong>DMG 直链（v0.3.1）</strong></a> · <a href="https://github.com/aikdna/kdna-work/releases/tag/v0.3.1">GitHub Releases</a> · <a href="examples/README.md"><strong>可复跑示例</strong></a> · <a href="https://kdnahub.com/zh/"><strong>KDNA Hub（开放判断资产库）</strong></a> · <a href="https://github.com/aikdna/kdna"><strong>主协议仓（<code>aikdna/kdna</code>）</strong></a> · <a href="https://kdnawork.com">kdnawork.com</a> · <a href="README.md">English</a>
   </p>
 </div>
 
@@ -17,7 +17,7 @@
 brew tap aikdna/tap && brew install --cask kdna-work
 ```
 
-> **macOS Apple Silicon（`v0.3.0` 公开预览版，已通过 Apple 公证）：** 复制上方一行 Homebrew 即可安装，或下载 [DMG 直链](https://dl.aikdna.com/work/0.3.0/kdna-work-macos-arm64.dmg)（[SHA-256](https://dl.aikdna.com/work/0.3.0/kdna-work-macos-arm64.dmg.sha256)），前往 [KDNA Hub](https://kdnahub.com/zh/) 浏览现成 `.kdna` 判断资产，或在主协议仓 [`aikdna/kdna`](https://github.com/aikdna/kdna) 查阅 Container `0.6.0` 开放规范。Linux / 源码启动见[从源码运行](#从源码运行)。
+> **macOS Apple Silicon（`v0.3.1` 公开预览版，已通过 Apple 公证）：** 复制上方一行 Homebrew 即可安装，或下载 [DMG 直链](https://dl.aikdna.com/work/0.3.1/kdna-work-macos-arm64.dmg)（[SHA-256](https://dl.aikdna.com/work/0.3.1/kdna-work-macos-arm64.dmg.sha256)），直接运行 [2 个多步端到端示例](examples/README.md)，前往 [KDNA Hub](https://kdnahub.com/zh/) 浏览现成 `.kdna` 判断资产，或在主协议仓 [`aikdna/kdna`](https://github.com/aikdna/kdna) 查阅 Container `0.6.0` 开放规范。Linux / 源码启动见[从源码运行](#从源码运行)。
 
 <p align="center">
   <img src="docs/assets/kdnawork-v020-preview.gif" width="960" alt="KDNA Work v0.2.0 实机界面：Work 模式本地挂载 .kdna、判断库与 Creation Studio 创作工坊（本地模式，免登录）" />
@@ -25,7 +25,7 @@ brew tap aikdna/tap && brew install --cask kdna-work
   <sub><code>KDNA Work v0.2.0</code> 真实界面录屏（12 秒循环，本地模式零登录）：本地挂载 <code>code-review-system v1.0.2</code> → 判断库 → Creation Studio 创作工坊。</sub>
 </p>
 
-接入自己的 API Key 或本机 **Ollama**（零后台云端心跳、单机免登录），打开本地文件夹即可开始任务。在真实工作与修改中，沉淀并演进你自己的选择、品味与边界，形成可携带的 [`.kdna`](https://github.com/aikdna/kdna) 判断作品；需要时也可从 [KDNA Hub](https://kdnahub.com/zh/) 按需挂入公开 `.kdna` 标准。Work 会按需带入相关判断、适用条件和边界，并保留回看原文出处的入口。
+接入你配置的模型服务商或本机 **Ollama**（零后台云端心跳、单机免登录、**无需先准备 `.kdna`**），打开任意本地文件夹即可开展多步自主工作。当你需要用明确的专业标准或个人边界来约束任务时，可永久免费以只读方式导入并挂载任意 [`.kdna`](https://github.com/aikdna/kdna) 判断文件——无论是 [KDNA Hub](https://kdnahub.com/zh/) 的公开资产、本机创作工坊产出的草案，还是从上游 AIKDNA 导出的个人 `.kdna` 文件。Work 会按需加载相关判断、安全熔断刹车（`F-01`）与有界元信息（`F-02`），并保留每一步决策的原文出处回溯。
 
 ---
 
@@ -33,7 +33,7 @@ KDNA Work 源于吴恩达（Andrew Ng）团队以 MIT 开源的 OpenWorker `0.1.
 
 ## 在 macOS 上安装
 
-KDNA Work `0.3.0`（以及 `1.0` 之前发布的版本）均为**公开预览版**。DMG 已通过 Apple 公证，使用 Apple 向 **Gaoqing Shang Goutong (Shenzhen) Technology Co., Ltd.** 签发的 Developer ID Application 证书签名。
+KDNA Work `0.3.1`（以及 `1.0` 之前发布的版本）均为**公开预览版**。DMG 已通过 Apple 公证，使用 Apple 向 **Gaoqing Shang Goutong (Shenzhen) Technology Co., Ltd.** 签发的 Developer ID Application 证书签名。
 
 **方式一：Homebrew Cask 一行安装（推荐）**
 
@@ -43,7 +43,7 @@ brew tap aikdna/tap && brew install --cask kdna-work
 
 **方式二：DMG 直链 + SHA-256 校验安装**
 
-把 Apple 芯片版 DMG（[高速镜像 dl.aikdna.com](https://dl.aikdna.com/work/0.3.0/kdna-work-macos-arm64.dmg) · [GitHub Releases](https://github.com/aikdna/kdna-work/releases/tag/v0.3.0)）和对应的 [`.dmg.sha256`](https://dl.aikdna.com/work/0.3.0/kdna-work-macos-arm64.dmg.sha256) 校验文件保存到同一个空文件夹，在该文件夹打开终端运行以下命令：
+把 Apple 芯片版 DMG（[高速镜像 dl.aikdna.com](https://dl.aikdna.com/work/0.3.1/kdna-work-macos-arm64.dmg) · [GitHub Releases](https://github.com/aikdna/kdna-work/releases/tag/v0.3.1)）和对应的 [`.dmg.sha256`](https://dl.aikdna.com/work/0.3.1/kdna-work-macos-arm64.dmg.sha256) 校验文件保存到同一个空文件夹，在该文件夹打开终端运行以下命令：
 
 ```sh
 shasum -a 256 -c ./*.dmg.sha256
@@ -79,9 +79,14 @@ COWORKER_STATE_DIR="$PWD/.build/local-state" npm --prefix kdna-work/surfaces/gui
 
 打开 Vite 提示的本地地址，完成首次设置后连接本机 Ollama 或自带的模型服务。 [模型配置](docs/CONFIGURATION.md)
 
-### 跑一个代码审查示例
+### 可直接复跑的多步端到端示例
 
-从公开《代码审查》判断系统选读两条判断，回看出处。同一个修复，在测试证据齐备或缺失时会得到怎样的结论？示例附带免 API Key 的本地复现。 [查看复现步骤](docs/examples/code-review/README.md#简体中文)
+以下两个独立示例开箱支持免 API Key 的本机确定性复跑，也支持传入 `--mode live` 直连你的模型服务或本地 Ollama：
+
+1. **[示例 1 — 无 `.kdna` 通用工作区多步巡检与补丁修订](examples/01-general-agent-workspace-audit/README.md)**：在不挂载任何 `.kdna` 文件的情况下打开本机项目目录，自主完成多步代码与文档巡检、生成结构化审查清单与修订补丁，全程经由显式审批阶梯确认并落盘可回滚的轮次检查点。
+2. **[示例 2 — 挂载 `.kdna` 引导多步代码审查与 `F-01/F-02` 熔断实证](examples/02-kdna-guided-review-and-brakes/README.md)**：只读挂载仓库自带的公开 `kdna-code-review-system`（`1.0.2`），经由 `kdna@0.49.1` 实证 `F-02` 三态零条目路由（`asset_metadata_only` vs `out_of_domain`）与 `F-01` 安全熔断拦截，并产出带完整 `read_trace` 出处校验的审查报告。
+
+查看全部示例索引 [`examples/README.md`](examples/README.md)，或体验桌面端交互式走查：[复开一份带判断出处的审查记录](docs/examples/code-review/README.md#简体中文)。
 
 [![在 KDNA Work 里复开 Markdown 审查记录，会话中保留本轮判断出处](docs/examples/code-review/reopened-work-file.png)](docs/examples/code-review/README.md#简体中文)
 
@@ -98,7 +103,7 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 ## 核心能力一览
 
 - **判断库与创作工坊**。打开、创作、核对和修订容器格式为 `0.6.0` 的 `.kdna` 判断作品——支持从本机离线 Whisper 语音访谈、本地文件夹/文档/Git 记录、历史任务会话或既有 `.kdna` 文件出发。发布前支持字段级 `kdna diff` 对比、内嵌 3D 阅读器实时预览，以及「裸模型 vs 挂入 `.kdna`」并排沙盒试跑。
-- **只读挂载导入的个人 `.kdna` 与人工审阅修订提案**。将个人 `.kdna` 判断作品以严格只读方式导入并挂载到任务上下文（遵循统一容量边界：客户端单文件上限 `16 MiB`、加密包体上限 `24 MiB`、内部解压防炸弹硬上限 `64 MiB`）。当你打回空泛草稿或修订真实成果时，KDNA Work 可整理候选洞察与非破坏性修订提案，绝不在后台静默改写你的 `.kdna` 文件；所有已挂载作品在执行期始终保持只读，直到你通过人工审阅的 `kdna diff` 亲手决定保留、修订或舍弃。
+- **永久免费只读挂载与消费任意 `.kdna` 文件**。支持以严格只读方式导入并挂载任意用户提供的 `.kdna` 判断文件——包括 KDNA Hub 公开资产、本机创作工坊产物或从上游 AIKDNA 导出的个人 `.kdna` 文件（遵循统一容量边界：客户端单文件上限 `16 MiB`、加密包体上限 `24 MiB`、内部解压防炸弹硬上限 `64 MiB`）。按需加载内置 `F-01` 安全熔断、`F-02` 三态零条目路由（`asset_metadata_only` vs `out_of_domain`）与完整引用校验（`read_trace`）；所有已挂载文件在执行期保持严格只读，任何修订提案都必须经人工审阅 `kdna diff` 后方可执行。
 - **项目协作**。超级助手与项目负责人启动项目，由负责人向专员和复核成员派单。成员会话显示收发消息和可展开的执行过程。项目面板汇集团队分工、进展和成果。
 - **本地工具、聊天频道与检查点**。处理文件、运行获准的命令、安排定时任务、接入免公网 IP 的双向聊天频道（飞书/Lark、Telegram、Slack、邮件），并通过逐轮检查点回看或撤销工作区变更。 [操作风险规则](kdna-work/coworker/risk.py) · [任务工作树隔离](docs/task-worktree-isolation-1.md)
 - **桌面运行时和 MCP**。内置基于 Node.js 22 LTS 的 KDNA Core `0.39.1`、Read `0.15.1` 和 CLI `0.49.1`（Container `0.6.0`）。可选的文件绑定 KDNA MCP 服务（`@aikdna/kdna-mcp-server@0.10.3`，精简 4 工具面：`kdna.catalog`、`kdna.read`、`kdna.diff`、`kdna.propose`，同时兼容 `0.8.11`–`0.9.3`）独立安装，只读取操作者显式绑定的资产。 [MCP 配置](docs/CONFIGURATION.md#4-mcp-servers-mcpjson)
@@ -113,13 +118,14 @@ KDNA Work 把 AI 执行、本地文件和项目沟通放在同一个工作区。
 | **协议、CLI、Skills 与 MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | 永久免账号（100% 本地） | Container `0.6.0` 开放规范、CLI（`0.49.1`）、Skills、MCP（`0.10.3`）、白皮书 `2.2.2` 与官方示范资产 |
 | **KDNA Hub 与 Homebrew Tap** | [`kdnahub.com/zh/`](https://kdnahub.com/zh/)（[`aikdna/kdna-hub`](https://github.com/aikdna/kdna-hub)）· [`aikdna/homebrew-tap`](https://github.com/aikdna/homebrew-tap) | 公开目录 / Apache-2.0 | 永久免账号 | 公共 `.kdna` 判断资产索引目录与 macOS Homebrew Cask 官方分发源 |
 | **KDNA Reader** | [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) | 免费 macOS 二进制（`v0.4.0`） | 本地阅读零登录 | 原生 `.kdna` 阅读与 3D 双螺旋检视 |
-| **KDNA Work** *（本仓）* | [`aikdna/kdna-work`](https://github.com/aikdna/kdna-work) | **Apache-2.0** | 支持接入自有模型服务或本机 Ollama · 单机免登录；可选 `AIKDNA ID` 用于权限控制与跨设备共享 | 全开源本地桌面 AI 工作站：真实文件交付、只读挂载个人 `.kdna` 与修订提案、聊天频道、`.kdna` 创作工坊与内嵌 3D 阅读器 |
+| **KDNA Work** *（本仓）* | [`aikdna/kdna-work`](https://github.com/aikdna/kdna-work) | **Apache-2.0** | 支持接入自有模型服务或本机 Ollama · 单机免登录；可选 `AIKDNA ID` 用于权限控制与跨设备共享 | 通用开源本地桌面 AI Agent 工作台（不挂 `.kdna` 亦可独立运行）、永久免费只读挂载与消费任意 `.kdna` 文件、聊天频道、`.kdna` 创作工坊与内嵌 3D 阅读器 |
 
 ---
 
 ## 开源边界与可持续性
 
-- **本地开源内核永不锁定（`Apache-2.0`）**：`.kdna` 开放格式与 KDNA Work 完整本地桌面工作台——包括真实文件交付、只读挂载个人 `.kdna` 与修订提案、飞书/Telegram/Slack/邮件聊天频道、超级助手、`.kdna` 创作工坊与内嵌 3D 阅读器——持续以 `Apache-2.0` 开源、零供应商锁定；单机使用无需注册账号，且**零后台云端心跳**。
+- **本地开源内核永不锁定（`Apache-2.0`）**：`.kdna` 开放格式与 KDNA Work 完整本地桌面工作台——包括无 `.kdna` 通用多步 Agent 执行、真实文件交付、永久免费只读挂载与消费任意用户导入的 `.kdna` 文件、双时态记忆、碎片笔记、飞书/Telegram/Slack/邮件聊天频道、超级助手、`.kdna` 创作工坊与内嵌 3D 阅读器——持续以 `Apache-2.0` 开源、零供应商锁定；单机使用无需注册账号，且**零后台云端心跳**。
+- **`0.3.1` 公开预览版边界收束说明**：个人 `Soul KDNA` 长期养成与跨端端到端加密主权归位上游 **AIKDNA**；`KDNA Work` 聚焦成为不挂 `.kdna` 也同样过硬的通用开源 Agent 工作台，同时永久免费保留对任意用户导入 `.kdna` 文件（含从 AIKDNA 导出的个人 `.kdna`）的只读挂载与消费能力。
 - **模型连接**：KDNA Work 直连你配置的模型服务商或本机 **Ollama**，当前不捆绑免费 LLM 额度；模型密钥仅存于本机 `0600` 权限存储 / 系统钥匙串。
 - **清晰的发行叠加层（`product.json`）与可选 `AIKDNA ID`**：官方开源构建默认以 `cloudIdentity.enabled: false`（默认关闭云端登录入口）发布，单机 100% 本地运行。可选的组织或跨设备发行配置可通过 `product.json` / `KDNWORK_PRODUCT_JSON` 独立叠加——其中 **`AIKDNA ID`** 仅用于**权限控制与跨设备信息共享**——绝不封闭或改动本地开源内核。
 

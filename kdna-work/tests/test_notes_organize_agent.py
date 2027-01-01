@@ -21,8 +21,6 @@ from coworker.notes_organize_agent import (
 from coworker.notes_store import NotesStore
 from coworker.server.app import create_app
 from coworker.server.manager import SessionManager
-from coworker.soul_kdna import SoulKdnaService
-from coworker.tools.kdna_protection import InMemoryKeyStore
 
 
 class _FakeLibrary:
@@ -199,8 +197,6 @@ def test_atomic_organize_apply_reverse_undo_and_http_routes(
     monkeypatch.setenv("COWORKER_STATE_DIR", str(tmp_path))
 
     manager = SessionManager(data_dir=tmp_path, model="")
-    manager._soul_service = SoulKdnaService(tmp_path, key_store=InMemoryKeyStore(), debounce_seconds=0.05)
-    manager._soul_service.bootstrap(compile_immediately=False)
 
     app = create_app(manager)
     headers = {"X-Kdna-Work-Token": "test-api-tok-notes"}
@@ -211,7 +207,7 @@ def test_atomic_organize_apply_reverse_undo_and_http_routes(
         assert dom_res.status_code == 200
         dom_id = dom_res.json()["domain"]["id"]
 
-        # Create notes (>=12 chars with stance triggers Soul candidate extraction!)
+        # Create notes
         n1_res = client.post(
             "/v1/notes",
             headers=headers,
@@ -219,7 +215,6 @@ def test_atomic_organize_apply_reverse_undo_and_http_routes(
         )
         assert n1_res.status_code == 200
         n1 = n1_res.json()["note"]
-        assert n1_res.json()["soul_candidates_added"] >= 1
 
         n2 = client.post("/v1/notes", headers=headers, json={"text": "技术债评审需要量化影响面与偿还窗口。"}).json()["note"]
         n3 = client.post("/v1/notes", headers=headers, json={"text": "每次架构迁移都必须保留可回退开关。"}).json()["note"]

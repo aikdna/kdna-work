@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import i18n, { initI18n } from "../i18n";
 import { KdnaNotesView } from "./KdnaNotesView";
-import type { NoteDomain, NoteItem } from "../api/soulMemoryNotes";
+import type { NoteDomain, NoteItem } from "../api/memoryNotes";
 
 initI18n();
 
@@ -101,7 +101,7 @@ describe("KdnaNotesView + NotesOrganizeModal + 8s Reverse Undo", () => {
           updated_at: "2026-12-03T02:00:00Z",
         };
         notes = [created, ...notes];
-        return jsonResponse({ ok: true, note: created, soul_candidates_added: 0 });
+        return jsonResponse({ ok: true, note: created });
       }
       if (url.includes("/v1/notes/note-2") && method === "PATCH") {
         const body = JSON.parse(String(init?.body || "{}"));

@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall", () => {
-  it("renders Book #1 Soul KDNA, Book #2 bilingual Whitepaper 2.2.2, Official Exemplars Catalog, filters, and confirmed uninstall", async () => {
+  it("renders bilingual Whitepaper 2.2.2, Official Exemplars Catalog, unified open+encrypted asset list, filters, and confirmed uninstall", async () => {
     const calls: { url: string; method: string; body?: unknown }[] = [];
     const domainAsset = {
       asset_id: "kdna:domain:api-design",
@@ -29,10 +29,10 @@ describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall
       state: "enabled",
       source: "local",
     };
-    const soulAsset = {
-      asset_id: "kdna:personal:soul",
+    const personalAsset = {
+      asset_id: "kdna:personal:principles",
       version: "1.0.0",
-      title: "我的灵魂 KDNA",
+      title: "个人工作原则",
       summary: "长期原则",
       domain: "personal",
       language: "zh",
@@ -40,7 +40,6 @@ describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall
       state: "enabled",
       source: "work-protected",
       protected: true,
-      soul: true,
     };
     vi.stubGlobal(
       "fetch",
@@ -66,7 +65,7 @@ describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall
             ok: true,
             json: async () => ({
               ok: true,
-              assets: url.includes("include_hidden=true") ? [domainAsset, soulAsset] : [domainAsset],
+              assets: url.includes("include_hidden=true") ? [domainAsset, personalAsset] : [domainAsset],
             }),
           } as Response;
         }
@@ -85,7 +84,7 @@ describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall
           } as Response;
         }
         if (url.includes("/v1/library/personal/assets")) {
-          return { ok: true, json: async () => ({ ok: true, assets: [soulAsset] }) } as Response;
+          return { ok: true, json: async () => ({ ok: true, assets: [personalAsset] }) } as Response;
         }
         if (url.includes("/v1/library/catalog/download")) {
           return {
@@ -151,16 +150,9 @@ describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall
     const onOpen = vi.fn();
     render(<KdnaRealLibrarySection active onOpen={onOpen} />);
 
-    // Hero Shelf: Soul KDNA with candidate badge & bilingual Whitepaper 2.2.2 (zero internal Book #1/2 jargon)
-    const soulCard = await screen.findByTestId("kdna-hero-soul");
-    expect(soulCard.textContent).toContain("灵魂 KDNA");
-    expect(soulCard.textContent).not.toContain("Book #1");
-    await waitFor(() => expect(soulCard.textContent).toContain("查看灵魂 KDNA"));
-    await waitFor(() =>
-      expect(screen.getByTestId("kdna-hero-soul-candidates").textContent).toContain("3"),
-    );
-
-    const wpCard = screen.getByTestId("kdna-hero-whitepaper");
+    // Hero Shelf: bilingual Whitepaper 2.2.2 (zero Soul KDNA card and zero internal Book #1/2 jargon)
+    expect(screen.queryByTestId("kdna-hero-soul")).toBeNull();
+    const wpCard = await screen.findByTestId("kdna-hero-whitepaper");
     await waitFor(() => expect(wpCard.textContent).toContain("2.2.2"));
     expect(wpCard.textContent).toContain("44");
     expect(wpCard.textContent).not.toContain("1.0.2");
@@ -196,7 +188,8 @@ describe("Wave 1 Judgment Asset Library hero shelf, catalog, filters & uninstall
     expect(screen.getByTestId("kdna-real-asset-row").textContent).toContain("API 设计判断");
     fireEvent.click(screen.getByTestId("kdna-library-filter-all"));
 
-    // Confirmed Uninstall via card overflow menu
+    // Confirmed Uninstall via card overflow menu (target the open API design asset)
+    fireEvent.click(screen.getByTestId("kdna-library-filter-open"));
     fireEvent.click(screen.getByTestId("kdna-card-more"));
     fireEvent.click(screen.getByTestId("kdna-real-delete"));
     expect(screen.getByRole("alertdialog")).toBeTruthy();
@@ -341,8 +334,6 @@ describe("ReadTrace citations and View Style settings", () => {
     const personalContextTrace: PersonalContextTrace = {
       memory_count: 2,
       memory_ids: ["mem-1", "mem-2"],
-      soul_active: true,
-      soul_topic_count: 4,
       ephemeral: false,
     };
     const readTrace: ReadTrace = {
@@ -381,9 +372,9 @@ describe("ReadTrace citations and View Style settings", () => {
       />,
     );
 
-    // Personal context pills
+    // Personal context pills (Memory only; zero Soul KDNA pill)
     expect(screen.getAllByTestId("trace-pill-memory")[0].textContent).toContain("2");
-    expect(screen.getAllByTestId("trace-pill-soul")[0]).toBeTruthy();
+    expect(screen.queryByTestId("trace-pill-soul")).toBeNull();
 
     // Live streaming traces + finalized trace
     expect(screen.getByTestId("turn-live-traces")).toBeTruthy();

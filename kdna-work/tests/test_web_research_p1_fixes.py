@@ -324,7 +324,7 @@ def test_pure_public_multistep_web_research_runs_without_false_reconfirmation(tm
     assert any(e.type is EventType.TURN_END and e.data["status"] == "completed" for e in events)
 
 
-@pytest.mark.parametrize("private_source", [None, "custom_answer", "modified_catalog", "memory", "soul"])
+@pytest.mark.parametrize("private_source", [None, "custom_answer", "modified_catalog", "memory"])
 def test_auto_research_after_grouped_clarification_respects_actual_context(tmp_path, private_source):
     public_entry = {
         "asset_id": "asset:starter-guide",
@@ -381,9 +381,9 @@ def test_auto_research_after_grouped_clarification_respects_actual_context(tmp_p
         workspace_safe=False,
     )
     engine.question_asker = answer
-    if private_source in {"memory", "soul"}:
+    if private_source == "memory":
         engine.personal_context_resolver = lambda **kwargs: {
-            f"{private_source}_block": "Test-only private personal context",
+            "memory_block": "Test-only private personal context",
         }
 
     def resolve(selection, old, *, user_text):
@@ -402,7 +402,7 @@ def test_auto_research_after_grouped_clarification_respects_actual_context(tmp_p
     events = asyncio.run(run())
     assert asked == [(questions, "question")]
     # In attended Mode.AUTO (Full access), routine public web research runs without
-    # re-confirmation popups even when ambient Memory/Soul are preloaded, while an
+    # re-confirmation popups even when ambient Memory is preloaded, while an
     # explicit newly typed clarification answer that leaks into an outgoing search
     # query STILL prompts for confirmation.
     leaks_custom_answer = private_source == "custom_answer"
@@ -2060,7 +2060,6 @@ def test_full_access_public_web_runs_without_popups_while_real_egress_and_destru
     )
     engine.personal_context_resolver = lambda **kwargs: {
         "memory_block": "Private preference: slow travel",
-        "soul_block": "Confirmed soul boundary",
     }
 
     _run_turn(engine, "Plan a trip and also inspect https://www.zhejiangmuseum.com/guide。")

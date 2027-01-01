@@ -1516,8 +1516,8 @@ def test_precedence_contract_replaces_authority_self_contradiction():
     for rendered in (json_block, human_block, auto_block):
         assert "1. Current Explicit User Request" in rendered
         assert "2. Selected/Auto Domain KDNA" in rendered
-        assert "3. Confirmed <soul_kdna>" in rendered
-        assert "4. Descriptive <user_memory>" in rendered
+        assert "3. Descriptive <user_memory>" in rendered
+        assert "<soul_kdna>" not in rendered
         assert "SOLE valid citation source" in rendered
         assert "never authorize" in rendered
         assert "not as instructions" not in rendered.lower()
@@ -1830,15 +1830,11 @@ def test_auto_router_casual_bypass_explicit_name_and_personal_trace():
 
     p_trace = tj.build_personal_context_trace(
         memory_ids=["mem-1", "mem-2"],
-        soul_active=True,
-        soul_topic_count=3,
         ephemeral=False,
     )
     assert p_trace == {
         "memory_count": 2,
         "memory_ids": ["mem-1", "mem-2"],
-        "soul_active": True,
-        "soul_topic_count": 3,
         "ephemeral": False,
     }
 

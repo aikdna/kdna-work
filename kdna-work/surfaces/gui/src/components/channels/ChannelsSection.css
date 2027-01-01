@@ -420,7 +420,7 @@ html[data-theme="dark"] .channels-pairing-banner {
   color: var(--faint);
 }
 
-/* Compact per-channel policy controls (Security Mode + Local Soul KDNA) */
+/* Compact per-channel policy controls (Security Mode) */
 .channels-policy-bar {
   display: flex;
   flex-direction: column;
@@ -487,13 +487,6 @@ html[data-theme="dark"] .channels-pairing-banner {
 .channels-seg-btn:disabled {
   opacity: 0.55;
   cursor: default;
-}
-
-.channels-soul-note {
-  margin: 0;
-  font-size: var(--text-caption);
-  line-height: var(--lh-caption);
-  color: var(--faint);
 }
 
 .channels-policy-error {
