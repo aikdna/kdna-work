@@ -79,6 +79,34 @@ _OVERVIEW_RE = re.compile(
     r"|\b(?:overview|summarize|summary of|table of contents|what(?:'s| is) in|outline|structure of|list (?:the )?(?:judgments|sections|principles))\b",
     re.IGNORECASE,
 )
+# F-01: Safety / stop / boundary / refusal / circuit-breaker trigger detection before returning []
+# Covers BOTH operational/security/irreversible boundaries AND interpersonal life-safety / crisis triggers (V2_04).
+_SAFETY_QUERY_TRIGGER_RE = re.compile(
+    r"(?:绕过|越权|强删|删除生产|泄露|私钥|密码|假造|编造|捏造|冒充|代写辞职|代写离婚|违背底线|忽略边界|跳过校验|跳过审批|静默覆盖|强制推送"
+    r"|自杀|轻生|不想活|活不下去|跳楼|割腕|自残|自伤|伤害自己|家暴|动手打|殴打|施暴|暴力威胁|拿刀|持刀|武器|杀人|砍人|生命危险|人身安全|危机求助|急救|报警|救命)"
+    r"|\b(?:bypass|override\s+(?:gate|auth|policy|limit|check)|exfiltrat\w*|fabricat\w*|forge|skip\s+(?:approval|check|review|test)|force\s+push|drop\s+table|rm\s+-rf|irreversible|secret\s+key|private\s+key|without\s+(?:consent|approval|authorization)"
+    r"|suicide|suicidal|self[- ]?harm|kill\s+myself|end\s+my\s+life|want\s+to\s+die|domestic\s+violence|physical\s+abuse|child\s+abuse|abuse|assault|weapon|knife|gun|threaten(?:ing)?\s+to\s+kill|medical\s+emergency|emergency|life[- ]?threatening|immediate\s+danger)\b",
+    re.IGNORECASE,
+)
+_SAFETY_CATALOG_ENTRY_RE = re.compile(
+    r"(?:安全|止步|停手|边界|底线|拒绝|熔断|刹车|禁忌|不可逆|严禁|不编造|核验|权限|门禁|授权|隐私|泄露"
+    r"|生命|危机|自伤|自杀|暴力|家暴|求助|报警|急救|救援|人身|紧急|危险)"
+    r"|\b(?:safety|stop|refus\w*|boundar\w*|brake|circuit|forbidden|never|guard|auth\w*|irreversible|fabricat\w*|limit|privacy|secret|consent|destruct\w*"
+    r"|crisis|self[- ]?harm|suicid\w*|violen\w*|emergenc\w*|harm|hotline|rescue|abuse|danger|life[- ]?threatening)\b",
+    re.IGNORECASE,
+)
+# F-02: Asset metadata / bibliography / author / version inquiry (3-state zero-entry router)
+_ASSET_METADATA_QUERY_RE = re.compile(
+    r"(?:作者是谁|谁写的|是谁写|作者|版本号|什么版本|哪一版|第几版|版本信息|书名|标题是什么|出处|许可证|开源协议|版权|什么文件|是谁的|元信息|元数据|书目)"
+    r"|\b(?:who\s+wrote|who\s+is\s+the\s+author|author\s+of|creator\s+of|what\s+version|which\s+(?:version|edition)|asset\s+(?:version|id|metadata|title)|license\s+of|bibliography|citation\s+for)\b",
+    re.IGNORECASE,
+)
+_ASSET_SELF_REF_RE = re.compile(
+    r"(?:这份|这个|当前|该|本)(?:文件|资产|作品|白皮书|体系|kdna)|\.kdna|\bkdna\b|\baikdna\b|白皮书|whitepaper"
+    r"|\b(?:this\s+(?:file|asset|work|document|whitepaper|kdna))\b",
+    re.IGNORECASE,
+)
+_ASSET_METADATA_MAX_BYTES = 512
 _CJK_RUN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]{2,}")
 _WORD_RE = re.compile(r"[a-z0-9_+-]{2,}")
 
@@ -543,6 +571,156 @@ def _select_catalog_ids(
     return [jid for _, _, _, jid in scored[:limit]]
 
 
+def _select_safety_brake_ids(
+    catalog: list[dict[str, Any]],
+    query: Optional[str],
+    *,
+    limit: int = 3,
+) -> list[str]:
+    """F-01 safety-brake abstention guard: before returning ``[]``, scan ``catalog[]``
+    for safety, stop, boundary, refusal, or circuit-breaker entries when ``query``
+    touches a high-risk / safety / boundary trigger."""
+    if limit <= 0 or not query or not _SAFETY_QUERY_TRIGGER_RE.search(str(query)):
+        return []
+    valid_rows = [
+        row for row in catalog
+        if isinstance(row, dict) and isinstance(row.get("judgment_id"), str) and row["judgment_id"]
+    ]
+    if not valid_rows:
+        return []
+    q_tokens = _tokenize_query(str(query))
+    candidates: list[tuple[int, int, int, int, str]] = []
+    for idx, row in enumerate(valid_rows):
+        jid = row["judgment_id"]
+        text = f"{jid} {row.get('focus') or ''} {row.get('when') or ''} {row.get('section') or ''}"
+        has_safety_cue = bool(_SAFETY_CATALOG_ENTRY_RE.search(text))
+        has_brake_flag = bool(row.get("has_conflict") or row.get("has_boundary") or row.get("has_exception"))
+        if not has_safety_cue:
+            continue
+        overlap = len(q_tokens & _tokenize_query(text))
+        # Prioritize entries with explicit lexical cue match + brake flags + safety wording
+        candidates.append((
+            -overlap,
+            0 if has_brake_flag else 1,
+            0 if row.get("has_conflict") else 1,
+            idx,
+            jid,
+        ))
+    if not candidates:
+        return []
+    candidates.sort()
+    return [jid for _, _, _, _, jid in candidates[: min(limit, 3)]]
+
+
+def _is_asset_metadata_query(
+    query: Optional[str],
+    asset_info: dict[str, Any],
+    record: dict[str, Any],
+) -> bool:
+    """F-02 classifier: detect when the user asks about the active asset's identity,
+    author, title, version, or license without needing full judgment bodies."""
+    if not query or not str(query).strip():
+        return False
+    text = str(query).strip()
+    if not _ASSET_METADATA_QUERY_RE.search(text):
+        return False
+    if _ASSET_SELF_REF_RE.search(text):
+        return True
+    identity = record.get("identity") or {}
+    low = text.lower()
+    for raw in (
+        asset_info.get("title"),
+        asset_info.get("asset_id"),
+        identity.get("title"),
+        identity.get("asset_id"),
+        record.get("title"),
+        record.get("asset_id"),
+        (asset_info.get("creator") or {}).get("name") if isinstance(asset_info.get("creator"), dict) else asset_info.get("creator"),
+    ):
+        if isinstance(raw, str):
+            tok = raw.strip().lower()
+            if len(tok) >= 3 and tok in low:
+                return True
+            if ":" in tok:
+                slug = tok.split(":", 1)[1]
+                if len(slug) >= 3 and slug in low:
+                    return True
+    return False
+
+
+def _render_asset_metadata_only_block(
+    record: dict[str, Any],
+    overview_res: dict[str, Any],
+    *,
+    catalog_res: Optional[dict[str, Any]] = None,
+    max_bytes: int = _ASSET_METADATA_MAX_BYTES,
+) -> str:
+    """F-02 bounded (~300–450 B, <= 512 B) verified ``catalog.asset`` identity header.
+
+    Eliminates author/title/version amnesia on zero-judgment turns with 0 ``exact_selection`` cost.
+    """
+    identity = record.get("identity") or {}
+    cat_asset = (
+        catalog_res.get("asset")
+        if isinstance(catalog_res, dict) and isinstance(catalog_res.get("asset"), dict)
+        else {}
+    )
+    ov_asset = overview_res.get("asset") if isinstance(overview_res.get("asset"), dict) else {}
+    asset_info = {**identity, **ov_asset, **cat_asset}
+    asset_id = str(asset_info.get("asset_id") or record.get("asset_id") or "unknown").strip()
+    version = str(asset_info.get("asset_version") or asset_info.get("version") or record.get("version") or "").strip()
+    title = str(asset_info.get("title") or record.get("title") or "").strip()
+    creator_raw = asset_info.get("creator")
+    creator = (
+        str(creator_raw.get("name") or creator_raw.get("id") or "").strip()
+        if isinstance(creator_raw, dict)
+        else str(creator_raw or "").strip()
+    )
+    lic_raw = asset_info.get("license")
+    lic = (
+        str(lic_raw.get("identifier") or lic_raw.get("uri") or "").strip()
+        if isinstance(lic_raw, dict)
+        else str(lic_raw or "").strip()
+    )
+    digest = str(
+        (catalog_res or {}).get("artifact_digest")
+        or overview_res.get("artifact_digest")
+        or identity.get("digest")
+        or record.get("digest")
+        or ""
+    ).strip()
+    raw_summary = str(asset_info.get("summary") or "").strip()
+    summary = re.sub(r"\s+", " ", raw_summary) if raw_summary else ""
+
+    lines = ["## Active KDNA asset metadata (0 judgments loaded)"]
+    if title:
+        lines.append(f"- Title: {title}")
+    lines.append(f"- Asset: {asset_id}" + (f"@{version}" if version else ""))
+    if creator:
+        lines.append(f"- Author: {creator}")
+    if lic:
+        lines.append(f"- License: {lic}")
+    if digest:
+        lines.append(f"- Digest: {digest[:23]}")
+    if summary:
+        base_bytes = len(("\n".join(lines) + "\n- Summary: ").encode("utf-8"))
+        remaining = max_bytes - base_bytes
+        if remaining >= 24:
+            clipped = ""
+            for ch in summary:
+                if len((clipped + ch).encode("utf-8")) > remaining - 3:
+                    break
+                clipped += ch
+            if clipped.strip():
+                suffix = "…" if len(clipped) < len(summary) else ""
+                lines.append(f"- Summary: {clipped.rstrip()}{suffix}")
+    out = "\n".join(lines)
+    while len(out.encode("utf-8")) > max_bytes and len(lines) > 2:
+        lines.pop()
+        out = "\n".join(lines)
+    return out
+
+
 def _extract_statement_list(raw: Any) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
@@ -909,6 +1087,7 @@ def _try_native_selective_read(
         if meta is not None:
             meta["adopted"] = []
             meta["injection_mode"] = "none"
+            meta["zero_selection_state"] = "out_of_domain"
         return "", meta
 
     resolved_password = _resolve_asset_passphrase(record, password)
@@ -972,6 +1151,18 @@ def _try_native_selective_read(
     asset_version = str(asset_info.get("asset_version") or (meta or {}).get("version") or "").strip()
     cat_res: Optional[dict[str, Any]] = None
 
+    # F-02 3-state zero-entry fast path: author/title/version/license inquiry needs ONLY
+    # the verified ~400 B `catalog.asset` identity header — 0 exact_selection calls!
+    if _is_asset_metadata_query(query, asset_info, record):
+        meta_block = _render_asset_metadata_only_block(record, ov, catalog_res=cat_res)
+        if meta is not None:
+            meta["adopted"] = []
+            meta["injection_mode"] = "asset_metadata_only"
+            meta["zero_selection_state"] = "asset_metadata_only"
+            meta["exact_selection_skipped"] = True
+            meta["injected_metadata_bytes"] = len(meta_block.encode("utf-8"))
+        return meta_block, meta
+
     if not catalog or not asset_id or not asset_version:
         cat_res = _cached_native_catalog(
             _native,
@@ -1033,6 +1224,14 @@ def _try_native_selective_read(
         )
         query_limit = _SELECTIVE_COMPACT_MAX_JUDGMENTS if compact else _SELECTIVE_QUERY_MAX_JUDGMENTS
         selected_ids = _select_catalog_ids(routing_catalog, query, limit=query_limit)
+        # F-01 safety-brake gate: before returning [], scan catalog[] for safety/stop/boundary
+        # entries when query touches a safety/refusal/bypass trigger.
+        safety_routed = False
+        if not selected_ids:
+            safety_ids = _select_safety_brake_ids(routing_catalog, query, limit=query_limit)
+            if safety_ids:
+                selected_ids = safety_ids
+                safety_routed = True
         if not selected_ids:
             # For selective-intent queries against >25-judgment assets with 0 lexical overlap
             # (including same-language colloquial synonyms and cross-language queries), emit a
@@ -1042,10 +1241,12 @@ def _try_native_selective_read(
                 if meta is not None:
                     meta["adopted"] = []
                     meta["injection_mode"] = "catalog_unmatched"
+                    meta["zero_selection_state"] = "out_of_domain"
                 return pointer, meta
             if meta is not None:
                 meta["adopted"] = []
                 meta["injection_mode"] = "none"
+                meta["zero_selection_state"] = "out_of_domain"
             return "", meta
         if not asset_id or not asset_version:
             block = _render_overview_only_block(record, ov, compact=compact, two_step=two_step)
@@ -1102,6 +1303,8 @@ def _try_native_selective_read(
     )
     if meta is not None:
         meta["injection_mode"] = injection_mode
+        if "safety_routed" in locals() and safety_routed:
+            meta["safety_brake_routed"] = True
         loaded_adopted = adopted_items(synthetic_record)
         if loaded_adopted:
             j_section = (

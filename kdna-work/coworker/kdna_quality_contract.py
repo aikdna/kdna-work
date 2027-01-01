@@ -276,12 +276,67 @@ def get_focus_limits() -> dict[str, Any]:
 def get_catalog_routing_config() -> dict[str, Any]:
     return load_quality_contract().get("catalog_routing") or {
         "when_max_weighted_units": 12,
+        "when_cjk_char_weight": 0.5,
         "catalog_array_target_budget_bytes": 8192,
         "cue_source": "scope.statement",
         "focus_role": "human_question",
         "when_truncated_trigger_warn": True,
         "when_duplicate_prefix_min_units": 6,
     }
+
+
+def _is_cjk_char_qc(ch: str) -> bool:
+    code = ord(ch)
+    return (
+        0x3040 <= code <= 0x30FF
+        or 0x3400 <= code <= 0x4DBF
+        or 0x4E00 <= code <= 0x9FFF
+        or 0xF900 <= code <= 0xFAFF
+        or 0xAC00 <= code <= 0xD7AF
+        or 0x20000 <= code <= 0x2EBEF
+    )
+
+
+def catalog_when_weighted_units(text: Any, *, cjk_weight: Optional[float] = None) -> float:
+    """Count weighted ``when`` cue units aligned with ``schema/quality-contract.json``.
+
+    Each CJK character counts ``when_cjk_char_weight`` (default ``0.5``), each contiguous
+    ASCII word token counts ``1.0``, and each non-CJK non-ASCII letter/number counts ``1.0``.
+    """
+    cfg = get_catalog_routing_config()
+    raw_w = cjk_weight if cjk_weight is not None else cfg.get("when_cjk_char_weight", 0.5)
+    cw = float(raw_w) if isinstance(raw_w, (int, float)) and not isinstance(raw_w, bool) and raw_w > 0 else 0.5
+    normalized = unicodedata.normalize("NFC", _as_str(text))
+    units = 0.0
+    in_ascii_word = False
+    n = len(normalized)
+    for i, ch in enumerate(normalized):
+        cat = unicodedata.category(ch)
+        if cat[0] in ("Z", "C", "P", "S"):
+            if in_ascii_word and ch in (".", "_", "-", "'", "’"):
+                nxt = normalized[i + 1] if i + 1 < n else ""
+                if not (nxt.isascii() and nxt.isalnum()):
+                    in_ascii_word = False
+            else:
+                in_ascii_word = False
+            continue
+        if cat[0] == "M":
+            continue
+        if ch.isascii() and ch.isalnum():
+            if not in_ascii_word:
+                units += 1.0
+                in_ascii_word = True
+            continue
+        if _is_cjk_char_qc(ch):
+            in_ascii_word = False
+            units += cw
+            continue
+        if cat[0] in ("L", "N"):
+            in_ascii_word = False
+            units += 1.0
+            continue
+        in_ascii_word = False
+    return int(units) if units.is_integer() else units
 
 
 def _normalize_bare(text: Any) -> str:
@@ -375,6 +430,136 @@ def evaluate_focus_length(text: Any, lang_hint: Optional[str] = None) -> dict[st
     return {"lang": lang, "units": None, "words": words, "chars": chars, "level": level, "reason": reason, "limits": lim}
 
 
+_QUOTE_OPEN_TO_CLOSE = {
+    "“": "”",
+    "‘": "’",
+    "「": "」",
+    "『": "』",
+    "《": "》",
+}
+_QUOTE_CLOSE_SET = frozenset(_QUOTE_OPEN_TO_CLOSE.values())
+_COUNTER_EXAMPLE_LEFT_ZH_RE = re.compile(
+    r"(?:不要|别|避免|切忌|不宜|不应|动辄|称为|称作|叫做|甩出|扔出|贴上|写成|说成|改成|把|像|诸如|比如|例如|而非|不是|去掉|删掉|取代|换成|少用|禁用)"
+)
+_COUNTER_EXAMPLE_RIGHT_ZH_RE = re.compile(
+    r"(?:之类的|一类|这种|这类|式的|官话|术语|套话|腔调|标签|字眼|字样|词汇|词|改|换)"
+)
+_COUNTER_EXAMPLE_LEFT_EN_RE = re.compile(
+    r"\b(?:avoid|never|don't|do not|stop|instead of|rather than|not|calling|labeling|labelling|referring to|treating|example|such as|like|quoted?)\b",
+    re.IGNORECASE,
+)
+_COUNTER_EXAMPLE_RIGHT_EN_RE = re.compile(
+    r"\b(?:jargon|wording|label|term|tone|phrasing|cliche|cliché|boilerplate)\b",
+    re.IGNORECASE,
+)
+_HESHI_SUPPORT_AFTER_RE = re.compile(
+    r"^(?:工单|订单|账单|账号|账户|资质|权限|用户信息|客户信息|客户|数据|日志|流水|凭证|参数|配置|记录|材料|所有细节|全部细节|每一项|各项|清单|无误|后处理|后反馈|后回复|如下|情况如下|结果如下|完毕|通过)"
+)
+_HESHI_SUPPORT_BEFORE_RE = re.compile(
+    r"(?:请先|先予|予以|加以|进行|提交|等待|待|完成|逐条|逐项|反复|急着)$"
+)
+_HESHI_NATURAL_AFTER_RE = re.compile(
+    r"^(?:事实|真相|真伪|真假|身份|来源|客观事实|真实情况|对方|一下|清楚|是否|情况)"
+)
+
+
+def _is_ascii_alnum_ch(ch: str) -> bool:
+    return len(ch) == 1 and ch.isascii() and ch.isalnum()
+
+
+def _find_quoted_spans(text: str) -> list[tuple[int, int, int]]:
+    """Linear O(n) scan returning (open_idx, close_idx, inner_len) for paired quotes."""
+    spans: list[tuple[int, int, int]] = []
+    stack: list[tuple[str, int]] = []
+    sym_open: dict[str, int] = {}
+    n = len(text)
+    for i, ch in enumerate(text):
+        prev = text[i - 1] if i > 0 else ""
+        nxt = text[i + 1] if i + 1 < n else ""
+        if ch in _QUOTE_OPEN_TO_CLOSE:
+            stack.append((_QUOTE_OPEN_TO_CLOSE[ch], i))
+            continue
+        if ch in _QUOTE_CLOSE_SET:
+            if ch == "’" and _is_ascii_alnum_ch(prev) and _is_ascii_alnum_ch(nxt):
+                continue
+            for k in range(len(stack) - 1, -1, -1):
+                if stack[k][0] == ch:
+                    open_idx = stack[k][1]
+                    spans.append((open_idx, i, i - open_idx - 1))
+                    stack.pop(k)
+                    break
+            continue
+        if ch in ('"', "`", "'"):
+            if ch == "'" and _is_ascii_alnum_ch(prev) and _is_ascii_alnum_ch(nxt):
+                continue
+            if ch in sym_open:
+                open_idx = sym_open.pop(ch)
+                spans.append((open_idx, i, i - open_idx - 1))
+            else:
+                sym_open[ch] = i
+    return spans
+
+
+def _find_enclosing_quote_span(
+    spans: list[tuple[int, int, int]],
+    start: int,
+    end: int,
+    max_inner_len: int = 10_000,
+) -> Optional[tuple[int, int, int]]:
+    best: Optional[tuple[int, int, int]] = None
+    for sp in spans:
+        if sp[0] < start and end <= sp[1] and sp[2] <= max_inner_len:
+            if best is None or sp[2] < best[2]:
+                best = sp
+    return best
+
+
+def _is_quoted_counter_example(
+    text: str,
+    spans: list[tuple[int, int, int]],
+    start: int,
+    end: int,
+) -> bool:
+    span = _find_enclosing_quote_span(spans, start, end, 20)
+    if span is None:
+        return False
+    open_idx, close_idx, _ = span
+    raw_left = text[max(0, open_idx - 24) : open_idx]
+    left_clause = re.split(r"[。！？!?\n]", raw_left)[-1]
+    raw_right = text[close_idx + 1 : min(len(text), close_idx + 1 + 16)]
+    right_clause = re.split(r"[。！？!?\n]", raw_right)[0]
+    if _COUNTER_EXAMPLE_LEFT_ZH_RE.search(left_clause) or _COUNTER_EXAMPLE_RIGHT_ZH_RE.search(right_clause):
+        return True
+    if _COUNTER_EXAMPLE_LEFT_EN_RE.search(left_clause) or _COUNTER_EXAMPLE_RIGHT_EN_RE.search(right_clause):
+        return True
+    return False
+
+
+def _count_register_jargon_matches(
+    text: str,
+    pattern: re.Pattern[str],
+    spans: list[tuple[int, int, int]],
+    *,
+    heshi_context_only: bool = False,
+) -> int:
+    count = 0
+    for m in pattern.finditer(text):
+        start, end = m.start(), m.end()
+        if _is_quoted_counter_example(text, spans, start, end):
+            continue
+        if heshi_context_only:
+            before = text[max(0, start - 8) : start]
+            after = text[end : min(len(text), end + 12)]
+            is_support_after = bool(_HESHI_SUPPORT_AFTER_RE.search(after))
+            is_support_before = bool(_HESHI_SUPPORT_BEFORE_RE.search(before)) and not bool(
+                _HESHI_NATURAL_AFTER_RE.search(after)
+            )
+            if not is_support_after and not is_support_before:
+                continue
+        count += 1
+    return count
+
+
 def _detect_typo_or_repeat(text: Any) -> Optional[dict[str, str]]:
     raw = unicodedata.normalize("NFC", _as_str(text))
     if not raw.strip():
@@ -392,11 +577,15 @@ def _detect_typo_or_repeat(text: Any) -> Optional[dict[str, str]]:
     if em:
         return {"reason": "repeated_phrase", "snippet": em.group(0)[:48]}
     scrubbed = _LEGIT_AABB_RE.sub("□", raw)
-    tm = _EXPLICIT_TYPO_PAIR_RE.search(scrubbed)
-    if tm:
+    scrubbed_spans = _find_quoted_spans(scrubbed)
+    for tm in _EXPLICIT_TYPO_PAIR_RE.finditer(scrubbed):
+        if _find_enclosing_quote_span(scrubbed_spans, tm.start(), tm.end(), 12) is not None:
+            continue
         return {"reason": "duplicate_char_typo", "snippet": scrubbed[max(0, tm.start() - 4) : tm.start() + 6]}
     for fm in _DUP_FUNC_HAN_RE.finditer(scrubbed):
         idx = fm.start()
+        if _find_enclosing_quote_span(scrubbed_spans, idx, fm.end(), 12) is not None:
+            continue
         # Skip legitimate compound boundaries (e.g., "在" + "在线" or "把" + "把握" or "存在" + "在")
         right_compound = scrubbed[idx + 1 : idx + 3]
         left_compound = scrubbed[idx - 1 : idx + 1] if idx > 0 else ""
@@ -697,7 +886,7 @@ def clip_when_cue(
     max_units: Optional[int] = None,
     focus: Any = None,
 ) -> str:
-    """Project a judgment scope into a ``<= max_units`` (default 12) catalog ``when`` cue."""
+    """Project a judgment scope into a ``<= max_units`` (default 12, 0.5 per CJK char) catalog ``when`` cue."""
     cfg = get_catalog_routing_config()
     default_limit = _pos_int(cfg.get("when_max_weighted_units"), 12)
     limit = _pos_int(max_units, default_limit)
@@ -708,12 +897,12 @@ def clip_when_cue(
         norm_focus = re.sub(r"\s+", " ", unicodedata.normalize("NFC", focus)).strip()
         if s == norm_focus:
             return ""
-    if weighted_focus_units(s) <= limit:
+    if catalog_when_weighted_units(s) <= limit:
         return s
     out = ""
     for ch in s:
         nxt = out + ch
-        if weighted_focus_units(nxt) > limit:
+        if catalog_when_weighted_units(nxt) > limit:
             break
         out = nxt
     trimmed = _TRAILING_WHEN_PUNCT_RE.sub("", out.strip()).strip()
@@ -1035,7 +1224,7 @@ def evaluate_when_routing_diagnostics(
         parsed = extract_when_weighted_units(item["when"])
         if not parsed["units"]:
             continue
-        when_units = weighted_focus_units(item["when"])
+        when_units = catalog_when_weighted_units(item["when"])
         exact_norm = "".join(u["norm"] for u in parsed["units"])
         if not exact_norm:
             continue
@@ -1383,10 +1572,15 @@ def check_asset_craft(
 
         if is_soft_non_tech and field_name not in seen_jargon_fields:
             seen_jargon_fields.add(field_name)
-            yonghu_count += len(re.findall(r"用户", text_val))
-            yanjin_count += len(re.findall(r"严禁", text_val))
-            heshi_count += len(re.findall(r"核实", text_val))
-            en_user_count += len(re.findall(r"\busers?\b", text_val, re.IGNORECASE))
+            entry_spans = _find_quoted_spans(text_val)
+            yonghu_count += _count_register_jargon_matches(text_val, re.compile(r"用户"), entry_spans)
+            yanjin_count += _count_register_jargon_matches(text_val, re.compile(r"严禁"), entry_spans)
+            heshi_count += _count_register_jargon_matches(
+                text_val, re.compile(r"核实"), entry_spans, heshi_context_only=True
+            )
+            en_user_count += _count_register_jargon_matches(
+                text_val, re.compile(r"\busers?\b", re.IGNORECASE), entry_spans
+            )
 
     if is_soft_non_tech and yonghu_count >= 2:
         warnings.append(

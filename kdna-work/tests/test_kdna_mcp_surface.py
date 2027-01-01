@@ -47,7 +47,7 @@ input.on("line", (line) => {
     reply.result = {
       protocolVersion: request.params.protocolVersion,
       capabilities: { tools: {} },
-      serverInfo: { name: "kdna-mcp-fixture", version: "0.10.2" },
+      serverInfo: { name: "kdna-mcp-fixture", version: "0.10.3" },
     };
   } else if (request.method === "tools/list") {
     reply.result = { tools };
