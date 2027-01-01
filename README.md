@@ -115,7 +115,7 @@ KDNA Work brings AI-assisted execution, local files, and traceable human judgmen
 | :--- | :--- | :--- | :--- | :--- |
 | **Protocol, CLI, Skills & MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | Local, no account required | Open Container `0.6.0` protocol, CLI (`0.49.2`), Skills, MCP (`0.11.0`), Whitepaper `2.2.2`, and official exemplars |
 | **KDNA Hub & Homebrew Tap** | [`kdnahub.com`](https://kdnahub.com) ([`aikdna/kdna-hub`](https://github.com/aikdna/kdna-hub)) · [`aikdna/homebrew-tap`](https://github.com/aikdna/homebrew-tap) | Open directory / Apache-2.0 | No account required | Public `.kdna` judgment asset directory and official macOS Homebrew Cask distribution |
-| **KDNA Reader** | [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) | Free macOS binary (`v0.4.0`) | Offline local reading | Lightweight native `.kdna` viewer and 3D helix inspector |
+| **KDNA Reader** | [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) | Free macOS binary (`v0.4.1`) | Offline local reading | Lightweight native `.kdna` viewer and 3D helix inspector |
 | **KDNA Work** *(this repo)* | [`aikdna/kdna-work`](https://github.com/aikdna/kdna-work) | **Apache-2.0** | Your chosen model provider or local Ollama · Local workspaces; optional `AIKDNA ID` in future releases | Open-source desktop AI agent workstation: local files & Office deliverables, `.kdna` library & Creation Studio, Chat Channels, and embedded 3D Reader |
 
 ---
