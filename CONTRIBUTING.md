@@ -26,7 +26,7 @@ Please also review [TRADEMARK.md](TRADEMARK.md), [SECURITY.md](SECURITY.md),
 │   │   ├── product_config.py       # Pure-local product.json overlay & /v1/capabilities resolver
 │   │   ├── config.py               # Layered TOML config (incl. optional fallback_model)
 │   │   ├── engine.py               # TurnEngine, edit-guard, checkpoints, budgets
-│   │   ├── kdna_injection.py       # Selective .kdna consumption (F-01 safety brake, F-02 tri-state)
+│   │   ├── kdna_injection.py       # Selective .kdna consumption (safety-boundary & tri-state routing)
 │   │   ├── server/                 # FastAPI app, SessionManager, modular *_routes.py
 │   │   ├── providers/              # ProviderRouter (single-hop transient failover) & model clients
 │   │   ├── connectors/             # Feishu WS, pure-httpx Telegram poll, Slack Socket Mode, 8-char pairing
@@ -70,9 +70,9 @@ These are the pinned versions used by local development and CI:
 | Node.js / npm | Node 22 LTS (`>=22`) | `.nvmrc`, `kdna-work/surfaces/gui/package.json` (`engines`) |
 | Rust (desktop shell) | 1.94+ | `kdna-work/surfaces/gui/src-tauri/Cargo.toml` |
 | Bundled Node runtime | 22.23.5 | `kdna-work/packaging/kdna-native-pins.json` |
-| `@aikdna/kdna-cli` | 0.49.1 | `kdna-work/packaging/native-runtime/package.json` |
-| `@aikdna/kdna-core` / `kdna-read` | 0.39.1 / 0.15.1 | `kdna-work/surfaces/gui/package.json`, `kdna-work/packaging/kdna-native-pins.json` |
-| `@aikdna/kdna-mcp-server` | 0.10.3 | `kdna-mcp.template.json`, `docs/CONFIGURATION.md` |
+| `@aikdna/kdna-cli` | 0.49.2 | `kdna-work/packaging/native-runtime/package.json` |
+| `@aikdna/kdna-core` / `kdna-read` | 0.39.2 / 0.15.2 | `kdna-work/surfaces/gui/package.json`, `kdna-work/packaging/kdna-native-pins.json` |
+| `@aikdna/kdna-mcp-server` | 0.11.0 | `kdna-mcp.template.json`, `docs/CONFIGURATION.md` |
 | Bundled KDNA Whitepaper | 2.2.2 | `kdna-work/coworker/data/samples/`, `kdna-work/coworker/server/library_routes.py` |
 
 Run `python3 scripts/check_native_pins.py` after changing any native pin.
@@ -149,7 +149,7 @@ python3 scripts/check_upstream_drift.py --update
 ## Open-Source Hygiene & Review Guidelines
 
 - **Account-free local core**: Keep general single-machine execution, read-only `.kdna` mounting & consumption, Chat Channels, `.kdna` Studio/Reader, and user-configured model providers 100% usable without sign-in.
-- **Zero telemetry / zero periodic heartbeat**: Never add background network polling or startup cloud probes to default OSS paths; capability resolution must remain pure-local.
+- **No background telemetry**: Never add background network polling or startup cloud probes to default open-source paths; capability resolution must remain pure-local.
 - **Clean distribution boundary**: Distribution-specific identity or companion toggles belong in `product.json` (`KDNWORK_PRODUCT_JSON`), never as hardcoded commercial copy or regional strings in OSS code.
 - **Zero LGPL dependencies in binaries**: Keep Telegram on the pure-`httpx` `coworker/connectors/telegram_poll.py` transport; never re-introduce LGPL packages into PyInstaller bundles.
 - **Keep PRs focused**: One logical fix or feature per PR with tests proving the behavior. Never commit secrets, API keys, tokens, personal local paths, or duplicate binary fixtures.

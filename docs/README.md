@@ -8,7 +8,7 @@ This index lists the repository documentation by topic. Language availability is
 - [CONFIGURATION.md](CONFIGURATION.md) (EN) — `config.toml`, environment variables, model provider / Ollama setup, and MCP
 - [local-model-configuration.md](local-model-configuration.md) (EN) — local Ollama and custom OpenAI-compatible endpoints
 - [channels/](channels/) (EN) — setup and troubleshooting for [Feishu / Lark](channels/feishu.md), [Telegram](channels/telegram.md), [Slack](channels/slack.md), and [Email](channels/email.md)
-- [examples/README.md](../examples/README.md) (EN / ZH) — two stranger-runnable multi-step autonomous E2E examples (without `.kdna`, and with mounted `.kdna` + `F-01/F-02` brakes)
+- [examples/README.md](../examples/README.md) (EN / ZH) — two runnable multi-step agent examples (local workspace audit, and `.kdna`-guided PR review with safety brakes)
 - [examples/code-review/README.md](examples/code-review/README.md) (EN / ZH) — interactive desktop walkthrough for judgment-guided code review
 
 ## Architecture & Runtime Contracts

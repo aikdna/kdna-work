@@ -14,7 +14,7 @@ flowchart TB
         Sidecar["Local Python FastAPI Sidecar (127.0.0.1)<br/>Per-Launch Token · Host/Origin Guard · /v1/capabilities (product.json)"]
         Engine["TurnEngine &amp; PermissionEngine<br/>Approval Ladder · Hard-Floor Rules · Checkpoints/Undo · Worktree Isolation"]
         Router["ProviderRouter<br/>Multi-Provider Dispatch · Optional Single-Hop fallback_model Failover"]
-        KDNA["KDNA Layer<br/>Pinned @aikdna/kdna-cli · F-01/F-02 Selective Routing · Studio · MCP"]
+        KDNA["KDNA Layer<br/>Pinned @aikdna/kdna-cli · Selective Safety Routing · Studio · MCP"]
         Channels["Zero-Public-IP Chat Channels<br/>Feishu WS · Telegram Pure-httpx Poll · Slack Socket Mode · 8-Char Pairing"]
         Edge["Companion Edge (sealed/1, legacy developer-only)<br/>RFC 9180 HPKE · DeviceRegistry · Opt-In Relay"]
         Storage["Local State (~/.kdnawork/state)<br/>SQLite · JSONL Event Logs · 0600 Secrets · OS Keyring"]
@@ -59,9 +59,9 @@ flowchart TB
 | `coworker/providers/` | `ProviderRouter` (with single-hop transient `fallback_model` failover), OpenAI/Anthropic/Gemini/Ollama/Bedrock/Vertex clients, hygiene |
 | `coworker/connectors/` | Zero-public-IP two-way chat channels (`feishu_ws.py`, pure-`httpx` `telegram_poll.py`, `adapters.py`, `channels.py`, `descriptors.py`), 8-char pairing |
 | `coworker/edge/` | Apache-2.0 Companion Edge `sealed/1` protocol (legacy developer-only; direct LAN pairing retired): RFC 9180 HPKE (`crypto.py`), wire AAD (`wire.py`), sealing (`sealed.py`), key rings (`keys.py`), `service.py` |
-| `coworker/kdna_injection.py` | Selective `.kdna` consumption: `F-01` safety circuit-breaker routing, `F-02` tri-state zero-entry routing, and provenance verification |
+| `coworker/kdna_injection.py` | Selective `.kdna` consumption: safety-boundary circuit-breaker routing, tri-state zero-entry routing, and provenance verification |
 | `coworker/tools/` | Native Container `0.6.0` wrappers (`kdna_native.py`, `kdna_authoring.py`, `kdna_library.py`), Office (`.docx`/`.xlsx`/`.pptx`), browser, container/local shell |
-| `coworker/account_wall.py` | Optional local-first identity layer reading `product.json` overlay flags/endpoints with zero background heartbeat |
+| `coworker/account_wall.py` | Optional local-first identity layer reading `product.json` overlay flags/endpoints with no periodic background check-ins |
 | `coworker/data/samples/` | Single authoritative source for bundled bilingual *KDNA Whitepaper* `.kdna` samples (`2.2.2` currently bundled; reused by backend, tests, and Tauri bundle) |
 
 ### Frontend & Desktop Shell (`kdna-work/surfaces/gui/`)
@@ -84,7 +84,7 @@ flowchart TB
 - **Credential Isolation**: API keys and connector tokens live in `0600` local storage or OS Keyring and are never injected into model prompts, transcripts, or shell subprocess environments.
 
 ### 2. Local-First vs Optional Overlay Boundary
-KDNA Work ships account-free with **zero background cloud heartbeat**:
+KDNA Work runs locally without requiring an account and makes no periodic background network check-ins:
 
 | Capability | Default OSS (`product.json`) | Self-Hosted / Distribution Overlay | Network Traffic |
 | :--- | :--- | :--- | :--- |
@@ -92,7 +92,7 @@ KDNA Work ships account-free with **zero background cloud heartbeat**:
 | **`.kdna` Library, Creation Studio & Embedded 3D Reader** | Full (100% local, read-only mount, zero auto-sync) | Full | None (100% offline) |
 | **Feishu / Telegram / Slack Two-Way Chat Channels** | Full (8-char pairing, pure-`httpx` Telegram) | Full | Direct to user-configured bot APIs (zero public IP) |
 | **Super Assistant, Projects, Checkpoints & Undo** | Full (`local:default`) | Full | None |
-| **`GET /v1/capabilities` & Background Heartbeat** | Pure local (0 periodic calls) | Pure local (0 periodic calls) | **Zero periodic heartbeat traffic** |
+| **`GET /v1/capabilities` & Background Telemetry** | Pure local (0 periodic calls) | Pure local (0 periodic calls) | **None** |
 | **Companion Edge (`sealed/1`)** | `developer_only` (collapsed disclosure; `edge_mode: "sealed"`) | `ready` via `mobile_relay_ws_url` / `KDNWORK_COMPANION_EDGE=enabled` / overlay | Opt-in `sealed/1` WebSocket relay only (direct LAN pairing retired) |
 | **Optional Cloud Identity** | Disabled (`cloudIdentity.enabled: false`) | Opt-in via `KDNWORK_PRODUCT_JSON` or `KDNWORK_CLOUD_SIGNIN_ENABLED=1` | Authenticated calls only when explicitly invoked by the user |
 
