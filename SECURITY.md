@@ -61,7 +61,7 @@ bundled `.kdna` protocol tooling. Key security boundaries in scope:
     session's provider without failover. Titles can use the smaller configured
     model when it uses the same endpoint.
   - For on-device inference, select a local endpoint such as Ollama and keep
-    external fallbacks, growth models, and connected tools disabled.
+    external fallbacks and connected tools disabled.
   - Local credentials are stored in the OS keychain (`keyring`) and never
     committed to workspace repositories.
 

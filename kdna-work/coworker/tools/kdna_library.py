@@ -70,6 +70,8 @@ _READ_STATUS_RANK = {"not_read": 0, "catalog_only": 1, "ready": 2}
 # W11 lifecycle values (Owner-defined). `one-shot` / `soul` are EXPLICIT-DECLARATION
 # ONLY — the machine never guesses them (判错类型的代价比不设类型大). `memory-auto`
 # is provenance-determined. Everything else defaults to `user`.
+# Legacy compatibility (0.3.1): `"soul"` is retained solely for reading/guarding
+# pre-0.3.1 local library indexes; KDNA Work no longer runs Soul KDNA cultivation.
 LIFECYCLE_VALUES = ("one-shot", "high-frequency", "soul", "memory-auto", "user")
 LIFECYCLE_EXPLICIT_ONLY = ("one-shot", "soul")
 

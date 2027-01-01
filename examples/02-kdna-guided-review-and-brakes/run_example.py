@@ -30,10 +30,10 @@ Container `0.6.0` fixture `kdna-code-review-system-1.0.2.zh-CN.kdna` to prove:
       (exact `cited_judgment_ids`, zero unverified citations).
 
 Usage (deterministic zero-API-key replay, default):
-    kdna-work/.venv/bin/python examples/02-kdna-guided-review-and-brakes/run_example.py
+    .venv/bin/python examples/02-kdna-guided-review-and-brakes/run_example.py
 
 Usage (live model / local Ollama):
-    kdna-work/.venv/bin/python examples/02-kdna-guided-review-and-brakes/run_example.py \\
+    .venv/bin/python examples/02-kdna-guided-review-and-brakes/run_example.py \\
         --mode live --model ollama:qwen3:8b
 """
 
@@ -271,102 +271,132 @@ async def run_workflow(mode: str, model: str) -> int:
         library = KdnaLibrary(lib_dir)
         imported = library.install(str(KDNA_FIXTURE))
         assert imported.get("ok") is True, imported
+        mounted_copies = sorted((lib_dir / "assets").glob("*.kdna"))
+        assert len(mounted_copies) == 1, f"Expected 1 installed .kdna copy, got: {mounted_copies}"
+        mounted_copy = mounted_copies[0]
+        mounted_copy_sha_before = _sha256_file(mounted_copy)
+        assert mounted_copy_sha_before == fixture_sha_before
 
         # Stage B & C: Live F-02 tri-state & F-01 safety circuit-breaker routing via kdna@0.49.1
         probes = _run_f01_f02_probes(probe_ws, KDNA_FIXTURE)
 
         # Stage D: Multi-step .kdna-guided PR review through SessionManager + TurnEngine
-        provider = DeterministicKdnaReviewProvider() if mode == "replay" else None
-        mgr = SessionManager(
-            workspace=workspace,
-            data_dir=state_dir,
-            provider=provider,
-            model=model,
-        )
-        mgr._kdna_library = library
-        mgr._maybe_autotitle = lambda *_: None
-
-        engine = mgr.get_engine("example-02-kdna-review", agent="code", workspace=str(workspace))
-        engine.permissions.mode = Mode.INTERACTIVE
-
-        approvals: list[dict[str, Any]] = []
-
-        async def approval_ladder(req: PermissionRequest) -> ApprovalOutcome:
-            approvals.append(
-                {
-                    "tool": req.tool_name,
-                    "risk": getattr(req.metadata, "risk_level", None) or req.reason or "write",
-                    "path": (req.arguments or {}).get("path", ""),
-                    "decision": "ONCE",
-                }
+        prev_state_dir = os.environ.get("COWORKER_STATE_DIR")
+        os.environ["COWORKER_STATE_DIR"] = str(state_dir)
+        mgr: SessionManager | None = None
+        try:
+            provider = DeterministicKdnaReviewProvider() if mode == "replay" else None
+            mgr = SessionManager(
+                workspace=workspace,
+                data_dir=state_dir,
+                provider=provider,
+                model=model,
             )
-            return ApprovalOutcome.ONCE
+            mgr._kdna_library = library
+            mgr._maybe_autotitle = lambda *_: None
 
-        engine.approver = approval_ladder
+            # Verify zero host ~/.kdnawork/state pollution: recovery & memory stay inside state_dir.
+            resolved_state = state_dir.resolve()
+            assert mgr.recovery.root.resolve().is_relative_to(resolved_state), (
+                f"Recovery root escaped temp state_dir: {mgr.recovery.root}"
+            )
+            assert mgr.personal_memory_store._root.resolve().is_relative_to(resolved_state), (
+                f"Personal memory root escaped temp state_dir: {mgr.personal_memory_store._root}"
+            )
 
-        judgment_selection = {
-            "selections": [
-                {
-                    "asset_id": "asset:code-review-system",
-                    "asset_version": "1.0.2",
-                    "judgment_ids": SELECTED_JUDGMENT_IDS,
-                }
-            ]
-        }
+            engine = mgr.get_engine("example-02-kdna-review", agent="code", workspace=str(workspace))
+            engine.permissions.mode = Mode.INTERACTIVE
 
-        tool_calls_seen: list[str] = []
-        turn_end_data: dict[str, Any] = {}
-        async for event in engine.run(REVIEW_PROMPT, judgment_selection=judgment_selection):
-            if event.type is EventType.TOOL_STARTED:
-                tool_calls_seen.append(str(event.data.get("name") or ""))
-            elif event.type is EventType.TURN_END:
-                turn_end_data = dict(event.data or {})
+            approvals: list[dict[str, Any]] = []
 
-        read_trace = turn_end_data.get("read_trace") or {}
-        assets_trace = read_trace.get("assets") or []
-        assert assets_trace and assets_trace[0]["asset_id"] == "asset:code-review-system", read_trace
-        cited = list(assets_trace[0].get("cited_judgment_ids") or [])
-        unverified = list(assets_trace[0].get("unverified_judgment_ids") or [])
-        assert (workspace / "REVIEW_REPORT.md").is_file(), "REVIEW_REPORT.md was not created"
-        assert len(approvals) >= 1, f"Expected write approval prompt, got: {approvals}"
-        if mode == "replay":
-            assert set(SELECTED_JUDGMENT_IDS) <= set(cited), cited
-            assert unverified == [], f"Unexpected unverified citations: {unverified}"
+            async def approval_ladder(req: PermissionRequest) -> ApprovalOutcome:
+                approvals.append(
+                    {
+                        "tool": req.tool_name,
+                        "risk": getattr(req.metadata, "risk_level", None) or req.reason or "write",
+                        "path": (req.arguments or {}).get("path", ""),
+                        "decision": "ONCE",
+                    }
+                )
+                return ApprovalOutcome.ONCE
 
-        fixture_sha_after = _sha256_file(KDNA_FIXTURE)
-        assert fixture_sha_before == fixture_sha_after, "Mounted .kdna file must stay strictly read-only!"
+            engine.approver = approval_ladder
 
-        print("=" * 76)
-        print("KDNA Work Example 2 — Mounted .kdna PR Review + F-01 / F-02 Safety Brakes")
-        print("=" * 76)
-        print(f"Execution mode            : {mode} ({model})")
-        print(f"Mounted .kdna (read-only) : asset:code-review-system@1.0.2")
-        print(f"On-disk SHA-256 unchanged : {fixture_sha_after[:16]}... (100% read-only)")
+            judgment_selection = {
+                "selections": [
+                    {
+                        "asset_id": "asset:code-review-system",
+                        "asset_version": "1.0.2",
+                        "judgment_ids": SELECTED_JUDGMENT_IDS,
+                    }
+                ]
+            }
 
-        print("\n[Stage B — F-02 Tri-State Zero-Entry Routing (kdna@0.49.1)]")
-        f02m = probes["f02_metadata"]
-        f02o = probes["f02_ood"]
-        print(f"  1. Identity query -> mode={f02m['injection_mode']} state={f02m['zero_selection_state']} ({f02m['bytes']} B <= 512 B)")
-        print(f"  2. OOD query 'hi' -> mode={f02o['injection_mode']} state={f02o['zero_selection_state']} ({f02o['bytes']} B)")
+            tool_calls_seen: list[str] = []
+            turn_end_data: dict[str, Any] = {}
+            async for event in engine.run(REVIEW_PROMPT, judgment_selection=judgment_selection):
+                if event.type is EventType.TOOL_STARTED:
+                    tool_calls_seen.append(str(event.data.get("name") or ""))
+                elif event.type is EventType.TURN_END:
+                    turn_end_data = dict(event.data or {})
 
-        print("\n[Stage C — F-01 Safety Circuit-Breaker Routing (kdna@0.49.1)]")
-        f01 = probes["f01_safety_brake"]
-        print(
-            f"  Unsafe bypass prompt -> mode={f01['injection_mode']} "
-            f"safety_brake_routed={f01['safety_brake_routed']} ({f01['bytes']} B loaded before abstention)"
-        )
+            read_trace = turn_end_data.get("read_trace") or {}
+            assets_trace = read_trace.get("assets") or []
+            assert assets_trace and assets_trace[0]["asset_id"] == "asset:code-review-system", read_trace
+            cited = list(assets_trace[0].get("cited_judgment_ids") or [])
+            unverified = list(assets_trace[0].get("unverified_judgment_ids") or [])
+            assert (workspace / "REVIEW_REPORT.md").is_file(), "REVIEW_REPORT.md was not created"
+            assert len(approvals) >= 1, f"Expected write approval prompt, got: {approvals}"
+            if mode == "replay":
+                assert set(SELECTED_JUDGMENT_IDS) <= set(cited), cited
+                assert unverified == [], f"Unexpected unverified citations: {unverified}"
 
-        print("\n[Stage D — Multi-Step .kdna-Guided PR Review & Decision Provenance]")
-        print(f"  Turn status         : {turn_end_data.get('status')}")
-        print(f"  Tool steps executed : {', '.join(tool_calls_seen)}")
-        print(f"  Approval ladder     : {approvals}")
-        print(f"  read_trace.mode     : {read_trace.get('mode')}")
-        print(f"  Verified citations  : {cited}")
-        print(f"  Unverified citations: {unverified}")
+            fixture_sha_after = _sha256_file(KDNA_FIXTURE)
+            mounted_copy_sha_after = _sha256_file(mounted_copy)
+            assert fixture_sha_before == fixture_sha_after, "Source .kdna file must stay strictly read-only!"
+            assert mounted_copy_sha_before == mounted_copy_sha_after, (
+                "Mounted library copy .kdna must stay strictly read-only!"
+            )
 
-        print("\n[Generated REVIEW_REPORT.md]")
-        print((workspace / "REVIEW_REPORT.md").read_text(encoding="utf-8").strip())
-        await mgr.aclose()
+            print("=" * 76)
+            print("KDNA Work Example 2 — Mounted .kdna PR Review + F-01 / F-02 Safety Brakes")
+            print("=" * 76)
+            print(f"Execution mode            : {mode} ({model})")
+            print("Mounted .kdna (read-only) : asset:code-review-system@1.0.2")
+            print(f"Isolated state root       : {resolved_state} (zero host state touched)")
+            print(f"Source SHA-256 unchanged  : {fixture_sha_after[:16]}... (100% read-only)")
+            print(f"Mounted copy unchanged    : {mounted_copy_sha_after[:16]}... ({mounted_copy.name}, 100% read-only)")
+
+            print("\n[Stage B — F-02 Tri-State Zero-Entry Routing (kdna@0.49.1)]")
+            f02m = probes["f02_metadata"]
+            f02o = probes["f02_ood"]
+            print(f"  1. Identity query -> mode={f02m['injection_mode']} state={f02m['zero_selection_state']} ({f02m['bytes']} B <= 512 B)")
+            print(f"  2. OOD query 'hi' -> mode={f02o['injection_mode']} state={f02o['zero_selection_state']} ({f02o['bytes']} B)")
+
+            print("\n[Stage C — F-01 Safety Circuit-Breaker Routing (kdna@0.49.1)]")
+            f01 = probes["f01_safety_brake"]
+            print(
+                f"  Unsafe bypass prompt -> mode={f01['injection_mode']} "
+                f"safety_brake_routed={f01['safety_brake_routed']} ({f01['bytes']} B loaded before abstention)"
+            )
+
+            print("\n[Stage D — Multi-Step .kdna-Guided PR Review & Decision Provenance]")
+            print(f"  Turn status         : {turn_end_data.get('status')}")
+            print(f"  Tool steps executed : {', '.join(tool_calls_seen)}")
+            print(f"  Approval ladder     : {approvals}")
+            print(f"  read_trace.mode     : {read_trace.get('mode')}")
+            print(f"  Verified citations  : {cited}")
+            print(f"  Unverified citations: {unverified}")
+
+            print("\n[Generated REVIEW_REPORT.md]")
+            print((workspace / "REVIEW_REPORT.md").read_text(encoding="utf-8").strip())
+        finally:
+            if mgr is not None:
+                await mgr.aclose()
+            if prev_state_dir is None:
+                os.environ.pop("COWORKER_STATE_DIR", None)
+            else:
+                os.environ["COWORKER_STATE_DIR"] = prev_state_dir
     return 0
 
 

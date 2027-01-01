@@ -21,13 +21,13 @@ KDNA Work permanently supports **free, Apache-2.0 read-only mounting and consump
 From the repository root (after `make setup` / `bash scripts/setup_dev.sh`):
 
 ```bash
-kdna-work/.venv/bin/python examples/02-kdna-guided-review-and-brakes/run_example.py
+.venv/bin/python examples/02-kdna-guided-review-and-brakes/run_example.py
 ```
 
 ### Run against a live model or local Ollama
 
 ```bash
-kdna-work/.venv/bin/python examples/02-kdna-guided-review-and-brakes/run_example.py \
+.venv/bin/python examples/02-kdna-guided-review-and-brakes/run_example.py \
   --mode live --model ollama:qwen3:8b
 ```
 
@@ -61,13 +61,13 @@ KDNA Work 永久以 Apache-2.0 免费支持**只读挂载与消费任意用户�
 在仓库根目录执行（需先完成 `make setup` / `bash scripts/setup_dev.sh`）：
 
 ```bash
-kdna-work/.venv/bin/python examples/02-kdna-guided-review-and-brakes/run_example.py
+.venv/bin/python examples/02-kdna-guided-review-and-brakes/run_example.py
 ```
 
 ### 使用真实模型或本机 Ollama 运行
 
 ```bash
-kdna-work/.venv/bin/python examples/02-kdna-guided-review-and-brakes/run_example.py \
+.venv/bin/python examples/02-kdna-guided-review-and-brakes/run_example.py \
   --mode live --model ollama:qwen3:8b
 ```
 

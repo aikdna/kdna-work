@@ -6077,6 +6077,7 @@ export interface LibraryAssetEntry {
   state: string;
   source: string;
   lifecycle?: string;
+  // Legacy compat: read-only flag from pre-0.3.1 W11 library indexes (Soul cultivation removed in 0.3.1).
   soul?: boolean;
   official?: boolean;
   builtin?: boolean;
@@ -6808,6 +6809,7 @@ export interface FacetData {
     time: Record<string, LibraryAssetEntry[]>;
     frequency: LibraryAssetEntry[];
     source: Record<string, LibraryAssetEntry[]>;
+    // Legacy compat: pre-0.3.1 W11 library index facet (not surfaced in 0.3.1+ UI).
     soul: LibraryAssetEntry[];
   };
 }
