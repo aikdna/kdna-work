@@ -119,7 +119,7 @@ check(
         re.DOTALL,
     ) is not None
     and re.search(
-        r"if is_compatible_same_minor\(cli_version, MIN_COMPAT_CLI_VERSION\):.*?"
+        r"if is_compatible_semver\(cli_version, MIN_COMPAT_CLI_VERSION\):.*?"
         r"elif cli_version in _EXPLICIT_CLI_COMPANIONS:",
         native_src,
         re.DOTALL,
@@ -217,6 +217,7 @@ reads = {
     "kdna_inspect",
     "kdna_validate",
     "kdna_catalog",
+    "kdna_read",
     "kdna_exact_selection",
     "kdna_diff",
     "kdna_review",
