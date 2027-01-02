@@ -8,7 +8,7 @@ Open-source software earns lasting trust through clarity up front. Like VS Code,
 
 Everything required to run a local desktop AI agent workstation—and to mount, read, author, encrypt, and share portable `.kdna` judgment files on your own machine—is open source under Apache-2.0 with zero vendor lock-in:
 
-- **The `.kdna` Open Standard & Toolchain**: [`aikdna/kdna`](https://github.com/aikdna/kdna) (Container `0.6.0`, `@aikdna/kdna-core`, `@aikdna/kdna-read`), [`aikdna/kdna-cli`](https://github.com/aikdna/kdna-cli), [`aikdna/kdna-skills`](https://github.com/aikdna/kdna-skills) (`@aikdna/kdna-mcp-server`), and [`aikdna/kdna-assets`](https://github.com/aikdna/kdna-assets) — local tools requiring no account.
+- **The `.kdna` Open Standard & Toolchain**: [`aikdna/kdna`](https://github.com/aikdna/kdna) (Container `0.6.0`, `@aikdna/kdna-core`, `@aikdna/kdna-read`), [`aikdna/kdna-cli`](https://github.com/aikdna/kdna-cli), [`aikdna/kdna-skills`](https://github.com/aikdna/kdna-skills) (`@aikdna/kdna-mcp-server`), [`aikdna/kdna-assets`](https://github.com/aikdna/kdna-assets), and [`aikdna/kdna-reader`](https://github.com/aikdna/kdna-reader) — local tools requiring no account.
 - **KDNA Work Desktop Workstation (`aikdna/kdna-work`, `Apache-2.0`)**:
   - Full **Tauri (Rust)** desktop shell + **Python FastAPI** agent sidecar + **React/Vite** frontend;
   - **Local Desktop Agent Execution**: work directly on local folders, Word/Excel/PowerPoint/code deliverables, file & terminal tools, turn checkpoints & undo, three-rung approval ladder, hard-floor command guards, container/worktree isolation, bi-temporal local memory, fragmented notes, MCP client, local connectors, scheduled routines, and optional `fallback_model` failover;
@@ -67,7 +67,7 @@ To fund sustained full-time engineering on the open protocol and desktop worksta
 | :--- | :--- | :--- |
 | **KDNA Work Desktop (`aikdna/kdna-work`)** | **Apache-2.0** (Open Source) | Local desktop AI agent workstation, read-only `.kdna` mounting, `.kdna` Creation Studio, Chat Channels, embedded 3D Reader, and legacy developer-only Companion Edge code |
 | **Companion Edge Protocol (`sealed/1`)** | **Apache-2.0** (Open Spec & Implementation; legacy developer-only) | RFC 9180 HPKE end-to-end encrypted wire format and reference code retained for opt-in relay/developer use; direct LAN pairing is retired |
-| **`KDNA Reader` Native macOS Shell** | Free notarized binary (`aikdna/kdna-reader-releases`) | Lightweight standalone `.kdna` viewer (core pure-ESM reader modules are Apache-2.0 inside KDNA Work) |
+| **`KDNA Reader` Desktop (`aikdna/kdna-reader`)** | **Apache-2.0** (Open Source · notarized macOS binary at `aikdna/kdna-reader-releases`) | Lightweight standalone `.kdna` viewer, 3D helix inspector, visual diff, and Agent setup helper |
 | **`AIKDNA` Apps & Optional Hosted Services** | Separate Commercial Products / Services | Dedicated personal `.kdna` apps, end-to-end encrypted cross-device sync, and optional `AIKDNA ID` sharing — never required to run KDNA Work locally |
 
 ---

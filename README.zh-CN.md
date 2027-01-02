@@ -115,7 +115,7 @@ KDNA Work 把 AI 执行、本地文件与可溯源的人类判断放在同一个
 | :--- | :--- | :--- | :--- | :--- |
 | **协议、CLI、Skills 与 MCP** | [`aikdna/kdna`](https://github.com/aikdna/kdna) · [`kdna-cli`](https://github.com/aikdna/kdna-cli) · [`kdna-skills`](https://github.com/aikdna/kdna-skills) · [`kdna-assets`](https://github.com/aikdna/kdna-assets) | Apache-2.0 | 纯本地，无需账号 | Container `0.6.0` 开放规范、CLI（`0.49.2`）、Skills、MCP（`0.11.0`）、白皮书 `2.2.2` 与官方示范资产 |
 | **KDNA Hub 与 Homebrew Tap** | [`kdnahub.com/zh/`](https://kdnahub.com/zh/)（[`aikdna/kdna-hub`](https://github.com/aikdna/kdna-hub)）· [`aikdna/homebrew-tap`](https://github.com/aikdna/homebrew-tap) | 公开目录 / Apache-2.0 | 无需账号 | 公共 `.kdna` 判断资产目录与 macOS Homebrew Cask 官方分发源 |
-| **KDNA Reader** | [`aikdna/kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) | 免费 macOS 二进制（`v0.4.1`） | 本地离线直开 | 轻量原生 `.kdna` 阅读与 3D 双螺旋检视 |
+| **KDNA Reader** | [`aikdna/kdna-reader`](https://github.com/aikdna/kdna-reader) · [`kdna-reader-releases`](https://github.com/aikdna/kdna-reader-releases) | **Apache-2.0**（`v0.4.1`） | 本地离线直开 | 轻量开源 `.kdna` 阅读器与 3D 双螺旋检视 |
 | **KDNA Work** *（本仓）* | [`aikdna/kdna-work`](https://github.com/aikdna/kdna-work) | **Apache-2.0** | 连接所选模型服务或本机 Ollama · 本地工作区，后续开放可选 `AIKDNA ID` | 开源本地桌面 AI Agent 工作台：本地文件与 Office 交付、`.kdna` 判断库与创作工坊、聊天频道与内嵌 3D 阅读器 |
 
 ---
