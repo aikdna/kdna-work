@@ -257,11 +257,11 @@ def preset_snippet(
 
 # The published file-bound MCP server is configured through Work's generic MCP entry.
 MCP_NPM_PACKAGE = "@aikdna/kdna-mcp-server"
-# Default file-bound MCP template pin tracks 0.11.0 (slimmed 4-tool surface:
+# Default file-bound MCP template pin tracks 0.12.0 (slimmed 4-tool surface:
 # kdna.catalog, kdna.read, kdna.diff, kdna.propose). _is_asset_server() accepts
 # any stable SemVer >= 0.8.0 (including 0.11.x, 0.12.x, 1.x), while
 # _ACCEPTED_ASSET_TOOL_SETS verifies the exact published tool surfaces.
-ASSET_MCP_VERSION = "0.11.0"
+ASSET_MCP_VERSION = "0.12.0"
 _MIN_ASSET_MCP_VERSION = (0, 8, 0)
 _SEMVER_STABLE_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 

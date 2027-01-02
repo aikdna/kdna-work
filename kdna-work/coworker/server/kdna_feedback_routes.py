@@ -18,6 +18,7 @@ from ..kdna_domains_store import KdnaDomainsStore
 from ..kdna_feedback_loop import (
     confirm_judgment_proposal,
     discard_judgment_proposal,
+    export_judgment_proposal,
     get_judgment_proposal,
     handoff_proposal_to_studio,
     list_judgment_proposals,
@@ -33,7 +34,13 @@ def _status_for_code(code: Optional[str]) -> int:
         return 400
     if code.endswith("_NOT_FOUND"):
         return 404
-    if code.endswith("_DUPLICATE") or code.endswith("_ALREADY_FINALIZED") or code.endswith("_ALREADY_CONFIRMED"):
+    if (
+        code.endswith("_DUPLICATE")
+        or code.endswith("_ALREADY_FINALIZED")
+        or code.endswith("_ALREADY_CONFIRMED")
+        or code.endswith("_OUTPUT_EXISTS")
+        or code.endswith("_PROPOSAL_ONLY")
+    ):
         return 409
     return 400
 
@@ -108,6 +115,7 @@ def register_kdna_feedback_routes(
             feedback_text=str(body.get("feedback_text") or ""),
             asset_id=body.get("asset_id"),
             asset_version=body.get("asset_version"),
+            asset_path=body.get("asset_path"),
             judgment_id=body.get("judgment_id"),
             library=resolve_library(),
             language=str(body.get("language") or "zh"),
@@ -180,6 +188,51 @@ def register_kdna_feedback_routes(
             resolve_state_dir(),
             proposal_id,
             library=resolve_library(),
+        )
+        return _result_response(result)
+
+    @app.post("/v1/kdna/feedback/proposals/{proposal_id}/export-proposal")
+    def kdna_feedback_proposal_export(proposal_id: str, body: dict[str, Any]) -> Any:
+        body = body or {}
+        result = export_judgment_proposal(
+            body.get("out_dir"),  # type: ignore[arg-type]
+            proposal_id=proposal_id,
+            state_dir=resolve_state_dir(),
+            library=resolve_library(),
+            asset_path=body.get("asset_path"),
+            filename=body.get("filename"),
+            edited_fields=body.get("edited_fields"),
+            operations=body.get("operations"),
+            op=body.get("op"),
+            judgment_id=body.get("judgment_id"),
+            summary=body.get("summary"),
+            rationale=body.get("rationale"),
+            target_version=body.get("target_version"),
+            trace_id=body.get("trace_id"),
+            event_ids=body.get("event_ids") if isinstance(body.get("event_ids"), list) else None,
+        )
+        return _result_response(result)
+
+    @app.post("/v1/kdna/feedback/export-proposal")
+    def kdna_feedback_direct_export(body: dict[str, Any]) -> Any:
+        body = body or {}
+        result = export_judgment_proposal(
+            body.get("out_dir"),  # type: ignore[arg-type]
+            state_dir=resolve_state_dir(),
+            library=resolve_library(),
+            asset_path=body.get("asset_path"),
+            base_asset=body.get("base_asset"),
+            filename=body.get("filename"),
+            edited_fields=body.get("edited_fields"),
+            operations=body.get("operations"),
+            op=body.get("op"),
+            judgment_id=body.get("judgment_id"),
+            feedback_text=body.get("feedback_text"),
+            summary=body.get("summary"),
+            rationale=body.get("rationale"),
+            target_version=body.get("target_version"),
+            trace_id=body.get("trace_id"),
+            event_ids=body.get("event_ids") if isinstance(body.get("event_ids"), list) else None,
         )
         return _result_response(result)
 

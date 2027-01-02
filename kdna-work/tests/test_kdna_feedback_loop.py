@@ -4,9 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shutil
+import stat
+import subprocess
+import zipfile
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -14,13 +20,17 @@ from coworker.kdna_domains_store import DOMAINS_FILENAME, KdnaDomainsStore
 from coworker.kdna_feedback_loop import (
     ATTRIBUTION_AUTHORIZED_ONLY,
     ATTRIBUTION_EFFECTIVE,
+    KDNA_PROPOSAL_SCHEMA,
+    KDNA_PROPOSAL_SOURCE_LABEL,
     MODE_CREATE_NEW,
     MODE_REVISE_EXISTING,
     STATUS_CONFIRMED,
     STATUS_DISCARDED,
     STATUS_DRAFT_PROPOSAL,
+    build_kdna_proposal_envelope,
     confirm_judgment_proposal,
     discard_judgment_proposal,
+    export_judgment_proposal,
     get_judgment_proposal,
     list_judgment_proposals,
     list_tasks_using_asset,
@@ -597,3 +607,419 @@ def test_feedback_routes_end_to_end(tmp_path: Path):
 
     assert client.get(f"/v1/kdna/feedback/proposals/{pid}").status_code == 200
     assert client.post(f"/v1/kdna/feedback/proposals/{pid}/discard").status_code == 200
+
+
+def _make_protected_container_060(path: Path, *, asset_id: str = "asset:personal:notes", version: str = "1.2.0") -> Path:
+    manifest = {
+        "format_version": "0.6.0",
+        "asset_id": asset_id,
+        "asset_uid": "uid:personal-notes-001",
+        "version": version,
+        "title": "Personal Notes",
+        "summary": "Encrypted personal judgment file",
+        "protection": {"profile": "password", "locked": True},
+        "payload": {"encrypted": True},
+    }
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("mimetype", "application/vnd.kdna.asset")
+        zf.writestr("kdna.json", json.dumps(manifest, ensure_ascii=False))
+        zf.writestr("payload.kdnab", b"opaque-encrypted-bytes")
+    return path
+
+
+def _resolve_kdna_cli_check_cmd() -> list[str] | None:
+    repo_root = Path(__file__).resolve().parents[1]
+    local_cli = repo_root / "packaging" / "native-runtime" / "node_modules" / "@aikdna" / "kdna-cli" / "src" / "cli.js"
+    node_bin = shutil.which("node")
+    if local_cli.is_file() and node_bin:
+        return [node_bin, str(local_cli)]
+    hb_cli = Path("/opt/homebrew/bin/kdna")
+    if hb_cli.is_file():
+        return [str(hb_cli)]
+    return None
+
+
+def test_personal_protected_and_readonly_assets_refuse_direct_mutation_and_export_proposal(tmp_path: Path):
+    state_dir = tmp_path / "state"
+    lib = KdnaLibrary(tmp_path / "library")
+    lib.assets_dir.mkdir(parents=True, exist_ok=True)
+    protected_file = _make_protected_container_060(lib.assets_dir / "personal.kdna")
+    os.chmod(protected_file, 0o444)
+    before_bytes = protected_file.read_bytes()
+    digest = "sha256:" + hashlib.sha256(before_bytes).hexdigest()
+    lib.index_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "updated_at": "2027-01-02T00:00:00Z",
+                "assets": [
+                    {
+                        "asset_id": "asset:personal:notes",
+                        "asset_uid": "uid:personal-notes-001",
+                        "version": "1.2.0",
+                        "title": "Personal Notes",
+                        "state": "enabled",
+                        "protected": True,
+                        "file": "assets/personal.kdna",
+                        "asset_sha256": digest,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    try:
+        prop_res = propose_judgment_from_feedback(
+            state_dir,
+            task_id="t-personal-1",
+            turn_id="turn-1",
+            feedback_text="Always verify release checksums before signing off.",
+            asset_id="asset:personal:notes",
+            asset_version="1.2.0",
+            judgment_id="j:release-check",
+            library=lib,
+            language="en",
+            now="2027-01-02T06:00:00Z",
+        )
+        assert prop_res["ok"] is True
+        prop = prop_res["proposal"]
+        assert prop["target"]["protected"] is True
+        assert prop["target"]["read_only"] is True
+        assert prop["target"]["mutation_boundary"] == "proposal_export_only"
+
+        revise_called = False
+
+        def fail_if_called(*_args, **_kwargs):
+            nonlocal revise_called
+            revise_called = True
+            raise AssertionError("revise_fn must NEVER be called for protected/read-only assets")
+
+        confirm_res = confirm_judgment_proposal(
+            prop["proposal_id"],
+            confirmed_by_user=True,
+            state_dir=state_dir,
+            library=lib,
+            revise_fn=fail_if_called,
+        )
+        assert confirm_res["ok"] is False
+        assert confirm_res["code"] == "KDNA_READ_ONLY_ASSET_PROPOSAL_ONLY"
+        assert confirm_res["recommended_action"] == "export_kdna_proposal"
+        assert confirm_res["proposal_schema"] == KDNA_PROPOSAL_SCHEMA
+        assert revise_called is False
+        assert protected_file.read_bytes() == before_bytes
+        # Proposal cleanly rolled back to draft_proposal so user can export it.
+        assert get_judgment_proposal(state_dir, prop["proposal_id"])["status"] == STATUS_DRAFT_PROPOSAL
+
+        # Export to explicit cloud-neutral directory
+        out_dir = tmp_path / "exported-proposals"
+        exported = export_judgment_proposal(
+            out_dir,
+            proposal_id=prop["proposal_id"],
+            state_dir=state_dir,
+            library=lib,
+            now="2027-01-02T06:05:00Z",
+        )
+        assert exported["ok"] is True, exported
+        assert exported["schema"] == KDNA_PROPOSAL_SCHEMA
+        assert exported["auto_apply_allowed"] is False
+        assert exported["persisted_to_kdna"] is False
+        assert exported["mode"] == "0600"
+
+        out_file = Path(exported["file"])
+        assert out_file.is_file()
+        assert stat.S_IMODE(os.lstat(out_file).st_mode) == 0o600
+        raw_text = out_file.read_text(encoding="utf-8")
+        assert "confirmation_record" not in raw_text
+        doc = json.loads(raw_text)
+        assert doc["schema"] == KDNA_PROPOSAL_SCHEMA
+        assert doc["auto_apply_allowed"] is False
+        assert doc["provenance"]["source_label"] == KDNA_PROPOSAL_SOURCE_LABEL
+        assert doc["base_asset"] == {
+            "asset_id": "asset:personal:notes",
+            "asset_uid": "uid:personal-notes-001",
+            "asset_version": "1.2.0",
+            "artifact_digest": digest,
+        }
+        assert protected_file.read_bytes() == before_bytes
+
+        # Validate exported file directly against real CLI `proposal-check`!
+        cli_cmd = _resolve_kdna_cli_check_cmd()
+        assert cli_cmd is not None, "kdna CLI must be available for live proposal-check validation"
+        proc = subprocess.run(
+            [*cli_cmd, "proposal-check", str(out_file), "--format", "json"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert proc.returncode == 0, f"proposal-check failed: stdout={proc.stdout} stderr={proc.stderr}"
+        checked = json.loads(proc.stdout)
+        assert checked["status"] == "valid"
+        assert checked["schema"] == KDNA_PROPOSAL_SCHEMA
+    finally:
+        os.chmod(protected_file, 0o644)
+
+
+def test_export_proposal_strips_bidi_and_unicode_tags_rejects_key_collisions_and_confirmation_record(tmp_path: Path):
+    asset_file = _make_protected_container_060(tmp_path / "sample.kdna", asset_id="asset:demo:rules", version="2.0.0")
+    out_dir = tmp_path / "out"
+
+    # 1. Strips Unicode Bidi controls (RLO/LRI/RLM/ALM) & Unicode Tags (U+E0000..U+E007F)
+    bidi_and_tags = "\u202e\u2066\u200f\u061c\U000E0001\U000E0041\U000E007F"
+    exported = export_judgment_proposal(
+        out_dir,
+        asset_path=asset_file,
+        judgment_id=f"j:safe{bidi_and_tags}",
+        feedback_text=f"Never skip {bidi_and_tags}verification.",
+        summary=f"Tighten {bidi_and_tags}gate",
+        rationale=f"Prevent spoofed {bidi_and_tags}output",
+        now="2027-01-02T06:10:00Z",
+    )
+    assert exported["ok"] is True, exported
+    raw_written = Path(exported["file"]).read_text(encoding="utf-8")
+    for ch in ("\u202e", "\u2066", "\u200f", "\u061c", "\U000E0001", "\U000E0041", "\U000E007F"):
+        assert ch not in raw_written
+    parsed = json.loads(raw_written)
+    assert parsed["summary"] == "Tighten gate"
+    assert parsed["rationale"] == "Prevent spoofed output"
+    assert parsed["operations"][0]["id"] == "j:safe"
+    assert parsed["operations"][0]["changes"]["statement"] == "Never skip verification."
+
+    # 2. Normalized dict-key collision after stripping Bidi/Tag chars fails closed
+    collision_bidi = build_kdna_proposal_envelope(
+        asset_path=asset_file,
+        summary="Collision test",
+        operations=[
+            {
+                "op": "update",
+                "id": "j:1",
+                "changes": {
+                    "statement": "honest value",
+                    "statement\u202e": "spoofed value",
+                },
+            }
+        ],
+    )
+    assert collision_bidi["ok"] is False
+    assert collision_bidi["code"] == "KDNA_PROPOSAL_KEY_COLLISION"
+
+    collision_tag = build_kdna_proposal_envelope(
+        asset_path=asset_file,
+        summary="Tag collision test",
+        operations=[
+            {
+                "op": "update",
+                "id": "j:1",
+                "changes": {
+                    "focus": "honest",
+                    "fo\U000E0061cus": "spoofed",
+                },
+            }
+        ],
+    )
+    assert collision_tag["ok"] is False
+    assert collision_tag["code"] == "KDNA_PROPOSAL_KEY_COLLISION"
+
+    # 3. Deep confirmation_record (including >5 depth and Bidi/Tag-obfuscated keys) fails closed
+    deep_conf = build_kdna_proposal_envelope(
+        asset_path=asset_file,
+        summary="Deep confirmation test",
+        operations=[
+            {
+                "op": "update",
+                "id": "j:1",
+                "changes": {
+                    "a": {"b": {"c": {"d": {"e": {"f": [{"confirmation_record": {"approved": True}}]}}}}}
+                },
+            }
+        ],
+    )
+    assert deep_conf["ok"] is False
+    assert deep_conf["code"] == "KDNA_PROPOSAL_CONFIRMATION_RECORD_FORBIDDEN"
+
+    obfuscated_conf = build_kdna_proposal_envelope(
+        asset_path=asset_file,
+        summary="Obfuscated confirmation test",
+        operations=[
+            {
+                "op": "update",
+                "id": "j:1",
+                "changes": {"confirmation\U000E0020_record": {"approved": True}},
+            }
+        ],
+    )
+    assert obfuscated_conf["ok"] is False
+    assert obfuscated_conf["code"] == "KDNA_PROPOSAL_CONFIRMATION_RECORD_FORBIDDEN"
+
+
+def test_export_proposal_enforces_0600_symlink_refusal_no_overwrite_and_cloud_neutral_out_dir(tmp_path: Path):
+    asset_file = _make_protected_container_060(tmp_path / "readonly.kdna")
+
+    # 1. Missing or non-absolute out_dir is rejected (100% cloud-neutral; no default iCloud path)
+    missing_dir = export_judgment_proposal("", asset_path=asset_file, feedback_text="Keep checks strict.")
+    assert missing_dir["ok"] is False
+    assert missing_dir["code"] == "KDNA_PROPOSAL_OUT_DIR_REQUIRED"
+
+    rel_dir = export_judgment_proposal("relative-out", asset_path=asset_file, feedback_text="Keep checks strict.")
+    assert rel_dir["ok"] is False
+    assert rel_dir["code"] == "KDNA_PROPOSAL_PATH_INVALID"
+
+    # 2. Symlinked output directory, symlinked ancestor, symlinked target file, and symlinked source .kdna are ALL refused
+    real_dir = tmp_path / "real-out"
+    real_dir.mkdir()
+    link_dir = tmp_path / "link-out"
+    link_dir.symlink_to(real_dir)
+
+    res_link_dir = export_judgment_proposal(link_dir, asset_path=asset_file, feedback_text="Rule A")
+    assert res_link_dir["ok"] is False
+    assert res_link_dir["code"] == "KDNA_PROPOSAL_SYMLINK_REFUSED"
+
+    res_link_ancestor = export_judgment_proposal(link_dir / "nested", asset_path=asset_file, feedback_text="Rule A")
+    assert res_link_ancestor["ok"] is False
+    assert res_link_ancestor["code"] == "KDNA_PROPOSAL_SYMLINK_REFUSED"
+
+    victim = tmp_path / "victim.txt"
+    victim.write_text("do-not-overwrite", encoding="utf-8")
+    (real_dir / "target.proposal.json").symlink_to(victim)
+    res_link_file = export_judgment_proposal(
+        real_dir,
+        asset_path=asset_file,
+        filename="target.proposal.json",
+        feedback_text="Rule A",
+    )
+    assert res_link_file["ok"] is False
+    assert res_link_file["code"] == "KDNA_PROPOSAL_SYMLINK_REFUSED"
+    assert victim.read_text(encoding="utf-8") == "do-not-overwrite"
+
+    sym_asset = tmp_path / "sym.kdna"
+    sym_asset.symlink_to(asset_file)
+    res_sym_asset = export_judgment_proposal(real_dir, asset_path=sym_asset, feedback_text="Rule A")
+    assert res_sym_asset["ok"] is False
+    assert res_sym_asset["code"] == "KDNA_PROPOSAL_SYMLINK_REFUSED"
+
+    # 3. Exclusive write (0o600 even under permissive umask) + refuse overwrite
+    prev_umask = os.umask(0o000)
+    try:
+        first = export_judgment_proposal(
+            real_dir,
+            asset_path=asset_file,
+            filename="unique.proposal.json",
+            feedback_text="Rule A",
+        )
+    finally:
+        os.umask(prev_umask)
+    assert first["ok"] is True, first
+    written = Path(first["file"])
+    assert stat.S_IMODE(os.lstat(written).st_mode) == 0o600
+
+    second = export_judgment_proposal(
+        real_dir,
+        asset_path=asset_file,
+        filename="unique.proposal.json",
+        feedback_text="Rule B",
+    )
+    assert second["ok"] is False
+    assert second["code"] == "KDNA_PROPOSAL_OUTPUT_EXISTS"
+
+    # 4. Zero hardcoded iCloud path in feedback loop / route modules
+    loop_src = Path(__file__).resolve().parents[1] / "coworker" / "kdna_feedback_loop.py"
+    route_src = Path(__file__).resolve().parents[1] / "coworker" / "server" / "kdna_feedback_routes.py"
+    for src_path in (loop_src, route_src):
+        text = src_path.read_text(encoding="utf-8").lower()
+        assert "icloud" not in text
+        assert "mobile documents" not in text
+
+
+def test_export_proposal_routes_and_live_whitepaper_kdna_proposal_check(tmp_path: Path):
+    sample_wp = Path(__file__).resolve().parents[1] / "coworker" / "data" / "samples" / "kdna-whitepaper-2.2.2.en.kdna"
+    assert sample_wp.is_file()
+    ro_copy = tmp_path / "whitepaper-readonly.kdna"
+    shutil.copy2(sample_wp, ro_copy)
+    os.chmod(ro_copy, 0o444)
+    before_bytes = ro_copy.read_bytes()
+
+    state_dir = tmp_path / "state"
+    lib, _ = _seed_library(tmp_path)
+    app = FastAPI()
+    register_kdna_feedback_routes(app, library_provider=lambda: lib, state_dir_override=state_dir)
+    client = TestClient(app)
+
+    try:
+        # 1. Propose against external read-only .kdna file via HTTP
+        propose_resp = client.post(
+            "/v1/kdna/feedback/propose",
+            json={
+                "task_id": "t-wp-1",
+                "turn_id": "turn-2",
+                "feedback_text": "Clarify boundary for automated agent delegation.",
+                "asset_path": str(ro_copy),
+                "judgment_id": "j:delegation-boundary",
+                "language": "en",
+            },
+        )
+        assert propose_resp.status_code == 200, propose_resp.text
+        pid = propose_resp.json()["proposal"]["proposal_id"]
+
+        # 2. Confirming a read-only external .kdna refuses with HTTP 409
+        confirm_resp = client.post(
+            f"/v1/kdna/feedback/proposals/{pid}/confirm",
+            json={"confirmed_by_user": True},
+        )
+        assert confirm_resp.status_code == 409
+        assert confirm_resp.json()["code"] == "KDNA_READ_ONLY_ASSET_PROPOSAL_ONLY"
+
+        # 3. Export route requires explicit out_dir
+        no_dir = client.post(f"/v1/kdna/feedback/proposals/{pid}/export-proposal", json={})
+        assert no_dir.status_code == 400
+        assert no_dir.json()["code"] == "KDNA_PROPOSAL_OUT_DIR_REQUIRED"
+
+        # 4. Export stored proposal to explicit out_dir -> 200 + passes live `kdna proposal-check`
+        out_dir = tmp_path / "http-proposals"
+        exp_resp = client.post(
+            f"/v1/kdna/feedback/proposals/{pid}/export-proposal",
+            json={"out_dir": str(out_dir)},
+        )
+        assert exp_resp.status_code == 200, exp_resp.text
+        exp_body = exp_resp.json()
+        assert exp_body["schema"] == KDNA_PROPOSAL_SCHEMA
+        assert exp_body["auto_apply_allowed"] is False
+        assert exp_body["proposal"]["base_asset"]["asset_id"] == "asset:kdna-whitepaper"
+        assert exp_body["proposal"]["base_asset"]["asset_version"] == "2.2.2"
+        assert exp_body["proposal"]["base_asset"]["artifact_digest"] == "sha256:" + hashlib.sha256(before_bytes).hexdigest()
+
+        # Re-exporting same proposal_id to same dir fails closed with 409 (no overwrite)
+        dup_resp = client.post(
+            f"/v1/kdna/feedback/proposals/{pid}/export-proposal",
+            json={"out_dir": str(out_dir)},
+        )
+        assert dup_resp.status_code == 409
+        assert dup_resp.json()["code"] == "KDNA_PROPOSAL_OUTPUT_EXISTS"
+
+        # 5. Direct export endpoint also works on read-only whitepaper
+        direct_resp = client.post(
+            "/v1/kdna/feedback/export-proposal",
+            json={
+                "asset_path": str(ro_copy),
+                "out_dir": str(out_dir),
+                "filename": "direct-wp.proposal.json",
+                "judgment_id": "j:delegation-boundary",
+                "feedback_text": "Preserve human sign-off before external publication.",
+                "summary": "Preserve human sign-off boundary",
+            },
+        )
+        assert direct_resp.status_code == 200, direct_resp.text
+        assert ro_copy.read_bytes() == before_bytes
+
+        cli_cmd = _resolve_kdna_cli_check_cmd()
+        assert cli_cmd is not None
+        for exported_file in (exp_body["file"], direct_resp.json()["file"]):
+            proc = subprocess.run(
+                [*cli_cmd, "proposal-check", exported_file, "--format", "json"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            assert proc.returncode == 0, f"proposal-check failed on {exported_file}: {proc.stdout} {proc.stderr}"
+            assert json.loads(proc.stdout)["status"] == "valid"
+    finally:
+        os.chmod(ro_copy, 0o644)

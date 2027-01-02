@@ -134,13 +134,13 @@ def _run_checks(captured: dict[str, dict], advertised: list[str]) -> None:
             "published 0.8.11 entry requires the file-bound configuration",
         )
         with patch.dict(os.environ, {K.ENV_SERVER_BIN: str(server_bin)}), patch.object(
-            K, "_npm_registry_version", return_value="0.11.0"
+            K, "_npm_registry_version", return_value="0.12.0"
         ):
             readiness = K.assess_readiness(ws)
         check(not readiness["installable"] and not readiness["use_npx"],
               "workspace readiness does not offer the published file-bound server")
-        check(readiness["registry_version"] == "0.11.0" and K.ASSET_MCP_VERSION == "0.11.0",
-              "ASSET_MCP_VERSION tracks 0.11.0")
+        check(readiness["registry_version"] == "0.12.0" and K.ASSET_MCP_VERSION == "0.12.0",
+              "ASSET_MCP_VERSION tracks 0.12.0")
         check(len(K.ASSET_READ_TOOLS_SLIM) == 4
               and K.verify_tools(list(K.ASSET_READ_TOOLS_SLIM))["ok"],
               "slimmed 0.9.2/0.9.3/0.9.4 4-tool set verifies (catalog/read/diff/propose)")
@@ -181,7 +181,7 @@ def _run_checks(captured: dict[str, dict], advertised: list[str]) -> None:
             check(
                 not readiness_v["installable"]
                 and readiness_v["registry_version"] == ver
-                and K.ASSET_MCP_VERSION == "0.11.0",
+                and K.ASSET_MCP_VERSION == "0.12.0",
                 f"assess_readiness accepts live npm {ver} while preserving template pin {K.ASSET_MCP_VERSION}",
             )
         template_path = ROOT.parent / "kdna-mcp.template.json"
@@ -261,8 +261,8 @@ def test_is_asset_server_rejects_pre_080_malformed_or_prerelease_versions(tmp_pa
     pkg_json.write_text(json.dumps({"name": "@other/pkg", "version": "0.12.0"}), encoding="utf-8")
     assert K._is_asset_server(entry) is False
 
-    # Bundled template default pin stays aligned with vendored runtime 0.11.0.
-    assert K.ASSET_MCP_VERSION == "0.11.0"
+    # Bundled template default pin stays aligned with vendored runtime 0.12.0.
+    assert K.ASSET_MCP_VERSION == "0.12.0"
 
 
 def test_kdna_mcp_smoke_suite() -> None:
