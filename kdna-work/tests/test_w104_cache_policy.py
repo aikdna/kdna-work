@@ -66,7 +66,7 @@ def test_stable_prefix_flag_sorts_tools_and_keeps_all_94(tmp_path):
     assert names_off == [s.name for s in off.registry._tools.values()]      # **默认＝注册顺序**
     assert names_on == sorted(names_on)                                     # **开了＝字母序**
     assert names_on != names_off                                            # 确实换了序
-    assert len(names_on) == len(names_off) == 100                           # **一件不删**
+    assert len(names_on) == len(names_off) == 101                           # **一件不删**
 
 
 def test_canonical_tools_is_idempotent_and_dedupes():

@@ -54,6 +54,10 @@ if (cmd === 'read' && argv.includes('--session')) {
   });
 } else if (cmd === 'read') {
   fs.writeFileSync(path.join(__dirname, 'argv.json'), JSON.stringify(argv));
+  if (argv.includes('--batch-json') && argv[argv.indexOf('--batch-json') + 1] === '-') {
+    const stdinData = fs.readFileSync(0, 'utf8');
+    fs.writeFileSync(path.join(__dirname, 'stdin.txt'), stdinData);
+  }
   emit(scenario.read, scenario.read_exit || 0);
 } else {
   fs.writeFileSync(path.join(__dirname, 'argv.json'), JSON.stringify(argv));
@@ -74,6 +78,7 @@ def _fake_install(
     cli_version: str = kdna_native.CLI_VERSION,
     core_version: str = kdna_native.CORE_VERSION,
     read_version: str = kdna_native.READ_VERSION,
+    write_contract_binding: bool = True,
 ) -> tuple[Path, Path, Callable[[dict[str, Any]], None]]:
     node_modules = tmp_path / "install" / "node_modules"
     packages = node_modules / "@aikdna"
@@ -84,6 +89,18 @@ def _fake_install(
     _write_json(cli_dir / "package.json", {"name": kdna_native.CLI_PACKAGE, "version": cli_version})
     _write_json(packages / "kdna-core" / "package.json", {"name": kdna_native.CORE_PACKAGE, "version": core_version})
     _write_json(packages / "kdna-read" / "package.json", {"name": kdna_native.READ_PACKAGE, "version": read_version})
+    if (
+        write_contract_binding
+        and kdna_native.is_compatible_semver(cli_version, kdna_native.MIN_COMPAT_CLI_VERSION)
+        and kdna_native.is_compatible_semver(core_version, kdna_native.MIN_COMPAT_CORE_VERSION)
+        and kdna_native.is_compatible_semver(read_version, kdna_native.MIN_COMPAT_READ_VERSION)
+    ):
+        _write_contract_binding(
+            cli_dir,
+            cli_version=cli_version,
+            core_version=core_version,
+            read_version=read_version,
+        )
     monkeypatch.setenv(kdna_native.ENV_CLI_JS, str(src / "cli.js"))
 
     def scenario(value: dict[str, Any]) -> None:
@@ -207,26 +224,37 @@ def _write_contract_binding(
     return path
 
 
-def test_env_cli_allows_same_minor_patch_updates_while_bundled_stays_pinned(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "cli,core,read",
+    [
+        ("0.49.3", "0.39.3", "0.15.3"),
+        ("0.50.0", "0.39.3", "0.16.0"),
+        ("0.50.0", "0.40.0", "0.16.0"),
+        ("0.52.1", "0.41.0", "0.17.2"),
+    ],
+)
+def test_env_cli_allows_compatible_minor_and_patch_updates_while_bundled_stays_pinned(
+    tmp_path, monkeypatch, cli, core, read
+):
     cli_js, _, _ = _fake_install(
         tmp_path,
         monkeypatch,
-        cli_version="0.49.3",
-        core_version="0.39.3",
-        read_version="0.15.3",
+        cli_version=cli,
+        core_version=core,
+        read_version=read,
     )
     _write_contract_binding(
         cli_js.parent.parent,
-        cli_version="0.49.3",
-        core_version="0.39.3",
-        read_version="0.15.3",
+        cli_version=cli,
+        core_version=core,
+        read_version=read,
     )
     binding = kdna_native.resolve_cli()
     assert binding["source"] == "env"
     assert (binding["cli_version"], binding["core_version"], binding["read_version"]) == (
-        "0.49.3",
-        "0.39.3",
-        "0.15.3",
+        cli,
+        core,
+        read,
     )
     assert binding["max_judgment_ids"] is None
 
@@ -242,13 +270,15 @@ def test_env_cli_allows_same_minor_patch_updates_while_bundled_stays_pinned(tmp_
 @pytest.mark.parametrize(
     "cli,core,read,bad_pkg",
     [
-        ("0.50.0", "0.39.0", "0.15.0", "@aikdna/kdna-cli"),
+        ("1.0.0", "0.39.0", "0.15.0", "@aikdna/kdna-cli"),
         ("1.49.0", "0.39.0", "0.15.0", "@aikdna/kdna-cli"),
+        ("0.48.9", "0.39.0", "0.15.0", "@aikdna/kdna-cli"),
         ("0.47.6", "0.39.0", "0.15.0", "@aikdna/kdna-cli"),
         ("0.49.0-rc.1", "0.39.0", "0.15.0", "@aikdna/kdna-cli"),
-        ("0.49.0", "0.40.0", "0.15.0", "@aikdna/kdna-core"),
+        ("0.50.0-alpha.1", "0.39.3", "0.16.0", "@aikdna/kdna-cli"),
+        ("0.49.0", "1.39.0", "0.15.0", "@aikdna/kdna-core"),
         ("0.49.0", "0.38.1", "0.15.0", "@aikdna/kdna-core"),
-        ("0.49.0", "0.39.0", "0.16.0", "@aikdna/kdna-read"),
+        ("0.50.0", "0.39.0", "1.16.0", "@aikdna/kdna-read"),
         ("0.49.0", "0.39.0", "0.14.1", "@aikdna/kdna-read"),
     ],
 )
@@ -258,6 +288,221 @@ def test_env_cli_rejects_out_of_range_or_prerelease_versions(tmp_path, monkeypat
     assert result["ok"] is False
     assert result["error"] == "KDNA_CLI_VERSION_MISMATCH"
     assert result["detail"]["package"] == bad_pkg
+
+
+def test_env_cli_050_enforces_contract_tuple_gate(tmp_path, monkeypatch):
+    """0.50.0 / 0.16.0 passes SemVer compatibility, while wrong container or read contract fails closed."""
+    cli_js, _, _ = _fake_install(
+        tmp_path,
+        monkeypatch,
+        cli_version="0.50.0",
+        core_version="0.39.3",
+        read_version="0.16.0",
+    )
+    cli_dir = cli_js.parent.parent
+
+    # Breaking container version 0.7.0 fails closed even though CLI semver >= 0.49.0.
+    _write_contract_binding(
+        cli_dir, cli_version="0.50.0", core_version="0.39.3", read_version="0.16.0", container="0.7.0"
+    )
+    assert kdna_native.status()["error"] == "KDNA_CLI_VERSION_MISMATCH"
+
+    # Breaking read contract fails closed.
+    _write_contract_binding(
+        cli_dir,
+        cli_version="0.50.0",
+        core_version="0.39.3",
+        read_version="0.16.0",
+        read_contract="kdna.read/0.8.0-breaking",
+    )
+    assert kdna_native.status()["error"] == "KDNA_CLI_VERSION_MISMATCH"
+
+    # Matching Container 0.6.0 + kdna.read/0.7.0-candidate passes.
+    _write_contract_binding(
+        cli_dir, cli_version="0.50.0", core_version="0.39.3", read_version="0.16.0"
+    )
+    resolved = kdna_native.resolve_cli()
+    assert (resolved["cli_version"], resolved["core_version"], resolved["read_version"]) == (
+        "0.50.0",
+        "0.39.3",
+        "0.16.0",
+    )
+
+
+@pytest.mark.parametrize(
+    "cli,core,read",
+    [
+        ("0.49.2", "0.39.2", "0.15.2"),
+        ("0.50.0", "0.39.3", "0.16.0"),
+    ],
+)
+def test_env_cli_missing_public_contract_binding_fails_closed(tmp_path, monkeypatch, cli, core, read):
+    """P1-11: External COWORKER_KDNA_CLI_JS on SemVer >= MIN_COMPAT_* MUST fail closed
+    with KDNA_CLI_CONTRACT_MISMATCH when public-contract-binding.json is absent."""
+    _fake_install(
+        tmp_path,
+        monkeypatch,
+        cli_version=cli,
+        core_version=core,
+        read_version=read,
+        write_contract_binding=False,
+    )
+    result = kdna_native.status()
+    assert result["ok"] is False
+    assert result["error"] == "KDNA_CLI_CONTRACT_MISMATCH"
+
+
+def test_read_batch_refuses_symlinks_oversized_files_and_hashes_streaming(tmp_path, monkeypatch):
+    """P0-5: read_batch rejects symlinks, non-.kdna/non-regular files, and >16 MiB assets,
+    and computes artifact_digest using streaming _file_sha256 without Path.read_bytes()."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    real_a = ws / "a.kdna"
+    real_b = ws / "b.kdna"
+    real_a.write_bytes(b"synthetic-kdna-alpha-payload")
+    real_b.write_bytes(b"synthetic-kdna-beta-payload")
+
+    _, cli_src, scenario = _fake_install(
+        tmp_path / "cli50",
+        monkeypatch,
+        cli_version="0.50.0",
+        core_version="0.39.3",
+        read_version="0.16.0",
+    )
+    scenario(
+        {
+            "read": {
+                "multi_asset": "kdna.read.multi-selection/1",
+                "wire": "kdna.read.wire/2",
+                "status": "ready",
+                "asset_count": 2,
+                "assets": [{"asset_id": "asset:a"}, {"asset_id": "asset:b"}],
+            },
+            "read_exit": 0,
+        }
+    )
+
+    # 1. Direct symlink to a file is refused before CLI invocation.
+    sym_file = ws / "link.kdna"
+    sym_file.symlink_to(real_a)
+    res_sym = kdna_native.read_batch(
+        [
+            {"asset": "link.kdna", "judgment_ids": ["j:1"]},
+            {"asset": "b.kdna", "judgment_ids": ["j:2"]},
+        ],
+        workspace=str(ws),
+    )
+    assert res_sym["ok"] is False
+    assert res_sym["error"] == "KDNA_PATH_SYMLINK_REFUSED"
+    assert not (cli_src / "argv.json").exists()
+
+    # 2. Relative path traversing a symlinked directory is also refused.
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.kdna").write_bytes(b"secret")
+    (ws / "sublink").symlink_to(outside)
+    res_dir_sym = kdna_native.read_batch(
+        [
+            {"asset": "sublink/secret.kdna", "judgment_ids": ["j:1"]},
+            {"asset": "b.kdna", "judgment_ids": ["j:2"]},
+        ],
+        workspace=str(ws),
+    )
+    assert res_dir_sym["ok"] is False
+    assert res_dir_sym["error"] == "KDNA_PATH_SYMLINK_REFUSED"
+    assert not (cli_src / "argv.json").exists()
+
+    # 2b. Absolute path traversing a symlinked parent directory is ALSO refused (P0-5).
+    res_abs_dir_sym = kdna_native.read_batch(
+        [
+            {"asset": str(ws / "sublink" / "secret.kdna"), "judgment_ids": ["j:1"]},
+            {"asset": str(real_b), "judgment_ids": ["j:2"]},
+        ],
+        workspace=None,
+    )
+    assert res_abs_dir_sym["ok"] is False
+    assert res_abs_dir_sym["error"] == "KDNA_PATH_SYMLINK_REFUSED"
+    assert not (cli_src / "argv.json").exists()
+
+    # 2c. Relative path with workspace=None traversing a symlinked parent directory is ALSO refused (P0-5).
+    monkeypatch.chdir(ws)
+    res_cwd_dir_sym = kdna_native.read_batch(
+        [
+            {"asset": "sublink/secret.kdna", "judgment_ids": ["j:1"]},
+            {"asset": "b.kdna", "judgment_ids": ["j:2"]},
+        ],
+        workspace=None,
+    )
+    assert res_cwd_dir_sym["ok"] is False
+    assert res_cwd_dir_sym["error"] == "KDNA_PATH_SYMLINK_REFUSED"
+    assert not (cli_src / "argv.json").exists()
+
+    # 2d. On macOS, verified system symlink `/tmp -> private/tmp` is exempted while real symlinks inside `/tmp` are refused.
+    if os.uname().sysname == "Darwin":
+        import uuid
+        tmp_probe = Path("/tmp") / f"kdna-batch-syslink-{uuid.uuid4().hex}.kdna"
+        try:
+            tmp_probe.write_bytes(b"darwin-tmp-ok")
+            res_tmp_ok = kdna_native.read_batch(
+                [
+                    {"asset": str(tmp_probe), "judgment_ids": ["j:1"]},
+                    {"asset": str(real_b), "judgment_ids": ["j:2"]},
+                ],
+                workspace=None,
+            )
+            assert res_tmp_ok["ok"] is True, res_tmp_ok
+        finally:
+            tmp_probe.unlink(missing_ok=True)
+            (cli_src / "argv.json").unlink(missing_ok=True)
+
+    # 3. Non-.kdna extension is refused.
+    plain_txt = ws / "notes.txt"
+    plain_txt.write_text("plain", encoding="utf-8")
+    res_ext = kdna_native.read_batch(
+        [
+            {"asset": "notes.txt", "judgment_ids": ["j:1"]},
+            {"asset": "b.kdna", "judgment_ids": ["j:2"]},
+        ],
+        workspace=str(ws),
+    )
+    assert res_ext["ok"] is False
+    assert res_ext["error"] == "KDNA_PATH_INVALID"
+
+    # 4. File over 16 MiB (sparse file, zero RAM/disk allocation) is refused with KDNA_ASSET_TOO_LARGE.
+    huge = ws / "huge.kdna"
+    with huge.open("wb") as fh:
+        fh.truncate(kdna_native.MAX_ASSET_FILE_BYTES + 1)
+    res_huge = kdna_native.read_batch(
+        [
+            {"asset": "huge.kdna", "judgment_ids": ["j:1"]},
+            {"asset": "b.kdna", "judgment_ids": ["j:2"]},
+        ],
+        workspace=str(ws),
+    )
+    assert res_huge["ok"] is False
+    assert res_huge["error"] == "KDNA_ASSET_TOO_LARGE"
+    assert res_huge["limit_bytes"] == kdna_native.MAX_ASSET_FILE_BYTES
+    assert not (cli_src / "argv.json").exists()
+
+    # 5. Valid regular <= 16 MiB .kdna files compute exact streaming SHA-256 without Path.read_bytes().
+    expected_a = "sha256:" + hashlib.sha256(b"synthetic-kdna-alpha-payload").hexdigest()
+    expected_b = "sha256:" + hashlib.sha256(b"synthetic-kdna-beta-payload").hexdigest()
+
+    def forbidden_read_bytes(self):
+        raise AssertionError("read_batch must use streaming _file_sha256, never Path.read_bytes()")
+
+    monkeypatch.setattr(Path, "read_bytes", forbidden_read_bytes)
+    res_ok = kdna_native.read_batch(
+        [
+            {"asset": "a.kdna", "judgment_ids": ["j:1"]},
+            {"asset": "b.kdna", "section": "sec-2"},
+        ],
+        workspace=str(ws),
+    )
+    assert res_ok["ok"] is True, res_ok
+    parsed_stdin = json.loads((cli_src / "stdin.txt").read_text(encoding="utf-8"))
+    assert parsed_stdin["selections"][0]["artifact_digest"] == expected_a
+    assert parsed_stdin["selections"][1]["artifact_digest"] == expected_b
 
 
 def test_env_cli_verifies_public_contract_binding_when_present(tmp_path, monkeypatch):

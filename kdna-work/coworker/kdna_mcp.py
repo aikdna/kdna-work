@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -257,10 +258,12 @@ def preset_snippet(
 # The published file-bound MCP server is configured through Work's generic MCP entry.
 MCP_NPM_PACKAGE = "@aikdna/kdna-mcp-server"
 # Default file-bound MCP template pin tracks 0.11.0 (slimmed 4-tool surface:
-# kdna.catalog, kdna.read, kdna.diff, kdna.propose). _is_asset_server() and
-# _ACCEPTED_ASSET_TOOL_SETS accept 0.9.2–0.9.4, 0.10.x, and 0.11.x alongside older
-# 0.9.0/0.9.1 (13-tool) and 0.8.x (7/8/10-tool) releases.
+# kdna.catalog, kdna.read, kdna.diff, kdna.propose). _is_asset_server() accepts
+# any stable SemVer >= 0.8.0 (including 0.11.x, 0.12.x, 1.x), while
+# _ACCEPTED_ASSET_TOOL_SETS verifies the exact published tool surfaces.
 ASSET_MCP_VERSION = "0.11.0"
+_MIN_ASSET_MCP_VERSION = (0, 8, 0)
+_SEMVER_STABLE_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 
 # Env var a user can set to point at a local kdna-skills checkout's server bin.
 ENV_SERVER_BIN = "KDNA_MCP_SERVER_BIN"
@@ -299,6 +302,16 @@ def _npm_registry_version(package: str = MCP_NPM_PACKAGE) -> Optional[str]:
     return version or None
 
 
+def _parse_stable_semver(version: Any) -> Optional[tuple[int, int, int]]:
+    """Parse a strict stable MAJOR.MINOR.PATCH string into an integer tuple, or None."""
+    if not isinstance(version, str):
+        return None
+    match = _SEMVER_STABLE_RE.match(version)
+    if not match:
+        return None
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+
+
 def _is_asset_server(entry: Path) -> bool:
     """Identify the npm file-bound server in a local installation without executing it."""
     try:
@@ -307,8 +320,8 @@ def _is_asset_server(entry: Path) -> bool:
         return False
     if not isinstance(package, dict) or package.get("name") != MCP_NPM_PACKAGE:
         return False
-    version = package.get("version", "")
-    return isinstance(version, str) and version.startswith(("0.8.", "0.9.", "0.10.", "0.11."))
+    parsed = _parse_stable_semver(package.get("version"))
+    return parsed is not None and parsed >= _MIN_ASSET_MCP_VERSION
 
 
 def _cli_version() -> Optional[str]:

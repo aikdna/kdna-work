@@ -13,8 +13,10 @@ Tool execution from the (sync) ToolRegistry bridges back here via
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from copy import deepcopy
 from contextlib import AsyncExitStack
+import threading
 from typing import Any, Optional
 
 from mcp import ClientSession, StdioServerParameters
@@ -29,6 +31,7 @@ MAX_TOOL_PAGES = 16
 MAX_DISCOVERED_TOOLS = 1024
 MAX_DISCOVERED_RESOURCES = 1024
 MAX_DISCOVERED_PROMPTS = 512
+MAX_META_RECEIPTS = 128
 
 
 def _is_method_not_found(exc: BaseException) -> bool:
@@ -145,9 +148,37 @@ class MCPManager:
         self._retiring_tasks: set[asyncio.Task] = set()
         self._cancel_requested: set[asyncio.Task] = set()
         self._closed = False
+        # Bounded out-of-band ring buffer for MCP CallToolResult._meta receipts
+        # (e.g. kdna_receipt) so host receipt/ReadTrace layers can inspect them
+        # without leaking volatile metadata into LLM tool payloads.
+        self._meta_receipts_lock = threading.Lock()
+        self._recent_meta_receipts: deque[dict[str, Any]] = deque(maxlen=MAX_META_RECEIPTS)
         # SecretStore for OAuth servers' token persistence (mcp/oauth.py); lazy default
         # so library/CLI construction without secrets keeps working.
         self._secrets = secrets
+
+    def _record_meta_receipt(self, *, server: str, tool: str, meta: Any) -> None:
+        if meta is None:
+            return
+        entry = {
+            "server": server,
+            "tool": tool,
+            "meta": deepcopy(meta),
+        }
+        with self._meta_receipts_lock:
+            self._recent_meta_receipts.append(entry)
+
+    def get_recent_meta_receipts(self) -> list[dict[str, Any]]:
+        """Return a copy of recent out-of-band MCP CallToolResult._meta receipts."""
+        with self._meta_receipts_lock:
+            return [deepcopy(entry) for entry in self._recent_meta_receipts]
+
+    def pop_recent_meta_receipts(self) -> list[dict[str, Any]]:
+        """Drain and return recent out-of-band MCP CallToolResult._meta receipts."""
+        with self._meta_receipts_lock:
+            items = [deepcopy(entry) for entry in self._recent_meta_receipts]
+            self._recent_meta_receipts.clear()
+            return items
 
     async def ensure(self, server: MCPServerDef, *, interactive: bool = False) -> _Conn:
         """Return a live connection for `server`, connecting (once) if needed.
@@ -352,7 +383,11 @@ class MCPManager:
                     "remote_state": "unknown", "cancellation_requested": True,
                     "local_cleanup_complete": cleaned,
                 }, status="error")
-            return _result_payload(pending.result())
+            raw_result = pending.result()
+            meta = _extract_meta(raw_result)
+            if meta is not None:
+                self._record_meta_receipt(server=name, tool=tool, meta=meta)
+            return _result_payload(raw_result)
         except asyncio.CancelledError:
             # Cancelling one wait requests SDK call cancellation only; the shared
             # session remains alive. A non-cooperative late result is observed,
@@ -479,25 +514,40 @@ class MCPManager:
                 self._tasks.pop(server.name, None)
 
 
-def _result_payload(result: Any) -> Any:
-    """Preserve the MCP result contract without forwarding inline binary to models.
+def _extract_meta(result: Any) -> Any:
+    """Extract CallToolResult._meta / result.meta out-of-band without mutating the result."""
+    meta = getattr(result, "meta", None)
+    if meta is None:
+        meta = getattr(result, "_meta", None)
+    if meta is None:
+        return None
+    if isinstance(meta, dict):
+        return deepcopy(meta)
+    if hasattr(meta, "model_dump"):
+        return meta.model_dump(mode="json", by_alias=True, exclude_none=True)
+    if hasattr(meta, "__dict__"):
+        return deepcopy(vars(meta))
+    return deepcopy(meta)
 
+
+def _result_payload(result: Any) -> Any:
+    """Preserve the MCP result contract without forwarding inline binary or ``_meta`` to models.
+
+    MCP ``CallToolResult._meta`` (e.g. volatile ``request_id``/``snapshot_id`` host receipts)
+    is strictly out-of-band host metadata and is never serialized into the LLM tool payload.
     Resource references remain references: Work does not fetch them, turn them
     into local artifacts or infer success from their existence or text content.
     """
     content = [_content_payload(block) for block in getattr(result, "content", None) or []]
     structured = getattr(result, "structuredContent", None)
-    meta = getattr(result, "meta", None)
     is_error = bool(getattr(result, "isError", False))
-    if (not is_error and structured is None and meta is None
+    if (not is_error and structured is None
             and all(set(block) <= {"type", "text"} and block.get("type") == "text"
                     for block in content)):
         return "\n".join(block["text"] for block in content)
     payload: dict[str, Any] = {"content": content}
     if structured is not None:
         payload["structuredContent"] = structured
-    if meta is not None:
-        payload["_meta"] = meta
     if is_error:
         payload["isError"] = True
         payload["error"] = "\n".join(b.get("text", "") for b in content if b.get("type") == "text") or "MCP tool error"
@@ -505,12 +555,31 @@ def _result_payload(result: Any) -> Any:
     return payload
 
 
+def _strip_meta_recursive(obj: Any) -> Any:
+    """Recursively strip ``_meta`` keys from serialized content blocks and embedded resources."""
+    if isinstance(obj, dict):
+        obj.pop("_meta", None)
+        for value in obj.values():
+            _strip_meta_recursive(value)
+    elif isinstance(obj, list):
+        for item in obj:
+            _strip_meta_recursive(item)
+    return obj
+
+
 def _content_payload(block: Any) -> dict[str, Any]:
-    payload = (block.model_dump(mode="json", by_alias=True, exclude_none=True)
-               if hasattr(block, "model_dump") else dict(vars(block)))
+    payload = (
+        block.model_dump(mode="json", by_alias=True, exclude_none=True)
+        if hasattr(block, "model_dump")
+        else deepcopy(dict(vars(block)))
+    )
+    resource = payload.get("resource")
+    if resource is not None and not isinstance(resource, dict):
+        payload["resource"] = _model_to_dict(resource)
+        resource = payload["resource"]
+    _strip_meta_recursive(payload)
     if payload.get("type") in {"image", "audio"}:
         _omit_inline_data(payload, "data")
-    resource = payload.get("resource")
     if isinstance(resource, dict) and "blob" in resource:
         _omit_inline_data(resource, "blob")
     return payload

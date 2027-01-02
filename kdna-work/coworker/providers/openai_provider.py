@@ -91,8 +91,35 @@ def _strip_foreign_sidecars(messages: list[dict[str, Any]]) -> list[dict[str, An
     ]
 
 
+def _merge_leading_system_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse consecutive leading plain-text ``role: "system"`` messages with ``"\\n\\n"``.
+
+    OpenAI-compatible backends (strict Chat Completions gateways, vLLM, etc.) can reject
+    or mis-handle multiple leading ``system`` messages. Merging consecutive plain-string
+    leading system messages preserves exact Block #1 prefix tokens while keeping Block #2
+    intact (non-string or named system messages are left untouched).
+    """
+    lead_end = 0
+    while lead_end < len(messages):
+        msg = messages[lead_end]
+        if (
+            msg.get("role") == "system"
+            and isinstance(msg.get("content"), str)
+            and set(msg.keys()) <= {"role", "content"}
+        ):
+            lead_end += 1
+        else:
+            break
+    if lead_end <= 1:
+        return messages
+    parts = [messages[i]["content"] for i in range(lead_end) if messages[i]["content"]]
+    merged = {"role": "system", "content": "\n\n".join(parts)}
+    return [merged, *messages[lead_end:]]
+
+
 def _normalize_chat_history(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Pair older unanswered calls and omit empty rows created by tool compaction."""
+    messages = _merge_leading_system_messages(messages)
     outbound = []
     pending: dict[str, None] = {}
     for message in messages:

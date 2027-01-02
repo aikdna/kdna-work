@@ -168,7 +168,7 @@ def _run_checks(captured: dict[str, dict], advertised: list[str]) -> None:
               "file-bound tool set with an extra tool fails verification")
         check(not K.verify_tools([*K.ASSET_READ_TOOLS_EXTENDED, "extra"])["ok"],
               "0.9.0/0.9.1 13-tool set with an extra tool fails verification")
-        for ver in ("0.9.0", "0.9.1", "0.9.2", "0.9.3", "0.9.4", "0.10.0", "0.10.1", "0.10.2", "0.10.3", "0.11.0"):
+        for ver in ("0.9.0", "0.9.1", "0.9.2", "0.9.3", "0.9.4", "0.10.0", "0.10.1", "0.10.2", "0.10.3", "0.11.0", "0.12.0", "1.0.0"):
             package.write_text(json.dumps({"name": K.MCP_NPM_PACKAGE, "version": ver}))
             expect_error(
                 lambda: K.build_server_config(workspace_root=ws, server_bin=str(server_bin), consent_file=consent),
@@ -232,6 +232,41 @@ def _run_checks(captured: dict[str, dict], advertised: list[str]) -> None:
         check("kdna" in parsed["mcpServers"], "snippet has the kdna server")
         check(parsed["mcpServers"]["kdna"]["include_tools"] == list(K.KDNA_MCP_TOOLS),
               "snippet enumerates the three tools")
+
+
+def test_is_asset_server_accepts_semver_ge_080(tmp_path: Path) -> None:
+    """_is_asset_server accepts any stable SemVer >= 0.8.0 (including 0.11.0, 0.12.0, 1.0.0)."""
+    entry = tmp_path / "pkg" / "bin" / "kdna-mcp.mjs"
+    entry.parent.mkdir(parents=True)
+    entry.write_text("// stub", encoding="utf-8")
+    pkg_json = entry.parent.parent / "package.json"
+
+    for ver in ("0.8.0", "0.8.11", "0.9.4", "0.10.0", "0.11.0", "0.12.0", "0.99.5", "1.0.0", "2.1.0"):
+        pkg_json.write_text(json.dumps({"name": K.MCP_NPM_PACKAGE, "version": ver}), encoding="utf-8")
+        assert K._is_asset_server(entry) is True, f"expected {ver} to be accepted"
+
+
+def test_is_asset_server_rejects_pre_080_malformed_or_prerelease_versions(tmp_path: Path) -> None:
+    """_is_asset_server rejects < 0.8.0, prereleases, malformed, or non-numeric versions."""
+    entry = tmp_path / "pkg" / "bin" / "kdna-mcp.mjs"
+    entry.parent.mkdir(parents=True)
+    entry.write_text("// stub", encoding="utf-8")
+    pkg_json = entry.parent.parent / "package.json"
+
+    for bad_ver in ("0.7.9", "0.7.0", "0.0.1", "0.12.0-rc.1", "0.08.0", "0.8", "0.8.0.1", "v0.12.0", "abc", "", None, 123):
+        pkg_json.write_text(json.dumps({"name": K.MCP_NPM_PACKAGE, "version": bad_ver}), encoding="utf-8")
+        assert K._is_asset_server(entry) is False, f"expected {bad_ver!r} to be rejected"
+
+    # Unrelated package name is rejected even with valid version.
+    pkg_json.write_text(json.dumps({"name": "@other/pkg", "version": "0.12.0"}), encoding="utf-8")
+    assert K._is_asset_server(entry) is False
+
+    # Bundled template default pin stays aligned with vendored runtime 0.11.0.
+    assert K.ASSET_MCP_VERSION == "0.11.0"
+
+
+def test_kdna_mcp_smoke_suite() -> None:
+    _with_mcp_stubs(_run_checks)
 
 
 if __name__ == "__main__":

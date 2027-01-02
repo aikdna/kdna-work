@@ -206,7 +206,7 @@ def test_default_off_keeps_the_tool_pool_at_94(tmp_path):
     manager = SessionManager(workspace=ws, data_dir=tmp_path / "state")
     engine = manager.get_engine("pool", agent="cowork", workspace=str(ws))
 
-    assert len(engine.registry.schemas()) == 100              # **一件不删**
+    assert len(engine.registry.schemas()) == 101              # **一件不删**
     assert engine.registry.get("message_sibling") is None    # **默认关 ⇒ 不挂这一件**
 
 

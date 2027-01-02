@@ -686,3 +686,209 @@ def test_whole_chain_refusal_raises_friendly_error():
     with pytest.raises(RuntimeError) as err:
         provider.complete(model="claude-fable-5", messages=[{"role": "user", "content": "x"}])
     assert "safety filter" in str(err.value) and "cyber" in str(err.value)
+
+
+# -- A3': System Block #2 independent cache_control breakpoint ----------------------
+
+
+def test_convert_preserves_two_leading_system_blocks_and_adds_independent_cache_breakpoints():
+    """Two leading system messages stay separate blocks in Anthropic `system`, each
+    carrying an independent `cache_control: {"type": "ephemeral"}` breakpoint while
+    staying within Anthropic's 4-breakpoint ceiling (Block #1 + Block #2 + tail = 3)."""
+    messages = [
+        {"role": "system", "content": "Static host instructions (Block #1)."},
+        {"role": "system", "content": "<task-judgment-context>\nKDNA catalog (Block #2).\n</task-judgment-context>"},
+        {"role": "user", "content": "Draft the response."},
+    ]
+    system_raw, converted = convert_messages(messages)
+    assert system_raw == [
+        {"type": "text", "text": "Static host instructions (Block #1)."},
+        {"type": "text", "text": "<task-judgment-context>\nKDNA catalog (Block #2).\n</task-judgment-context>"},
+    ]
+    assert len(converted) == 1 and converted[0]["role"] == "user"
+
+    # With prompt caching enabled (default): both Block #1 and Block #2 carry independent markers.
+    fake = _FakeClient(response=_text_response("ok"))
+    provider = AnthropicProvider(client=fake)
+    provider.complete(model="claude-sonnet-4-6", messages=messages)
+    assert fake.kwargs["system"] == [
+        {
+            "type": "text",
+            "text": "Static host instructions (Block #1).",
+            "cache_control": {"type": "ephemeral"},
+        },
+        {
+            "type": "text",
+            "text": "<task-judgment-context>\nKDNA catalog (Block #2).\n</task-judgment-context>",
+            "cache_control": {"type": "ephemeral"},
+        },
+    ]
+    assert fake.kwargs["messages"][-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+
+    # Count total cache_control breakpoints across system + messages (must be <= 4).
+    sys_markers = sum(1 for b in fake.kwargs["system"] if "cache_control" in b)
+    msg_markers = sum(
+        1 for m in fake.kwargs["messages"] for b in m["content"] if "cache_control" in b
+    )
+    assert sys_markers == 2
+    assert msg_markers == 1
+    assert sys_markers + msg_markers == 3 <= 4
+
+    # With cache_prompt=False: separate blocks preserved, zero cache_control markers.
+    no_cache = provider._request_kwargs(
+        model="claude-sonnet-4-6",
+        messages=messages,
+        tools=None,
+        settings={"cache_prompt": False},
+    )
+    assert no_cache["system"] == system_raw
+    assert all("cache_control" not in b for b in no_cache["system"])
+
+    # Even with 5 leading system messages, total breakpoints stay <= 4 (3 system + 1 tail).
+    many_system = [
+        {"role": "system", "content": f"block-{i}"} for i in range(5)
+    ] + [{"role": "user", "content": "hi"}]
+    capped = provider._request_kwargs(
+        model="claude-sonnet-4-6",
+        messages=many_system,
+        tools=None,
+        settings={},
+    )
+    assert len(capped["system"]) == 5
+    capped_sys_markers = [i for i, b in enumerate(capped["system"]) if "cache_control" in b]
+    assert capped_sys_markers == [0, 1, 4]
+    assert len(capped_sys_markers) + 1 == 4
+
+
+def test_other_providers_preserve_two_leading_system_messages():
+    """Gemini, Bedrock Converse, OpenAI Responses, OpenAI Chat, and Ollama all keep
+    both Block #1 and Block #2 without dropping Block #2 or emitting double system roles."""
+    from coworker.providers.bedrock_provider import convert_messages as bedrock_convert
+    from coworker.providers.gemini_provider import convert_messages as gemini_convert
+    from coworker.providers.ollama_provider import _strip_sidecars as ollama_strip
+    from coworker.providers.openai_provider import OpenAIProvider, _normalize_chat_history
+    from coworker.providers.openai_responses import convert_messages as responses_convert
+
+    msgs = [
+        {"role": "system", "content": "HOST_BLOCK_ONE"},
+        {"role": "system", "content": "KDNA_BLOCK_TWO"},
+        {"role": "user", "content": "hello"},
+    ]
+    gem_sys, _ = gemini_convert(msgs)
+    assert gem_sys == "HOST_BLOCK_ONE\n\nKDNA_BLOCK_TWO"
+
+    bed_sys, _ = bedrock_convert(msgs)
+    assert bed_sys == [{"text": "HOST_BLOCK_ONE\n\nKDNA_BLOCK_TWO"}]
+
+    resp_sys, _ = responses_convert(msgs)
+    assert resp_sys == "HOST_BLOCK_ONE\n\nKDNA_BLOCK_TWO"
+
+    # OpenAI Chat Completions merges consecutive leading plain-text system messages
+    # into a single leading system message (preserving Block #1 prefix + Block #2).
+    chat_msgs = _normalize_chat_history(msgs)
+    assert [m["role"] for m in chat_msgs] == ["system", "user"]
+    assert chat_msgs[0]["content"] == "HOST_BLOCK_ONE\n\nKDNA_BLOCK_TWO"
+
+    oai_msgs = OpenAIProvider(api_key="test-only")._messages_for("gpt-4o", msgs)
+    assert [m["role"] for m in oai_msgs] == ["system", "user"]
+    assert oai_msgs[0]["content"] == "HOST_BLOCK_ONE\n\nKDNA_BLOCK_TWO"
+
+    # Ollama native /api/chat merges consecutive leading system messages so Go
+    # templates (`{{- if .System }}`) never drop Block #2.
+    ollama_msgs = ollama_strip(msgs)
+    assert [m["role"] for m in ollama_msgs] == ["system", "user"]
+    assert ollama_msgs[0]["content"] == "HOST_BLOCK_ONE\n\nKDNA_BLOCK_TWO"
+
+    # Non-string system content is never mangled by the plain-text merge.
+    non_str = [
+        {"role": "system", "content": "HOST_BLOCK_ONE"},
+        {"role": "system", "content": [{"type": "text", "text": "STRUCTURED"}]},
+        {"role": "user", "content": "hello"},
+    ]
+    chat_non_str = _normalize_chat_history(non_str)
+    assert len([m for m in chat_non_str if m["role"] == "system"]) == 2
+    assert chat_non_str[1]["content"] == [{"type": "text", "text": "STRUCTURED"}]
+
+
+@pytest.mark.asyncio
+async def test_engine_mid_session_kdna_switch_keeps_system_block_1_byte_identical(tmp_path):
+    """Switching .kdna assets mid-session leaves System Block #1 byte-identical and
+    mutates only System Block #2, with independent Anthropic cache_control breakpoints."""
+    from coworker.engine import TurnEngine
+    from coworker.permissions import Mode, PermissionEngine
+    from coworker.tools.registry import ToolRegistry
+
+    engine = TurnEngine(
+        provider=object(),
+        registry=ToolRegistry(),
+        permissions=PermissionEngine(mode=Mode.AUTO, workspace_root=tmp_path),
+        model="anthropic:claude-sonnet-4-6",
+        instructions="Static host base instructions for TurnEngine.",
+    )
+    engine.work_artifact_review = False
+
+    def fake_resolver(selection, existing, **kwargs):
+        aid = selection["asset_id"]
+        binding = {
+            "mode": "selected",
+            "asset": {"asset_id": aid, "version": "1.0.0", "title": f"Title {aid}"},
+            "selection": {"judgment_ids": [f"j:{aid}"]},
+        }
+        context = {
+            "mode": "selected",
+            "block": f"<task-judgment-context>\nAsset {aid} judgment body.\n</task-judgment-context>",
+            "meta": {"asset_id": aid, "version": "1.0.0", "judgment_ids": [f"j:{aid}"]},
+        }
+        return binding, context
+
+    engine.work_judgment_resolver = fake_resolver
+    engine.messages.append({"role": "user", "content": "Turn 1 request"})
+
+    overhead_before = engine._static_overhead_tokens()
+
+    # Turn 1: bind asset A
+    await engine._prepare_work_judgment({"asset_id": "asset:alpha"})
+    out1 = engine._outbound_messages()
+    overhead_alpha = engine._static_overhead_tokens()
+    assert overhead_alpha > overhead_before
+    base1_snapshot = engine._directory_base_instructions
+    curr1_snapshot = engine._current_instructions
+    sys1 = [m for m in out1 if m["role"] == "system"]
+    assert len(sys1) == 2
+    assert sys1[0]["content"] == "Static host base instructions for TurnEngine."
+    assert "Asset asset:alpha judgment body." in sys1[1]["content"]
+    assert "asset:alpha" not in sys1[0]["content"]
+
+    # Turn 2: switch mid-session to asset B
+    engine.messages.append({"role": "assistant", "content": "Turn 1 reply"})
+    engine.messages.append({"role": "user", "content": "Turn 2 request"})
+    await engine._prepare_work_judgment({"asset_id": "asset:beta"})
+    out2 = engine._outbound_messages()
+    sys2 = [m for m in out2 if m["role"] == "system"]
+    assert len(sys2) == 2
+
+    # Block #1 stays 100% byte-identical; only Block #2 changes.
+    assert engine._directory_base_instructions == base1_snapshot
+    assert engine._current_instructions == curr1_snapshot
+    assert sys2[0] == sys1[0]
+    assert sys2[1]["content"] != sys1[1]["content"]
+    assert "Asset asset:beta judgment body." in sys2[1]["content"]
+    assert "asset:alpha" not in sys2[1]["content"]
+
+    # Anthropic request kwargs emit independent cache_control breakpoints on Block #1 and Block #2,
+    # and Block #1 is 100% byte-identical across Turn 1 and Turn 2!
+    ap = AnthropicProvider(api_key="test-only")
+    kw1 = ap._request_kwargs(model="claude-sonnet-4-6", messages=out1, tools=None, settings={})
+    kw2 = ap._request_kwargs(model="claude-sonnet-4-6", messages=out2, tools=None, settings={})
+    assert len(kw1["system"]) == 2 and len(kw2["system"]) == 2
+    assert kw1["system"][0] == kw2["system"][0]
+    assert kw1["system"][0]["cache_control"] == {"type": "ephemeral"}
+    assert kw1["system"][1]["cache_control"] == {"type": "ephemeral"}
+    assert kw2["system"][1]["cache_control"] == {"type": "ephemeral"}
+    assert kw1["system"][1]["text"] != kw2["system"][1]["text"]
+
+    # release_task_judgment clears Block #2 cleanly.
+    engine.release_task_judgment()
+    assert engine._work_judgment_system_block == ""
+    out3 = engine._outbound_messages()
+    assert [m for m in out3 if m["role"] == "system"] == [sys1[0]]

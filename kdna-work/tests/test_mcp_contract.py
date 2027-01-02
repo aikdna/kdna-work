@@ -110,7 +110,7 @@ def test_mixed_result_retains_structure_resource_metadata_and_display_business_k
         structuredContent=structured, _meta={"trace": "controlled"})
     payload = _result_payload(result)
     assert payload["structuredContent"] == structured
-    assert payload["_meta"] == {"trace": "controlled"}
+    assert "_meta" not in payload
     assert payload["content"][0]["text"] == "Created."
     assert payload["content"][1] == {
         "type": "resource_link", "name": "file", "uri": "file:///not-fetched/result.png", "mimeType": "image/png",

@@ -146,6 +146,20 @@ def _strip_sidecars(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 calls.append(tc)
             clean["tool_calls"] = calls
         out.append(clean)
+    lead_end = 0
+    while lead_end < len(out):
+        msg = out[lead_end]
+        if (
+            msg.get("role") == "system"
+            and isinstance(msg.get("content"), str)
+            and set(msg.keys()) <= {"role", "content"}
+        ):
+            lead_end += 1
+        else:
+            break
+    if lead_end > 1:
+        parts = [out[i]["content"] for i in range(lead_end) if out[i]["content"]]
+        out = [{"role": "system", "content": "\n\n".join(parts)}, *out[lead_end:]]
     return out
 
 
