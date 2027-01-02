@@ -10,9 +10,10 @@ The adapter binds one explicit JavaScript entry:
 The bundled/app-private runtime stays strictly pinned to ``CLI_VERSION`` /
 ``CORE_VERSION`` / ``READ_VERSION`` and verifies staged SHA-256 manifest pins
 when present (and always when frozen). An explicit ``COWORKER_KDNA_CLI_JS``
-entry allows same-minor compatible CLI/Core/Read patch updates
-(``>=0.47.7 <0.48.0``, matching ``@aikdna/kdna-mcp-server``) plus verified
-legacy explicit bindings.
+entry allows compatible same-major SemVer CLI/Core/Read updates
+(``>=MIN_COMPAT_*`` within the same major line, gated on
+``REQUIRED_CONTAINER_VERSION`` and ``REQUIRED_READ_CONTRACT`` via
+``public-contract-binding.json``) plus verified legacy explicit bindings.
 Node is resolved explicitly: ``COWORKER_KDNA_NODE``
 > bundled/app-private node > a source-checkout ``which`` fallback (never in a
 packaged/frozen app). There is no CLI PATH probe and no ``npx --yes``.
@@ -31,6 +32,7 @@ returning a partial JSON prefix.
 from __future__ import annotations
 
 import atexit
+import errno
 import hashlib
 import json
 import os
@@ -53,10 +55,11 @@ CLI_VERSION = "0.49.2"
 CORE_VERSION = "0.39.2"
 READ_VERSION = "0.15.2"
 
-# Minimum compatible versions within the same minor line for explicit external
+# Minimum compatible versions within the same major line for explicit external
 # (`COWORKER_KDNA_CLI_JS`) bindings — matches `@aikdna/kdna-mcp-server`
-# (`read-session.mjs`) so patch releases do not break dev/external CLI setups
-# while bundled/app-private runtimes stay strictly pinned and SHA-256 verified.
+# (`read-session.mjs`) so minor/patch releases (e.g. 0.50.0 / 0.16.0) work cleanly
+# while `public-contract-binding.json` enforces Container 0.6.0 & Read contract
+# compatibility and bundled/app-private runtimes stay strictly pinned and SHA-256 verified.
 MIN_COMPAT_CLI_VERSION = "0.49.0"
 MIN_COMPAT_CORE_VERSION = "0.39.0"
 MIN_COMPAT_READ_VERSION = "0.15.0"
@@ -69,9 +72,10 @@ _PINS_FORMAT = "kdna-work.native-pins/1"
 # The third value is the limit for one-shot exact reads. The pinned CLI sends
 # a catalog-ordered selection through Read; its disclosure budget still applies.
 _PINNED_CLI_COMPANIONS = (CORE_VERSION, READ_VERSION, None)
-# Legacy pre-0.47.7 CLI installations remain usable through an explicit
-# COWORKER_KDNA_CLI_JS binding with exact companion verification.
+# Legacy and known-good companion mappings for explicit COWORKER_KDNA_CLI_JS bindings.
 _EXPLICIT_CLI_COMPANIONS = {
+    "0.50.0": ("0.39.3", "0.16.0", None),
+    "0.49.2": ("0.39.2", "0.15.2", None),
     "0.48.1": ("0.38.1", "0.14.1", None),
     "0.48.0": ("0.38.0", "0.14.0", None),
     "0.47.12": ("0.37.18", "0.13.12", None),
@@ -119,6 +123,13 @@ DEFAULT_NODE_CANDIDATES = (
 #: CLI's own regular-file ingress limit and leaves room for whole_asset reads.
 MAX_JSON_BYTES = 25 * 1024 * 1024
 MAX_STDERR_BYTES = 1024 * 1024
+#: Unified native client single-file `.kdna` ceiling (16 MiB).
+MAX_ASSET_FILE_BYTES = 16 * 1024 * 1024
+_DARWIN_SYSTEM_SYMLINKS = {
+    "/tmp": "private/tmp",
+    "/var": "private/var",
+    "/etc": "private/etc",
+}
 DEFAULT_TIMEOUT = 120
 
 READ_CHANNELS = (
@@ -192,26 +203,45 @@ def _find_package(cli_dir: Path, package: str, label: str) -> tuple[Path, dict[s
     )
 
 
+def parse_stable_semver(version: Any) -> Optional[tuple[int, int, int]]:
+    """Parse a strict stable MAJOR.MINOR.PATCH string into an integer triple, or None."""
+    if not isinstance(version, str):
+        return None
+    match = _SEMVER_STABLE_RE.match(version)
+    if not match:
+        return None
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+
+
+def is_compatible_semver(actual: Any, minimum: str) -> bool:
+    """Return True iff ``actual`` is a stable semver on the same major line as ``minimum`` and >= ``minimum``."""
+    a = parse_stable_semver(actual)
+    m = parse_stable_semver(minimum)
+    if a is None or m is None:
+        return False
+    return a[0] == m[0] and (a[1], a[2]) >= (m[1], m[2])
+
+
 def is_compatible_same_minor(actual: Any, minimum: str) -> bool:
-    """Return True iff ``actual`` is a stable semver on the same major.minor as ``minimum`` with patch >= minimum.patch."""
-    if not isinstance(actual, str) or not isinstance(minimum, str):
-        return False
-    a = _SEMVER_STABLE_RE.match(actual)
-    m = _SEMVER_STABLE_RE.match(minimum)
-    if not a or not m:
-        return False
-    return (
-        int(a.group(1)) == int(m.group(1))
-        and int(a.group(2)) == int(m.group(2))
-        and int(a.group(3)) >= int(m.group(3))
-    )
+    """Backward-compatible alias delegating to same-major SemVer ``>= minimum`` check."""
+    return is_compatible_semver(actual, minimum)
+
+
+def cli_supports_050_flags(cli_version: Any) -> bool:
+    """Return True when the resolved CLI supports 0.50.0 flags (--cache-stable, --wire-dedup, --batch-json, --max-brake-hops)."""
+    parsed = parse_stable_semver(cli_version)
+    return parsed is not None and parsed >= (0, 50, 0)
+
+
+def _compat_range_label(minimum: str) -> str:
+    m = parse_stable_semver(minimum)
+    if m is None:
+        return minimum
+    return f">={minimum},<{m[0] + 1}.0.0"
 
 
 def _same_minor_range_label(minimum: str) -> str:
-    m = _SEMVER_STABLE_RE.match(minimum)
-    if not m:
-        return minimum
-    return f">={minimum},<{int(m.group(1))}.{int(m.group(2)) + 1}.0"
+    return _compat_range_label(minimum)
 
 
 def _check_version(
@@ -233,8 +263,8 @@ def _check_compatible_version(
 ) -> str:
     found = manifest.get("version")
     name = manifest.get("name")
-    if name != package or not is_compatible_same_minor(found, minimum):
-        expected_range = _same_minor_range_label(minimum)
+    if name != package or not is_compatible_semver(found, minimum):
+        expected_range = _compat_range_label(minimum)
         raise KdnaNativeError(
             "KDNA_CLI_VERSION_MISMATCH",
             f"{package} must satisfy {expected_range} (found {name!r} {found!r})",
@@ -243,21 +273,92 @@ def _check_compatible_version(
     return str(found)
 
 
-def _file_sha256(path: Path) -> str:
+def _file_sha256(
+    path: Path,
+    *,
+    max_bytes: Optional[int] = None,
+    nofollow: bool = False,
+) -> str:
     digest = hashlib.sha256()
+    if nofollow and hasattr(os, "O_NOFOLLOW"):
+        try:
+            fd = os.open(os.fspath(path), os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise KdnaNativeError(
+                    "KDNA_PATH_SYMLINK_REFUSED",
+                    f"Refusing symlink asset path: {path}",
+                    {"path": str(path)},
+                ) from exc
+            raise
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise KdnaNativeError(
+                    "KDNA_PATH_INVALID",
+                    f"Asset path must be a regular file: {path}",
+                    {"path": str(path)},
+                )
+            if max_bytes is not None and st.st_size > max_bytes:
+                raise KdnaNativeError(
+                    "KDNA_ASSET_TOO_LARGE",
+                    f"Asset file exceeds {max_bytes} byte limit ({st.st_size} bytes).",
+                    {"path": str(path), "size_bytes": st.st_size, "limit_bytes": max_bytes},
+                )
+        except BaseException:
+            os.close(fd)
+            raise
+        total = 0
+        with os.fdopen(fd, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                total += len(chunk)
+                if max_bytes is not None and total > max_bytes:
+                    raise KdnaNativeError(
+                        "KDNA_ASSET_TOO_LARGE",
+                        f"Asset file exceeds {max_bytes} byte limit.",
+                        {"path": str(path), "limit_bytes": max_bytes},
+                    )
+                digest.update(chunk)
+        return "sha256:" + digest.hexdigest()
+
+    total = 0
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1 << 20), b""):
+            total += len(chunk)
+            if max_bytes is not None and total > max_bytes:
+                raise KdnaNativeError(
+                    "KDNA_ASSET_TOO_LARGE",
+                    f"Asset file exceeds {max_bytes} byte limit.",
+                    {"path": str(path), "limit_bytes": max_bytes},
+                )
             digest.update(chunk)
     return "sha256:" + digest.hexdigest()
 
 
 def _verify_public_contract_binding(
-    cli_dir: Path, cli_version: str, core_version: str, read_version: str
+    cli_dir: Path,
+    cli_version: str,
+    core_version: str,
+    read_version: str,
+    *,
+    require_present: bool = False,
 ) -> None:
-    """Verify ``public-contract-binding.json`` when shipped by the CLI package."""
+    """Verify ``public-contract-binding.json`` (mandatory fail-closed on SemVer external bindings)."""
     binding_path = cli_dir / "public-contract-binding.json"
     if not binding_path.is_file():
-        return
+        if not require_present:
+            return
+        raise KdnaNativeError(
+            "KDNA_CLI_CONTRACT_MISMATCH",
+            "CLI public-contract-binding.json is required for SemVer-compatible external CLI bindings",
+            {
+                "package": CLI_PACKAGE,
+                "cli_version": cli_version,
+                "core_version": core_version,
+                "read_version": read_version,
+                "path": str(binding_path),
+            },
+        )
     binding = _read_json(binding_path)
     impl = binding.get("implementation") if isinstance(binding, dict) else None
     tup = binding.get("tuple") if isinstance(binding, dict) else None
@@ -425,12 +526,13 @@ def resolve_cli() -> dict[str, Any]:
         _verify_bundled_manifest(cli_dir, cli_path, core_path, read_path)
     else:
         if cli_manifest.get("name") != CLI_PACKAGE or not isinstance(cli_version, str):
+            expected_range = _compat_range_label(MIN_COMPAT_CLI_VERSION)
             raise KdnaNativeError(
                 "KDNA_CLI_VERSION_MISMATCH",
-                f"{CLI_PACKAGE} must satisfy {_same_minor_range_label(MIN_COMPAT_CLI_VERSION)} (found {cli_manifest.get('name')!r} {cli_version!r})",
-                {"package": CLI_PACKAGE, "expected": _same_minor_range_label(MIN_COMPAT_CLI_VERSION), "found": cli_version, "path": str(cli_path)},
+                f"{CLI_PACKAGE} must satisfy {expected_range} (found {cli_manifest.get('name')!r} {cli_version!r})",
+                {"package": CLI_PACKAGE, "expected": expected_range, "found": cli_version, "path": str(cli_path)},
             )
-        if is_compatible_same_minor(cli_version, MIN_COMPAT_CLI_VERSION):
+        if is_compatible_semver(cli_version, MIN_COMPAT_CLI_VERSION):
             core_path, core_manifest = _find_package(cli_dir, CORE_PACKAGE, CORE_PACKAGE)
             core_version = _check_compatible_version(
                 core_manifest, CORE_PACKAGE, MIN_COMPAT_CORE_VERSION, core_path
@@ -439,7 +541,9 @@ def resolve_cli() -> dict[str, Any]:
             read_version = _check_compatible_version(
                 read_manifest, READ_PACKAGE, MIN_COMPAT_READ_VERSION, read_path
             )
-            _verify_public_contract_binding(cli_dir, cli_version, core_version, read_version)
+            _verify_public_contract_binding(
+                cli_dir, cli_version, core_version, read_version, require_present=True
+            )
             max_judgment_ids = None
         elif cli_version in _EXPLICIT_CLI_COMPANIONS:
             expected_core, expected_read, max_judgment_ids = _EXPLICIT_CLI_COMPANIONS[cli_version]
@@ -448,7 +552,7 @@ def resolve_cli() -> dict[str, Any]:
             read_path, read_manifest = _find_package(cli_dir, READ_PACKAGE, READ_PACKAGE)
             read_version = _check_version(read_manifest, READ_PACKAGE, expected_read, read_path)
         else:
-            expected_range = _same_minor_range_label(MIN_COMPAT_CLI_VERSION)
+            expected_range = _compat_range_label(MIN_COMPAT_CLI_VERSION)
             raise KdnaNativeError(
                 "KDNA_CLI_VERSION_MISMATCH",
                 f"{CLI_PACKAGE} must satisfy {expected_range} (found {cli_version!r})",
@@ -1033,6 +1137,7 @@ def project_read(payload: dict[str, Any], exit_code: int, stderr: str = "") -> d
         status = payload.get("status")
         overview_contract = payload.get("overview")
         compact_contract = payload.get("compact")
+        wire_contract = payload.get("wire")
         multi_asset_contract = payload.get("multi_asset")
         view_contract = payload.get("view_contract")
         view_name = payload.get("view")
@@ -1056,6 +1161,7 @@ def project_read(payload: dict[str, Any], exit_code: int, stderr: str = "") -> d
                     "status": status,
                     "asset": payload.get("asset"),
                     "artifact_digest": artifact_digest,
+                    "catalog_digest": payload.get("catalog_digest"),
                     "snapshot_id": payload.get("snapshot_id"),
                     "attested": attested,
                     "trust": payload.get("trust"),
@@ -1074,24 +1180,76 @@ def project_read(payload: dict[str, Any], exit_code: int, stderr: str = "") -> d
             if exit_code != 0:
                 result["error"] = "KDNA_READ_EXIT_CHANNEL_MISMATCH"
             return result
-        if isinstance(compact_contract, str) and compact_contract:
+        if isinstance(multi_asset_contract, str) and multi_asset_contract:
             ok = status in ("ready", "catalog_only") and exit_code == 0
+            if "overview" in multi_asset_contract:
+                multi_kind = "multi_overview"
+            elif "selection" in multi_asset_contract:
+                multi_kind = "multi_selection"
+            else:
+                multi_kind = "multi_catalog"
+            result.update(
+                {
+                    "ok": ok,
+                    "kind": multi_kind,
+                    "multi_asset": multi_asset_contract,
+                    "status": status,
+                    "asset_count": payload.get("asset_count"),
+                    "assets": payload.get("assets"),
+                    "payload": payload,
+                }
+            )
+            for opt_key in (
+                "wire",
+                "compact",
+                "catalog_digest",
+                "loaded_judgment_ids",
+                "judgments",
+                "declarations",
+                "truncation_diagnostic",
+                "truncated",
+                "omitted_fields",
+                "full_read_hint",
+            ):
+                if opt_key in payload:
+                    result[opt_key] = payload.get(opt_key)
+            if exit_code != 0:
+                result["error"] = "KDNA_READ_EXIT_CHANNEL_MISMATCH"
+            return result
+        if (isinstance(compact_contract, str) and compact_contract) or (
+            isinstance(wire_contract, str) and wire_contract
+        ):
+            ok = status in ("ready", "catalog_only") and exit_code == 0
+            asset_obj = payload.get("asset")
+            if asset_obj is None and isinstance(payload.get("asset_id"), str):
+                asset_obj = {
+                    "asset_id": payload.get("asset_id"),
+                    **(
+                        {"asset_version": payload.get("asset_version")}
+                        if isinstance(payload.get("asset_version"), str)
+                        else {}
+                    ),
+                }
             result.update(
                 {
                     "ok": ok,
                     "kind": "compact_view",
                     "compact": compact_contract,
+                    "wire": wire_contract,
+                    "catalog_digest": payload.get("catalog_digest"),
                     "view_contract": view_contract,
                     "view": view_name,
                     "status": status,
-                    "asset": payload.get("asset"),
+                    "asset": asset_obj,
                     "artifact_digest": artifact_digest,
                     "snapshot_id": payload.get("snapshot_id"),
                     "attested": attested,
                     "trust": payload.get("trust"),
+                    "trust_badge": payload.get("trust_badge"),
                     "judgments": payload.get("judgments"),
                     "related_judgments": payload.get("related_judgments"),
                     "relationships": payload.get("relationships"),
+                    "reasons": payload.get("reasons"),
                     "sections": payload.get("sections"),
                     "catalog": payload.get("catalog"),
                     "catalog_routing_summary": payload.get("catalog_routing_summary"),
@@ -1102,24 +1260,9 @@ def project_read(payload: dict[str, Any], exit_code: int, stderr: str = "") -> d
                     "declarations": payload.get("declarations"),
                     "deferred_summary": payload.get("deferred_summary"),
                     "truncation_diagnostic": payload.get("truncation_diagnostic"),
+                    "truncated": payload.get("truncated"),
+                    "omitted_fields": payload.get("omitted_fields"),
                     "budget": payload.get("budget"),
-                    "payload": payload,
-                }
-            )
-            if exit_code != 0:
-                result["error"] = "KDNA_READ_EXIT_CHANNEL_MISMATCH"
-            return result
-        if isinstance(multi_asset_contract, str) and multi_asset_contract:
-            ok = status in ("ready", "catalog_only") and exit_code == 0
-            multi_kind = "multi_overview" if "overview" in multi_asset_contract else "multi_catalog"
-            result.update(
-                {
-                    "ok": ok,
-                    "kind": multi_kind,
-                    "multi_asset": multi_asset_contract,
-                    "status": status,
-                    "asset_count": payload.get("asset_count"),
-                    "assets": payload.get("assets"),
                     "payload": payload,
                 }
             )
@@ -1302,6 +1445,9 @@ def read(
     compact: bool = False,
     budget_strategy: Optional[str] = None,
     allow_read: bool = True,
+    cache_stable: bool = False,
+    wire_dedup: bool = False,
+    max_brake_hops: Optional[int] = None,
     passphrase: Optional[str] = None,
     workspace: Optional[str] = None,
     timeout: int = DEFAULT_TIMEOUT,
@@ -1313,7 +1459,8 @@ def read(
     ``allow_read=False`` omits ``--allow-read`` for non-disclosing read-gate checks.
     Supports ``--mode overview`` (``kdna.read.overview/1.0.0``), ``--view body``,
     ``--compact`` (requires ``view="body"``), ``--budget-strategy strict|degrade``,
-    ``--expand-target <kind>:<id>``, ``--section``, and multi-asset ``--assets``.
+    ``--expand-target <kind>:<id>``, ``--section``, multi-asset ``--assets``, and
+    version-gated ``0.50.0+`` flags (``--cache-stable``, ``--wire-dedup``, ``--max-brake-hops``).
     """
     if assets is not None:
         if asset is not None:
@@ -1329,6 +1476,7 @@ def read(
             compact=compact,
             budget_strategy=budget_strategy,
             allow_read=allow_read,
+            cache_stable=cache_stable,
             passphrase=passphrase,
             workspace=workspace,
             timeout=timeout,
@@ -1355,6 +1503,15 @@ def read(
         }
     if not isinstance(budget, int) or isinstance(budget, bool) or budget <= 0:
         return {"ok": False, "error": "KDNA_READ_BUDGET_INVALID", "budget": budget}
+    if max_brake_hops is not None and (
+        not isinstance(max_brake_hops, int) or isinstance(max_brake_hops, bool) or max_brake_hops < 1
+    ):
+        return {
+            "ok": False,
+            "error": "KDNA_READ_MAX_BRAKE_HOPS_INVALID",
+            "message": "max_brake_hops must be a positive integer (>= 1)",
+            "max_brake_hops": max_brake_hops,
+        }
     binding = None
     try:
         section_args = _section_args(section)
@@ -1415,6 +1572,21 @@ def read(
             }
         selection_args = []
 
+    wants_050_flags = bool(cache_stable) or bool(wire_dedup) or max_brake_hops is not None
+    if wants_050_flags and binding is None:
+        try:
+            binding = resolve_cli()
+        except KdnaNativeError as exc:
+            return exc.as_dict()
+    extra_050_flags: list[str] = []
+    if wants_050_flags and binding is not None and cli_supports_050_flags(binding.get("cli_version")):
+        if cache_stable and (mode == "overview" or view == "body"):
+            extra_050_flags.append("--cache-stable")
+        if wire_dedup and mode != "overview" and view == "body":
+            extra_050_flags.append("--wire-dedup")
+        if max_brake_hops is not None and mode != "overview" and view == "body":
+            extra_050_flags += ["--max-brake-hops", str(max_brake_hops)]
+
     try:
         abs_asset = _abs(workspace, asset)
     except (ValueError, OSError) as exc:
@@ -1440,7 +1612,7 @@ def read(
                 argv.append("--compact")
             if expand_args:
                 argv += ["--format", "json"]
-        argv += [*expand_args, *section_args, *selection_args, *pw.flags]
+        argv += [*extra_050_flags, *expand_args, *section_args, *selection_args, *pw.flags]
         run = _run(
             argv,
             binding=binding,
@@ -1470,6 +1642,7 @@ def overview(
     budget: int = 32_000,
     budget_strategy: str = "degrade",
     allow_read: bool = True,
+    cache_stable: bool = False,
     passphrase: Optional[str] = None,
     workspace: Optional[str] = None,
     timeout: int = DEFAULT_TIMEOUT,
@@ -1482,6 +1655,7 @@ def overview(
         budget=budget,
         budget_strategy=budget_strategy,
         allow_read=allow_read,
+        cache_stable=cache_stable,
         passphrase=passphrase,
         workspace=workspace,
         timeout=timeout,
@@ -1526,6 +1700,7 @@ def read_assets(
     compact: bool = False,
     budget_strategy: Optional[str] = None,
     allow_read: bool = True,
+    cache_stable: bool = False,
     passphrase: Optional[str] = None,
     workspace: Optional[str] = None,
     timeout: int = DEFAULT_TIMEOUT,
@@ -1563,6 +1738,15 @@ def read_assets(
             abs_assets.append(_abs(workspace, item))
         except (ValueError, OSError) as exc:
             return {"ok": False, "error": "KDNA_PATH_INVALID", "message": str(exc)}
+    binding = None
+    extra_050_flags: list[str] = []
+    if cache_stable:
+        try:
+            binding = resolve_cli()
+        except KdnaNativeError as exc:
+            return exc.as_dict()
+        if cli_supports_050_flags(binding.get("cli_version")):
+            extra_050_flags.append("--cache-stable")
     with _PasswordTransport() as pw:
         try:
             pw.add(passphrase=passphrase, workspace=workspace)
@@ -1579,9 +1763,352 @@ def read_assets(
             argv.append("--allow-read")
         if compact and mode != "overview":
             argv.append("--compact")
+        argv.extend(extra_050_flags)
         argv.extend(pw.flags)
         run = _run(
             argv,
+            binding=binding,
+            extra_env=pw.extra_env or None,
+            pass_fds=pw.pass_fds,
+            timeout=timeout,
+            max_json_bytes=MAX_JSON_BYTES if max_json_bytes is None else max_json_bytes,
+        )
+    if run.get("ok") is not True:
+        return run
+    try:
+        payload = _parse_json(run["stdout"])
+    except KdnaNativeError as exc:
+        exc.detail.update(
+            {"exit_code": run["exit_code"], "stderr": run["stderr"], "versions": run.get("versions")}
+        )
+        return exc.as_dict()
+    projected = project_read(payload, run["exit_code"], run["stderr"])
+    if run.get("versions"):
+        projected["versions"] = run["versions"]
+    return projected
+
+
+def read_batch(
+    selections: list[dict[str, Any]],
+    *,
+    budget: int = 256_000,
+    view: str = "body",
+    compact: bool = True,
+    budget_strategy: Optional[str] = "degrade",
+    allow_read: bool = True,
+    cache_stable: bool = True,
+    wire_dedup: bool = True,
+    max_brake_hops: Optional[int] = None,
+    catalog_digest: Optional[str] = None,
+    passphrase: Optional[str] = None,
+    workspace: Optional[str] = None,
+    timeout: int = DEFAULT_TIMEOUT,
+    max_json_bytes: Optional[int] = None,
+) -> dict[str, Any]:
+    """Run ``kdna read <asset...> --batch-json -`` for multi-asset exact_selection on CLI ``>= 0.50.0``."""
+    if not isinstance(selections, list) or not selections:
+        return {
+            "ok": False,
+            "error": "KDNA_READ_SELECTION_INVALID",
+            "message": "selections must be a non-empty list of selection objects",
+        }
+    if view not in READ_VIEWS:
+        return {"ok": False, "error": "KDNA_READ_VIEW_INVALID", "view": view}
+    if view != "body":
+        return {
+            "ok": False,
+            "error": "KDNA_READ_BATCH_REQUIRES_BODY_VIEW",
+            "message": "--batch-json is only valid with view='body'",
+            "view": view,
+        }
+    if budget_strategy is not None and budget_strategy not in BUDGET_STRATEGIES:
+        return {
+            "ok": False,
+            "error": "KDNA_READ_BUDGET_STRATEGY_INVALID",
+            "budget_strategy": budget_strategy,
+        }
+    if not isinstance(budget, int) or isinstance(budget, bool) or budget <= 0:
+        return {"ok": False, "error": "KDNA_READ_BUDGET_INVALID", "budget": budget}
+    if max_brake_hops is not None and (
+        not isinstance(max_brake_hops, int) or isinstance(max_brake_hops, bool) or max_brake_hops < 1
+    ):
+        return {
+            "ok": False,
+            "error": "KDNA_READ_MAX_BRAKE_HOPS_INVALID",
+            "message": "max_brake_hops must be a positive integer (>= 1)",
+            "max_brake_hops": max_brake_hops,
+        }
+
+    unique_assets: list[str] = []
+    seen_assets: set[str] = set()
+    raw_candidates: dict[str, Path] = {}
+    staged_entries: list[tuple[str, dict[str, Any]]] = []
+    for item in selections:
+        if not isinstance(item, dict):
+            return {
+                "ok": False,
+                "error": "KDNA_READ_SELECTION_INVALID",
+                "message": "each entry in selections must be an object",
+            }
+        raw_asset = item.get("asset")
+        if not isinstance(raw_asset, str) or not raw_asset.strip() or "\x00" in raw_asset:
+            return {
+                "ok": False,
+                "error": "KDNA_PATH_INVALID",
+                "message": "each selection requires a non-empty asset path",
+            }
+        if workspace is not None and (not isinstance(workspace, str) or "\x00" in workspace):
+            return {
+                "ok": False,
+                "error": "KDNA_PATH_INVALID",
+                "message": "workspace must be a valid string without NUL bytes",
+            }
+        candidate = Path(raw_asset).expanduser()
+        if not candidate.is_absolute():
+            anchor_root = Path(workspace).expanduser() if workspace else Path.cwd()
+            if not anchor_root.is_absolute():
+                anchor_root = Path.cwd() / anchor_root
+            candidate = anchor_root / candidate
+        walk = Path(candidate.anchor) if candidate.anchor else Path("/")
+        for part in candidate.parts[1:] if candidate.anchor else candidate.parts:
+            walk = walk / part
+            try:
+                st_walk = os.lstat(walk)
+            except FileNotFoundError:
+                break
+            except OSError as exc:
+                return {"ok": False, "error": "KDNA_PATH_INVALID", "message": str(exc)}
+            if stat.S_ISLNK(st_walk.st_mode):
+                walk_str = str(walk)
+                if sys.platform == "darwin" and walk_str in _DARWIN_SYSTEM_SYMLINKS:
+                    try:
+                        if os.readlink(walk_str) == _DARWIN_SYSTEM_SYMLINKS[walk_str]:
+                            continue
+                    except OSError:
+                        pass
+                return {
+                    "ok": False,
+                    "error": "KDNA_PATH_SYMLINK_REFUSED",
+                    "message": f"Refusing symlink asset path in batch read: {raw_asset}",
+                    "path": walk_str,
+                }
+        try:
+            st_leaf = os.lstat(candidate)
+        except FileNotFoundError:
+            st_leaf = None
+        except OSError as exc:
+            return {"ok": False, "error": "KDNA_PATH_INVALID", "message": str(exc)}
+        if st_leaf is not None:
+            if stat.S_ISLNK(st_leaf.st_mode):
+                return {
+                    "ok": False,
+                    "error": "KDNA_PATH_SYMLINK_REFUSED",
+                    "message": f"Refusing symlink asset path in batch read: {raw_asset}",
+                    "path": str(candidate),
+                }
+            if not stat.S_ISREG(st_leaf.st_mode):
+                return {
+                    "ok": False,
+                    "error": "KDNA_PATH_INVALID",
+                    "message": f"Asset path must be a regular file: {raw_asset}",
+                    "path": str(candidate),
+                }
+            if st_leaf.st_size > MAX_ASSET_FILE_BYTES:
+                return {
+                    "ok": False,
+                    "error": "KDNA_ASSET_TOO_LARGE",
+                    "message": (
+                        f"Asset file exceeds {MAX_ASSET_FILE_BYTES} byte (16 MiB) ceiling "
+                        f"({st_leaf.st_size} bytes)."
+                    ),
+                    "size_bytes": st_leaf.st_size,
+                    "limit_bytes": MAX_ASSET_FILE_BYTES,
+                    "path": str(candidate),
+                }
+        if candidate.suffix.lower() != ".kdna":
+            return {
+                "ok": False,
+                "error": "KDNA_PATH_INVALID",
+                "message": f"Asset path must have a .kdna extension: {raw_asset}",
+                "path": str(candidate),
+            }
+        try:
+            abs_asset = str(candidate.resolve())
+        except OSError as exc:
+            return {"ok": False, "error": "KDNA_PATH_INVALID", "message": str(exc)}
+        if abs_asset not in seen_assets:
+            seen_assets.add(abs_asset)
+            unique_assets.append(abs_asset)
+            raw_candidates[abs_asset] = candidate
+
+        entry: dict[str, Any] = {}
+        if item.get("asset_id"):
+            entry["asset_id"] = str(item["asset_id"]).strip()
+        if item.get("asset_version"):
+            entry["asset_version"] = str(item["asset_version"]).strip()
+        if item.get("artifact_digest"):
+            entry["artifact_digest"] = str(item["artifact_digest"]).strip()
+
+        raw_jids = item.get("judgment_ids")
+        raw_section = item.get("section")
+        raw_all = bool(item.get("all", False))
+        if raw_all:
+            return {
+                "ok": False,
+                "error": "KDNA_READ_SELECTION_INVALID",
+                "message": "native --batch-json requires explicit judgment_ids or section (not all=True)",
+            }
+        if raw_jids is not None and raw_section is not None:
+            return {
+                "ok": False,
+                "error": "KDNA_ARGUMENT_CONFLICT",
+                "message": "each batch selection must specify either judgment_ids or section, not both",
+            }
+        if raw_section is not None:
+            try:
+                _section_args(raw_section)
+            except KdnaNativeError as exc:
+                return exc.as_dict()
+            entry["section"] = str(raw_section).strip()
+        if raw_jids is not None:
+            if (
+                not isinstance(raw_jids, list)
+                or not raw_jids
+                or any(
+                    not isinstance(j, str) or not j.strip() or "," in j or "\x00" in j
+                    for j in raw_jids
+                )
+            ):
+                return {
+                    "ok": False,
+                    "error": "KDNA_READ_SELECTION_INVALID",
+                    "message": "selection.judgment_ids must be a list of non-empty strings",
+                }
+            cleaned_jids = [j.strip() for j in raw_jids]
+            if len(set(cleaned_jids)) != len(cleaned_jids):
+                return {
+                    "ok": False,
+                    "error": "KDNA_READ_SELECTION_INVALID",
+                    "message": "selection.judgment_ids must not contain duplicates",
+                }
+            entry["judgment_ids"] = cleaned_jids
+        if "judgment_ids" not in entry and "section" not in entry:
+            return {
+                "ok": False,
+                "error": "KDNA_SELECTION_REQUIRED",
+                "message": "each batch selection must specify judgment_ids or section",
+            }
+        staged_entries.append((abs_asset, entry))
+
+    digest_cache: dict[str, str] = {}
+    cli_selections: list[dict[str, Any]] = []
+    for abs_asset, entry in staged_entries:
+        if len(unique_assets) > 1 and "artifact_digest" not in entry:
+            if abs_asset not in digest_cache:
+                candidate_path = raw_candidates[abs_asset]
+                try:
+                    st = os.lstat(candidate_path)
+                except OSError as exc:
+                    return {
+                        "ok": False,
+                        "error": "KDNA_PATH_INVALID",
+                        "message": f"Asset file is missing or unreadable: {exc}",
+                        "path": str(candidate_path),
+                    }
+                if stat.S_ISLNK(st.st_mode):
+                    return {
+                        "ok": False,
+                        "error": "KDNA_PATH_SYMLINK_REFUSED",
+                        "message": f"Refusing symlink asset path in batch read: {candidate_path}",
+                        "path": str(candidate_path),
+                    }
+                if not stat.S_ISREG(st.st_mode):
+                    return {
+                        "ok": False,
+                        "error": "KDNA_PATH_INVALID",
+                        "message": f"Asset path must be a regular file: {candidate_path}",
+                        "path": str(candidate_path),
+                    }
+                if st.st_size > MAX_ASSET_FILE_BYTES:
+                    return {
+                        "ok": False,
+                        "error": "KDNA_ASSET_TOO_LARGE",
+                        "message": (
+                            f"Asset file exceeds {MAX_ASSET_FILE_BYTES} byte (16 MiB) ceiling "
+                            f"({st.st_size} bytes)."
+                        ),
+                        "size_bytes": st.st_size,
+                        "limit_bytes": MAX_ASSET_FILE_BYTES,
+                        "path": str(candidate_path),
+                    }
+                try:
+                    digest_cache[abs_asset] = _file_sha256(
+                        candidate_path,
+                        max_bytes=MAX_ASSET_FILE_BYTES,
+                        nofollow=True,
+                    )
+                except KdnaNativeError as exc:
+                    return exc.as_dict()
+                except OSError as exc:
+                    return {
+                        "ok": False,
+                        "error": "KDNA_PATH_INVALID",
+                        "message": f"Unable to hash asset file: {exc}",
+                        "path": str(candidate_path),
+                    }
+            entry["artifact_digest"] = digest_cache[abs_asset]
+        cli_selections.append(entry)
+
+    try:
+        binding = resolve_cli()
+    except KdnaNativeError as exc:
+        return exc.as_dict()
+    if not cli_supports_050_flags(binding.get("cli_version")):
+        return {
+            "ok": False,
+            "error": "KDNA_BATCH_READ_UNSUPPORTED",
+            "message": "native --batch-json requires @aikdna/kdna-cli >= 0.50.0",
+            "cli_version": binding.get("cli_version"),
+        }
+
+    batch_payload: dict[str, Any] = {"selections": cli_selections}
+    if isinstance(catalog_digest, str) and catalog_digest.strip():
+        batch_payload["catalog_digest"] = catalog_digest.strip()
+    batch_stdin = json.dumps(batch_payload, ensure_ascii=False, separators=(",", ":"))
+
+    with _PasswordTransport() as pw:
+        try:
+            pw.add(passphrase=passphrase, workspace=workspace)
+        except KdnaNativeError as exc:
+            return exc.as_dict()
+        argv = [
+            "read",
+            *unique_assets,
+            "--batch-json",
+            "-",
+            "--mode",
+            "exact_selection",
+            "--budget",
+            str(budget),
+        ]
+        if budget_strategy is not None:
+            argv += ["--budget-strategy", budget_strategy]
+        if allow_read:
+            argv.append("--allow-read")
+        argv += ["--view", view]
+        if compact:
+            argv.append("--compact")
+        if cache_stable:
+            argv.append("--cache-stable")
+        if wire_dedup:
+            argv.append("--wire-dedup")
+        if max_brake_hops is not None:
+            argv += ["--max-brake-hops", str(max_brake_hops)]
+        argv.extend(pw.flags)
+        run = _run(
+            argv,
+            binding=binding,
+            stdin_text=batch_stdin,
             extra_env=pw.extra_env or None,
             pass_fds=pw.pass_fds,
             timeout=timeout,
@@ -1625,7 +2152,7 @@ def render_exact_read_human(envelope: dict[str, Any]) -> Optional[str]:
     """Format an existing exact read with the pinned CLI renderer, without reopening the asset."""
     try:
         binding = resolve_cli()
-        if not is_compatible_same_minor(binding["cli_version"], CLI_VERSION):
+        if not is_compatible_semver(binding["cli_version"], CLI_VERSION):
             return None
         proc = subprocess.run(
             [binding["node"], "-e", _RENDER_READ_BODY, binding["js"]],

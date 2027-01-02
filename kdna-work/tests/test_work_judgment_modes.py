@@ -264,7 +264,9 @@ def test_auto_mode_discovers_and_loads_confirmed_judgment_via_tool(tmp_path, mon
                 "judgment_selection": "auto",
             })
             frames = drain(ws)
-        sys_msg = str(provider.inputs[0][0]["content"])
+        sys_msg = "\n\n".join(str(m["content"]) for m in provider.inputs[0] if m.get("role") == "system")
+        # System Block #1 stays static (no per-turn discovery); Block #2 carries auto discovery.
+        assert "<kdna-auto-discovery>" not in str(provider.inputs[0][0]["content"])
         # Auto discovery includes the confirmed asset relevant to this request.
         assert "<kdna-auto-discovery>" in sys_msg
         assert "writing.style@1.0.0" in sys_msg
@@ -325,7 +327,8 @@ def test_custom_multi_asset_binds_and_verifies_multiple_assets(tmp_path, monkeyp
                 "judgment_selection": multi_selection,
             })
             frames = drain(ws)
-        sys_msg = str(provider.inputs[0][0]["content"])
+        sys_msg = "\n\n".join(str(m["content"]) for m in provider.inputs[0] if m.get("role") == "system")
+        assert "<task-judgment-context>" not in str(provider.inputs[0][0]["content"])
         assert "Core judgment rule from 极简沟通写作原则 (j-writing-1)" in sys_msg
         assert "Core judgment rule from 代码架构评审准则 (j-code-1)" in sys_msg
         assert "<kdna-auto-discovery>" not in sys_msg
@@ -717,7 +720,8 @@ def test_real_060_custom_multi_asset_and_pure_llm_modes(
             })
             frames_multi = drain(ws)
 
-        sys_multi = str(provider.inputs[0][0]["content"])
+        sys_multi = "\n\n".join(str(m["content"]) for m in provider.inputs[0] if m.get("role") == "system")
+        assert "「活人感写作」判断系统" not in str(provider.inputs[0][0]["content"])
         assert "「活人感写作」判断系统" in sys_multi
         assert "「代码审查」判断系统" in sys_multi
         assert "<kdna-auto-discovery>" not in sys_multi
@@ -1066,7 +1070,8 @@ def test_auto_mode_preturn_fastpath_preloads_match_and_bypasses_casual(tmp_path,
             assert [a["asset_id"] for a in t2_end["read_trace"]["assets"]] == ["writing.style"]
             assert t2_end["read_trace"]["assets"][0]["cited_judgment_ids"] == ["j-writing-1"]
 
-            sys2 = str(provider.inputs[1][0]["content"])
+            sys2 = "\n\n".join(str(m["content"]) for m in provider.inputs[1] if m.get("role") == "system")
+            assert "<kdna-auto-discovery>" not in str(provider.inputs[1][0]["content"])
             assert "<kdna-auto-discovery>" in sys2
             assert "<task-judgment-context>" in sys2
             assert "极简沟通写作原则" in sys2
@@ -1136,7 +1141,8 @@ def test_super_assistant_reconnected_to_memory_and_work_kdna(tmp_path, monkeypat
         assert t_end["status"] == "completed"
         assert t_end["read_trace"]["mode"] == "custom"
         assert t_end["read_trace"]["assets"][0]["asset_id"] == "writing.style"
-        sys_msg = str(provider.inputs[0][0]["content"])
+        sys_msg = "\n\n".join(str(m["content"]) for m in provider.inputs[0] if m.get("role") == "system")
+        assert "极简沟通写作原则" not in str(provider.inputs[0][0]["content"])
         assert "极简沟通写作原则" in sys_msg
         assert "not yet connected" not in sys_msg.lower()
     finally:
@@ -1270,7 +1276,8 @@ def test_builtin_whitepaper_selectable_deduped_and_consumable_in_custom_and_auto
             f2 = drain(ws)
             assert any(f["type"] == "turn_end" and f["data"]["status"] == "completed" for f in f2)
 
-        sys_custom = str(provider.inputs[0][0]["content"])
+        sys_custom = "\n\n".join(str(m["content"]) for m in provider.inputs[0] if m.get("role") == "system")
+        assert "<task-judgment-context>" not in str(provider.inputs[0][0]["content"])
         assert "<task-judgment-context>" in sys_custom
         assert "asset:kdna-whitepaper" in sys_custom
 

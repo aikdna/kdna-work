@@ -1052,6 +1052,7 @@ class TurnEngine:
         self._initial_directory_base_instructions = instructions
         self._directory_base_instructions = instructions
         self.work_base_instructions = instructions
+        self._work_judgment_system_block: str = ""
         self._work_review_judgment = ""
         self._work_review_boundaries: tuple[dict[str, Any], ...] = ()
         self._work_judgment_mode: Optional[str] = None
@@ -1336,6 +1337,7 @@ class TurnEngine:
         self._initial_directory_base_instructions = self.work_base_instructions
         self._directory_base_instructions = self.work_base_instructions
         self._current_instructions = self.work_base_instructions
+        self._work_judgment_system_block = ""
         self._last_outbound_messages = None
         self._work_review_boundaries = ()
         self.kdna_active = None
@@ -2191,10 +2193,12 @@ class TurnEngine:
                 incoming_bounds = tuple(loaded_context.get("review_boundaries") or ())
                 if incoming_bounds:
                     self._work_review_boundaries = tuple([*self._work_review_boundaries, *incoming_bounds])
-            if _WORK_ARTIFACT_REVIEW not in (self._directory_base_instructions or ""):
-                self._directory_base_instructions = f"{self._directory_base_instructions}\n\n{_WORK_ARTIFACT_REVIEW}"
-                self._current_instructions = self._directory_base_instructions
-                self._refresh_tool_directory(force=True)
+            if _WORK_ARTIFACT_REVIEW not in (self._work_judgment_system_block or ""):
+                self._work_judgment_system_block = (
+                    f"{self._work_judgment_system_block}\n\n{_WORK_ARTIFACT_REVIEW}"
+                    if self._work_judgment_system_block
+                    else _WORK_ARTIFACT_REVIEW
+                )
         if block:
             self.has_preloaded_private_context = True
 
@@ -2229,6 +2233,7 @@ class TurnEngine:
             conversation_binding,
         )
 
+        self._work_judgment_system_block = ""
         self._work_review_judgment = ""
         self._work_review_boundaries = ()
         self._work_judgment_mode = None
@@ -2360,22 +2365,32 @@ class TurnEngine:
             }
         if context.get("preloaded_dirty"):
             self._work_judgment_dirty = True
-        block = context["block"]
-        self._directory_base_instructions = (f"{self.work_base_instructions}\n\n{block}"
-                                             if block else self.work_base_instructions)
+        block = str(context.get("block") or "").strip()
+        # Keep System Block #1 (`_directory_base_instructions` / `_current_instructions`)
+        # static across mid-session `.kdna` asset switches so prompt-caching prefixes on
+        # Block #1 remain intact. Store the `.kdna` catalog/guidance block and artifact-review
+        # guidance in System Block #2 (`_work_judgment_system_block`).
+        if self._directory_base_instructions != self.work_base_instructions:
+            self._directory_base_instructions = self.work_base_instructions
+            self._current_instructions = self._directory_base_instructions
+            self._refresh_tool_directory(force=True)
+        judgment_block = block
         if block and self._work_artifact_review_enabled() and mode == MODE_SELECTED:
             self._work_review_boundaries = context.get("review_boundaries", ())
             if not context["meta"].get("protected"):
                 self._work_review_judgment = block
-            self._directory_base_instructions += "\n\n" + _WORK_ARTIFACT_REVIEW
+            judgment_block = f"{judgment_block}\n\n{_WORK_ARTIFACT_REVIEW}"
         elif mode == MODE_AUTO:
             loaded_block = str(context.get("loaded_block") or "").strip()
             if loaded_block and self._work_artifact_review_enabled():
                 self._work_review_judgment = loaded_block
                 self._work_review_boundaries = context.get("review_boundaries", ())
-                self._directory_base_instructions += "\n\n" + _WORK_ARTIFACT_REVIEW
-        self._current_instructions = self._directory_base_instructions
-        self._refresh_tool_directory(force=True)
+                judgment_block = (
+                    f"{judgment_block}\n\n{_WORK_ARTIFACT_REVIEW}"
+                    if judgment_block
+                    else _WORK_ARTIFACT_REVIEW
+                )
+        self._work_judgment_system_block = judgment_block
         if mode == MODE_SELECTED:
             self.kdna_active = context["meta"] if block else None
         elif mode == MODE_AUTO:
@@ -4061,6 +4076,11 @@ class TurnEngine:
             head = None
         if head is not None:
             overhead += _compaction.estimate_tokens([head])
+        work_judgment_block = getattr(self, "_work_judgment_system_block", "") or ""
+        if work_judgment_block:
+            overhead += _compaction.estimate_tokens(
+                [{"role": "system", "content": work_judgment_block}]
+            )
         return overhead
 
     def _compaction_due(self) -> bool:
@@ -8344,6 +8364,13 @@ class TurnEngine:
                     {"role": "system", "content": self._current_instructions},
                     *source_messages,
                 ]
+        work_judgment_block = getattr(self, "_work_judgment_system_block", "") or ""
+        if work_judgment_block:
+            block2 = {"role": "system", "content": work_judgment_block}
+            if source_messages and source_messages[0].get("role") == "system":
+                source_messages = [source_messages[0], block2, *source_messages[1:]]
+            else:
+                source_messages = [block2, *source_messages]
         # Clear old requests' tool payloads only. All evidence within the active
         # user request survives until normal token-threshold compaction handles it.
         if self._work_judgment_mode is not None:

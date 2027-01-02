@@ -321,4 +321,4 @@ def test_the_tool_pool_is_untouched(tmp_path, monkeypatch):
 
     mgr, engine = _engine(tmp_path, monkeypatch, flag=False,
                           approver=ScriptedApprover(), steps=_turns())
-    assert len(engine.registry.schemas()) == 100
+    assert len(engine.registry.schemas()) == 101

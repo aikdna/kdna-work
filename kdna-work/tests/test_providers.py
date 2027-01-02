@@ -526,3 +526,24 @@ def test_complete_picks_up_reasoning_content():
     provider = OpenAIProvider(client=_FakeClient(SimpleNamespace(choices=[choice])))
     turn = provider.complete(model="deepseek-v4-pro", messages=[{"role": "user", "content": "x"}])
     assert turn.text == "Answer" and turn.reasoning == "deep thought"
+
+
+def test_complete_merges_consecutive_leading_system_messages():
+    """P0-4: Two leading plain-text system messages collapse to one merged system
+    message on OpenAI-compatible Chat Completions wire (no double system role)."""
+    client = _FakeClient(_response(content="ok"))
+    provider = OpenAIProvider(client=client)
+    messages = [
+        {"role": "system", "content": "BASE"},
+        {"role": "system", "content": "WORK"},
+        {"role": "user", "content": "hi"},
+    ]
+    turn = provider.complete(model="gpt-4o", messages=messages)
+    assert turn.text == "ok"
+    sent = client.chat.completions.calls[0]["messages"]
+    assert sent == [
+        {"role": "system", "content": "BASE\n\nWORK"},
+        {"role": "user", "content": "hi"},
+    ]
+    # Caller's original list is never mutated.
+    assert len(messages) == 3 and messages[0]["content"] == "BASE"

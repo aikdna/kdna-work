@@ -846,6 +846,20 @@ def test_kdna_unpack_0471_and_retired_studio_removal(
         json.dumps({"name": kdna_native.READ_PACKAGE, "version": kdna_native.READ_VERSION}),
         encoding="utf-8",
     )
+    (node_modules / "kdna-cli" / "public-contract-binding.json").write_text(
+        json.dumps(
+            {
+                "implementation": {"name": kdna_native.CLI_PACKAGE, "version": kdna_native.CLI_VERSION},
+                "tuple": {
+                    "container": kdna_native.REQUIRED_CONTAINER_VERSION,
+                    "read": kdna_native.REQUIRED_READ_CONTRACT,
+                },
+                "accepted_core": {"name": kdna_native.CORE_PACKAGE, "version": kdna_native.CORE_VERSION},
+                "accepted_read": {"name": kdna_native.READ_PACKAGE, "version": kdna_native.READ_VERSION},
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setenv(kdna_native.ENV_CLI_JS, str(cli_src / "cli.js"))
 
     tools = {t.__name__: t for t in kdna_tools_mod.kdna_tools(workspace=str(ws))}

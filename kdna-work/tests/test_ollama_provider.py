@@ -342,3 +342,23 @@ def test_work_uses_the_target_models_context_override_without_allocating_the_who
     assert alternate["model"] == "qwen3:1.7b"
     assert 2_048 < alternate["options"]["num_ctx"] < 8_192
     assert alternate["options"]["num_predict"] == 1600
+
+
+def test_ollama_merges_consecutive_leading_system_messages(fake_server):
+    """P0-4: Ollama /api/chat merges consecutive leading system messages into one so
+    template `{{- if .System }}` never drops System Block #2 (.kdna guidance)."""
+    provider = OllamaProvider(base_url=fake_server)
+    messages = [
+        {"role": "system", "content": "BASE"},
+        {"role": "system", "content": "WORK"},
+        {"role": "user", "content": "hi"},
+    ]
+    turn = provider.complete(model="qwen3:0.6b", messages=messages)
+    assert turn.text is not None
+    sent_messages = REQUESTS[-1]["body"]["messages"]
+    assert sent_messages == [
+        {"role": "system", "content": "BASE\n\nWORK"},
+        {"role": "user", "content": "hi"},
+    ]
+    # Caller's input list is untouched.
+    assert len(messages) == 3 and messages[1]["content"] == "WORK"

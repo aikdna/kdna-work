@@ -147,6 +147,10 @@ _CATALOG_SCHEMA = {
                     "type": "boolean",
                     "description": "Request compact projection carrying `when` cues and brake flags (default true).",
                 },
+                "cache_stable": {
+                    "type": "boolean",
+                    "description": "Request byte-stable cache-pure output on CLI >= 0.50.0 (default true).",
+                },
                 "password_env": {
                     "type": "string",
                     "description": "Optional environment variable name holding the unlock passphrase (never the passphrase itself).",
@@ -157,15 +161,99 @@ _CATALOG_SCHEMA = {
     },
 }
 
+_READ_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "kdna_read",
+        "description": (
+            "Canonical selective reader for Container 0.6.0 .kdna judgment assets via the official "
+            "native Read contract. Supports single-asset reads (`asset` with `judgment_ids`, `section`, "
+            "or bounded `all=True` for <=25 judgments and <=32 KiB) as well as multi-asset batch reads "
+            "(`selections` list). Preserves mandatory brake closures (`conflict`/`qualify`), `boundaries`, "
+            "`exceptions`, `misuse`, and reasons. Emits cache-stable, wire-deduplicated output on "
+            "@aikdna/kdna-cli >= 0.50.0 while gracefully degrading on 0.49.x runtimes. Never places "
+            "passphrases in argv; pass `password_env` for encrypted assets. Read-only."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "asset": {
+                    "type": "string",
+                    "description": "Path to a single .kdna file (mutually exclusive with `selections`).",
+                },
+                "judgment_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Explicit judgment IDs selected from `kdna_catalog`.",
+                },
+                "section": {
+                    "type": "string",
+                    "description": "Optional section ID or section number to read all judgments in that section.",
+                },
+                "all": {
+                    "type": "boolean",
+                    "description": "Read all judgments in a single call for small assets (<=25 judgments and <=32 KiB).",
+                },
+                "selections": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "asset": {"type": "string", "description": "Path to the .kdna file."},
+                            "judgment_ids": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "Explicit judgment IDs to read from this asset.",
+                            },
+                            "section": {
+                                "type": "string",
+                                "description": "Optional section ID/number to read from this asset.",
+                            },
+                            "all": {
+                                "type": "boolean",
+                                "description": "Bounded read-all for small assets (<=25 judgments, <=32 KiB).",
+                            },
+                        },
+                        "required": ["asset"],
+                    },
+                    "description": "Multi-asset batch selections list (mutually exclusive with `asset`).",
+                },
+                "wire_dedup": {
+                    "type": "boolean",
+                    "description": "Flatten lossless boilerplate fields on CLI >= 0.50.0 (default true).",
+                },
+                "cache_stable": {
+                    "type": "boolean",
+                    "description": "Request byte-stable cache-pure output on CLI >= 0.50.0 (default true).",
+                },
+                "max_brake_hops": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Optional positive integer (>= 1) ceiling on brake-closure expansion hops (forwarded on CLI >= 0.50.0).",
+                },
+                "compact": {
+                    "type": "boolean",
+                    "description": "Use compact projection while keeping Tier-0 safety brakes intact (default true).",
+                },
+                "password_env": {
+                    "type": "string",
+                    "description": "Optional environment variable name holding the unlock passphrase (never the passphrase itself).",
+                },
+            },
+        },
+    },
+}
+
 _EXACT_SELECTION_SCHEMA = {
     "type": "function",
     "function": {
         "name": "kdna_exact_selection",
         "description": (
-            "Selectively read specific judgment IDs (or bounded `all=True` for <=25 judgments and <=32 KiB) "
-            "from a Container 0.6.0 .kdna asset via the official native Read contract. Preserves mandatory "
-            "brake closures (`conflict`/`qualify`), `boundaries`, `exceptions`, and `misuse`. Never places "
-            "passphrases in argv; pass `password_env` for encrypted assets. Read-only."
+            "Backward-compatible alias for `kdna_read`: selectively read specific judgment IDs "
+            "(or bounded `all=True` for <=25 judgments and <=32 KiB) from a Container 0.6.0 .kdna asset "
+            "via the official native Read contract. Preserves mandatory brake closures (`conflict`/`qualify`), "
+            "`boundaries`, `exceptions`, and `misuse`. Never places passphrases in argv; pass `password_env` "
+            "for encrypted assets. Read-only."
         ),
         "parameters": {
             "type": "object",
@@ -429,6 +517,7 @@ def kdna_tools(workspace: Optional[str] = None) -> list:
         asset: str,
         view: str = "catalog",
         compact: bool = True,
+        cache_stable: bool = True,
         password_env: Optional[str] = None,
     ) -> dict[str, Any]:
         passphrase, err = _env_passphrase(password_env)
@@ -440,6 +529,7 @@ def kdna_tools(workspace: Optional[str] = None) -> list:
                 budget=32_000,
                 budget_strategy="degrade",
                 allow_read=True,
+                cache_stable=bool(cache_stable),
                 passphrase=passphrase,
                 workspace=ws,
             )
@@ -450,20 +540,53 @@ def kdna_tools(workspace: Optional[str] = None) -> list:
             view="body" if compact else "raw",
             compact=bool(compact),
             allow_read=True,
+            cache_stable=bool(cache_stable),
             passphrase=passphrase,
             workspace=ws,
         )
 
-    def kdna_exact_selection(
+    def _read_single_asset(
         asset: str,
+        *,
         judgment_ids: Optional[list[str]] = None,
-        all: bool = False,
+        section: Optional[str] = None,
+        all_judgments: bool = False,
+        wire_dedup: bool = True,
+        cache_stable: bool = True,
+        max_brake_hops: Optional[int] = None,
         compact: bool = True,
-        password_env: Optional[str] = None,
+        passphrase: Optional[str] = None,
     ) -> dict[str, Any]:
-        passphrase, err = _env_passphrase(password_env)
-        if err is not None:
-            return err
+        section_clean = section.strip() if isinstance(section, str) and section.strip() else None
+        if section is not None and section_clean is None:
+            return {
+                "ok": False,
+                "error": "KDNA_READ_SECTION_INVALID",
+                "message": "section must be a non-empty section id or number.",
+            }
+        if section_clean is not None:
+            if judgment_ids or all_judgments:
+                return {
+                    "ok": False,
+                    "error": "KDNA_ARGUMENT_CONFLICT",
+                    "message": "section cannot be combined with judgment_ids or all=True.",
+                }
+            return _native.read(
+                asset,
+                mode="exact_selection",
+                section=section_clean,
+                budget=256_000,
+                view="body" if compact else "raw",
+                compact=bool(compact),
+                budget_strategy="degrade" if compact else None,
+                allow_read=True,
+                cache_stable=bool(cache_stable),
+                wire_dedup=bool(wire_dedup),
+                max_brake_hops=max_brake_hops,
+                passphrase=passphrase,
+                workspace=ws,
+            )
+
         cat = _native.read(
             asset,
             mode="catalog",
@@ -484,7 +607,7 @@ def kdna_tools(workspace: Optional[str] = None) -> list:
             for r in cat_rows
             if isinstance(r, dict) and isinstance(r.get("judgment_id"), str) and r["judgment_id"]
         ]
-        if all:
+        if all_judgments:
             if len(all_ids) > 25:
                 return {
                     "ok": False,
@@ -498,7 +621,7 @@ def kdna_tools(workspace: Optional[str] = None) -> list:
                 return {
                     "ok": False,
                     "error": "KDNA_SELECTION_REQUIRED",
-                    "message": "Provide judgment_ids (from kdna_catalog) or set all=True for small assets (<=25 judgments, <=32 KiB).",
+                    "message": "Provide judgment_ids (from kdna_catalog), section, or set all=True for small assets (<=25 judgments, <=32 KiB).",
                 }
         res = _native.read(
             asset,
@@ -513,13 +636,22 @@ def kdna_tools(workspace: Optional[str] = None) -> list:
             compact=bool(compact),
             budget_strategy="degrade" if compact else None,
             allow_read=True,
+            cache_stable=bool(cache_stable),
+            wire_dedup=bool(wire_dedup),
+            max_brake_hops=max_brake_hops,
             passphrase=passphrase,
             workspace=ws,
         )
-        if all and res.get("ok") is True:
+        if all_judgments and res.get("ok") is True:
             import json as _json
 
-            payload_bytes = len(_json.dumps(res, ensure_ascii=False).encode("utf-8"))
+            if isinstance(res.get("payload"), dict):
+                measured = res["payload"]
+            elif isinstance(res.get("envelope"), dict):
+                measured = res["envelope"]
+            else:
+                measured = res
+            payload_bytes = len(_json.dumps(measured, ensure_ascii=False).encode("utf-8"))
             if payload_bytes > 32_768:
                 return {
                     "ok": False,
@@ -527,6 +659,136 @@ def kdna_tools(workspace: Optional[str] = None) -> list:
                     "message": f"Compact all=True payload is {payload_bytes} bytes (limit 32768); select specific judgment_ids.",
                 }
         return res
+
+    def kdna_read(
+        asset: Optional[str] = None,
+        judgment_ids: Optional[list[str]] = None,
+        section: Optional[str] = None,
+        all: bool = False,
+        selections: Optional[list[dict[str, Any]]] = None,
+        wire_dedup: bool = True,
+        cache_stable: bool = True,
+        max_brake_hops: Optional[int] = None,
+        compact: bool = True,
+        password_env: Optional[str] = None,
+    ) -> dict[str, Any]:
+        passphrase, err = _env_passphrase(password_env)
+        if err is not None:
+            return err
+        if max_brake_hops is not None and (
+            not isinstance(max_brake_hops, int) or isinstance(max_brake_hops, bool) or max_brake_hops < 1
+        ):
+            return {
+                "ok": False,
+                "error": "KDNA_READ_MAX_BRAKE_HOPS_INVALID",
+                "message": "max_brake_hops must be a positive integer (>= 1).",
+            }
+        if selections is not None and asset is not None:
+            return {
+                "ok": False,
+                "error": "KDNA_READ_ASSETS_CONFLICT",
+                "message": "Provide either `asset` (single-asset read) or `selections` (multi-asset batch read), not both.",
+            }
+        if selections is not None:
+            if not isinstance(selections, list) or not selections:
+                return {
+                    "ok": False,
+                    "error": "KDNA_READ_SELECTION_INVALID",
+                    "message": "selections must be a non-empty list of asset selection objects.",
+                }
+            binding, bind_err = _resolve_native_kdna_binding()
+            if bind_err is not None or binding is None:
+                return bind_err or {"ok": False, "error": "KDNA_CLI_UNAVAILABLE"}
+            if (
+                compact
+                and _native.cli_supports_050_flags(binding.get("cli_version"))
+                and not any(not isinstance(s, dict) or bool(s.get("all")) for s in selections)
+            ):
+                return _native.read_batch(
+                    selections,
+                    budget=256_000,
+                    view="body",
+                    compact=True,
+                    budget_strategy="degrade",
+                    allow_read=True,
+                    cache_stable=bool(cache_stable),
+                    wire_dedup=bool(wire_dedup),
+                    max_brake_hops=max_brake_hops,
+                    passphrase=passphrase,
+                    workspace=ws,
+                )
+            # Graceful fallback on CLI < 0.50.0 (e.g. bundled 0.49.2): execute each
+            # selection through single-asset read without emitting unsupported 0.50.0 flags.
+            batch_results: list[dict[str, Any]] = []
+            for entry in selections:
+                if not isinstance(entry, dict) or not isinstance(entry.get("asset"), str) or not entry["asset"].strip():
+                    return {
+                        "ok": False,
+                        "error": "KDNA_READ_SELECTION_INVALID",
+                        "message": "each entry in selections must be an object with a non-empty `asset` path.",
+                    }
+                sub = _read_single_asset(
+                    entry["asset"],
+                    judgment_ids=entry.get("judgment_ids"),
+                    section=entry.get("section"),
+                    all_judgments=bool(entry.get("all", False)),
+                    wire_dedup=bool(wire_dedup),
+                    cache_stable=bool(cache_stable),
+                    max_brake_hops=max_brake_hops,
+                    compact=bool(compact),
+                    passphrase=passphrase,
+                )
+                if sub.get("ok") is not True:
+                    return {
+                        "ok": False,
+                        "error": sub.get("error") or "KDNA_BATCH_READ_FAILED",
+                        "message": sub.get("message") or f"Failed reading asset {entry['asset']}",
+                        "failed_asset": entry["asset"],
+                        "failed_result": sub,
+                        "assets": batch_results,
+                    }
+                batch_results.append(sub)
+            return {
+                "ok": True,
+                "kind": "multi_selection",
+                "status": "ready",
+                "asset_count": len(batch_results),
+                "assets": batch_results,
+                "versions": _native.binding_versions(binding),
+            }
+
+        if not isinstance(asset, str) or not asset.strip():
+            return {
+                "ok": False,
+                "error": "KDNA_SELECTION_REQUIRED",
+                "message": "Provide `asset` or `selections`.",
+            }
+        return _read_single_asset(
+            asset,
+            judgment_ids=judgment_ids,
+            section=section,
+            all_judgments=bool(all),
+            wire_dedup=bool(wire_dedup),
+            cache_stable=bool(cache_stable),
+            max_brake_hops=max_brake_hops,
+            compact=bool(compact),
+            passphrase=passphrase,
+        )
+
+    def kdna_exact_selection(
+        asset: str,
+        judgment_ids: Optional[list[str]] = None,
+        all: bool = False,
+        compact: bool = True,
+        password_env: Optional[str] = None,
+    ) -> dict[str, Any]:
+        return kdna_read(
+            asset=asset,
+            judgment_ids=judgment_ids,
+            all=all,
+            compact=compact,
+            password_env=password_env,
+        )
 
     def kdna_diff(left: str, right: str, verbose: bool = False) -> dict[str, Any]:
         return _native.diff(left, right, verbose=bool(verbose), workspace=ws)
@@ -710,6 +972,7 @@ def kdna_tools(workspace: Optional[str] = None) -> list:
         _annotate(kdna_inspect, _INSPECT_SCHEMA, "kdna", "low", False, read_caps),
         _annotate(kdna_validate, _VALIDATE_SCHEMA, "kdna", "low", False, read_caps),
         _annotate(kdna_catalog, _CATALOG_SCHEMA, "kdna", "low", False, read_caps),
+        _annotate(kdna_read, _READ_SCHEMA, "kdna", "low", False, read_caps),
         _annotate(kdna_exact_selection, _EXACT_SELECTION_SCHEMA, "kdna", "low", False, read_caps),
         _annotate(kdna_diff, _DIFF_SCHEMA, "kdna", "low", False, read_caps),
         _annotate(kdna_review, _REVIEW_SCHEMA, "kdna", "low", False, read_caps),

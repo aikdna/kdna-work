@@ -235,10 +235,14 @@ def _user_blocks(content: Any) -> list[dict[str, Any]]:
 
 def convert_messages(
     messages: list[dict[str, Any]],
-) -> tuple[Optional[str], list[dict[str, Any]]]:
+) -> tuple[Optional[str | list[dict[str, Any]]], list[dict[str, Any]]]:
     """OpenAI-shaped history → (`system`, Anthropic `messages`).
 
-    Leading system messages become the `system` param. Consecutive same-role outputs are folded
+    Leading system messages become the `system` param: a single leading system
+    message stays a plain string, while multiple leading system messages are
+    preserved as separate text blocks so independent prompt-caching breakpoints
+    can isolate static host instructions (Block #1) from switchable `.kdna`
+    catalog/judgment guidance (Block #2). Consecutive same-role outputs are folded
     into one message — this is what collapses a run of `role:"tool"` results (one per parallel
     call) into the single user message Anthropic requires, with any steering user text after.
     """
@@ -317,7 +321,13 @@ def convert_messages(
             0, {"role": "user", "content": [{"type": "text", "text": "(continued)"}]}
         )
 
-    return ("\n\n".join(system_parts) or None), folded
+    if not system_parts:
+        system: Optional[str | list[dict[str, Any]]] = None
+    elif len(system_parts) == 1:
+        system = system_parts[0]
+    else:
+        system = [{"type": "text", "text": part} for part in system_parts]
+    return system, folded
 
 
 def convert_tools(tools: Optional[list[dict[str, Any]]]) -> list[dict[str, Any]]:
@@ -341,15 +351,18 @@ def convert_tools(tools: Optional[list[dict[str, Any]]]) -> list[dict[str, Any]]
 def _add_cache_breakpoints(kwargs: dict[str, Any]) -> None:
     """Opt the request into prompt caching (5-minute ephemeral, prefix-matched).
 
-    Two breakpoints, the standard agent-loop shape:
-    - last system block — caches tools + system together (tools render first);
-    - last content block of the final message — caches the whole conversation
+    Breakpoints stay strictly within Anthropic's 4-breakpoint limit:
+    - single system string → 1 breakpoint on the sole system block;
+    - multiple system blocks (e.g. Block #1 static host instructions + Block #2
+      `.kdna` judgment/catalog block) → independent breakpoints on each block
+      (capped at 3 system breakpoints so Block #1 + Block #2 + message tail = 3 <= 4);
+    - last content block of the final message → caches the whole conversation
       prefix, so each request re-reads the previous turns' cache and writes only
       the new tail (append-only history keeps the prefix byte-identical).
 
     Outbound-only: the canonical history never carries `cache_control` (the final
     message's blocks are freshly built by convert_messages — thinking replays sit
-    in earlier assistant turns — and the marked block is copied, not mutated).
+    in earlier assistant turns — and marked blocks are copied, not mutated).
     Prefixes under the model's cacheable minimum silently don't cache; reads bill
     ~0.1x and show up as `cache_read_input_tokens` (the metering's cache_read).
     """
@@ -357,6 +370,20 @@ def _add_cache_breakpoints(kwargs: dict[str, Any]) -> None:
     system = kwargs.get("system")
     if isinstance(system, str) and system:
         kwargs["system"] = [{"type": "text", "text": system, "cache_control": marker}]
+    elif isinstance(system, list) and system:
+        max_system_markers = 3
+        if len(system) <= max_system_markers:
+            marked_indices = set(range(len(system)))
+        else:
+            marked_indices = {0, 1, len(system) - 1}
+        kwargs["system"] = [
+            (
+                {**block, "cache_control": marker}
+                if idx in marked_indices and isinstance(block, dict)
+                else dict(block) if isinstance(block, dict) else block
+            )
+            for idx, block in enumerate(system)
+        ]
     messages = kwargs.get("messages") or []
     if messages:
         content = messages[-1].get("content")
