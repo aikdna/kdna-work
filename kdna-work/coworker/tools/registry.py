@@ -54,6 +54,9 @@ current_tool_cancellation: ContextVar[Optional[Callable[[], bool]]] = ContextVar
 current_tool_execution: ContextVar[Optional[tuple["ToolRegistry", "ToolSpec"]]] = ContextVar(
     "current_tool_execution", default=None
 )
+current_tool_output_sink: ContextVar[Optional[Callable[[str, str], None]]] = ContextVar(
+    "current_tool_output_sink", default=None
+)
 
 
 class ToolExecutionError(Exception):

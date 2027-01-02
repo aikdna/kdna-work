@@ -141,7 +141,7 @@ import { setComposerTextDraftOwner, WorkTextDraft } from "./composerTextDraft";
 import { WorkJudgmentControl } from "./components/WorkJudgmentControl";
 import { useKdnaJourneyPreview } from "./components/KdnaJourneyPreview";
 import { taskJudgmentErrorKey } from "./components/TaskJudgmentPicker";
-import { Markdown,ArtifactOpenContext } from "./components/Markdown";
+import { ArtifactOpenContext } from "./components/Markdown";
 import { SearchModal } from "./components/SearchModal";
 import {
   CommandPalette,
@@ -153,8 +153,19 @@ import { QuickCaptureModal, useQuickCaptureShortcut } from "./components/QuickCa
 import { ChatHistoryMemoryDrawer, type ChatDrawerTab } from "./components/ChatHistoryMemoryDrawer";
 import { createNote, createUnifiedMemory } from "./api/memoryNotes";
 import { FeedbackToJudgmentSheet } from "./components/FeedbackToJudgmentSheet";
-import { listTurnCheckpoints, type TurnCheckpoint } from "./api/turnCheckpoints";
+import {
+  listTurnCheckpoints,
+  type TurnCheckpoint,
+  type TurnCheckpointRewindResult,
+} from "./api/turnCheckpoints";
+import type { RestoreMode } from "./api/turnChanges";
 import type { AssetTaskRerunPayload } from "./api/kdnaFeedback";
+import {
+  HarnessLiveStreamSlot,
+  HarnessTranscriptHost,
+  useHarnessStreamStore,
+  type HarnessConversationContext,
+} from "./features/harness";
 import { SessionIntro } from "./components/SessionIntro";
 import { AssistantWelcome } from "./components/AssistantWelcome";
 import type { RailMode } from "./components/RailModeSwitch";
@@ -465,16 +476,12 @@ export function App() {
   const [items, setItems] = useState<Item[]>([]);
   const promptItemsRef = useRef(items);
   promptItemsRef.current = items;
-  const [streaming, setStreamingState] = useState("");
-  // Ref mirror of `streaming`: the WS handler closure is built once per socket and can't read
-  // fresh state — the interrupted/error flush below needs the live buffer at event time.
-  const streamingRef = useRef("");
+  const harnessStream = useHarnessStreamStore();
+  const streaming = harnessStream.text;
   const setStreaming = (value: string | ((s: string) => string)) => {
-    streamingRef.current = typeof value === "function" ? value(streamingRef.current) : value;
-    setStreamingState(streamingRef.current);
+    if (value === "") harnessStream.reset();
+    else harnessStream.setText(value);
   };
-  // Keep the streamed reasoning for the terminal message without repainting the running transcript.
-  const reasoningRef = useRef("");
   const [todo, setTodo] = useState<TodoItem[]>([]);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [sessionListOwner, setSessionListOwner] = useState<string | null>(null);
@@ -795,9 +802,11 @@ export function App() {
   // A short-lived highlight on the bubble that was just jumped to. The scroll alone leaves the
   // reader hunting for what moved; the flash says "here".
   const [flashItem, setFlashItem] = useState<number | null>(null);
+  const harnessJumpRef = useRef<((itemIndex: number) => boolean) | null>(null);
   const jumpToTurn = useCallback((itemIndex: number) => {
     const host = scrollRef.current;
     if (!host) return;
+    harnessJumpRef.current?.(itemIndex);
     const target = host.querySelector(`[data-item-index="${itemIndex}"]`);
     if (!target) return;
     // Offset from the scroll port's own top, not scrollIntoView: the transcript sits under the
@@ -1963,7 +1972,7 @@ export function App() {
   const reading = useConversationReading({
     account:draftOwner, sessionId:rawSurface==="employee"?memberReadingId:sessionId,
     visible:surface==="session"&&!railMaximized&&uiReady&&!bootFinale&&!booting,
-    scrollRef,items:managedMessageScope ? employeeDetail?.project.messages : items,streaming,
+    scrollRef,items:managedMessageScope ? employeeDetail?.project.messages : items,streaming:harnessStream.scrollSignal,
     ready:rawSurface==="employee" ? !!managedMessageScope || employeeHistoryReady : !activeOpeningHistory,
     explicitPosition:rawSurface==="employee"&&employeeRecordSelection?.account===draftOwner&&employeeRecordSelection?.projectId===projectSelection?.id
       &&employeeRecordSelection?.memberId===selectedEmployeeId?employeeRecordSelection?.key:undefined,
@@ -2588,11 +2597,10 @@ export function App() {
       // (owner-hit 2026-07-22). Promote it to a durable transcript item — the engine persists
       // the same text server-side, so the live view and a session reload now agree.
       const flushPartialStream = () => {
-        const partial = streamingRef.current;
-        const thinking = reasoningRef.current;
+        const partial = harnessStream.getText();
+        const thinking = harnessStream.getReasoning();
         if (!partial && !thinking) return;
-        setStreaming("");
-        reasoningRef.current = "";
+        harnessStream.reset();
         setItems((p) => [
           ...p,
           withTurnKdna({
@@ -2657,7 +2665,7 @@ export function App() {
             setRenderedConversation({owner:sessionRefreshOwner,sid:sessionId});
             setItems(restored);setUsage(applyCachedSessionLimits(sessionId, usageFromMessages(d.snapshot.messages)));setRunning(d.snapshot.running);
             reading.snapshotReady(draftOwner,sessionId);
-            setStreaming("");reasoningRef.current = "";setCompacting(false);
+            harnessStream.reset();setCompacting(false);
             const fromLatest = [...restored].reverse();
             const boundary = fromLatest.findIndex(item => item.kind === "connector" ||
               (item.kind === "user" && item.delivery !== "unconfirmed"));
@@ -2705,8 +2713,7 @@ export function App() {
           setWorkJudgmentSession(current => current?.sessionId === sessionId && current.owner === sessionRefreshOwner
             ? { ...current, started: true, receipt: d.work_judgment ?? current.receipt } : current);
           turnClock.start();
-          setStreaming("");
-          reasoningRef.current = "";
+          harnessStream.reset();
           setKdnaTurnNonce((n) => n + 1);
           // Per-turn attribution: the backend tells us exactly which judgment this
           // engine carries (injected at build time). The pulse must NOT fire on a
@@ -2754,16 +2761,24 @@ export function App() {
           }
           break;
         case "assistant_delta":
-          setStreaming((s) => s + (d.text || ""));
+          harnessStream.appendText(d.text || "");
           break;
         case "reasoning_delta":
-          reasoningRef.current += d.text || "";
+          harnessStream.appendReasoning(d.text || "");
+          break;
+        case "tool_output_delta":
+          harnessStream.appendToolOutput({
+            toolCallId: String(d.tool_call_id || ""),
+            name: String(d.name || ""),
+            stream: String(d.stream || "stdout"),
+            text: String(d.text || ""),
+          });
           break;
         case "assistant_message": {
           if (d.usage) setUsage((u) => addTurnUsage(u, d.usage));
           // The event's reasoning is authoritative (covers background-delivered turns);
           // the local buffer is the fallback for older servers.
-          const reasoning = d.reasoning || reasoningRef.current;
+          const reasoning = d.reasoning || harnessStream.getReasoning();
           if (d.text || reasoning) {
             const replyId = artifactReplyIdOf(d.artifact_reply_id);
             const linkedWrites = replyId ? linkedArtifactWritesOf(d.artifact_linked_writes) : [];
@@ -2805,8 +2820,7 @@ export function App() {
             turnClock.answer(answer);
             setItems((p) => [...p, answer]);
           }
-          setStreaming(""); // finalized into items (or empty tool-only turn)
-          reasoningRef.current = "";
+          harnessStream.reset(); // finalized into items (or empty tool-only turn)
           break;
         }
         case "tool_proposed":
@@ -3675,11 +3689,10 @@ export function App() {
     // start empty together, rather than temporarily borrowing the previous conversation.
     setItems([]); setUsage(emptyUsage()); setSessionInbox([]); setPromptError(null);
     setRenderedConversation(null); setHistoryOpen(false);
-    reasoningRef.current = ""; setCompacting(false);
+    harnessStream.reset(); setCompacting(false);
     turnKdnaRef.current=null; setTurnKdna(null); setKdnaPerTurnKnown(false);
     turnTiming.clear();
     setTodo([]);
-    setStreaming("");
     setRunning(false);
     setSpaceIsRepo(false); // a resumed workspace's git-ness was never confirmed here (D11)
     if (ag) setAgent(ag);
@@ -4721,6 +4734,88 @@ export function App() {
   const showAutoJudgmentTrace = !!autoJudgmentTrace && !workJudgment?.receipt;
   const currentStopInConversation = surface === "session" && (railHidden || !railMaximized) && running &&
     (!employeeSurface || (employeeSessionReady && !managedEmployee));
+  const handleTurnChangesRestored = (_result: TurnCheckpointRewindResult, mode: RestoreMode) => {
+    const access = accountAccess.current;
+    const ownsConversation = () => access.ready && accountAccess.current === access &&
+      railContext.current === railContextKey && currentSessionId.current === railSessionId &&
+      transcriptHistory.current.account === draftOwner;
+    // Navigation can reserve the new transcript before React renders its view.
+    const openingSession = transcriptHistory.current.sessionId;
+    if (!railSessionId || !ownsConversation() || (openingSession && openingSession !== railSessionId)) return;
+    setBrowserRefreshKey((k) => k + 1);
+    refreshSessionCheckpoints(railSessionId);
+    if (mode !== "files_and_conversation") return;
+    const ticket = beginTranscriptHistory(railSessionId);
+    void getSessionMessages(railSessionId)
+      .then((messages) => {
+        if (!ownsConversation() || !canApplyTranscriptHistory(ticket)) return;
+        turnTiming.clear();
+        setItems(itemsFromMessages(messages, modelLabels));
+        setUsage(applyCachedSessionLimits(railSessionId, usageFromMessages(messages)));
+      })
+      .catch(() => {});
+  };
+  const harnessContext: HarnessConversationContext = {
+    scrollRef,
+    stream: harnessStream,
+    sessionId,
+    workspace: workspace || undefined,
+    running,
+    connected,
+    following,
+    followLatest,
+    holdPosition: reading.holdPosition,
+    checkpoints: sessionCheckpoints,
+    checkpointsByTurn: assistantConversation || employeeSurface ? undefined : checkpointsByTurn,
+    onTurnChangesRestored: handleTurnChangesRestored,
+    onRefreshCheckpoints: () => refreshSessionCheckpoints(sessionId),
+    onCompareChanges: assistantConversation || employeeSurface ? undefined : (checkpointId) => {
+      setReviewCheckpointId(checkpointId);
+      focusRailTab("review");
+    },
+    onOpenJudgment: (judgment) => {
+      if (judgment.asset_id) {
+        openCitationInReader({
+          assetId: judgment.asset_id,
+          version: judgment.version ?? undefined,
+          judgmentId: judgment.judgment_ids?.find((id) => id !== "*"),
+          title: judgment.title,
+        });
+      } else {
+        focusRailTab("kdna");
+      }
+    },
+    onCorrectJudgment: assistantConversation ? undefined : ({ kdna, text, turnIndex: answerTurnIndex }) => {
+      const activeSel = workJudgment?.receipt?.selection;
+      setFeedbackSheet({
+        taskId: sessionId || "session",
+        turnId: `turn-${answerTurnIndex}`,
+        feedbackText: text.trim().slice(0, 600) || kdna.title || kdna.asset_id || "",
+        assetId: kdna.asset_id || activeSel?.asset_id,
+        assetVersion: kdna.version || activeSel?.asset_version,
+        judgmentId: kdna.judgment_ids?.[0] || activeSel?.judgment_ids?.[0],
+      });
+    },
+    onDistillJudgment: assistantConversation ? undefined : ({ text, turnIndex: itemIndex }) => {
+      const activeSel = workJudgment?.receipt?.selection;
+      setFeedbackSheet({
+        taskId: sessionId || "session",
+        turnId: `turn-${itemIndex + 1}`,
+        feedbackText: text,
+        assetId: activeSel?.asset_id,
+        assetVersion: activeSel?.asset_version,
+        judgmentId: activeSel?.judgment_ids?.[0],
+      });
+    },
+    onOpenCitation: openCitationInReader,
+    onReloadKdnaFact: reloadKdnaFact,
+    turnKdna,
+    liveReadTrace,
+    livePersonalContextTrace,
+    registerJumpHandler: (fn) => {
+      harnessJumpRef.current = fn;
+    },
+  };
   const composerNode = (
             <Composer
               key={JSON.stringify([composerSlotKey, restoredDraftRevision])}
@@ -5639,7 +5734,7 @@ export function App() {
                       <AssistantActivity items={items} todo={todo} running={running} pending={assistantPending}
                         compacting={compacting} streaming={!!streaming} subagents={subagentsRunning} startedAt={turnStartedAt}
                         onRespond={focusResponses} />
-                      {streaming && liveStreamMode === "answer" && <div className="transcript"><div className="bubble-assistant"><Markdown text={streaming} /><span className="stream-cursor">▍</span></div></div>}
+                      <HarnessLiveStreamSlot stream={harnessStream} visible={liveStreamMode === "answer"} />
                     </>}
                 </EmployeeView>
               ) : activeOpeningHistory ? (
@@ -5693,7 +5788,8 @@ export function App() {
                 <>
                   {/* 员工面**不在这里判**——它已提到上面（高于 `idle` 分叉）：选中的人优先于"空会话落点"。 */}
                   {(
-                  <Transcript
+                  <HarnessTranscriptHost
+                    harnessContext={harnessContext}
                     items={items}
                     onApprove={(decision) => respondToPrompt(pendingApproval?.kind === "approval" ? pendingApproval.prompt : undefined,
                       promptSession, (socket, identity) => socket.approve(decision, identity))}
@@ -5704,17 +5800,7 @@ export function App() {
                     sessionId={sessionId}
                     replyArtifacts={!!replyArtifactSession}
                     onRemember={assistantConversation ? undefined : (statement) => savePersonalMemory(statement, sessionId)}
-                    onDistillJudgment={assistantConversation ? undefined : ({ text, turnIndex: itemIndex }) => {
-                      const activeSel = workJudgment?.receipt?.selection;
-                      setFeedbackSheet({
-                        taskId: sessionId || "session",
-                        turnId: `turn-${itemIndex + 1}`,
-                        feedbackText: text,
-                        assetId: activeSel?.asset_id,
-                        assetVersion: activeSel?.asset_version,
-                        judgmentId: activeSel?.judgment_ids?.[0],
-                      });
-                    }}
+                    onDistillJudgment={harnessContext.onDistillJudgment}
                     // Step 5 (D15): 引用 puts the message into the input box through the SAME
                     // prefill channel the KDNA panel and the starter chips use — no new
                     // mechanism, and nothing is sent until the user says so.
@@ -5726,34 +5812,10 @@ export function App() {
                     liveReadTrace={liveReadTrace}
                     livePersonalContextTrace={livePersonalContextTrace}
                     onOpenCitation={openCitationInReader}
-                    onOpenJudgment={judgment => {
-                      if (judgment.asset_id) {
-                        openCitationInReader({
-                          assetId: judgment.asset_id,
-                          version: judgment.version ?? undefined,
-                          judgmentId: judgment.judgment_ids?.find(id => id !== "*"),
-                          title: judgment.title,
-                        });
-                      } else {
-                        focusRailTab("kdna");
-                      }
-                    }}
-                    onCorrectJudgment={assistantConversation ? undefined : ({ kdna, text, turnIndex: answerTurnIndex }) => {
-                      const activeSel = workJudgment?.receipt?.selection;
-                      setFeedbackSheet({
-                        taskId: sessionId || "session",
-                        turnId: `turn-${answerTurnIndex}`,
-                        feedbackText: text.trim().slice(0, 600) || kdna.title || kdna.asset_id || "",
-                        assetId: kdna.asset_id || activeSel?.asset_id,
-                        assetVersion: kdna.version || activeSel?.asset_version,
-                        judgmentId: kdna.judgment_ids?.[0] || activeSel?.judgment_ids?.[0],
-                      });
-                    }}
-                    checkpointsByTurn={assistantConversation || employeeSurface ? undefined : checkpointsByTurn}
-                    onCompareChanges={assistantConversation || employeeSurface ? undefined : (checkpointId) => {
-                      setReviewCheckpointId(checkpointId);
-                      focusRailTab("review");
-                    }}
+                    onOpenJudgment={harnessContext.onOpenJudgment}
+                    onCorrectJudgment={harnessContext.onCorrectJudgment}
+                    checkpointsByTurn={harnessContext.checkpointsByTurn}
+                    onCompareChanges={harnessContext.onCompareChanges}
                     onOpenBrowser={() => focusRailTab("browser")}
                     // §33 ref #3: sub-threshold streamed text renders INSIDE the live turn
                     // group (header when collapsed, quiet line when expanded) — never as a
@@ -5767,15 +5829,12 @@ export function App() {
                       setSourceArtifact({sessionId:attemptId, path, key:Date.now(), context:railContextKey});
                       setRailOpen(true);
                     }} />}
-                  {(!compactWorkTurn || showingLiveWorkAnswer) && streaming && liveStreamMode === "answer" && (
-                    <div className="transcript">
-                      <div className="bubble-assistant">
-                        <Markdown text={streaming} artifactReply={replyArtifactSession
-                          ? { sessionId: replyArtifactSession, replyId: null } : undefined} />
-                        <span className="stream-cursor">▍</span>
-                      </div>
-                    </div>
-                  )}
+                  <HarnessLiveStreamSlot
+                    stream={harnessStream}
+                    visible={(!compactWorkTurn || showingLiveWorkAnswer) && liveStreamMode === "answer"}
+                    artifactReply={replyArtifactSession
+                      ? { sessionId: replyArtifactSession, replyId: null } : undefined}
+                  />
                 </>
               )}
             </div>
@@ -6076,27 +6135,7 @@ export function App() {
             onPrefill={(text, attachments) => { if (railContext.current === railContextKey && railSessionReady && railSessionId) prefillComposer(text, attachments); }}
             protectedSession={assistantConversation || employeeSurface}
             reviewCheckpointId={railSessionReady ? reviewCheckpointId : null}
-            onTurnChangesRestored={(_result, mode) => {
-              const access = accountAccess.current;
-              const ownsConversation = () => access.ready && accountAccess.current === access &&
-                railContext.current === railContextKey && currentSessionId.current === railSessionId &&
-                transcriptHistory.current.account === draftOwner;
-              // Navigation can reserve the new transcript before React renders its view.
-              const openingSession = transcriptHistory.current.sessionId;
-              if (!railSessionId || !ownsConversation() || (openingSession && openingSession !== railSessionId)) return;
-              setBrowserRefreshKey((k) => k + 1);
-              refreshSessionCheckpoints(railSessionId);
-              if (mode !== "files_and_conversation") return;
-              const ticket = beginTranscriptHistory(railSessionId);
-              void getSessionMessages(railSessionId)
-                .then((messages) => {
-                  if (!ownsConversation() || !canApplyTranscriptHistory(ticket)) return;
-                  turnTiming.clear();
-                  setItems(itemsFromMessages(messages, modelLabels));
-                  setUsage(applyCachedSessionLimits(railSessionId, usageFromMessages(messages)));
-                })
-                .catch(() => {});
-            }}
+            onTurnChangesRestored={handleTurnChangesRestored}
           />
         </div>
       </div>

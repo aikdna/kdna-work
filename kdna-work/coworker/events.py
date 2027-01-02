@@ -26,6 +26,7 @@ class EventType(str, Enum):
         "plan_proposed"  # agent presents a plan for approval (plan mode exit)
     )
     TOOL_STARTED = "tool_started"
+    TOOL_OUTPUT_DELTA = "tool_output_delta"
     TOOL_FINISHED = "tool_finished"
     ITERATION_END = "iteration_end"
     TURN_END = "turn_end"

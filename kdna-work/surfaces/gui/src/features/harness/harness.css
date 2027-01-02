@@ -1,0 +1,25 @@
+/* Harness transcript, inline diff, and judgment badge extension styles.
+ * Uses design tokens exclusively so typography and palette stay consistent. */
+
+.harness-live-slot {
+  width: 100%;
+}
+
+.harness-turn-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-micro, 11px);
+  color: var(--muted);
+}
+
+.harness-inline-diff-drawer {
+  width: 100%;
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 10px 12px;
+  font-size: var(--text-caption, 12px);
+}

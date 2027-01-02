@@ -23,6 +23,7 @@ import { BrandMark } from "./BrandMark";
 import { formatDuration, TurnProgress } from "./TurnProgress";
 import { assistantActivity, type AssistantPending } from "./AssistantActivity";
 import { useKdnaDeclaredScope } from "../useKdnaDeclaredScope";
+import type { TranscriptHarnessSlots } from "../features/harness/types";
 
 // Long user pastes swallow the transcript (owner ask 2026-07-30): clamp past a generous
 // threshold with a more…/less… toggle. Normal typed messages never see the control; the
@@ -918,7 +919,10 @@ interface Props {
     judgmentId?: string | null;
     title?: string;
   }) => void;
+  harnessSlots?: TranscriptHarnessSlots;
 }
+
+export type TranscriptProps = Props;
 
 function PersonalContextPills({
   trace,
@@ -1272,6 +1276,7 @@ export function Transcript({
   liveReadTrace = null,
   livePersonalContextTrace = null,
   onOpenCitation,
+  harnessSlots,
 }: Props) {
   const { t } = useTranslation();
   const singleActivity = !!activity || !!projectRecord;
@@ -1442,9 +1447,9 @@ export function Transcript({
       </div>}
     </>;
   };
-  return (
-    <div className="transcript" key={sessionId}>
-      {blocks.map((block, bi) => {
+  const renderBlockAt = (bi: number): ReactNode => {
+        const block = blocks[bi];
+        if (!block) return null;
         if ("overview" in block) return <div className="transcript-turn-overview" key="work-overview">{block.overview}</div>;
         if ("settled" in block) {
           const deliveries = boundDeliveries(replySessionId ? block.settled : []);
@@ -1460,7 +1465,7 @@ export function Transcript({
         if ("turn" in block) {
           const label = block.turnIndex === currentTurn ? liveLabel : undefined;
           if (!block.turn.length && !label) return null;
-          return (
+          const groupNode = (
             <TurnGroup
               items={block.turn}
               replySessionId={replySessionId}
@@ -1473,6 +1478,15 @@ export function Transcript({
               key={singleActivity ? `turn-activity-${block.turnIndex}` : bi}
             />
           );
+          return harnessSlots?.renderToolGroup
+            ? harnessSlots.renderToolGroup({
+                turnIndex: block.turnIndex,
+                items: block.turn,
+                defaultNode: groupNode,
+                singleActivity,
+                liveLabel: label,
+              })
+            : groupNode;
         }
         if ("narration" in block) return <div className="turn-narr" key={bi} data-testid="turn-narration">
           <Markdown text={block.narration.text} artifactReply={replyOf(block.narration.artifactReplyId)} />
@@ -1565,7 +1579,7 @@ export function Transcript({
               checkpointsByTurn
                 ? checkpointsByTurn[block.turnIndex]
                 : undefined;
-            const changes = turnCheckpoint && turnCheckpoint.file_count > 0 && onCompareChanges ? (
+            const defaultChanges = turnCheckpoint && turnCheckpoint.file_count > 0 && onCompareChanges ? (
               <div className="turn-changes-bar" data-testid="turn-changes-bar">
                 <button type="button" className="turn-changes-link" data-testid="turn-changes-compare"
                   onClick={() => onCompareChanges(turnCheckpoint.turn_checkpoint_id)}>
@@ -1580,6 +1594,17 @@ export function Transcript({
                 </>}
               </div>
             ) : null;
+            const changes =
+              turnCheckpoint && turnCheckpoint.file_count > 0 && harnessSlots?.renderTurnChangesSlot
+                ? harnessSlots.renderTurnChangesSlot({
+                    turnIndex: block.turnIndex ?? 1,
+                    checkpoint: turnCheckpoint,
+                    defaultNode: defaultChanges,
+                  })
+                : defaultChanges;
+            const kdnaBadge = harnessSlots?.renderKdnaTurnBadge
+              ? harnessSlots.renderKdnaTurnBadge({ item, turnIndex: block.turnIndex ?? 1 })
+              : null;
             if (block.completed) {
               const linked = new Set<string>();
               if (replySessionId && item.artifactReplyId && item.artifactLinkedWrites?.length) {
@@ -1601,6 +1626,7 @@ export function Transcript({
                   {[...deliveries].map(([key, {path, replyId}]) => <ArtifactChip key={key} path={path}
                     title={path.split("/").pop() || path} artifactReply={{ sessionId: replySessionId, replyId }} />)}
                 </div>}
+                {kdnaBadge}
                 <div className="completed-turn-footer">
                   <CompletedTurnProcess items={block.completed.process} replySessionId={replySessionId} onOpenBrowser={onOpenBrowser}
                     contextOf={entry => contextOf(entry, turnIndex)} context={contextOf(item, turnIndex)}
@@ -1628,6 +1654,7 @@ export function Transcript({
                 {!workInFlight && item.reasoning && <ThinkingBlock text={item.reasoning} />}
                 <PersonalContextPills trace={item.personalContextTrace} />
                 <Markdown text={item.text} artifactReply={replyOf(item.artifactReplyId)} />
+                {kdnaBadge}
                 {contextOf(item, block.turnIndex ?? 1, false)}
                 {changes}
                 <BubbleMeta text={item.text} ts={item.ts} align="left" alwaysVisible onQuote={onQuote} />
@@ -1672,7 +1699,12 @@ export function Transcript({
           default:
             return null;
         }
-      })}
+  };
+  return (
+    <div className="transcript" key={sessionId}>
+      {harnessSlots?.renderBlocks
+        ? harnessSlots.renderBlocks({ blocks, renderBlock: renderBlockAt })
+        : blocks.map((_, bi) => renderBlockAt(bi))}
       {running && !workInFlight && (livePersonalContextTrace || liveReadTrace) && (
         <div className="turn-live-traces" data-testid="turn-live-traces">
           <PersonalContextPills trace={livePersonalContextTrace} />
@@ -1683,6 +1715,7 @@ export function Transcript({
           />
         </div>
       )}
+      {harnessSlots?.liveSlot}
       {running && streamingText && <div className="turn-narr" data-testid="turn-live-stream"><Markdown text={streamingText} artifactReply={replyOf()}/><span className="stream-cursor">▍</span></div>}
     </div>
   );

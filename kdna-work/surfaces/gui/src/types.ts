@@ -13,6 +13,7 @@ export type EventType =
   | "question_requested"
   | "plan_proposed"
   | "tool_started"
+  | "tool_output_delta"
   | "tool_finished"
   | "iteration_end"
   | "turn_end"

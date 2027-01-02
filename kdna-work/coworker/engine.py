@@ -37,14 +37,25 @@ from . import work_artifact_review as _artifact_review
 from .decision_claims import decision_intent
 from .events import Event, EventType
 from .hooks import registry as _hook_registry
+from .harness import HarnessHooks, default_harness_hooks
 from .permissions import Mode, PermissionEngine, PUBLIC_READONLY_WEB_TOOLS
 from .provenance import WriteRecord
 from .providers import AssistantTurn, ProviderClient, ToolCall
 from .providers.base import parse_tool_arguments
 from .providers.errors import friendly_model_error
+from .providers.hooks import (
+    ProviderHarnessHooks,
+    current_stream_cancel,
+    default_provider_harness_hooks,
+)
 from .tools import ToolRegistry
 from .tools.files import FullTextRead, capture_full_text_read
-from .tools.registry import ToolExecutionError, current_tool_cancellation
+from .tools.hooks import ToolExecutionHooks, default_tool_execution_hooks
+from .tools.registry import (
+    ToolExecutionError,
+    current_tool_cancellation,
+    current_tool_output_sink,
+)
 from .web.decision_sources import SourceRead, source_read
 
 if TYPE_CHECKING:
@@ -771,8 +782,22 @@ class TurnEngine:
         # context (AGENTS.md, memory, personal axioms, bounded memory, KDNA capsule/task
         # context) into system_instructions at Turn 0.
         has_preloaded_private_context: bool = False,
+        harness_hooks: Optional[HarnessHooks] = None,
+        tool_hooks: Optional[ToolExecutionHooks] = None,
+        provider_hooks: Optional[ProviderHarnessHooks] = None,
     ) -> None:
         self.provider = provider
+        self.harness_hooks: HarnessHooks = (
+            harness_hooks if harness_hooks is not None else default_harness_hooks()
+        )
+        self.tool_hooks: ToolExecutionHooks = (
+            tool_hooks if tool_hooks is not None else default_tool_execution_hooks()
+        )
+        self.provider_hooks: ProviderHarnessHooks = (
+            provider_hooks if provider_hooks is not None else default_provider_harness_hooks()
+        )
+        self._last_cache_audit: Optional[Any] = None
+        self._last_compaction_enrichment: dict[str, Any] = {}
         self.hook_registry = hook_registry if hook_registry is not None else _hook_registry
         self.runtime_guard = None  # Optional host ownership check; ordinary engines unchanged.
         self.registry = registry
@@ -2683,6 +2708,12 @@ class TurnEngine:
                 )
             except Exception:  # noqa: BLE001 — workspace snapshot must never fail a turn
                 self._turn_pre_workspace_state = None
+        try:
+            self.harness_hooks.checkpoints.before_turn(
+                engine=self, pre_turn_message_count=msg_count
+            )
+        except Exception:  # noqa: BLE001 — checkpoint hook must never fail a turn
+            logger.warning("harness checkpoint before_turn hook failed", exc_info=True)
 
     def _finish_recovery_turn(self) -> None:
         """Diff post-turn workspace changes and record checkpoint summary (idempotent, fail-safe)."""
@@ -2707,6 +2738,10 @@ class TurnEngine:
                 recovery.record_turn_changes()
         except Exception:  # noqa: BLE001 — post-turn snapshot diff must never fail a turn
             logger.warning("post-turn workspace snapshot diff failed", exc_info=True)
+        try:
+            self.harness_hooks.checkpoints.after_turn(engine=self)
+        except Exception:  # noqa: BLE001 — checkpoint hook must never fail a turn
+            logger.warning("harness checkpoint after_turn hook failed", exc_info=True)
 
     def switch_model(self, model: str) -> Optional[str]:
         """Rebind the session's model mid-conversation (roadmap item 3). History is
@@ -3075,6 +3110,8 @@ class TurnEngine:
         self._rounds_without_progress = 0
         self._round_progressed = False
         self._pending_worker_handback_draft = None
+        self.harness_hooks.doom_loop.reset()
+        truncation_continuations = 0
         self._sync_dual_router()
         self._start_budget()
         from .account_wall import production_allowed
@@ -3569,6 +3606,9 @@ class TurnEngine:
             # budget so a long healthy turn can still compact on demand later.
             self._overflow_compactions = 0
 
+            turn = self.provider_hooks.normalize_turn(
+                turn, model=call_model, tools=self._outbound_tools()
+            )
             self._turn_truncated = turn.finish_reason == "length"
             self._sanitize_mangled_calls(turn)
             # **W36（第 95 回合）+ E2**：按当次实际 `call_model` 单价记账（避免 Worker 按 Lead 高价虚计），
@@ -3856,6 +3896,15 @@ class TurnEngine:
                     prev_final_synthesis = True
                     continue
                 if self._turn_truncated:
+                    continuation_prompt = self.provider_hooks.build_truncation_continuation(
+                        turn=turn, model=call_model, continuation_count=truncation_continuations
+                    )
+                    if isinstance(continuation_prompt, str) and continuation_prompt.strip():
+                        truncation_continuations += 1
+                        self.queue_steering(continuation_prompt.strip())
+                        self._inject_steering()
+                        prev_final_synthesis = True
+                        continue
                     # History and usage are already saved above. End as incomplete,
                     # without spending another model call unless the user asks.
                     error = (
@@ -4284,6 +4333,12 @@ class TurnEngine:
             if self._cancel.is_set():
                 return None
             messages, prior = _summary_checkpoint()
+            self._last_compaction_enrichment = dict(
+                self.harness_hooks.compaction.enrich_compaction_context(
+                    messages=messages, kdna_active=self.kdna_active, prior=prior
+                )
+                or {}
+            )
             return _compaction.build_state(
                 messages,
                 provider=self.provider,
@@ -4931,18 +4986,21 @@ class TurnEngine:
         # **W38 第一步（第 99 回合）**：**编辑后诊断块**先加（它属于"这次编辑的结果"），
         # **外溢（W33）后加** —— 顺序是刻意的：诊断块本身很短（几行），
         # 而它挂在的**工具结果**如果很长，仍然应该走外溢那条路（先加诊断再整体判要不要落盘）。
-        if self.edit_diagnostics and status == "ok":
-            from .tools.diagnostics import attach_to_result
-
+        if (self.edit_diagnostics or self.edit_diagnostics_project_check) and status == "ok":
             workspace = getattr(self.permissions, "workspace_root", None)
-            content, trace = attach_to_result(
-                str(message.get("content") or ""), tool_call.name,
-                tool_call.arguments or {}, workspace=workspace, enabled=True,
+            diag = self.tool_hooks.post_edit_diagnostics(
+                content=str(message.get("content") or ""),
+                tool_name=tool_call.name,
+                arguments=tool_call.arguments or {},
+                workspace=workspace,
+                enabled=self.edit_diagnostics,
+                project_check_enabled=self.edit_diagnostics_project_check,
+                project_checked_this_turn=self._project_checked_this_turn,
             )
-            message["content"] = content
-            if trace is not None:
+            message["content"] = diag.content
+            if diag.file_trace is not None:
+                trace = diag.file_trace
                 message["_diagnostics"] = trace
-                # **每轮报 token**：审计里带 `block_tokens`（工作清单 §五.8 的要求）。
                 self._audit(
                     tool_call, stage="edit_diagnostics", status="ok",
                     reason=(f"{trace['errors']} error(s) in {trace['file']}"
@@ -4950,29 +5008,18 @@ class TurnEngine:
                             + (f"; {trace['reason']}" if trace.get("reason") else "")
                             + ("; TIMED OUT" if trace.get("timed_out") else "")),
                 )
-        # **第 203 件 · 项目级检查**（**默认关** ⇒ 整段不进）：编辑类工具改过文件之后，
-        # **再跑一次工作区里"现成的自检入口"**（测试／构建／类型检查），**只回喂失败行 ≤20**。
-        # **三条硬上限**：**每轮最多一次**（`_project_checked_this_turn`）／**墙钟 20 s 超时即放弃**／
-        # **只回失败行 ≤20**；**成功／没有入口 ⇒ 一个字节都不加**（逐字回今天那条净账口径）。
-        if (self.edit_diagnostics_project_check and status == "ok"
-                and not self._project_checked_this_turn):
-            from .tools.diagnostics import EDIT_TOOLS, format_project_block, project_check
-
-            if tool_call.name in EDIT_TOOLS:
-                self._project_checked_this_turn = True      # ← **每轮最多一次**（先记，超时也不重试）
-                report = project_check(getattr(self.permissions, "workspace_root", None))
-                block = format_project_block(report)
-                if block:
-                    message["content"] = f"{message.get('content') or ''}\n\n{block}"
-                if report.get("ran"):
-                    self._audit(
-                        tool_call, stage="edit_diagnostics_project",
-                        status=("ok" if report.get("ok") else "failed"),
-                        reason=(f"project check exit={report.get('exit')}"
-                                + ("; TIMED OUT" if report.get("timed_out") else "")
-                                + f"; command={report.get('command_text', '')}"
-                                + f"; block {len(block)} chars"),
-                    )
+            if diag.project_checked:
+                self._project_checked_this_turn = True
+            if diag.project_report is not None and diag.project_report.get("ran"):
+                report = diag.project_report
+                self._audit(
+                    tool_call, stage="edit_diagnostics_project",
+                    status=("ok" if report.get("ok") else "failed"),
+                    reason=(f"project check exit={report.get('exit')}"
+                            + ("; TIMED OUT" if report.get("timed_out") else "")
+                            + f"; command={report.get('command_text', '')}"
+                            + f"; block {len(diag.project_block)} chars"),
+                )
         # Only the built-in shell closure can preserve an execution envelope. A
         # tool named run_shell, stdout JSON or read_tool_output cannot mint it.
         if tool_call.name == "run_shell":
@@ -4992,52 +5039,60 @@ class TurnEngine:
         if tool_call.name in {"read_tool_output", "kdna_library_load", "kdna_library_search"} and status == "ok":
             return message
         original = str(message.get("content") or "")
-        # **W33 补半件（第 109 回合）**：**截断层在最外层**（先判"极端长"）——
-        # 撞到就"留头 200 行 ＋ 全文落盘"；没撞到再走 W33 那层"单条 2,000 字符"。
-        if self.truncate_layer and self.tool_spill_root is not None:
-            from .tools.truncate import spill_if_too_big
-
-            content, trunc_meta = spill_if_too_big(original, root=self.tool_spill_root)
-            if trunc_meta is not None:
-                if str(tool_call.name or "").strip().lower() in _NON_PRIVATE_TOOLS:
-                    loc = str(trunc_meta.get("locator") or "").strip()
-                    if loc:
-                        self._non_private_spill_locators.add(loc)
-                message["content"] = self._inline_spilled_result(
-                    tool_call, result, content, public_preview=public_preview and status == "ok",
-                    truncated=(trunc_meta["locator"], original),
-                )
-                trunc_meta.update(tool_call_id=tool_call.id, inline_chars=len(message["content"]))
-                message["_truncated"] = trunc_meta
-                self._audit_turn_event(
-                    stage="tool_result_truncated", status="ok",
-                    reason=(f"{trunc_meta['lines']} lines / {trunc_meta['bytes']} bytes -> "
-                            f"{trunc_meta['locator']}"),
-                )
-                return message
-        if self.tool_spill_root is None:
-            return message
-        from .tools.spill import maybe_spill
-
-        content, meta = maybe_spill(original, root=self.tool_spill_root)
-        if meta is not None:
+        spill_outcome = self.harness_hooks.spill.process_tool_output(
+            tool_name=tool_call.name,
+            tool_call_id=tool_call.id,
+            status=status,
+            content=original,
+            raw_result=result,
+            spill_root=self.tool_spill_root,
+            truncate_enabled=self.truncate_layer,
+            public_preview=public_preview and status == "ok",
+        )
+        if spill_outcome is not None:
+            meta = dict(spill_outcome.meta)
             if str(tool_call.name or "").strip().lower() in _NON_PRIVATE_TOOLS:
                 loc = str(meta.get("locator") or "").strip()
                 if loc:
                     self._non_private_spill_locators.add(loc)
-            message["content"] = self._inline_spilled_result(
-                tool_call, result, content, public_preview=public_preview and status == "ok",
-            )
-            meta.update(tool_call_id=tool_call.id, inline_chars=len(message["content"]))
-            # **记账放在专属 sidecar `_spill`**：`_display` 会被调用方**整体覆盖**
-            # （`_handle_tool_calls` 那一处用工具自己的 `_display` ＋ `tool_status` 重建），
-            # 放那里会被抹掉。`_spill` 同时在 `_outbound_messages` 的 `_SIDECARS` 里，
-            # ⇒ **绝不进 provider 的那份**（只在本会话的记录与审计里可见）。
-            message["_spill"] = meta
-            self._audit(
-                tool_call, stage="tool_result_spilled", status="ok",
-                reason=f"{meta['total_chars']} chars -> {meta['locator']}",
-            )
+            if spill_outcome.kind == "truncate":
+                message["content"] = self._inline_spilled_result(
+                    tool_call,
+                    result,
+                    spill_outcome.inline_content,
+                    public_preview=public_preview and status == "ok",
+                    truncated=(
+                        meta["locator"],
+                        spill_outcome.truncated_original
+                        if spill_outcome.truncated_original is not None
+                        else original,
+                    ),
+                )
+                meta.update(tool_call_id=tool_call.id, inline_chars=len(message["content"]))
+                message["_truncated"] = meta
+                self._audit_turn_event(
+                    stage="tool_result_truncated",
+                    status="ok",
+                    reason=(
+                        f"{meta['lines']} lines / {meta['bytes']} bytes -> "
+                        f"{meta['locator']}"
+                    ),
+                )
+            else:
+                message["content"] = self._inline_spilled_result(
+                    tool_call,
+                    result,
+                    spill_outcome.inline_content,
+                    public_preview=public_preview and status == "ok",
+                )
+                meta.update(tool_call_id=tool_call.id, inline_chars=len(message["content"]))
+                message["_spill"] = meta
+                self._audit(
+                    tool_call,
+                    stage="tool_result_spilled",
+                    status="ok",
+                    reason=f"{meta['total_chars']} chars -> {meta['locator']}",
+                )
         return message
 
     def _inline_spilled_result(
@@ -5113,6 +5168,9 @@ class TurnEngine:
         if self._decision_draft is not None and model.startswith("gemini:gemini-4-"):
             settings["_decision_review"] = True
             self.last_call_params_line += " decision_review=gemini_low_json"
+        messages = self.provider_hooks.prepare_outbound_messages(
+            model=model, messages=messages, tools=tools, settings=settings
+        )
         cfg = self._compaction_config(model=model)
         try:
             budget = self._check_outbound_context(
@@ -5129,15 +5187,21 @@ class TurnEngine:
             settings["context_window"] = budget["context_limit"]
             settings["context_reserve"] = budget["generation_reserve"]
         self._last_outbound_messages = messages
+        try:
+            self._last_cache_audit = self.harness_hooks.cache_auditor.audit_request(
+                model=model, tools=tools, messages=messages, stable_prefix=self.stable_prefix
+            )
+        except Exception:  # noqa: BLE001 — read-only cache audit must never fail a call
+            self._last_cache_audit = None
         self._audit_turn_event(stage="model_call_params", status="ok",
                                reason=self.last_call_params_line)
         provider = self.provider
-        # Captured here (async side) and re-applied inside the worker thread, so the
+        # Captured here (async side) and re-applied inside the thread, so the
         # provider call is attributed on both sides of the thread boundary.
         scope_info = self._usage_scope()
         # Full canonical receipts supply the watch independently of stripping or
         # compaction. Snapshot this exact assembled list after its budget gate;
-        # the worker installs only the safe observation, never SDK settings.
+        # the thread installs only the safe observation, never SDK settings.
         state = self.compaction_state
         observation = _request_observation.prepare_request(
             canonical=self.messages, messages=messages, settings=settings,
@@ -5155,24 +5219,52 @@ class TurnEngine:
         # A new turn clears the engine flag while this producer may still be queued
         # or blocked in a provider. Its own stop latch must never be cleared.
         producer_stopped = threading.Event()
+        stream_ref: list[Any] = [None]
+        async_abort_notified = threading.Event()
+        producer_abort_notified = threading.Event()
+        stream_completed = False
+
+        def _notify_abort(latch: threading.Event) -> None:
+            if latch.is_set():
+                return
+            active_iter = stream_ref[0]
+            if active_iter is None:
+                return
+            latch.set()
+            try:
+                self.provider_hooks.on_stream_abort(model=model, stream_iter=active_iter)
+            except Exception:  # noqa: BLE001 — cleanup must not obscure cancellation
+                pass
 
         def produce():
+            cancel_tok = current_stream_cancel.set(
+                lambda: producer_stopped.is_set() or self._cancel.is_set()
+            )
             try:
                 with _usage.use_scope(scope_info), _request_observation.use_prepared(observation):
-                    # This worker may have waited in the executor queue after Stop.
+                    # This thread may have waited in the executor queue after Stop.
                     if producer_stopped.is_set() or self._cancel.is_set():
                         return
-                    for chunk in provider.stream(
+                    stream_iter = provider.stream(
                         model=model, messages=messages, tools=tools, **settings
-                    ):
+                    )
+                    stream_ref[0] = stream_iter
+                    if producer_stopped.is_set() or self._cancel.is_set():
+                        _notify_abort(producer_abort_notified)
+                        return
+                    for chunk in stream_iter:
                         # User pressed Stop: drop the stream between chunks (reading the
                         # asyncio.Event's flag from a thread is safe; we only read).
                         if producer_stopped.is_set() or self._cancel.is_set():
+                            _notify_abort(producer_abort_notified)
                             break
                         loop.call_soon_threadsafe(queue.put_nowait, ("chunk", chunk))
             except Exception as exc:  # surfaced to the awaiting consumer
                 loop.call_soon_threadsafe(queue.put_nowait, ("error", exc))
             finally:
+                if producer_stopped.is_set() or self._cancel.is_set():
+                    _notify_abort(producer_abort_notified)
+                current_stream_cancel.reset(cancel_tok)
                 loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
 
         try:
@@ -5188,16 +5280,19 @@ class TurnEngine:
                 cancel_task.cancel()
                 if get_task not in done:
                     get_task.cancel()
-                    return  # interrupted — the producer exits on its own next chunk
+                    return  # interrupted — producer_stopped triggers abort cleanup
                 kind, payload = get_task.result()
                 if kind == "chunk":
                     yield payload
                 elif kind == "error":
                     raise payload
                 else:
+                    stream_completed = True
                     return
         finally:
             producer_stopped.set()
+            if not stream_completed:
+                _notify_abort(async_abort_notified)
 
     def _request_observation_sink(self):
         if self.audit_sink is None:
@@ -5383,7 +5478,53 @@ class TurnEngine:
                 return
             yield Event(EventType.TOOL_STARTED, {"tool_call_id": tool_call.id, "name": tool_call.name})
             self._audit(tool_call, stage="started")
-            result, status = await asyncio.to_thread(self._execute_sync, tool_call)
+            loop = asyncio.get_running_loop()
+            output_queue: asyncio.Queue[tuple[str, str]] = asyncio.Queue()
+
+            def _emit_output(stream_name: str, chunk_text: str) -> None:
+                if chunk_text:
+                    loop.call_soon_threadsafe(
+                        output_queue.put_nowait, (stream_name, chunk_text)
+                    )
+
+            def _run_serial_tool() -> tuple[Any, str]:
+                sink_tok = current_tool_output_sink.set(_emit_output)
+                try:
+                    return self._execute_sync(tool_call)
+                finally:
+                    current_tool_output_sink.reset(sink_tok)
+
+            exec_task = asyncio.ensure_future(asyncio.to_thread(_run_serial_tool))
+            while not exec_task.done():
+                get_delta = asyncio.ensure_future(output_queue.get())
+                done, _ = await asyncio.wait(
+                    {exec_task, get_delta}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if get_delta in done:
+                    stream_name, chunk_text = get_delta.result()
+                    yield Event(
+                        EventType.TOOL_OUTPUT_DELTA,
+                        {
+                            "tool_call_id": tool_call.id,
+                            "name": tool_call.name,
+                            "stream": stream_name,
+                            "text": chunk_text,
+                        },
+                    )
+                else:
+                    get_delta.cancel()
+            result, status = await exec_task
+            while not output_queue.empty():
+                stream_name, chunk_text = output_queue.get_nowait()
+                yield Event(
+                    EventType.TOOL_OUTPUT_DELTA,
+                    {
+                        "tool_call_id": tool_call.id,
+                        "name": tool_call.name,
+                        "stream": stream_name,
+                        "text": chunk_text,
+                    },
+                )
             self._apply_post_tool_hook(tool_call, result)
             yield self._record_result(tool_call, result, status)
 
@@ -7673,6 +7814,12 @@ class TurnEngine:
 
                 if tool_call.name in SNAPSHOT_WRITE_TOOLS:
                     artifact_write_step = self._note_written_files(tool_call)
+                    self.tool_hooks.on_write_succeeded(
+                        edit_guard=self.edit_guard,
+                        tool_name=tool_call.name,
+                        arguments=tool_call.arguments or {},
+                        workspace=getattr(self.permissions, "workspace_root", None),
+                    )
             except Exception:  # noqa: BLE001 — provenance is never allowed to break a turn
                 logger.exception("noting a completed write failed")
             # **930 交付完整性**：`run_shell` 的写也要过账——但只过"字节真变了"的那些
@@ -7701,18 +7848,71 @@ class TurnEngine:
             self._note_private_data_read(tool_call, result, status)
         # 第 60 回合：记下**这一轮最后一次尝试**（只给"我卡住了"那句报"卡在哪"用）。
         self.last_attempt = (tool_call.name, _call_target(tool_call), status)
+        target = _call_target(tool_call)
+        had_failed_before = bool(target) and (tool_call.name, target) in self.failure_streak
+        progressed = _is_progress(result, status, tool_call.name)
+        if not progressed and self.shell_progress_signal:
+            progressed = self._shell_progress(
+                result, status, tool_call, had_failed=had_failed_before
+            )
+        waiting = _is_waiting_shell_poll(tool_call, result, status)
+        call_sig = _call_signature(tool_call)
+        res_fp = _result_fingerprint(result)
+        doom_action = self.harness_hooks.doom_loop.observe(
+            tool_name=tool_call.name,
+            tool_call_id=tool_call.id,
+            arguments=tool_call.arguments or {},
+            result=result,
+            status=status,
+            progressed=progressed,
+            waiting=waiting,
+            target=target,
+            call_signature=call_sig,
+            result_fingerprint=res_fp,
+        )
+        doom_braked = False
+        if doom_action is not None:
+            if doom_action.kind == "brake":
+                doom_braked = True
+                if doom_action.guidance:
+                    self.queue_steering(doom_action.guidance)
+                self._audit(
+                    tool_call,
+                    stage="doom_loop_brake",
+                    status="braked",
+                    reason=doom_action.code,
+                    result_preview=json.dumps(
+                        {"tool": doom_action.tool, "target": doom_action.target,
+                         "count": doom_action.count},
+                        sort_keys=True,
+                    ),
+                )
+            elif doom_action.kind == "stop" and self.stop_reason is None:
+                self.stop_reason = (
+                    doom_action.code,
+                    doom_action.tool,
+                    doom_action.target,
+                    doom_action.count,
+                )
+                self._audit(
+                    tool_call,
+                    stage="doom_loop_stop",
+                    status="stopped",
+                    reason=doom_action.code,
+                    result_preview=json.dumps(
+                        {"tool": doom_action.tool, "target": doom_action.target,
+                         "count": doom_action.count},
+                        sort_keys=True,
+                    ),
+                )
         # **失败早停（第 58 回合）**：同一个工具对**同一个目标**连续失败 N 次 ⇒ 这一轮停手。
         # 计数按 `(工具, 目标)` 各自走：成功即清零、换目标/换工具另起一条；**目标判不出来就不计数**。
-        target = _call_target(tool_call)
-        # **C5（第 187 件）**：`(工具, 目标)` 这一次**之前**有没有挂着失败链——下面的成功分支会把它
-        # `pop` 掉，所以"由失败转成功"这件事必须**在 pop 之前**读一眼（给 `_shell_progress` 的 (S2) 用）。
-        had_failed_before = bool(target) and (tool_call.name, target) in self.failure_streak
         if target:
             key = (tool_call.name, target)
             if _call_failed(result, status):
                 streak = self.failure_streak.get(key, 0) + 1
                 self.failure_streak[key] = streak
-                if streak >= REPEATED_FAILURE_LIMIT and self.stop_reason is None:
+                if not doom_braked and streak >= REPEATED_FAILURE_LIMIT and self.stop_reason is None:
                     self.stop_reason = (REPEATED_FAILURE_CODE, tool_call.name, target, streak)
                     self._audit(
                         tool_call,
@@ -7729,14 +7929,6 @@ class TurnEngine:
                 self.failure_streak.pop(key, None)
         # **无进展早停（第 59 回合）**：同一个工具**连续**调用到上限、且这期间**没有推进** ⇒ 停手。
         # 它**与上面那条并列**（那条管"同一目标反复失败"，这条管"同一工具连击、任务没前进"）。
-        progressed = _is_progress(result, status, tool_call.name)
-        if not progressed and self.shell_progress_signal:
-            # **C5（第 187 件）**：默认关 ⇒ 这一行**逐字不进**；开着时只多问 `run_shell` 这一次
-            # 有没有"可核的副作用"（见 `_shell_progress`）。**阈值一个没动**。
-            progressed = self._shell_progress(
-                result, status, tool_call, had_failed=had_failed_before
-            )
-        waiting = _is_waiting_shell_poll(tool_call, result, status)
         if progressed:
             self._round_progressed = True
             self.tool_run = ("", 0)              # 一次成功的写入＝推进 ⇒ 链条清零
@@ -7747,7 +7939,7 @@ class TurnEngine:
             last_tool, run = self.tool_run
             run = run + 1 if last_tool == tool_call.name else 1
             self.tool_run = (tool_call.name, run)
-            if run >= NO_PROGRESS_LIMIT and self.stop_reason is None:
+            if not doom_braked and run >= NO_PROGRESS_LIMIT and self.stop_reason is None:
                 self.stop_reason = (NO_PROGRESS_CODE, tool_call.name, "", run)
                 self._audit(
                     tool_call,
@@ -7769,17 +7961,15 @@ class TurnEngine:
             self.repeat_calls.clear()
         elif waiting:
             # 只摘这条等待签名，保留其他材料反复重读的账；等待本身不是写入推进。
-            self.repeat_calls.pop((tool_call.name, _call_signature(tool_call)), None)
+            self.repeat_calls.pop((tool_call.name, call_sig), None)
         else:
-            signature = _call_signature(tool_call)
-            repeat_key = (tool_call.name, signature)
-            fingerprint = _result_fingerprint(result)
+            repeat_key = (tool_call.name, call_sig)
             prior = self.repeat_calls.get(repeat_key)
-            repeat_count = prior[0] + 1 if prior is not None and prior[1] == fingerprint else 1
-            self.repeat_calls[repeat_key] = (repeat_count, fingerprint)
-            if repeat_count >= REPEATED_CALL_LIMIT and self.stop_reason is None:
+            repeat_count = prior[0] + 1 if prior is not None and prior[1] == res_fp else 1
+            self.repeat_calls[repeat_key] = (repeat_count, res_fp)
+            if not doom_braked and repeat_count >= REPEATED_CALL_LIMIT and self.stop_reason is None:
                 self.stop_reason = (
-                    REPEATED_CALL_CODE, tool_call.name, signature, repeat_count,
+                    REPEATED_CALL_CODE, tool_call.name, call_sig, repeat_count,
                 )
                 self._audit(
                     tool_call,
@@ -7787,7 +7977,7 @@ class TurnEngine:
                     status="stopped",
                     reason=REPEATED_CALL_CODE,
                     result_preview=json.dumps(
-                        {"tool": tool_call.name, "call_sha1": signature,
+                        {"tool": tool_call.name, "call_sha1": call_sig,
                          "count": repeat_count, "limit": REPEATED_CALL_LIMIT},
                         sort_keys=True,
                     ),
@@ -8347,8 +8537,16 @@ class TurnEngine:
         # Auto-compaction (OPE-27): everything before the boundary is represented by the
         # compacted block. Outbound-only — the canonical history stays intact — and the
         # block+tail are byte-stable between turns, so prompt caching keeps working.
+        effective_compaction_state = (
+            self.compaction_state if compaction_state is None else compaction_state
+        )
         source_messages = _compaction.apply_to_outbound(
-            self.messages, self.compaction_state if compaction_state is None else compaction_state
+            self.messages, effective_compaction_state
+        )
+        source_messages = self.harness_hooks.compaction.post_apply_outbound(
+            messages=source_messages,
+            compaction_state=effective_compaction_state,
+            kdna_active=self.kdna_active,
         )
         # Apply after the canonical-index compaction view is selected. A restored
         # system is historical evidence; explicit current instructions govern this
@@ -8398,11 +8596,12 @@ class TurnEngine:
         # **只清 `role=="tool"` 的正文**、**消息条数不变**（被清处留占位）、
         # **受保护工具（含判断资产那几件）一条不碰**。**它不改 `self.messages`**。
         if self.context_prune:
-            from .context_prune import prune_outbound
-
-            usage_tokens = (self._last_context_tokens
-                            if self._last_context_tokens_source == "provider" else None)
-            out, self._last_prune = prune_outbound(out, context_tokens=usage_tokens)
+            out, self._last_prune = self.harness_hooks.compaction.prune_outbound(
+                messages=out,
+                context_tokens=self._last_context_tokens,
+                context_tokens_source=self._last_context_tokens_source,
+                enabled=True,
+            )
         # PDF attachments (stored as `file` parts) are adapted to the ACTIVE model right
         # here — never in the persisted history — so a mid-session model switch always
         # re-decides: native PDF models get the real document, the rest get the local
