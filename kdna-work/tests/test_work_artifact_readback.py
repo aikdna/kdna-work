@@ -202,6 +202,10 @@ def _receipts(engine):
     return [message["_artifact_readback"] for message in engine.messages if "_artifact_readback" in message]
 
 
+def _system_text(messages):
+    return "\n\n".join(message["content"] for message in messages if message.get("role") == "system")
+
+
 def test_full_authorized_read_reuses_latest_exact_bytes_without_an_extra_call(tmp_path, monkeypatch):
     workspace, engine, final, _ = _work_case(tmp_path, monkeypatch, [
         _write(), _read("./out.md"), _write(SECOND_TEXT), _read(str(tmp_path / "workspace" / PATH)),
@@ -216,7 +220,7 @@ def test_full_authorized_read_reuses_latest_exact_bytes_without_an_extra_call(tm
     assert latest[2] > before[2]
     assert latest[3] == "sha256:" + hashlib.sha256(SECOND_TEXT.encode()).hexdigest()
     assert all("_artifact_readback" not in message for message in engine._outbound_messages())
-    prompt = engine._outbound_messages()[0]["content"]
+    prompt = _system_text(engine._outbound_messages())
     assert JUDGMENT_BLOCK in prompt
     assert "criterion by criterion" in prompt
     assert "when the request or selected judgment requires exact quotation" in prompt
@@ -265,7 +269,7 @@ def test_unselected_work_keeps_existing_response(tmp_path, monkeypatch):
     _, engine, final, _ = _work_case(tmp_path, monkeypatch, [_write(), _read()], selected=False)
     assert final == FINAL
     assert not _receipts(engine)
-    assert "criterion by criterion" not in engine._outbound_messages()[0]["content"]
+    assert "criterion by criterion" not in _system_text(engine._outbound_messages())
 
 
 def test_code_keeps_reply_history_without_starting_a_work_review(tmp_path, monkeypatch):
@@ -276,7 +280,7 @@ def test_code_keeps_reply_history_without_starting_a_work_review(tmp_path, monke
     assert final == READY_LINK
     assert [event.data["name"] for event in events if event.type is EventType.TOOL_FINISHED] == ["write_file"]
     assert any(event.data.get("artifact_reply_id") for event in events if event.type is EventType.ASSISTANT_MESSAGE)
-    prompt = engine.provider.requests[-1][0][0]["content"]
+    prompt = _system_text(engine.provider.requests[-1][0])
     assert JUDGMENT_BLOCK in prompt and "criterion by criterion" not in prompt
     assert not _receipts(engine)
 
@@ -390,7 +394,7 @@ def test_same_turn_review_reads_revises_and_reopens_both_versions(tmp_path, monk
         ("write_file", "ok"), ("read_file", "ok"), ("replace_in_file", "ok"), ("read_file", "ok"),
     ]
     compare, tool_schema = engine.provider.requests[2]
-    assert JUDGMENT_BLOCK in compare[0]["content"]
+    assert JUDGMENT_BLOCK in _system_text(compare)
     assert "For each criterion" in compare[-1]["content"] and "Preserve faithful paraphrases" in compare[-1]["content"]
     assert REVIEW_FILE in [message["content"] for message in compare if message["role"] == "tool"]
     assert {tool["function"]["name"] for tool in tool_schema} == {"replace_in_file", "ask_user"}
@@ -534,7 +538,7 @@ def test_html_review_distinguishes_saved_markup_from_visible_placement(tmp_path,
     assert "rendered headings, paragraphs" in evidence
     assert "Leave visible placement unconfirmed" in evidence
     assert "Non-blank file lines, counting from 1" not in evidence
-    assert "HTML source can establish markup structure and source element order" in messages[0]["content"]
+    assert "HTML source can establish markup structure and source element order" in _system_text(messages)
 
 
 @pytest.mark.parametrize("stage", ["ordinary", "before-review", "during-review"])
