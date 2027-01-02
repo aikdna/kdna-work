@@ -148,9 +148,9 @@ def test_resolve_exact_trio(tmp_path, monkeypatch):
     binding = kdna_native.resolve_cli()
     assert binding["js"] == str(cli_js)
     assert (binding["cli_version"], binding["core_version"], binding["read_version"]) == (
-        "0.49.2",
-        "0.39.2",
-        "0.15.2",
+        "0.50.0",
+        "0.39.3",
+        "0.16.0",
     )
     assert binding["max_judgment_ids"] is None
 
@@ -198,7 +198,7 @@ def test_previous_cli_versions_require_an_explicit_binding(tmp_path, monkeypatch
     result = kdna_native.status()
     assert result["ok"] is False
     assert result["error"] == "KDNA_CLI_VERSION_MISMATCH"
-    assert result["detail"]["expected"] == "0.49.2"
+    assert result["detail"]["expected"] == "0.50.0"
 
 
 def _write_contract_binding(
@@ -228,7 +228,7 @@ def _write_contract_binding(
     "cli,core,read",
     [
         ("0.49.3", "0.39.3", "0.15.3"),
-        ("0.50.0", "0.39.3", "0.16.0"),
+        ("0.50.1", "0.39.3", "0.16.0"),
         ("0.50.0", "0.40.0", "0.16.0"),
         ("0.52.1", "0.41.0", "0.17.2"),
     ],
@@ -264,7 +264,10 @@ def test_env_cli_allows_compatible_minor_and_patch_updates_while_bundled_stays_p
     result = kdna_native.status()
     assert result["ok"] is False
     assert result["error"] == "KDNA_CLI_VERSION_MISMATCH"
-    assert result["detail"]["expected"] == kdna_native.CLI_VERSION
+    expected_pinned = (
+        kdna_native.CORE_VERSION if cli == kdna_native.CLI_VERSION else kdna_native.CLI_VERSION
+    )
+    assert result["detail"]["expected"] == expected_pinned
 
 
 @pytest.mark.parametrize(
