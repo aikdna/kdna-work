@@ -30,6 +30,7 @@ import sys
 import threading
 import uuid
 import zipfile
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -94,19 +95,46 @@ KDNA_PROPOSAL_SCHEMA = "kdna.proposal/1.0.0"
 KDNA_PROPOSAL_SOURCE_LABEL = "agent_suggested"
 KDNA_PROPOSAL_GENERATOR = "kdna-work/0.3.2"
 
+MAX_PROPOSAL_DEPTH = 20
+_MAX_PROPOSAL_NODES = 4096
 _MAX_PROPOSAL_OPERATIONS = 32
 _MAX_PROPOSAL_ID_LENGTH = 256
 _MAX_PROPOSAL_VERSION_LENGTH = 128
 _MAX_PROPOSAL_TEXT_LENGTH = 4000
-_MAX_OUTER_MANIFEST_BYTES = 4 * 1024 * 1024
+# Official Container 0.6.0 assets (e.g. bundled AIKDNA Whitepaper 2.2.2) carry
+# ~665 KiB outer kdna.json manifests due to representation_metadata; 2 MiB
+# matches @aikdna/kdna-cli's bounded JSON read ceiling while capping zip bombs.
+_MAX_OUTER_MANIFEST_BYTES = 2 * 1024 * 1024
+_MAX_ZIP_ENTRIES = 2048
 
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _ISO_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$")
-# Strip Unicode Bidi control chars (ALM, LRM, RLM, LRE..RLO, LRI..PDI)
-# and Unicode Tag block (U+E0000..U+E007F) on exported proposal strings & keys.
+# Strip Unicode Bidi control chars (ALM, LRM, RLM, LRE..RLO, LRI..PDI),
+# zero-width/BOM invisibles (ZWSP U+200B, ZWNJ U+200C, ZWJ U+200D, BOM U+FEFF),
+# Unicode Tag block (U+E0000..U+E007F), and ASCII control chars
+# (NUL..BS, VT, FF, CR, SO..US, DEL — preserving LF \n and TAB \t).
 _UNSAFE_UNICODE_RE = re.compile(
-    r"[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\U000E0000-\U000E007F]"
+    r"[\x00-\x08\x0B\x0C\x0D\x0E-\x1F\x7F"
+    r"\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF"
+    r"\U000E0000-\U000E007F]"
 )
+_FORBIDDEN_PROPOSAL_KEYS_LOWER = frozenset({
+    "confirmation_record",
+    "__proto__",
+    "constructor",
+    "prototype",
+})
+_IMMUTABLE_CONFIRM_TARGET_KEYS_LOWER = frozenset({
+    "asset_id",
+    "base_version",
+    "mutation_boundary",
+    "protected",
+    "read_only",
+    "readonly",
+    "asset_path",
+    "artifact_digest",
+    "asset_uid",
+})
 _DARWIN_SYSTEM_SYMLINKS = {
     "/tmp": "private/tmp",
     "/var": "private/var",
@@ -221,14 +249,38 @@ def _strip_unsafe_unicode(text: str) -> str:
     return _UNSAFE_UNICODE_RE.sub("", text)
 
 
-def _sanitize_proposal_value(value: Any, *, _path: str = "", _seen: Optional[set[int]] = None) -> Any:
-    """Recursively strip Unicode Bidi & Tag chars from proposal keys/strings.
+def _sanitize_proposal_value(
+    value: Any,
+    *,
+    _path: str = "",
+    _seen: Optional[set[int]] = None,
+    _depth: int = 0,
+    _nodes: Optional[list[int]] = None,
+) -> Any:
+    """Recursively strip unsafe Unicode/control chars from proposal keys and strings.
 
     Fails closed on:
-    - Any ``confirmation_record`` key at any nesting depth (before or after stripping).
-    - Normalized dictionary key collisions after stripping unsafe Unicode chars.
-    - Empty normalized dictionary keys or non-finite numbers.
+    - Nesting depth exceeding ``MAX_PROPOSAL_DEPTH`` (20) or node count exceeding 4096.
+    - Case-insensitive ``confirmation_record``, ``__proto__``, ``constructor``, or
+      ``prototype`` keys at any nesting depth (checked before and after stripping).
+    - Normalized dictionary key collisions after stripping unsafe Unicode/control chars.
+    - Empty/whitespace normalized dictionary keys or non-finite numbers.
     """
+    if _depth > MAX_PROPOSAL_DEPTH:
+        raise _ProposalExportError(
+            "KDNA_PROPOSAL_DEPTH_EXCEEDED",
+            f"Proposal JSON nesting depth exceeds maximum of {MAX_PROPOSAL_DEPTH} at {_path or 'proposal'}.",
+            detail={"field": _path or "proposal", "max_depth": MAX_PROPOSAL_DEPTH},
+        )
+    if _nodes is None:
+        _nodes = [0]
+    _nodes[0] += 1
+    if _nodes[0] > _MAX_PROPOSAL_NODES:
+        raise _ProposalExportError(
+            "KDNA_PROPOSAL_NODE_LIMIT_EXCEEDED",
+            f"Proposal JSON exceeds maximum of {_MAX_PROPOSAL_NODES} value nodes.",
+            detail={"max_nodes": _MAX_PROPOSAL_NODES},
+        )
     if _seen is None:
         _seen = set()
     if isinstance(value, str):
@@ -243,24 +295,43 @@ def _sanitize_proposal_value(value: Any, *, _path: str = "", _seen: Optional[set
             )
         return value
     if isinstance(value, list):
+        if _depth + 1 > MAX_PROPOSAL_DEPTH:
+            raise _ProposalExportError(
+                "KDNA_PROPOSAL_DEPTH_EXCEEDED",
+                f"Proposal JSON nesting depth exceeds maximum of {MAX_PROPOSAL_DEPTH} at {_path or 'proposal'}.",
+                detail={"field": _path or "proposal", "max_depth": MAX_PROPOSAL_DEPTH},
+            )
         obj_id = id(value)
         if obj_id in _seen:
             raise _ProposalExportError("KDNA_PROPOSAL_INVALID", f"cyclic list at {_path or 'proposal'}")
         _seen.add(obj_id)
         try:
             return [
-                _sanitize_proposal_value(item, _path=f"{_path}[{idx}]", _seen=_seen)
+                _sanitize_proposal_value(
+                    item,
+                    _path=f"{_path}[{idx}]",
+                    _seen=_seen,
+                    _depth=_depth + 1,
+                    _nodes=_nodes,
+                )
                 for idx, item in enumerate(value)
             ]
         finally:
             _seen.discard(obj_id)
     if isinstance(value, dict):
+        if _depth + 1 > MAX_PROPOSAL_DEPTH:
+            raise _ProposalExportError(
+                "KDNA_PROPOSAL_DEPTH_EXCEEDED",
+                f"Proposal JSON nesting depth exceeds maximum of {MAX_PROPOSAL_DEPTH} at {_path or 'proposal'}.",
+                detail={"field": _path or "proposal", "max_depth": MAX_PROPOSAL_DEPTH},
+            )
         obj_id = id(value)
         if obj_id in _seen:
             raise _ProposalExportError("KDNA_PROPOSAL_INVALID", f"cyclic object at {_path or 'proposal'}")
         _seen.add(obj_id)
         try:
             cleaned: dict[str, Any] = {}
+            seen_lower: set[str] = set()
             for raw_key, raw_val in value.items():
                 if not isinstance(raw_key, str):
                     raise _ProposalExportError(
@@ -268,25 +339,40 @@ def _sanitize_proposal_value(value: Any, *, _path: str = "", _seen: Optional[set
                         f"object key at {_path or 'proposal'} must be a string",
                     )
                 clean_key = _strip_unsafe_unicode(raw_key)
+                raw_lower = raw_key.lower()
+                clean_lower = clean_key.lower()
                 field_path = f"{_path}.{clean_key}" if _path else clean_key
-                if raw_key == "confirmation_record" or clean_key == "confirmation_record":
+                if raw_lower == "confirmation_record" or clean_lower == "confirmation_record":
                     raise _ProposalExportError(
                         "KDNA_PROPOSAL_CONFIRMATION_RECORD_FORBIDDEN",
                         "External kdna.proposal/1.0.0 envelopes must never carry confirmation_record.",
                         detail={"field": field_path},
                     )
-                if not clean_key:
+                if raw_lower in _FORBIDDEN_PROPOSAL_KEYS_LOWER or clean_lower in _FORBIDDEN_PROPOSAL_KEYS_LOWER:
+                    raise _ProposalExportError(
+                        "KDNA_PROPOSAL_FORBIDDEN_KEY",
+                        f"Forbidden prototype-pollution key {clean_key!r} is not allowed at any nesting depth.",
+                        detail={"field": field_path, "key": clean_key},
+                    )
+                if not clean_key.strip():
                     raise _ProposalExportError(
                         "KDNA_PROPOSAL_INVALID_KEY",
                         f"object key at {_path or 'proposal'} becomes empty after Unicode sanitization",
                     )
-                if clean_key in cleaned:
+                if clean_key in cleaned or clean_lower in seen_lower:
                     raise _ProposalExportError(
                         "KDNA_PROPOSAL_KEY_COLLISION",
-                        f"Normalized key collision on {field_path!r} after stripping Unicode Bidi/Tag characters.",
+                        f"Normalized key collision on {field_path!r} after stripping unsafe Unicode/control characters.",
                         detail={"field": field_path, "normalized_key": clean_key},
                     )
-                cleaned[clean_key] = _sanitize_proposal_value(raw_val, _path=field_path, _seen=_seen)
+                seen_lower.add(clean_lower)
+                cleaned[clean_key] = _sanitize_proposal_value(
+                    raw_val,
+                    _path=field_path,
+                    _seen=_seen,
+                    _depth=_depth + 1,
+                    _nodes=_nodes,
+                )
             return cleaned
         finally:
             _seen.discard(obj_id)
@@ -296,8 +382,20 @@ def _sanitize_proposal_value(value: Any, *, _path: str = "", _seen: Optional[set
     )
 
 
-def _assert_no_confirmation_record(value: Any, *, _path: str = "", _seen: Optional[set[int]] = None) -> None:
-    """Deep recursive check guaranteeing zero ``confirmation_record`` keys anywhere."""
+def _assert_no_confirmation_record(
+    value: Any,
+    *,
+    _path: str = "",
+    _seen: Optional[set[int]] = None,
+    _depth: int = 0,
+) -> None:
+    """Recursive check guaranteeing zero forbidden keys and depth <= ``MAX_PROPOSAL_DEPTH``."""
+    if _depth > MAX_PROPOSAL_DEPTH:
+        raise _ProposalExportError(
+            "KDNA_PROPOSAL_DEPTH_EXCEEDED",
+            f"Proposal JSON nesting depth exceeds maximum of {MAX_PROPOSAL_DEPTH} at {_path or 'proposal'}.",
+            detail={"field": _path or "proposal", "max_depth": MAX_PROPOSAL_DEPTH},
+        )
     if _seen is None:
         _seen = set()
     if isinstance(value, dict):
@@ -308,13 +406,22 @@ def _assert_no_confirmation_record(value: Any, *, _path: str = "", _seen: Option
         try:
             for k, v in value.items():
                 field_path = f"{_path}.{k}" if _path else str(k)
-                if isinstance(k, str) and (k == "confirmation_record" or _strip_unsafe_unicode(k) == "confirmation_record"):
-                    raise _ProposalExportError(
-                        "KDNA_PROPOSAL_CONFIRMATION_RECORD_FORBIDDEN",
-                        "External kdna.proposal/1.0.0 envelopes must never carry confirmation_record.",
-                        detail={"field": field_path},
-                    )
-                _assert_no_confirmation_record(v, _path=field_path, _seen=_seen)
+                if isinstance(k, str):
+                    raw_lower = k.lower()
+                    clean_lower = _strip_unsafe_unicode(k).lower()
+                    if raw_lower == "confirmation_record" or clean_lower == "confirmation_record":
+                        raise _ProposalExportError(
+                            "KDNA_PROPOSAL_CONFIRMATION_RECORD_FORBIDDEN",
+                            "External kdna.proposal/1.0.0 envelopes must never carry confirmation_record.",
+                            detail={"field": field_path},
+                        )
+                    if raw_lower in _FORBIDDEN_PROPOSAL_KEYS_LOWER or clean_lower in _FORBIDDEN_PROPOSAL_KEYS_LOWER:
+                        raise _ProposalExportError(
+                            "KDNA_PROPOSAL_FORBIDDEN_KEY",
+                            f"Forbidden prototype-pollution key {k!r} is not allowed at any nesting depth.",
+                            detail={"field": field_path, "key": k},
+                        )
+                _assert_no_confirmation_record(v, _path=field_path, _seen=_seen, _depth=_depth + 1)
         finally:
             _seen.discard(obj_id)
     elif isinstance(value, list):
@@ -324,7 +431,7 @@ def _assert_no_confirmation_record(value: Any, *, _path: str = "", _seen: Option
         _seen.add(obj_id)
         try:
             for idx, item in enumerate(value):
-                _assert_no_confirmation_record(item, _path=f"{_path}[{idx}]", _seen=_seen)
+                _assert_no_confirmation_record(item, _path=f"{_path}[{idx}]", _seen=_seen, _depth=_depth + 1)
         finally:
             _seen.discard(obj_id)
 
@@ -411,11 +518,17 @@ def _walk_no_symlink_ancestors(target: Path, *, allow_missing_tail: bool) -> lis
     return missing
 
 
-def _read_outer_kdna_manifest_readonly(asset_path: Path) -> Optional[dict[str, Any]]:
+def _read_outer_kdna_manifest_readonly(
+    asset_path: Path,
+    *,
+    allow_non_zip_stub: bool = False,
+) -> Optional[dict[str, Any]]:
     """Read plaintext outer ``kdna.json`` from a Container 0.6.0 ``.kdna`` file read-only.
 
-    Uses ``O_NOFOLLOW`` when supported, rejects duplicate ZIP entry names, and caps
-    manifest extraction at 512 KiB. Returns ``None`` if the file is not a ZIP archive.
+    Uses ``O_NOFOLLOW`` when supported, enforces ``<= 2048`` ZIP entries, rejects
+    duplicate ZIP entry names, caps manifest extraction at ``_MAX_OUTER_MANIFEST_BYTES``
+    (2 MiB), and fails closed on encrypted ZIP entries (``RuntimeError``), corrupted
+    deflate streams (``zlib.error``), or malformed archives (``BadZipFile``).
     """
     open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
@@ -452,9 +565,20 @@ def _read_outer_kdna_manifest_readonly(asset_path: Path) -> Optional[dict[str, A
         raise
 
     with os.fdopen(fd, "rb") as handle:
+        if allow_non_zip_stub:
+            magic = handle.read(2)
+            handle.seek(0)
+            if magic != b"PK":
+                return None
         try:
             with zipfile.ZipFile(handle, "r") as zf:
                 names = zf.namelist()
+                if len(names) > _MAX_ZIP_ENTRIES:
+                    raise _ProposalExportError(
+                        "KDNA_ASSET_MANIFEST_INVALID",
+                        f"Container 0.6.0 archive exceeds maximum of {_MAX_ZIP_ENTRIES} ZIP entries ({len(names)})",
+                        detail={"path": str(asset_path), "entry_count": len(names), "limit": _MAX_ZIP_ENTRIES},
+                    )
                 if len(names) != len(set(names)):
                     raise _ProposalExportError(
                         "KDNA_ASSET_MANIFEST_INVALID",
@@ -462,32 +586,131 @@ def _read_outer_kdna_manifest_readonly(asset_path: Path) -> Optional[dict[str, A
                         detail={"path": str(asset_path)},
                     )
                 if "kdna.json" not in names:
-                    return None
+                    raise _ProposalExportError(
+                        "KDNA_ASSET_MANIFEST_INVALID",
+                        "Container 0.6.0 archive is missing outer kdna.json manifest",
+                        detail={"path": str(asset_path)},
+                    )
                 info = zf.getinfo("kdna.json")
+                if info.flag_bits & 0x1:
+                    raise _ProposalExportError(
+                        "KDNA_ASSET_MANIFEST_INVALID",
+                        "outer kdna.json manifest must not be ZIP-encrypted",
+                        detail={"path": str(asset_path)},
+                    )
                 if info.file_size > _MAX_OUTER_MANIFEST_BYTES:
                     raise _ProposalExportError(
                         "KDNA_ASSET_MANIFEST_INVALID",
-                        "outer kdna.json manifest exceeds 4 MiB safety ceiling",
-                        detail={"path": str(asset_path)},
+                        f"outer kdna.json manifest exceeds {_MAX_OUTER_MANIFEST_BYTES} byte safety ceiling",
+                        detail={"path": str(asset_path), "limit_bytes": _MAX_OUTER_MANIFEST_BYTES},
                     )
                 with zf.open(info, "r") as member:
                     raw = member.read(_MAX_OUTER_MANIFEST_BYTES + 1)
                 if len(raw) > _MAX_OUTER_MANIFEST_BYTES:
                     raise _ProposalExportError(
                         "KDNA_ASSET_MANIFEST_INVALID",
-                        "outer kdna.json manifest exceeds 4 MiB safety ceiling",
-                        detail={"path": str(asset_path)},
+                        f"outer kdna.json manifest exceeds {_MAX_OUTER_MANIFEST_BYTES} byte safety ceiling",
+                        detail={"path": str(asset_path), "limit_bytes": _MAX_OUTER_MANIFEST_BYTES},
                     )
                 parsed = json.loads(raw.decode("utf-8"))
-                return parsed if isinstance(parsed, dict) else None
-        except zipfile.BadZipFile:
-            return None
-        except (ValueError, UnicodeDecodeError) as exc:
+                if not isinstance(parsed, dict):
+                    raise _ProposalExportError(
+                        "KDNA_ASSET_MANIFEST_INVALID",
+                        "outer kdna.json manifest must be a JSON object",
+                        detail={"path": str(asset_path)},
+                    )
+                return parsed
+        except _ProposalExportError:
+            raise
+        except (
+            zipfile.BadZipFile,
+            zipfile.LargeZipFile,
+            NotImplementedError,
+            RuntimeError,
+            zlib.error,
+            EOFError,
+            OSError,
+            ValueError,
+            UnicodeDecodeError,
+        ) as exc:
             raise _ProposalExportError(
                 "KDNA_ASSET_MANIFEST_INVALID",
-                f"outer kdna.json manifest is invalid JSON: {exc}",
+                f"outer kdna.json manifest could not be read from Container 0.6.0 archive: {exc}",
                 detail={"path": str(asset_path)},
             ) from exc
+
+
+def _resolve_library_entry_path_safe(lib: KdnaLibrary, entry: dict[str, Any]) -> Optional[Path]:
+    """Validate and resolve a library entry's relative ``file`` path fail-closed.
+
+    Rejects absolute paths, ``..`` traversal segments, NUL bytes, symlinks along the
+    path or target, and any path escaping ``lib.root``.
+    """
+    rel_file = _text(entry.get("file"))
+    if not rel_file:
+        return None
+    if "\x00" in rel_file:
+        raise _ProposalExportError(
+            "KDNA_PROPOSAL_PATH_INVALID",
+            "library entry file path must not contain NUL bytes",
+        )
+    rel_obj = Path(rel_file)
+    if rel_obj.is_absolute() or ".." in rel_obj.parts:
+        raise _ProposalExportError(
+            "KDNA_PROPOSAL_PATH_INVALID",
+            "library entry file path must be relative inside the library root",
+            detail={"file": rel_file},
+        )
+    root_clean = _prepare_clean_path(lib.root, field="library.root")
+    candidate = root_clean / rel_obj
+    _walk_no_symlink_ancestors(candidate, allow_missing_tail=True)
+    try:
+        resolved_root = lib.root.resolve()
+        resolved_candidate = candidate.resolve()
+    except OSError as exc:
+        raise _ProposalExportError(
+            "KDNA_PROPOSAL_PATH_INVALID",
+            f"cannot resolve library entry path: {exc}",
+        ) from exc
+    if not resolved_candidate.is_relative_to(resolved_root):
+        raise _ProposalExportError(
+            "KDNA_PROPOSAL_PATH_INVALID",
+            "library entry file path resolves outside the library root",
+            detail={"file": rel_file},
+        )
+    return candidate
+
+
+def _inspect_library_entry_protection(
+    lib: KdnaLibrary,
+    entry: dict[str, Any],
+) -> tuple[bool, bool, Optional[Path]]:
+    """Inspect a library entry AND its on-disk outer manifest for protection/read-only state."""
+    entry_path = _resolve_library_entry_path_safe(lib, entry)
+    outer_manifest: Optional[dict[str, Any]] = None
+    if entry_path is not None:
+        try:
+            st = os.lstat(entry_path)
+        except FileNotFoundError:
+            st = None
+        except OSError as exc:
+            raise _ProposalExportError(
+                "KDNA_PROPOSAL_ASSET_UNREADABLE",
+                f"cannot inspect library asset {entry_path}: {exc}",
+            ) from exc
+        if st is not None:
+            if stat.S_ISLNK(st.st_mode):
+                raise _ProposalExportError(
+                    "KDNA_PROPOSAL_SYMLINK_REFUSED",
+                    f"symlinks are refused for library asset path: {entry_path}",
+                    detail={"path": str(entry_path)},
+                )
+            if stat.S_ISREG(st.st_mode):
+                outer_manifest = _read_outer_kdna_manifest_readonly(entry_path, allow_non_zip_stub=True)
+    is_protected, is_read_only = _is_entry_protected_or_readonly(
+        entry, asset_path=entry_path, outer_manifest=outer_manifest
+    )
+    return is_protected, is_read_only, entry_path
 
 
 def _is_entry_protected_or_readonly(
@@ -574,7 +797,9 @@ def extract_base_asset_readonly(
         )
 
     try:
-        artifact_digest = _native._file_sha256(clean_path, max_bytes=_native.MAX_ASSET_FILE_BYTES)
+        artifact_digest = _native._file_sha256(
+            clean_path, max_bytes=_native.MAX_ASSET_FILE_BYTES, nofollow=True
+        )
     except _native.KdnaNativeError as exc:
         code = "KDNA_PROPOSAL_SYMLINK_REFUSED" if exc.code == "KDNA_PATH_SYMLINK_REFUSED" else exc.code
         raise _ProposalExportError(code, exc.message, detail=exc.detail) from exc
@@ -585,18 +810,16 @@ def extract_base_asset_readonly(
             detail={"path": str(clean_path)},
         ) from exc
 
-    outer_manifest = _read_outer_kdna_manifest_readonly(clean_path)
-    asset_id = _text((outer_manifest or {}).get("asset_id")) or _text((fallback_entry or {}).get("asset_id"))
-    asset_version = (
-        _text((outer_manifest or {}).get("version"))
-        or _text((outer_manifest or {}).get("asset_version"))
-        or _text((fallback_entry or {}).get("version"))
-    )
-    asset_uid = _text((outer_manifest or {}).get("asset_uid")) or _text((fallback_entry or {}).get("asset_uid"))
+    # Fail closed on corrupt/unreadable ZIP archives — never fall back to fallback_entry.
+    outer_manifest = _read_outer_kdna_manifest_readonly(clean_path, allow_non_zip_stub=False)
+    assert outer_manifest is not None
+    asset_id = _text(outer_manifest.get("asset_id"))
+    asset_version = _text(outer_manifest.get("version")) or _text(outer_manifest.get("asset_version"))
+    asset_uid = _text(outer_manifest.get("asset_uid")) or _text((fallback_entry or {}).get("asset_uid"))
     if not asset_id or not asset_version:
         raise _ProposalExportError(
             "KDNA_ASSET_MANIFEST_INVALID",
-            "Could not extract asset_id and asset_version from outer kdna.json manifest (or library entry).",
+            "Could not extract asset_id and asset_version from outer kdna.json manifest.",
             detail={"path": str(clean_path)},
         )
     is_protected, is_read_only = _is_entry_protected_or_readonly(
@@ -626,7 +849,14 @@ def _truncate_proposal_text(text: str, max_len: int = _MAX_PROPOSAL_TEXT_LENGTH)
 
 
 def _validate_operation_string_lengths(diags: list[dict[str, str]], base_path: str, value: Any, depth: int = 0) -> None:
-    if depth > 8 or value is None:
+    if depth > MAX_PROPOSAL_DEPTH:
+        diags.append({
+            "field": base_path,
+            "code": "depth_exceeded",
+            "message": f"{base_path} exceeds maximum nesting depth of {MAX_PROPOSAL_DEPTH}",
+        })
+        return
+    if value is None:
         return
     if isinstance(value, str):
         if len(value) > _MAX_PROPOSAL_TEXT_LENGTH:
@@ -657,11 +887,18 @@ def validate_kdna_proposal_envelope(envelope: Any) -> dict[str, Any]:
     try:
         _assert_no_confirmation_record(envelope)
     except _ProposalExportError as exc:
+        diag_code = (
+            "forbidden_confirmation_record"
+            if exc.code == "KDNA_PROPOSAL_CONFIRMATION_RECORD_FORBIDDEN"
+            else "depth_exceeded"
+            if exc.code == "KDNA_PROPOSAL_DEPTH_EXCEEDED"
+            else "forbidden_key"
+        )
         return {
             "ok": False,
             "code": exc.code,
             "error": exc.message,
-            "diagnostics": [{"field": str(exc.detail.get("field") or ""), "code": "forbidden_confirmation_record", "message": exc.message}],
+            "diagnostics": [{"field": str(exc.detail.get("field") or ""), "code": diag_code, "message": exc.message}],
         }
 
     for key in envelope:
@@ -774,7 +1011,7 @@ def validate_kdna_proposal_envelope(envelope: Any) -> dict[str, Any]:
                     for x in ar
                 ):
                     diags.append({"field": f"{op_path}.append_reasons", "code": "invalid_value", "message": "append_reasons must be non-empty list of strings or {statement, role?}"})
-            _validate_operation_string_lengths(diags, op_path, op_obj)
+            _validate_operation_string_lengths(diags, op_path, op_obj, depth=2)
 
     if diags:
         return {
@@ -793,18 +1030,22 @@ def _safe_proposal_filename(proposal_id: str, explicit_filename: Optional[str] =
                 "KDNA_PROPOSAL_FILENAME_INVALID",
                 "filename must be a string",
             )
-        raw = _strip_unsafe_unicode(_text(explicit_filename))
+        raw = explicit_filename
         if (
             not raw
+            or raw != raw.strip()
+            or raw.startswith(".")
             or "/" in raw
             or "\\" in raw
             or ".." in raw
-            or "\x00" in raw
-            or raw in (".", "..")
+            or "\r" in raw
+            or "\n" in raw
+            or "\t" in raw
+            or _UNSAFE_UNICODE_RE.search(raw) is not None
         ):
             raise _ProposalExportError(
                 "KDNA_PROPOSAL_FILENAME_INVALID",
-                "filename must be a plain basename without directory separators or '..'",
+                "filename must be a plain basename without control/invisible Unicode chars, path separators, '..', or leading '.'",
                 detail={"filename": explicit_filename},
             )
         if not raw.endswith(".proposal.json"):
@@ -1066,8 +1307,11 @@ def _extract_existing_judgment_snapshot(
     rel_file = _text(entry.get("file"))
     expected_a = _text(entry.get("asset_sha256") or entry.get("sha256"))
     if rel_file and expected_a:
-        asset_path = (library.root / rel_file).resolve()
-        if asset_path.is_file():
+        try:
+            asset_path = _resolve_library_entry_path_safe(library, entry)
+        except _ProposalExportError:
+            asset_path = None
+        if asset_path is not None and asset_path.is_file():
             try:
                 opened = _native.source_open(str(asset_path), expected_a)
             except Exception:  # noqa: BLE001 — optional enrichment when CLI unavailable
@@ -1538,6 +1782,10 @@ def propose_judgment_from_feedback(
             }
 
         mode = MODE_REVISE_EXISTING
+        try:
+            entry_is_protected, entry_is_read_only, _ = _inspect_library_entry_protection(lib, base_entry)
+        except _ProposalExportError as exc:
+            return exc.as_dict()
         if isinstance(existing_judgment, dict):
             existing_snapshot = {
                 "asset_title": _text(existing_judgment.get("title")) or _text(base_entry.get("title")) or requested_asset_id,
@@ -1549,6 +1797,18 @@ def propose_judgment_from_feedback(
                 "conditions": _text(existing_judgment.get("conditions") or existing_judgment.get("scope")),
                 "form": _text(existing_judgment.get("form")),
                 "answer_kind": _text(existing_judgment.get("answer_kind")),
+            }
+        elif entry_is_protected:
+            existing_snapshot = {
+                "asset_title": _text(base_entry.get("title")) or requested_asset_id,
+                "asset_summary": _text(base_entry.get("summary")),
+                "judgment_id": requested_judgment_id,
+                "question": "",
+                "judgment": "",
+                "why": "",
+                "conditions": "",
+                "form": "",
+                "answer_kind": "",
             }
         else:
             existing_snapshot = _extract_existing_judgment_snapshot(lib, base_entry, requested_judgment_id or None)
@@ -1650,9 +1910,8 @@ def propose_judgment_from_feedback(
             or (existing_snapshot and _text(existing_snapshot.get("judgment_id")))
             or f"feedback-{uuid.uuid4().hex[:8]}"
         )
-        rel_file = _text(base_entry.get("file"))
-        entry_asset_path = (lib.root / rel_file) if rel_file else None
-        is_protected, is_read_only = _is_entry_protected_or_readonly(base_entry, asset_path=entry_asset_path)
+        is_protected = entry_is_protected
+        is_read_only = entry_is_read_only
         if is_protected or is_read_only:
             conflicts.append({
                 "kind": "protected_asset" if is_protected else "read_only_asset",
@@ -2006,7 +2265,33 @@ def confirm_judgment_proposal(
 
     committed = False
     try:
-        edits = edited_fields if isinstance(edited_fields, dict) else {}
+        edits: dict[str, Any] = {}
+        if edited_fields is not None:
+            if not isinstance(edited_fields, dict):
+                return {
+                    "ok": False,
+                    "code": "KDNA_PROPOSAL_INVALID",
+                    "error": "edited_fields must be a JSON object",
+                }
+            for raw_edit_key in edited_fields:
+                if not isinstance(raw_edit_key, str):
+                    return {
+                        "ok": False,
+                        "code": "KDNA_PROPOSAL_INVALID",
+                        "error": "edited_fields keys must be strings",
+                    }
+                norm_edit_key = _strip_unsafe_unicode(raw_edit_key).lower()
+                if raw_edit_key.lower() in _IMMUTABLE_CONFIRM_TARGET_KEYS_LOWER or norm_edit_key in _IMMUTABLE_CONFIRM_TARGET_KEYS_LOWER:
+                    return {
+                        "ok": False,
+                        "code": "KDNA_PROPOSAL_TARGET_IMMUTABLE",
+                        "error": f"edited_fields cannot modify immutable target field {norm_edit_key!r}",
+                        "field": norm_edit_key,
+                    }
+            try:
+                edits = _sanitize_proposal_value(edited_fields, _path="edited_fields")
+            except _ProposalExportError as exc:
+                return exc.as_dict()
         draft_fields = dict(working.get("draft") or {})
         alias_map = {
             "focus": "question",
@@ -2042,7 +2327,7 @@ def confirm_judgment_proposal(
         provenance = working.get("provenance") or {}
         target = working.get("target") or {}
         mode = working.get("mode")
-        asset_id = _text(edits.get("asset_id")) or _text(target.get("asset_id"))
+        asset_id = _text(target.get("asset_id"))
         judgment_id = _text(draft_fields.get("judgment_id")) or _text(target.get("judgment_id")) or "judgment-1"
         user_note = _text(note) or _text(edits.get("note"))
         provenance_tag = (
@@ -2088,9 +2373,10 @@ def confirm_judgment_proposal(
                 live_lookup = lib.entry(asset_id, base_version)
                 if live_lookup.get("ok") and isinstance(live_lookup.get("entry"), dict):
                     live_entry = live_lookup["entry"]
-                    rel_file = _text(live_entry.get("file"))
-                    live_path = (lib.root / rel_file) if rel_file else None
-                    live_prot, live_ro = _is_entry_protected_or_readonly(live_entry, asset_path=live_path)
+                    try:
+                        live_prot, live_ro, _ = _inspect_library_entry_protection(lib, live_entry)
+                    except _ProposalExportError as exc:
+                        return exc.as_dict()
                     is_target_protected = is_target_protected or live_prot
                     is_target_read_only = is_target_read_only or live_ro
             if is_target_protected or is_target_read_only:
@@ -2332,12 +2618,12 @@ def build_kdna_proposal_envelope(
         if operations is not None:
             if not isinstance(operations, list):
                 raise _ProposalExportError("KDNA_PROPOSAL_INVALID", "operations must be a list of operation objects")
-            clean_explicit_ops = _sanitize_proposal_value(operations, _path="operations")
+            clean_explicit_ops = _sanitize_proposal_value(operations, _path="operations", _depth=1)
         clean_base_override: Optional[dict[str, Any]] = None
         if base_asset is not None:
             if not isinstance(base_asset, dict):
                 raise _ProposalExportError("KDNA_PROPOSAL_INVALID", "base_asset must be a JSON object")
-            clean_base_override = _sanitize_proposal_value(base_asset, _path="base_asset")
+            clean_base_override = _sanitize_proposal_value(base_asset, _path="base_asset", _depth=1)
 
         target = (stored_proposal or {}).get("target") or {}
         provenance_src = (stored_proposal or {}).get("provenance") or {}
@@ -2380,14 +2666,8 @@ def build_kdna_proposal_envelope(
             found = lib.entry(_text(target.get("asset_id")), _text(target.get("base_version")))
             if found.get("ok") and isinstance(found.get("entry"), dict):
                 entry = found["entry"]
-                rel_file = _text(entry.get("file"))
-                if rel_file:
-                    if Path(rel_file).is_absolute() or ".." in Path(rel_file).parts:
-                        raise _ProposalExportError(
-                            "KDNA_PROPOSAL_PATH_INVALID",
-                            "library entry file path must be relative inside the library root",
-                        )
-                    candidate_path = lib.root / rel_file
+                candidate_path = _resolve_library_entry_path_safe(lib, entry)
+                if candidate_path is not None:
                     extracted = extract_base_asset_readonly(candidate_path, fallback_entry=entry)
                     resolved_base_asset = extracted["base_asset"]
                 else:
@@ -2445,16 +2725,18 @@ def build_kdna_proposal_envelope(
             or _text(target.get("target_version"))
             or _bump_patch_version(_text(resolved_base_asset.get("asset_version")) or "1.0.0")
         )
-        default_summary_text = (
+        default_summary_text = _strip_unsafe_unicode(
             _text(summary)
             or _text(draft_fields.get("statement") or draft_fields.get("judgment"))
             or effective_feedback
             or f"Proposed revision for {resolved_base_asset.get('asset_id', 'asset')}"
         )
         resolved_summary = _truncate_proposal_text(default_summary_text)
-        resolved_rationale = _text(rationale) or _text(draft_fields.get("why"))
-        if not resolved_rationale and effective_feedback and effective_feedback != resolved_summary:
-            resolved_rationale = _truncate_proposal_text(effective_feedback)
+        resolved_rationale = _strip_unsafe_unicode(_text(rationale) or _text(draft_fields.get("why")))
+        if not resolved_rationale and effective_feedback:
+            clean_fb = _strip_unsafe_unicode(effective_feedback).strip()
+            if clean_fb and clean_fb != resolved_summary:
+                resolved_rationale = _truncate_proposal_text(clean_fb)
         elif resolved_rationale:
             resolved_rationale = _truncate_proposal_text(resolved_rationale)
 
@@ -2767,6 +3049,7 @@ __all__ = [
     "KDNA_PROPOSAL_GENERATOR",
     "KDNA_PROPOSAL_SCHEMA",
     "KDNA_PROPOSAL_SOURCE_LABEL",
+    "MAX_PROPOSAL_DEPTH",
     "MODE_CREATE_NEW",
     "MODE_REVISE_EXISTING",
     "PROPOSALS_FILENAME",

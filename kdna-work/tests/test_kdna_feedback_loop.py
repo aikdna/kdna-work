@@ -22,19 +22,24 @@ from coworker.kdna_feedback_loop import (
     ATTRIBUTION_EFFECTIVE,
     KDNA_PROPOSAL_SCHEMA,
     KDNA_PROPOSAL_SOURCE_LABEL,
+    MAX_PROPOSAL_DEPTH,
     MODE_CREATE_NEW,
     MODE_REVISE_EXISTING,
     STATUS_CONFIRMED,
     STATUS_DISCARDED,
     STATUS_DRAFT_PROPOSAL,
+    _MAX_OUTER_MANIFEST_BYTES,
+    _MAX_ZIP_ENTRIES,
     build_kdna_proposal_envelope,
     confirm_judgment_proposal,
     discard_judgment_proposal,
     export_judgment_proposal,
+    extract_base_asset_readonly,
     get_judgment_proposal,
     list_judgment_proposals,
     list_tasks_using_asset,
     propose_judgment_from_feedback,
+    validate_kdna_proposal_envelope,
 )
 from coworker.server.kdna_feedback_routes import register_kdna_feedback_routes
 from coworker.tools.kdna_library import KdnaLibrary
@@ -1023,3 +1028,402 @@ def test_export_proposal_routes_and_live_whitepaper_kdna_proposal_check(tmp_path
             assert json.loads(proc.stdout)["status"] == "valid"
     finally:
         os.chmod(ro_copy, 0o644)
+
+
+def test_redteam_p0_1_unicode_invisibles_controls_case_insensitive_banned_keys_and_proto(tmp_path: Path):
+    """P0-1: Strip ZWSP/ZWNJ/ZWJ/BOM/NUL/CR/Bidi/Tag (preserving LF/TAB), block banned keys
+    case-insensitively after stripping, block __proto__/constructor/prototype, and fail closed on collisions."""
+    asset_file = _make_protected_container_060(tmp_path / "p01.kdna", asset_id="asset:rt:p01", version="1.0.0")
+
+    # 1. ZWSP, ZWNJ, ZWJ, BOM, NUL, CR, Tag stripped while \n and \t are preserved
+    built = build_kdna_proposal_envelope(
+        asset_path=asset_file,
+        summary="Clean\u200B\u200C\u200D\uFEFF\x00\r\U000E0001 summary",
+        operations=[
+            {
+                "op": "update",
+                "id": "j:1",
+                "changes": {
+                    "state\u200Bment": "Line1\r\n\tLine2\u200C\uFEFF\x00\x07\x7F\U000E0041",
+                },
+            }
+        ],
+    )
+    assert built["ok"] is True, built
+    proposal = built["proposal"]
+    assert proposal["summary"] == "Clean summary"
+    assert proposal["operations"][0]["changes"] == {"statement": "Line1\n\tLine2"}
+    raw = json.dumps(proposal, ensure_ascii=False)
+    for bad in ("\u200B", "\u200C", "\u200D", "\uFEFF", "\x00", "\r", "\x07", "\x7F", "\U000E0001", "\U000E0041"):
+        assert bad not in raw
+
+    # 2. Case-insensitive and ZWSP/Tag-obfuscated confirmation_record rejected everywhere
+    for bad_conf_key in (
+        "confir\u200Bmation_record",
+        "CONFIRMATION_RECORD",
+        "Confirmation_Record",
+        "confirmation\uFEFF_record",
+        "confirmation\x00_record",
+        "confirmation\U000E0020_record",
+    ):
+        res = build_kdna_proposal_envelope(
+            asset_path=asset_file,
+            summary="Confirm ban test",
+            operations=[{"op": "update", "id": "j:1", "changes": {bad_conf_key: {"approved": True}}}],
+        )
+        assert res["ok"] is False, f"expected {bad_conf_key!r} to be rejected"
+        assert res["code"] == "KDNA_PROPOSAL_CONFIRMATION_RECORD_FORBIDDEN"
+
+    # 3. Prototype-pollution keys (__proto__, constructor, prototype) including obfuscated/mixed-case rejected
+    for proto_key in (
+        "__pro\u200Eto__",
+        "__pro\u200Bto__",
+        "__PROTO__",
+        "__proto__",
+        "constructor",
+        "CONSTRUCTOR",
+        "con\u200Cstructor",
+        "prototype",
+        "Prototype",
+        "pro\U000E0001totype",
+    ):
+        res = build_kdna_proposal_envelope(
+            asset_path=asset_file,
+            summary="Proto ban test",
+            operations=[{"op": "update", "id": "j:1", "changes": {proto_key: {"polluted": True}}}],
+        )
+        assert res["ok"] is False, f"expected {proto_key!r} to be rejected"
+        assert res["code"] == "KDNA_PROPOSAL_FORBIDDEN_KEY"
+
+    # 4. Normalized duplicate key collisions (ZWSP + case collision) rejected fail-closed
+    for pair in (
+        {"statement": "a", "state\u200Bment": "b"},
+        {"statement": "a", "STATEMENT": "b"},
+        {"focus": "a", "focus\uFEFF": "b"},
+    ):
+        res = build_kdna_proposal_envelope(
+            asset_path=asset_file,
+            summary="Collision test",
+            operations=[{"op": "update", "id": "j:1", "changes": pair}],
+        )
+        assert res["ok"] is False
+        assert res["code"] == "KDNA_PROPOSAL_KEY_COLLISION"
+
+
+def test_redteam_p0_2_and_p1_5_and_p1_6_corrupt_zip_depth_and_manifest_caps(tmp_path: Path):
+    """P0-2 + P1-5 + P1-6: Encrypted-bit ZIP, corrupt deflate ZIP, >2048 entries, >2 MiB manifest,
+    no fallback_entry on corrupt ZIP, depth=1500/21 fail-closed (no RecursionError), and depth=9 10k string rejected."""
+    # 1. Encrypted-bit ZIP kdna.json (triggers RuntimeError in zipfile if uncaught) -> structured error
+    enc_zip = tmp_path / "encrypted-entry.kdna"
+    with zipfile.ZipFile(enc_zip, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("kdna.json", json.dumps({"asset_id": "asset:x", "version": "1.0.0"}))
+    raw_zip = bytearray(enc_zip.read_bytes())
+    # Set general-purpose bit flag 0 (encrypted) in both local header (offset 6) and central directory header
+    raw_zip[6] |= 0x01
+    cd_idx = raw_zip.find(b"PK\x01\x02")
+    assert cd_idx > 0
+    raw_zip[cd_idx + 8] |= 0x01
+    enc_zip.write_bytes(bytes(raw_zip))
+
+    res_enc = build_kdna_proposal_envelope(
+        asset_path=enc_zip,
+        summary="Encrypted ZIP test",
+        feedback_text="Should fail closed",
+    )
+    assert res_enc["ok"] is False
+    assert res_enc["code"] == "KDNA_ASSET_MANIFEST_INVALID"
+
+    # 2. Corrupted deflate bytes (triggers zlib.error in zipfile if uncaught) -> structured error, NO fallback_entry
+    corrupt_deflate = tmp_path / "corrupt-deflate.kdna"
+    with zipfile.ZipFile(corrupt_deflate, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("kdna.json", json.dumps({"asset_id": "asset:y", "version": "1.0.0", "pad": "abcd" * 200}))
+    cd_bytes = bytearray(corrupt_deflate.read_bytes())
+    # Corrupt compressed payload bytes right after local header (30 + len("kdna.json") = 39)
+    for idx in range(39, min(len(cd_bytes), 90)):
+        cd_bytes[idx] ^= 0xFF
+    corrupt_deflate.write_bytes(bytes(cd_bytes))
+
+    with pytest.raises(Exception) as exc_info:
+        extract_base_asset_readonly(
+            corrupt_deflate,
+            fallback_entry={"asset_id": "asset:fallback", "version": "9.9.9"},
+        )
+    assert getattr(exc_info.value, "code", None) == "KDNA_ASSET_MANIFEST_INVALID"
+
+    # Non-ZIP garbage ALSO fails closed even when fallback_entry is provided
+    non_zip = tmp_path / "not-a-zip.kdna"
+    non_zip.write_bytes(b"definitely-not-a-zip")
+    with pytest.raises(Exception) as exc_non_zip:
+        extract_base_asset_readonly(
+            non_zip,
+            fallback_entry={"asset_id": "asset:fallback", "version": "9.9.9"},
+        )
+    assert getattr(exc_non_zip.value, "code", None) == "KDNA_ASSET_MANIFEST_INVALID"
+
+    # 3. ZIP with > 2048 entries fails closed
+    many_entries = tmp_path / "too-many-entries.kdna"
+    with zipfile.ZipFile(many_entries, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("kdna.json", json.dumps({"asset_id": "asset:many", "version": "1.0.0"}))
+        for i in range(_MAX_ZIP_ENTRIES + 1):
+            zf.writestr(f"e/{i}", b"")
+    res_many = build_kdna_proposal_envelope(asset_path=many_entries, summary="Many entries", feedback_text="Rule")
+    assert res_many["ok"] is False
+    assert res_many["code"] == "KDNA_ASSET_MANIFEST_INVALID"
+
+    # 4. Outer kdna.json exceeding _MAX_OUTER_MANIFEST_BYTES fails closed
+    huge_manifest = tmp_path / "huge-manifest.kdna"
+    with zipfile.ZipFile(huge_manifest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "kdna.json",
+            json.dumps({"asset_id": "asset:huge", "version": "1.0.0", "pad": "x" * (_MAX_OUTER_MANIFEST_BYTES + 64)}),
+        )
+    res_huge = build_kdna_proposal_envelope(asset_path=huge_manifest, summary="Huge manifest", feedback_text="Rule")
+    assert res_huge["ok"] is False
+    assert res_huge["code"] == "KDNA_ASSET_MANIFEST_INVALID"
+
+    # 5. Deep nesting: depth=1500 & depth=21 fail closed with KDNA_PROPOSAL_DEPTH_EXCEEDED (zero RecursionError!)
+    valid_asset = _make_protected_container_060(tmp_path / "valid.kdna")
+    deep_1500: Any = "leaf"
+    for _ in range(1500):
+        deep_1500 = {"k": deep_1500}
+    res_1500 = build_kdna_proposal_envelope(
+        asset_path=valid_asset,
+        summary="Depth 1500 test",
+        operations=[{"op": "update", "id": "j:1", "changes": {"nested": deep_1500}}],
+    )
+    assert res_1500["ok"] is False
+    assert res_1500["code"] == "KDNA_PROPOSAL_DEPTH_EXCEEDED"
+
+    # Direct validate_kdna_proposal_envelope also fails closed on depth=1500 without RecursionError
+    direct_1500 = validate_kdna_proposal_envelope({"a": deep_1500})
+    assert direct_1500["ok"] is False
+    assert direct_1500["code"] == "KDNA_PROPOSAL_DEPTH_EXCEEDED"
+
+    deep_21: Any = "leaf"
+    for _ in range(MAX_PROPOSAL_DEPTH + 1):
+        deep_21 = {"k": deep_21}
+    res_21 = build_kdna_proposal_envelope(
+        asset_path=valid_asset,
+        summary="Depth 21 test",
+        operations=[{"op": "update", "id": "j:1", "changes": {"nested": deep_21}}],
+    )
+    assert res_21["ok"] is False
+    assert res_21["code"] == "KDNA_PROPOSAL_DEPTH_EXCEEDED"
+
+    # 6. P1-5: 10,000-char string at depth 9 is caught and rejected (no longer silently skipped at depth > 8!)
+    deep_9_big: Any = "A" * 10_000
+    for _ in range(9):
+        deep_9_big = {"k": deep_9_big}
+    res_9_big = build_kdna_proposal_envelope(
+        asset_path=valid_asset,
+        summary="Depth 9 huge string test",
+        operations=[{"op": "update", "id": "j:1", "changes": {"nested": deep_9_big}}],
+    )
+    assert res_9_big["ok"] is False
+    assert res_9_big["code"] == "KDNA_PROPOSAL_INVALID"
+    assert any(d.get("code") == "field_too_long" for d in res_9_big.get("diagnostics", []))
+
+    # HTTP route also returns structured 400 (never 500) on encrypted-bit ZIP
+    app = FastAPI()
+    register_kdna_feedback_routes(app, library_provider=lambda: KdnaLibrary(tmp_path / "lib"), state_dir_override=tmp_path / "st")
+    client = TestClient(app)
+    http_enc = client.post(
+        "/v1/kdna/feedback/export-proposal",
+        json={"asset_path": str(enc_zip), "out_dir": str(tmp_path / "http-out"), "feedback_text": "Rule"},
+    )
+    assert http_enc.status_code == 400
+    assert http_enc.json()["code"] == "KDNA_ASSET_MANIFEST_INVALID"
+
+
+def test_redteam_p1_3_library_encrypted_outer_manifest_and_rel_file_traversal(tmp_path: Path):
+    """P1-3: Library encrypted Container 0.6.0 file without `protected: true` in catalog metadata
+    is still detected as protected in both propose and confirm; malicious rel_file fails closed."""
+    state_dir = tmp_path / "state"
+    lib = KdnaLibrary(tmp_path / "library")
+    lib.assets_dir.mkdir(parents=True, exist_ok=True)
+    # 0o644 writable encrypted 0.6.0 file with protected=False in catalog metadata!
+    enc_file = _make_protected_container_060(lib.assets_dir / "sneaky.kdna", asset_id="asset:sneaky:enc", version="1.0.0")
+    os.chmod(enc_file, 0o644)
+    digest = "sha256:" + hashlib.sha256(enc_file.read_bytes()).hexdigest()
+
+    lib.index_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "updated_at": "2027-01-02T00:00:00Z",
+                "assets": [
+                    {
+                        "asset_id": "asset:sneaky:enc",
+                        "version": "1.0.0",
+                        "title": "Sneaky Encrypted",
+                        "state": "enabled",
+                        "protected": False,  # intentionally stale/missing metadata!
+                        "file": "assets/sneaky.kdna",
+                        "asset_sha256": digest,
+                    },
+                    {
+                        "asset_id": "asset:evil:traversal",
+                        "version": "1.0.0",
+                        "title": "Evil Traversal",
+                        "state": "enabled",
+                        "protected": False,
+                        "file": "../../etc/passwd.kdna",
+                        "asset_sha256": digest,
+                    },
+                    {
+                        "asset_id": "asset:evil:abs",
+                        "version": "1.0.0",
+                        "title": "Evil Absolute",
+                        "state": "enabled",
+                        "protected": False,
+                        "file": str(enc_file),
+                        "asset_sha256": digest,
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 1. propose detects outer payload.encrypted=True even when metadata says protected=False
+    prop_res = propose_judgment_from_feedback(
+        state_dir,
+        task_id="t-p13",
+        turn_id="turn-1",
+        feedback_text="Check encrypted library asset",
+        asset_id="asset:sneaky:enc",
+        asset_version="1.0.0",
+        library=lib,
+        language="en",
+    )
+    assert prop_res["ok"] is True, prop_res
+    prop = prop_res["proposal"]
+    assert prop["target"]["protected"] is True
+    assert prop["target"]["read_only"] is True
+    assert prop["target"]["mutation_boundary"] == "proposal_export_only"
+
+    # Even if stored proposal target flags were forged to False, confirm re-inspects on-disk outer manifest!
+    store_path = state_dir / "kdna_feedback_proposals.json"
+    store_doc = json.loads(store_path.read_text(encoding="utf-8"))
+    store_doc["proposals"][0]["target"]["protected"] = False
+    store_doc["proposals"][0]["target"]["read_only"] = False
+    store_doc["proposals"][0]["target"]["mutation_boundary"] = "library_revision"
+    store_path.write_text(json.dumps(store_doc), encoding="utf-8")
+
+    confirm_res = confirm_judgment_proposal(
+        prop["proposal_id"],
+        confirmed_by_user=True,
+        state_dir=state_dir,
+        library=lib,
+        revise_fn=lambda *a, **kw: (_ for _ in ()).throw(AssertionError("must not revise encrypted asset")),
+    )
+    assert confirm_res["ok"] is False
+    assert confirm_res["code"] == "KDNA_READ_ONLY_ASSET_PROPOSAL_ONLY"
+
+    # 2. rel_file traversal (..) and absolute path fail closed
+    for bad_aid in ("asset:evil:traversal", "asset:evil:abs"):
+        bad_prop = propose_judgment_from_feedback(
+            state_dir,
+            task_id="t-p13-bad",
+            turn_id="turn-1",
+            feedback_text="Try traversal",
+            asset_id=bad_aid,
+            asset_version="1.0.0",
+            library=lib,
+        )
+        assert bad_prop["ok"] is False
+        assert bad_prop["code"] == "KDNA_PROPOSAL_PATH_INVALID"
+
+
+def test_redteam_p1_4_confirm_rejects_edited_fields_target_redirection(tmp_path: Path):
+    """P1-4: confirm_judgment_proposal forbids edited_fields from modifying asset_id, base_version,
+    or mutation_boundary (including case/ZWSP obfuscations)."""
+    state_dir = tmp_path / "state"
+    lib, _ = _seed_library(tmp_path)
+    prop = propose_judgment_from_feedback(
+        state_dir,
+        task_id="t-p14",
+        turn_id="turn-1",
+        feedback_text="Keep report concise.",
+        asset_id="asset:work:report",
+        asset_version="1.0.0",
+        judgment_id="j:opening",
+        library=lib,
+        existing_judgment={"id": "j:opening", "title": "Report", "question": "Q?", "judgment": "Old."},
+    )["proposal"]
+
+    for forbidden_edit in (
+        {"asset_id": "asset:other:target"},
+        {"ASSET_ID": "asset:other:target"},
+        {"asset_\u200Bid": "asset:other:target"},
+        {"base_version": "9.9.9"},
+        {"mutation_boundary": "library_revision"},
+        {"protected": False},
+        {"read_only": False},
+    ):
+        res = confirm_judgment_proposal(
+            prop["proposal_id"],
+            confirmed_by_user=True,
+            edited_fields=forbidden_edit,
+            state_dir=state_dir,
+            library=lib,
+            revise_fn=lambda *a, **kw: (_ for _ in ()).throw(AssertionError("revise_fn must not run")),
+        )
+        assert res["ok"] is False, f"expected {forbidden_edit!r} to be rejected"
+        assert res["code"] == "KDNA_PROPOSAL_TARGET_IMMUTABLE"
+    assert get_judgment_proposal(state_dir, prop["proposal_id"])["status"] == STATUS_DRAFT_PROPOSAL
+
+
+def test_redteam_p1_6_nofollow_sha256_and_strict_filename_rejection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """P1-6: extract_base_asset_readonly calls _file_sha256 with nofollow=True (rejecting TOCTOU symlinks),
+    and _safe_proposal_filename explicitly rejects CR/LF, ZWSP/Bidi/Tag, leading dot, and path separators."""
+    from coworker.tools import kdna_native
+
+    asset_file = _make_protected_container_060(tmp_path / "good.kdna")
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+
+    # 1. Verify nofollow=True is explicitly forwarded to _file_sha256
+    seen_nofollow: list[bool] = []
+    real_sha = kdna_native._file_sha256
+
+    def spy_sha(path, *, max_bytes=None, nofollow=False):
+        seen_nofollow.append(bool(nofollow))
+        return real_sha(path, max_bytes=max_bytes, nofollow=nofollow)
+
+    monkeypatch.setattr(kdna_native, "_file_sha256", spy_sha)
+    info = extract_base_asset_readonly(asset_file)
+    assert info["base_asset"]["asset_id"] == "asset:personal:notes"
+    assert seen_nofollow == [True]
+
+    # Direct symlink passed to _file_sha256(..., nofollow=True) raises KDNA_PATH_SYMLINK_REFUSED
+    sym = tmp_path / "toctou.kdna"
+    sym.symlink_to(asset_file)
+    with pytest.raises(kdna_native.KdnaNativeError) as exc_sym:
+        real_sha(sym, max_bytes=kdna_native.MAX_ASSET_FILE_BYTES, nofollow=True)
+    assert exc_sym.value.code == "KDNA_PATH_SYMLINK_REFUSED"
+
+    # 2. _safe_proposal_filename explicitly rejects dirty filenames instead of silently stripping them
+    for bad_name in (
+        "bad\rname.proposal.json",
+        "bad\nname.proposal.json",
+        "bad\tname.proposal.json",
+        "bad\u200Bname.proposal.json",
+        "bad\u202ename.proposal.json",
+        "bad\U000E0001name.proposal.json",
+        "bad\x00name.proposal.json",
+        ".hidden.proposal.json",
+        "..dotdot.proposal.json",
+        "sub/evil.proposal.json",
+        "sub\\evil.proposal.json",
+        " leading-space.proposal.json",
+    ):
+        res = export_judgment_proposal(
+            out_dir,
+            asset_path=asset_file,
+            filename=bad_name,
+            feedback_text="Check filename rejection.",
+        )
+        assert res["ok"] is False, f"expected filename {bad_name!r} to be rejected"
+        assert res["code"] == "KDNA_PROPOSAL_FILENAME_INVALID"
+    assert list(out_dir.iterdir()) == []
